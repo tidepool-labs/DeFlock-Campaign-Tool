@@ -144,13 +144,16 @@ class SyntheticDrivers(unittest.TestCase):
         self.refusal(error="--out is required unless --list is used")
 
     def unusable_out(self, out):
-        """Refuse an unusable --out with one parser line, before any driver or engine lookup runs."""
+        """Refuse an unusable --out with one stderr line, before any driver or engine lookup runs."""
         before = sorted(self.root.rglob("*"))
         with patch.object(rehearse, "_run_driver") as run_driver, \
-                redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as exc:
-            invoke("--out", out, "--stage", "3")
-        self.assertEqual(exc.exception.code, 2)
-        self.assertEqual(stderr.getvalue().splitlines()[-1].partition(": error: ")[2], "--out is not a usable directory")
+                redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+            try:
+                status = rehearse.main(["--out", str(out), "--stage", "3"])
+            except SystemExit as exc:
+                status = exc.code
+        self.assertEqual((status, stdout.getvalue()), (2, ""))
+        self.assertEqual(stderr.getvalue(), "rehearse: --out is not a usable directory\n")
         run_driver.assert_not_called()
         self.engine.assert_not_called()
         self.assertEqual(sorted(self.root.rglob("*")), before)
