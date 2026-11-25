@@ -82,13 +82,21 @@ class AccessSweepTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertTrue(text.rstrip().endswith("PASS"))
 
-    def test_one_200_fails_naming_method_path(self):
+    def test_one_200_fails_naming_method_path_and_round(self):
         def behave(m, p, h):
-            return (200, {}, b"") if (m, p) == ("GET", "/documents") else redirect_all(m, p, h)
+            if (m, p) == ("GET", "/board") and "Cookie" in h:
+                return 200, {}, b""
+            return redirect_all(m, p, h)
+
         code, text, _ = run_stub(behave)
-        self.assertEqual(code, 1)
-        self.assertIn("GET /documents 200 - FAIL", text)
-        self.assertIn("FAIL 2 probes", text)
+        lines = text.splitlines()
+        self.assertEqual((code, lines[-1]), (1, "FAIL 1 probes"))
+        # Without distinct labels the operator can't tell which HTTPS GET /board failed.
+        self.assertEqual([line for line in lines if line.startswith(("GET /board ", f"GET http://{HOST}/board "))], [
+            f"GET /board [anonymous HTTPS] 302 team-x{smoke.ACCESS_SUFFIX} ok",
+            "GET /board [synthetic-junk HTTPS] 200 - FAIL",
+            f"GET http://{HOST}/board [HTTP redirect] 302 team-x{smoke.ACCESS_SUFFIX} ok",
+        ])
 
     def test_fingerprints_fail(self):
         for header in ({"Content-Security-Policy": CSP}, {"Server": "RecordsPanel/1"},
@@ -166,7 +174,7 @@ class HeaderEdgeTests(unittest.TestCase):
         self.assertEqual(len(stub.log), len(probes))
         self.assertEqual(code, 1)
         self.assertIn("FAIL %d probes" % len(probes), text)
-        self.assertIn("GET / 302 ? FAIL", text)
+        self.assertIn("GET / [anonymous HTTPS] 302 ? FAIL", text)
 
     def test_duplicate_location_fails(self):
         headers = [("location", ACCESS), ("location", "https://evil.example.test/")]

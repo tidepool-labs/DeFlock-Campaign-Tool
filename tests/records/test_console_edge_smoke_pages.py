@@ -58,7 +58,7 @@ class RegisteredPageSweepTests(unittest.TestCase):
                     self.reply = lambda m, p, h: (200 if (m, p, h) == ("GET", page, {}) else 403, [])
                     code, lines = self.run_sweep(mode)
                     self.assertEqual((code, [line for line in lines if line.endswith(" FAIL")], lines[-1]),
-                                     (1, [f"GET {page} 200 - FAIL"], "FAIL 1 probes"))
+                                     (1, [f"GET {page} [anonymous HTTPS] 200 - FAIL"], "FAIL 1 probes"))
 
     def test_c2_same_judging_rules_apply_to_added_paths(self):
         """C2: Added GETs cannot skip Access checks or use isolation rules in Access mode."""
@@ -80,7 +80,8 @@ class RegisteredPageSweepTests(unittest.TestCase):
                 outcome = (1, "FAIL 2 probes") if verdict == "FAIL" else (0, "PASS")
                 self.assertEqual((code, lines[-1]), outcome)
                 self.assertEqual([line for line in lines if line.startswith("GET /golive ")],
-                                 [f"GET /golive {status} {location} {verdict}"] * 2)
+                                 [f"GET /golive [anonymous HTTPS] {status} {location} {verdict}",
+                                  f"GET /golive [synthetic-junk HTTPS] {status} {location} {verdict}"])
 
     def test_c2_transport_refusal_on_registered_page(self):
         """C2: A connection refusal on an added path fails Access but is isolated."""
@@ -96,7 +97,8 @@ class RegisteredPageSweepTests(unittest.TestCase):
                 code, lines = self.run_sweep(mode)
                 self.assertEqual((code, lines[-1]), outcome)
                 self.assertEqual([line for line in lines if line.startswith("GET /golive ")],
-                                 [f"GET /golive ERR:ConnectionRefusedError - {verdict}"] * 2)
+                                 [f"GET /golive [anonymous HTTPS] ERR:ConnectionRefusedError - {verdict}",
+                                  f"GET /golive [synthetic-junk HTTPS] ERR:ConnectionRefusedError - {verdict}"])
 
     def test_c3_sweep_runs_with_sockets_disabled(self):
         """C3: The in-memory transport exercises a complete sweep without opening a socket."""

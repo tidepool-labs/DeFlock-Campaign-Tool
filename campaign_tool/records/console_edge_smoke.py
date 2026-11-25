@@ -46,9 +46,9 @@ def _probes():
     get_paths = dict.fromkeys((*GET_PATHS, *sorted(console_pages._ROUTES)))
     base = [("GET", p, None) for p in get_paths] + [("HEAD", "/", None), ("OPTIONS", "/", None)]
     base += [("POST", p, "a=b") for p in POST_PATHS]
-    plain = [("https", m, p, b, {}) for m, p, b in base]
-    junk = [("https", m, p, b, dict(JUNK)) for m, p, b in base]
-    insecure = [("http", "GET", p, None, {}) for p in ("/", "/board")]
+    plain = [("https", m, p, b, {}, "anonymous HTTPS") for m, p, b in base]
+    junk = [("https", m, p, b, dict(JUNK), "synthetic-junk HTTPS") for m, p, b in base]
+    insecure = [("http", "GET", p, None, {}, "HTTP redirect") for p in ("/", "/board")]
     return plain + junk + insecure
 
 
@@ -144,15 +144,16 @@ def judge(mode, host, scheme, path, status, headers):
 def sweep(host, mode, timeout, out):
     failures = 0
     _say(out, "ISOLATION CHECK (not an Access check)" if mode == "isolation" else "ACCESS CHECK")
-    for scheme, method, path, body, extra in _probes():
+    for scheme, method, path, body, extra, phase in _probes():
         status, headers = _send(scheme, host, method, path, body, extra, timeout)
         verdict = judge(mode, host, scheme, path, status, headers if status is not None else [])
         shown_path = path if scheme == "https" else "http://" + host + path
         loc_host = _location(headers)[1] if status is not None else ""
         if verdict == "FAIL":
             failures += 1
-        _say(out, "%s %s %s %s %s" % (method, shown_path, status if status is not None else "ERR:" + str(headers),
-                                        loc_host or "-", verdict))
+        _say(out, "%s %s [%s] %s %s %s" % (method, shown_path, phase,
+                                             status if status is not None else "ERR:" + str(headers),
+                                             loc_host or "-", verdict))
     _say(out, "PASS" if not failures else "FAIL %d probes" % failures)
     return 1 if failures else 0
 
