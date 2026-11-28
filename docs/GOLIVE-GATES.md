@@ -32,15 +32,16 @@ python3 -B -m campaign_tool.records.golive_gate --spec specs/s5b-backup.spec.jso
 
 ## `s5-engine-switch` — Sitting 5 engine switch (15)
 
-**Capture:** `wrapper` and `live` are byte-for-byte copies of the candidate `run-records.sh` and `LIVE.json`; use the approved SHA-256 pins as `wrapper` and `live` in the [Sitting 5 spec](../campaign_tool/records/golive_gate_specs_s5.py). Take `disk` for the switch target (40 GB decimal minimum), `pair` from those very copies and `evidence` with the qualified stage 15 rehearsal (at most seven days old) for that engine. Confirm today's approved booking separately: the recurring Thursday 10:00–10:10 Pacific check is not a date or a rebooking.
+**Capture:** `wrapper` and `live` are byte-for-byte copies of the candidate `run-records.sh` and `LIVE.json`; use the approved SHA-256 pins as `wrapper` and `live` in the [Sitting 5 spec](../campaign_tool/records/golive_gate_specs_s5.py). Take `disk` for the switch target (40 GB decimal minimum), `pair` from those very copies, `attended` as a copy of today's attended session record, and `evidence` with the qualified stage 15 rehearsal (at most seven days old) for that engine. The switch runs inside the owner's attended session on any day; there is no weekday slot. Confirm separately that the record is today's and the session is attended: the file check is not a date or a booking.
 
 ```sh
 python3 -B -m campaign_tool.records.golive_gate --spec specs/s5-engine-switch.spec.json --out receipts \
   --input wrapper=captures/run-records.sh --input live=captures/LIVE.json \
-  --input disk=captures/disk.txt --input pair=captures/pair.json --input evidence=evidence
+  --input disk=captures/disk.txt --input attended=captures/attended-session.txt \
+  --input pair=captures/pair.json --input evidence=evidence
 ```
 
-**Receipt:** `s5-engine-switch.json`. GO binds rehearsal and pair to the candidate bytes inside the checked window; it neither lifts the switch hold nor proves that the switch or the scheduled run succeeded. Have the approved old pair and its readback ready for rollback.
+**Receipt:** `s5-engine-switch.json`. GO binds rehearsal and pair to the candidate bytes with the attended record present; it neither lifts the switch hold nor proves that the switch or the scheduled run succeeded. Have the approved old pair and its readback ready for rollback.
 
 ## `s8-units` — arrival and monitoring units (3, 18)
 

@@ -6,9 +6,11 @@ that will perform the step (the candidate for the switch and S8, the pre-switch
 engine for S5b). The switch binds the pair and rehearsal to the candidate bytes;
 for S8 and S5b read back the intended pair. These specs do not run golive_pair.
 
-Required attended readback: confirm today's booked date in the SITTING6/engine
-packets. The Thursday time check is evidence only within that separately enforced
-booking. It does not encode a date, rebook a slot or lift a hold.
+Required attended readback: the switch runs inside the owner's attended session
+on any day (the former Thursday 10:00-10:10 slot was waived by the owner), so
+the gate needs a copy of that session's record as `attended`. Its presence is
+evidence only; the reader still confirms the session is today's and attended.
+It does not encode a date, rebook a slot or lift a hold.
 
 Exact receipt-ID binding in golive_gate/golive_record is a known evaluator gap
 for the owner's roadmap, not covered by this pack. Use the registered gate IDs
@@ -42,8 +44,8 @@ GATES = {
             {"type": "sha256_pin", "label": "Candidate run-records.sh", "input": "wrapper", "expected": None},
             {"type": "sha256_pin", "label": "Candidate LIVE.json", "input": "live", "expected": None},
             {"type": "disk_floor_gib", "label": "Free space before the switch", "input": "disk", "min": _DISK_FLOOR},
-            {"type": "window", "label": "Thursday Pacific switch slot (booking confirmed separately)",
-             "days": ["thu"], "start": "10:00", "end": "10:10"},
+            {"type": "file_present", "label": "Attended session record (replaces the weekday slot)",
+             "input": "attended"},
             {**_rehearsal("15", "Candidate engine switch rehearsal"), "candidate_inputs": ["wrapper", "live"]},
         ],
     },
