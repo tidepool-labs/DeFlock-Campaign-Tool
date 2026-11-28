@@ -69,9 +69,8 @@ class AskingRecordBackupTests(reply_tests.ReplyBase):
         self.assertEqual((target / ASKS).read_bytes(), data)
         self.assertEqual(stat.S_IMODE((target / ASKS).stat().st_mode), 0o600)
         restored_draft = target / "private" / "drafts" / self.draft.name
-        # the receipt-binding id is outside every archive (handover task 5 reconciles it); with it copied the review
-        # receipts count again, so the restored asking record is what holds the early publish
-        shutil.copy2(self.root / "private" / "campaign-id.json", target / "private" / "campaign-id.json")
+        # the archive also carries the receipt-binding id, so the review receipts still count on the restored copy
+        # and the restored asking record is what holds the early publish
         before = restored_draft.read_bytes()
         with self.assertRaises(ValueError) as caught:
             findings.publish(target, restored_draft, "Pat Organizer")

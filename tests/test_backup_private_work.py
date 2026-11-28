@@ -139,7 +139,9 @@ class PrivateWorkBackupTests(unittest.TestCase):
                     "--private-work")
         self.assertEqual(r.returncode, 0, r.stderr)
         report = backup.verify(self.out / "cli.tar.gpg", gnupg_home=self.home)
-        self.assertEqual(report["files"], len(backup.export(self.root, self.out / "x.tar")["files"]) + len(WORK))
+        # WORK plus private/campaign-id.json, which init wrote
+        self.assertTrue((self.root / "private" / "campaign-id.json").is_file())
+        self.assertEqual(report["files"], len(backup.export(self.root, self.out / "x.tar")["files"]) + len(WORK) + 1)
 
     def test_unsafe_entries_refuse_the_whole_backup(self):
         receipt = f"private/reviews/{DRAFT}.json"
