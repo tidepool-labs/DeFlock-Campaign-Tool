@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.fixtures.fa1306 import support as s
+from tests.fixtures.fa1309.support import _snapshot_ignore as snapshot_ignore
 
 
 class ChildTests(unittest.TestCase):
@@ -49,6 +50,12 @@ def child(repo, selector, out):
     (out / 'child.stderr').write_text(proc.stderr)
     (out / 'command.json').write_text(json.dumps(dict(argv=argv, cwd=str(repo), exit=proc.returncode)))
     return proc
+
+
+def copy_repo(repo, target):
+    # Sibling CI chunks create and remove scratch folders in this checkout;
+    # skip them by name (same rule as the fa1309 snapshot) instead of racing.
+    shutil.copytree(repo, target, ignore=snapshot_ignore)
 
 
 class Behavior(ChildTests):
@@ -206,10 +213,28 @@ class Behavior(ChildTests):
 
 
 class GateControl(unittest.TestCase):
+    def test_repo_copy_skips_sibling_scratch_folders(self):
+        # A sibling's scratch folder that is half removed (here: a dangling link
+        # inside it) must not break the copy; real files are still copied.
+        root = Path(tempfile.mkdtemp(prefix='copy-', dir=s.RUN))
+        repo = root / 'repo'
+        (repo / 'campaign_tool').mkdir(parents=True)
+        (repo / 'campaign_tool' / 'kept.py').write_text('x = 1\n')
+        for name in ('tmpab12cd_3', '.rf0935-5-ab12cd_3'):
+            (repo / name).mkdir()
+            (repo / name / 'gone').symlink_to(root / 'missing')
+        copy_repo(repo, root / 'copy')
+        self.assertEqual(sorted(p.name for p in (root / 'copy').iterdir()), ['campaign_tool'])
+        self.assertEqual((root / 'copy' / 'campaign_tool' / 'kept.py').read_text(), 'x = 1\n')
+        # Anything else that cannot be copied still fails the copy.
+        (repo / 'campaign_tool' / 'gone').symlink_to(root / 'missing')
+        with self.assertRaises(shutil.Error):
+            copy_repo(repo, root / 'copy2')
+
     def test_schema_outside_savepoint_mutant_is_decisive(self):
         root = Path(tempfile.mkdtemp(prefix='gate-', dir=s.RUN))
         target = root / 'repo'
-        shutil.copytree(s.REPO, target, ignore=shutil.ignore_patterns('.git', '.venv', '__pycache__', 'node_modules'))
+        copy_repo(s.REPO, target)
         path = target / 'campaign_tool/records/ledger/original_resolution_mail.py'
         positive = path.read_text()
         marker = '        ensure_schema(con)\n'
