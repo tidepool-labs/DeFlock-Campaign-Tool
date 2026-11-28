@@ -5,6 +5,7 @@ irreversible sentinels occur exclusively in disposable file-launched children.
 """
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -49,6 +50,33 @@ def child(repo, selector, out):
     (out / 'child.stderr').write_text(proc.stderr)
     (out / 'command.json').write_text(json.dumps(dict(argv=argv, cwd=str(repo), exit=proc.returncode)))
     return proc
+
+
+def copy_source_tree(repo, target):
+    """Copy the repository's source files, not whatever peers write meanwhile.
+
+    A whole-tree copytree races sibling CI processes that create and delete
+    transient files in the checkout root (main run 46182568184 failed on a
+    vanished ``tmpXXXXXXXX``). Copy the git-listed files instead and skip
+    an untracked file that disappears between listing and copying.
+    """
+    listed = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+                            cwd=repo, capture_output=True, check=True).stdout
+    for name in sorted(set(filter(None, listed.decode().split('\0')))):
+        parts = Path(name).parts
+        if any(p in ('.git', '.venv', '__pycache__', 'node_modules') for p in parts):
+            continue
+        source = repo / name
+        if source.is_dir() and not source.is_symlink():
+            continue  # submodule/gitlink placeholder; source files are listed individually
+        destination = target / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copy2(source, destination, follow_symlinks=False)
+        except FileNotFoundError:
+            if not os.path.lexists(source):
+                continue  # a peer's transient file vanished after listing
+            raise
 
 
 class Behavior(ChildTests):
@@ -209,7 +237,7 @@ class GateControl(unittest.TestCase):
     def test_schema_outside_savepoint_mutant_is_decisive(self):
         root = Path(tempfile.mkdtemp(prefix='gate-', dir=s.RUN))
         target = root / 'repo'
-        shutil.copytree(s.REPO, target, ignore=shutil.ignore_patterns('.git', '.venv', '__pycache__', 'node_modules'))
+        copy_source_tree(s.REPO, target)
         path = target / 'campaign_tool/records/ledger/original_resolution_mail.py'
         positive = path.read_text()
         marker = '        ensure_schema(con)\n'
