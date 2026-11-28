@@ -470,7 +470,7 @@
     "requests.meaning_partly_answered": "Este estado no dice qué se entregó, ni si el resto llegará.",
     "requests.meaning_answered": "Este estado no dice que se haya entregado cada registro solicitado, ni que hayamos revisado lo entregado.",
     "requests.meaning_declined_in_writing": "Este estado no dice si el rechazo fue legal.",
-    "requests.meaning_withdrawn": "Este estado no dice por qué se retiró la solicitud, ni qué envió la agencia antes.",
+    "requests.meaning_withdrawn": "Este estado no dice por qué se retiró la solicitud, ni qué envió la agencia antes, si es que envió algo.",
     "requests.meaning_no_records_stated": "Este estado no dice que no existan tales registros.",
     "requests.empty": "Todavía no hay solicitudes públicas publicadas.",
     "requests.caption": "Todas las solicitudes públicas de todas las agencias, las más recientes primero",
