@@ -63,8 +63,11 @@ def records(report, expected, now):
 
     ``expected`` carries wrapper_sha256, live_sha256, the bare 40-hex engine and
     observed_at. The verdict is recomputed with golive_pair.compare from the
-    report's hashes and engines; the report's own ``codes`` are not trusted. The
-    CLI replaces the decoded-JSON source hash with the hash of the saved bytes.
+    report's hashes and engines; the report's own ``codes`` are not trusted. A
+    pass row carries no codes (compare's PAIR_MATCH is dropped), as for every
+    other live row, so ``golive_record live`` accepts it; a fail row carries the
+    compare codes. The CLI replaces the decoded-JSON source hash with the hash
+    of the saved bytes.
     """
     if not isinstance(expected, dict) or set(expected) != {"wrapper_sha256", "live_sha256", "engine", "observed_at"}:
         raise ValueError("invalid pin")
@@ -80,7 +83,7 @@ def records(report, expected, now):
     row = {
         "schema": "records-golive-evidence-v1", "stage": "15", "kind": "live",
         "result": "pass" if ok else "fail", "recorded_at": stamp,
-        "engine": expected["engine"], "actor": "operator", "codes": codes,
+        "engine": expected["engine"], "actor": "operator", "codes": [] if ok else codes,
         "source": {"schema": SCHEMA, "sha256": hashlib.sha256(raw).hexdigest(), "name": "pair.json"},
     }
     golive_evidence.validate(row)
