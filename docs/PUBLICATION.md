@@ -114,7 +114,8 @@ the stale ones and the `review_blockers` list (two independent approvals coverin
 and privacy, with no reject or changes_requested on the current content).
 
 Campaign binding: each campaign holds a random id in `D/private/campaign-id.json` (0600, written once by `init`,
-or by the first `finding review` or `finding reviewers add` in an older campaign, and never replaced). Every
+or by the first `finding review` or `finding reviewers add` in an older campaign, and never replaced; an encrypted
+`backup --private-work` carries it with the receipts, so they still count after a restore). Every
 receipt records it as `campaign_id`, and the `review-payload` bytes a reviewer signs include it, so a receipt or
 signature made in one campaign does not approve the same finding in another. Only approvals carrying this
 campaign's id count; a current approval with another campaign's id adds the blocker `foreign_campaign_receipt`,
