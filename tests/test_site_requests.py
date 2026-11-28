@@ -358,6 +358,16 @@ class SiteRequestsTests(unittest.TestCase):
                 self.assertNotIn(claim, sentence.lower())
         self.assertIn("or that the agency has not been in touch", said["Awaiting response"])
 
+    def test_withdrawn_meaning_leaves_open_that_nothing_was_sent(self):  # DF1125-08 checker follow-up on #2079
+        # A request can be withdrawn before the agency sends anything; the note must not imply a sending happened.
+        es = json.loads((REPO_ROOT / "examples" / "labels" / "es.json").read_text(encoding="utf-8"))["labels"]
+        self.asked({POLICE: [item("Withdrawn before any reply", "2026-10-01", "withdrawn")]})
+        self.build()
+        said = dict(self.meanings())
+        self.assertEqual(said["Withdrawn"], DEFAULTS["requests.meaning_withdrawn"])
+        self.assertIn("what, if anything, the agency sent", said["Withdrawn"])
+        self.assertIn("si es que envió algo", es["requests.meaning_withdrawn"])
+
     def test_every_default_meaning_is_a_limit_and_passes_the_guards(self):  # DF1125-08
         es = json.loads((REPO_ROOT / "examples" / "labels" / "es.json").read_text(encoding="utf-8"))["labels"]
         keys = [f"requests.meaning_{state}" for state in ASKED_STATES]
@@ -384,7 +394,7 @@ class SiteRequestsTests(unittest.TestCase):
         with_list = self.read("requests.html")
         block = ("<h3>What the states mean</h3><p>A state is the category our records give a request. Each note below says "
                  "what that state does not tell you.</p><dl><dt>Withdrawn</dt><dd>This state does not say why the request was "
-                 "withdrawn, or what the agency sent before then.</dd></dl>")
+                 "withdrawn, or what, if anything, the agency sent before then.</dd></dl>")
         self.assertEqual(with_list.count(block), 1)
         model = load_content(self.root, TODAY)
         site = Site(self.root, read_config(self.root), model, today=TODAY)

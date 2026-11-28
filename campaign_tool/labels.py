@@ -337,7 +337,7 @@ DEFAULTS = {
                                   "or that we have checked what was provided."),
     "requests.meaning_declined_in_writing": "This state does not say whether the refusal was lawful.",
     "requests.meaning_withdrawn": ("This state does not say why the request was withdrawn, "
-                                   "or what the agency sent before then."),
+                                   "or what, if anything, the agency sent before then."),
     "requests.meaning_no_records_stated": "This state does not say that no such records exist.",
     "requests.empty": "No public requests are listed yet.",
     "requests.caption": "Every public request across agencies, newest first",
