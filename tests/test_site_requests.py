@@ -14,6 +14,8 @@ from unittest import mock
 
 from campaign_tool.cli import read_config
 from campaign_tool.content import ASKED_STATES, ContentError, load_content
+from campaign_tool.labels import DEFAULTS
+from campaign_tool.legal_claims import legal_advisories, legal_claims
 from campaign_tool.site import REQUESTS_FILTER_CSS, Site, asked_sentence, build_site, preview_site
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -309,6 +311,96 @@ class SiteRequestsTests(unittest.TestCase):
                      "data/sources.json", "data/sources.csv", "data/meetings.json", "site-data.js", "app.js", "search.js"):
             self.assertTrue(bare[name] == first[name], name)
         self.assertNotIn(b"requests", bare["data/findings.json"] + bare["data/meetings.json"])
+
+    MEANING = re.compile(r'<p>Each row is a request[^<]*</p><h3>What the states mean</h3>'
+                         r'<p>A state is the category our records give a request\. [^<]*</p><dl>(.*?)</dl>', re.S)
+
+    def meanings(self):
+        """-> [(term, sentence)] of the "What the states mean" list, unescaped; [] when the page has none."""
+        match = self.MEANING.search(self.read("requests.html"))
+        return [(html.unescape(t), html.unescape(s))
+                for t, s in re.findall(r"<dt>(.*?)</dt><dd>(.*?)</dd>", match.group(1))] if match else []
+
+    def test_state_meanings_follow_page_state_order(self):  # DF1125-08
+        items = [item(f"T{n}", f"2026-10-{n:02d}", state) for n, state in enumerate(reversed(ASKED_STATES), 1)]
+        self.asked({POLICE: items + [item("Again", "2026-10-09", "withdrawn")]})
+        self.build()
+        meanings = self.meanings()
+        self.assertEqual([term for term, _ in meanings],
+                         ["Awaiting response", "Acknowledged", "Partly answered", "Answered", "Declined in writing",
+                          "Withdrawn", "No responsive records stated"])  # page order, not input order; each once
+        said = dict(meanings)
+        self.assertIn("does not say that every record asked for was provided", said["Answered"])
+        self.assertIn("does not say whether the refusal was lawful", said["Declined in writing"])
+        self.assertIn("does not say that no such records exist", said["No responsive records stated"])
+        self.asked(MIXED)  # a subset lists only the states in the table, in page order
+        self.build()
+        self.assertEqual([t for t, _ in self.meanings()], ["Awaiting response", "Acknowledged", "Partly answered",
+                                                          "Answered", "Withdrawn"])
+
+    def test_meanings_never_contradict_what_a_row_carries(self):  # DF1125-08: the four cases #2054 was returned on
+        # Organizer-entered rows (no tracker link) may pair any state with any detail. The sentences only say what a state
+        # does not tell you, so none denies an extension, claims a production, or says who withdrew or refused.
+        rows = [item("Waiting, but told of more time", "2026-10-01", "awaiting_response",
+                     extension={"noticed_on": "2026-10-05", "until": "2026-10-20"}),
+                item("Two parts, one explained", "2026-10-02", "answered"),
+                item("Withdrawn after some records", "2026-10-03", "withdrawn"),
+                item("Refusal entered by hand", "2026-10-04", "declined_in_writing", withheld_sections=["7923.600"])]
+        self.assertFalse(any("request" in row for row in rows))
+        self.asked({POLICE: rows})
+        self.build()
+        page = self.read("requests.html")
+        self.assertIn("2026-10-20", page)  # the extension is still shown in its row
+        said = dict(self.meanings())
+        self.assertEqual(sorted(said), ["Answered", "Awaiting response", "Declined in writing", "Withdrawn"])
+        for sentence in said.values():
+            for claim in ("not recorded a reply", "we withdrew", "refused in writing", "produced", "every part", "we recorded"):
+                self.assertNotIn(claim, sentence.lower())
+        self.assertIn("or that the agency has not been in touch", said["Awaiting response"])
+
+    def test_every_default_meaning_is_a_limit_and_passes_the_guards(self):  # DF1125-08
+        es = json.loads((REPO_ROOT / "examples" / "labels" / "es.json").read_text(encoding="utf-8"))["labels"]
+        keys = [f"requests.meaning_{state}" for state in ASKED_STATES]
+        self.assertEqual(sorted(k for k in DEFAULTS if k.startswith("requests.meaning_")),
+                         sorted(keys + ["requests.meaning_heading", "requests.meaning_intro"]))
+        for key in keys:  # the property that makes each sentence true on every path: it only says what is NOT established
+            self.assertTrue(DEFAULTS[key].startswith("This state does not say "), key)
+            self.assertTrue(es[key].startswith("Este estado no dice "), key)
+        for key in keys + ["requests.meaning_heading", "requests.meaning_intro"]:
+            self.assertIn(key, es)
+            self.assertEqual(legal_claims(DEFAULTS[key]), [], key)
+            self.assertEqual(legal_advisories(DEFAULTS[key]), [], key)
+            for word in ("required", "violation", "illegal", "unlawful"):
+                self.assertNotIn(word, DEFAULTS[key].lower(), key)
+
+    def test_no_rows_no_meanings_and_page_otherwise_unchanged(self):  # DF1125-08
+        self.asked({})
+        self.build()
+        page = self.read("requests.html")
+        self.assertNotIn("What the states mean", page)
+        self.assertNotIn("<dl>", page)
+        self.asked({POLICE: [item("Plain", "2026-10-01", "withdrawn")]})
+        self.build()
+        with_list = self.read("requests.html")
+        block = ("<h3>What the states mean</h3><p>A state is the category our records give a request. Each note below says "
+                 "what that state does not tell you.</p><dl><dt>Withdrawn</dt><dd>This state does not say why the request was "
+                 "withdrawn, or what the agency sent before then.</dd></dl>")
+        self.assertEqual(with_list.count(block), 1)
+        model = load_content(self.root, TODAY)
+        site = Site(self.root, read_config(self.root), model, today=TODAY)
+        site.requests_meanings = lambda states: ""  # the same page without the list: the only difference is the block
+        self.assertEqual(site.requests_html()["html"], with_list.replace(block, ""))
+
+    def test_state_meanings_follow_labels(self):  # DF1125-08
+        labels = {"requests.meaning_heading": 'States & "words"', "requests.meaning_intro": "Intro & more",
+                  "requests.meaning_withdrawn": "Says & done.", "requests.state_withdrawn": "Done"}
+        (self.content / "labels.json").write_text(json.dumps({"schema_version": 1, "labels": labels}), encoding="utf-8")
+        self.asked({POLICE: [item("Plain", "2026-10-01", "withdrawn")]})
+        self.build()
+        page = self.read("requests.html")
+        self.assertIn('<h3>States &amp; &quot;words&quot;</h3><p>Intro &amp; more</p><dl><dt>Done</dt><dd>Says &amp; done.</dd></dl>',
+                      page)
+        self.assertNotIn("What the states mean", page)
 
 
 if __name__ == "__main__":

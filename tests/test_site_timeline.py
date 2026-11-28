@@ -18,6 +18,7 @@ from campaign_tool.cli import read_config
 from campaign_tool.content import ContentError, load_content
 from campaign_tool.site import Site, build_site
 from campaign_tool.timeline import LEAD, render_timeline, timeline_events
+from tests.test_agency_asked_outcomes import MEANINGS_BLOCK
 from tests.test_site_build import EXPECTED_CSP
 from tests.test_site_packet import PACKET, strip_packet_counterevidence
 
@@ -596,6 +597,9 @@ class TimelineTests(unittest.TestCase):
         # DF1109-08: the packet now also states the finding's Updates and counterevidence; assert and strip exactly those.
         self.assertEqual(other[PACKET].count(PACKET_UPDATES), 1)
         other[PACKET] = strip_packet_counterevidence(self, PACKET, other[PACKET].replace(PACKET_UPDATES, b"", 1))
+        # DF1125-08: requests.html now also carries one "What the states mean" block; strip exactly that one.
+        other["requests.html"], meanings = MEANINGS_BLOCK.subn(b"", other["requests.html"])
+        self.assertEqual(meanings, 1)
         self.assertEqual(digest(other), MAIN_POPULATED_OTHER_DIGEST)
         self.assertNotEqual(populated["timeline.html"], new["timeline.html"])
         sentinel = "SYNTHETIC-PRIVATE-SENTINEL-DO-NOT-PUBLISH"
