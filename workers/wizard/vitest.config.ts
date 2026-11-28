@@ -8,5 +8,9 @@ export default defineConfig({
       miniflare: { bindings: { SESSION_KEY: "11".repeat(32), DRY_RUN: "1" } },
     }),
   ],
-  test: { include: ["test/**/*.test.ts"] },
+  // The wizard tests share one workerd process. On a loaded CI runner it can
+  // stall for ~10 s, so the 5 s default timed out tests that normally take
+  // under a second (main run 46202416535). 30 s tolerates a stall; a real hang
+  // still fails.
+  test: { include: ["test/**/*.test.ts"], testTimeout: 30_000 },
 });
