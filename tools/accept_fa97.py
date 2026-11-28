@@ -172,10 +172,27 @@ def run_child(repo, selectors, directory, manifest, name):
     return receipt
 
 
+def copy_source_tree(repo, target):
+    """Copy the candidate's tracked files, not whatever peers write meanwhile.
+
+    A whole-tree copytree races sibling CI processes that create and delete
+    transient files in the checkout root (main run 46192803011 failed on a
+    vanished ``tmpXXXXXXXX``). Copy only the git index files: untracked peer
+    files are never inputs, and every copy error, including a tracked file
+    that is missing or disappears, propagates and fails the control.
+    """
+    listed = subprocess.run(["git", "ls-files", "-z", "--cached"],
+                            cwd=repo, capture_output=True, check=True).stdout
+    for name in sorted(set(filter(None, listed.decode().split("\0")))):
+        destination = target / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(repo / name, destination, follow_symlinks=False)
+
+
 def negative_control(root):
     # Copy only candidate-local bytes. Never mutate the submitted production tree.
     copy = root / "disposable-repo"
-    shutil.copytree(REPO, copy, ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "node_modules"))
+    copy_source_tree(REPO, copy)
     source = copy / "campaign_tool/records/portal/collections.py"
     positive = source.read_text()
     guard = 'if row["discovery"] == "enumerated" or existing:'
