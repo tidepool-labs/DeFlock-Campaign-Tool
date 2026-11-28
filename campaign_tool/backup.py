@@ -57,7 +57,8 @@ _FINDING_FILE = re.compile(r"[A-Za-z0-9_-]{1,64}\.json")
 PRIVATE_WORK = (("private/drafts", _FINDING_FILE),
                 ("private/reviews", re.compile(r"[A-Za-z0-9_-]{1,64}\.json|binding-log\.jsonl")),
                 ("private/review-assignments", _FINDING_FILE),
-                ("private/reviewers.json", None))
+                ("private/reviewers.json", None),
+                ("private/reply-asks.json", None))  # DF1125-04: the day each agency was really asked
 # The stable lock files the review and assignment writers leave behind (findings._locked); skipped, never archived.
 PRIVATE_WORK_LOCKS = frozenset(("private/reviews/.lock", "private/review-assignments/.lock"))
 
