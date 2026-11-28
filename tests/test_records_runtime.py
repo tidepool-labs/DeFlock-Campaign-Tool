@@ -1570,6 +1570,54 @@ class RendererTests(unittest.TestCase):
         self.assertEqual(self.exec_argv("records-console.service", "dec"),
                          self.C3_PANEL_ARGV + ["--decisions-dir", "/srv/decisions"])
 
+    CHECK_ONLY = {"console_check_port": "8781", "console_export_root": "/srv/console-export"}
+    CHECK_OUTPUTS = {"records-console-check.service", "records-console-check.timer"}
+
+    def test_console_check_only_renders_just_the_check_pair_for_the_installed_8781_console(self):
+        # Owner: GA-68. The console is already installed on 8781 by another step; only its hourly check may be
+        # rendered. Catches rendering a second panel, refusing 8781 for a probe, a pair that differs from the group's
+        # pair, and any change to bytes of the existing units.
+        self.do_render(out=self.tmp / "plain")
+        self.do_render({**self.values, **self.CONSOLE}, out=self.tmp / "group")
+        plain, group = self.tmp / "plain", self.tmp / "group"
+        for label, extra in (("chk8781", self.CHECK_ONLY), ("chk8782", {**self.CHECK_ONLY, "console_check_port": 8782})):
+            with self.subTest(label):
+                written = self.do_render({**self.values, **extra}, out=self.tmp / label)
+                out = self.tmp / label
+                self.assertEqual(self.CHECK_OUTPUTS, set(written) - {p.relative_to(plain).as_posix()
+                                                                     for p in plain.rglob("*") if p.is_file()})
+                self.assertFalse((out / "records-console.service").exists())
+                for path in plain.rglob("*"):
+                    if path.is_file():
+                        self.assertEqual(path.read_bytes(), (out / path.relative_to(plain)).read_bytes(), path.name)
+                for name in self.CHECK_OUTPUTS:
+                    self.assertEqual(stat.S_IMODE((out / name).stat().st_mode), 0o600, name)
+                    self.assertIsNone(re.search(r"@[A-Z_]+@", (out / name).read_text()), name)
+                self.assertEqual(self.exec_argv("records-console-check.service", label),
+                                 ["PY", "-B", "-m", "campaign_tool.records", "console-check", "--port", label[3:],
+                                  "--export-root", "PATH", "--max-age-hours", "36"])
+        for name in self.CHECK_OUTPUTS:  # same port -> the very bytes the full console group renders
+            self.assertEqual((self.tmp / "chk8782" / name).read_bytes(), (group / name).read_bytes(), name)
+
+    def test_console_check_only_refuses_panel_keys_and_bad_ports_before_writes(self):
+        cases = {
+            "with console_port": ({**self.CHECK_ONLY, "console_port": "8782"}, "not with console_port"),
+            "with decisions dir": ({**self.CHECK_ONLY, "console_decisions_dir": "/srv/d"}, "not with console_port"),
+            "port only": ({"console_check_port": "8781"}, "console_check_port and console_export_root"),
+            "port bool": ({**self.CHECK_ONLY, "console_check_port": True}, "console_check_port: expected a decimal"),
+            "port token": ({**self.CHECK_ONLY, "console_check_port": "8781 --send-config"}, "decimal integer"),
+            "port too low": ({**self.CHECK_ONLY, "console_check_port": "1023"}, "console_check_port: expected 1024"),
+            "root injected": ({**self.CHECK_ONLY, "console_export_root": "/srv/x --y"}, "absolute"),
+        }
+        for label, (extra, fragment) in cases.items():
+            with self.subTest(label):
+                out = self.tmp / ("chk-" + label.replace(" ", "-"))
+                self.assert_refused(fragment, values={**self.values, **extra}, out=out)
+                self.assertFalse(out.exists() and any(out.iterdir()), "partial output")
+        # The panel itself still may not take the reserved port.
+        self.assert_refused("console_port: expected 1024 to 65535, not [8781]",
+                            values={**self.values, **self.CONSOLE, "console_port": "8781"}, out=self.tmp / "panel")
+
     def test_console_render_refuses_configuration_before_writes(self):
         # Owner: fail-closed console values. Catches partial output and flag/bind/send injection.
         good = {"console_port": "8782", "console_export_root": "/srv/console-export"}
