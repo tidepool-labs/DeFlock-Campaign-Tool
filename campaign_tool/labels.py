@@ -323,6 +323,22 @@ DEFAULTS = {
     "requests.withheld_sections": "The agency cited Government Code sections {sections} when withholding records.",
     "requests.note": ("Each row is a request we have listed on an agency's page, in the state we last recorded. "
                       "This page does not say any response is late."),
+    # DF1125-08: "What the states mean". An organizer-entered row can pair any state with any detail (extension, fee,
+    # sections), so each state's sentence only says what the state does NOT tell a reader ("This state does not say ..."),
+    # never what happened or what was recorded; the intro is the one fact true on every path.
+    "requests.meaning_heading": "What the states mean",
+    "requests.meaning_intro": ("A state is the category our records give a request. "
+                               "Each note below says what that state does not tell you."),
+    "requests.meaning_awaiting_response": ("This state does not say a reply is late, "
+                                           "or that the agency has not been in touch."),
+    "requests.meaning_acknowledged": "This state does not say whether the agency will provide any records.",
+    "requests.meaning_partly_answered": "This state does not say what was provided, or whether the rest will follow.",
+    "requests.meaning_answered": ("This state does not say that every record asked for was provided, "
+                                  "or that we have checked what was provided."),
+    "requests.meaning_declined_in_writing": "This state does not say whether the refusal was lawful.",
+    "requests.meaning_withdrawn": ("This state does not say why the request was withdrawn, "
+                                   "or what the agency sent before then."),
+    "requests.meaning_no_records_stated": "This state does not say that no such records exist.",
     "requests.empty": "No public requests are listed yet.",
     "requests.caption": "Every public request across agencies, newest first",
     "requests.col_agency": "Agency", "requests.col_topic": "Topic", "requests.col_asked_on": "Asked on",

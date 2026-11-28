@@ -620,7 +620,16 @@ build day, like the card, so that sentence changes from day to day. A missing `u
 asked date or today's date. The lead gives the number of rows and a count for each of the six states in the order
 `awaiting_response`, `acknowledged`, `partly_answered`, `answered`, `declined_in_writing`, `withdrawn` (zero counts included),
 counted from the very rows shown, and a seventh count for `no_records_stated` only when at least one row uses it; no state is inferred and nothing says a response is late. With no rows the page says "No
-public requests are listed yet." after the zero counts and shows no table. It reuses the `.glance-table` markup, so rows
+public requests are listed yet." after the zero counts and shows no table. **What the states mean (DF1125-08).** After the
+note, a page lists each state that appears in its rows once, in the same state order as the counts: a heading "What the
+states mean", one intro sentence (a state is the category our records give a request), and a definition list of the state
+word and one fixed limit sentence that starts "This state does not say ..." (for example, answered does not say every
+record asked for was provided or that we checked it; declined in writing does not say whether the refusal was lawful;
+awaiting response does not say a reply is late or that the agency has not been in touch). The sentences never say what
+happened or what was recorded, because an organizer-entered row may pair any state with any detail (an extension, a fee,
+cited sections) and a tracker-derived row may not; only a limit is true on both paths. They pass the legal-claim and
+advisory guards and are the labels `requests.meaning_heading`, `requests.meaning_intro` and `requests.meaning_<state>`;
+a page with no rows has no list and is byte-identical to before. It reuses the `.glance-table` markup, so rows
 stack on phones with each cell's header, and adds no CSP rule (a script, style and asset only with the filter below). It is linked as "What we have
 asked for" in the footer between the findings feed and Corrections (on every page), is listed once in `sitemap.xml` (with
 `base_url`, no `lastmod`), `requests.html` is a generated path (`public-assets/requests.html` is refused) and `requests` is a
