@@ -1366,7 +1366,8 @@ class Site:
     def pre_meeting_section(self, agency):
         """DF1207-07: the public meeting an organizer found before the camera program, or that none has been found yet.
 
-        Fixed wording; a missing record is never turned into a statement that no meeting was held."""
+        The default wording is unchanged; displayed text follows labels.json (DF1125-09). A missing record is never
+        turned into a statement that no meeting was held."""
         meeting = agency.get("pre_implementation_meeting")
         if not meeting:
             return ""
@@ -1388,7 +1389,8 @@ class Site:
         """DF1207-08: who the vendor transparency portal lists as receiving data, as the organizer transcribed it.
 
         Counts by state (the campaign's state first) and by kind, then every out-of-state and federal entry by name
-        (at most 100); fixed wording and no conclusion drawn. "" when the agency has no ``sharing``."""
+        (at most 100); no conclusion drawn. The default wording is unchanged; displayed text follows labels.json
+        (DF1125-09). "" when the agency has no ``sharing``."""
         sharing = agency.get("sharing")
         if not sharing:
             return ""
