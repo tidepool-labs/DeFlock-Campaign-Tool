@@ -13,8 +13,8 @@ from campaign_tool.records import golive_gate_specs_s5 as s5
 from campaign_tool.records import golive_record
 from tests.records.test_golive_gate import GateFixture, PRESENT, spec
 
-# S5's real Thursday 10:00-10:10 Pacific check, so the boundary tracks the shipped spec.
-SWITCH_WINDOW = next(c for c in s5.GATES["s5-engine-switch"]["checks"] if c["type"] == "window")
+# A synthetic Thursday 10:00-10:10 Pacific window (the former S5 slot) for the evaluator boundary.
+SWITCH_WINDOW = {"type": "window", "label": "Thursday Pacific slot", "days": ["thu"], "start": "10:00", "end": "10:10"}
 THURSDAY_1005 = "2026-11-26T10:05:00-08:00"
 EVIDENCE = {"type": "evidence", "label": "rehearsal", "stage": "3", "kind": "rehearsal", "max_age_days": 2}
 BEFORE = "2026-11-21T20:00:00+00:00"
@@ -86,14 +86,15 @@ class DryRunTests(GateFixture):
                 self.assertEqual((got, expected), (code, "GO" if code == 0 else "NO-GO"))
 
     def test_c1_full_s5_spec_names_the_checks_that_would_fail(self):
-        """C1: the window passes at 10:05 but unreadable evidence must still hold the verdict at NO-GO."""
+        """C1: the attended record passes but unreadable evidence must still hold the verdict at NO-GO."""
         pins = {"wrapper": "a" * 64, "live": "b" * 64}
         path = str(self.fixture("s5.json", json.dumps(s5.spec("s5-engine-switch", **pins)).encode()))
         absent = str(self.root / "absent")
         mapping = [f"--input={name}={absent}" for name in ("wrapper", "live", "disk", "pair", "evidence")]
+        mapping.append(f"--input=attended={self.fixture('attended', b'synthetic session record')}")
         code, out, _ = self.run_cli("--spec", path, "--at", THURSDAY_1005, *mapping)
         self.assertEqual(code, 1)
-        self.assertIn('window "Thursday Pacific switch slot (booking confirmed separately)": pass GATE_WINDOW_OPEN', out)
+        self.assertIn('file_present "Attended session record (replaces the weekday slot)": pass GATE_FILE_PRESENT', out)
         self.assertIn('sha256_pin "Candidate run-records.sh": unknown GATE_INPUT_MISSING', out)
         self.assertIn("EVIDENCE_UNREADABLE", out)
 

@@ -22,7 +22,7 @@ ENGINE = "a" * 40
 
 # Real input names per registered gate, in the order the evaluator first asks for them.
 EXPECTED = {
-    "s5-engine-switch": {"wrapper": FILE, "live": FILE, "disk": FILE, "evidence": DIR, "pair": FILE},
+    "s5-engine-switch": {"wrapper": FILE, "live": FILE, "disk": FILE, "attended": FILE, "evidence": DIR, "pair": FILE},
     "s5b-backup": {"quiescence": FILE, "disk": FILE, "evidence": DIR, "pair": FILE},
     "s8-units": {"evidence": DIR, "pair": FILE},
     "s6a-trust-mount": {"evidence": DIR, "run_records": FILE, "live_json": FILE, "space": FILE, "pair": FILE},
