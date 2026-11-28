@@ -118,6 +118,52 @@ class ReplyAskedTests(reply_tests.ReplyBase):
                 self.asks().unlink() if kind == "symlink" else self.asks().rmdir()
         self.assertFalse(self.published().exists())
 
+    def test_an_asking_day_outside_the_writer_bounds_refuses_without_repeating_it(self):
+        prepared = TODAY - timedelta(days=2)
+        self.pending(prepared=prepared)
+        good = {"asked_on": str(prepared), "reply_by": str(SOON)}
+        early, future, late, late_by = (TODAY - timedelta(days=3), TODAY + timedelta(days=1),
+                                        TODAY - timedelta(days=7), TODAY - timedelta(days=9))
+        cases = (("before the prepared day", {ID: dict(good, asked_on=str(early))}, (early,),
+                  f"entry {ID} field asked_on is before the request's prepared day"),
+                 ("in the future", {ID: dict(good, asked_on=str(future))}, (future,),
+                  f"entry {ID} field asked_on is after today"),
+                 ("another id asked after its deadline", {ID: good, "syn-other": {"asked_on": str(late),
+                                                                                  "reply_by": str(late_by)}},
+                  (late, late_by), "entry syn-other field asked_on is after its reply_by"),
+                 ("another id asked in the future", {ID: good, "syn-other": {"asked_on": str(future),
+                                                                             "reply_by": str(SOON)}},
+                  (future,), "entry syn-other field asked_on is after today"))
+        for what, value, hidden, needle in cases:
+            with self.subTest(what=what):
+                self.asks().write_text(json.dumps(value), encoding="utf-8")
+                for extra in ({}, {"before_reply_deadline": "Vote moved up."}):
+                    err = self.refused(needle, findings.publish, self.root, self.draft, "Pat Organizer", **extra)
+                    self.assertIn("reply-asks.json", err)
+                    for day in hidden:
+                        self.assertNotIn(str(day), err)
+                self.refused(needle, findings.record_asked, self.root, self.draft, str(TODAY), today=TODAY)
+                self.refused(needle, self.reply, "declined", on=TODAY, asked=prepared, text=None)
+                self.asks().unlink()
+        self.assertFalse(self.published().exists())
+        findings.record_asked(self.root, self.draft, str(prepared), today=TODAY)  # the bounds themselves are valid
+        self.assertEqual(findings.record_asked(self.root, self.draft, str(prepared), today=TODAY)["unchanged"], True)
+
+    def test_cli_an_impossible_asking_day_refuses_both_publish_forms_and_changes_nothing(self):
+        self.pending()
+        future = TODAY + timedelta(days=1)
+        self.asks().write_text(json.dumps({ID: {"asked_on": str(future), "reply_by": str(SOON)}}), encoding="utf-8")
+        before = self.tree()
+        for extra in ((), ("--before-reply-deadline", "Vote moved up.")):
+            with self.subTest(extra=extra):
+                refused = self.cli("finding", "publish", self.draft, "--directory", self.root, "--approved-by",
+                                   "Pat Organizer", *extra, returncode=1)
+                self.assertIn(f"entry {ID} field asked_on is after today", refused.stderr)
+                self.assertNotIn(str(future), refused.stdout + refused.stderr)
+                self.assertNotIn("Traceback", refused.stderr)
+        self.assertEqual(self.tree(), before)  # finding, publication log and asking record unchanged
+        self.assertFalse(self.published().exists())
+
     def test_finding_reply_must_use_the_day_in_the_asking_record(self):
         self.pending(prepared=TODAY - timedelta(days=3))
         asked = TODAY - timedelta(days=2)

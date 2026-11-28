@@ -1030,7 +1030,7 @@ def publish(root, draft_path, approved_by, now=None, before_reply_deadline=None)
         early = {"reply_by": str(waits_for), "reason": reason}
     response = document.get("agency_response")
     if isinstance(response, dict) and response.get("status") == "pending":  # a broken record refuses either way
-        asked = _reply_ask(root, draft["id"], response.get("reply_by"))
+        asked = _reply_ask(root, draft["id"], response, moment.astimezone().date())
     if before_reply_deadline is None and waits_for is not None:
         record = f"the asking record says you asked on {asked}" if asked else "no asking record exists"
         raise ValueError(f"publish refused: the agency was given until {waits_for} to reply and no reply is recorded; "
@@ -1523,9 +1523,10 @@ def reply_request(root, draft_path, by, today=None):
     return {"id": draft["id"], "status": "pending", "written": str(target)}
 
 
-def _reply_asks(root):
+def _reply_asks(root, today):
     """DF1125-04: every entry of private/reply-asks.json, validated ({} when the file is absent). A present file that
-    is not a regular, valid record refuses as a whole, naming the file, entry and field, never their content."""
+    is not a regular, valid record refuses as a whole, naming the file, entry and field, never their content. The
+    writer's bounds hold for every entry: asked_on is not after ``today`` and not after the entry's reply_by."""
     path = Path(root) / REPLY_ASKS
     if not os.path.lexists(path):
         return {}
@@ -1540,18 +1541,29 @@ def _reply_asks(root):
             if not isinstance(entry[field], str) or content.reply_day(entry[field]) is None:
                 raise _PathError(f"{path}: entry {finding_id} field {field} must be a real YYYY-MM-DD date; "
                                  "nothing was written")
+        asked = content.reply_day(entry["asked_on"])
+        if asked > today:
+            raise _PathError(f"{path}: entry {finding_id} field asked_on is after today; nothing was written")
+        if asked > content.reply_day(entry["reply_by"]):
+            raise _PathError(f"{path}: entry {finding_id} field asked_on is after its reply_by; nothing was written")
     return asks
 
 
-def _reply_ask(root, finding_id, reply_by):
+def _reply_ask(root, finding_id, response, today):
     """DF1125-04: the asked_on day in private/reply-asks.json for this finding, else None. The whole file is validated
-    first; an entry whose reply_by is not the draft's refuses without repeating either date."""
-    entry = _reply_asks(root).get(finding_id)
+    first; an entry whose reply_by is not the draft's, or whose asked_on is before the draft's prepared_on, refuses
+    without repeating any date. ``response`` is the draft's pending agency_response."""
+    entry = _reply_asks(root, today).get(finding_id)
     if entry is None:
         return None
-    if entry["reply_by"] != reply_by:
-        raise _PathError(f"{Path(root) / REPLY_ASKS}: entry {finding_id} field reply_by is not the draft's reply "
-                         "deadline; nothing was written")
+    path = Path(root) / REPLY_ASKS
+    if entry["reply_by"] != response.get("reply_by"):
+        raise _PathError(f"{path}: entry {finding_id} field reply_by is not the draft's reply deadline; "
+                         "nothing was written")
+    prepared = content.reply_day(response.get("prepared_on"))
+    if prepared is None or content.reply_day(entry["asked_on"]) < prepared:
+        raise _PathError(f"{path}: entry {finding_id} field asked_on is before the request's prepared day; "
+                         "nothing was written")
     return entry["asked_on"]
 
 
@@ -1576,12 +1588,12 @@ def record_asked(root, draft_path, asked_on, today=None):
         if not content.reply_day(prepared["prepared_on"]) <= asked <= content.reply_day(prepared["reply_by"]):
             raise ValueError(f"--asked-on: must be from the request's prepared day ({prepared['prepared_on']}) "
                              f"through its reply deadline ({prepared['reply_by']}); nothing was written")
-        before = _reply_ask(root, draft["id"], prepared["reply_by"])
+        before = _reply_ask(root, draft["id"], prepared, today)
         if before == str(asked):
             return {"id": draft["id"], "asked_on": before, "unchanged": True}
         if before is not None:
             raise ValueError(f"an asking record already says you asked on {before}; nothing was written")
-        asks = dict(_reply_asks(root))  # every entry validated before the file is rewritten
+        asks = dict(_reply_asks(root, today))  # every entry validated before the file is rewritten
         asks[draft["id"]] = {"asked_on": str(asked), "reply_by": prepared["reply_by"]}
         _write_private(root / REPLY_ASKS, dict(sorted(asks.items())), ".reply-asks-")
     return {"id": draft["id"], "asked_on": str(asked), "reply_by": prepared["reply_by"]}
@@ -1608,7 +1620,7 @@ def record_reply(root, draft_path, status, on, asked_on, text=None, record=None,
         prepared = content._agency_response(draft["agency_response"], "agency_response", _cited_hashes(draft), today)
         if not content.reply_day(prepared["prepared_on"]) <= asked <= content.reply_day(prepared["reply_by"]):
             raise ValueError("--asked-on: invalid date or date order")
-        recorded = _reply_ask(root, draft["id"], prepared["reply_by"])
+        recorded = _reply_ask(root, draft["id"], prepared, today)
         if recorded is not None and recorded != str(asked):
             raise ValueError(f"--asked-on {asked} is not the day in the asking record ({recorded}); "
                              "nothing was written")
