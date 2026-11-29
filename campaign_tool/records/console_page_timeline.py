@@ -16,7 +16,7 @@ from .outcomes import timeline as _tl
 from .outcomes.reading import esc
 
 PATHS = ("/timeline",)
-NAV = None  # the primary nav owns the Timeline link (console_layout.LINKS)
+NAV = None  # the Messages tab links here until it has its own page.
 PAGE_SIZE = 100
 PARAMS = ("agency", "month", "kind", "page")
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -126,7 +126,7 @@ def _marks(model, agency):
 
 
 def render(model, filters, page_rows=(), total=0):
-    out = [console_layout.start("Timeline: every agency", "Timeline"), "<h1>Timeline: every agency</h1>",
+    out = [console_layout.start("Timeline: every agency", "Messages"), "<h1>Timeline: every agency</h1>",
            "<p>Run %s. %s Nothing is fetched, sent or published.</p>" % (esc(model["run_id"]), esc(cb.LABEL))]
     if model["timeline"]["state"] != "ok":
         out.append('<p class="diag" role="status">%s</p>' % esc(UNAVAILABLE + " " + console_layout.unavailable_note(

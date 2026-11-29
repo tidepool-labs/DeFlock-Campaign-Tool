@@ -296,10 +296,10 @@ def _legend(model):
     return OTHER_LEGEND % c.law_package
 
 
-def _head(title, model, *, page_style="", fold_more=False):
+def _head(title, model, *, page_style=""):
     notes = ['<p class="diag" role="status">%s</p>' % esc(console_layout.unavailable_note(*console_layout.plain([k]), s.get("code")))
              for k, s in sources(model).items() if s["state"] != "ok"]
-    return [console_layout.start(title, "Agencies", page_style=page_style, fold_more=fold_more),
+    return [console_layout.start(title, "Requests", page_style=page_style),
             "<h1>%s</h1>" % esc(title), "<p>Run %s. %s Nothing is fetched, sent or published.</p>" % (
                 esc(model["run_id"]), esc(LABEL))] + _campaign_note(model) + notes
 
@@ -364,7 +364,7 @@ def _board_card(cells):
 
 
 def render_board(model, today, which="all"):
-    out = _head("Requests", model, page_style=BOARD_STYLE, fold_more=True)
+    out = _head("Requests", model, page_style=BOARD_STYLE)
     missing = console_layout.plain(k for k, s in sources(model).items() if s["state"] != "ok")
     if missing:
         out.insert(1, console_layout.sources_banner(missing))

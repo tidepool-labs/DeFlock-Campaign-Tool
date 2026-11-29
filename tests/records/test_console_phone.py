@@ -21,7 +21,7 @@ class PhoneLayout(unittest.TestCase):
         self.assertRegex(css, r"\.request-choice\{[^}]*min-height:44px")
         self.assertIn("main table{display:block;overflow-x:auto", css)  # a wide table scrolls itself, not the page
         self.assertIn("th,td{overflow-wrap:break-word}", css)  # columns are not squeezed to one letter
-        self.assertIn("flex-wrap:wrap", css)  # the menu is a few rows, not seven full-width lines
+        self.assertIn(".tabs{position:fixed;inset:auto 0 0", css)  # the tabs stay at the bottom on phones
         self.assertIn("overflow-wrap:anywhere", layout.STYLE)  # a long id wraps instead of widening the page
 
     def test_every_source_key_has_a_plain_name_and_every_code_a_sentence(self):

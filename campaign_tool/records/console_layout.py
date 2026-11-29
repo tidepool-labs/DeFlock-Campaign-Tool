@@ -1,18 +1,27 @@
 """Shared, asset-free layout for the private records console."""
 from .outcomes.reading import BANNER, esc
 
-LINKS = (("Home", "/"), ("Approvals", "/#decide"), ("Agencies", "/board"),
-         ("Calendar", "/calendar"), ("Timeline", "/timeline"), ("Library", "/documents"), ("Settings", "/settings"))
-MORE = (("Dashboard", "/dashboard"), ("Oversight", "/oversight"),
+# Use the existing read-only destinations until the dedicated Approve and Messages pages land.
+LINKS = (("Home", "/"), ("Requests", "/board"), ("Approve", "/#decide"), ("Messages", "/timeline"))
+MORE = (("Settings", "/settings"), ("Calendar", "/calendar"), ("Library", "/documents"),
+        ("Dashboard", "/dashboard"), ("Oversight", "/oversight"),
         ("Public updates", "/public-updates"), ("Packets", "/packets"), ("OCR pages", "/ocr-review"), ("Finding review", "/findings/review"), ("Automation", "/automation"), ("Jobs", "/jobs"),
         ("Drafts and next steps", "/next-steps"))
 STYLE = """
-*{box-sizing:border-box}body{margin:0;padding:1rem;background:white;color:#222;font:16px/1.5 system-ui,sans-serif;
-display:grid;grid-template-columns:11rem minmax(0,1fr);gap:1rem}
-body>header{grid-column:1/-1}body>header .notice{margin:0}
-.skip{position:absolute;left:-999px;display:inline-flex;align-items:center;min-height:44px}.skip:focus{position:static;grid-column:1/-1}
-.scroll{overflow-x:auto;max-width:100%}.side{display:flex;flex-direction:column;align-self:start;gap:.4rem}
-.side>a{display:block}.side .more{font-size:.85rem}.side .more a{display:inline}
+*{box-sizing:border-box}body{margin:0;padding:1rem;background:white;color:#222;font:16px/1.5 system-ui,sans-serif}
+body>header .notice{margin:0}
+.skip{position:absolute;left:-999px;display:inline-flex;align-items:center;min-height:44px}.skip:focus{position:static}
+.scroll{overflow-x:auto;max-width:100%}
+.tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:relative;z-index:2;
+    background:#f5f8fa;border-block:1px solid #c7d9e0;margin:1rem 0}
+.tabs>a,.tabs summary{display:flex;align-items:center;justify-content:center;min-height:64px;text-align:center;
+    font-weight:650;overflow-wrap:anywhere;text-decoration:none;color:#174b76}
+.tabs summary{cursor:pointer;list-style:none}.tabs summary::-webkit-details-marker{display:none}
+.tabs>a[aria-current=page],.tabs>a:hover,.tabs summary:hover,.tabs details[open]>summary{background:#deebf3}
+.tabs :focus-visible{outline-offset:-4px}
+.tab-menu{position:absolute;right:0;top:100%;width:min(24rem,100%);max-height:60vh;overflow:auto;overscroll-behavior:contain;
+    background:white;border:1px solid #c7d9e0;box-shadow:0 .4rem 1rem #0002}
+.tab-menu a{display:flex;align-items:center;min-height:44px;padding:.3rem .75rem;border-bottom:1px solid #e5edf2}
 main{min-width:0;overflow-wrap:anywhere}a{color:#174b76}a[aria-current=page]{font-weight:700}
 table{width:100%;border-collapse:collapse}th,td{padding:.25rem .5rem;text-align:left;vertical-align:top;
 border-bottom:1px solid #ccc;overflow-wrap:anywhere}pre,code,q{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -23,9 +32,11 @@ textarea,input[type=text]{width:100%;font:inherit}button{min-height:44px;padding
 # Phone layout (under 700 px): one column; every link, button, field and summary at least 44 px (about a thumb);
 # tables scroll inside themselves instead of squeezing every column to one letter or widening the page.
 MOBILE = (
-    'body{grid-template-columns:minmax(0,1fr)}.side{grid-column:1;flex-direction:row;flex-wrap:wrap;column-gap:.25rem}'
-    '.side a,.side .more a,main a{display:inline-flex;align-items:center;min-height:44px;min-width:44px}'
-    '.side>a{padding:0 .5rem}.side .more{flex-basis:100%;margin:0}'
+    'html{scroll-padding-bottom:calc(5rem + env(safe-area-inset-bottom))}'
+    'body{padding-bottom:calc(5rem + env(safe-area-inset-bottom))}'
+    '.tabs{position:fixed;inset:auto 0 0;margin:0;padding-bottom:env(safe-area-inset-bottom);font-size:.875rem}'
+    '.tab-menu{top:auto;bottom:100%;max-height:min(60vh,calc(100dvh - 5rem))}'
+    'main a{display:inline-flex;align-items:center;min-height:44px;min-width:44px}'
     'main a{margin-right:.25rem}summary{min-height:44px;padding:.6rem 0}'
     'main table{display:block;overflow-x:auto;max-width:100%}th,td{overflow-wrap:break-word}'
     'input:not([type=radio]):not([type=checkbox]):not([type=hidden]):not([type=submit]),select{min-height:44px}'
@@ -103,17 +114,16 @@ def more_links():
     return MORE + console_pages.nav_links()
 
 
-def nav(active=None, *, fold_more=False):
+def nav(active=None):
     def link(label, href):
         current = ' aria-current="page"' if label == active else ''
         return '<a href="%s"%s>%s</a>' % (esc(href), current, esc(label))
-    more = ' · '.join(link(*pair) for pair in more_links())
-    extra = ('<details class="more"><summary>More sections</summary><div>' + more + '</div></details>'
-             if fold_more else '<p class="more">More: ' + more + '</p>')
-    return '<nav aria-label="Sections" class="side">' + ''.join(link(*pair) for pair in LINKS) + extra + '</nav>'
+    more = ''.join(link(*pair) for pair in more_links())
+    extra = '<details class="more"><summary>More</summary><div class="tab-menu">' + more + '</div></details>'
+    return '<nav aria-label="Sections" class="tabs">' + ''.join(link(*pair) for pair in LINKS) + extra + '</nav>'
 
 
-def start(title, active=None, *, page_style="", fold_more=False):
+def start(title, active=None, *, page_style=""):
     """Opening shell for renderers that accumulate a list of body fragments."""
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -121,10 +131,10 @@ def start(title, active=None, *, page_style="", fold_more=False):
             '</title><style>' + STYLE + '</style><style media="(max-width:699px)">' + MOBILE +
             '</style>' + ('<style id="page-style">' + page_style + '</style>' if page_style else '') +
             '</head><body><a class="skip" href="#content">Skip to content</a>'
-            '<header><p class="notice">' + esc(BANNER) + '</p></header>' + nav(active, fold_more=fold_more) +
+            '<header><p class="notice">' + esc(BANNER) + '</p></header>' + nav(active) +
             '<main id="content" tabindex="-1">')
 
 
-def shell(title, body_html, active=None, *, page_style="", fold_more=False):
+def shell(title, body_html, active=None, *, page_style=""):
     """Wrap trusted renderer HTML and static page CSS; record text must already be escaped."""
-    return start(title, active, page_style=page_style, fold_more=fold_more) + body_html + END + '\n'
+    return start(title, active, page_style=page_style) + body_html + END + '\n'

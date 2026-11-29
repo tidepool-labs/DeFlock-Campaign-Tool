@@ -41,14 +41,14 @@ class HomeGoLiveTests(Base):
     def get(self, expected, client=None):
         status, _, page = (client or self.client).send("GET", "/")
         self.assertEqual(status, 200)
-        line = f'<p id="golive-status" role="status">{expected} <a href="/golive">Go-live</a></p>'
-        self.assertEqual(re.findall(r'<p id="golive-status"[^>]*>.*?</p>', page), [line])
-        self.assertLess(page.index(line), page.index('<section id="system">'))
-        badge = expected.split(" · ", 1)[0]
-        if expected == self.UNAVAILABLE:
-            badge = "Unknown — go-live status could not be loaded"
-        self.assertIn(f'<h3>Pipeline</h3><p>{badge}</p><a href="/golive">View go-live stages</a>', page)
-        return page.replace(line + "\n", "", 1).replace(f'<p>{badge}</p>', '', 1)
+        self.assertNotIn('of 22', page)
+        self.assertNotIn('golive-status', page)
+        self.assertNotIn('href="/golive"', page)
+        if expected != self.UNAVAILABLE:
+            code, _, internal = (client or self.client).send("GET", "/golive")
+            self.assertEqual(code, 200)
+            self.assertIn(expected.split(";", 1)[0], internal)
+        return page
 
     def test_c1_first_ordered_step_and_pipeline_count(self):
         """C1: The first planned item need not be the first unfinished ledger row."""
@@ -100,7 +100,5 @@ class HomeGoLiveTests(Base):
         self.assertEqual(re.findall(r'<section id="system">.*?</section>', page), [
             '<section id="system"><h2>System</h2><ul>'
             '<li><a href="/runs">Last run</a>: unknown</li>'
-            '<li><a href="/health">Health</a>: unknown</li>'
-            '<li><a href="/drafts?state=pending">Drafts waiting for a decision</a>: 3</li>'
-            '<li><a href="/health">Data age</a>: unknown</li></ul></section>'
+            '<li><a href="/drafts?state=pending">Drafts waiting for a decision</a>: 3</li></ul></section>'
         ])
