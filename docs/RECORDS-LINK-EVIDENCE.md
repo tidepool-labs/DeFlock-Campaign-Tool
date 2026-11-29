@@ -9,18 +9,20 @@ records link-evidence --project PROJECT --out NEW_FILE.json [--own-domain campai
 ```
 
 It reads the approval queue (read-only) and takes every pending tie decision, whatever run queued it. A tie that was
-already approved or rejected is never listed. It also reads a read-only snapshot of the ledger and, for each decision,
-the message date from the unmatched report of the run that queued it. It writes one new owner-only (0600) JSON file.
-An existing `--out` file is refused (`out_exists`) and left as it is. A busy ledger or queue, or an unsafe path, is
-refused with exit 2 and nothing is written. If the queuing run's report is missing, the message date is unknown and no
-request is left out by date.
+already approved or rejected is never listed. It also reads a read-only snapshot of the ledger; the message date is the
+ledger's receipt time, in the same order as the received-items register (earliest valid incoming mail time, else a
+unique parent message's mail time, else the earliest occurrence time; UTC day). Run reports are not read, so a re-tie
+queued by a later run keeps its date. It writes one new owner-only (0600) JSON file.
+An existing `--out` file is refused (`out_exists`) and left as it is. A busy ledger or queue is refused with exit 2 and
+nothing is written. If the ledger has no valid time for a message, its date is unknown and no request is left out by
+date.
 
 ## Signals per message
 
 | Signal | Meaning |
 |---|---|
 | `sender_kind` | `agency_portal`: the sender is under a records-portal host that only one agency uses. `records_portal`: the sender is under a portal host several agencies share, or on a known portal platform (the same vendor list the release-link register uses) that those agencies' hosts are on, so it cannot tell agencies apart. `own_mailbox` (a `--own-domain`), `other`, or `unknown` (no sender domain). Domains are never grouped by guessing from the number of labels. |
-| `reference` | The request's own reference appears in the message's verified Subject as complete reference tokens (so `R24-0117` is not found inside `R24-0117-02`), or, for a numbered reference of 5+ letters/digits, as one Subject token equal to it once punctuation is ignored. The Subject text itself is never copied into the report. |
+| `reference` | The request's own reference appears in the message's verified Subject as complete words (split on spaces; only opening `#([{<"'` and closing `.,;:!?)]}>"'` punctuation is stripped from a word's ends), so `R24-0117` is not found inside `R24-0117-02`, `R24-0117+02` or `R24-0117é`; or, for a numbered reference of 5+ letters/digits, as one plain-ASCII Subject word equal to it once punctuation is ignored. The Subject text itself is never copied into the report. |
 | dates | A request submitted after the message date is never a candidate (`later_requests_excluded` counts them). |
 
 ## Verdict

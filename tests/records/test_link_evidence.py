@@ -126,7 +126,7 @@ class LinkEvidenceTests(unittest.TestCase):
         row = self.report()[1][sha("ambiguous")]
         self.assertEqual((row["sender_kind"], row["verdict"], row["basis"]), ("records_portal", "SEVERAL", "records_portal"))
         self.assertEqual([c["request_id"] for c in row["candidates"]], ["req-b", "req-a", "req-c"])  # newest first
-        self.assertEqual(row["later_requests_excluded"], 1)  # req-late: the date comes from the queuing run's report
+        self.assertEqual(row["later_requests_excluded"], 1)  # req-late: the date is the ledger's receipt time
         self.assertFalse(row["not_a_response_candidate"])
 
     def test_single_agency_portal_sender_is_one_candidate_not_a_match(self):
@@ -158,6 +158,11 @@ class LinkEvidenceTests(unittest.TestCase):
         self.assertFalse(le.references("Re: R24-0117/02", "R24-0117"))
         self.assertTrue(le.references("Re: #R24-0117: update", "R24-0117"))
         self.assertTrue(le.references("about R24-0117.", "R24-0117"))
+        self.assertTrue(le.references("(R24-0117), ready", "R24-0117"))
+        for longer in ("R24-0117+02", "R24-0117\u00e9", "\u00e9R24-0117", "R24-0117\u00e902", "R24-0117_02"):
+            self.assertFalse(le.references("Re: %s status" % longer, "R24-0117"), longer)
+            row = le.message_evidence({}, [("older", "a", "R24-0117", "2041-01-01")], {}, "Re: %s status" % longer)
+            self.assertEqual(row["verdict"], "NONE", longer)
         self.assertTrue(le.references("Request PRR 2041 15 ready", "PRR 2041 15"))
         self.assertFalse(le.references("Request PRR 2041 150 ready", "PRR 2041 15"))
 
@@ -207,15 +212,63 @@ class LinkEvidenceTests(unittest.TestCase):
         self.assertEqual((code, err.strip()), (2, "records link-evidence: refused out_exists"))
         self.assertEqual(target.read_text(), written)
 
-    def test_a_missing_queuing_run_report_leaves_the_date_unknown_and_an_unsafe_one_refuses(self):
-        source = self.project / "run-outputs" / RUN_1 / "outcomes" / "unmatched-messages.json"
-        source.unlink()
-        row = self.report()[1][sha("ambiguous")]
-        self.assertEqual((row["received_date"], row["later_requests_excluded"]), (None, 0))
-        source.symlink_to(self.root / "elsewhere.json")
-        target = self.root / "x.json"
-        self.assertIn("link_evidence_source_unsafe", self.run_cli("--out", str(target))[2])
-        self.assertFalse(target.exists())
+    def test_the_message_date_is_the_ledger_receipt_time_not_a_run_report(self):
+        before = self.report()[0]
+        for run in (RUN_1, RUN_2):
+            (self.project / "run-outputs" / run / "outcomes" / "unmatched-messages.json").unlink()
+        report, rows = self.report()
+        self.assertEqual(report, before)  # the run reports are not read
+        self.assertEqual((rows[sha("ambiguous")]["received_date"], rows[sha("ambiguous")]["later_requests_excluded"]),
+                         ("2041-03-10", 1))
+        self.assertEqual((rows[sha("unknown")]["received_date"], rows[sha("unknown")]["later_requests_excluded"]),
+                         (None, 0))  # no ledger time: unknown, nothing left out by date
+
+    def test_a_re_tie_queued_by_a_later_run_keeps_the_trusted_date(self):
+        message = sha("ambiguous")
+        unmatched.append_link(self.project, message, "city", "req-b", "fictional reviewer")
+        link_hash = unmatched.current_link_rows(self.project)[0][message]["line_sha256"]
+        later = "run-c1-c"
+        outcomes = self.project / "run-outputs" / later / "outcomes"
+        outcomes.mkdir(parents=True, mode=0o700)
+        with store.ledger(self.project / "processing-v1" / "ledger.sqlite") as con:
+            tied = {"items": [{"request_id": "req-b", "original_sha256": message, "received_at": "2041-03-10"}]}
+            run_report = unmatched.collect(con, tied, run_id=later)
+        self.assertEqual(run_report["messages"], [])  # the later run's report omits the already-tied message
+        (outcomes / "unmatched-messages.json").write_text(json.dumps(run_report))
+        decision_id, created = unmatched.queue_relink(self.project, later, message, link_hash)
+        self.assertTrue(created)
+        before = self.tree()
+        row = next(r for r in self.report()[0]["messages"] if r["decision_id"] == decision_id)
+        self.assertEqual(self.tree(), before)
+        ids = [c["request_id"] for c in row["candidates"]]
+        self.assertEqual((row["decision"], row["source_run_id"], row["received_date"]), ("re-tie", later, "2041-03-10"))
+        self.assertNotIn("req-b", ids)  # the request it replaces
+        self.assertNotIn("req-late", ids)  # submitted after the message
+        self.assertEqual(row["later_requests_excluded"], 1)
+
+    def test_received_day_is_the_utc_day_of_a_valid_ledger_time_and_never_guessed(self):
+        database = self.project / "processing-v1" / "ledger.sqlite"
+        with store.ledger(database) as con:
+            self.assertEqual(le.received_day(con, sha("clear")), "2041-03-10")
+            self.assertIsNone(le.received_day(con, sha("unknown")))
+            con.execute("UPDATE mail_messages SET received_at='2041-03-09T23:30:00-08:00' WHERE eml_sha256=?",
+                        (sha("clear"),))
+            self.assertEqual(le.received_day(con, sha("clear")), "2041-03-10")  # UTC day, as the register uses
+            con.execute("UPDATE mail_messages SET received_at='2041-03-10 10:00' WHERE eml_sha256=?", (sha("clear"),))
+            self.assertIsNone(le.received_day(con, sha("clear")))  # a naive time is never guessed
+
+    def test_received_day_falls_back_to_a_unique_parent_then_the_occurrence_time(self):
+        with store.ledger(self.project / "processing-v1" / "ledger.sqlite") as con:
+            for label in ("attachment", "portal-file"):
+                con.execute("INSERT INTO originals(sha256,bytes,mime_detected,role,scope,preservation_status,provenance_json) "
+                            "VALUES(?,?,?,?,?,?,?)", (sha(label), 5, "application/pdf", "synthetic", "in_scope", "verified", "{}"))
+            con.execute("INSERT INTO occurrences VALUES('o1',?,'mail','m',NULL,NULL,'t','{}')", (sha("newsletter"),))
+            con.execute("INSERT INTO occurrences VALUES('o2',?,'attachment','p','o1','2041-04-01T00:00:00Z','t','{}')",
+                        (sha("attachment"),))
+            con.execute("INSERT INTO occurrences VALUES('o3',?,'portal','q',NULL,'2041-04-02T08:00:00Z','t','{}')",
+                        (sha("portal-file"),))
+            self.assertEqual(le.received_day(con, sha("attachment")), "2041-03-11")  # its one parent message's day
+            self.assertEqual(le.received_day(con, sha("portal-file")), "2041-04-02")  # no mail, no parent: occurrence
 
     def test_registered_as_a_records_command(self):
         self.assertEqual(cli.COMMANDS["link-evidence"], ("outcomes.link_evidence", "main"))
