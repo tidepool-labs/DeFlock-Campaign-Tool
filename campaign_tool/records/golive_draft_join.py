@@ -115,6 +115,10 @@ def check(export_root, name, queue_id, revision, max_age_hours=DEFAULT_MAX_AGE_H
         source = cs.SnapshotSource(pin, expected=_sealed_files(raw))  # parsed bytes must hash to the cited manifest
         queue = _rows(source.queue_rows(), "id")
         drafts = _rows(source.mail_drafts(), "queue_id")
+        # The queue is current by id; the placement projection is current by (id, revision).
+        # Never choose a winner by row order if either projection is ambiguous.
+        if len({r["id"] for r in queue}) != len(queue) or len({(d["queue_id"], d["revision"]) for d in drafts}) != len(drafts):
+            raise Unverified("export_rows_invalid")
         if cs.Pinner(export_root).historical_sealed(name) != (pin, raw):  # a swap or edit after we read is refused
             raise Unverified("export_changed")
         taken = _exported_at(pin)
