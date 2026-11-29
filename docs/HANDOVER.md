@@ -36,7 +36,9 @@ After the encrypted archive is copied over the approved channel, check it with t
 python3 -m campaign_tool verify --file ARCHIVE --expect-manifest-sha256 DIGEST
 ```
 
-A bare `verify` is only an integrity check: whoever can rewrite a member can rewrite the manifest in the same archive. Only the separately kept digest is tamper evidence. Details: [commands](BACKUP.md#commands), [limits and cautions](BACKUP.md#limits-and-cautions), [encrypted archives](BACKUP.md#encrypted-archives).
+A bare `verify` is only an integrity check: whoever can rewrite a member can rewrite the manifest in the same archive. Only the separately kept digest is tamper evidence. A matching digest proves the contents, but it does not show that the file you received is encrypted: a decrypted copy of the same archive passes the same check. Check that the `verify` report says `"encrypted": true`; if it does not, do not keep or pass on that file and ask for the encrypted one. Details: [commands](BACKUP.md#commands), [limits and cautions](BACKUP.md#limits-and-cautions), [encrypted archives](BACKUP.md#encrypted-archives).
+
+Both organizers run the campaign tool from the same code, or the incoming one from newer code. A copy that does not know a file the archive carries refuses the whole archive with `invalid_manifest: unsupported_member_path`: update the incoming copy and run `verify` again; never edit or unpack the archive by hand to get past it.
 
 Stop here if `verify` fails or the digest differs; make a new archive. Next: task 3.
 
