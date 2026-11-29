@@ -37,6 +37,7 @@ FAILED, MANUAL, EMPTY, OUTPUT, SANDBOX, ENGINE, STALE, MISMATCH, INCOMPLETE = _C
 # child fence; a receipt without any of them, or from another driver, is not stage 2 evidence.
 # Stage 9 likewise needs the fact-sheet driver's quote/citation and NOT FOUND checks, not just the replay steps.
 _STAGE_REQUIRED = {
+    "A1": ("rehearse_host_console", ("host_export", "private_listener", "selected_board", "listener_closed")),
     "A2": ("rehearse_export", ("build_import", "selected_run", "sealed_snapshot")),
     "2": ("rehearse_sync", ("prepare_mailbox", "failed_fetch_is_not_ok", "empty_fetch_is_not_ok", "sync_fetches_receipts",
                             "unreadable_status_warns", "delta_sees_new_message", "no_sends")),
