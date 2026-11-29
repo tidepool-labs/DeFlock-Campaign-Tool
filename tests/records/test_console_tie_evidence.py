@@ -116,9 +116,17 @@ class Pinned(_b.Apply):
         self.assertIn("Evidence is not available", section(self.get("/review?id=" + ident)))
 
     def test_an_unreadable_ledger_exports_no_evidence_and_the_page_says_so(self):
+        self.check_unavailable_export(ValueError("link_evidence_ledger_missing"))
+
+    def test_an_unexpected_reader_failure_never_takes_the_queue_model_down(self):
+        self.check_unavailable_export(KeyError("decision_id"))
+
+    def check_unavailable_export(self, fail):
         ident = self.tie()
-        model = self.export_with(ident, [], fail=ValueError("link_evidence_ledger_missing"))
+        model = self.export_with(ident, [], fail=fail)
         self.assertNotIn("link_evidence", model)
+        self.assertIn(self.pending_id, model["payloads"])  # the rest of the queue model is exported as before
+        self.assertEqual(sorted(model["link_payloads"][ident]), ["req-a", "req-b"])
         self.up()
         page = self.get("/review?id=" + ident)
         self.assertIn("Refresh the export to see it", section(page))

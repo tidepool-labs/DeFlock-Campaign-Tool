@@ -265,11 +265,12 @@ def _message_links(project):
 
 def _link_evidence(project):
     """{decision id: link-evidence row} for the pending ties (C2; sender + date hints only, read-only). None when the
-    evidence cannot be read: the review page then says it is unavailable, never 'no match'."""
+    evidence cannot be read: the review page then says it is unavailable, never 'no match'. Any failure of this advisory
+    reader is contained here, so it can never make the queue model (decisions, payloads) unavailable."""
     from .outcomes import link_evidence
     try:
         return {row["decision_id"]: row for row in link_evidence.load(project)["messages"]}
-    except (OSError, ValueError):
+    except Exception:
         return None
 
 
