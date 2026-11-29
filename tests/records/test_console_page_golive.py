@@ -63,7 +63,7 @@ class GoLivePageTests(Base):
         self.assertEqual({row["state"] for row in rows}, {"LIVE", "BUILT", "REHEARSED", "GATED", "BLOCKED"})
         self.assertEqual({row["live"]["status"] for row in rows}, {"report", "evidence", "missing"})
         html = self.get("/golive?view=fixture")
-        self.assertIn('<a href="/golive" aria-current="page">Go-live</a>', html)
+        self.assertIn('<h1>Go-live</h1>', html)
         main = self.main(html)
         self.assertEqual(main.findtext("./p[@role='status']"), "2 of 22 pipeline stages live")
         # Only stage 1 is LIVE with no remaining step; sync has no rehearsal.

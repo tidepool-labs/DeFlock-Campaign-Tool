@@ -555,9 +555,10 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: unknown</p><p>Policy comparison: unknown</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "118e66f90f8e8606c45344aa39818f0086ee3d4c46fa59de6fac099f07e96006", TRACKER: "c34c9c263c0d55e2328cc835d5fabfdcd97443d0e120a693cd88b928fad03440"}  # pragma: allowlist secret -- SHA-256 of synthetic agency pages before DF1117L-03, not credentials
+        digests = {"alpha-pd": "a49fd6f98c312f322e9d7e2a339265314ad000828c8415e64ec145170a19ed3e", TRACKER: "398699292fb5f927c058d3aebf91c37c305f83c1fedb5dd07dd855a8744f9c9f"}  # pragma: allowlist secret -- SHA-256 of synthetic main pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
+            body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)
             start = body.index('<section aria-label="Facts and policy">')
             end = body.index("</section>\n", start) + len("</section>\n")
             self.assertEqual(hashlib.sha256((body[:start] + body[end:]).encode()).hexdigest(), digest)

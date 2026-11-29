@@ -24,7 +24,7 @@ NEXT = {"next-site-update": ("site-update", "site"), "next-social-post": ("socia
 HOME_STYLE = """
 #home-overview{background:#edf4f6;border:1px solid #c7d9e0;border-radius:.75rem;padding:.75rem;margin:1rem 0}
 #home-overview>h2{font-size:1rem;margin:0 0 .5rem;color:#29475b}
-.home-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}
+.home-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
 .home-card{display:flex;flex-direction:column;align-items:flex-start;background:white;color:#122a3a;
     border:1px solid #c7d9e0;border-radius:.5rem;padding:.65rem}
 .home-card h3,.home-card p{margin:0}.home-card h3{font-size:1rem}.home-card p{margin-bottom:.35rem}
@@ -41,9 +41,7 @@ HOME_STYLE = """
     #decide th:first-child{width:20%}#decide th:nth-child(3){width:15%}#decide th:last-child{width:34%}
     #decide .decision-action{padding:.35rem}
 }
-.side details.more summary{cursor:pointer;font-weight:650}.side details.more div{margin:.2rem 0}
-@media(max-width:980px){.home-cards{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:699px){main h1{margin:.1rem 0 .5rem}.side details.more{font-size:1rem}}
+@media(max-width:699px){main h1{margin:.1rem 0 .5rem}.home-cards{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:360px){
     #home-overview{margin-top:.5rem;padding:.5rem}
     .home-cards{gap:.375rem}
@@ -83,6 +81,8 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
     try:
         board = cb.load(project, run_id)
         model["received"] = board["received"]
+        model["deadlines"] = board["deadlines"]
+        model["refusals"] = board["refusals"]
         model["deadlines"] = board["deadlines"]
         model["refusals"] = board["refusals"]
         model["waiting"] = ({"state": "ok", "rows": waiting_rows(board, model["now"].date()), "reminders": model["reminders"],
@@ -337,7 +337,7 @@ def unavailable_sources(model):
     return [k for k in keys if not (k == "waiting" and "timeline" in keys)]
 
 
-# ---- System: one line per source for a phone screen (DFCON17-12); each item fails alone as "unknown" --------
+# Existing run and draft history shortcuts; monitoring lives on its internal pages.
 
 def _guard(read, *args):
     """A source's (html, link) or None; any fault of that one source leaves it unknown and the others untouched."""
@@ -345,11 +345,6 @@ def _guard(read, *args):
         return read(*args)
     except Exception:  # noqa: BLE001 - deliberate: a System item must never take Home down or hide its siblings
         return None
-
-
-def _as_of(options):
-    from . import admin_panel
-    return admin_panel.parse_as_of(options.get("as_of"))[0]
 
 
 def _last_run(options):
@@ -365,34 +360,6 @@ def _last_run(options):
     return esc(text), "/run?id=" + urllib.parse.quote(report["run_id"])
 
 
-def _health(options, pin, analysis_root):
-    from . import console_page_health
-    report, _fault = console_page_health.assessment(options, pin, analysis_root, _as_of(options))
-    return esc(console_page_health.verdict(report.get("checks", []))), "/health"
-
-
-def _data_age(options, pin, stale_hours):
-    from . import console_data_age
-    if pin is None:
-        return None  # live project data: no export time, and nothing says it is fresh
-    now = _as_of(options)
-    figure = getattr(console_data_age, "_export_label", None)  # DFCON17-05's figure, when present
-    if callable(figure):
-        label = figure(pin, options.get("run_report_path"), now, stale_hours or console_data_age.DEFAULT_STALE_HOURS)
-        return None if label == "Data age: unknown" else label.removeprefix("Data from "), "/health"
-    exported = datetime.fromisoformat(pin.exported_at)
-    if exported.tzinfo is None or exported > now:
-        return None
-    return "exported %s (%d h ago)" % (exported.astimezone(console_data_age.PACIFIC).strftime("%H:%M PT, %Y-%m-%d"),
-                                       (now - exported) // timedelta(hours=1)), "/health"
-
-
-def system_sources(options, pin, analysis_root, stale_hours):
-    """The System items that read beyond the loaded Home model (run history, health, export age)."""
-    return {"run": _guard(_last_run, options), "health": _guard(_health, options, pin, analysis_root),
-            "age": _guard(_data_age, options, pin, stale_hours)}
-
-
 def _pending_drafts(queue):
     """The /drafts?state=pending count from the same queue reader and row projection; a fault is unknown, never 0."""
     from . import console_page_drafts
@@ -404,41 +371,17 @@ def _pending_drafts(queue):
         return None
 
 
-def _golive(run_report_path, now):
-    from . import console_page_golive, golive_catalog, golive_evidence, golive_ledger, golive_next
-
-    target = co._target(run_report_path)
-    if target is None:
-        return None
-    reports = console_page_golive._reports(target / "reports", now)
-    evidence = golive_evidence.load(target / "golive-evidence")
-    rows = golive_ledger.build(reports, evidence, now)
-    steps = golive_next.plan(rows)
-    next_step = "No planned actions."
-    if steps:
-        first = steps[0]
-        stage = first["stage"]
-        next_step = "Next: %s — %s for stage %s (%s)." % (
-            first["owner"], golive_next._ACTION_TEXT[first["action"]], stage, golive_catalog.STAGES[stage].label)
-    return (f"{golive_ledger._summary(rows)}; {golive_ledger.proof_summary(golive_ledger.proven_count(rows))}",
-            next_step)
-
-
 def render_system(model):
-    sources = model.get("system") or {}
     drafts = _pending_drafts(model.get("queue") or {})
-    items = (("Last run", sources.get("run") or (None, "/runs")),
-             ("Health", sources.get("health") or (None, "/health")),
-             ("Drafts waiting for a decision", (drafts, "/drafts?state=pending")),
-             ("Data age", sources.get("age") or (None, "/health")))
+    items = (("Last run", model.get("last_run") or (None, "/runs")),
+             ("Drafts waiting for a decision", (drafts, "/drafts?state=pending")))
     return '<section id="system"><h2>System</h2><ul>%s</ul></section>' % "".join(
         '<li><a href="%s">%s</a>: %s</li>' % (esc(link), esc(label), "unknown" if value is None else value)
         for label, (value, link) in items)
 
 
-def render_overview(pipeline, overdue, decisions):
+def render_overview(overdue, decisions):
     cards = (
-        ("Pipeline", pipeline or "Unknown — go-live status could not be loaded", "/golive", "View go-live stages"),
         ("Overdue requests", "Unknown — request data is incomplete" if overdue is None else f"{overdue} marked overdue",
          "/board?filter=overdue", "View overdue requests"),
         ("Needs your decision", "Unknown — some decision sources could not be loaded" if decisions == "unknown"
@@ -465,15 +408,11 @@ def render_home(model, token):
                if waiting["state"] == "ok" and "received" not in missing else None)
     waiting_count = ("%d waiting on agencies (%d overdue)" % (len(waiting["rows"]), overdue)
                      if overdue is not None else "waiting on agencies: unknown")
-    golive = model.get("golive")
-    out = ["<h1>Home</h1>", render_overview(golive[0] if golive else None, overdue, decision_count)]
+    out = ["<h1>Home</h1>", render_overview(overdue, decision_count)]
     if missing:
         out.append(console_layout.sources_banner(console_layout.plain(missing)))
     out.append('<p role="status" id="approval-anchor">%s</p>' % esc(approval_anchor_status.paragraph(
         model.get("approval_anchor", "unknown"), model.get("approval_anchor_pinned", True))))
-    if "golive" in model:  # The Home route supplies this request-scoped observation.
-        status = " · ".join(golive) if golive else "Go-live status unavailable."
-        out.append('<p id="golive-status" role="status">%s <a href="/golive">Go-live</a></p>' % esc(status))
     out += [render_system(model),
            '<p role="status">%s need your decision · %s due in the next 7 days · %s</p>' % (decision_count, week_count, waiting_count)
            + ('<p role="status" class="diag">%d open request%s no usable due date, so the 7-day count may be low.</p>' % (
@@ -557,7 +496,7 @@ def render_home(model, token):
         else:
             out.append("<p>%s: source not connected yet (%s).</p>" % (kind, code))
     out.append('</details>')
-    return console_layout.shell("Home", "\n".join(out), "Home", page_style=HOME_STYLE, fold_more=True)
+    return console_layout.shell("Home", "\n".join(out), "Home", page_style=HOME_STYLE)
 
 
 
@@ -574,8 +513,6 @@ def serve(handler):
         return True
     model["findings_configured"] = getattr(handler.server, "analysis_root", None) is not None
     model["site_prs"] = site_prs.read(handler)  # independent of the timeline and queue
-    model["system"] = system_sources(options, handler.pin, getattr(handler.server, "analysis_root", None),
-                                     getattr(handler.server, "stale_hours", None))
-    model["golive"] = _guard(_golive, options.get("run_report_path"), model["now"])
+    model["last_run"] = _guard(_last_run, options)
     handler._send(200, render_home(model, handler.csrf_token()))
     return True

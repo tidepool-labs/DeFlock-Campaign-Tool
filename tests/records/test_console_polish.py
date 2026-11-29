@@ -101,7 +101,7 @@ class LandmarkAndNavTests(ServerCase):
 
     def test_phone_nav_targets_are_44px_and_dashboard_tables_scroll(self):
         _, _, page = self.get("/")
-        self.assertRegex(page, r"max-width:699px\)\">[^<]*\.side a[^<]*min-height:44px")
+        self.assertIn('.tabs>a,.tabs summary{display:flex;align-items:center;justify-content:center;min-height:64px', page)
         _, _, dash = self.get("/dashboard")
         self.assertIn(".scroll{overflow-x:auto", dash)
         self.assertRegex(dash, r'<div class="scroll"[^>]*><table>')

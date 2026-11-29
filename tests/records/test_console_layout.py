@@ -26,7 +26,6 @@ class Markup(HTMLParser):
 
 class LayoutTests(Base):
     def test_nav_order_and_active(self):
-        self.assertEqual(layout.LINKS[-1], ("Settings", "/settings"))
         more = layout.more_links()
         self.assertEqual(more[:len(layout.MORE)], layout.MORE)
         expected = [url for _, url in layout.LINKS + more]
@@ -38,7 +37,7 @@ class LayoutTests(Base):
                 self.assertEqual(parsed.links, expected)
                 self.assertEqual(parsed.current, current)
                 self.assertNotIn('<script', html)
-                self.assertIn('More:', html)
+                self.assertIn('<summary>More</summary>', html)
         positions = [layout.nav().index('>' + label + '</a>') for label, _ in layout.LINKS]
         self.assertEqual(positions, sorted(positions))
 

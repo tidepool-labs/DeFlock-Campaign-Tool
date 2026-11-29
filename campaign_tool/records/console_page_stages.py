@@ -8,7 +8,7 @@ from .console_page_runs import UNAVAILABLE
 from .outcomes.reading import esc
 
 PATHS = ("/stages",)
-NAV = ("Go-live stages", 15)
+NAV = None
 COLUMNS = (
     ("stage", "Stage"), ("name", "Name"), ("state", "State"),
     ("last_proven_run", "Last proven run"), ("runs_since_last_proof", "Runs since proof"),
@@ -96,5 +96,5 @@ def serve(handler):
         return False
     since = parse_qs(query, keep_blank_values=True).get("since", ())
     body = _evidence(handler.options.get("run_report_path"), since)
-    handler._send(200, console_layout.shell(NAV[0], INTRO + body, active=NAV[0]))
+    handler._send(200, console_layout.shell("Go-live stages", INTRO + body))
     return True
