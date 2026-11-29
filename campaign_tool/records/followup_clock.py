@@ -240,13 +240,14 @@ def _tie_hold_reason(row, waiting):
 
 def _offered_pairs(ties):
     """The (agency id, ledger request id) choices stored on the pending tie decisions themselves (what the person is
-    offered in the console); None when any decision's stored choices are malformed."""
+    offered in the console); None when any decision's stored choices are malformed. Every tie writer stores
+    ``evidence.candidates`` as a list (empty when nothing matched), so a missing key is malformed, never "no choice"."""
     pairs = set()
     for tie in ties:
-        evidence = tie.get("evidence")
-        candidates = evidence.get("candidates", []) if isinstance(evidence, dict) else None
-        if not isinstance(candidates, list):
+        evidence = tie.get("evidence") if isinstance(tie, dict) else None
+        if not isinstance(evidence, dict) or not isinstance(evidence.get("candidates"), list):
             return None
+        candidates = evidence["candidates"]
         for c in candidates:
             if not (isinstance(c, dict) and isinstance(c.get("agency_id"), str) and isinstance(c.get("request_id"), str)):
                 return None
@@ -266,12 +267,13 @@ def tie_candidates(project):
         if not ties:
             return frozenset()
         offered = _offered_pairs(ties)
+        if offered is None:
+            return None  # Malformed stored choices: fail closed before recomputing anything from them.
         report = link_evidence.load(project)
-    except (ValueError, OSError):
-        return None
-    if offered is None:
-        return None
-    return frozenset(offered | {(c["agency_id"], c["request_id"]) for m in report["messages"] for c in m["candidates"]})
+        recomputed = {(c["agency_id"], c["request_id"]) for m in report["messages"] for c in m["candidates"]}
+    except (ValueError, OSError, AttributeError, TypeError, KeyError):
+        return None  # Any reader failure fails closed: every ledger-known request is held.
+    return frozenset(offered | recomputed)
 
 
 def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None):

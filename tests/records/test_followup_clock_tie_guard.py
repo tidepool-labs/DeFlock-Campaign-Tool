@@ -140,12 +140,59 @@ class QueueTieHold(Base):
                                         {"agency_key": "ag2", "request_id": "R-2", "reason": fc.TIE_EVIDENCE_UNAVAILABLE}])
         self.assertEqual((plan["candidates"], plan["tie_evidence_unavailable"]), ([], True))
 
-    def test_malformed_stored_choices_fail_closed(self):
+    def mutate_stored_tie(self, change):
+        """Edit the one stored tie decision in the real approval journal (a fictional malformed shape)."""
+        path = self.root / "approvals" / "queue.jsonl"
+        event = json.loads(path.read_bytes())
+        change(event["snapshot"])
+        path.write_text(json.dumps(event) + "\n")
+
+    def assert_every_ledger_request_held(self):
+        path = self.root / "approvals" / "queue.jsonl"
+        before = path.read_bytes()
+        self.assertIsNone(fc.tie_candidates(self.root))
+        plan = self.plan_cli()
+        self.assertEqual(path.read_bytes(), before)  # plan is read-only
+        self.assertEqual((plan["candidates"], plan["tie_evidence_unavailable"]), ([], True))
+        self.assertEqual(plan["held"], [{"agency_key": "ag1", "request_id": "R-1", "reason": fc.TIE_EVIDENCE_UNAVAILABLE},
+                                        {"agency_key": "ag2", "request_id": "R-2", "reason": fc.TIE_EVIDENCE_UNAVAILABLE}])
+        out = fc.queue_followups(self.root, RUN)
+        self.assertEqual((out["created"], out["skipped_tie_pending"], out["tie_evidence_unavailable"]), (0, 2, True))
+        self.assertEqual(self.drafts(), [])
+
+    def test_malformed_stored_choices_fail_closed_through_plan_and_queue(self):
+        shapes = {
+            "missing candidates key": lambda snap: snap["evidence"].pop("candidates"),
+            "non-object evidence": lambda snap: snap.update(evidence=["malformed"]),
+            "explicit null candidates": lambda snap: snap["evidence"].update(candidates=None),
+            "choice without a request id": lambda snap: snap["evidence"].update(candidates=[{"agency_id": "ag2"}]),
+        }
+        for label, change in shapes.items():
+            with self.subTest(label):
+                self.setUp()
+                self.ledger(sender="Desk <nobody@unrelated.example>")
+                self.queue_tie([{"agency_id": "ag1", "request_id": "r1", "why": "fictional stored choice"}])
+                self.mutate_stored_tie(change)
+                self.assertEqual(len(aq.load_queue(self.root)), 1)
+                self.assert_every_ledger_request_held()
+
+    def test_an_explicit_empty_choice_list_is_valid(self):
+        self.ledger(sender="Desk <nobody@unrelated.example>")  # sender/date evidence: NONE
+        self.queue_tie([])
+        self.assertEqual(fc.tie_candidates(self.root), frozenset())
+        plan = self.plan_cli()
+        self.assertEqual(([c["agency_key"] for c in plan["candidates"]], plan["held"]), (["ag1", "ag2"], []))
+        self.assertFalse(plan["tie_evidence_unavailable"])
+        out = fc.queue_followups(self.root, RUN)
+        self.assertEqual((out["created"], out["skipped_tie_pending"]), (2, 0))
+
+    def test_malformed_choices_never_reach_the_evidence_recomputation(self):
         self.ledger()
         self.queue_tie()
-        tie = dict(aq.load_queue(self.root)[0], evidence={"candidates": [{"agency_id": "ag2"}]})
-        with mock.patch.object(fc.approval_queue, "load_queue", return_value=[tie]):
+        self.mutate_stored_tie(lambda snap: snap.update(evidence=["malformed"]))
+        with mock.patch("campaign_tool.records.outcomes.link_evidence.load") as load:
             self.assertIsNone(fc.tie_candidates(self.root))
+        load.assert_not_called()
 
     def test_pending_tie_without_a_readable_ledger_holds_every_ledger_request(self):
         self.queue_tie()  # no ledger: the evidence cannot be read

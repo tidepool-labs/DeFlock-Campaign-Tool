@@ -82,7 +82,8 @@ formal-notice draft until that tie is decided (approved, rejected or re-tied); t
 `skipped_tie_pending` and `records followups plan` prints the same count plus a `held` list naming each held request
 (`agency_key`, `request_id`, `reason`; a recorded-reply hold is listed there too). The match is on the agency and the ledger
 request id (`ledger_request_id` in the register), so a tracker-only row is never held this way. When tie decisions are
-pending but their choices or evidence cannot be read (malformed stored choices, ledger missing or busy, tracker
+pending but their choices or evidence cannot be read (malformed stored choices - `evidence` must be an object whose
+`candidates` is a list, an empty list being valid, checked before any evidence is recomputed - ledger missing or busy, tracker
 unreadable), every request the ledger knows is held and the summary says `tie_evidence_unavailable: true`. With no pending tie decision the ledger is not opened and
 nothing changes. A draft already queued is never withdrawn or edited. `reminder_status` takes the same `waiting` set and
 shows `A reply may be waiting to be tied; decide that first` (or `Pending message ties could not be checked`); the console
