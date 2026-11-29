@@ -21,9 +21,15 @@ def _report_proofs(reports):
             return False
         if stage["name"] == "adoption":
             counts = stage["counts"]
-            return (stage["status"] == "ok" and counts["output"] > 0
-                    and counts["output"] == counts["input"]
-                    and not (counts["failed"] or counts["skipped"]))
+            if (stage["status"] != "ok" or stage.get("error_code") or counts["failed"]
+                    or counts["output"] <= 0 or counts["output"] + counts["skipped"] != counts["input"]):
+                return False
+            # stage_adoption counts only two kinds of skips: prior adoption and
+            # coded gaps. A complete GAP_NONE partition rules out the latter.
+            # Legacy reports without a partition still need zero skips.
+            if "outcomes" not in stage:
+                return counts["skipped"] == 0
+            return stage["outcomes"] == [{"code": "GAP_NONE", "count": counts["input"]}]
         return True
 
     filtered = [dict(report, stages=[stage for stage in report["stages"] if eligible_stage(stage)])

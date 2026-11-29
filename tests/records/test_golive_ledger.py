@@ -479,6 +479,27 @@ class GoLiveLedgerTests(unittest.TestCase):
         self.write_record(record("8", "live"))
         self.assertEqual(self.loaded()["8"], row("8", "Digest gates", live=RECEIPT, state="LIVE"))
 
+    def test_mixed_new_and_previously_adopted_requires_an_explicit_gap_free_partition(self):
+        # A growing mailbox still proves new adoption; unknown skips, coded gaps
+        # (even accepted ones), idle work and an unaccounted input do not.
+        for count, new, skipped, code, want in (
+            (3, 1, 2, "GAP_NONE", REPORT), (3, 1, 2, None, NOT_POSITIVE),
+            (3, 1, 2, "GA_OTHER", NOT_POSITIVE), (3, 1, 2, "GB_OTHER", NOT_POSITIVE),
+            (3, 0, 3, "GAP_NONE", NOT_POSITIVE), (4, 1, 2, "GAP_NONE", NOT_POSITIVE),
+        ):
+            with self.subTest(count=count, new=new, code=code):
+                data = report()
+                set_stage(data, "adoption", count=count, output=new, skipped=skipped)
+                stage = next(s for s in data['stages'] if s['name'] == 'adoption')
+                if code:
+                    stage['outcomes'] = [dict(code=code, count=count)]
+                    if code != 'GAP_NONE':
+                        data['needs_g'] = [dict(stage='adoption', code='ADOPTION_CODED_GAPS', severity='action', count=count)]
+                        if code == 'GB_OTHER':
+                            data['needs_g'].append(dict(stage='adoption', code='ADOPTION_UNACCEPTED_GAP', severity='action', count=count))
+                self.write_report(data)
+                self.assertEqual(self.loaded()['7']['live'], want)
+
     def test_c5_older_positive_adoption_survives_newer_idle_and_test_runs(self):
         """C5: Keep the old positive run ID, never a newer idle or test proof."""
         data = report()
