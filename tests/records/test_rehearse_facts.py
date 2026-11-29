@@ -55,6 +55,24 @@ def cite(**fields):
     return lambda d: first_statement(d, RIDGE, "retention")["citation"].update(fields)
 
 
+def shift_lines(by):  # the right page, the wrong (or a non-existent) line
+    def edit(document):
+        citation = first_statement(document, RIDGE, "retention")["citation"]
+        citation.update(line_start=citation["line_start"] + by, line_end=citation["line_end"] + by)
+    return edit
+
+
+def duplicate(document):  # a second Creek sheet with an invented statement, placed before the valid one
+    fake = copy.deepcopy(sheet(document, CREEK))
+    fake["fields"]["camera_count"]["statements"][0]["quote"] = "The department operates 40 ALPR cameras."
+    document["agencies"].insert(0, fake)
+
+
+def other_unit(document):  # own document digest, but the text unit of the other agency's document
+    other = first_statement(document, CREEK, "camera_count")["citation"]
+    cite(**{k: other[k] for k in ("unit_id", "text_sha256", "payload_sha256")})(document)
+
+
 FILE_BREAKS = (  # (code, the believable bug, edit of the parsed agency-factsheets.json)
     ("FACTSHEETS_INVALID", "wrong schema", lambda d: d.update(schema="x")),
     ("FACTSHEETS_INVALID", "stale run id", lambda d: d.update(run_id="run_x")),
@@ -71,6 +89,11 @@ FILE_BREAKS = (  # (code, the believable bug, edit of the parsed agency-factshee
      lambda d: cite(document_sha256=sheet(d, CREEK)["document_sha256s"][0])(d)),
     ("FACT_PAGE_MISMATCH", "wrong page", cite(page=2)),
     ("FACT_PAGE_MISMATCH", "no line range", cite(line_start=None)),
+    ("FACT_LINES_NOT_SOURCE", "right page, cited line holds another sentence", shift_lines(1)),
+    ("FACT_LINES_NOT_SOURCE", "right page, cited line past the end of the page", shift_lines(50)),
+    ("FACT_LINES_NOT_SOURCE", "own document digest, other document's text unit", other_unit),
+    ("FACT_LINES_NOT_SOURCE", "no text unit cited", cite(unit_id=None)),
+    ("FACTSHEET_DUPLICATE_AGENCY", "duplicate sheet with an invented statement before the valid one", duplicate),
     ("FACT_INVENTED", "borrowed from the other agency", borrow),
     ("FACT_INVENTED", "a field the document never mentions", invent),
 )
@@ -158,8 +181,18 @@ class RehearseFactsTests(unittest.TestCase):
             field(report, RIDGE, "outside_sharing").update(status="NOT FOUND", statements=[])
             return report
 
+        def edited(edit):
+            def collect(*args, **kwargs):
+                report = original(*args, **kwargs)
+                edit(report)
+                return report
+            return collect
+
         for collect, code, step in ((borrowing, "FACT_INVENTED", "silent_fields_not_found"),
-                                    (dropping, "FACT_STATEMENT_MISSING", "statements_quote_source")):
+                                    (dropping, "FACT_STATEMENT_MISSING", "statements_quote_source"),
+                                    (edited(duplicate), "FACTSHEET_DUPLICATE_AGENCY", "write_factsheets"),
+                                    (edited(shift_lines(1)), "FACT_LINES_NOT_SOURCE", "statements_quote_source"),
+                                    (edited(shift_lines(50)), "FACT_LINES_NOT_SOURCE", "statements_quote_source")):
             with self.subTest(code=code), patch.object(factsheets, "collect", collect):
                 result = driver.run(self.fresh())
             self.assertEqual((result["codes"], result["steps"][-1]["name"]), ([code], step))

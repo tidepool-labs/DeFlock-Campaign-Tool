@@ -67,10 +67,10 @@ def _stage(report, name):
     return next((s for s in report["stages"] if s["stage"] == name), {})
 
 
-def _query(project, sql):
+def _query(project, sql, args=()):
     db = sqlite3.connect("file:%s?mode=ro" % (project / "processing-v1" / "ledger.sqlite"), uri=True)
     try:
-        return db.execute(sql).fetchall()
+        return db.execute(sql, args).fetchall()
     finally:
         db.close()
 
@@ -82,7 +82,10 @@ def _sheets(ctx):
           and sheets.get("review_required") is True and sheets.get("semantic_acceptance") is False
           and sheets.get("publication_ready") is False and type(sheets.get("agencies")) is list
           and all(type(a) is dict for a in sheets["agencies"]), "FACTSHEETS_INVALID")
-    return path, {a.get("agency_id"): a for a in sheets["agencies"]}
+    ids = [a.get("agency_id") for a in sheets["agencies"]]
+    _need(len(ids) == len(set(ids)), "FACTSHEET_DUPLICATE_AGENCY")  # exactly one sheet per agency, never last-wins
+    _need(set(ids) == {a[0] for a in _AGENCIES}, "FACTSHEET_AGENCY_MISSING")
+    return path, dict(zip(ids, sheets["agencies"]))
 
 
 def _fields(sheet):
@@ -130,7 +133,6 @@ def _extract_text(ctx):
 def _write_factsheets(ctx):
     _need(_stage(ctx["report"], "outputs").get("status") == "ok", "OUTPUTS_NOT_OK")
     path, by_id = _sheets(ctx)
-    _need(set(by_id) == {a[0] for a in _AGENCIES}, "FACTSHEET_AGENCY_MISSING")
     joins = _query(ctx["project"], "SELECT original_sha256, agency_id, request_id FROM joins WHERE status='typed'")
     expected = {(digest, agency, agency + "-req") for agency, digest in ctx["documents"].items()}
     _need(len(joins) == len(expected) and set(joins) == expected, "FIXTURE_JOIN_MISMATCH")
@@ -157,7 +159,31 @@ def _statements_quote_source(ctx):
             start, end = cite.get("line_start"), cite.get("line_end")
             _need(cite.get("page") == 1 and type(start) is int and type(end) is int and 1 <= start <= end,
                   "FACT_PAGE_MISMATCH")
+            _need(_cited_text(ctx, cite, digest, start, end) == lines[line], "FACT_LINES_NOT_SOURCE")
     return [ctx["directory"] / "agency-factsheets.json"]
+
+
+def _cited_text(ctx, cite, digest, start, end):
+    """The cited lines of the cited extracted unit, read from this project's evidence store, joined like the writer.
+
+    The unit must belong to ``digest`` and sit on the cited page; its payload file must hash to the cited digest and its
+    text to the unit's text hash. None when anything does not bind or the range runs past the unit's last line.
+    """
+    unit_id, payload = cite.get("unit_id"), cite.get("payload_sha256")
+    if type(unit_id) is not str or type(payload) is not str or len(payload) != 64 \
+            or any(c not in "0123456789abcdef" for c in payload):
+        return None
+    rows = _query(ctx["project"], "SELECT original_sha256, derived_path, text_sha256 FROM units WHERE id=?", (unit_id,))
+    if len(rows) != 1 or rows[0][0] != digest or Path(rows[0][1]).name != payload or rows[0][2] != cite.get("text_sha256"):
+        return None
+    raw = (ctx["project"] / "processing-v1" / "artifacts" / "evidence" / payload).read_bytes()
+    unit = json.loads(raw) if hashlib.sha256(raw).hexdigest() == payload else None
+    if type(unit) is not dict or type(unit.get("text")) is not str or type(unit.get("locator")) is not dict \
+            or hashlib.sha256(unit["text"].encode()).hexdigest() != rows[0][2] \
+            or {unit["locator"].get(k) for k in ("page", "page_no") if k in unit["locator"]} != {cite.get("page")}:
+        return None
+    text = unit["text"].splitlines()
+    return " ".join(line.strip() for line in text[start - 1:end]) if end <= len(text) else None
 
 
 def _silent_fields_not_found(ctx):
