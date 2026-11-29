@@ -23,14 +23,14 @@ def sha(label):
 
 # label -> (sender address, Subject or None, received day)
 MESSAGES = {
-    "clear": ("noreply@nextrequest.com", SUBJECT_CLEAR, "2041-03-10"),
-    "ambiguous": ("noreply@nextrequest.com", "Your request has a new message", "2041-03-10"),
-    "agency-portal": ("notices@county.govqa.us", "Request status changed", "2041-03-12"),
+    "clear": ("noreply@portalco.example", SUBJECT_CLEAR, "2041-03-10"),
+    "ambiguous": ("noreply@portalco.example", "Your request has a new message", "2041-03-10"),
+    "agency-portal": ("notices@county.recordsdesk.example", "Request status changed", "2041-03-12"),
     "newsletter": ("digest@news.example.org", "Weekly digest", "2041-03-11"),
     "own": ("records@campaign.example", "Fwd: our request", "2041-03-11"),
 }
-AGENCIES = [("city", "City", "city.nextrequest.com"), ("county", "County", "county.nextrequest.com"),
-            ("county2", "County Two", "county.govqa.us"), ("state-a", "State A", "parks.ca.gov")]
+AGENCIES = [("city", "City", "city.portalco.example"), ("county", "County", "county.portalco.example"),
+            ("county2", "County Two", "county.recordsdesk.example"), ("state-a", "State A", "parks.st.example")]
 REQUESTS = [("req-a", "city", "R24-0117", "2041-03-01"), ("req-b", "city", "R24-0200", "2041-03-05"),
             ("req-c", "county", "C-77", "2041-02-20"), ("req-late", "county", "C-99", "2041-03-20"),
             ("req-g", "county2", "G-1", "2041-03-02"), ("req-s", "state-a", "S-1", "2041-01-01")]
@@ -108,10 +108,10 @@ class LinkEvidenceTests(unittest.TestCase):
                          {"ONE_MATCH": 2, "SEVERAL": 1, "NONE": 3, "not_a_response_candidate": 2})
 
     def test_separate_government_domains_never_share_a_site(self):
-        hosts = {"state-a": "parks.ca.gov", "city": "city.nextrequest.com"}
-        self.assertEqual(le.sender_kind("water.ca.gov", hosts), ("other", []))
-        self.assertEqual(le.sender_kind("mail.parks.ca.gov", hosts), ("agency_portal", ["state-a"]))
-        self.assertEqual(le.sender_kind("nextrequest.com", hosts), ("records_portal", ["city"]))
+        hosts = {"state-a": "parks.st.example", "city": "city.portalco.example"}
+        self.assertEqual(le.sender_kind("water.st.example", hosts), ("other", []))
+        self.assertEqual(le.sender_kind("mail.parks.st.example", hosts), ("agency_portal", ["state-a"]))
+        self.assertEqual(le.sender_kind("portalco.example", hosts), ("records_portal", ["city"]))
 
     def test_reference_matching_ignores_punctuation_only_for_numbered_references(self):
         self.assertTrue(le.references("Request R24 0117? no: R240117 ready", "R24-0117"))
