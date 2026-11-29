@@ -984,6 +984,7 @@ _MODULES = {
     "synthetic stage-10 policy-comparison rehearsal files only, under an empty private sandbox; no live records, sends or catalog store": "records.rehearse_comparison",
     "synthetic stage-2 sync rehearsal files only (stand-in fetch script, fixture mailbox copy, status file) under an empty private sandbox; no live mailbox, records or sends": "records.rehearse_sync",
     "synthetic stage-8 gate result snapshots only, private rehearsal directory, never a canonical store": "records.rehearse_digest_gates",
+    "synthetic stage-A4 access classification and marker in private sandbox only, no live observations": "records.rehearse_access_evidence",
     "synthetic stage-A1 host console panel observation only, under the caller's private sandbox; loopback only, no live records": "records.rehearse_host_console",
     "synthetic stage-9 fact-sheet rehearsal inputs only (fictional message, seed and content) under an empty private sandbox; no live records, sends or catalog store": "records.rehearse_facts",
     "review-only stage case exhibit (exhibit.json, EXHIBIT.md) written once into a new caller-named private directory; reads rehearsal outputs, no live records, sends or catalog store": "records.rehearsal_case_exhibit",
@@ -1228,6 +1229,7 @@ MODULE_FUNCTIONS = {
     'records.rehearse_comparison': ('_inputs',),  # synthetic message, seed and content in the sandbox only
     'records.rehearse_sync': ('_mode', '_prepare_mailbox', '_unreadable_status_warns',),  # stand-in fetch mode file, sandbox project + stand-in script, a deliberately broken then restored status file; sandbox only
     'records.rehearse_digest_gates': ('run.observe',),  # counts-only rehearsal output in a fresh private sandbox
+    'records.rehearse_access_evidence': ('run',),  # synthetic classification and marker only
     'records.rehearse_host_console': ('run',),  # synthetic export and panel observation in the sandbox only
     'records.rehearse_facts': ('_inputs',),  # fictional message, seed and content in the sandbox only
     'records.rehearse_adoption': ('_fenced', '_flip', '_marker',),  # sandbox marker, child audit hook inside the sandbox, one flipped byte of the synthetic export
