@@ -35,7 +35,16 @@ MESSAGES = {
     "longer-ref": ("digest@news.example.org", "Re: R24-0117-02 status", "2041-03-12"),
     "newsletter": ("digest@news.example.org", "Weekly digest", "2041-03-11"),
     "own": ("records@campaign.example", "Fwd: our request", "2041-03-11"),
+    "agency-mail": ("clerk@mail.county-two.example", "Your records request", "2041-03-12"),
+    "unseeded": ("pra@lakeside.example", "Records request response", "2041-03-12"),
 }
+# the project's request tracker (fictional): contact mail domains only count; web links and the own domain do not
+TRACKER = ("request_id,agency,agency_contact\n"
+           "R24-0117,City,\"Records Desk <records@cityhall.example>; https://news.example.org/contact\"\n"
+           "G-1,County Two,\"Clerk, clerk@county-two.example, (555) 010-0000\"\n"
+           "L-1,Lakeside Water,pra@lakeside.example\n"
+           "S-1,State A,records@campaign.example\n"
+           "N-1,Nobody,\n")
 # queued by the later RUN_2, then rejected in the console: never listed
 REJECTED = ("noreply@portalco.example", "Re: R24-0200", "2041-03-15")
 AGENCIES = [("city", "City", "city.portalco.example"), ("county", "County", "county.portalco.example"),
@@ -64,6 +73,7 @@ class LinkEvidenceTests(unittest.TestCase):
         os.chmod(self.root, 0o700)
         self.project = self.root / "project"
         self.project.mkdir(mode=0o700)
+        (self.project / le.TRACKER).write_text(TRACKER)
         patcher = mock.patch.object(le, "PLATFORMS", FICTIONAL_PLATFORMS)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -178,8 +188,52 @@ class LinkEvidenceTests(unittest.TestCase):
                              (kind, "NONE", [], decline), label)
 
     def test_counts(self):
-        self.assertEqual(self.report()[0]["counts"],
-                         {"ONE_CANDIDATE": 1, "SEVERAL": 3, "NONE": 5, "not_a_response_candidate": 4})
+        report = self.report()[0]
+        self.assertEqual(report["counts"], {"ONE_CANDIDATE": 2, "SEVERAL": 3, "NONE": 6, "not_a_response_candidate": 4,
+                                            "agency_mail": 2})
+        self.assertEqual((report["tracker"], report["contact_domains"]), ("read", 4))
+
+    def test_a_sender_under_a_tracker_contact_domain_is_agency_mail(self):
+        rows = self.report()[1]
+        row = rows[sha("agency-mail")]  # County Two lists clerk@county-two.example; the sender is a subdomain of it
+        self.assertEqual((row["sender_kind"], row["verdict"], row["basis"]), ("agency_mail", "ONE_CANDIDATE", "agency_mail"))
+        self.assertEqual([c["request_id"] for c in row["candidates"]], ["req-g"])
+        self.assertEqual(row["candidates"][0]["signals"], ["sender is agency mail"])
+        self.assertEqual((row["not_a_response_candidate"], row["contact_agencies_not_in_ledger"]), (False, 0))
+        row = rows[sha("unseeded")]  # the tracker's agency is not in the ledger yet: no candidate, but not dismissable
+        self.assertEqual((row["sender_kind"], row["verdict"], row["candidates"]), ("agency_mail", "NONE", []))
+        self.assertEqual((row["not_a_response_candidate"], row["contact_agencies_not_in_ledger"]), (False, 1))
+        # a web link in the contact cell is not a mail domain, and the own domain stays the own mailbox
+        self.assertEqual((rows[sha("newsletter")]["sender_kind"], rows[sha("own")]["sender_kind"]), ("other", "own_mailbox"))
+
+    def test_contact_domains_count_mail_addresses_only_and_a_shared_domain_is_shared(self):
+        rows = [{"agency": "City", "contact": "Desk <a@Hall.Example>, web https://site.example/x, b@hall.example."},
+                {"agency": "County", "contact": "c@hall.example"}, {"agency": "Ghost", "contact": "g@ghost.example"},
+                {"agency": "Bad", "contact": "x@cit\u00e9.example y@a.b\u00e9 z@ notmail a@b"}, {"contact": "o@orphan.example"}]
+        contacts = le.contact_domains(rows, {"city": "City ", "county": "county", "other": None})
+        self.assertEqual(contacts, {"hall.example": {"agencies": ["city", "county"], "not_in_ledger": 0},
+                                    "ghost.example": {"agencies": [], "not_in_ledger": 1}})
+        hosts = {"city": "city.portalco.example"}
+        self.assertEqual(le.sender_kind("mail.hall.example", hosts, contacts=contacts), ("agency_mail", ["city", "county"]))
+        self.assertEqual(le.sender_kind("city.portalco.example", hosts, contacts={"city.portalco.example": {
+            "agencies": ["county"], "not_in_ledger": 0}}), ("agency_portal", ["city"]))  # a portal host comes first
+        self.assertEqual(le.sender_kind("hall.example.org", hosts, contacts=contacts), ("other", []))
+
+    def test_a_missing_tracker_gives_no_contact_domains_and_a_malformed_one_is_refused(self):
+        (self.project / le.TRACKER).unlink()
+        report, rows = self.report()
+        self.assertEqual((report["tracker"], report["contact_domains"]), ("missing", 0))
+        self.assertEqual((rows[sha("unseeded")]["sender_kind"], rows[sha("unseeded")]["not_a_response_candidate"]),
+                         ("other", True))
+        (self.project / le.TRACKER).write_text("request_id,agency\nG-1,County Two\n")
+        self.assertEqual(self.report()[0]["tracker"], "no_contact_column")
+        (self.project / le.TRACKER).write_text("agency,Agency,agency_contact\nA,B,c@d.example\n")
+        before = self.tree()
+        target = self.root / "evidence.json"
+        code, _out, err = self.run_cli("--out", str(target))
+        self.assertEqual((code, err.strip()), (2, "records link-evidence: refused link_evidence_tracker_invalid"))
+        self.assertFalse(target.exists())
+        self.assertEqual(self.tree(), before)
 
     def run_cli(self, *extra):
         err, out = io.StringIO(), io.StringIO()
@@ -192,7 +246,7 @@ class LinkEvidenceTests(unittest.TestCase):
         target = self.root / "evidence.json"
         code, out, _err = self.run_cli("--out", str(target), "--own-domain", "campaign.example")
         self.assertEqual(code, 0)
-        self.assertEqual((json.loads(out)["counts"]["SEVERAL"], json.loads(out)["pending_decisions"]), (3, 9))
+        self.assertEqual((json.loads(out)["counts"]["SEVERAL"], json.loads(out)["pending_decisions"]), (3, 11))
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
         written = target.read_text()
         self.assertEqual(json.loads(written)["schema"], "records-link-evidence-v1")
