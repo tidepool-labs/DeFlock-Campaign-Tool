@@ -62,6 +62,28 @@ class ReadbackTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check()
 
+    def test_live_arrival_does_not_supersede_either_rehearsal(self):
+        for i in range(2):
+            self.record(i)
+        # S4: partial live capture changes the display, not the rehearsal slot.
+        live = golive_record.live_row('3', None, 'records-systemd-v1', 'c' * 64,
+                                      'units.json', self.at + timedelta(seconds=1))
+        golive_record.append(live, self.evd)
+        self.at += timedelta(seconds=2)
+        before = {p.name: p.read_bytes() for p in self.evd.iterdir()}
+        self.check()
+        self.assertEqual(before, {p.name: p.read_bytes() for p in self.evd.iterdir()})
+
+    def test_future_row_cannot_confirm_an_otherwise_matching_receipt(self):
+        # S7: only the recorder clock is ahead; the source itself is in-window.
+        self.record(0)
+        future = self.at + timedelta(seconds=1)
+        golive_record.append(golive_record.from_rehearsal(self.paths[1], '18', future), self.evd)
+        with self.assertRaisesRegex(ValueError, '18: outside attempt'):
+            self.check()
+        self.at = future
+        self.check()
+
     def test_wrong_driver_or_truncated_steps_even_if_recorded(self):
         self.record(0)
         path = self.paths[1]
