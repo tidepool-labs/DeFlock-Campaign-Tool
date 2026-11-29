@@ -32,13 +32,18 @@ PLATFORMS = release_links.PLATFORMS  # the verified portal-vendor list (data); n
 TRACKER = "MASTER-REQUEST-TRACKER.csv"
 CONTACT_COLUMN = {"contact": ("agency_contact", "agency contact", "agency email", "contact email")}
 EMAIL = re.compile(r"(?<![\w.%+-])([A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+))(?![\w-]|\.[\w-])")
-# A web link (any token with a "/" such as https://..., or a token starting www.) is removed before addresses are read,
-# so address-shaped text inside a link (a directory path, a query value) is never a contact.
-WEB_LINK = re.compile(r"[^\s<>\"',;()\[\]]*/[^\s<>\"',;()\[\]]*|(?<![^\s<>\"',;(\[])(?i:www)\.[^\s<>\"',;()\[\]]*")
-# Agency-controlled mail domains a domain-level signal may trust: US government registries only (.gov and .mil are
-# restricted to government bodies; <state>.us localities are delegated to them). Any other domain (a shared or free
-# mail provider, a city .org, a university) counts only as the exact contact address the tracker lists.
-TRUSTED_DOMAIN = re.compile(r"\.(?:gov|mil|[a-z]{2}\.us)$")
+# A web link is dropped as a WHOLE whitespace-separated word before addresses are read: any word with / \ ? = & or a
+# www. label. Commas and semicolons never split a word, so address-shaped text anywhere inside a link (a directory
+# path, a query value) is never a contact; a word mixing a link and an address gives no contact at all.
+LINK_WORD = re.compile(r"[/\\?=&]|(?:^|[^A-Za-z0-9-])www\.", re.IGNORECASE)
+# Agency-controlled mail domains a domain-level signal may trust: .gov and .mil only (restricted to government
+# bodies). Any other domain (a shared or free mail provider, a city .org, a university, any .us locality, which
+# also holds businesses and private schools) counts only as the exact contact address the tracker lists.
+TRUSTED_DOMAIN = re.compile(r"\.(?:gov|mil)$")
+
+
+def _without_links(cell):
+    return " ".join(word for word in cell.split() if not LINK_WORD.search(word))
 
 
 def _under(domain, host):
@@ -67,7 +72,7 @@ def contact_domains(rows, agency_names):
     names = {}
     for row in rows:
         agency = (row.get("agency") or "").casefold()
-        for address, domain in EMAIL.findall(WEB_LINK.sub(" ", row.get("contact") or "")):
+        for address, domain in EMAIL.findall(_without_links(row.get("contact") or "")):
             if not agency:
                 continue
             names.setdefault(address.lower(), set()).add(agency)

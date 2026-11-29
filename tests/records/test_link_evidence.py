@@ -233,11 +233,29 @@ class LinkEvidenceTests(unittest.TestCase):
                                        {"city": "City"})
         self.assertEqual(only_link, {})
         for cell in ("www.directory.example/p?mail=digest@news.example.org", "see (https://d.example/x/a@news.example.org)",
-                     "http://d.example/?to=a@news.example.org; [www.d.example?a@news.example.org]"):
+                     "http://d.example/?to=a@news.example.org; [www.d.example?a@news.example.org]",
+                     "https://directory.example/?recipients=staff,digest@news.example.org",
+                     "https://directory.example/?q=staff;to=digest@news.example.org",
+                     "directory.example?to=digest@news.example.org", "WWW.d.example,digest@news.example.org",
+                     "Clerk@Hall.example,https://d.example/x"):  # a word mixing a link and an address: no contact
             self.assertEqual(le.contact_domains([{"agency": "City", "contact": cell}], {"city": "City"}), {}, cell)
-        both = le.contact_domains([{"agency": "City", "contact": "mailto:Clerk@Hall.example "
-                                    "https://d.example/staff/other@hall.example"}], {"city": "City"})
-        self.assertEqual(both, {"clerk@hall.example": {"agencies": ["city"], "not_in_ledger": 0}})
+        clerk = {"clerk@hall.example": {"agencies": ["city"], "not_in_ledger": 0}}
+        for cell in ("mailto:Clerk@Hall.example https://d.example/staff/other@hall.example",
+                     "https://d.example/?recipients=staff,other@hall.example, Clerk@Hall.example",
+                     "Clerk@Hall.example; https://d.example/?q=staff;to=other@hall.example"):
+            self.assertEqual(le.contact_domains([{"agency": "City", "contact": cell}], {"city": "City"}), clerk, cell)
+
+    def test_a_us_locality_domain_is_exact_mailbox_only(self):
+        contacts = le.contact_domains([{"agency": "City", "contact": "clerk@independent.pvt.k12.zz.us"},
+                                       {"agency": "County", "contact": "d@co.lake.zz.us"}], {"city": "City", "county": "County"})
+        self.assertEqual(sorted(contacts), ["clerk@independent.pvt.k12.zz.us", "d@co.lake.zz.us"])
+        kind = le.sender_kind
+        self.assertEqual(kind("independent.pvt.k12.zz.us", {}, contacts=contacts, mailbox="other@independent.pvt.k12.zz.us"),
+                         ("other", []))  # an unlisted mailbox on a private-school .us domain
+        self.assertEqual(kind("co.lake.zz.us", {}, contacts=contacts, mailbox="e@co.lake.zz.us"), ("other", []))
+        self.assertEqual(kind("independent.pvt.k12.zz.us", {}, contacts=contacts, mailbox="clerk@independent.pvt.k12.zz.us"),
+                         ("agency_mail", ["city"]))
+        self.assertEqual(kind("co.lake.zz.us", {}, contacts=contacts, mailbox="d@co.lake.zz.us"), ("agency_mail", ["county"]))
 
     def test_contact_keys_are_addresses_and_only_government_domains_and_a_shared_contact_is_shared(self):
         rows = [{"agency": "City", "contact": "Desk <a@Hall.Example>, b@records.city-a.example.gov."},
@@ -251,7 +269,6 @@ class LinkEvidenceTests(unittest.TestCase):
             "records.city-a.example.gov": {"agencies": ["city", "county"], "not_in_ledger": 0},
             "c@records.city-a.example.gov": {"agencies": ["county"], "not_in_ledger": 0},
             "d@co.lake.zz.us": {"agencies": ["county"], "not_in_ledger": 0},
-            "co.lake.zz.us": {"agencies": ["county"], "not_in_ledger": 0},
             "g@ghost.example": {"agencies": [], "not_in_ledger": 1}})
         hosts = {"city": "city.portalco.example"}
         kind = le.sender_kind
