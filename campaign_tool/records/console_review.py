@@ -188,6 +188,17 @@ def tie_evidence(source, row):
     return found
 
 
+def offered(row, candidate):
+    """True only when signing this decision for the candidate's request names the same agency/request pair: the pair is
+    resolved by the signable-choice validator (the signed choice line), so a stale agency is never shown as offered."""
+    request_id, agency_id = candidate.get("request_id"), candidate.get("agency_id")
+    try:
+        line = approval_queue.message_link_choice_line(row, request_id)
+    except approval_queue.ApprovalQueueError:
+        return False
+    return line == f"choice: {request_id} (agency {agency_id})"
+
+
 def render_tie_evidence(row, evidence):
     """Read-only hints beside the choice (C2): the verdict, the sender kind, the message date and each possible request.
     Nothing here is a tie or offers one; the person still chooses and signs."""
@@ -195,7 +206,6 @@ def render_tie_evidence(row, evidence):
     if not isinstance(evidence, dict) or evidence.get("verdict") not in TIE_VERDICTS:
         out.append("<p>Evidence is not available for this message. Refresh the export to see it.</p></section>")
         return "".join(out)
-    offered = {c.get("request_id") for c in row["evidence"].get("candidates") or [] if isinstance(c, dict)}
     verdict = TIE_VERDICTS[evidence["verdict"]]
     if evidence.get("not_a_response_candidate"):
         verdict += " - probably not a reply to a request"
@@ -216,7 +226,7 @@ def render_tie_evidence(row, evidence):
         for c in candidates:
             when = ("submitted %s, on or before the message date" % c["submitted_date"] if c.get("dated_after_request")
                     else "submitted %s" % (c.get("submitted_date") or "date unknown"))
-            note = "" if c.get("request_id") in offered else "; not offered for signing in this decision"
+            note = "" if offered(row, c) else "; not offered for signing in this decision"
             out.append("<li>%s (agency %s): %s%s</li>" % (esc(c.get("request_id") or "unknown"), esc(c.get("agency_id") or "unknown"),
                                                        esc(when), esc(note)))
         out.append("</ul>")

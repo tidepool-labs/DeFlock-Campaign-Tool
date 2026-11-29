@@ -13,6 +13,8 @@ from campaign_tool.records import approval_queue as aq, console_export, console_
 from campaign_tool.records.ledger import store
 from campaign_tool.records.outcomes import link_evidence
 from tests.records import test_message_link_choice_binding as _b
+from tests.records.test_console_model import RUN
+from tests.records.test_console_snapshot import RUN2, RUN3
 
 SHA = "ab" * 32
 
@@ -88,17 +90,22 @@ class Pinned(_b.Apply):
     """The pinned console: the row exported at refresh time, bound to this decision and message; never a live read."""
     tie = _b.ExportBinding.tie
 
-    def export_with(self, ident, rows, fail=None):
+    def model_file(self, name):
+        return json.loads((self.root / "current" / "console-model" / name).read_text())
+
+    def export_with(self, ident, rows, fail=None, run=RUN):
+        """Export with a fictional link-evidence report; -> the exported tie-evidence.json (queue.json never carries it)."""
         report = {"messages": rows}
         with mock.patch.object(link_evidence, "load", side_effect=fail, return_value=report) as load:
-            self.make_export()
+            self.make_export(run)
         self.assertEqual(load.call_count, 1)
-        return json.loads((self.root / "current" / "console-model" / "queue.json").read_text())
+        self.assertNotIn("link_evidence", self.model_file("queue.json"))
+        return self.model_file(console_export.TIE_EVIDENCE)
 
     def test_the_exported_row_is_shown_with_its_hints(self):
         ident = self.tie()
         model = self.export_with(ident, [fictional(ident)])
-        self.assertEqual(model["link_evidence"], {ident: fictional(ident)})
+        self.assertEqual((model["state"], model["rows"]), ("ok", {ident: fictional(ident)}))
         self.up()
         with mock.patch.object(link_evidence, "load", side_effect=AssertionError("live read")):
             shown = section(self.get("/review?id=" + ident))
@@ -121,41 +128,77 @@ class Pinned(_b.Apply):
     def test_an_unexpected_reader_failure_never_takes_the_queue_model_down(self):
         self.check_unavailable_export(KeyError("decision_id"))
 
-    def check_unavailable_export(self, fail):
+    def check_unavailable_export(self, fail, code="link_evidence_unreadable"):
         ident = self.tie()
         model = self.export_with(ident, [], fail=fail)
-        self.assertNotIn("link_evidence", model)
-        self.assertIn(self.pending_id, model["payloads"])  # the rest of the queue model is exported as before
-        self.assertEqual(sorted(model["link_payloads"][ident]), ["req-a", "req-b"])
+        self.assertEqual((model["state"], model["code"]), ("unavailable", code))
+        self.assertNotIn("rows", model)
+        self.check_queue_unaffected(ident)
+
+    def check_queue_unaffected(self, ident):
+        queue = self.model_file("queue.json")
+        self.assertIn(self.pending_id, queue["payloads"])  # the rest of the queue model is exported as before
+        self.assertEqual(sorted(queue["link_payloads"][ident]), ["req-a", "req-b"])
         self.up()
         page = self.get("/review?id=" + ident)
         self.assertIn("Refresh the export to see it", section(page))
         self.assertIn('class="request-choice"', page)
+        self.assertIn(queue["link_payloads"][ident]["req-a"], html.unescape(self.get("/review?id=%s&choice=req-a" % ident)))
+        self.get("/review?id=" + self.pending_id)  # an unrelated draft review still opens (200)
+
+    def test_evidence_over_the_size_cap_is_left_out_and_the_queue_stays_readable(self):
+        """RETURN 97663ce8 #1: the advisory rows live in their own file, capped at export (<= cap kept, > cap unavailable)."""
+        ident = self.tie()
+        rows = [fictional(ident, candidates=[{"request_id": "req-%04d" % i, "agency_id": "caltrans", "submitted_date": None,
+                                               "dated_after_request": None, "signals": []} for i in range(400)])]
+        self.assertEqual(self.export_with(ident, rows)["state"], "ok")
+        size = len((self.root / "current" / "console-model" / console_export.TIE_EVIDENCE).read_bytes())
+        with mock.patch.object(console_export, "MAX_TIE_EVIDENCE", size):  # each export its own run: distinct names
+            self.assertEqual(self.export_with(ident, rows, run=RUN2)["state"], "ok")  # exactly at the cap: kept
+        with mock.patch.object(console_export, "MAX_TIE_EVIDENCE", size - 1):
+            model = self.export_with(ident, rows, run=RUN3)
+        self.assertEqual((model["state"], model["code"]), ("unavailable", "tie_evidence_too_large"))
+        self.check_queue_unaffected(ident)
+
+    def test_stale_agency_pair_is_not_shown_as_offered_and_the_payload_is_unchanged(self):
+        """RETURN 97663ce8 #2: after an agency correction the evidence names req-b under a new agency; the signable choice
+        still names the old pair, so that row says not offered and the signed text is untouched."""
+        ident = self.tie()
+        moved = fictional(ident, candidates=[{"request_id": "req-b", "agency_id": "caltrans-district5",
+                                              "submitted_date": "2026-11-05", "dated_after_request": True, "signals": []}])
+        self.export_with(ident, [moved])
+        self.up()
+        shown = section(self.get("/review?id=" + ident))
+        self.assertIn("req-b (agency caltrans-district5): submitted 2026-11-05, on or before the message date; "
+                      "not offered for signing in this decision", shown)
+        page = html.unescape(self.get("/review?id=%s&choice=req-b" % ident))
+        self.assertIn("choice: req-b (agency caltrans)", page)
+        self.assertIn(aq.approval_payload(self.live, ident, choice="req-b").decode(), page)
 
     def test_an_older_export_without_evidence_asks_for_a_refresh(self):
         ident = self.tie()
-        real = console_export._model_queue
-
-        def old(project, now):
-            model = real(project, now)
-            model.pop("link_evidence", None)
-            return model
-        with mock.patch.dict(console_export.MODEL, {"queue.json": old}):
-            self.make_export()
+        self.make_export(mutate=lambda dest: (dest / "console-model" / console_export.TIE_EVIDENCE).unlink())
         self.up()
         self.assertIn("Refresh the export to see it", section(self.get("/review?id=" + ident)))
 
     def test_no_pending_tie_reads_no_evidence(self):
         with mock.patch.object(link_evidence, "load", side_effect=AssertionError("read")):
             self.make_export()
-        model = json.loads((self.root / "current" / "console-model" / "queue.json").read_text())
-        self.assertEqual(model["link_evidence"], {})
+        self.assertEqual(self.model_file(console_export.TIE_EVIDENCE)["rows"], {})
 
 
 class Render(unittest.TestCase):
     def row(self, candidates=()):
         return {"id": "t" * 64, "item_id": SHA, "kind": "message_link", "status": "pending",
                 "evidence": {"candidates": list(candidates)}}
+
+    def test_offered_needs_the_exact_signable_pair(self):
+        row = self.row([{"request_id": "req-b", "agency_id": "caltrans"}])
+        self.assertTrue(console_review.offered(row, {"request_id": "req-b", "agency_id": "caltrans"}))
+        for candidate in ({"request_id": "req-b", "agency_id": "caltrans-district5"}, {"request_id": "req-z", "agency_id": "caltrans"},
+                          {"request_id": None, "agency_id": "caltrans"}, {}):
+            self.assertFalse(console_review.offered(row, candidate), candidate)
+        self.assertEqual(aq.message_link_choice_line(row, "req-b"), "choice: req-b (agency caltrans)")  # signed text unchanged
 
     def test_sender_text_is_escaped(self):
         out = console_review.render_tie_evidence(self.row(), fictional("t" * 64, sender_domain="<script>x</script>"))

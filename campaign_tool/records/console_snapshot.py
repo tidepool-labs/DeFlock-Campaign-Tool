@@ -329,7 +329,10 @@ class SnapshotSource:
     def link_evidence(self, ident):
         """The exported evidence row of one pending tie (C2), or None (an older export without it, or not exported):
         the page then asks for a refresh, never shows 'no match'."""
-        mapping = self._doc("queue.json", aq.ApprovalQueueError).get("link_evidence")
+        if ce.TIE_EVIDENCE not in self._docs:
+            self._docs[ce.TIE_EVIDENCE] = self._load(ce.TIE_EVIDENCE)
+        doc = self._docs[ce.TIE_EVIDENCE]  # its own file: missing, oversize or unavailable never touches queue.json
+        mapping = doc.get("rows") if type(doc) is dict else None
         found = mapping.get(ident) if type(mapping) is dict else None
         return found if type(found) is dict else None
 
