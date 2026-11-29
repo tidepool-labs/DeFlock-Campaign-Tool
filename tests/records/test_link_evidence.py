@@ -35,19 +35,35 @@ MESSAGES = {
     "longer-ref": ("digest@news.example.org", "Re: R24-0117-02 status", "2041-03-12"),
     "newsletter": ("digest@news.example.org", "Weekly digest", "2041-03-11"),
     "own": ("records@campaign.example", "Fwd: our request", "2041-03-11"),
+    "agency-mail": ("clerk@mail.county-two.example.gov", "Your records request", "2041-03-12"),
+    "unseeded": ("pra@lakeside.example", "Records request response", "2041-03-12"),
+    "freemail-other": ("someone@freemail.example", "Weekly offers", "2041-03-12"),
+    "freemail-clerk": ("Hilltop.Clerk@freemail.example", "Re: records", "2041-03-12"),
+    "lookalike": ("Hilltop.Cler\u212a@freemail.example", "Re: records", "2041-03-12"),  # KELVIN SIGN lowercases to k
 }
+# the project's request tracker (fictional): mail addresses only count (web links and address-shaped text inside them
+# do not); a domain counts only when it is a government domain, any other contact only as its exact address
+TRACKER = ("request_id,agency,agency_contact\n"
+           "R24-0117,City,\"Records Desk <records@cityhall.example>; https://news.example.org/contact "
+           "https://directory.example/people/digest@news.example.org\"\n"
+           "G-1,County Two,\"Clerk, clerk@county-two.example.gov, (555) 010-0000\"\n"
+           "L-1,Lakeside Water,pra@lakeside.example\n"
+           "H-1,Hilltop,hilltop.clerk@freemail.example\n"
+           "S-1,State A,records@campaign.example\n"
+           "N-1,Nobody,\n")
 # queued by the later RUN_2, then rejected in the console: never listed
 REJECTED = ("noreply@portalco.example", "Re: R24-0200", "2041-03-15")
 AGENCIES = [("city", "City", "city.portalco.example"), ("county", "County", "county.portalco.example"),
             ("county2", "County Two", "county.recordsdesk.example"),
             ("county3", "County Three", "shared.recordsdesk.example"),
             ("county4", "County Four", "shared.recordsdesk.example"),
-            ("school-b", "School B", "beta.schools.example"), ("state-a", "State A", "parks.st.example")]
+            ("school-b", "School B", "beta.schools.example"), ("state-a", "State A", "parks.st.example"),
+            ("hilltop", "Hilltop", None)]
 REQUESTS = [("req-a", "city", "R24-0117", "2041-03-01"), ("req-b", "city", "R24-0200", "2041-03-05"),
             ("req-c", "county", "C-77", "2041-02-20"), ("req-late", "county", "C-99", "2041-03-20"),
             ("req-g", "county2", "G-1", "2041-03-02"), ("req-h3", "county3", "H-3", "2041-03-02"),
             ("req-h4", "county4", "H-4", "2041-03-03"), ("req-sb", "school-b", "SB-1", "2041-03-01"),
-            ("req-s", "state-a", "S-1", "2041-01-01")]
+            ("req-s", "state-a", "S-1", "2041-01-01"), ("req-hill", "hilltop", "H-1", "2041-03-01")]
 
 
 def entry(label, sender, day):
@@ -64,6 +80,7 @@ class LinkEvidenceTests(unittest.TestCase):
         os.chmod(self.root, 0o700)
         self.project = self.root / "project"
         self.project.mkdir(mode=0o700)
+        (self.project / le.TRACKER).write_text(TRACKER)
         patcher = mock.patch.object(le, "PLATFORMS", FICTIONAL_PLATFORMS)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -178,8 +195,112 @@ class LinkEvidenceTests(unittest.TestCase):
                              (kind, "NONE", [], decline), label)
 
     def test_counts(self):
-        self.assertEqual(self.report()[0]["counts"],
-                         {"ONE_CANDIDATE": 1, "SEVERAL": 3, "NONE": 5, "not_a_response_candidate": 4})
+        report = self.report()[0]
+        self.assertEqual(report["counts"], {"ONE_CANDIDATE": 3, "SEVERAL": 3, "NONE": 8, "not_a_response_candidate": 6,
+                                            "agency_mail": 3})
+        self.assertEqual((report["tracker"], report["contact_domains"], report["contact_addresses"]), ("read", 1, 5))
+
+    def test_a_sender_under_a_government_contact_domain_or_at_a_contact_address_is_agency_mail(self):
+        rows = self.report()[1]
+        row = rows[sha("agency-mail")]  # County Two lists clerk@county-two.example.gov; the sender is a subdomain of it
+        self.assertEqual((row["sender_kind"], row["verdict"], row["basis"]), ("agency_mail", "ONE_CANDIDATE", "agency_mail"))
+        self.assertEqual([c["request_id"] for c in row["candidates"]], ["req-g"])
+        self.assertEqual(row["candidates"][0]["signals"], ["sender is agency mail"])
+        self.assertEqual((row["agency_mail_match"], row["not_a_response_candidate"], row["contact_agencies_not_in_ledger"]),
+                         ("government_domain", False, 0))
+        row = rows[sha("unseeded")]  # the exact listed address; its agency is not in the ledger yet: not dismissable
+        self.assertEqual((row["sender_kind"], row["verdict"], row["candidates"]), ("agency_mail", "NONE", []))
+        self.assertEqual((row["agency_mail_match"], row["not_a_response_candidate"], row["contact_agencies_not_in_ledger"]),
+                         ("address", False, 1))
+        self.assertEqual(rows[sha("own")]["sender_kind"], "own_mailbox")  # the own domain stays the own mailbox
+
+    def test_a_shared_mail_provider_counts_only_the_exact_listed_address(self):
+        rows = self.report()[1]
+        row = rows[sha("freemail-clerk")]  # Hilltop lists hilltop.clerk@freemail.example (case ignored)
+        self.assertEqual((row["sender_kind"], row["verdict"], row["agency_mail_match"]),
+                         ("agency_mail", "ONE_CANDIDATE", "address"))
+        self.assertEqual([c["request_id"] for c in row["candidates"]], ["req-hill"])
+        for label in ("freemail-other", "lookalike"):  # an unrelated sender on that provider; a look-alike address
+            row = rows[sha(label)]
+            self.assertEqual((row["sender_kind"], row["verdict"], row["candidates"], row["agency_mail_match"],
+                              row["not_a_response_candidate"]), ("other", "NONE", [], None, True), label)
+
+    def test_address_shaped_text_inside_a_web_link_is_not_a_contact(self):
+        rows = self.report()[1]  # City's cell has a directory link whose path ends in digest@news.example.org
+        for label in ("newsletter", "longer-ref"):
+            self.assertEqual((rows[sha(label)]["sender_kind"], rows[sha(label)]["verdict"]), ("other", "NONE"), label)
+        only_link = le.contact_domains([{"agency": "City", "contact": "https://directory.example/people/digest@news.example.org"}],
+                                       {"city": "City"})
+        self.assertEqual(only_link, {})
+        for cell in ("www.directory.example/p?mail=digest@news.example.org", "see (https://d.example/x/a@news.example.org)",
+                     "http://d.example/?to=a@news.example.org; [www.d.example?a@news.example.org]",
+                     "https://directory.example/?recipients=staff,digest@news.example.org",
+                     "https://directory.example/?q=staff;to=digest@news.example.org",
+                     "directory.example?to=digest@news.example.org", "WWW.d.example,digest@news.example.org",
+                     "Clerk@Hall.example,https://d.example/x"):  # a word mixing a link and an address: no contact
+            self.assertEqual(le.contact_domains([{"agency": "City", "contact": cell}], {"city": "City"}), {}, cell)
+        clerk = {"clerk@hall.example": {"agencies": ["city"], "not_in_ledger": 0}}
+        for cell in ("mailto:Clerk@Hall.example https://d.example/staff/other@hall.example",
+                     "https://d.example/?recipients=staff,other@hall.example, Clerk@Hall.example",
+                     "Clerk@Hall.example; https://d.example/?q=staff;to=other@hall.example"):
+            self.assertEqual(le.contact_domains([{"agency": "City", "contact": cell}], {"city": "City"}), clerk, cell)
+
+    def test_a_us_locality_domain_is_exact_mailbox_only(self):
+        contacts = le.contact_domains([{"agency": "City", "contact": "clerk@independent.pvt.k12.zz.us"},
+                                       {"agency": "County", "contact": "d@co.lake.zz.us"}], {"city": "City", "county": "County"})
+        self.assertEqual(sorted(contacts), ["clerk@independent.pvt.k12.zz.us", "d@co.lake.zz.us"])
+        kind = le.sender_kind
+        self.assertEqual(kind("independent.pvt.k12.zz.us", {}, contacts=contacts, mailbox="other@independent.pvt.k12.zz.us"),
+                         ("other", []))  # an unlisted mailbox on a private-school .us domain
+        self.assertEqual(kind("co.lake.zz.us", {}, contacts=contacts, mailbox="e@co.lake.zz.us"), ("other", []))
+        self.assertEqual(kind("independent.pvt.k12.zz.us", {}, contacts=contacts, mailbox="clerk@independent.pvt.k12.zz.us"),
+                         ("agency_mail", ["city"]))
+        self.assertEqual(kind("co.lake.zz.us", {}, contacts=contacts, mailbox="d@co.lake.zz.us"), ("agency_mail", ["county"]))
+
+    def test_contact_keys_are_addresses_and_only_government_domains_and_a_shared_contact_is_shared(self):
+        rows = [{"agency": "City", "contact": "Desk <a@Hall.Example>, b@records.city-a.example.gov."},
+                {"agency": "County", "contact": "c@records.city-a.example.gov, d@co.lake.zz.us"},
+                {"agency": "Ghost", "contact": "g@ghost.example"},
+                {"agency": "Bad", "contact": "x@cit\u00e9.example y@a.b\u00e9 z@ notmail a@b"}, {"contact": "o@orphan.example"}]
+        contacts = le.contact_domains(rows, {"city": "City ", "county": "county", "other": None})
+        self.assertEqual(contacts, {
+            "a@hall.example": {"agencies": ["city"], "not_in_ledger": 0},
+            "b@records.city-a.example.gov": {"agencies": ["city"], "not_in_ledger": 0},
+            "records.city-a.example.gov": {"agencies": ["city", "county"], "not_in_ledger": 0},
+            "c@records.city-a.example.gov": {"agencies": ["county"], "not_in_ledger": 0},
+            "d@co.lake.zz.us": {"agencies": ["county"], "not_in_ledger": 0},
+            "g@ghost.example": {"agencies": [], "not_in_ledger": 1}})
+        hosts = {"city": "city.portalco.example"}
+        kind = le.sender_kind
+        self.assertEqual(kind("mail.records.city-a.example.gov", hosts, contacts=contacts), ("agency_mail", ["city", "county"]))
+        self.assertEqual(kind("records.city-a.example.gov", hosts, contacts=contacts, mailbox="c@records.city-a.example.gov"),
+                         ("agency_mail", ["county"]))  # the exact address comes before the shared domain
+        self.assertEqual(kind("hall.example", hosts, contacts=contacts), ("other", []))  # not a government domain
+        self.assertEqual(kind("hall.example", hosts, contacts=contacts, mailbox="a@hall.example"), ("agency_mail", ["city"]))
+        self.assertEqual(kind("hall.example", hosts, contacts=contacts, mailbox="z@hall.example"), ("other", []))
+        self.assertEqual(kind("city.portalco.example", hosts, contacts={"city.portalco.example": {
+            "agencies": ["county"], "not_in_ledger": 0}}), ("agency_portal", ["city"]))  # a portal host comes first
+        self.assertEqual(kind("records.city-a.example.gov.org", hosts, contacts=contacts), ("other", []))
+
+    def test_a_missing_tracker_gives_no_contact_domains_and_a_malformed_one_is_refused(self):
+        (self.project / le.TRACKER).unlink()
+        report, rows = self.report()
+        self.assertEqual((report["tracker"], report["contact_domains"], report["contact_addresses"]), ("missing", 0, 0))
+        self.assertEqual((rows[sha("unseeded")]["sender_kind"], rows[sha("unseeded")]["not_a_response_candidate"]),
+                         ("other", True))
+        (self.project / le.TRACKER).write_text("request_id,agency\nG-1,County Two\n")
+        self.assertEqual(self.report()[0]["tracker"], "no_contact_column")
+        (self.project / le.TRACKER).write_text("request_id,agency\n")  # header only, no contact column
+        self.assertEqual(self.report()[0]["tracker"], "no_contact_column")
+        (self.project / le.TRACKER).write_text("request_id,agency,agency_contact\n")  # header only, with the column
+        self.assertEqual((self.report()[0]["tracker"], self.report()[0]["contact_addresses"]), ("read", 0))
+        (self.project / le.TRACKER).write_text("agency,Agency,agency_contact\nA,B,c@d.example\n")
+        before = self.tree()
+        target = self.root / "evidence.json"
+        code, _out, err = self.run_cli("--out", str(target))
+        self.assertEqual((code, err.strip()), (2, "records link-evidence: refused link_evidence_tracker_invalid"))
+        self.assertFalse(target.exists())
+        self.assertEqual(self.tree(), before)
 
     def run_cli(self, *extra):
         err, out = io.StringIO(), io.StringIO()
@@ -192,7 +313,7 @@ class LinkEvidenceTests(unittest.TestCase):
         target = self.root / "evidence.json"
         code, out, _err = self.run_cli("--out", str(target), "--own-domain", "campaign.example")
         self.assertEqual(code, 0)
-        self.assertEqual((json.loads(out)["counts"]["SEVERAL"], json.loads(out)["pending_decisions"]), (3, 9))
+        self.assertEqual((json.loads(out)["counts"]["SEVERAL"], json.loads(out)["pending_decisions"]), (3, 14))
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
         written = target.read_text()
         self.assertEqual(json.loads(written)["schema"], "records-link-evidence-v1")

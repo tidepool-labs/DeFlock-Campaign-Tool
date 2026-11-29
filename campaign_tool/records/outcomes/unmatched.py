@@ -172,7 +172,9 @@ def choose(row, choice):
     return match[0]["agency_id"], match[0]["request_id"]
 
 
-def _sender_domain(db, sha):
+def _from_address(db, sha):
+    """The single From address of the message's stored headers ("" when there is none or several), None when the
+    headers are malformed or the ledger has no mail row for it. Read-only."""
     rows = db.execute("SELECT headers FROM mail_messages WHERE eml_sha256=? ORDER BY id", (sha,)).fetchall()
     if not rows:
         rows = db.execute("SELECT m.headers FROM occurrences o JOIN occurrences p ON o.parent_occurrence_id=p.id "
@@ -181,12 +183,27 @@ def _sender_domain(db, sha):
         try:
             fields = json.loads(row[0]).get("fields", [])
             values = [v for k, v in fields if str(k).lower() == "from" and isinstance(v, str)]
-            address = parseaddr(values[0])[1] if len(values) == 1 else ""
+            return parseaddr(values[0])[1] if len(values) == 1 else ""
         except (ValueError, TypeError, AttributeError):
             return None
-        domain = address.rpartition("@")[2].strip().lower()
-        return domain if re.fullmatch(r"[a-z0-9.-]{1,253}", domain) else None
     return None
+
+
+def _sender_domain(db, sha):
+    address = _from_address(db, sha)
+    if address is None:
+        return None
+    domain = address.rpartition("@")[2].strip().lower()
+    return domain if re.fullmatch(r"[a-z0-9.-]{1,253}", domain) else None
+
+
+def _sender_mailbox(db, sha):
+    """The sender's whole plain-ASCII mail address, lowercased (``name@domain``), else None. Read-only."""
+    address = (_from_address(db, sha) or "").strip()
+    if not address.isascii():  # checked before lowercasing: some non-ASCII letters lowercase to ASCII
+        return None
+    address = address.lower()
+    return address if re.fullmatch(r"[a-z0-9._%+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+", address) else None
 
 
 def _subject(db, sha):
