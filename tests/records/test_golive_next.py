@@ -287,7 +287,7 @@ class CommandsTests(unittest.TestCase):
         self.assertEqual("\n".join(kept) + "\n", plain)
 
     def test_c2_rehearse_names_the_command_only_for_a_covered_stage(self):
-        """C2: Stage 4 has a driver; stage 8 (no driver) says so instead of printing a command that would fail.
+        """C2: Stages 4 and 8 have drivers; stage 5 (no driver) says so instead of printing a command that would fail.
 
         Bug caught: printing `records rehearse --stage 2` for every stage, which the CLI rejects.
         """
@@ -296,7 +296,10 @@ class CommandsTests(unittest.TestCase):
         self.assertTrue(out.endswith("\n   run: records rehearse --stage 4 --out <DIR>\n"))
         code, out, err = self.run_main([], "--stage", "8", "--commands")
         self.assertEqual((code, err), (0, ""))
-        self.assertTrue(out.endswith("\n   run: no rehearsal driver covers stage 8\n"))
+        self.assertTrue(out.endswith("\n   run: records rehearse --stage 8 --out <DIR>\n"))
+        code, out, err = self.run_main([], "--stage", "5", "--commands")
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.endswith("\n   run: no rehearsal driver covers stage 5\n"))
 
     def test_c2_gate_names_the_covering_pack_or_says_none(self):
         """C2: Stage 4's gate hint names c5-portal-apply; a stage no pack covers says so.
@@ -334,11 +337,11 @@ class CommandsTests(unittest.TestCase):
 
         Bug caught: a cached or literal stage list that misses a driver added later.
         """
-        item = [dict(stage="8", action="rehearse")]
-        self.assertEqual(golive_next.commands(item), ["no rehearsal driver covers stage 8"])
-        driver = type("Driver", (), {"STAGES": ("8",)})
+        item = [dict(stage="5", action="rehearse")]
+        self.assertEqual(golive_next.commands(item), ["no rehearsal driver covers stage 5"])
+        driver = type("Driver", (), {"STAGES": ("5",)})
         with patch("campaign_tool.records.rehearse.discover", return_value=(driver,)):
-            self.assertEqual(golive_next.commands(item), ["records rehearse --stage 8 --out <DIR>"])
+            self.assertEqual(golive_next.commands(item), ["records rehearse --stage 5 --out <DIR>"])
 
     def test_c3_json_command_key_exists_only_with_the_flag(self):
         """C3: --json adds one command string per item only with --commands, keeping the other keys.
