@@ -40,3 +40,16 @@ agency reply is never offered for dismissal). `counts.agency_mail` counts the `a
 `source_run_id` that queued it, and `decision` (`tie`, or `re-tie` for a "this tie is wrong" decision; a re-tie never
 offers the request it replaces). No verdict is a tie: the report is machine-made and review-required, and the person
 still chooses and signs each tie in the console, exactly as before.
+
+## In the console
+
+The review page of each pending tie decision shows the same evidence above the choice: the verdict, the sender domain
+and kind, the message date, how many later requests were left out, and each possible request with its submitted date.
+A possible request is shown as offered only when signing the decision for it names that same agency and request (the
+signed choice line); otherwise it says it is not offered for signing. The live console computes the evidence
+read-only; a pinned export carries the rows computed at refresh time in their own file (`console-model/tie-evidence.json`,
+`rows` keyed by decision id, shown only when its decision id and message hash match), never inside `queue.json`. A file
+larger than 8 MiB is written as unavailable (`tie_evidence_too_large`), so the queue, its decisions and their signing text
+stay readable. An older export, a ledger that could not be read at refresh time, or an oversize file shows "Evidence is
+not available ... Refresh the export", never "no possible request". The
+evidence is a hint: nothing is tied, queued or sent from it, and the choice list and signing are unchanged.

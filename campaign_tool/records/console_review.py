@@ -171,7 +171,70 @@ def candidate_url(ident, choice):
     return "/review?id=%s&choice=%s" % (urllib.parse.quote(ident), urllib.parse.quote(choice, safe=""))
 
 
-def render_link(row, token, payload, refusal=None, *, read_only=False, choice=None, withheld=False, phone=""):
+TIE_VERDICTS = {"ONE_CANDIDATE": "One possible request", "SEVERAL": "Several possible requests", "NONE": "No possible request"}
+SENDER_KINDS = {"agency_portal": "one agency's records portal", "records_portal": "a records portal several agencies share",
+                "agency_mail": "an agency contact address from the request tracker", "own_mailbox": "our own mailbox",
+                "other": "not an agency or portal we know", "unknown": "unknown"}
+
+
+def tie_evidence(source, row):
+    """The sender + date evidence row bound to this pending tie (C2), or None when it is not available."""
+    try:
+        found = source.link_evidence(row["id"])
+    except (approval_queue.ApprovalQueueError, AttributeError, OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(found, dict) or (found.get("decision_id"), found.get("message_sha256")) != (row["id"], row.get("item_id")):
+        return None  # stale or another decision's row: never shown as this message's evidence
+    return found
+
+
+def offered(row, candidate):
+    """True only when signing this decision for the candidate's request names the same agency/request pair: the pair is
+    resolved by the signable-choice validator (the signed choice line), so a stale agency is never shown as offered."""
+    request_id, agency_id = candidate.get("request_id"), candidate.get("agency_id")
+    try:
+        line = approval_queue.message_link_choice_line(row, request_id)
+    except approval_queue.ApprovalQueueError:
+        return False
+    return line == f"choice: {request_id} (agency {agency_id})"
+
+
+def render_tie_evidence(row, evidence):
+    """Read-only hints beside the choice (C2): the verdict, the sender kind, the message date and each possible request.
+    Nothing here is a tie or offers one; the person still chooses and signs."""
+    out = ['<section id="tie-evidence"><h2>Evidence (sender and date only)</h2>']
+    if not isinstance(evidence, dict) or evidence.get("verdict") not in TIE_VERDICTS:
+        out.append("<p>Evidence is not available for this message. Refresh the export to see it.</p></section>")
+        return "".join(out)
+    verdict = TIE_VERDICTS[evidence["verdict"]]
+    if evidence.get("not_a_response_candidate"):
+        verdict += " - probably not a reply to a request"
+    out.append('<p id="tie-verdict"><strong>%s</strong></p><ul>' % esc(verdict))
+    out.append("<li>Sender: %s (%s)</li>" % (esc(evidence.get("sender_domain") or "unknown"),
+                                             esc(SENDER_KINDS.get(evidence.get("sender_kind"), "unknown"))))
+    out.append("<li>Message date: %s</li>" % esc(evidence.get("received_date") or "unknown"))
+    later = evidence.get("later_requests_excluded")
+    if isinstance(later, int) and later > 0:
+        out.append("<li>%d later request(s) left out: submitted after this message</li>" % later)
+    missing = evidence.get("contact_agencies_not_in_ledger")
+    if isinstance(missing, int) and missing > 0:
+        out.append("<li>The sender matches %d agency contact(s) whose requests are not in the records ledger yet</li>" % missing)
+    out.append("</ul>")
+    candidates = [c for c in evidence.get("candidates") or [] if isinstance(c, dict)]
+    if candidates:
+        out.append('<ul class="tie-candidates">')
+        for c in candidates:
+            when = ("submitted %s, on or before the message date" % c["submitted_date"] if c.get("dated_after_request")
+                    else "submitted %s" % (c.get("submitted_date") or "date unknown"))
+            note = "" if offered(row, c) else "; not offered for signing in this decision"
+            out.append("<li>%s (agency %s): %s%s</li>" % (esc(c.get("request_id") or "unknown"), esc(c.get("agency_id") or "unknown"),
+                                                       esc(when), esc(note)))
+        out.append("</ul>")
+    out.append("<p>These are hints, not a decision. Nothing is tied until you choose a request and sign.</p></section>")
+    return "".join(out)
+
+
+def render_link(row, token, payload, refusal=None, *, read_only=False, choice=None, withheld=False, phone="", evidence=None):
     """A message_link row, two steps. Step 1 lists the candidates (links, no signable text). Step 2 (``choice`` selected,
     ``payload`` the exact text for that one candidate) shows the bound ``choice:`` line and the payload, and an approve form
     carrying that choice. A selection whose exported payload is missing (``withheld``) offers rejection only."""
@@ -193,6 +256,7 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
         out.append('<p role="alert" class="diag">%s. Nothing was saved or decided.</p>' % esc(message.rstrip(".")))
     candidates = row["evidence"].get("candidates", []) if pending else []
     if pending:
+        out.append(render_tie_evidence(row, evidence))
         out.append("<h2>Approve</h2>")
         if payload is None:
             if withheld:
@@ -448,9 +512,10 @@ def _show(handler, ident, status, refusal, choice=None):
                         withheld = True  # an older export: no signable text for this candidate
             phone = (console_phone.section(handler, row, payload, choice)
                      if journal and pin is not None and payload is not None and not row.get("approval_unverified") else "")
+            evidence = tie_evidence(source, row) if row["status"] == "pending" else None
             handler._send(status, render_link(row, handler.csrf_token(), payload, refusal,
                                               read_only=pin is not None and not journal, choice=choice, withheld=withheld,
-                                              phone=phone))
+                                              phone=phone, evidence=evidence))
             return True
         if choice is not None and status == 200:  # only a tie is selected by a candidate
             handler._fail(400)
