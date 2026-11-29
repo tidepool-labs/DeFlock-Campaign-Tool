@@ -9,6 +9,12 @@ from .outcomes.reading import esc
 from . import denial_log, denial_reply_check, followup_clock
 
 READ_ONLY = "Read-only export: decisions are unavailable here."
+EDITOR_STYLE = """
+main a.draft-editor-link{display:inline-flex;align-items:center;min-height:44px;padding:.5rem .85rem;
+    border-radius:.35rem;background:#174b76;color:white;font-weight:650;text-decoration:none}
+main a.draft-editor-link:hover{background:#103957}
+#draft-editor{scroll-margin-top:1rem}#body{resize:vertical}
+"""
 
 RESIDUE = {"edit_placeholder": "[EDIT ME] placeholder left", "draft_heading": "Draft heading left",
            "draft_banner": "Draft banner left", "reviewer_notes": "Notes for the reviewer left",
@@ -338,6 +344,9 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                                                   esc(str(proof.get("signature_sha256"))[:12])))
     if message:
         out.append('<p role="alert" class="diag">%s. Nothing was saved or decided.</p>' % esc(message.rstrip(".")))
+    if editable:
+        out.append('<p><a class="draft-editor-link" href="#draft-editor">%s</a></p>' % (
+            "Revise draft" if revise else "Edit draft"))
     out.append(mail_preview.context_html(context))
     out.append(navigation(row, pending_rows))
     out.append("<dl>")
@@ -370,23 +379,30 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     if not copy and preview["body_header_lines"]:
         warnings.append("Lines %s: the body has its own To/Subject/From lines; the real headers are shown above" %
                         ", ".join(map(str, preview["body_header_lines"])))
+    warning_html = ""
     if warnings:
-        out.append("<h2>Warnings</h2><ul>" + "".join("<li>%s</li>" % esc(w) for w in warnings) + "</ul>")
+        heading = "h3" if editable else "h2"
+        warning_html = f"<{heading}>Warnings</{heading}><ul>" + "".join(
+            "<li>%s</li>" % esc(w) for w in warnings) + "</ul>"
     # The initial newline prevents HTML's textarea newline stripping from losing a body newline.
-    field = '<label for="body">Draft text</label><textarea id="body" name="body" rows="28"%s>\n%s</textarea>' % (
-        " required" if editable else " readonly", esc(typed if field_name == "body" else row["body"]))
+    field = '<label for="body">Draft text</label><textarea id="body" name="body" %s>\n%s</textarea>' % (
+        'rows="12" required aria-describedby="draft-editor-help"' if editable else 'rows="28" readonly',
+        esc(typed if field_name == "body" else row["body"]))
     if editable:
         # Keep the editor form open through the signing controls. Both buttons submit
         # this very textarea and revision; Save remains a separate action.
         out.append('<form method="post" action="/approvals/edit">'
                    '<input type="hidden" name="csrf_token" value="%s">'
                    '<input type="hidden" name="id" value="%s">'
-                   '<input type="hidden" name="return" value="review">%s%s'
+                   '<input type="hidden" name="return" value="review">%s'
+                   '<h2 id="draft-editor" tabindex="-1">Draft editor</h2>%s'
+                   '<p id="draft-editor-help">%s Saving does not approve, send, or publish this draft.</p>%s'
                    '<button type="submit">%s</button>' %
-                   (esc(token), esc(row["id"]), ap.revision_field(row), field,
-                    "Revise; clears approval" if revise else "Save edit"))
+                   (esc(token), esc(row["id"]), ap.revision_field(row), warning_html,
+                    "A changed draft needs a fresh signature." if revise else "Save your changes before signing.",
+                    field, "Revise; clears approval" if revise else "Save edit"))
     else:
-        out.append(field)
+        out.extend((warning_html, field))
     edits = history["edits"]
     out.append("<h2>Edit history</h2><p>Original sha256 %s, current sha256 %s, %d edits</p>" % (
         esc(history["original"]["sha256"][:12]), esc(history["current"]["sha256"][:12]), len(edits)))
@@ -438,7 +454,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                             '<label>Rejection reason<input name="reason" required maxlength="2000"></label>',
                             "Reject with reason", back="review"))
     out.append('<p><a href="/">Back</a></p>')
-    return console_layout.shell(title, "\n".join(out), active="Approvals")
+    return console_layout.shell(title, "\n".join(out), active="Approvals", page_style=EDITOR_STYLE if editable else "")
 
 
 def navigation(row, rows):
