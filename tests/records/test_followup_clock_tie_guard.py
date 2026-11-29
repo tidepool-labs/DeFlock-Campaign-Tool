@@ -1,7 +1,10 @@
 """D2: no follow-up draft for a request whose reply may be waiting to be tied. Fictional data only; nothing is sent."""
+import contextlib
 import hashlib
+import io
 import json
 import unittest
+from unittest import mock
 
 from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import followup_clock as fc
@@ -58,7 +61,7 @@ class PureTieHold(unittest.TestCase):
 class QueueTieHold(Base):
     """The real path: a pending tie decision in the approval queue + the ledger -> link-evidence -> the clock."""
 
-    def ledger(self):
+    def ledger(self, sender="Desk <notices@records.ag1.example>"):
         database = self.root / "processing-v1" / "ledger.sqlite"
         store.initialize(database)
         with store.ledger(database) as con:
@@ -71,15 +74,22 @@ class QueueTieHold(Base):
             con.execute("INSERT INTO originals(sha256,bytes,mime_detected,role,scope,preservation_status,provenance_json) "
                         "VALUES(?,?,?,?,?,?,?)", (digest, 10, "message/rfc822", "synthetic", "in_scope", "verified", "{}"))
             headers = json.dumps({"schema": "verified-eml-headers-v1", "source_original_sha256": digest,
-                                  "parser_defects": [], "fields": [["From", "Desk <notices@records.ag1.example>"]]})
+                                  "parser_defects": [], "fields": [["From", sender]]})
             con.execute("INSERT INTO mail_messages VALUES(?,?,?,?,?,?,?,?,?,?)",
                         ("m1", "acct", "INBOX", 1, 1, "<1@example.test>", digest, headers, "2030-01-20T10:00:00Z", "verified"))
             con.commit()
 
-    def queue_tie(self):
+    def queue_tie(self, candidates=()):
         entry = {"message_sha256": sha("reply"), "received_date": "2030-01-20", "sender_domain": "records.ag1.example",
-                 "attachment_count": 0, "candidates": [], "agency_id": None}
+                 "attachment_count": 0, "candidates": list(candidates), "agency_id": None}
         aq.queue_message_links(self.root, RUN, [unmatched._draft(entry)])
+
+    def plan_cli(self):
+        out = io.StringIO()
+        argv = ["records followups", "plan", "--project", str(self.root), "--run-id", RUN]
+        with mock.patch("sys.argv", argv), contextlib.redirect_stdout(out):
+            self.assertEqual(fc.main(), 0)
+        return json.loads(out.getvalue())
 
     def drafts(self):
         return sorted(r["agency_id"] for r in self.queued() if r["kind"] in fc.REMINDERS)
@@ -105,6 +115,37 @@ class QueueTieHold(Base):
         again = fc.queue_followups(self.root, RUN)
         self.assertEqual((again["created"], again["existing"], again["skipped_tie_pending"]), (1, 1, 0))
         self.assertEqual(self.drafts(), ["ag1", "ag2"])
+
+    def test_a_choice_offered_on_the_pending_decision_is_held_even_when_sender_evidence_finds_none(self):
+        self.ledger(sender="Someone <someone@unrelated.example>")  # sender/date evidence: NONE
+        self.queue_tie([{"agency_id": "ag2", "request_id": "r2", "why": "fictional earlier match"}])
+        self.assertEqual(fc.tie_candidates(self.root), frozenset({("ag2", "r2")}))
+        plan = self.plan_cli()
+        self.assertEqual([c["agency_key"] for c in plan["candidates"]], ["ag1"])
+        self.assertEqual(plan["held"], [{"agency_key": "ag2", "request_id": "R-2", "reason": fc.TIE_PENDING}])
+        self.assertEqual((plan["skipped_tie_pending"], plan["tie_evidence_unavailable"]), (1, False))
+        out = fc.queue_followups(self.root, RUN)
+        self.assertEqual((out["created"], out["skipped_tie_pending"]), (1, 1))
+        self.assertEqual(self.drafts(), ["ag1"])
+
+    def test_plan_output_names_each_held_request_and_its_reason(self):
+        self.ledger()
+        self.queue_tie()
+        plan = self.plan_cli()
+        self.assertEqual(plan["held"], [{"agency_key": "ag1", "request_id": "R-1", "reason": fc.TIE_PENDING}])
+        self.assertEqual([c["agency_key"] for c in plan["candidates"]], ["ag2"])
+        (self.root / "processing-v1" / "ledger.sqlite").unlink()  # evidence now unreadable: every ledger request held
+        plan = self.plan_cli()
+        self.assertEqual(plan["held"], [{"agency_key": "ag1", "request_id": "R-1", "reason": fc.TIE_EVIDENCE_UNAVAILABLE},
+                                        {"agency_key": "ag2", "request_id": "R-2", "reason": fc.TIE_EVIDENCE_UNAVAILABLE}])
+        self.assertEqual((plan["candidates"], plan["tie_evidence_unavailable"]), ([], True))
+
+    def test_malformed_stored_choices_fail_closed(self):
+        self.ledger()
+        self.queue_tie()
+        tie = dict(aq.load_queue(self.root)[0], evidence={"candidates": [{"agency_id": "ag2"}]})
+        with mock.patch.object(fc.approval_queue, "load_queue", return_value=[tie]):
+            self.assertIsNone(fc.tie_candidates(self.root))
 
     def test_pending_tie_without_a_readable_ledger_holds_every_ledger_request(self):
         self.queue_tie()  # no ledger: the evidence cannot be read

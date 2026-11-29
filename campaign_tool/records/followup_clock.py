@@ -238,33 +238,58 @@ def _tie_hold_reason(row, waiting):
     return TIE_PENDING if (row.get("agency_key"), ledger_id) in waiting else None
 
 
+def _offered_pairs(ties):
+    """The (agency id, ledger request id) choices stored on the pending tie decisions themselves (what the person is
+    offered in the console); None when any decision's stored choices are malformed."""
+    pairs = set()
+    for tie in ties:
+        evidence = tie.get("evidence")
+        candidates = evidence.get("candidates", []) if isinstance(evidence, dict) else None
+        if not isinstance(candidates, list):
+            return None
+        for c in candidates:
+            if not (isinstance(c, dict) and isinstance(c.get("agency_id"), str) and isinstance(c.get("request_id"), str)):
+                return None
+            pairs.add((c["agency_id"], c["request_id"]))
+    return pairs
+
+
 def tie_candidates(project):
-    """Read-only: the (agency id, ledger request id) pairs any pending message-tie decision lists as a candidate
-    (``records link-evidence``: sender and ledger receipt date). Empty when no tie decision is pending (the ledger is
-    then not opened); None when pending decisions exist but their evidence cannot be read."""
+    """Read-only: the (agency id, ledger request id) pairs any pending message-tie decision lists as a candidate:
+    the choices stored on the decision plus the current sender/receipt-date evidence (``records link-evidence``).
+    Empty when no tie decision is pending (the ledger is then not opened); None when pending decisions exist but their
+    choices or evidence cannot be read."""
     from .outcomes import link_evidence
     project = Path(os.path.abspath(project))
     try:
-        if not link_evidence.pending_ties(project):
+        ties = link_evidence.pending_ties(project)
+        if not ties:
             return frozenset()
+        offered = _offered_pairs(ties)
         report = link_evidence.load(project)
     except (ValueError, OSError):
         return None
-    return frozenset((c["agency_id"], c["request_id"]) for m in report["messages"] for c in m["candidates"])
+    if offered is None:
+        return None
+    return frozenset(offered | {(c["agency_id"], c["request_id"]) for m in report["messages"] for c in m["candidates"]})
 
 
-def _plan(register, settings, queue_rows, as_of, waiting=frozenset()):
+def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None):
+    """-> (drafts, counts). ``held``: an optional list that receives one {agency_key, request_id, reason} per request
+    held back (a recorded-reply or pending-tie hold), for the read-only ``plan`` output; counts stay names-free."""
     today = _day(as_of)
     approved = {(r["item_id"], r["kind"]): r for r in queue_rows if r["status"] == "approved"}
     counts = {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 0,
               "skipped_tie_pending": 0}
     found = []
     for row in register.get("requests", []):
-        if _arrival_hold_reason(row):  # One skip per row; already queued drafts are never touched.
-            counts["skipped_answer_unrecorded"] += 1
-            continue
-        if _tie_hold_reason(row, waiting):  # Do not chase an agency whose reply may be waiting to be tied.
-            counts["skipped_tie_pending"] += 1
+        arrival, tie = _arrival_hold_reason(row), None
+        if not arrival:
+            tie = _tie_hold_reason(row, waiting)  # Do not chase an agency whose reply may be waiting to be tied.
+        if arrival or tie:  # One skip per row; already queued drafts are never touched.
+            counts["skipped_answer_unrecorded" if arrival else "skipped_tie_pending"] += 1
+            if held is not None:
+                held.append({"agency_key": row["agency_key"], "request_id": row["request_id"], "reason": arrival or tie})
             continue
         setting = _setting(settings, row["agency_key"])
         clocks = _clocks(row, setting, today)
@@ -498,11 +523,12 @@ def main():
         return 1
     if args.action == "plan":
         waiting = tie_candidates(args.project)
-        found, counts = _plan(register, settings, queue_rows, register["as_of"], waiting)
+        held = []
+        found, counts = _plan(register, settings, queue_rows, register["as_of"], waiting, held)
         have = {r["id"] for r in queue_rows}
         result = [{**{k: c[k] for k in ("kind", "agency_key", "request_id", "clock_kind", "clock_date", "item_id")},
                    "queued": approval_queue.draft_id(c["item_id"], c["kind"]) in have} for c in found]
-        result = {"settings_invalid": settings["invalid"], "candidates": result,
+        result = {"settings_invalid": settings["invalid"], "candidates": result, "held": held,
                   "skipped_tie_pending": counts["skipped_tie_pending"], "tie_evidence_unavailable": waiting is None}
     elif args.action == "clocks":
         from .outcomes.timeline import SCHEMA
