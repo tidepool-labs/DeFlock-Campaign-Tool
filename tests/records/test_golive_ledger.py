@@ -479,6 +479,18 @@ class GoLiveLedgerTests(unittest.TestCase):
         self.write_record(record("8", "live"))
         self.assertEqual(self.loaded()["8"], row("8", "Digest gates", live=RECEIPT, state="LIVE"))
 
+    def test_gate_event_proves_only_its_own_report(self):
+        # Even a positive old snapshot is not a completion for this run.
+        data = report()
+        set_stage(data, 'digest_gates', count=2, output=1, skipped=1)
+        gate = next(s for s in data['stages'] if s['name'] == 'digest_gates')
+        gate['outcomes'] = [dict(code='GATE_COMPLETED_THIS_RUN', count=1), dict(code='GATE_OTHER', count=1)]
+        self.write_report(data)
+        self.assertEqual(self.loaded()['8']['live'], REPORT)
+        del gate['outcomes']
+        self.write_report(data)
+        self.assertEqual(self.loaded()['8']['live'], NOT_POSITIVE)
+
     def test_mixed_new_and_previously_adopted_requires_an_explicit_gap_free_partition(self):
         # A growing mailbox still proves new adoption; unknown skips, coded gaps
         # (even accepted ones), idle work and an unaccounted input do not.

@@ -953,12 +953,37 @@ def extract_result(summary):
     return result("ok", counts, **extra), 0
 
 
+def _gate_completions(db, run_id):
+    """Count current slots backed by a production transition from THIS invocation.
+
+    Older stores predate the controller. Their inventory remains readable,
+    but without immutable transition and authority rows it earns no proof.
+    """
+    if not isinstance(run_id, str) or not re.fullmatch(r"run_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8}", run_id):
+        return 0
+    if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN "
+                  "('stage_transitions','stage_validation_authority')").fetchone()[0] != 2:
+        return 0
+    return db.execute("""
+        SELECT count(*) FROM stage_state s
+        JOIN stage_transitions t ON t.receipt_sha256=s.receipt_sha256 AND t.stage=s.stage
+          AND t.subject_sha256=s.original_sha256 AND t.run_id=s.run_id AND t.status=s.status
+        JOIN stage_events e ON e.sequence=t.event_sequence AND e.receipt_sha256=t.receipt_sha256
+          AND e.original_sha256=t.subject_sha256 AND e.stage=t.stage AND e.status=t.status AND e.run_id=t.run_id
+        JOIN receipts r ON r.sha256=t.receipt_sha256 AND r.subject_sha256=t.subject_sha256 AND r.stage=t.stage
+        JOIN stage_validation_authority a ON a.receipt_sha256=t.receipt_sha256 AND a.run_id=t.run_id
+          AND a.validator_id=t.validator_id AND a.test_only=0
+        WHERE s.run_id=? AND s.status='done' AND s.stage IN (?,?,?,?,?)
+        """, (run_id, *GATED)).fetchone()[0]
+
+
 def stage_digest_gates(args):
     _, processing, _ = paths(args.project)
     try:
         with ledger_ro(processing) as db:
             counts = stage_counts(db)
             proposals = db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0]
+            completed = 0 if proposals else _gate_completions(db, getattr(args, 'run_id', None))
     except LedgerBusy:
         return busy("GATES_LEDGER_BUSY")
     except sqlite3.Error:
@@ -971,7 +996,13 @@ def stage_digest_gates(args):
     items = needs(("GATE_BLOCKED", "action", blocked))
     if proposals or blocked:
         return result("warn", out, "GATE_REVIEW_REQUIRED", review_required=proposals, needs_g=items), 0
-    return result("ok", out, needs_g=items), 0
+    line = result("ok", out, needs_g=items)
+    if 0 < completed <= done:
+        line['gate_event_run'] = args.run_id
+        line['outcomes'] = [{'code': 'GATE_COMPLETED_THIS_RUN', 'count': completed}]
+        if out['input'] > completed:
+            line['outcomes'].append({'code': 'GATE_OTHER', 'count': out['input'] - completed})
+    return line, 0
 
 
 CAMPAIGN_ROOT_POINTER = ".campaign-root"

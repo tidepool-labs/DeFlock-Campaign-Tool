@@ -18,7 +18,15 @@ def _report_proofs(reports):
     # snapshot of all ledger 'done' counts, not completions in this run.
     def eligible_stage(stage):
         if stage["name"] == "digest_gates":
-            return False
+            counts = stage["counts"]
+            completed = [r['count'] for r in stage.get('outcomes', []) if r['code'] == 'GATE_COMPLETED_THIS_RUN']
+            if (stage['status'] != 'ok' or counts['failed'] or len(completed) != 1
+                    or not 0 < completed[0] <= counts['output'] or counts['input'] != counts['output'] + counts['skipped']):
+                return False
+            expected = [{'code': 'GATE_COMPLETED_THIS_RUN', 'count': completed[0]}]
+            if counts['input'] > completed[0]:
+                expected.append({'code': 'GATE_OTHER', 'count': counts['input'] - completed[0]})
+            return stage['outcomes'] == expected
         if stage["name"] == "adoption":
             counts = stage["counts"]
             if (stage["status"] != "ok" or stage.get("error_code") or counts["failed"]
