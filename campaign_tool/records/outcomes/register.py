@@ -104,7 +104,7 @@ def read_tracker(path, *, skip_blank=True, extra=None):
             raise ValueError("tracker_column_ambiguous:" + field)
         if matches:
             mapping[field] = matches[0]
-    gaps = ["tracker_column_missing:" + f for f in ("agency", "request_id") if f not in mapping]
+    gaps = ["tracker_column_missing:" + f for f in ("agency", "request_id", *(extra or {})) if f not in mapping]
     output = []
     for number, row in enumerate(reader, 2):
         if number > MAX_ROWS + 1:

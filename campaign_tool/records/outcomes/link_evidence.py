@@ -31,7 +31,14 @@ DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 PLATFORMS = release_links.PLATFORMS  # the verified portal-vendor list (data); never a guess from label counts
 TRACKER = "MASTER-REQUEST-TRACKER.csv"
 CONTACT_COLUMN = {"contact": ("agency_contact", "agency contact", "agency email", "contact email")}
-EMAIL_DOMAIN = re.compile(r"(?<![\w.%+-])[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)(?![\w-]|\.[\w-])")
+EMAIL = re.compile(r"(?<![\w.%+-])([A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+))(?![\w-]|\.[\w-])")
+# A web link (any token with a "/" such as https://..., or a token starting www.) is removed before addresses are read,
+# so address-shaped text inside a link (a directory path, a query value) is never a contact.
+WEB_LINK = re.compile(r"[^\s<>\"',;()\[\]]*/[^\s<>\"',;()\[\]]*|(?<![^\s<>\"',;(\[])(?i:www)\.[^\s<>\"',;()\[\]]*")
+# Agency-controlled mail domains a domain-level signal may trust: US government registries only (.gov and .mil are
+# restricted to government bodies; <state>.us localities are delegated to them). Any other domain (a shared or free
+# mail provider, a city .org, a university) counts only as the exact contact address the tracker lists.
+TRUSTED_DOMAIN = re.compile(r"\.(?:gov|mil|[a-z]{2}\.us)$")
 
 
 def _under(domain, host):
@@ -48,10 +55,11 @@ def _closest(domain, keys):
 
 
 def contact_domains(rows, agency_names):
-    """Pure: tracker rows (``agency``, ``contact``) + ledger agency id -> name -> {mail domain: {"agencies": the ledger
-    agency ids with that contact domain, "not_in_ledger": how many of its tracker agencies the ledger does not know}}.
-    Only mail addresses count (``name@domain``; web links, phone numbers and other text are ignored). A domain several
-    agencies list is shared by all of them."""
+    """Pure: tracker rows (``agency``, ``contact``) + ledger agency id -> name -> {key: {"agencies": the ledger agency
+    ids with that contact, "not_in_ledger": how many of its tracker agencies the ledger does not know}}. A key is a
+    whole contact mail address (``name@domain``, lowercased) or, for a trusted government domain only
+    (``TRUSTED_DOMAIN``), that mail domain. Only mail addresses count: web links (and any address-shaped text inside
+    them), phone numbers and other text are ignored. A contact several agencies list is shared by all of them."""
     ids_by_name = {}
     for agency_id, name in agency_names.items():
         if isinstance(name, str) and name.strip():
@@ -59,21 +67,32 @@ def contact_domains(rows, agency_names):
     names = {}
     for row in rows:
         agency = (row.get("agency") or "").casefold()
-        for domain in EMAIL_DOMAIN.findall(row.get("contact") or ""):
-            if agency:
+        for address, domain in EMAIL.findall(WEB_LINK.sub(" ", row.get("contact") or "")):
+            if not agency:
+                continue
+            names.setdefault(address.lower(), set()).add(agency)
+            if TRUSTED_DOMAIN.search(domain.lower()):
                 names.setdefault(domain.lower(), set()).add(agency)
-    return {domain: {"agencies": sorted(i for n in agencies for i in ids_by_name.get(n, ())),
-                     "not_in_ledger": sum(n not in ids_by_name for n in agencies)}
-            for domain, agencies in names.items()}
+    return {key: {"agencies": sorted(i for n in agencies for i in ids_by_name.get(n, ())),
+                  "not_in_ledger": sum(n not in ids_by_name for n in agencies)}
+            for key, agencies in names.items()}
 
 
-def sender_kind(domain, hosts, own_domains=(), platforms=None, contacts=None):
+def contact_match(domain, contacts, mailbox=None):
+    """-> the tracker contact key the sender matches: its exact address first, else the closest trusted domain."""
+    contacts = contacts or {}
+    if mailbox and mailbox in contacts:
+        return mailbox
+    return _closest(domain or "", [key for key in contacts if "@" not in key])
+
+
+def sender_kind(domain, hosts, own_domains=(), platforms=None, contacts=None, mailbox=None):
     """-> (kind, agency ids). ``hosts`` maps agency id -> portal host. ``agency_portal``: the sender is under a portal
     host only one agency uses; ``records_portal``: the sender is under a portal host several agencies share, or on a
     known portal platform (``PLATFORMS``) those agencies' hosts are on, so it cannot tell agencies apart;
-    ``agency_mail``: the sender is under a contact mail domain from the request tracker (``contacts``, see
-    ``contact_domains``; the closest domain wins, and its agencies may be none the ledger knows yet);
-    ``own_mailbox``, ``other`` or ``unknown``."""
+    ``agency_mail``: the sender's whole address (``mailbox``) is a contact address from the request tracker, or the
+    sender is under a trusted government contact domain (``contacts``, see ``contact_domains``; the closest domain
+    wins, and its agencies may be none the ledger knows yet); ``own_mailbox``, ``other`` or ``unknown``."""
     platforms = PLATFORMS if platforms is None else platforms
     if not domain:
         return "unknown", []
@@ -87,18 +106,19 @@ def sender_kind(domain, hosts, own_domains=(), platforms=None, contacts=None):
     shared = sorted(a for a, host in hosts.items() if platform and _platform(host, platforms) == platform)
     if shared:
         return "records_portal", shared
-    contact = _closest(domain, contacts or {})
-    if contacts and contact:
-        return "agency_mail", list(contacts[contact]["agencies"])
+    contact = contact_match(domain, contacts, mailbox)
+    if contact:
+        return "agency_mail", list((contacts or {})[contact]["agencies"])
     return "other", []
 
 
 def message_evidence(entry, requests, hosts, own_domains=(), platforms=None, exclude=None, contacts=None):
-    """Pure: one pending decision (message_sha256, received_date, sender_domain) + every request row (id, agency_id,
-    submitted day) -> its evidence row, from the sender and the date only. ``exclude`` is the request a re-tie decision
-    replaces."""
+    """Pure: one pending decision (message_sha256, received_date, sender_domain, optional sender_mailbox) + every
+    request row (id, agency_id, submitted day) -> its evidence row, from the sender and the date only. ``exclude`` is
+    the request a re-tie decision replaces."""
     day = entry.get("received_date") if isinstance(entry.get("received_date"), str) and DAY.fullmatch(entry["received_date"]) else None
-    kind, agencies = sender_kind(entry.get("sender_domain"), hosts, own_domains, platforms, contacts)
+    mailbox = entry.get("sender_mailbox")
+    kind, agencies = sender_kind(entry.get("sender_domain"), hosts, own_domains, platforms, contacts, mailbox)
     chosen, later = [], 0
     for rid, agency, submitted in requests:
         if rid == exclude or agency not in agencies:
@@ -113,9 +133,10 @@ def message_evidence(entry, requests, hosts, own_domains=(), platforms=None, exc
     chosen.sort(key=lambda c: (c["submitted_date"] or "", c["request_id"]), reverse=True)
     verdict = "NONE" if not chosen else "SEVERAL" if len(chosen) > 1 else "ONE_CANDIDATE"
     basis = kind if chosen else None
-    contact = _closest(entry.get("sender_domain") or "", contacts or {}) if kind == "agency_mail" else None
+    contact = contact_match(entry.get("sender_domain"), contacts, mailbox) if kind == "agency_mail" else None
     return {"message_sha256": entry.get("message_sha256"), "received_date": day, "sender_domain": entry.get("sender_domain"),
             "sender_kind": kind, "verdict": verdict, "basis": basis, "candidates": chosen,
+            "agency_mail_match": None if not contact else "address" if "@" in contact else "government_domain",
             "later_requests_excluded": later,
             "contact_agencies_not_in_ledger": contacts[contact]["not_in_ledger"] if contacts and contact else 0,
             "not_a_response_candidate": not chosen and kind in ("own_mailbox", "other")}
@@ -163,7 +184,7 @@ def collect(db, ties, own_domains=(), platforms=None, tracker_rows=(), tracker_s
         sha = tie["item_id"]
         replaces = (tie.get("evidence") or {}).get("replaces")
         entry = {"message_sha256": sha, "received_date": received_day(db, sha),
-                 "sender_domain": unmatched._sender_domain(db, sha)}
+                 "sender_domain": unmatched._sender_domain(db, sha), "sender_mailbox": unmatched._sender_mailbox(db, sha)}
         row = message_evidence(entry, requests, hosts, own_domains, platforms,
                                exclude=replaces.get("request_id") if isinstance(replaces, dict) else None,
                                contacts=contacts)
@@ -175,7 +196,8 @@ def collect(db, ties, own_domains=(), platforms=None, tracker_rows=(), tracker_s
     counts["not_a_response_candidate"] = sum(r["not_a_response_candidate"] for r in rows)
     counts["agency_mail"] = sum(r["sender_kind"] == "agency_mail" for r in rows)
     return {"schema": SCHEMA, "source": "pending message-tie decisions", "review_required": True,
-            "tracker": tracker_state, "contact_domains": len(contacts),
+            "tracker": tracker_state, "contact_domains": sum("@" not in key for key in contacts),
+            "contact_addresses": sum("@" in key for key in contacts),
             "source_run_ids": sorted({str(r["source_run_id"]) for r in rows}), "counts": counts, "messages": rows}
 
 
@@ -189,7 +211,7 @@ def read_contacts(project):
         raise ValueError("link_evidence_tracker_invalid") from None
     if "tracker_missing" in gaps:
         return [], "missing"
-    if "tracker_column_missing:agency" in gaps or (rows and not any("contact" in r for r in rows)):
+    if "tracker_column_missing:agency" in gaps or "tracker_column_missing:contact" in gaps:
         return [], "no_contact_column"
     return rows, "read"
 
