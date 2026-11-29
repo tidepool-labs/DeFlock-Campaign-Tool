@@ -855,7 +855,8 @@ class AnswerUnrecorded(Base):
             rows = [arrived(state, *issues, promised=promised)]
             found, counts = fc._plan(doc(rows), settings, prior, AS_OF)
             self.assertEqual(found, [])
-            self.assertEqual(counts, {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 1})
+            self.assertEqual(counts, {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 1,
+                                  "skipped_tie_pending": 0})
         # none and the absent key behave as before: both clocks and the notice ladder draft
         for legacy in (arrived("none", promised=promised), row(promised=promised)):
             found, counts = fc._plan(doc([legacy]), settings, prior, AS_OF)
@@ -865,7 +866,8 @@ class AnswerUnrecorded(Base):
         # the held row is not also counted as off, issue or not due
         off = fc.load_settings(self.root)
         self.assertEqual(fc._plan(doc([arrived("arrived_unrecorded")]), off, [], AS_OF)[1],
-                         {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 1})
+                         {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 1,
+                          "skipped_tie_pending": 0})
 
     def test_queue_summary_counts_and_existing_drafts_untouched(self):
         self.enable()
