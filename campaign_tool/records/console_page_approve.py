@@ -3,7 +3,7 @@ from datetime import datetime
 from urllib.parse import parse_qsl
 from zoneinfo import ZoneInfo
 
-from . import approval_queue, console_board, console_home, console_layout, console_review, draft_templates, mail_drafts, mail_send
+from . import approval_queue, console_board, console_layout, console_review, draft_templates, mail_drafts, mail_send
 from .outcomes.reading import esc
 
 PATHS = ('/approve',)
@@ -17,6 +17,10 @@ ERRORS = (approval_queue.ApprovalQueueError, mail_drafts.MailDraftError, mail_se
 
 def pending(rows, model, today):
     """Exact agency/request match; unknown deadlines do not outrank known overdue ones."""
+    # Home's oversight module renders navigation at import time. Wait until
+    # the route registry has finished discovering this page.
+    from . import console_home
+
     def key(row):
         days, _, _ = console_home._overdue(model, row['agency_id'], row['request_id'], today)
         return (days is None, -(days or 0), row.get('created_at') or '9999', row['id'])
