@@ -22,11 +22,21 @@ from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
-from campaign_tool import cli, content_links, law  # noqa: E402
+from campaign_tool import cli, content_links, content_profile, law  # noqa: E402
 from campaign_tool.content import ContentError, load_agencies  # noqa: E402
 from campaign_tool.site import build_site  # noqa: E402
 
 TODAY = date.today()
+
+
+class _PinnedDate(date):
+    """agency-profile's clock pinned to TODAY: a suite that crosses midnight after import keeps ages and bounds."""
+
+    @classmethod
+    def today(cls):
+        return TODAY
+
+
 SCHEMA = json.loads((REPO_ROOT / "schemas" / "agencies-open-data.schema.json").read_text(encoding="utf-8"))
 A, B = "ca-alpha-pd", "ca-beta-so"
 POLICY = "https://example.invalid/alpha/policy-a.pdf"
@@ -69,7 +79,8 @@ class _NoNetwork(unittest.TestCase):
     def setUp(self):
         for patch in (mock.patch.object(socket, "socket", side_effect=NO_NETWORK),
                       mock.patch.object(socket, "create_connection", side_effect=NO_NETWORK),
-                      mock.patch.object(urllib.request, "urlopen", side_effect=NO_NETWORK)):
+                      mock.patch.object(urllib.request, "urlopen", side_effect=NO_NETWORK),
+                      mock.patch.object(content_profile, "date", _PinnedDate)):
             patch.start()
             self.addCleanup(patch.stop)
         temporary = tempfile.TemporaryDirectory(prefix="synthetic-policy-not-found-")
