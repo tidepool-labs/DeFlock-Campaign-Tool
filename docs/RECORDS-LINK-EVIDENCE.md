@@ -22,16 +22,15 @@ date.
 | Signal | Meaning |
 |---|---|
 | `sender_kind` | `agency_portal`: the sender is under a records-portal host that only one agency uses. `records_portal`: the sender is under a portal host several agencies share, or on a known portal platform (the same vendor list the release-link register uses) that those agencies' hosts are on, so it cannot tell agencies apart. `own_mailbox` (a `--own-domain`), `other`, or `unknown` (no sender domain). Domains are never grouped by guessing from the number of labels. |
-| `reference` | The request's own reference appears in the message's verified Subject as complete words (split on spaces; only opening `#([{<"'` and closing `.,;:!?)]}>"'` punctuation is stripped from a word's ends), so `R24-0117` is not found inside `R24-0117-02`, `R24-0117+02` or `R24-0117é`; or, for a numbered reference of 5+ letters/digits, as one plain-ASCII Subject word equal to it once punctuation is ignored. The Subject text itself is never copied into the report. |
+| `reference` | Not used. The message Subject is not read, so a request reference in it never makes a match (review fallback: complete-reference matching across punctuation and non-ASCII text could not be made safe enough in this slice). |
 | dates | A request submitted after the message date is never a candidate (`later_requests_excluded` counts them). |
 
 ## Verdict
 
-- `ONE_MATCH`: exactly one request is named by a Subject reference (only those requests are listed).
-- `ONE_CANDIDATE`: exactly one request, by the sender alone. It is one candidate, not a confirmed tie.
+- `ONE_CANDIDATE`: exactly one request, by the sender and the date. It is one candidate, not a confirmed tie.
 - `SEVERAL` or `NONE`.
 
-`basis` is `reference` when a Subject reference decides it, otherwise the sender kind. `not_a_response_candidate`
+`basis` is the sender kind (null when there is no candidate). `not_a_response_candidate`
 marks messages from `other` or `own_mailbox` senders with no candidate. Each row also names its `decision_id`, the
 `source_run_id` that queued it, and `decision` (`tie`, or `re-tie` for a "this tie is wrong" decision; a re-tie never
 offers the request it replaces). No verdict is a tie: the report is machine-made and review-required, and the person

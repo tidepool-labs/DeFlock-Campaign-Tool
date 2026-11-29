@@ -116,11 +116,22 @@ class LinkEvidenceTests(unittest.TestCase):
         self.assertEqual({r["decision_id"] for r in rows.values()}, pending)
         self.assertEqual({r["decision"] for r in rows.values()}, {"tie"})
 
-    def test_reference_in_subject_is_one_match_even_from_a_shared_portal(self):
-        row = self.report()[1][sha("clear")]
-        self.assertEqual((row["sender_kind"], row["verdict"], row["basis"]), ("records_portal", "ONE_MATCH", "reference"))
-        self.assertEqual([c["request_id"] for c in row["candidates"]], ["req-a"])
-        self.assertEqual(row["candidates"][0]["signals"], ["reference in the subject", "sender is records portal"])
+    def test_a_reference_in_the_subject_makes_no_match_and_the_subject_is_not_read(self):
+        row = self.report()[1][sha("clear")]  # its Subject names req-a's reference exactly
+        self.assertEqual((row["sender_kind"], row["verdict"], row["basis"]), ("records_portal", "SEVERAL", "records_portal"))
+        self.assertEqual([c["request_id"] for c in row["candidates"]], ["req-b", "req-a", "req-c"])
+        self.assertEqual({tuple(c["signals"]) for c in row["candidates"]}, {("sender is records portal",)})
+        self.assertNotIn("reference", row["candidates"][0])
+        self.assertEqual(self.report()[1][sha("longer-ref")]["verdict"], "NONE")  # a newsletter naming a reference
+        self.assertFalse(hasattr(le, "references"))
+        before = self.report()[0]
+        with mock.patch.object(unmatched, "_subject", side_effect=AssertionError("Subject read")):
+            self.assertEqual(self.report()[0], before)
+        database = self.project / "processing-v1" / "ledger.sqlite"
+        with store.ledger(database) as con:  # the reviewer's case: a distinct stored reference next to a Subject word
+            con.execute("UPDATE requests SET external_ref=? WHERE id='req-a'", ("R24-0117\u00e9",))
+            con.commit()
+        self.assertEqual(self.report()[0], before)
 
     def test_shared_platform_without_reference_is_several_and_later_requests_are_excluded(self):
         row = self.report()[1][sha("ambiguous")]
@@ -151,31 +162,11 @@ class LinkEvidenceTests(unittest.TestCase):
         self.assertEqual(le.sender_kind("mail.parks.st.example", hosts), ("agency_portal", ["state-a"]))
         self.assertEqual(le.sender_kind("portalco.example", hosts), ("records_portal", ["city"]))  # a listed platform
 
-    def test_a_longer_reference_is_not_its_prefix(self):
-        row = self.report()[1][sha("longer-ref")]
-        self.assertEqual((row["verdict"], row["candidates"]), ("NONE", []))
-        self.assertFalse(le.references("Re: R24-0117-02 status", "R24-0117"))
-        self.assertFalse(le.references("Re: R24-0117/02", "R24-0117"))
-        self.assertTrue(le.references("Re: #R24-0117: update", "R24-0117"))
-        self.assertTrue(le.references("about R24-0117.", "R24-0117"))
-        self.assertTrue(le.references("(R24-0117), ready", "R24-0117"))
-        for longer in ("R24-0117+02", "R24-0117\u00e9", "\u00e9R24-0117", "R24-0117\u00e902", "R24-0117_02"):
-            self.assertFalse(le.references("Re: %s status" % longer, "R24-0117"), longer)
-            row = le.message_evidence({}, [("older", "a", "R24-0117", "2041-01-01")], {}, "Re: %s status" % longer)
-            self.assertEqual(row["verdict"], "NONE", longer)
-        self.assertTrue(le.references("Request PRR 2041 15 ready", "PRR 2041 15"))
-        self.assertFalse(le.references("Request PRR 2041 150 ready", "PRR 2041 15"))
-
-    def test_reference_matching_ignores_punctuation_only_for_numbered_references(self):
-        self.assertTrue(le.references("Request R24 0117? no: R240117 ready", "R24-0117"))
-        self.assertFalse(le.references("Request R24-01170 ready", "R24-0117"))
-        self.assertFalse(le.references("about the C77 thing", "C-77"))  # too short once punctuation is ignored
-
     def test_a_re_tie_decision_never_offers_the_request_it_replaces(self):
-        requests = [("req-a", "city", "R24-0117", "2041-03-01"), ("req-b", "city", "R24-0200", "2041-03-05")]
+        requests = [("req-a", "city", "2041-03-01"), ("req-b", "city", "2041-03-05")]
         row = le.message_evidence({"message_sha256": sha("x"), "received_date": "2041-03-10",
                                    "sender_domain": "city.portalco.example"}, requests, {"city": "city.portalco.example"},
-                                  "Re: R24-0117", exclude="req-a")
+                                  exclude="req-a")
         self.assertEqual((row["verdict"], [c["request_id"] for c in row["candidates"]]), ("ONE_CANDIDATE", ["req-b"]))
 
     def test_newsletter_own_mailbox_and_unknown_sender_have_no_candidate(self):
@@ -188,7 +179,7 @@ class LinkEvidenceTests(unittest.TestCase):
 
     def test_counts(self):
         self.assertEqual(self.report()[0]["counts"],
-                         {"ONE_MATCH": 1, "ONE_CANDIDATE": 1, "SEVERAL": 2, "NONE": 5, "not_a_response_candidate": 4})
+                         {"ONE_CANDIDATE": 1, "SEVERAL": 3, "NONE": 5, "not_a_response_candidate": 4})
 
     def run_cli(self, *extra):
         err, out = io.StringIO(), io.StringIO()
@@ -201,7 +192,7 @@ class LinkEvidenceTests(unittest.TestCase):
         target = self.root / "evidence.json"
         code, out, _err = self.run_cli("--out", str(target), "--own-domain", "campaign.example")
         self.assertEqual(code, 0)
-        self.assertEqual((json.loads(out)["counts"]["ONE_MATCH"], json.loads(out)["pending_decisions"]), (1, 9))
+        self.assertEqual((json.loads(out)["counts"]["SEVERAL"], json.loads(out)["pending_decisions"]), (3, 9))
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
         written = target.read_text()
         self.assertEqual(json.loads(written)["schema"], "records-link-evidence-v1")

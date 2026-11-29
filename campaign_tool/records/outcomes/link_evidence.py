@@ -2,15 +2,14 @@
 
 `records link-evidence` reads the PENDING "Tie this message to a request" decisions of the approval queue (read-only,
 whatever run queued them; an approved or rejected tie is never listed) and the ledger (read-only snapshot) and lists,
-per pending decision, the requests the message could answer with three signals: the sender kind (one agency's records
-portal host, a portal host or known portal platform several agencies share, the campaign's own mailbox, other, or
-unknown), request references found in the message's verified Subject (complete reference words only), and whether the
-message date (the ledger's receipt time, same order as the received-items register) is on or after the request's
-submitted date. A request submitted after the message is never a candidate.
-Each decision gets one verdict: ONE_MATCH (exactly one request named by a Subject reference), ONE_CANDIDATE (exactly
-one request, by sender alone), SEVERAL or NONE. No verdict is a confirmed tie: the person still chooses and signs each
-tie in the console. Nothing is queued, linked, sent or written except the owner-only --out file; the Subject text
-itself is never copied into the report.
+per pending decision, the requests the message could answer with two signals only: the sender kind (one agency's
+records portal host, a portal host or known portal platform several agencies share, the campaign's own mailbox, other,
+or unknown) and whether the message date (the ledger's receipt time, same order as the received-items register) is on
+or after the request's submitted date. A request submitted after the message is never a candidate.
+The message Subject is not read: there is no reference-based match (checkpoint fallback after review).
+Each decision gets one verdict: ONE_CANDIDATE (exactly one request, by sender and date), SEVERAL or NONE. No verdict
+is a confirmed tie: the person still chooses and signs each tie in the console. Nothing is queued, linked, sent or
+written except the owner-only --out file.
 """
 from __future__ import annotations
 
@@ -27,8 +26,6 @@ from . import received_items, release_links, unmatched
 
 SCHEMA = "records-link-evidence-v1"
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
-OPENING, CLOSING = "#([{<\"'", ".,;:!?)]}>\"'"  # the only punctuation stripped from the ends of a Subject word
-ASCII_REF = re.compile(r"[A-Za-z0-9#/_.:-]+")
 PLATFORMS = release_links.PLATFORMS  # the verified portal-vendor list (data); never a guess from label counts
 
 
@@ -60,61 +57,26 @@ def sender_kind(domain, hosts, own_domains=(), platforms=None):
     return ("records_portal", shared) if shared else ("other", [])
 
 
-def _norm(text):
-    return re.sub(r"[^a-z0-9]", "", text.lower())
-
-
-def _words(text):
-    """Complete Subject words: whitespace-separated (any Unicode space), only the listed opening/closing punctuation
-    stripped from the ends, lower-cased. A reference joined to anything else (R24-0117+02, R24-0117é) stays one word."""
-    return [w for w in (part.lstrip(OPENING).rstrip(CLOSING).lower() for part in text.split()) if w]
-
-
-def references(subject, ref):
-    """True when a request's own reference is in the Subject as complete words (case-insensitive; never part of a
-    longer reference such as R24-0117 inside R24-0117-02, R24-0117+02 or R24-0117é), or, for a reference with a digit
-    and at least 5 letters/digits, as one plain-ASCII Subject word equal to it once punctuation is ignored."""
-    if not subject or not isinstance(ref, str) or not 3 <= len(ref) <= 40:
-        return False
-    words, wanted = _words(subject), _words(ref)
-    if wanted and any(words[i:i + len(wanted)] == wanted for i in range(len(words) - len(wanted) + 1)):
-        return True
-    flat = _norm(ref)
-    if len(flat) < 5 or not re.search(r"\d", flat):
-        return False
-    return any(ASCII_REF.fullmatch(word) and _norm(word) == flat for word in words)
-
-
-def message_evidence(entry, requests, hosts, subject, own_domains=(), platforms=None, exclude=None):
+def message_evidence(entry, requests, hosts, own_domains=(), platforms=None, exclude=None):
     """Pure: one pending decision (message_sha256, received_date, sender_domain) + every request row (id, agency_id,
-    external_ref, submitted day) -> its evidence row. ``exclude`` is the request a re-tie decision replaces."""
+    submitted day) -> its evidence row, from the sender and the date only. ``exclude`` is the request a re-tie decision
+    replaces."""
     day = entry.get("received_date") if isinstance(entry.get("received_date"), str) and DAY.fullmatch(entry["received_date"]) else None
     kind, agencies = sender_kind(entry.get("sender_domain"), hosts, own_domains, platforms)
-    found, later = {}, 0
-    for rid, agency, ref, submitted in requests:
-        if rid == exclude:
-            continue
-        by_ref = references(subject, ref)
-        by_sender = agency in agencies
-        if not (by_ref or by_sender):
+    chosen, later = [], 0
+    for rid, agency, submitted in requests:
+        if rid == exclude or agency not in agencies:
             continue
         submitted = submitted[:10] if isinstance(submitted, str) and DAY.fullmatch(submitted[:10]) else None
         if day and submitted and submitted > day:
             later += 1
             continue
-        signals = (["reference in the subject"] if by_ref else []) + (["sender is %s" % kind.replace("_", " ")] if by_sender else [])
-        found[rid] = {"request_id": rid, "agency_id": agency, "submitted_date": submitted, "reference": by_ref,
-                      "dated_after_request": None if not (day and submitted) else True, "signals": signals}
-    by_reference = [c for c in found.values() if c["reference"]]
-    chosen = by_reference or list(found.values())
+        chosen.append({"request_id": rid, "agency_id": agency, "submitted_date": submitted,
+                       "dated_after_request": None if not (day and submitted) else True,
+                       "signals": ["sender is %s" % kind.replace("_", " ")]})
     chosen.sort(key=lambda c: (c["submitted_date"] or "", c["request_id"]), reverse=True)
-    if not chosen:
-        verdict = "NONE"
-    elif len(chosen) > 1:
-        verdict = "SEVERAL"
-    else:
-        verdict = "ONE_MATCH" if by_reference else "ONE_CANDIDATE"
-    basis = None if not chosen else "reference" if by_reference else kind
+    verdict = "NONE" if not chosen else "SEVERAL" if len(chosen) > 1 else "ONE_CANDIDATE"
+    basis = kind if chosen else None
     return {"message_sha256": entry.get("message_sha256"), "received_date": day, "sender_domain": entry.get("sender_domain"),
             "sender_kind": kind, "verdict": verdict, "basis": basis, "candidates": chosen,
             "later_requests_excluded": later,
@@ -155,20 +117,20 @@ def collect(db, ties, own_domains=(), platforms=None):
     """Read-only: ledger connection + pending tie rows -> records-link-evidence-v1 report."""
     hosts = {a: (h or "").strip().lower() for a, h in db.execute("SELECT id, portal_host FROM agencies").fetchall()
              if isinstance(h, str) and h.strip()}
-    requests = db.execute("SELECT id, agency_id, external_ref, submitted_at FROM requests ORDER BY id").fetchall()
+    requests = db.execute("SELECT id, agency_id, submitted_at FROM requests ORDER BY id").fetchall()
     rows = []
     for tie in ties:
         sha = tie["item_id"]
         replaces = (tie.get("evidence") or {}).get("replaces")
         entry = {"message_sha256": sha, "received_date": received_day(db, sha),
                  "sender_domain": unmatched._sender_domain(db, sha)}
-        row = message_evidence(entry, requests, hosts, unmatched._subject(db, sha), own_domains, platforms,
+        row = message_evidence(entry, requests, hosts, own_domains, platforms,
                                exclude=replaces.get("request_id") if isinstance(replaces, dict) else None)
         row.update({"decision_id": tie["id"], "source_run_id": tie.get("source_run_id"),
                     "decision": "re-tie" if isinstance(replaces, dict) else "tie"})
         rows.append(row)
     rows.sort(key=lambda r: (r["message_sha256"], r["decision_id"]))
-    counts = {v: sum(r["verdict"] == v for r in rows) for v in ("ONE_MATCH", "ONE_CANDIDATE", "SEVERAL", "NONE")}
+    counts = {v: sum(r["verdict"] == v for r in rows) for v in ("ONE_CANDIDATE", "SEVERAL", "NONE")}
     counts["not_a_response_candidate"] = sum(r["not_a_response_candidate"] for r in rows)
     return {"schema": SCHEMA, "source": "pending message-tie decisions", "review_required": True,
             "source_run_ids": sorted({str(r["source_run_id"]) for r in rows}), "counts": counts, "messages": rows}
