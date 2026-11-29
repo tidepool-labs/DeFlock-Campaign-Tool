@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool.records import e2e_proof, rehearsal_receipt, rehearse, run_orchestrator, run_stages
+from campaign_tool.records import e2e_proof, golive_record, rehearsal_receipt, rehearse, run_orchestrator, run_stages
 from campaign_tool.records import rehearse_sync as driver
 
 REAL_SYNC, REAL_ADAPTER = run_stages.HANDLERS["sync"], e2e_proof._adapter
@@ -139,6 +139,34 @@ class RehearseSyncTests(unittest.TestCase):
         with redirect_stdout(out):
             self.assertEqual(rehearse.main(["--list", "--stage", "2"]), 0)
         self.assertEqual(out.getvalue().split(":")[0], "rehearse_sync 2")
+
+    def test_partial_or_foreign_stage_2_receipt_cannot_become_passing_evidence(self):
+        """Bug: a receipt missing a control or no_sends, or from another driver, is recorded as a stage-2 pass."""
+        self.assertEqual(rehearsal_receipt._STAGE_REQUIRED["2"], ("rehearse_sync", driver.STEP_NAMES))  # no drift
+        finished = datetime.now(timezone.utc)
+        out = self.parent / ("receipts%d" % next(self.count))
+        out.mkdir(mode=0o700)
+
+        def evidence(module, result):
+            receipt = rehearsal_receipt.build(module, result, self.sandbox, finished - timedelta(seconds=9), finished,
+                                              "a" * 40)
+            path = rehearsal_receipt.write(receipt, out)
+            record = golive_record.from_rehearsal(path, "2", finished)
+            path.unlink()
+            return receipt, record
+
+        receipt, record = evidence("rehearse_sync", self.result)
+        self.assertEqual((receipt["qualified"], record["stage"], record["result"], record["codes"]), (True, "2", "pass", []))
+        for label, module, result in (
+                ("no_sends missing", "rehearse_sync", dict(self.result, steps=self.result["steps"][:-1])),
+                ("a failure control missing", "rehearse_sync",
+                 dict(self.result, steps=[s for s in self.result["steps"] if s["name"] != "empty_fetch_is_not_ok"])),
+                ("another driver", "rehearse_adoption", self.result)):
+            with self.subTest(label):
+                receipt, record = evidence(module, result)
+                self.assertEqual((receipt["result"], receipt["qualified"], receipt["qualify_codes"]),
+                                 ("pass", False, [rehearsal_receipt.INCOMPLETE]))
+                self.assertEqual((record["result"], record["codes"]), ("fail", [rehearsal_receipt.INCOMPLETE]))
 
     def test_main_exit_code_and_sandbox_refusal(self):
         """Exit 0 only when every step is OK; a used --sandbox is refused with exit 2."""
