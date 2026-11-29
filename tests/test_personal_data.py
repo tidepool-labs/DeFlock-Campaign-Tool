@@ -1167,7 +1167,7 @@ MODULE_FUNCTIONS = {
     'records.outcomes.received_items': ('write_run_received_items',),
     'records.outcomes.unmatched': ('append_link', 'write_run_unmatched',),  # private link audit (including actor) and unmatched metadata; listed unknown at runtime
     'records.outcomes.release_links': ('write_run_release_links',),
-    'records.outcomes.link_evidence': ('main', 'write_new'),  # C1: one new 0600 --out report (O_EXCL, no follow); reads the ledger snapshot read-only
+    'records.outcomes.link_evidence': ('main', 'write_new'),  # C1: one new 0600 --out report (O_EXCL, no follow); reads the queue and ledger snapshot read-only
     'records.outcomes.analysis_ready': ('write_run_analysis_ready',),
     'records.analysis_export': ('_run_files', '_tar', '_write', 'main',),  # read-only export: stdout tar or new 0600 folders under an owner-chosen --out outside the project; sends nothing
     'records.draft_promote': ('_receipt',),  # private 0600 append-only promotion receipt; private lock via approval_queue safe primitives; proposes only, never sends or publishes
