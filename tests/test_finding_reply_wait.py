@@ -97,7 +97,10 @@ class ReplyWaitTests(reply_tests.ReplyBase):
 
     @unittest.skipUnless(hasattr(time, "tzset"), "needs time.tzset")
     def test_the_publish_day_is_the_earlier_of_the_local_and_utc_day(self):
-        self.pending()
+        # Prepared yesterday: under TZ=America/Los_Angeles the local day can still be the day before the UTC TODAY
+        # (00:00-08:00 UTC), and a request prepared "tomorrow" in local time is refused before the wait is checked.
+        self.request(by=SOON, today=TODAY - timedelta(days=1))
+        self.approve()
         for zone in ("America/Los_Angeles", "Pacific/Kiritimati"):  # behind UTC, then 14 hours ahead of it
             with self.subTest(zone=zone):
                 previous = os.environ.get("TZ")
