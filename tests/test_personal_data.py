@@ -982,6 +982,7 @@ _MODULES = {
     "opt-in private health alerts with fixed failure codes only; no record bytes or catalog store": "records.console_check",
     "synthetic console fixtures and HTTP digests only, under a caller-owned private sandbox": "records.rehearse_console",
     "synthetic stage-10 policy-comparison rehearsal files only, under an empty private sandbox; no live records, sends or catalog store": "records.rehearse_comparison",
+    "synthetic stage-9 fact-sheet rehearsal inputs only (fictional message, seed and content) under an empty private sandbox; no live records, sends or catalog store": "records.rehearse_facts",
     "review-only stage case exhibit (exhibit.json, EXHIBIT.md) written once into a new caller-named private directory; reads rehearsal outputs, no live records, sends or catalog store": "records.rehearsal_case_exhibit",
     "A6 phone enrolment: public passkey records (no secret material) in the operator's enrolment dir and page response bytes; no catalog store": "records.console_phone_enrol records.phone_enrol",
     "backup archives and keys": "backup backup_crypt",
@@ -1222,6 +1223,7 @@ MODULE_FUNCTIONS = {
     'records.rehearse_findings': ('_csv_bytes', '_packet_import', '_put', '_seed',),  # sandbox marker, synthetic inputs, outbox move; _csv_bytes builds bytes in memory
     'records.rehearse_packets': ('_Rehearsal.project_approved_change', '_put',),  # synthetic sandbox only
     'records.rehearse_comparison': ('_inputs',),  # synthetic message, seed and content in the sandbox only
+    'records.rehearse_facts': ('_inputs',),  # fictional message, seed and content in the sandbox only
     'records.rehearse_adoption': ('_fenced', '_flip', '_marker',),  # sandbox marker, child audit hook inside the sandbox, one flipped byte of the synthetic export
     'records.review_bundle': ('_locked', '_new',),
     'records.review_retirement': ('arm', 'finish', 'start',),
