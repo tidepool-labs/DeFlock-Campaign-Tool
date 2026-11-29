@@ -33,7 +33,10 @@ FAILED, MANUAL, EMPTY, OUTPUT, SANDBOX, ENGINE, STALE, MISMATCH, INCOMPLETE = _C
 # A receipt that claims one of these stages qualifies only when it comes from the stage's own driver and records every
 # one of that driver's steps. Stage 11 is the real replay through the outputs stage plus the cited-denial control and
 # the no-send check; a receipt with only the early (adapter-level) steps, or from another module, is not stage 11 evidence.
+# Stage 9 likewise needs the fact-sheet driver's quote/citation and NOT FOUND checks, not just the replay steps.
 _STAGE_REQUIRED = {
+    "9": ("rehearse_facts", ("save_mail", "extract_text", "write_factsheets", "statements_quote_source",
+                             "silent_fields_not_found", "no_sends")),
     "11": ("rehearse_gap_proposals", ("seed_denial", "received_denial", "proposal_written", "proposal_is_review_only",
                                       "cited_denial_proposes_nothing", "no_sends")),
 }
