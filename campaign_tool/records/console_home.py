@@ -21,6 +21,20 @@ PLAIN_KINDS = {
 DISCONNECTED = (("redaction", "CON-REDACT-1"), ("finding", "CON-FIND-1"))
 NEXT = {"next-site-update": ("site-update", "site"), "next-social-post": ("social-post", "social"),
         "next-followup-probe": ("follow-up", "followup")}
+HOME_STYLE = """
+#home-overview{background:#edf4f6;border:1px solid #c7d9e0;border-radius:.75rem;padding:.75rem;margin:1rem 0}
+#home-overview>h2{font-size:1rem;margin:0 0 .5rem;color:#29475b}
+.home-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}
+.home-card{display:flex;flex-direction:column;align-items:flex-start;background:white;color:#122a3a;
+    border:1px solid #c7d9e0;border-radius:.5rem;padding:.65rem}
+.home-card h3,.home-card p{margin:0}.home-card h3{font-size:1rem}.home-card p{margin-bottom:.35rem}
+.home-card a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;
+    margin:auto 0 0;padding:.35rem .7rem;border-radius:.4rem;background:#174b76;color:white;font-weight:650}
+.home-card a:hover{background:#103957}.home-card a:focus-visible{outline-offset:2px}
+.side details.more summary{cursor:pointer;font-weight:650}.side details.more div{margin:.2rem 0}
+@media(max-width:980px){.home-cards{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:699px){main h1{margin:.1rem 0 .5rem}.side details.more{font-size:1rem}}
+"""
 
 
 def load(project, run_id, run_report_path=None, now=None, *, send_config=None, meetings_dir=None, source=None):
@@ -391,7 +405,7 @@ def _golive(run_report_path, now):
         stage = first["stage"]
         next_step = "Next: %s — %s for stage %s (%s)." % (
             first["owner"], golive_next._ACTION_TEXT[first["action"]], stage, golive_catalog.STAGES[stage].label)
-    return "%s · %s" % (golive_ledger._summary(rows), next_step)
+    return golive_ledger._summary(rows), next_step
 
 
 def render_system(model):
@@ -406,6 +420,21 @@ def render_system(model):
         for label, (value, link) in items)
 
 
+def render_overview(pipeline, overdue, decisions):
+    cards = (
+        ("Pipeline", pipeline or "Unknown — go-live status could not be loaded", "/golive", "View go-live stages"),
+        ("Overdue requests", "Unknown — request data is incomplete" if overdue is None else f"{overdue} marked overdue",
+         "/board?filter=overdue", "View overdue requests"),
+        ("Needs your decision", "Unknown — some decision sources could not be loaded" if decisions == "unknown"
+         else f"{decisions} need your decision", "#decide", "View all decisions"),
+    )
+    return ('<section id="home-overview" aria-labelledby="home-overview-title">'
+            '<h2 id="home-overview-title">At a glance</h2><div class="home-cards">' + "".join(
+                '<div class="home-card"><h3>%s</h3><p>%s</p><a href="%s">%s</a></div>' %
+                (esc(title), esc(status), esc(href), esc(action)) for title, status, href, action in cards
+            ) + '</div></section>')
+
+
 def render_home(model, token):
     rows = decision_rows(model, model["now"].date())
     missing = unavailable_sources(model)
@@ -416,14 +445,18 @@ def render_home(model, token):
     week_count = str(len(week)) if known else "unknown"
     no_clock = calendar.get("no_clock", 0) if known else 0
     waiting = model["waiting"]
-    waiting_count = ("%d waiting on agencies (%d overdue)" % (len(waiting["rows"]), sum(bool(r["overdue"]) for r in waiting["rows"]))
-                     if waiting["state"] == "ok" and "received" not in missing else "waiting on agencies: unknown")
-    out = ([console_layout.sources_banner(console_layout.plain(missing))] if missing else []) + [
-           "<h1>Home</h1>",
-           '<p role="status" id="approval-anchor">%s</p>' % esc(approval_anchor_status.paragraph(
-               model.get("approval_anchor", "unknown"), model.get("approval_anchor_pinned", True)))]
+    overdue = (sum(bool(r["overdue"]) for r in waiting["rows"])
+               if waiting["state"] == "ok" and "received" not in missing else None)
+    waiting_count = ("%d waiting on agencies (%d overdue)" % (len(waiting["rows"]), overdue)
+                     if overdue is not None else "waiting on agencies: unknown")
+    golive = model.get("golive")
+    out = ["<h1>Home</h1>", render_overview(golive[0] if golive else None, overdue, decision_count)]
+    if missing:
+        out.append(console_layout.sources_banner(console_layout.plain(missing)))
+    out.append('<p role="status" id="approval-anchor">%s</p>' % esc(approval_anchor_status.paragraph(
+        model.get("approval_anchor", "unknown"), model.get("approval_anchor_pinned", True))))
     if "golive" in model:  # The Home route supplies this request-scoped observation.
-        status = model["golive"] or "Go-live status unavailable."
+        status = " · ".join(golive) if golive else "Go-live status unavailable."
         out.append('<p id="golive-status" role="status">%s <a href="/golive">Go-live</a></p>' % esc(status))
     out += [render_system(model),
            '<p role="status">%s need your decision · %s due in the next 7 days · %s</p>' % (decision_count, week_count, waiting_count)
@@ -502,7 +535,7 @@ def render_home(model, token):
         else:
             out.append("<p>%s: source not connected yet (%s).</p>" % (kind, code))
     out.append('</details>')
-    return console_layout.shell("Home", "\n".join(out), "Home")
+    return console_layout.shell("Home", "\n".join(out), "Home", page_style=HOME_STYLE, fold_more=True)
 
 
 

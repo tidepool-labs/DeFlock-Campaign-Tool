@@ -84,8 +84,10 @@ class Home(unittest.TestCase):
         for text in ("Requests 1 · Follow-ups 2", "Status lines 2 · Packets 1", '<span class="overdue">OVERDUE 30 days</span>',
                      "not a legal finding", "Site draft PR snapshot unavailable", "CON-REDACT-1", "CON-FIND-1", 'id="standing"', 'id="outstanding"'):
             self.assertIn(text, page)
+        # CSS at-rules are not recipient data; the visible document must stay metadata-only.
+        visible = page.split('</head>', 1)[1]
         for text in ("BODY-SENTINEL-1", "person@example.invalid", "PACKET-TEXT-SENTINEL-1", "LINE-TEXT-SENTINEL", "@", "<form"):
-            self.assertNotIn(text, page)
+            self.assertNotIn(text, visible)
 
     def test_approval_anchor_banner_follows_the_heading_and_defaults_to_unknown(self):
         model = self.model()  # live source: no pinned export
@@ -93,20 +95,24 @@ class Home(unittest.TestCase):
         page = home.render_home(model, "")
         fragment = '<p role="status" id="approval-anchor">Approval anchor state: unknown (no pinned export).</p>'
         self.assertLess(page.index("<h1>Home</h1>"), page.index(fragment))
-        self.assertLess(page.index(fragment), page.index("need your decision"))
+        self.assertLess(page.index(fragment), page.index('<p role="status">6 need your decision'))
         old = {k: v for k, v in model.items() if not k.startswith("approval_anchor")}  # a model without the new fields
         page = home.render_home(old, "")
         self.assertIn("unknown — approvals are recorded but DEFERRED until the trust anchor is available.", page)
         self.assertNotIn("approvals verify", page)
 
-    # Owner: "nothing else on Home changes". Fails if the System section moves the approval anchor, edits another
-    # section or adds a stray byte: the page minus that section must hash to main's page over this fixture.
+    # Fails if the Home refresh changes any existing destination or shifts bytes outside the overview/style wrappers.
     def test_rest_of_home_is_byte_identical_to_main(self):
         page = home.render_home(self.model(), "")
         stripped = SECTION.sub("", page, count=1)
+        stripped = re.sub(r'<section id="home-overview".*?</section>\n', '', stripped, count=1, flags=re.S)
+        stripped = re.sub(r'<style id="page-style">.*?</style>', '', stripped, count=1, flags=re.S)
+        stripped = re.sub(r'<details class="more"><summary>More sections</summary><div>(.*?)</div></details></nav>',
+                          r'<p class="more">More: \1</p></nav>', stripped, count=1, flags=re.S)
         self.assertNotEqual(stripped, page)
         self.assertEqual(hashlib.sha256(stripped.encode()).hexdigest(), HOME_REST_SHA256)
-        self.assertTrue(page.index('id="approval-anchor"') < page.index('<section id="system">') < page.index("need your decision"))
+        self.assertTrue(page.index('id="approval-anchor"') < page.index('<section id="system">') <
+                        page.index('<p role="status">6 need your decision'))
         self.assertEqual(page.count('<section id="system">'), 1)
 
     def test_layout_labels_and_review_links(self):
@@ -115,7 +121,8 @@ class Home(unittest.TestCase):
         page = home.render_home(model, "")
         self.assertIn('<p role="status">6 need your decision · ', page)
         self.assertLess(page.index('6 need your decision'), page.index('<section id="decide">'))
-        start, end = page.index('<details id="more">'), page.index('</details>')
+        start = page.index('<details id="more">')
+        end = page.index('</details>', start)
         self.assertLess(page.index('<section id="decide">'), start)
         for text in ('id="standing"', 'id="outstanding"', 'Site draft PR snapshot unavailable', 'CON-REDACT-1', 'CON-FIND-1'):
             self.assertTrue(start < page.index(text) < end, text)
@@ -328,6 +335,37 @@ class Home(unittest.TestCase):
 class UnknownCounts(unittest.TestCase):
     """DFGL-13: a source that cannot be read is named in a banner and its counts print as unknown, never 0."""
     setUp, model = Home.setUp, Home.model
+
+    # The overview must link to the entire queue and distinguish a verified zero from a partial count.
+    def test_overview_counts_and_read_only_destinations(self):
+        model = self.model()
+
+        def overview():
+            page = home.render_home(model, '')
+            start, end = page.index('<section id="home-overview"'), page.index('<section id="decide">')
+            overview = page[start:page.index('</section>', start)]
+            self.assertLess(start, end)
+            self.assertIn('id="decide"', page)
+            self.assertNotIn('<form', overview)
+            self.assertEqual(re.findall(r'href="([^"]+)"', overview), ['/golive', '/board?filter=overdue', '#decide'])
+            return overview
+
+        model['golive'] = ('1 of 22 pipeline stages live', 'Next: pipeline — Rehearse offline.')
+        html = overview()
+        for text in ('1 of 22 pipeline stages live', '>1 marked overdue<', '>6 need your decision<'):
+            self.assertIn(text, html)
+        model['golive'] = ('0 of 22 pipeline stages live', 'Next: pipeline — Rehearse offline.')
+        model['waiting']['rows'] = []
+        model['queue']['rows'] = model['public']['lines'] = model['packets']['rows'] = []
+        html = overview()
+        for text in ('0 of 22 pipeline stages live', '>0 marked overdue<', '>0 need your decision<'):
+            self.assertIn(text, html)
+        model['golive'] = None
+        model['received'] = model['packets'] = {'state': 'unavailable'}
+        html = overview()
+        for text in ('Unknown — go-live status could not be loaded', 'Unknown — request data is incomplete',
+                     'Unknown — some decision sources could not be loaded'):
+            self.assertIn(text, html)
 
     def test_complete_fixture_has_no_banner_and_known_counts(self):
         page = home.render_home(self.model(), '')
