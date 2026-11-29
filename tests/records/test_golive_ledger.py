@@ -156,8 +156,9 @@ class GoLiveLedgerTests(unittest.TestCase):
 
     def test_portal_and_packet_rehearsals_match_the_live_engine(self):
         """Model the two qualified driver receipts without running either driver."""
-        installed = "41cb1e8483a8ee9153e9c40d8309395da120c52c"
-        other = "dd332c7ffa6f03db865078354e18ad5059305ebe"
+        # Engine equality is the contract; these fictional revisions need no real checkout.
+        installed = ENGINE
+        other = "b" * 40
         recorded = datetime.fromisoformat(STAMP)
         reference = record("3", "live", stamp=LATER, engine=installed)
         # A driver receipt must retain its own engine when projected into the ledger;
