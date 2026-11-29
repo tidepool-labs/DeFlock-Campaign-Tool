@@ -39,6 +39,7 @@ FAILED, MANUAL, EMPTY, OUTPUT, SANDBOX, ENGINE, STALE, MISMATCH, INCOMPLETE = _C
 _STAGE_REQUIRED = {
     "2": ("rehearse_sync", ("prepare_mailbox", "failed_fetch_is_not_ok", "empty_fetch_is_not_ok", "sync_fetches_receipts",
                             "unreadable_status_warns", "delta_sees_new_message", "no_sends")),
+    "8": ("rehearse_digest_gates", ("count_gated_only", "proposal_needs_review", "blocked_work_visible")),
     "9": ("rehearse_facts", ("save_mail", "extract_text", "write_factsheets", "statements_quote_source",
                              "silent_fields_not_found", "no_sends")),
     "11": ("rehearse_gap_proposals", ("seed_denial", "received_denial", "proposal_written", "proposal_is_review_only",
