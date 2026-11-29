@@ -207,6 +207,8 @@ def _clocks(row, setting, today):
 
 RECORD_FIRST = "reply arrived; record it first"
 CHECK_REPLY_STATUS = "Reply status unclear; check the source"
+TIE_PENDING = "A reply may be waiting to be tied; decide that first"
+TIE_EVIDENCE_UNAVAILABLE = "Pending message ties could not be checked"
 
 
 def _arrival_hold_reason(row):
@@ -221,14 +223,48 @@ def _arrival_hold_reason(row):
     return None
 
 
-def _plan(register, settings, queue_rows, as_of):
+def _tie_hold_reason(row, waiting):
+    """A pending message-tie decision may hold this request's reply: no reminder until that tie is decided.
+
+    ``waiting`` is the set of (agency id, ledger request id) pairs that pending tie decisions list as candidates
+    (``tie_candidates``), or None when pending decisions exist but their evidence could not be read; then every
+    request the ledger knows is held. Candidates are always ledger requests, so a tracker-only row is never held here.
+    """
+    ledger_id = row.get("ledger_request_id")
+    if ledger_id is None:
+        return None
+    if waiting is None:
+        return TIE_EVIDENCE_UNAVAILABLE
+    return TIE_PENDING if (row.get("agency_key"), ledger_id) in waiting else None
+
+
+def tie_candidates(project):
+    """Read-only: the (agency id, ledger request id) pairs any pending message-tie decision lists as a candidate
+    (``records link-evidence``: sender and ledger receipt date). Empty when no tie decision is pending (the ledger is
+    then not opened); None when pending decisions exist but their evidence cannot be read."""
+    from .outcomes import link_evidence
+    project = Path(os.path.abspath(project))
+    try:
+        if not link_evidence.pending_ties(project):
+            return frozenset()
+        report = link_evidence.load(project)
+    except (ValueError, OSError):
+        return None
+    return frozenset((c["agency_id"], c["request_id"]) for m in report["messages"] for c in m["candidates"])
+
+
+def _plan(register, settings, queue_rows, as_of, waiting=frozenset()):
     today = _day(as_of)
     approved = {(r["item_id"], r["kind"]): r for r in queue_rows if r["status"] == "approved"}
-    counts = {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 0}
+    counts = {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 0,
+              "skipped_tie_pending": 0}
     found = []
     for row in register.get("requests", []):
         if _arrival_hold_reason(row):  # One skip per row; already queued drafts are never touched.
             counts["skipped_answer_unrecorded"] += 1
+            continue
+        if _tie_hold_reason(row, waiting):  # Do not chase an agency whose reply may be waiting to be tied.
+            counts["skipped_tie_pending"] += 1
             continue
         setting = _setting(settings, row["agency_key"])
         clocks = _clocks(row, setting, today)
@@ -256,23 +292,23 @@ def _plan(register, settings, queue_rows, as_of):
     return found, counts
 
 
-def plan(register, settings, queue_rows, *, as_of):
-    """Pure planner: the drafts this register calls for. No IO."""
-    return _plan(register, settings, queue_rows, as_of)[0]
+def plan(register, settings, queue_rows, *, as_of, waiting=frozenset()):
+    """Pure planner: the drafts this register calls for. No IO. ``waiting``: see ``_tie_hold_reason``."""
+    return _plan(register, settings, queue_rows, as_of, waiting)[0]
 
 
-def reminder_status(register, settings, queue_rows, *, as_of):
+def reminder_status(register, settings, queue_rows, *, as_of, waiting=frozenset()):
     """Read-only status per passed clock; only planner identities can match a draft."""
     today = _day(as_of)
     if today is None:
         raise ValueError("as_of_invalid")
-    candidates = {(c["item_id"], c["kind"]) for c in plan(register, settings, queue_rows, as_of=as_of)}
+    candidates = {(c["item_id"], c["kind"]) for c in plan(register, settings, queue_rows, as_of=as_of, waiting=waiting)}
     queued = {(r["item_id"], r["kind"]): r for r in queue_rows}
     out, seen = [], set()
     for row in register.get("requests", []):
         setting = _setting(settings, row["agency_key"])
         closed = str(row.get("status", "")).strip().casefold() in CLOSED
-        hold_reason = _arrival_hold_reason(row)
+        hold_reason = _arrival_hold_reason(row) or _tie_hold_reason(row, waiting)
         for kind, clock_date, due in followup_due(dict(row, status="open"), setting):
             source = row.get("deadline" if kind == "determination" else "promised") or {}
             key = (row["agency_key"], row["request_id"], kind, clock_date)
@@ -373,16 +409,20 @@ def read_register(project, run_id):
 
 
 def queue_followups(project, run_id):
-    """Queue pending drafts for this run's register. Returns counts only (no bodies, names or dates)."""
+    """Queue pending drafts for this run's register. Returns counts only (no bodies, names or dates).
+    A request that a pending message-tie decision lists as a candidate gets no draft until that tie is decided."""
     summary = {"created": 0, "existing": 0, "skipped_off": 0, "skipped_issue": 0, "not_due": 0,
-               "skipped_answer_unrecorded": 0, "settings_invalid": False}
+               "skipped_answer_unrecorded": 0, "skipped_tie_pending": 0, "tie_evidence_unavailable": False,
+               "settings_invalid": False}
     register = read_register(project, run_id)
     if register is None:
         return dict(summary, register_missing=True)
     settings = load_settings(project)
     summary["settings_invalid"] = settings["invalid"]
     queue_rows = approval_queue.load_queue(project)
-    candidates, counts = _plan(register, settings, queue_rows, register["as_of"])
+    waiting = tie_candidates(project)
+    summary["tie_evidence_unavailable"] = waiting is None
+    candidates, counts = _plan(register, settings, queue_rows, register["as_of"], waiting)
     summary.update(counts)
     have = {r["id"]: r for r in queue_rows}
     for candidate in candidates:
@@ -457,11 +497,13 @@ def main():
         print(error.code, file=sys.stderr)
         return 1
     if args.action == "plan":
-        found, _ = _plan(register, settings, queue_rows, register["as_of"])
+        waiting = tie_candidates(args.project)
+        found, counts = _plan(register, settings, queue_rows, register["as_of"], waiting)
         have = {r["id"] for r in queue_rows}
         result = [{**{k: c[k] for k in ("kind", "agency_key", "request_id", "clock_kind", "clock_date", "item_id")},
                    "queued": approval_queue.draft_id(c["item_id"], c["kind"]) in have} for c in found]
-        result = {"settings_invalid": settings["invalid"], "candidates": result}
+        result = {"settings_invalid": settings["invalid"], "candidates": result,
+                  "skipped_tie_pending": counts["skipped_tie_pending"], "tie_evidence_unavailable": waiting is None}
     elif args.action == "clocks":
         from .outcomes.timeline import SCHEMA
         timeline = None

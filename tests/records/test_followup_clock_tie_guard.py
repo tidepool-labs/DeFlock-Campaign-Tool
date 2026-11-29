@@ -1,0 +1,118 @@
+"""D2: no follow-up draft for a request whose reply may be waiting to be tied. Fictional data only; nothing is sent."""
+import hashlib
+import json
+import unittest
+
+from campaign_tool.records import approval_queue as aq
+from campaign_tool.records import followup_clock as fc
+from campaign_tool.records.ledger import store
+from campaign_tool.records.outcomes import unmatched
+from tests.records.test_followup_clock import AS_OF, Base, doc, row
+
+RUN = "run-1"
+SETTINGS = {"schema": fc.SETTINGS_SCHEMA, "default": {"autonomy": "draft"}}
+
+
+def sha(label):
+    return hashlib.sha256(("FICTIONAL D2 " + label).encode()).hexdigest()
+
+
+def ledger_row(agency, request, ledger_id):
+    return dict(row(agency, request), ledger_request_id=ledger_id)
+
+
+class PureTieHold(unittest.TestCase):
+    settings = {"default": {"autonomy": "draft", "notice_after_days": 10, "silence_after_days": 0}, "agencies": {}}
+
+    def kinds(self, rows, waiting):
+        return [(c["agency_key"], c["kind"]) for c in fc.plan(doc(rows), self.settings, [], as_of=AS_OF, waiting=waiting)]
+
+    def test_a_listed_candidate_is_held_others_are_not(self):
+        rows = [ledger_row("ag1", "R-1", "r1"), ledger_row("ag2", "R-2", "r2")]
+        self.assertEqual(self.kinds(rows, frozenset()), [("ag1", "reminder-no-response"), ("ag2", "reminder-no-response")])
+        self.assertEqual(self.kinds(rows, frozenset({("ag1", "r1")})), [("ag2", "reminder-no-response")])
+        # the pair must match: the same ledger id under another agency, or another request, holds nothing
+        self.assertEqual(len(self.kinds(rows, frozenset({("ag2", "r1"), ("ag1", "r9")}))), 2)
+        _, counts = fc._plan(doc(rows), self.settings, [], AS_OF, frozenset({("ag1", "r1")}))
+        self.assertEqual(counts["skipped_tie_pending"], 1)
+
+    def test_unreadable_evidence_holds_every_ledger_request_but_not_a_tracker_only_row(self):
+        rows = [ledger_row("ag1", "R-1", "r1"), dict(row("tracker:ag3", "T-3"), ledger_request_id=None), row("ag4", "R-4")]
+        self.assertEqual(self.kinds(rows, None), [("tracker:ag3", "reminder-no-response"), ("ag4", "reminder-no-response")])
+
+    def test_status_view_names_the_reason_and_the_default_changes_nothing(self):
+        rows = [ledger_row("ag1", "R-1", "r1")]
+        held, = fc.reminder_status(doc(rows), self.settings, [], as_of=AS_OF, waiting=frozenset({("ag1", "r1")}))
+        self.assertEqual((held["state"], held["reason"]), (None, fc.TIE_PENDING))
+        unknown, = fc.reminder_status(doc(rows), self.settings, [], as_of=AS_OF, waiting=None)
+        self.assertEqual(unknown["reason"], fc.TIE_EVIDENCE_UNAVAILABLE)
+        plain, = fc.reminder_status(doc(rows), self.settings, [], as_of=AS_OF)
+        self.assertEqual(plain["reason"], "No reminder draft queued")
+
+    def test_a_recorded_reply_keeps_its_own_reason_first(self):
+        rows = [dict(ledger_row("ag1", "R-1", "r1"), answer_arrived={"state": "arrived_unrecorded"})]
+        held, = fc.reminder_status(doc(rows), self.settings, [], as_of=AS_OF, waiting=frozenset({("ag1", "r1")}))
+        self.assertEqual(held["reason"], fc.RECORD_FIRST)
+
+
+class QueueTieHold(Base):
+    """The real path: a pending tie decision in the approval queue + the ledger -> link-evidence -> the clock."""
+
+    def ledger(self):
+        database = self.root / "processing-v1" / "ledger.sqlite"
+        store.initialize(database)
+        with store.ledger(database) as con:
+            for agency, host in (("ag1", "records.ag1.example"), ("ag2", "records.ag2.example")):
+                con.execute("INSERT INTO agencies VALUES(?,?,?,?)", (agency, agency.upper(), None, host))
+            for rid, agency in (("r1", "ag1"), ("r2", "ag2")):
+                con.execute("INSERT INTO requests VALUES(?,?,?,?,?,?,?,?)",
+                            (rid, agency, "R-" + rid[1:], "2030-01-01", None, None, None, "open"))
+            digest = sha("reply")
+            con.execute("INSERT INTO originals(sha256,bytes,mime_detected,role,scope,preservation_status,provenance_json) "
+                        "VALUES(?,?,?,?,?,?,?)", (digest, 10, "message/rfc822", "synthetic", "in_scope", "verified", "{}"))
+            headers = json.dumps({"schema": "verified-eml-headers-v1", "source_original_sha256": digest,
+                                  "parser_defects": [], "fields": [["From", "Desk <notices@records.ag1.example>"]]})
+            con.execute("INSERT INTO mail_messages VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        ("m1", "acct", "INBOX", 1, 1, "<1@example.test>", digest, headers, "2030-01-20T10:00:00Z", "verified"))
+            con.commit()
+
+    def queue_tie(self):
+        entry = {"message_sha256": sha("reply"), "received_date": "2030-01-20", "sender_domain": "records.ag1.example",
+                 "attachment_count": 0, "candidates": [], "agency_id": None}
+        aq.queue_message_links(self.root, RUN, [unmatched._draft(entry)])
+
+    def drafts(self):
+        return sorted(r["agency_id"] for r in self.queued() if r["kind"] in fc.REMINDERS)
+
+    def setUp(self):
+        super().setUp()
+        self.put_register([ledger_row("ag1", "R-1", "r1"), ledger_row("ag2", "R-2", "r2")])
+        self.settings(SETTINGS)
+
+    def test_no_pending_tie_leaves_the_clock_as_before_and_never_opens_a_ledger(self):
+        out = fc.queue_followups(self.root, RUN)  # there is no ledger file at all here
+        self.assertEqual((out["created"], out["skipped_tie_pending"], out["tie_evidence_unavailable"]), (2, 0, False))
+
+    def test_pending_tie_holds_only_its_candidate_until_it_is_decided(self):
+        self.ledger()
+        self.queue_tie()
+        self.assertEqual(fc.tie_candidates(self.root), frozenset({("ag1", "r1")}))
+        out = fc.queue_followups(self.root, RUN)
+        self.assertEqual((out["created"], out["skipped_tie_pending"], out["tie_evidence_unavailable"]), (1, 1, False))
+        self.assertEqual(self.drafts(), ["ag2"])
+        tie, = [r for r in self.queued() if r["item_id"] == sha("reply")]
+        aq.reject(self.root, tie["id"], "fictional reviewer", "not a response")
+        again = fc.queue_followups(self.root, RUN)
+        self.assertEqual((again["created"], again["existing"], again["skipped_tie_pending"]), (1, 1, 0))
+        self.assertEqual(self.drafts(), ["ag1", "ag2"])
+
+    def test_pending_tie_without_a_readable_ledger_holds_every_ledger_request(self):
+        self.queue_tie()  # no ledger: the evidence cannot be read
+        self.assertIsNone(fc.tie_candidates(self.root))
+        out = fc.queue_followups(self.root, RUN)
+        self.assertEqual((out["created"], out["skipped_tie_pending"], out["tie_evidence_unavailable"]), (0, 2, True))
+        self.assertEqual(self.drafts(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
