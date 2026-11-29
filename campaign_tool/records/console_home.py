@@ -34,6 +34,11 @@ HOME_STYLE = """
 .side details.more summary{cursor:pointer;font-weight:650}.side details.more div{margin:.2rem 0}
 @media(max-width:980px){.home-cards{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:699px){main h1{margin:.1rem 0 .5rem}.side details.more{font-size:1rem}}
+@media(max-width:360px){
+    #home-overview{margin-top:.5rem;padding:.5rem}
+    .home-cards{gap:.375rem}
+    .home-card{padding:.5rem;line-height:1.35}
+}
 """
 
 

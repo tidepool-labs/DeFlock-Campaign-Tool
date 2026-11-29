@@ -81,6 +81,17 @@ class HomeGoLiveTests(Base):
                 self.assertEqual(self.get(self.UNAVAILABLE), baseline)
                 invalid.rename(directory / "ignored.txt")
 
+    def test_narrow_overview_styles_stay_on_home(self):
+        """The narrow spacing rule must reach Home, not the shared Go-live layout."""
+        media = '@media(max-width:360px)'
+        status, _, home_page = self.client.send("GET", "/")
+        self.assertEqual(status, 200)
+        page_style = re.search(r'<style id="page-style">(.*?)</style>', home_page, re.S)
+        self.assertIn(media, page_style[1] if page_style else "")
+        status, _, golive_page = self.client.send("GET", "/golive")
+        self.assertEqual(status, 200)
+        self.assertNotIn(media, golive_page)
+
     def test_c3_other_system_lines_unchanged(self):
         """C3: The banner leaves the existing System links, counts and order intact."""
         # The whole-page pin uses a bare Home model. Also check the route with go-live enabled.
