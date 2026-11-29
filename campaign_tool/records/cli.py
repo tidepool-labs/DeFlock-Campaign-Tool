@@ -100,6 +100,7 @@ COMMANDS = {
     "tracker-proposals": ("tracker_update_proposals", "main"),
     "units-diff": ("units_diff", "main"),
     "outcomes-diff": ("outcomes.changes", "main"),
+    "link-evidence": ("outcomes.link_evidence", "main"),
 }
 
 
