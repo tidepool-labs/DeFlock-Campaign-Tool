@@ -508,7 +508,7 @@ def execute(config, run_id, mode, started_at, deadline_epoch, report_path, work_
             code = "RUN_DEADLINE_REACHED"
         stages.append(stage_entry(name, status, counts, seconds, code))
         if result and "outcomes" in result and (result["outcomes"] or name in run_report.GAP_STAGES) \
-                and dict(result["counts"]) == counts:
+                and dict(result["counts"]) == counts and (name != 'digest_gates' or result.get('gate_event_run') == run_id):
             stages[-1]["outcomes"] = [dict(item) for item in result["outcomes"]]
         if result and code == "STAGE_INTERNAL_ERROR" == result.get("error_code") and "internal" in result:
             # Schema-valid class and function names only; never exception text, args, paths or lines.
