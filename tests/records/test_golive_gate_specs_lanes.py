@@ -129,24 +129,34 @@ class LaneEvaluationTests(unittest.TestCase):
                 inputs = {"evidence": self.evidence, "pair": pair}
                 pair_hash = {"pair": digest(pair_bytes)}
                 prior = self.record(prior_stage, kind="gate", name=f"{prior_id}.json")
+                def access(status):
+                    return [("evidence", "Anonymous access rehearsal", status)] if stage == "A4" else []
+
                 self.assert_receipt(gate_id, stage, inputs, [
-                    ("prior_gate", gate_label, MATCH), ("evidence", rehearsal_label, MISSING),
+                    ("prior_gate", gate_label, MATCH), ("evidence", rehearsal_label, MISSING), *access(MISSING),
                 ], "NO-GO")
                 self.record(rehearsal_stage, kind="rehearsal", name=f"rehearse-{rehearsal_stage}.json")
+                if stage == "A4":
+                    # A rehearsed console does not prove even anonymous access was rehearsed.
+                    self.assert_receipt(gate_id, stage, inputs, [
+                        ("prior_gate", gate_label, MATCH), ("evidence", rehearsal_label, MATCH), *access(MISSING),
+                    ], "NO-GO", hashes=pair_hash)
+                    self.record(stage, kind="rehearsal", name="rehearse-A4.json")
                 self.assert_receipt(gate_id, stage, inputs, [
-                    ("prior_gate", gate_label, MATCH), ("evidence", rehearsal_label, MATCH),
+                    ("prior_gate", gate_label, MATCH), ("evidence", rehearsal_label, MATCH), *access(MATCH),
                 ], "GO", hashes=pair_hash)
                 other_engine = json.dumps({"engines": ["b" * 40]}).encode()
                 pair.write_bytes(other_engine)
                 self.assert_receipt(gate_id, stage, inputs, [
                     ("prior_gate", gate_label, MATCH),
                     ("evidence", rehearsal_label, ("fail", "EVIDENCE_ENGINE_MISMATCH")),
+                    *access(("fail", "EVIDENCE_ENGINE_MISMATCH")),
                 ], "NO-GO", hashes={"pair": digest(other_engine)})
                 pair.write_bytes(pair_bytes)
                 prior.rename(self.root / f"{gate_id}-prior.json")
                 self.rows.pop(prior.name)
                 self.assert_receipt(gate_id, stage, inputs, [
-                    ("prior_gate", gate_label, MISSING), ("evidence", rehearsal_label, MATCH),
+                    ("prior_gate", gate_label, MISSING), ("evidence", rehearsal_label, MATCH), *access(MATCH),
                 ], "NO-GO", hashes=pair_hash)
 
     def portal_inputs(self, *, rehearsed=True, recorded=RECORDED):
@@ -252,14 +262,14 @@ class RehearsalInvariantTests(unittest.TestCase):
         """DFS1123-2312-03 C3: a gate cannot say GO for a stage whose rehearsal has a driver but no check.
 
         Fails if a new or edited gate omits the rehearsal check (as c5-portal-apply once did).
-        The only gate stage with no driver, A4, is skipped because nothing covers it, not by a list.
+        No gate stage is exempt: the access rehearsal is separate from the console rehearsal.
         """
         drivers = rehearse.discover()
         self.assertEqual(missing_rehearsals(self.PACKS, drivers), [])
         covered = {stage for driver in drivers for stage in driver.STAGES}
         stages = {stage for pack in self.PACKS for gate in pack.GATES.values() for stage in gate["stages"]}
         self.assertIn("4", stages & covered)
-        self.assertEqual(sorted(stages - covered), ["A4"])
+        self.assertEqual(stages - covered, set())
 
     def test_dfs2312_c3_invariant_is_red_when_the_check_is_removed(self):
         """DFS1123-2312-03 C3: the invariant names the gate and stage when a pack copy loses its check."""
