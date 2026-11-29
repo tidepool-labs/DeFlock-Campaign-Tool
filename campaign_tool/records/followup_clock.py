@@ -211,6 +211,20 @@ TIE_PENDING = "A reply may be waiting to be tied; decide that first"
 TIE_EVIDENCE_UNAVAILABLE = "Pending message ties could not be checked"
 
 
+TRACKER_ALIAS = "Tracker request reference also appears in the ledger; reconcile it before drafting"
+
+
+def _ledger_refs(register):
+    return {r["request_id"] for r in register.get("requests", []) if r.get("ledger_request_id") is not None}
+
+
+def _alias_reason(row, ledger_refs):
+    # An exact external reference collision is not proof of a link. Hold only the unresolved tracker row.
+    if row.get("ledger_request_id") is None and row.get("request_id") in ledger_refs:
+        return TRACKER_ALIAS
+    return None
+
+
 def _arrival_hold_reason(row):
     if "answer_arrived" not in row:
         return None  # Legacy registers did not report arrival status.
@@ -283,15 +297,17 @@ def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None)
     approved = {(r["item_id"], r["kind"]): r for r in queue_rows if r["status"] == "approved"}
     counts = {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 0,
               "skipped_tie_pending": 0}
+    ledger_refs = _ledger_refs(register)
     found = []
     for row in register.get("requests", []):
+        alias = _alias_reason(row, ledger_refs)
         arrival, tie = _arrival_hold_reason(row), None
         if not arrival:
             tie = _tie_hold_reason(row, waiting)  # Do not chase an agency whose reply may be waiting to be tied.
-        if arrival or tie:  # One skip per row; already queued drafts are never touched.
-            counts["skipped_answer_unrecorded" if arrival else "skipped_tie_pending"] += 1
+        if arrival or tie or alias:  # One skip per row; already queued drafts are never touched.
+            counts["skipped_answer_unrecorded" if arrival else "skipped_tie_pending" if tie else "skipped_issue"] += 1
             if held is not None:
-                held.append({"agency_key": row["agency_key"], "request_id": row["request_id"], "reason": arrival or tie})
+                held.append({"agency_key": row["agency_key"], "request_id": row["request_id"], "reason": arrival or tie or alias})
             continue
         setting = _setting(settings, row["agency_key"])
         clocks = _clocks(row, setting, today)
@@ -332,10 +348,11 @@ def reminder_status(register, settings, queue_rows, *, as_of, waiting=frozenset(
     candidates = {(c["item_id"], c["kind"]) for c in plan(register, settings, queue_rows, as_of=as_of, waiting=waiting)}
     queued = {(r["item_id"], r["kind"]): r for r in queue_rows}
     out, seen = [], set()
+    ledger_refs = _ledger_refs(register)
     for row in register.get("requests", []):
         setting = _setting(settings, row["agency_key"])
         closed = str(row.get("status", "")).strip().casefold() in CLOSED
-        hold_reason = _arrival_hold_reason(row) or _tie_hold_reason(row, waiting)
+        hold_reason = _arrival_hold_reason(row) or _tie_hold_reason(row, waiting) or _alias_reason(row, ledger_refs)
         for kind, clock_date, due in followup_due(dict(row, status="open"), setting):
             source = row.get("deadline" if kind == "determination" else "promised") or {}
             key = (row["agency_key"], row["request_id"], kind, clock_date)
