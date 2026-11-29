@@ -103,26 +103,28 @@ def more_links():
     return MORE + console_pages.nav_links()
 
 
-def nav(active=None):
+def nav(active=None, *, fold_more=False):
     def link(label, href):
         current = ' aria-current="page"' if label == active else ''
         return '<a href="%s"%s>%s</a>' % (esc(href), current, esc(label))
-    return ('<nav aria-label="Sections" class="side">' +
-            ''.join(link(*pair) for pair in LINKS) + '<p class="more">More: ' +
-            ' · '.join(link(*pair) for pair in more_links()) + '</p></nav>')
+    more = ' · '.join(link(*pair) for pair in more_links())
+    extra = ('<details class="more"><summary>More sections</summary><div>' + more + '</div></details>'
+             if fold_more else '<p class="more">More: ' + more + '</p>')
+    return '<nav aria-label="Sections" class="side">' + ''.join(link(*pair) for pair in LINKS) + extra + '</nav>'
 
 
-def start(title, active=None):
+def start(title, active=None, *, page_style="", fold_more=False):
     """Opening shell for renderers that accumulate a list of body fragments."""
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="robots" content="noindex,nofollow"><title>' + esc(title) +
             '</title><style>' + STYLE + '</style><style media="(max-width:699px)">' + MOBILE +
-            '</style></head><body><a class="skip" href="#content">Skip to content</a>'
-            '<header><p class="notice">' + esc(BANNER) + '</p></header>' + nav(active) +
+            '</style>' + ('<style id="page-style">' + page_style + '</style>' if page_style else '') +
+            '</head><body><a class="skip" href="#content">Skip to content</a>'
+            '<header><p class="notice">' + esc(BANNER) + '</p></header>' + nav(active, fold_more=fold_more) +
             '<main id="content" tabindex="-1">')
 
 
-def shell(title, body_html, active=None):
-    """Wrap trusted renderer HTML; record text must already be escaped."""
-    return start(title, active) + body_html + END + '\n'
+def shell(title, body_html, active=None, *, page_style="", fold_more=False):
+    """Wrap trusted renderer HTML and static page CSS; record text must already be escaped."""
+    return start(title, active, page_style=page_style, fold_more=fold_more) + body_html + END + '\n'

@@ -44,7 +44,11 @@ class HomeGoLiveTests(Base):
         line = f'<p id="golive-status" role="status">{expected} <a href="/golive">Go-live</a></p>'
         self.assertEqual(re.findall(r'<p id="golive-status"[^>]*>.*?</p>', page), [line])
         self.assertLess(page.index(line), page.index('<section id="system">'))
-        return page.replace(line + "\n", "", 1)
+        badge = expected.split(" · ", 1)[0]
+        if expected == self.UNAVAILABLE:
+            badge = "Unknown — go-live status could not be loaded"
+        self.assertIn(f'<h3>Pipeline</h3><p>{badge}</p><a href="/golive">View go-live stages</a>', page)
+        return page.replace(line + "\n", "", 1).replace(f'<p>{badge}</p>', '', 1)
 
     def test_c1_first_ordered_step_and_pipeline_count(self):
         """C1: The first planned item need not be the first unfinished ledger row."""
