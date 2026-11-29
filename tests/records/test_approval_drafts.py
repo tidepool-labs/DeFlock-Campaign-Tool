@@ -91,7 +91,17 @@ class RendererTests(Base):
         self.assertIn("not proof", miss)
         self.assertIn("Gov. Code 7922.535", miss)
         self.assertEqual(len(out[sha(4)][2]["findings"]), 2)
-        self.assertIn("authorizes any charge or payment", out[sha(3)][1])
+        # An eligible fee reply is a letter G can approve without stripping review instructions.
+        from campaign_tool.records import draft_residue
+        fee = out[sha(3)]
+        assert fee is not None
+        fee_body, evidence = fee[1:]
+        self.assertEqual(draft_residue.codes(fee_body), [])
+        self.assertNotIn(dt.FOOTER.strip(), fee_body)
+        self.assertNotIn(items[2]["item_id"], fee_body)
+        self.assertIn(items[2]["request_id"], fee_body)
+        self.assertEqual(evidence["kind_basis"], items[2]["kind_basis"])
+        self.assertIn("authorizes any charge or payment", fee_body)
         self.assertIn("[EDIT ME: date the request was sent]", out[sha(2)][1])  # nothing invented
         self.assertIn("request for reconsideration", out[sha(2)][1])
 
