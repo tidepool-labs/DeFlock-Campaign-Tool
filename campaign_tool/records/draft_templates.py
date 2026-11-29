@@ -185,13 +185,12 @@ def render(item):
                 "3. Whether any records are ready to release now.\n\n"
                 f"Thank you,\n\n{EDIT.format('name')}\n\n")
     elif kind == "fee-reply":
-        why = "the agency recorded a fee; ask for an itemized estimate and its basis. No payment is authorized."
-        text = (_header(item, kind, why) + _quote_basis(item)
+        # Approval metadata belongs on the queue row, not in the letter G signs.
+        text = (f"Hello,\n\nI am writing about public records request {item['request_id']}.\n\n" + _quote_basis(item)
                 + "Thank you for your notice about fees. Nothing here authorizes any charge or payment. Please send:\n"
                 "1. An itemized estimate of the cost, with the legal basis for each charge you rely on.\n"
                 "2. Confirmation that the records can be provided as electronic copies.\n"
-                "3. Whether any waiver or reduction is available.\n\n"
-                f"Thank you,\n\n{EDIT.format('name')}\n\n")
+                "3. Whether any waiver or reduction is available.\n\nThank you.\n")
     elif kind == "appeal-denial":
         why = "the agency recorded a denial; this is a draft request for reconsideration, not a filed appeal."
         quoted = _block(item["kind_basis"]["quote"])
@@ -216,7 +215,8 @@ def render(item):
                 + "\n".join(lines) + "\n\n"
                   "If a record was withheld, please name the legal basis for each record or category.\n\n"
                   f"Thank you,\n\n{EDIT.format('name')}\n\n")
-    text += FOOTER
+    if kind != "fee-reply":
+        text += FOOTER
     _need(len(text.encode("utf-8")) <= MAX_BODY_BYTES, "body_bound")
     evidence = {"item_id": item["item_id"], "kind_basis": dict(item["kind_basis"]),
                 "findings": [{k: f.get(k) for k in ("finding_id", "rating", "rule_ref", "policy_ref", "page", "quote",
