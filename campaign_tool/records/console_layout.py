@@ -1,8 +1,8 @@
 """Shared, asset-free layout for the private records console."""
 from .outcomes.reading import BANNER, esc
 
-# Use the existing read-only destinations until the dedicated Approve and Messages pages land.
-LINKS = (("Home", "/"), ("Requests", "/board"), ("Approve", "/#decide"), ("Messages", "/timeline"))
+# Messages uses the existing timeline until its dedicated page lands.
+LINKS = (("Home", "/"), ("Requests", "/board"), ("Approve", "/approve"), ("Messages", "/timeline"))
 MORE = (("Settings", "/settings"), ("Calendar", "/calendar"), ("Library", "/documents"),
         ("Dashboard", "/dashboard"), ("Oversight", "/oversight"),
         ("Public updates", "/public-updates"), ("Packets", "/packets"), ("OCR pages", "/ocr-review"), ("Finding review", "/findings/review"), ("Automation", "/automation"), ("Jobs", "/jobs"),

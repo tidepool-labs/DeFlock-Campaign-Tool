@@ -301,7 +301,7 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
 
 
 def render(project, row, history, preview, token, payload, send_config=None, *, run_id=None, refusal=None, source=None,
-           export=None, journal=False, context=None, pending_rows=(), phone=""):
+           export=None, journal=False, context=None, pending_rows=(), phone="", queue_header=None):
     from . import admin_panel as ap
 
     title = "Review: %s for %s / %s" % (row["kind"].replace("-", " "), row["agency_id"], row["request_id"])
@@ -320,6 +320,11 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     message, field_name, typed = refusal or (None, None, None)
     live = export is None or journal  # a read-only export (no journal) renders no form
     out = ["<h1>%s</h1><p role=\"status\">%s%s</p>" % (esc(title), status, pending_note(row))]
+    in_queue = queue_header is not None
+    if in_queue:
+        out.append(queue_header)
+    else:
+        out.append(queue_return_link(row))
     if export is not None:
         out.append(export_note(export))
     if unverified:
@@ -348,7 +353,8 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         out.append('<p><a class="draft-editor-link" href="#draft-editor">%s</a></p>' % (
             "Revise draft" if revise else "Edit draft"))
     out.append(mail_preview.context_html(context))
-    out.append(navigation(row, pending_rows))
+    if not in_queue:
+        out.append(navigation(row, pending_rows))
     out.append("<dl>")
     copy = row["kind"] in draft_templates.REVIEW_COPY_KINDS
     for label, value in [] if copy or (export is not None and context is None) else (("To", preview["to"] or "Unknown"), ("To note", preview["to_note"]),
@@ -430,6 +436,8 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     elif decisions and row.get("edit_pending"):
         out.append('<h2>Approve</h2><p role="status">Waiting for edit to apply. '
                    'Wait for the refreshed export, then review and approve.</p></form>')
+        if in_queue:
+            out.append('<p>Save or discard your edit first. If you already saved it, wait for the refreshed records.</p>')
     elif decisions:
         out.append('<h2>Approve</h2><pre id="approval-payload">%s</pre>' % esc(payload.decode("utf-8")))
         if journal:
@@ -438,23 +446,36 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                    "(<code>ssh-keygen -Y sign -n deflock-approval</code>) and paste the signature. "
                    "The console holds no key and never signs. Approval does not send or publish. "
                    + ("This is a draft-copy decision only.</p>" if copy else
+                      "Check Drafts after approval.</p>" if in_queue else
                       "For mail, continue to the separate send check after approval.</p>"))
+        approve = ("Approve with pasted signature" if phone else "Approve") if in_queue else approval_label(row, switches)
         out.append('<label for="signature">Detached SSH signature</label>'
                    '<textarea id="signature" name="signature">%s</textarea>'
                    '<button type="submit" formaction="/approvals/approve">%s</button></form>' %
-                   (esc(typed if field_name == "signature" else ""), esc(approval_label(row, switches))))
-        out.append(phone)  # "Approve with phone" (journal mode): its own form after the typed one, which is unchanged
-        out.append(ap._form("/approvals/reject", token, row["id"], "",
-                            '<label for="reason">Rejection reason</label>'
-                            '<input id="reason" name="reason" required maxlength="2000" value="%s">' % esc(
-                                typed if field_name == "reason" else ""),
-                            "Reject with reason", back="review"))
-    if decisions and live and row.get("edit_pending"):
+                   (esc(typed if field_name == "signature" else ""), esc(approve)))
+        out.append(phone)
+        if in_queue:
+            out.append('<p>Nothing is sent. Check Drafts and continue after approval.</p>')
+        else:
+            out.append(ap._form("/approvals/reject", token, row["id"], "",
+                                '<label for="reason">Rejection reason</label>'
+                                '<input id="reason" name="reason" required maxlength="2000" value="%s">' % esc(
+                                    typed if field_name == "reason" else ""),
+                                "Reject with reason", back="review"))
+    if decisions and live and row.get("edit_pending") and not in_queue:
         out.append(ap._form("/approvals/reject", token, row["id"], "",
                             '<label>Rejection reason<input name="reason" required maxlength="2000"></label>',
                             "Reject with reason", back="review"))
     out.append('<p><a href="/">Back</a></p>')
-    return console_layout.shell(title, "\n".join(out), active="Approvals", page_style=EDITOR_STYLE if editable else "")
+    return console_layout.shell(title, "\n".join(out), active="Approve", page_style=EDITOR_STYLE if editable else "")
+
+
+def queue_return_link(row):
+    from .console_page_approve import MAIL_KINDS, RECORDED
+
+    if row["kind"] in MAIL_KINDS and (row["status"] == "approved" or row.get("pending_apply") in RECORDED):
+        return '<p><a href="/approve?done=%s">Check Drafts and continue</a></p>' % esc(row["id"])
+    return ""
 
 
 def navigation(row, rows):
@@ -498,12 +519,13 @@ def refuse(handler, ident, message, typed, choice=None):
     return _show(handler, ident, 400, (message,) + typed, choice)
 
 
-def _show(handler, ident, status, refusal, choice=None):
+def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, rows=None):
     options = handler.options
     project, source, pin = options["project"], options["source"], handler.pin
     journal = handler.server.decisions_dir is not None
     try:
-        rows = {r["id"]: r for r in source.queue_rows()}
+        if rows is None:
+            rows = {r["id"]: r for r in source.queue_rows()}
         if ident not in rows:
             handler._fail(404)
             return True
@@ -546,11 +568,11 @@ def _show(handler, ident, status, refusal, choice=None):
             preview = (mail_preview.preview(project, row, handler.server.mail_drafts_config)
                        if handler.server.mail_drafts_config is not None else context["preview"])
         payload = source.queue_payload(ids[0]) if row["status"] == "pending" and not row.get("approval_unverified") else None
-        phone = (console_phone.section(handler, row, payload)
+        phone = (console_phone.section(handler, row, payload, in_queue=queue_header is not None)
                  if journal and pin is not None and payload is not None and not row.get("edit_pending") else "")
         page = render(project, row, history, preview, handler.csrf_token(), payload,
                       options.get("send_config"), run_id=options["run_id"], refusal=refusal, source=source, export=pin,
-                      journal=journal, context=context, pending_rows=rows.values(), phone=phone)
+                      journal=journal, context=context, pending_rows=rows.values(), phone=phone, queue_header=queue_header)
     except (approval_queue.ApprovalQueueError, mail_send.MailSendError, mail_drafts.MailDraftError,
             OSError, ValueError, KeyError, TypeError):
         handler._fail(503)
