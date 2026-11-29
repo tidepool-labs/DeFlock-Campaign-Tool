@@ -316,7 +316,7 @@ def _received_cell(r):
         return "unavailable"
     if not r["received"]:
         return "0"
-    return '<a href="%s">%d files</a>' % (esc(_documents_href(r["agency_key"])), r["received"])
+    return "%d files" % r["received"]
 
 
 def _ago(days):
@@ -328,26 +328,22 @@ BOARD_STYLE = """
 .board-filters a,.board-filters strong{display:inline-flex;align-items:center;min-height:44px;
  padding:.35rem .7rem;border:1px solid #9aafbd;border-radius:.4rem;margin:0}
 .board-filters strong{background:#174b76;color:white}
-.board-cards,.board-cards-heading{display:none}
-@media(max-width:699px){
- main .board-table{display:none}
- .board-cards-heading{display:block;font-size:1.1rem;margin:.8rem 0 .55rem}
- .board-cards{display:grid;gap:.75rem;list-style:none;margin:0;padding:0}
- .board-cards li{padding:.7rem .85rem;border:1px solid #b7c7d3;border-radius:.6rem;background:#f7fafc}
- .board-cards h3{font-size:1.05rem;margin:0}
- .board-cards dl{display:grid;grid-template-columns:minmax(0,6.5rem) minmax(0,1fr);gap:.15rem .6rem;margin:.25rem 0}
- .board-cards dt{font-weight:600}.board-cards dd{margin:0}
- .board-cards summary{cursor:pointer;color:#174b76;font-weight:600}
-}
+.board-search input{max-width:25rem}
+.board-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));
+ gap:.75rem;list-style:none;margin:0;padding:0}
+main .board-cards a{display:block;height:100%;margin:0;padding:.7rem .85rem;border:1px solid #b7c7d3;
+ border-radius:.6rem;background:#f7fafc;color:inherit;text-decoration:none}
+.board-cards h3{font-size:1.05rem;margin:0;color:#174b76;text-decoration:underline}
+.board-cards dl{display:grid;grid-template-columns:minmax(0,6.5rem) minmax(0,1fr);gap:.15rem .6rem;margin:.25rem 0}
+.board-cards dt{font-weight:600}.board-cards dd{margin:0}
 """
 
 
 def _board_cells(row):
     overdue = "; ".join(row["overdue"]) or ("clock unknown" if row["clock_unknown"] else "")
-    agency = urllib.parse.quote(row["agency_key"] or "", safe="")
     due = "%s (%s)" % (row["due"], BASIS_WORD.get(row["basis"], "UNKNOWN")) if row["due"] else "unknown"
     return {
-        "Agency": '<a href="/agency?agency=%s">%s</a>' % (esc(agency), esc(row["agency"])),
+        "Agency": esc(row["agency"]),
         "Request": esc(row["request_id"]), "Tier 1 (logs / audits)": esc(row["tier1"]),
         "Stage": esc(row["stage"]), "Received": _received_cell(row), "Last contact": esc(_ago(row["last_contact_days"])),
         "Statutory due": esc(due), "Promised": esc(row["promised"] or ""), "Overdue": esc(overdue),
@@ -355,15 +351,24 @@ def _board_cells(row):
     }
 
 
-def _board_card(cells):
-    primary = ("Request", "Stage", "Next action", "Owner", "Statutory due", "Overdue")
-    def fields(keys):
-        return "".join('<dt>%s</dt><dd>%s</dd>' % (esc(label), cells[label] or "&mdash;") for label in keys)
-    return ('<li><h3>%s</h3><dl>%s</dl><details><summary>Request details</summary><dl>%s</dl></details></li>'
-            % (cells["Agency"], fields(primary), fields(k for k in cells if k != "Agency" and k not in primary)))
+def _board_card(row):
+    cells = _board_cells(row)
+    href = '/agency?' + urllib.parse.urlencode((('agency', row['agency_key'] or ''),
+                                                ('request', row['request_id'] or '')))
+    fields = ''.join('<dt>%s</dt><dd>%s</dd>' % (esc(label), value or '&mdash;')
+                     for label, value in cells.items() if label != 'Agency')
+    return '<li><a href="%s"><h3>%s</h3><dl>%s</dl></a></li>' % (esc(href), cells['Agency'], fields)
 
 
-def render_board(model, today, which="all"):
+def _matches_search(model, row, needle):
+    aliases = model.get('aliases', {})
+    mapping = aliases.get('map', {}) if aliases.get('state') == 'ok' else {}
+    terms = (row['agency'], row['agency_key'], row['request_id'], row['ledger_request_id'],
+             *(alias for alias, key in mapping.items() if key == row['agency_key']))
+    return any(needle in term.casefold() for term in terms if term)
+
+
+def render_board(model, today, which="all", q=""):
     out = _head("Requests", model, page_style=BOARD_STYLE)
     missing = console_layout.plain(k for k, s in sources(model).items() if s["state"] != "ok")
     if missing:
@@ -375,23 +380,75 @@ def render_board(model, today, which="all"):
     out.append('<p role="status">All requests: %d. Overdue: %d. Drafts pending: %d. Links expiring within %d days: %s.</p>' % (
         c["requests"], c["overdue"], c["drafts_pending"], EXPIRING_DAYS,
         "unavailable" if c["links_expiring_14d"] is None else c["links_expiring_14d"]))
+    out.append('<form class="board-search" method="get" action="/board"><label for="board-q">Search requests</label> '
+               '<input id="board-q" name="q" type="text" value="%s"><input type="hidden" name="filter" value="%s"> '
+               '<button type="submit">Search</button></form>' % (esc(q), esc(which)))
     out.append('<nav class="board-filters" aria-label="Filters">%s</nav>' % " ".join(
         ('<strong aria-current="page">%s</strong>' % esc(t)) if k == which else
-        '<a href="/board?filter=%s">%s</a>' % (k, esc(t)) for k, t in FILTERS.items()))
-    shown = [_board_cells(r) for r in rows if keep(r, which)]
+        '<a href="/board?%s">%s</a>' % (esc(urllib.parse.urlencode({'filter': k, **({'q': q} if q else {})})), esc(t))
+        for k, t in FILTERS.items()))
+    needle = q.strip().casefold()
+    shown = [r for r in rows if keep(r, which) and (not needle or _matches_search(model, r, needle))]
     if not shown:
-        out.append("<p>No requests match this filter.</p>")
+        out.append("<p>No request matches.</p>")
     else:
-        out.append('<h2 class="board-cards-heading" id="board-card-title">Requests, needs action first</h2>')
+        out.append('<h2 id="board-card-title">Requests, needs action first</h2>')
         out.append('<ul class="board-cards" aria-labelledby="board-card-title" role="list">')
-        out.extend(_board_card(cells) for cells in shown)
+        out.extend(_board_card(row) for row in shown)
         out.append("</ul>")
-        out.append('<table class="board-table"><caption>Requests, needs action first</caption><thead><tr>%s</tr></thead><tbody>' % "".join(
-            '<th scope="col">%s</th>' % esc(h) for h in shown[0]))
-        for cells in shown:
-            out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells.values()))
-        out.append("</tbody></table>")
     return "\n".join(out + ["</main></body></html>"]) + "\n"
+
+
+def render_request(model, agency, view, drafts):
+    from . import console_pages
+    from .golive_draft_join import REPLY_KINDS
+
+    out = _head('Request %s — %s' % (view['request_id'], view['agency']), model)
+    out.append('<section><h2>Next step</h2>')
+    ids = {v for v in (view['request_id'], view['ledger_request_id']) if v}
+    replies = [d for d in drafts or [] if d.get('status') == 'pending' and not d.get('approval_unverified')
+               and d.get('kind') in REPLY_KINDS and d.get('id')
+               and d.get('request_id') in ids and cd._key(model, d.get('agency_id')) == agency]
+    if replies:
+        reply = min(replies, key=lambda d: (d.get('created_at') or '', d['id']))
+        path = '/approve' if console_pages.has_path('/approve') else '/review'
+        out.append('<p><a href="%s">Reply ready to approve &rarr;</a></p>' % esc(
+            path + '?' + urllib.parse.urlencode({'id': reply['id']})))
+    elif drafts is None:
+        out.append('<p>Could not check whether a reply is ready.</p>')
+    elif not view['closed'] and view['next_action'].get('owner') == 'G':
+        out.append('<p>%s.</p>' % esc(view['next_action'].get('action') or 'Review this request'))
+    else:
+        check = next((v for v in (*reversed(view['promised']), view['clocks'].get('due')) if _day(v)), None)
+        next_check = '' if view['closed'] or check is None else ' Next check %s.' % check
+        out.append('<p>%s</p>' % esc('Nothing needed.' + next_check))
+    out.append('</section><section><h2>What happened</h2><ol>')
+    events = sorted((e for e in view['events'] if not e.get('superseded')),
+                    key=lambda e: str(e.get('date') or ''), reverse=True)
+    messages = console_pages.has_path('/messages')
+    docs = _documents_href(agency)
+    for e in events:
+        src = e.get('source') or {}
+        kind = src.get('kind')
+        direction, ident = '', None
+        if kind == 'received_item' and e['type'] != 'promised date':
+            direction, ident = 'Received', src.get('item_id')
+        elif kind == 'outbox_receipt':
+            direction, ident = 'Sent', src.get('key')
+        label = esc('%s — %s' % (e.get('date') or 'Undated', direction or e['type']))
+        if messages and isinstance(ident, str) and ident:
+            # S5 uses sent-<receipt key> and received-<item id> message anchors.
+            href = '/messages#' + urllib.parse.quote(direction.lower() + '-' + ident, safe='')
+            label = '<a href="%s">%s</a>' % (esc(href), label)
+        elif direction:
+            label += ' · ' + _source(src, docs)
+        out.append('<li>%s: %s</li>' % (label, esc(e.get('summary') or e['type'])))
+    if not events:
+        out.append('<li>No events recorded.</li>')
+    params = urllib.parse.urlencode({'agency': agency})
+    out.append('</ol></section><p><a href="/agency?%s">Agency records</a> · '
+               '<a href="%s">Documents and findings</a> · <a href="/board">Back to Requests</a></p>' % (esc(params), esc(docs)))
+    return '\n'.join(out + ['</main></body></html>']) + '\n'
 
 
 def render_agency(model, agency):
@@ -619,13 +676,14 @@ def serve(handler):
     parts = urllib.parse.urlsplit(handler.path)
     if parts.path not in ("/board", "/agency"):
         return False
-    query = urllib.parse.parse_qs(parts.query)
-    which = query.get("filter", ["all"])[0]
+    query = urllib.parse.parse_qs(parts.query, keep_blank_values=True)
+    which = query.get("filter", [""])[0] or "all"
+    request_id = query.get("request", [None])[0] if parts.path == "/agency" else None
     agency = query.get("agency", [None])[0]
-    # Agency keys are data (tracker names may hold spaces and slashes): bounded here, then matched exactly
-    # against the timeline's own agencies below, so an unknown key is a 404 and never reaches a path or query.
+    # These identifiers only select exact rows from the pinned timeline, never filesystem paths.
     if which not in FILTERS or (parts.path == "/agency" and (
-            agency is None or not 0 < len(agency) <= 256 or not agency.isprintable())):
+            agency is None or not 0 < len(agency) <= 256 or not agency.isprintable()
+            or (request_id is not None and (len(request_id) > 256 or (request_id and not request_id.isprintable()))))):
         handler._fail(400)
         return True
     options = handler.options
@@ -638,12 +696,31 @@ def serve(handler):
         handler._fail(404)
         return True
     today = datetime.now(timezone.utc).date()
-    if parts.path == "/agency":
-        model["message_links"] = tie_links(handler)
-        try:  # FLK-REC-8: read-only machine reading from the selected source (pinned export or live), contained on failure
-            model["followups"] = options["source"].followup_reading(options["run_id"])
-        except Exception:
-            model["followups"] = None
-        model["facts_policy"] = facts_policy(options)
-    handler._send(200, render_board(model, today, which) if parts.path == "/board" else render_agency(model, agency))
+    if parts.path == "/board":
+        which = "overdue" if query.get("overdue") == ["1"] else which
+        handler._send(200, render_board(model, today, which, query.get("q", [""])[0]))
+        return True
+    if request_id is not None:
+        from .approval_queue import ApprovalQueueError
+
+        if model["timeline"]["state"] != "ok":
+            handler._fail(503)
+            return True
+        views = [v for v in agency_view(model, agency) if (v["request_id"] or "") == request_id]
+        if len(views) != 1:
+            handler._fail(404)
+            return True
+        try:
+            drafts = options["source"].queue_rows()
+        except (ApprovalQueueError, OSError):
+            drafts = None
+        handler._send(200, render_request(model, agency, views[0], drafts))
+        return True
+    model["message_links"] = tie_links(handler)
+    try:  # FLK-REC-8: read-only machine reading from the selected source (pinned export or live), contained on failure
+        model["followups"] = options["source"].followup_reading(options["run_id"])
+    except Exception:
+        model["followups"] = None
+    model["facts_policy"] = facts_policy(options)
+    handler._send(200, render_agency(model, agency))
     return True
