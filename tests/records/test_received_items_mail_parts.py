@@ -131,7 +131,8 @@ class MailPartDraftTests(unittest.TestCase):
         self.assertEqual(evidence["kind_basis"], {"page": None, "part": "1", "quote": EXTENSION_LINE})
         self.assertEqual(evidence["deadlines"], [{"date_text": "November 30, 2026", "date": "2026-11-30",
                                                   "page": None, "quote": EXTENSION_LINE, "part": "1"}])
-        self.assertIn(dt.DRAFT_BANNER, body)
+        self.assertNotIn(dt.DRAFT_BANNER, body)
+        self.assertNotIn('[EDIT ME', body)
 
     def test_appeal_denial_names_the_part(self):
         kind, body, _ = dt.render(mail_item(2, "denial", quote="We deny your request."))
