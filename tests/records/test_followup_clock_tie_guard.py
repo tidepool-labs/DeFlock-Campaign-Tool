@@ -99,6 +99,23 @@ class QueueTieHold(Base):
         self.put_register([ledger_row("ag1", "R-1", "r1"), ledger_row("ag2", "R-2", "r2")])
         self.settings(SETTINGS)
 
+    def test_tracker_alias_cannot_create_a_second_reminder_for_a_ledger_reference(self):
+        # The tracker can spell an agency differently while keeping the ledger's external request ref.
+        rows = [row("tracker:alternate", "R-1"), ledger_row("ag1", "R-1", "r1"), row("tracker:other", "T-3")]
+        self.put_register(rows)
+        self.ledger()
+        self.queue_tie()
+        self.assertEqual([c["agency_key"] for c in self.plan_cli()["candidates"]], ["tracker:other"])
+        fc.queue_followups(self.root, RUN)
+        self.assertEqual(self.drafts(), ["tracker:other"])
+        # Clearing the tie does not reconcile the alias. The known row alone becomes eligible.
+        tie, = [r for r in self.queued() if r["item_id"] == sha("reply")]
+        aq.reject(self.root, tie["id"], "fictional reviewer", "not a response")
+        fc.queue_followups(self.root, RUN)
+        self.assertEqual(self.drafts(), ["ag1", "tracker:other"])
+        status = fc.reminder_status(doc(rows), PureTieHold.settings, self.queued(), as_of=AS_OF)
+        self.assertEqual(next(s["reason"] for s in status if s["agency_key"] == "tracker:alternate"), fc.TRACKER_ALIAS)
+
     def test_no_pending_tie_leaves_the_clock_as_before_and_never_opens_a_ledger(self):
         out = fc.queue_followups(self.root, RUN)  # there is no ledger file at all here
         self.assertEqual((out["created"], out["skipped_tie_pending"], out["tie_evidence_unavailable"]), (2, 0, False))
