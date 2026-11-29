@@ -57,18 +57,19 @@ class HomeGoLiveTests(Base):
         set_stage(archive, "sync")
         self.write(self.reports / (archive["run_id"] + ".json"), archive)
         self.write_live("A1")
-        self.get("1 of 22 pipeline stages live · Next: pipeline — Rehearse offline for stage 7 (Catalogue / adoption).")
+        self.get("1 of 22 pipeline stages live; 0 pipeline stages machine-proven · Next: pipeline — Rehearse offline for stage 7 (Catalogue / adoption).")
 
     def test_c1_all_live(self):
         """C1: An empty plan is complete, not unavailable or a missing first item error."""
         for stage in golive_catalog.STAGES:
             self.write_live(stage)
-        self.get("22 of 22 pipeline stages live · No remaining steps.")
+        self.get("22 of 22 pipeline stages live; 2 pipeline stages machine-proven · No planned actions.")
 
     def test_c2_missing_or_invalid_inputs(self):
         """C2: Missing or invalid archives change only the line, with no error detail."""
         self.write_live("1")
-        baseline = self.get("1 of 22 pipeline stages live · Next: pipeline — Rehearse offline for stage 2 (Email intake / sync).")
+        baseline = self.get("1 of 22 pipeline stages live; 1 pipeline stage machine-proven · "
+                            "Next: pipeline — Rehearse offline for stage 2 (Email intake / sync).")
         with self.subTest(input="unconfigured"):
             self.assertEqual(self.get(self.UNAVAILABLE, self.start(None)), baseline)
         for directory in (self.reports, self.evidence):

@@ -66,6 +66,8 @@ class GoLivePageTests(Base):
         self.assertIn('<a href="/golive" aria-current="page">Go-live</a>', html)
         main = self.main(html)
         self.assertEqual(main.findtext("./p[@role='status']"), "2 of 22 pipeline stages live")
+        # Only stage 1 is LIVE with no remaining step; sync has no rehearsal.
+        self.assertIn("1 pipeline stage machine-proven", html)
         self.assertEqual([heading.text for heading in main.findall("h2")], ["Pipeline stages", "Console stages"])
         tables = main.findall("./div/table")
         self.assertEqual(len(tables), 2)

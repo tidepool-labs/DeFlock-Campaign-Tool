@@ -414,13 +414,14 @@ def _golive(run_report_path, now):
     evidence = golive_evidence.load(target / "golive-evidence")
     rows = golive_ledger.build(reports, evidence, now)
     steps = golive_next.plan(rows)
-    next_step = "No remaining steps."
+    next_step = "No planned actions."
     if steps:
         first = steps[0]
         stage = first["stage"]
         next_step = "Next: %s — %s for stage %s (%s)." % (
             first["owner"], golive_next._ACTION_TEXT[first["action"]], stage, golive_catalog.STAGES[stage].label)
-    return golive_ledger._summary(rows), next_step
+    return (f"{golive_ledger._summary(rows)}; {golive_ledger.proof_summary(golive_ledger.proven_count(rows))}",
+            next_step)
 
 
 def render_system(model):
