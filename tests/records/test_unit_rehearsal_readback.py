@@ -31,7 +31,7 @@ class ReadbackTest(unittest.TestCase):
         golive_record.append(row, self.evd)
 
     def check(self):
-        reader.check(self.evd, *self.paths, self.engine, self.since, self.at)
+        reader.check(self.evd, self.paths[0], self.paths[1], self.engine, self.since, self.at)
 
     def test_literal_cut_points(self):
         # No fixture pre-seeds the ledger. The fourth cut used to loop on GATED.
@@ -56,7 +56,7 @@ class ReadbackTest(unittest.TestCase):
                                   (self.engine, '2026-11-29T10:00:00Z', self.at),
                                   (self.engine, self.since, self.at + timedelta(days=8))]:
             with self.subTest(engine=engine, since=since, at=at), self.assertRaises(ValueError):
-                reader.check(self.evd, *self.paths, engine, since, at)
+                reader.check(self.evd, self.paths[0], self.paths[1], engine, since, at)
         # Even an otherwise equivalent receipt must be the one actually recorded.
         self.paths[1].write_text(self.paths[1].read_text() + '\n')
         with self.assertRaises(ValueError):
