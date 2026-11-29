@@ -33,8 +33,12 @@ FAILED, MANUAL, EMPTY, OUTPUT, SANDBOX, ENGINE, STALE, MISMATCH, INCOMPLETE = _C
 # A receipt that claims one of these stages qualifies only when it comes from the stage's own driver and records every
 # one of that driver's steps. Stage 11 is the real replay through the outputs stage plus the cited-denial control and
 # the no-send check; a receipt with only the early (adapter-level) steps, or from another module, is not stage 11 evidence.
+# Stage 2 is the real sync stage against the stand-in fetch, its three failure controls, the hand-off to delta and the
+# child fence; a receipt without any of them, or from another driver, is not stage 2 evidence.
 # Stage 9 likewise needs the fact-sheet driver's quote/citation and NOT FOUND checks, not just the replay steps.
 _STAGE_REQUIRED = {
+    "2": ("rehearse_sync", ("prepare_mailbox", "failed_fetch_is_not_ok", "empty_fetch_is_not_ok", "sync_fetches_receipts",
+                            "unreadable_status_warns", "delta_sees_new_message", "no_sends")),
     "9": ("rehearse_facts", ("save_mail", "extract_text", "write_factsheets", "statements_quote_source",
                              "silent_fields_not_found", "no_sends")),
     "11": ("rehearse_gap_proposals", ("seed_denial", "received_denial", "proposal_written", "proposal_is_review_only",
