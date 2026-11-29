@@ -6,6 +6,10 @@ If a rehearsal is not qualified or the gate says NO-GO, keep the reason visible
 and stop before the attended step. A qualified rehearsal or GO does not perform,
 authorize, or schedule that step. Existing approvals and holds still apply.
 
+The Home and Go-live pages and the ledger distinguish **live** (a live observation) from
+**machine-proven** (a pipeline row marked `LIVE` with `next` null). The JSON fields are
+`live_count` and `proven_count` respectively. Neither is a record of human acceptance.
+
 The examples run from the engine checkout and use synthetic paths under `scratch/`.
 Use separate scratch directories, never the canonical records or evidence store,
 when trying them. Add `--help` to any example to see its options without running it.

@@ -66,6 +66,7 @@ def _evidence(run_report_path):
 
     rows = golive_ledger.build(reports, evidence, now)
     return (f'<p role="status">{esc(golive_ledger._summary(rows))}</p>'
+            + f'<p>{esc(golive_ledger.proof_summary(golive_ledger.proven_count(rows)))}. Human acceptance is separate.</p>'
             + _table("Pipeline stages", (row for row in rows if row["pipeline"]))
             + _table("Console stages", (row for row in rows if not row["pipeline"])))
 

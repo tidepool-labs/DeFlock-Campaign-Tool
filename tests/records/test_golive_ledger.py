@@ -384,7 +384,7 @@ class GoLiveLedgerTests(unittest.TestCase):
                 with self.subTest(boundary=boundary, stage=stage):
                     item = by_stage[stage]
                     self.assertEqual((item["rehearsed"], item["state"], item["next"]), want)
-        self.assertEqual(payload, dict(rows=expected, live_count=1, summary="1 of 22 pipeline stages live"))
+        self.assertEqual(payload, dict(rows=expected, live_count=1, proven_count=0, summary="1 of 22 pipeline stages live"))
         code, out, err = self.invoke()
         self.assertEqual((code, err, out.splitlines()[-1]), (0, "", "1 of 22 pipeline stages live"))
         self.assertIn(f"A1 | Console on the box | no | missing | not needed | evidence {STAMP} | LIVE | rehearsal",

@@ -141,6 +141,16 @@ def live_count(rows):
     return sum(row["pipeline"] and row["state"] == "LIVE" for row in rows)
 
 
+def proven_count(rows):
+    """Count pipeline rows with live proof and no outstanding evidence requirement."""
+    return sum(row["pipeline"] and row["state"] == "LIVE" and row["next"] is None for row in rows)
+
+
+def proof_summary(count):
+    noun = "stage" if count == 1 else "stages"
+    return f"{count} pipeline {noun} machine-proven"
+
+
 def _summary(rows):
     total = sum(rule.pipeline for rule in golive_catalog.STAGES.values())
     return f"{live_count(rows)} of {total} pipeline stages live"
@@ -165,14 +175,16 @@ def main(argv=None):
         return 2
     rows = build(reports, evidence, now)
     summary = _summary(rows)
+    proven = proven_count(rows)
     if args.json:
-        print(json.dumps(dict(rows=rows, live_count=live_count(rows), summary=summary), indent=2))
+        print(json.dumps(dict(rows=rows, live_count=live_count(rows), proven_count=proven, summary=summary), indent=2))
     else:
         print("Stage | Label | Pipeline | Rehearsed | Gate | Live | State | Next")
         for row in rows:
             print(f"{row['stage']} | {row['label']} | {'yes' if row['pipeline'] else 'no'} | "
                   f"{_cell(row['rehearsed'])} | {_cell(row['gate'])} | {_cell(row['live'])} | "
                   f"{row['state']} | {row['next'] or '-'}")
+        print(proof_summary(proven))
         print(summary)
     return 0
 
