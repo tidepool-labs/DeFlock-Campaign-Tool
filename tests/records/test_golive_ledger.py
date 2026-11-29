@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool.records import golive_catalog, golive_evidence, golive_ledger, golive_stages
+from campaign_tool.records import golive_catalog, golive_evidence, golive_ledger, golive_record, golive_stages
 
 
 FIXTURE = Path("examples/run-report/records-run-report-v1.synthetic.json")
@@ -153,6 +153,48 @@ class GoLiveLedgerTests(unittest.TestCase):
         matching = [dict(r, engine="b" * 40) if r["stage"] == "3" else r for r in records]
         self.assertEqual(self.ledger(evidence=matching)["3"],
                          row("3", "Arrival trigger", rehearsed=PASS, gate=PASS, state="GATED", next_kind="live"))
+
+    def test_portal_and_packet_rehearsals_match_the_live_engine(self):
+        """Model the two qualified driver receipts without running either driver."""
+        installed = "41cb1e8483a8ee9153e9c40d8309395da120c52c"
+        other = "dd332c7ffa6f03db865078354e18ad5059305ebe"
+        recorded = datetime.fromisoformat(STAMP)
+        reference = record("3", "live", stamp=LATER, engine=installed)
+        # A driver receipt must retain its own engine when projected into the ledger;
+        # otherwise a rehearsal on a different checkout could falsely advance to gate.
+        for stage, module, steps in (
+            ("4", "rehearse_portal", ("start_stub", "policy", "fetch", "ledger")),
+            ("17", "rehearse_packets", ("propose", "approve_signed", "stage_release", "staged_files", "withdraw")),
+        ):
+            receipt = self.evidence.parent / f"{module}.json"
+            for engine, cell, state, next_kind in (
+                (installed, PASS, "REHEARSED", "gate"),
+                (other, dict(status="missing", recorded_at=STAMP, reason="ENGINE_CHANGED"), "BUILT", "rehearsal"),
+            ):
+                with self.subTest(stage=stage, engine=engine):
+                    receipt.write_text(json.dumps(dict(
+                        schema="records-rehearsal-v1", module=module, stages=[stage],
+                        started_at=STAMP, finished_at=STAMP, engine=engine,
+                        steps=[dict(name=name, code="OK", outputs=[]) for name in steps],
+                        manual_steps=[], codes=[], result="pass", qualified=True, qualify_codes=[],
+                    )), encoding="utf-8")
+                    rehearsal = golive_record.from_rehearsal(receipt, None, recorded)
+                    self.assertEqual((rehearsal["stage"], rehearsal["engine"], rehearsal["result"]),
+                                     (stage, engine, "pass"))
+                    got = self.ledger(evidence=[rehearsal, reference])[stage]
+                    self.assertEqual((got["rehearsed"], got["state"], got["next"]), (cell, state, next_kind))
+                    self.assertEqual((got["gate"], got["live"]), (MISSING, NO_LIVE))
+
+    def test_packet_rehearsal_does_not_supply_gate_or_live_proof(self):
+        """With no stage-16 live row and no stage-17 gate, the next step stays gate."""
+        # Neither a gate from Findings nor a packet rehearsal that staged and withdrew
+        # a fictional packet can substitute for stage 17's own attended gate or live row.
+        findings = [record("16", "rehearsal"), record("16", "gate", engine=None)]
+        rows = self.ledger(evidence=[*findings, record("17", "rehearsal", source_schema="records-rehearsal-v1")])
+        self.assertEqual((rows["16"]["state"], rows["16"]["live"]), ("GATED", NO_LIVE))
+        self.assertEqual((rows["17"]["rehearsed"], rows["17"]["gate"], rows["17"]["live"]),
+                         (PASS, MISSING, NO_LIVE))
+        self.assertEqual((rows["17"]["state"], rows["17"]["next"]), ("REHEARSED", "gate"))
 
     def test_engine_c1_gate_without_engine_ignores_newest_live_engine(self):
         """Engine C1: A recorded gate whose engine is null is judged by its own result, not the live engine."""
