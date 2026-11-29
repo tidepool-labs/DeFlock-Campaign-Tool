@@ -264,7 +264,10 @@ def render_followup(kind, *, agency, request_id, asked, request_date, clock_kind
         reminder = _clean(reminder_date) if reminder_date else EDIT.format("date of our reminder")
         status += f" This follows our reminder of {reminder}."
         ask += " Please reply in writing."
+    closing = "Thank you."
+    if signature or kind == "formal-notice-no-response":
+        closing = f"Thank you,\n\n{signature or EDIT.format('signature')}"
     text = (f"Hello,\n\nI am writing about public records request {request_id}, sent on {sent}. {status}\n\n"
-            f"{ask}\n\nThank you,\n\n{signature or EDIT.format('signature')}\n")
+            f"{ask}\n\n{closing}\n")
     _need(len(text.encode("utf-8")) <= MAX_BODY_BYTES, "body_bound")
     return text
