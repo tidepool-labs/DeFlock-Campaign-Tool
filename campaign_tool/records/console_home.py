@@ -31,6 +31,16 @@ HOME_STYLE = """
 .home-card a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;
     margin:auto 0 0;padding:.35rem .7rem;border-radius:.4rem;background:#174b76;color:white;font-weight:650}
 .home-card a:hover{background:#103957}.home-card a:focus-visible{outline-offset:2px}
+#decide .decision-action{display:inline-flex;align-items:center;justify-content:center;min-height:44px;
+    max-width:100%;margin:0;padding:.35rem .65rem;border-radius:.4rem;background:#174b76;color:white;
+    font-weight:650;line-height:1.25;text-align:center;overflow-wrap:anywhere}
+#decide .decision-action:hover{background:#103957}#decide .decision-action:focus-visible{outline-offset:2px}
+@media(max-width:699px){
+    #decide table{display:table;table-layout:fixed}
+    #decide th,#decide td{padding:.35rem .25rem;overflow-wrap:anywhere}
+    #decide th:first-child{width:20%}#decide th:nth-child(3){width:15%}#decide th:last-child{width:34%}
+    #decide .decision-action{padding:.35rem}
+}
 .side details.more summary{cursor:pointer;font-weight:650}.side details.more div{margin:.2rem 0}
 @media(max-width:980px){.home-cards{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:699px){main h1{margin:.1rem 0 .5rem}.side details.more{font-size:1rem}}
@@ -485,7 +495,8 @@ def render_home(model, token):
         total[(row["agency"], row["what"])] = total.get((row["agency"], row["what"]), 0) + 1
     out.append('<table><thead><tr>' + "".join('<th scope="col">%s</th>' % title for title in
                ("Agency", "What", "Waiting since", "Open")) + '</tr></thead><tbody>')
-    for row in rows:
+    for number, row in enumerate(rows, 1):
+        context_id = f"decision-context-{number}"
         what = esc(row["what"])
         key = (row["agency"], row["what"])
         if total[key] > 1:  # identical rows differ only by their link target: say which of several this is (S2-11)
@@ -500,9 +511,14 @@ def render_home(model, token):
             what += mail_preview.context_html(model.get("review_context", {}).get(row["id"]))
         agency = '<a href="/agency?agency=%s">%s</a>' % (
             esc(urllib.parse.quote(row["agency"] or "", safe="")), esc(row["agency"]))
-        cells = [agency, what, esc(co._ago(row["age_hours"])),
-                 '<a href="%s">%s</a>' % (esc(row["link"]), "Review" if row["source"] == "queue" else "Open")]
-        out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % cell for cell in cells))
+        label = {"sends": "Review delivery", "public": "Review public update", "packets": "Review update packet"}.get(row["source"])
+        if label is None:
+            label = "Review email match" if row["kind"] == "message_link" else {
+                "request": "Review request draft", "site-update": "Review site suggestion", "social-post": "Review post suggestion",
+            }.get(row["kind_group"], "Review follow-up draft")
+        link = '<a class="decision-action" href="%s" aria-describedby="%s">%s</a>' % (esc(row["link"]), context_id, esc(label))
+        out.append('<tr><td>%s</td><td id="%s">%s</td><td>%s</td><td>%s</td></tr>' % (
+            agency, context_id, what, esc(co._ago(row["age_hours"])), link))
     out.append('</tbody></table></section><section id="week"><h2>Next 7 days</h2>')
     out.append("<p>%s</p>" % esc(cb.COMPUTED_LEGEND))
     if calendar["state"] != "ok":

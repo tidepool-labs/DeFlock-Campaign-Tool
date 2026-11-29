@@ -89,6 +89,20 @@ class Home(unittest.TestCase):
         for text in ("BODY-SENTINEL-1", "person@example.invalid", "PACKET-TEXT-SENTINEL-1", "LINE-TEXT-SENTINEL", "@", "<form"):
             self.assertNotIn(text, visible)
 
+    def test_email_matches_get_a_distinct_read_only_action(self):
+        tie = aq.add_draft(self.project, item_id='a' * 64, kind='message_link', agency_id='alpha-pd', request_id='R-1',
+                           body='Fictional match subject', evidence={'why': 'Fixture email match'}, source_run_id=RUN)
+        model = self.model()
+        followup = next(row['id'] for row in model['queue']['rows'] if row['kind'] == 'reminder-no-response')
+        section = home.render_home(model, '').split('<section id="decide">', 1)[1].split('<section id="week">', 1)[0]
+        for ident, label, context in ((tie['id'], 'Review email match', 'Tie this message to a request'),
+                                      (followup, 'Review follow-up draft', 'Reminder: no reply')):
+            row = next((r for r in re.findall(r'<tr>.*?</tr>', section, re.S) if f'/review?id={ident}' in r), '')
+            self.assertRegex(row, r'(?s)<td id="(decision-context-\d+)">' + re.escape(context)
+                             + r'.*?<a class="decision-action" href="/review\?id=' + ident
+                             + r'" aria-describedby="\1">' + re.escape(label) + r'</a>')
+        self.assertNotIn('<form', section)
+
     def test_approval_anchor_banner_follows_the_heading_and_defaults_to_unknown(self):
         model = self.model()  # live source: no pinned export
         self.assertEqual((model["approval_anchor"], model["approval_anchor_pinned"]), ("unknown", False))
@@ -109,6 +123,11 @@ class Home(unittest.TestCase):
         stripped = re.sub(r'<style id="page-style">.*?</style>', '', stripped, count=1, flags=re.S)
         stripped = re.sub(r'<details class="more"><summary>More sections</summary><div>(.*?)</div></details></nav>',
                           r'<p class="more">More: \1</p></nav>', stripped, count=1, flags=re.S)
+        # Undo only the presentation attributes and labels; the existing destinations and decision text stay pinned.
+        stripped = re.sub(r'<td id="decision-context-\d+">', '<td>', stripped)
+        stripped = re.sub(r'<a class="decision-action" href="(/(?:review\?id=[a-f0-9]+|public-updates|packets))" '
+                          r'aria-describedby="decision-context-\d+">Review [^<]+</a>',
+                          lambda m: '<a href="%s">%s</a>' % (m[1], 'Review' if m[1].startswith('/review?') else 'Open'), stripped)
         self.assertNotEqual(stripped, page)
         self.assertEqual(hashlib.sha256(stripped.encode()).hexdigest(), HOME_REST_SHA256)
         self.assertTrue(page.index('id="approval-anchor"') < page.index('<section id="system">') <
@@ -130,10 +149,12 @@ class Home(unittest.TestCase):
         self.assertTrue(page.index('</table></section>') < page.index('id="week"') < start)
         self.assertTrue(page.index('id="week"') < page.index('id="waiting"') < start)
         self.assertTrue(page.index('id="waiting"') < page.index('id="timeline"') < page.index('id="next"') < start)
-        table = page.split('<tbody>', 1)[1].split('</tbody>', 1)[0]
-        for row in rows:
-            label = "Review" if row["source"] == "queue" else "Open"
-            self.assertIn('<a href="%s">%s</a>' % (row["link"], label), table)
+        table = page.split('<section id="decide">', 1)[1].split('<tbody>', 1)[1].split('</tbody>', 1)[0]
+        labels = {"first-request": "Review request draft", "reply-extension": "Review follow-up draft",
+                  "reminder-no-response": "Review follow-up draft", "holding": "Review public update",
+                  "proposed": "Review public update", "summary": "Review update packet"}
+        self.assertEqual(re.findall(r'<a class="decision-action" href="([^"]+)" aria-describedby="decision-context-\d+">([^<]+)</a>',
+                                    table), [(row["link"], labels[row["kind"]]) for row in rows])
         queue = [r for r in rows if r["source"] == "queue"]
         self.assertEqual([r["what"] for r in queue],
                          ["First request", "Reply to an extension", "Reminder: no reply"])
@@ -671,7 +692,8 @@ class Routes(panel.ServerCase):
         self.assertEqual(re.findall(r'<a href="([^"]*)">', section), ["/runs", "/health", "/drafts?state=pending", "/health"])
         self.assertEqual(re.findall(r"</a>: ([^<]*)</li>", section), ["unknown", "unknown", "1", "unknown"])
         link = "/review?id=" + self.draft_row["id"]
-        self.assertIn('<a href="%s">Review</a>' % link, page)
+        self.assertRegex(page, r'<a class="decision-action" href="' + re.escape(link)
+                         + r'" aria-describedby="decision-context-\d+">Review [^<]+</a>')
         self.assertEqual(get(link)[0], 200)
         self.assertIn(self.draft_row["id"], get("/dashboard")[2])
         with mock.patch.object(panel.ap, "load_dashboard", return_value={"synthetic": True}):
