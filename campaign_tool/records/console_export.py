@@ -263,6 +263,16 @@ def _message_links(project):
         return None
 
 
+def _link_evidence(project):
+    """{decision id: link-evidence row} for the pending ties (C2; sender + date hints only, read-only). None when the
+    evidence cannot be read: the review page then says it is unavailable, never 'no match'."""
+    from .outcomes import link_evidence
+    try:
+        return {row["decision_id"]: row for row in link_evidence.load(project)["messages"]}
+    except (OSError, ValueError):
+        return None
+
+
 def _model_queue(project, now):
     rows = approval_queue.load_queue(project)
     pending = [r for r in rows if r["status"] == "pending"]
@@ -276,6 +286,9 @@ def _model_queue(project, now):
     links = _message_links(project)
     if links is not None:
         model["message_links"] = links
+    evidence = _link_evidence(project) if any(r["kind"] == draft_templates.MESSAGE_LINK for r in pending) else {}
+    if evidence is not None:
+        model["link_evidence"] = evidence
     return model
 
 
