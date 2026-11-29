@@ -54,10 +54,20 @@ def agencies():
     return [alpha, beta]
 
 
+class _Today(date):
+    """The agency-profile commands' today is the tests' TODAY, so ages and "after today" refusals do not change when
+    a midnight passes during the run."""
+
+    @classmethod
+    def today(cls):
+        return TODAY
+
+
 def run(*arguments):
     out, err, code = io.StringIO(), io.StringIO(), 0
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-            mock.patch.object(sys, "argv", ["campaign_tool", *map(str, arguments)]):
+            mock.patch.object(sys, "argv", ["campaign_tool", *map(str, arguments)]), \
+            mock.patch("campaign_tool.content_profile.date", _Today):
         try:
             cli.main()
         except SystemExit as exc:

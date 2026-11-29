@@ -19,6 +19,9 @@ from tests import test_finding_reply as reply_tests  # noqa: E402  (module impor
 
 TODAY = date.today()
 SOON = TODAY + timedelta(days=5)
+# A day that stays after today for every command even if a midnight passes during the run: TODAY is taken once at
+# import, while `finding publish` (and the CLI) read their own clock.
+AHEAD = TODAY + timedelta(days=2)
 SLUG = reply_tests.SLUG
 ID = "syn-pub-1"
 
@@ -122,7 +125,7 @@ class ReplyAskedTests(reply_tests.ReplyBase):
         prepared = TODAY - timedelta(days=2)
         self.pending(prepared=prepared)
         good = {"asked_on": str(prepared), "reply_by": str(SOON)}
-        early, future, late, late_by = (TODAY - timedelta(days=3), TODAY + timedelta(days=1),
+        early, future, late, late_by = (TODAY - timedelta(days=3), AHEAD,
                                         TODAY - timedelta(days=7), TODAY - timedelta(days=9))
         cases = (("before the prepared day", {ID: dict(good, asked_on=str(early))}, (early,),
                   f"entry {ID} field asked_on is before the request's prepared day"),
@@ -151,7 +154,7 @@ class ReplyAskedTests(reply_tests.ReplyBase):
 
     def test_cli_an_impossible_asking_day_refuses_both_publish_forms_and_changes_nothing(self):
         self.pending()
-        future = TODAY + timedelta(days=1)
+        future = AHEAD
         self.asks().write_text(json.dumps({ID: {"asked_on": str(future), "reply_by": str(SOON)}}), encoding="utf-8")
         before = self.tree()
         for extra in ((), ("--before-reply-deadline", "Vote moved up.")):
