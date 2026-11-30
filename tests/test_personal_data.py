@@ -990,6 +990,7 @@ _MODULES = {
     "synthetic stage-A1 host console panel observation only, under the caller's private sandbox; loopback only, no live records": "records.rehearse_host_console",
     "synthetic stage-9 fact-sheet rehearsal inputs only (fictional message, seed and content) under an empty private sandbox; no live records, sends or catalog store": "records.rehearse_facts",
     "synthetic stage-5 save-and-extract rehearsal files only (stdlib-built message, PDF and PNG, stage results, no-send counts) under an empty private sandbox; no live mailbox, records, OCR or sends": "records.rehearse_extract",
+    "synthetic stage-6 OCR rehearsal files only (stdlib-built message and two-page PDF, a real local OCR receipt of fictional words, page methods, no-send counts) under an empty private sandbox; no live mailbox, records or sends": "records.rehearse_ocr",
     "review-only stage case exhibit (exhibit.json, EXHIBIT.md) written once into a new caller-named private directory; reads rehearsal outputs, no live records, sends or catalog store": "records.rehearsal_case_exhibit",
     "A6 phone enrolment: public passkey records (no secret material) in the operator's enrolment dir and page response bytes; no catalog store": "records.console_phone_enrol records.phone_enrol",
     "backup archives and keys": "backup backup_crypt",
@@ -1238,6 +1239,7 @@ MODULE_FUNCTIONS = {
     'records.rehearse_host_console': ('run',),  # synthetic export and panel observation in the sandbox only
     'records.rehearse_facts': ('_inputs',),  # fictional message, seed and content in the sandbox only
     'records.rehearse_extract': ('_Rehearsal._extract', '_Rehearsal._save', '_Rehearsal._write', '_Rehearsal.no_sends', 'run',),  # synthetic mail, extract stage results and no-send counts in the sandbox only
+    'records.rehearse_ocr': ('_Rehearsal._write', '_Rehearsal.native_page_not_counted_as_ocr', '_Rehearsal.no_sends', '_Rehearsal.ocr_page_bound', '_Rehearsal.save_mail', '_Rehearsal.tools_ready', '_raster', 'run',),  # synthetic scan, real OCR receipt of fictional words, page methods and no-send counts in the sandbox only
     'records.rehearse_adoption': ('_fenced', '_flip', '_marker',),  # sandbox marker, child audit hook inside the sandbox, one flipped byte of the synthetic export
     'records.review_bundle': ('_locked', '_new',),
     'records.review_retirement': ('arm', 'finish', 'start',),
