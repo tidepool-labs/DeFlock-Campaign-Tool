@@ -410,15 +410,24 @@ publish_pointer() {
 attended_receipt() {
   # $1 exit code. Binds this run id to the systemd invocation; the attended
   # readback reads THIS file and reports/<run_id>.json, never the latest pointer.
-  pend=false
-  arr has-work --stamps-only --runtime-dir "$RUNTIME_DIR" && pend=true
+  ar=0
+  arr has-work --stamps-only --runtime-dir "$RUNTIME_DIR" || ar=$?
+  case "$ar" in
+    0) pend=true;;
+    1) pend=false;;
+    *) log "attended: could not read arrival state rc=$ar"; return 1;;
+  esac
   marker=false
   [ ! -e "$RUNTIME_DIR/arrival.pending" ] || marker=true
-  mkdir -p "$TARGET_DIR/attended"
+  mkdir -p "$TARGET_DIR/attended" || return 1
   rec="$TARGET_DIR/attended/$RUN_ID.json"
-  printf '{"schema":"records-attended-run-v1","run_id":"%s","invocation_id":"%s","target":"%s","exit":%s,"notify":"suppressed","drain":"suppressed","stamps_pending":%s,"pending_marker":%s,"at":"%s"}\n' \
+  if printf '{"schema":"records-attended-run-v1","run_id":"%s","invocation_id":"%s","target":"%s","exit":%s,"notify":"suppressed","drain":"suppressed","stamps_pending":%s,"pending_marker":%s,"at":"%s"}\n' \
     "$RUN_ID" "$INVOCATION_ID" "$TARGET" "$1" "$pend" "$marker" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$rec.tmp" &&
-    mv -f "$rec.tmp" "$rec" || log "attended: could not write receipt"
+    mv -fT "$rec.tmp" "$rec"; then
+    return 0
+  fi
+  rm -f "$rec.tmp"
+  return 1
 }
 
 notify() {
@@ -594,10 +603,9 @@ finish() {
     esac
   fi
   drain "$1"
-  if [ "$ATTENDED" -eq 1 ]; then
-    set +e
-    attended_receipt "$1"
-    set -e
+  if [ "$ATTENDED" -eq 1 ] && ! attended_receipt "$1"; then
+    log "attended: could not write receipt; exiting 74 instead of $1"
+    exit 74
   fi
   exit "$1"
 }
@@ -695,21 +703,27 @@ fi
 
 # Work stages. The orchestrator owns per-stage timeouts and the overall
 # deadline (RUN_BUDGET_SECONDS from START_EPOCH, so the Docker wait counts).
-# GNU timeout is only a backstop: on its TERM the orchestrator records
-# RUN_INTERRUPTED and still writes the report. Stage stdout/stderr never
-# reach this log.
+# GNU timeout is only a backstop. Ordinary runs report an interruption;
+# attended runs exit without publishing one. Stage output never reaches this log.
 DEADLINE_EPOCH=$INVOCATION_DEADLINE_USE
 BACKSTOP=$((DEADLINE_EPOCH - $(date +%s) + BACKSTOP_GRACE))
 [ "$BACKSTOP" -ge 1 ] || BACKSTOP=1
+ATTENDED_FLAG=
+[ "$ATTENDED" -ne 1 ] || ATTENDED_FLAG=--attended
 set +e
 "$TIMEOUT" -k "$KILL_AFTER" "$BACKSTOP" env PYTHONPATH="$ENGINE_DIR" \
   "$HOST_PYTHON" -B -m campaign_tool.records.run_orchestrator run \
   --target-config "$TARGET_CONFIG" --expect-target "$TARGET" --run-id "$RUN_ID" \
   --started-at "$STARTED_AT" --deadline-epoch "$DEADLINE_EPOCH" --report "$REPORT" \
-  --work-dir "$TARGET_DIR/work" $SCHED_FLAG ${ARRIVALS_FILE:+--arrivals-file "$ARRIVALS_FILE"} </dev/null 9>&-
+  --work-dir "$TARGET_DIR/work" $SCHED_FLAG $ATTENDED_FLAG ${ARRIVALS_FILE:+--arrivals-file "$ARRIVALS_FILE"} </dev/null 9>&-
 rc=$?
 set -e
 if [ ! -f "$REPORT" ]; then
+  if [ "$ATTENDED" -eq 1 ]; then
+    case "$rc" in
+      124|130|137|143) log "attended: interrupted exit=$rc; no report or receipt"; exit "$rc";;
+    esac
+  fi
   log "ERROR: orchestrator exited rc=$rc without a run report"
   abort_report ORCHESTRATOR_FAILED
   finish 70

@@ -468,8 +468,8 @@ def first_failed_exit(stages):
 
 
 def execute(config, run_id, mode, started_at, deadline_epoch, report_path, work_dir,
-            env=None, trigger=None, arrivals=None):
-    """Run every work stage and write the report. Return the run exit code."""
+            env=None, trigger=None, arrivals=None, *, attended=False):
+    """Run work stages and report, except when an attended run is interrupted."""
     schema = load_stage_result_schema()
     env = dict(os.environ if env is None else env)
     env.update({"RECORDS_RUN_ID": run_id, "RECORDS_RUN_TARGET": config["target"]})
@@ -536,6 +536,10 @@ def execute(config, run_id, mode, started_at, deadline_epoch, report_path, work_
     report = build_report(run_id, mode, started_at, stages, new_data, review_required,
                           list(needs_g.values()), trigger=trigger, arrivals=arrivals,
                           arrival_summary=arrival_summary, draft_queue_counts=draft_queue_counts, **extract_blocks)
+    # An attended stop is not a completed run. Ordinary interruptions retain
+    # the diagnostic report and stage-specific exit status.
+    if attended and _SIGNAL_STATE["interrupted"]:
+        return 130
     atomic_write_json(report_path, report)
     return first_failed_exit(stages)
 
@@ -957,7 +961,8 @@ def cmd_run(args):
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
     return execute(config, args.run_id, mode, args.started_at, args.deadline_epoch,
-                   args.report, args.work_dir, trigger=report_trigger(mode, scheduled), arrivals=arrivals)
+                   args.report, args.work_dir, trigger=report_trigger(mode, scheduled), arrivals=arrivals,
+                   attended=args.attended)
 
 
 def cmd_abort(args):
@@ -1028,6 +1033,7 @@ def build_parser():
     run.add_argument("--report", required=True)
     run.add_argument("--work-dir", required=True)
     run.add_argument("--scheduled", action="store_true")
+    run.add_argument("--attended", action="store_true", help="do not report interrupted work")
     run.add_argument("--arrival", action="store_true")
     run.add_argument("--arrivals-file")
     run.set_defaults(func=cmd_run)

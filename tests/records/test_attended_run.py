@@ -147,27 +147,78 @@ class G64Attended(G64Base):
         print("G64 F refusals=6 exit 64, dry-run writes nothing")
 
     def test_g_stop_mid_run_sends_nothing_and_never_drains(self):
-        # `systemctl --user stop <unit>` = SIGTERM to the whole cgroup (KillMode=control-group); emulate with killpg.
+        # Stopping at Docker readiness can miss the orchestrator's interrupted-report path.
+        # Wait for the actual fictional sync process, then signal wrapper and backstop.
         import signal
-        self.stage_spec("sync").update(sleep_seconds=20)
-        self.write_fixture()
+        active = self.tmp / "sync-active"
+        stage = self.tmp / "active-sync.py"
+        stage.write_text("import os, sys, time\nfrom pathlib import Path\n"
+                         "p = Path(sys.argv[1])\nq = p.with_suffix('.tmp')\n"
+                         "q.write_text(str(os.getppid()))\nq.replace(p)\ntime.sleep(20)\n")
+        config_path = self.runtime / "targets" / "TEST.json"
+        config = json.loads(config_path.read_text())
+        config["stages"][0]["argv"] = [sys.executable, str(stage), str(active)]
+        config_path.write_text(json.dumps(config))
         self.stamp("inbox-watch", REF_A)
+        arrival.mark_pending(self.runtime)
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "RECORDS_NOTIFY_API_BASE": self.api,
                "ARRIVAL_QUIET_SECONDS": "0", "INVOCATION_ID": INV}
         proc = subprocess.Popen(["/bin/sh", str(self.script), "--target", "TEST", "--scheduled", "--attended"],
                                 env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        self.addCleanup(lambda: proc.poll() is None and proc.kill())
-        self.assertTrue(self.wait_for(lambda: (self.target_dir / "run-records.log").exists()
-                                      and "docker ready" in self.log()), "attended run never reached its stages")
-        os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(timeout=60)
-        time.sleep(1)
-        self.assertEqual(harness.FakeTelegram.calls, [], "stop path called the notify transport")
-        self.assertNotIn("starting one arrival follow-up run", self.log())
+        try:
+            self.assertTrue(self.wait_for(lambda: active.exists() or proc.poll() is not None),
+                            "attended run never started fictional sync")
+            self.assertTrue(active.exists(), self.log())
+            backstop_group = os.getpgid(int(active.read_text()))
+            os.killpg(proc.pid, signal.SIGTERM)
+            os.killpg(backstop_group, signal.SIGTERM)
+            self.assertNotEqual(proc.wait(timeout=30), 0)
+            self.assertTrue(self.wait_for(lambda: not self.group_alive(backstop_group)),
+                            "orchestrator still running after stop")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=30)
+        self.assert_no_attended_receipt_or_side_effects()
+        self.assertEqual([self.stage(r, "sync")["error_code"] for r in self.reports()], [])
+        self.assertFalse((self.target_dir / "run-report.json").exists())
         self.assertEqual([s["ref"] for s in arrival.pending(self.runtime)], [REF_A])
-        for report in self.reports():
-            self.assertNotEqual(report["stages"][-1]["status"], "ok")
-        print(f"G64 G stop mid-run: notify_calls=0 reports={len(self.reports())} stamp left pending")
+        self.assertTrue((self.runtime / "arrival.pending").exists())
+
+    @staticmethod
+    def group_alive(pgid):
+        # The orphaned timeout can remain a zombie under CI's PID 1. Only a
+        # running member can still publish; ps gives the whole group's states.
+        states = subprocess.run(["ps", "-e", "-o", "pgid=,stat="], check=True,
+                                capture_output=True, text=True).stdout.splitlines()
+        return any(group == str(pgid) and not state.startswith("Z")
+                   for group, state in (line.split() for line in states))
+
+    def assert_no_attended_receipt_or_side_effects(self):
+        self.assertEqual(harness.FakeTelegram.calls, [])
+        self.assertEqual(list((self.target_dir / "attended").glob("*.json*")), [])
+        self.assertNotIn("starting one arrival follow-up run", self.log())
+
+    def test_h_blocked_receipt_destination_is_not_success(self):
+        # A non-directory at the receipt destination breaks the write even as root.
+        self.target_dir.mkdir(parents=True)
+        blocked = self.target_dir / "attended"
+        blocked.write_text("fictional obstruction")
+        result = self.attended()
+        self.assertNotEqual(result.returncode, 0, self.log())
+        self.assertIn("attended: could not write receipt", self.log())
+        self.assertEqual(blocked.read_text(), "fictional obstruction")
+        self.assert_no_attended_receipt_or_side_effects()
+
+    def test_i_unreadable_arrival_state_is_not_empty_or_success(self):
+        # A regular file where the arrival directory belongs makes has-work exit 2, not 1.
+        state = self.runtime / "arrival"
+        state.write_text("fictional invalid state")
+        result = self.attended()
+        self.assertNotEqual(result.returncode, 0, self.log())
+        self.assertIn("attended: could not read arrival state", self.log())
+        self.assertEqual(state.read_text(), "fictional invalid state")
+        self.assert_no_attended_receipt_or_side_effects()
 
 
 class G64Control(G64Base):
