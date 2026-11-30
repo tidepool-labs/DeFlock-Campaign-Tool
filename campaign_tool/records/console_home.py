@@ -22,31 +22,17 @@ DISCONNECTED = (("redaction", "CON-REDACT-1"), ("finding", "CON-FIND-1"))
 NEXT = {"next-site-update": ("site-update", "site"), "next-social-post": ("social-post", "social"),
         "next-followup-probe": ("follow-up", "followup")}
 HOME_STYLE = """
-#home-overview{background:#edf4f6;border:1px solid #c7d9e0;border-radius:.75rem;padding:.75rem;margin:1rem 0}
-#home-overview>h2{font-size:1rem;margin:0 0 .5rem;color:#29475b}
-.home-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
-.home-card{display:flex;flex-direction:column;align-items:flex-start;background:white;color:#122a3a;
-    border:1px solid #c7d9e0;border-radius:.5rem;padding:.65rem}
-.home-card h3,.home-card p{margin:0}.home-card h3{font-size:1rem}.home-card p{margin-bottom:.35rem}
-.home-card a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;
-    margin:auto 0 0;padding:.35rem .7rem;border-radius:.4rem;background:#174b76;color:white;font-weight:650}
-.home-card a:hover{background:#103957}.home-card a:focus-visible{outline-offset:2px}
-#decide .decision-action{display:inline-flex;align-items:center;justify-content:center;min-height:44px;
-    max-width:100%;margin:0;padding:.35rem .65rem;border-radius:.4rem;background:#174b76;color:white;
+.decision-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;padding:0;list-style:none}
+.decision-cards li{background:#edf4f6;color:#122a3a;border:1px solid #c7d9e0;border-radius:.65rem;
+    padding:.65rem;overflow-wrap:anywhere}
+.decision-cards h3,.decision-cards p{margin:0 0 .35rem}.decision-cards h3{font-size:1rem}
+#decide .decision-action,#decide .approve-all{display:inline-flex;align-items:center;justify-content:center;
+    min-height:44px;max-width:100%;padding:.35rem .65rem;border-radius:.4rem;background:#174b76;color:white;
     font-weight:650;line-height:1.25;text-align:center;overflow-wrap:anywhere}
-#decide .decision-action:hover{background:#103957}#decide .decision-action:focus-visible{outline-offset:2px}
-@media(max-width:699px){
-    #decide table{display:table;table-layout:fixed}
-    #decide th,#decide td{padding:.35rem .25rem;overflow-wrap:anywhere}
-    #decide th:first-child{width:20%}#decide th:nth-child(3){width:15%}#decide th:last-child{width:34%}
-    #decide .decision-action{padding:.35rem}
-}
-@media(max-width:699px){main h1{margin:.1rem 0 .5rem}.home-cards{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:360px){
-    #home-overview{margin-top:.5rem;padding:.5rem}
-    .home-cards{gap:.375rem}
-    .home-card{padding:.5rem;line-height:1.35}
-}
+#decide :is(.decision-action,.approve-all):hover{background:#103957}
+#decide a:focus-visible{outline-offset:2px}
+@media(max-width:699px){main h1{margin:.1rem 0 .5rem}.decision-cards{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:360px){.decision-cards li{padding:.5rem;line-height:1.35}}
 """
 
 
@@ -380,22 +366,27 @@ def render_system(model):
         for label, (value, link) in items)
 
 
-def render_overview(overdue, decisions):
-    cards = (
-        ("Overdue requests", "Unknown — request data is incomplete" if overdue is None else f"{overdue} marked overdue",
-         "/board?filter=overdue", "View overdue requests"),
-        ("Needs your decision", "Unknown — some decision sources could not be loaded" if decisions == "unknown"
-         else f"{decisions} need your decision", "#decide", "View all decisions"),
-    )
-    return ('<section id="home-overview" aria-labelledby="home-overview-title">'
-            '<h2 id="home-overview-title">At a glance</h2><div class="home-cards">' + "".join(
-                '<div class="home-card"><h3>%s</h3><p>%s</p><a href="%s">%s</a></div>' %
-                (esc(title), esc(status), esc(href), esc(action)) for title, status, href, action in cards
-            ) + '</div></section>')
+def render_overview(overdue):
+    status = 'Overdue requests: unknown — request data is incomplete' if overdue is None else f'{overdue} overdue'
+    return ('<section id="home-overview"><h2>Campaign at a glance</h2>'
+            '<p><a href="/board?filter=overdue">%s</a></p></section>' % esc(status))
 
 
 def render_home(model, token):
-    rows = decision_rows(model, model["now"].date())
+    from . import console_page_approve
+    today = model["now"].date()
+    queue = model["queue"]
+    approvals = console_page_approve.pending(queue.get("rows", []), model, today) if queue["state"] == "ok" else []
+    approval_order = {row['id']: i for i, row in enumerate(approvals)}
+    # S7a carries line metadata only, not a reviewed escalation. Never infer a
+    # human decision from a legacy candidate, actor, or pending status.
+    rows = [row for row in decision_rows(model, today) if row['kind'] != 'message_link'
+            and not (row['source'] == 'queue' and row['kind'] in console_page_approve.MAIL_KINDS
+                     and row['id'] not in approval_order)]
+    rows.sort(key=lambda row: approval_order.get(row['id'], len(approvals)) if row['source'] == 'queue'
+              else len(approvals))
+    agency_names = {req['agency_key']: req['agency'] for req in cb._requests(model)
+                    if req.get('agency_key') and req.get('agency')}
     missing = unavailable_sources(model)
     decision_count = str(len(rows)) if not {"queue", "public", "packets", "sends"} & set(missing) else "unknown"
     calendar = model["calendar"]
@@ -408,16 +399,18 @@ def render_home(model, token):
                if waiting["state"] == "ok" and "received" not in missing else None)
     waiting_count = ("%d waiting on agencies (%d overdue)" % (len(waiting["rows"]), overdue)
                      if overdue is not None else "waiting on agencies: unknown")
-    out = ["<h1>Home</h1>", render_overview(overdue, decision_count)]
+    out = ["<h1>Home</h1>"]
     if missing:
         out.append(console_layout.sources_banner(console_layout.plain(missing)))
     out.append('<p role="status" id="approval-anchor">%s</p>' % esc(approval_anchor_status.paragraph(
         model.get("approval_anchor", "unknown"), model.get("approval_anchor_pinned", True))))
-    out += [render_system(model),
-           '<p role="status">%s need your decision · %s due in the next 7 days · %s</p>' % (decision_count, week_count, waiting_count)
+    out += ['<p role="status">%s need your decision · %s due in the next 7 days · %s</p>' % (decision_count, week_count, waiting_count)
            + ('<p role="status" class="diag">%d open request%s no usable due date, so the 7-day count may be low.</p>' % (
               no_clock, " has" if no_clock == 1 else "s have") if no_clock else ""),
-           '<section id="decide"><h2>Needs your decision</h2>']
+           '<section id="decide"><h2>Needs you</h2>']
+    if approvals:
+        out.append('<a class="approve-all" href="/approve">See all %d approval%s</a>' %
+                   (len(approvals), 's' if len(approvals) != 1 else ''))
     counts = ["%s %d" % (label, count) for group, label in zip(GROUPS, LABELS)
               if (count := sum(r["kind_group"] == group for r in rows))]
     if counts:
@@ -428,13 +421,14 @@ def render_home(model, token):
             out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note(*console_layout.plain([source]), state.get("code"))))
     if model["packets"]["state"] == "ok" and not model["packets"]["rows"]:
         out.append("<p>No packets pending.</p>")
-    if decision_count == "unknown" and not rows:
-        out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>')
+    if not rows:
+        out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>'
+                   if decision_count == "unknown" else '<p>All caught up. Nothing needs you.</p>')
     seen, total = {}, {}
     for row in rows:
         total[(row["agency"], row["what"])] = total.get((row["agency"], row["what"]), 0) + 1
-    out.append('<table><thead><tr>' + "".join('<th scope="col">%s</th>' % title for title in
-               ("Agency", "What", "Waiting since", "Open")) + '</tr></thead><tbody>')
+    if rows:
+        out.append('<ul class="decision-cards" role="list">')
     for number, row in enumerate(rows, 1):
         context_id = f"decision-context-{number}"
         what = esc(row["what"])
@@ -448,18 +442,26 @@ def render_home(model, token):
             what += "<br>" + esc(row["why"])
         if row["source"] == "queue":
             from . import mail_preview
-            what += mail_preview.context_html(model.get("review_context", {}).get(row["id"]))
+            context = mail_preview.context_html(model.get("review_context", {}).get(row["id"]))
+            if context:
+                what += '<details><summary>Review details</summary>%s</details>' % context
+        name = agency_names.get(row['agency'], row['agency']) or 'Agency not identified'
         agency = '<a href="/agency?agency=%s">%s</a>' % (
-            esc(urllib.parse.quote(row["agency"] or "", safe="")), esc(row["agency"]))
+            esc(urllib.parse.quote(row["agency"] or "", safe="")), esc(name)) if row['agency'] else esc(name)
+        href = row['link']
         label = {"sends": "Review delivery", "public": "Review public update", "packets": "Review update packet"}.get(row["source"])
+        if row['source'] == 'queue' and row['id'] in approval_order:
+            href = '/approve?id=' + urllib.parse.quote(row['id'], safe='')
+            label = 'Review and approve'
         if label is None:
-            label = "Review email match" if row["kind"] == "message_link" else {
-                "request": "Review request draft", "site-update": "Review site suggestion", "social-post": "Review post suggestion",
-            }.get(row["kind_group"], "Review follow-up draft")
-        link = '<a class="decision-action" href="%s" aria-describedby="%s">%s</a>' % (esc(row["link"]), context_id, esc(label))
-        out.append('<tr><td>%s</td><td id="%s">%s</td><td>%s</td><td>%s</td></tr>' % (
+            label = {"request": "Review request draft", "site-update": "Review site suggestion",
+                     "social-post": "Review post suggestion"}.get(row["kind_group"], "Review follow-up draft")
+        link = '<a class="decision-action" href="%s" aria-describedby="%s">%s</a>' % (esc(href), context_id, esc(label))
+        out.append('<li><h3>%s</h3><div id="%s">%s</div><p>%s</p>%s</li>' % (
             agency, context_id, what, esc(co._ago(row["age_hours"])), link))
-    out.append('</tbody></table></section><section id="week"><h2>Next 7 days</h2>')
+    if rows:
+        out.append('</ul>')
+    out.extend(('</section>', render_overview(overdue), '<section id="week"><h2>Next 7 days</h2>'))
     out.append("<p>%s</p>" % esc(cb.COMPUTED_LEGEND))
     if calendar["state"] != "ok":
         out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note("Calendar", calendar.get("code"))))
@@ -485,6 +487,7 @@ def render_home(model, token):
     out.append(render_waiting(waiting, model["now"].date()))
     out.append(render_progress(model, model["now"].date()))
     out.append('<details id="more"><summary>More detail</summary>')
+    out.append(render_system(model))
     out.append(console_standing.render_standing(model, model["now"].date()))
     out.append(console_outstanding.render_outstanding(model))
     if "site_prs" in model:  # DF2007-09: read from the operator-captured sidecar, never a count of zero when unavailable

@@ -30,10 +30,12 @@ class NavigationTabs(ServerCase):
         self.assertNotIn('/send', Markup(tabs).links)
         for text in ('of 22', 'Go-live', 'Pipeline progress', 'golive-status', '>Health</a>', '>Data age</a>'):
             self.assertNotIn(text, html)
-        decide = html.split('<section id="decide">', 1)[1].split('</tbody>', 1)[0]
+        decide = html.split('<section id="decide">', 1)[1].split('<section id="home-overview">', 1)[0]
         actions = re.findall(r'<a class="decision-action" href="([^"]+)"', decide)
-        self.assertEqual(actions, ['/review?id=' + self.draft_row['id']])
-        self.assertEqual(self.get(actions[0])[0], 200)
+        self.assertEqual(actions, ['/approve?id=' + self.draft_row['id']])
+        status, _, approval = self.get(actions[0])
+        self.assertEqual(status, 200)
+        self.assertIn('/review?id=' + self.draft_row['id'], approval)
         for route in ('/board', '/timeline'):
             status, _, page = self.get(route)
             self.assertEqual(status, 200)
