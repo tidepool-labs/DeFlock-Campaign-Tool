@@ -22,6 +22,7 @@ from pathlib import Path
 SCHEMA = "records-unmatched-v1"
 LINK_SCHEMA = "records-message-link-v1"
 LINKS_NAME = "message-links.jsonl"
+NO_TIE = frozenset({"unmatched", "not_a_response"})
 MAX_CANDIDATES = 3
 MAX_FILE = 8 * 1024 * 1024
 HEX64 = re.compile(r"[a-f0-9]{64}")
@@ -68,29 +69,40 @@ def _link_rows(raw):
             invalid += 1
             continue
         rows[row["message_sha256"]] = {"agency_id": row["agency_id"], "request_id": row["request_id"],
-                                       "line_sha256": hashlib.sha256(line).hexdigest(), "supersedes": row.get("supersedes")}
+                                       "line_sha256": hashlib.sha256(line).hexdigest(), "supersedes": row.get("supersedes"),
+                                       "actor": row["actor"] if isinstance(row.get("actor"), str) else None,
+                                       "at": row["at"] if isinstance(row.get("at"), str) else None}
     return rows, invalid
 
 
 def current_link_rows(project):
-    """-> ({message_sha256: {agency_id, request_id, line_sha256, supersedes}}, invalid_line_count). Read-only; a missing
-    file is an empty state and creates nothing. Same row per message as read_links."""
+    """Read-only current rows (including no-tie sentinels) and invalid-line count; no file means an empty state."""
     path = Path(os.path.abspath(project)) / LINKS_NAME
     if _regular(path) is None:
         return {}, 0
     return _link_rows(path.read_bytes())
 
 
+def is_tie(row):
+    return row is not None and row["request_id"] not in NO_TIE
+
+
+def is_model_line(row):
+    actor = row.get("actor") if row is not None else None
+    return isinstance(actor, str) and actor.startswith("model:")
+
+
 def link_fingerprints(project):
-    """{message_sha256: {agency_id, request_id, line_sha256}} - what the "This tie is wrong" control needs, nothing more."""
+    """Current link fingerprints and decision metadata, retaining no-tie lines for console history."""
     rows = current_link_rows(project)[0]
-    return {sha: {k: row[k] for k in ("agency_id", "request_id", "line_sha256")} for sha, row in sorted(rows.items())}
+    fields = ("agency_id", "request_id", "line_sha256", "actor", "at")
+    return {sha: {k: row[k] for k in fields} for sha, row in sorted(rows.items())}
 
 
 def read_links(project):
-    """-> ({message_sha256: (agency_id, request_id)}, invalid_line_count). Latest line wins; bad lines are skipped."""
+    """-> ({message_sha256: (agency_id, request_id)}, invalid_line_count), excluding current no-tie lines."""
     rows, invalid = current_link_rows(project)
-    return {sha: (row["agency_id"], row["request_id"]) for sha, row in rows.items()}, invalid
+    return {sha: (row["agency_id"], row["request_id"]) for sha, row in rows.items() if is_tie(row)}, invalid
 
 
 def check_relink(current, supersedes, target):

@@ -255,8 +255,8 @@ def _link_payloads(project, row):
 
 
 def _message_links(project):
-    """The current ties for the "This tie is wrong" control (hashes, request ids, link-line fingerprint only). None when the
-    file cannot be read (the control is then withheld)."""
+    """Current link fingerprints and decision metadata, including lines that tie no request.
+    None when the file cannot be read (the control is then withheld)."""
     try:
         return unmatched.link_fingerprints(project)
     except (OSError, ValueError):
