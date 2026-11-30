@@ -418,6 +418,8 @@ def render_request(model, agency, view, drafts):
         out.append('<p>Could not check whether a reply is ready.</p>')
     elif not view['closed'] and view['next_action'].get('owner') == 'G':
         out.append('<p>%s.</p>' % esc(view['next_action'].get('action') or 'Review this request'))
+    elif not view['closed'] and view['next_action'].get('owner') == 'coordinator' and view['next_action'].get('action'):
+        out.append('<p>coordinator: %s</p>' % esc(view['next_action']['action']))
     else:
         check = next((v for v in (*reversed(view['promised']), view['clocks'].get('due')) if _day(v)), None)
         next_check = '' if view['closed'] or check is None else ' Next check %s.' % check

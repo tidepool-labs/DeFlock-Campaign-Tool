@@ -72,6 +72,13 @@ class BoardSearch(unittest.TestCase):
             self.assertEqual('/messages#sent-k1' in page, available)
         self.assertIn('Could not check whether a reply is ready', cb.render_request(self.model, 'alpha-pd', view, None))
 
+    def test_detail_shows_the_coordinators_recorded_next_action(self):
+        # An open request assigned to the coordinator is not a no-action request.
+        page = self.get('/agency?agency=alpha-pd&request=R-1')
+        next_step = page.split('<h2>Next step</h2>', 1)[1].split('</section>', 1)[0]
+        self.assertIn('coordinator: draft a cited follow-up for review', next_step)
+        self.assertNotIn('Nothing needed', next_step)
+
     def test_detail_is_scoped_and_merges_sent_and_received(self):
         # A card must open its request, not show the other requests for this agency.
         card = self.cards(self.get('/board?q=R-1'))[0]
