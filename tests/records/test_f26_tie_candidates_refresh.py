@@ -63,6 +63,21 @@ class TieCandidatesRefresh(_um.UnmatchedTests):
         self.assertEqual(self.row()["status"], "approved")
         self.assertEqual(aq.history(self.project, ident)["revision"], 2)
 
+    def test_replay_preserves_approval_recorded_before_link_write(self):
+        # If interrupted after signing but before publishing the link, a replay may
+        # still see the untied message. Its signed decision must survive unchanged.
+        self.seed()
+        self.assertEqual(self.run_outputs()[0], 0)
+        ident = self.row()["id"]
+        sig = self.signer.sign(aq.approval_payload(self.project, ident, choice="req-b"))
+        approved = aq.approve(self.project, ident, {"kind": "ssh", "signature": sig}, choice="req-b")
+        with store.ledger(self.database) as con:
+            con.execute("INSERT INTO requests VALUES(?,?,?,?,?,?,?,?)",
+                        ("req-c", "caltrans", "req-c", "2041-01-07", None, None, None, "open"))
+            con.commit()
+        self.assertEqual(self.run_outputs("after-approved")[0], 0)
+        self.assertEqual(self.row(), approved)
+
     def test_seeded_replay_does_not_recandidate_rejected_tie(self):
         # A queue-level rejection leaves a candidate producer able to replay the item;
         # the terminal-state guard must still win, even with a different candidate set.

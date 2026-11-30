@@ -364,11 +364,10 @@ def _fold(root, raw, verify=True):
             row.update(status="rejected", reason=ev["reason"], actor=ev["actor"])
         elif kind == "recandidate":  # F26: a later run found a different candidate set for a still-pending tie
             _need(row["kind"] == draft_templates.MESSAGE_LINK and row["status"] == "pending"
-                  and link_supersedes(row) is None and isinstance(ev.get("body"), str)
+                  and not row.get("approval_recorded") and link_supersedes(row) is None
+                  and ev["actor"] == PIPELINE_ACTOR and isinstance(ev.get("body"), str)
                   and isinstance(ev.get("candidates"), list) and isinstance(row.get("evidence"), dict), "queue_invalid")
             row.update(body=ev["body"], evidence={**row["evidence"], "candidates": ev["candidates"]}, actor=ev["actor"])
-            for stale in ("approval_recorded", "approval_unverified", "approved_by", "approval_evidence", "approved_choice"):
-                row.pop(stale, None)
         elif kind == "approve":
             ap = ev.get("approval")
             _need(isinstance(ap, dict) and row["status"] == "pending" and ap.get("signed_revision") == row["revision"]
@@ -716,7 +715,9 @@ def queue_message_links(root, run_id, drafts):
         refreshed = []
         for ident, draft in wanted.items():
             row = rows.get(ident)
-            if row is None or row["status"] != "pending" or link_supersedes(row) is not None:
+            # The fast fold does not verify signatures: a recorded approval may look pending.
+            if (row is None or row["status"] != "pending" or row.get("approval_recorded")
+                    or link_supersedes(row) is not None):
                 continue
             fresh = draft["evidence"].get("candidates") or []
             if _canon(fresh) == _canon((row.get("evidence") or {}).get("candidates") or []):
