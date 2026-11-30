@@ -5,7 +5,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool.records import approval_queue as aq, followup_clock as fc, rehearse_first_draft as rehearsal, run_stages
+from campaign_tool.records import approval_queue as aq, followup_clock as fc, first_draft_rehearsal as rehearsal, run_stages
 from tests.records import test_followup_clock_tie_guard as ties
 from tests.records.test_followup_clock import Base, row
 

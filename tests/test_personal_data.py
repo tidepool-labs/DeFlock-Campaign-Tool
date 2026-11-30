@@ -976,7 +976,7 @@ _MODULES = {
     "synthetic rehearsal inputs and evidence written only in the caller's private sandbox; no personal-data store": "records.rehearse_monitoring",
     "synthetic phone rehearsal marker and allowed signers only, inside the caller's private sandbox": "records.rehearse_phone_sign",
     "synthetic stage-15 rehearsal files only under an empty private sandbox; no live records or sends": "records.rehearse_followup_engine",
-    "first-draft rehearsal from a marked copy; writes only inside a disposable private sandbox": "records.rehearse_first_draft",
+    "first-draft rehearsal from a marked copy; writes only inside a disposable private sandbox": "records.first_draft_rehearsal",
     "synthetic stage-16 analysis-lane rehearsal files only under an empty private sandbox; no live records, approvals or publication": "records.rehearse_findings",
     "synthetic stage-17 packet and staging rehearsal files only under an empty private sandbox; no live records or publication": "records.rehearse_packets",
     "synthetic stage-7 catalogue and adoption rehearsal files only under an empty private sandbox; no live mailbox, records or sends": "records.rehearse_adoption",
@@ -1225,7 +1225,7 @@ MODULE_FUNCTIONS = {
     'records.rehearse_portal': ('_Handler.do_GET', '_mark_sandbox'),  # synthetic sandbox and loopback only
     'records.rehearse_monitoring': ('_add_report', '_observe', '_write_json',),
     'records.rehearse_followup_engine': ('_init_project', '_seed_inputs', '_write_json',),
-    'records.rehearse_first_draft': ('copy_inputs', 'run', 'seal_and_join', 'seal_and_join.seal'),
+    'records.first_draft_rehearsal': ('copy_inputs', 'run', 'seal_and_join', 'seal_and_join.seal'),
     'records.rehearse_findings': ('_csv_bytes', '_packet_import', '_put', '_seed',),  # sandbox marker, synthetic inputs, outbox move; _csv_bytes builds bytes in memory
     'records.rehearse_packets': ('_Rehearsal.project_approved_change', '_put',),  # synthetic sandbox only
     'records.rehearse_comparison': ('_inputs',),  # synthetic message, seed and content in the sandbox only
