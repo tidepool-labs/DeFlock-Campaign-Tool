@@ -162,25 +162,24 @@ class FirstDraftChain(Journal):
         self.assertEqual(self.apply(), ["ALREADY", "SIGNATURE_REFUSED"])
         self.assertEqual((self.row()["status"], self.row()["revision"]), ("pending", 0))
 
-    # T4: A signed row containing editor residue must still be refused before connecting.
-    def test_t4_no_signature_setting_renders_edit_placeholder_and_placement_fails(self):
-        body = reminder_body(None)
+    # T4: Skipping the residue check would connect even for a signed reminder missing its request date.
+    def test_t4_signed_reminder_without_request_date_is_refused_before_imap(self):
+        req = "PRA-2026-0143"
+        body = draft_templates.render_followup(
+            "reminder-no-response", agency=AGENCY, request_id=req, asked="all policies",
+            request_date=None, clock_kind="determination", clock_date=CLOCK_DATE,
+            deadline={}, limits=[], as_of=AS_OF, signature=SIGNATURE_TEXT)
         self.assertEqual(draft_residue.codes(body), ["edit_placeholder"])
-        self.assertIn("[EDIT ME: signature]", body)
-        rid = aq.add_draft(self.live, item_id=followup_clock.item_id(AGENCY_KEY, "PRA-2026-0143", "determination", CLOCK_DATE),
-                           kind="reminder-no-response", agency_id=AGENCY_KEY, request_id="PRA-2026-0143", body=body,
+        self.assertIn("[EDIT ME: request date not recorded]", body)
+        rid = aq.add_draft(self.live, item_id=followup_clock.item_id(AGENCY_KEY, req, "determination", CLOCK_DATE),
+                           kind="reminder-no-response", agency_id=AGENCY_KEY, request_id=req, body=body,
                            evidence={"source": "register"}, source_run_id=RUN)["id"]
         aq.approve(self.live, rid, {"kind": "ssh", "signature": self.signer.sign(aq.approval_payload(self.live, rid))})
         summary = self.place(only_id=rid, only_revision=1)
         self.assertEqual((summary["placed"], summary["failed"]), (0, 1))
         (jr,) = [r for r in md.placements(self.live) if r["queue_id"] == rid]
         self.assertEqual((jr["state"], jr["code"]), ("failed", "body_has_draft_residue"))
-        self.connect.assert_not_called()                            # refused before any IMAP connection
-        # A missing request date also leaves residue.
-        undated = draft_templates.render_followup("reminder-no-response", agency=AGENCY, request_id=REQ, asked="x",
-                                                  request_date=None, clock_kind="determination", clock_date=CLOCK_DATE,
-                                                  deadline={}, limits=[], as_of=AS_OF, signature=SIGNATURE_TEXT)
-        self.assertEqual(draft_residue.codes(undated), ["edit_placeholder"])
+        self.connect.assert_not_called()
 
     # T5: A preview must not connect; unsafe configuration must fail closed.
     def test_t5_dry_run_connects_nothing_and_config_without_drafts_folder_is_refused(self):
