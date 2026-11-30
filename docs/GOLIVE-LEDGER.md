@@ -75,6 +75,17 @@ output (a JSON array of evidence rows, e.g. from `golive_adapt_facts` or
 python3 -B -m campaign_tool.records.golive_record live scratch/facts.json --stage 9 --evidence scratch/golive-evidence
 ```
 
+Stage 6 (OCR) never reads the run report's cumulative `pages_ocr`. Its adapter
+binds OCR receipts the engine enrolled inside one finished, non-test run's
+window, read from a checkpointed COPY of `processing-v1/ledger.sqlite` (a sealed
+console export carries one); `--evidence-root` also re-verifies every closure
+byte. An idle run, or receipts enrolled in another run's window, prints no row
+(exit 2, `OCR_NO_PAGES_THIS_RUN`):
+
+```sh
+python3 -B -m campaign_tool.records.golive_adapt_ocr --ledger COPY/ledger.sqlite --run-report REPORT --json > scratch/ocr.json
+```
+
 Every row must be valid `live` evidence that is not dated in the future, with
 no failure codes on a pass and each stage at most once; otherwise nothing is
 written. The rows are stored as the adapter wrote them (their SHA-256 links to
