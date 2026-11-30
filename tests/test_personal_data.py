@@ -1243,7 +1243,9 @@ MODULE_FUNCTIONS = {
     ),
     'records.run_orchestrator': (
         'atomic_write_json', 'cmd_abort', 'cmd_notify_fallback', 'execute', 'record_understanding_alerts',
-        'write_notify_alert'
+        # cmd_notify_suppressed (G64 attended run): fixed skipped status only;
+        # no record bytes, new personal-data kind, or send.
+        'cmd_notify_suppressed', 'write_notify_alert'
     ),
     'records.run_stages': ('backup_adoption_dbs', 'stage_outputs',),
     'records.pipeline_health': ('_put', 'main',),
