@@ -19,7 +19,7 @@ from tests.records.test_console_snapshot import Panel, RUN2
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 SECTION = re.compile(r'<section id="system">.*?</section>\n', re.S)
-HOME_REST_SHA256 = "52166297b6f74f177569461cabf3d2fc962811ee77b04e0c9a9a8706f57a9aa2"  # pragma: allowlist secret (synthetic Home markup on main, excluding the changed shell and cards)
+HOME_REST_SHA256 = "8cfed51b39f9e076035c4163e0b5e330ceb5f0de7b392c5690262ac3e1b364a1"  # pragma: allowlist secret (synthetic Home detail on main)
 
 
 def put_received(project):
@@ -89,19 +89,35 @@ class Home(unittest.TestCase):
         for text in ("BODY-SENTINEL-1", "person@example.invalid", "PACKET-TEXT-SENTINEL-1", "LINE-TEXT-SENTINEL", "@", "<form"):
             self.assertNotIn(text, visible)
 
-    def test_email_matches_get_a_distinct_read_only_action(self):
+    def test_routine_matches_stay_out_of_home_without_hiding_human_work(self):
+        # Legacy evidence is not a reviewed escalation, even when the match names a request.
         tie = aq.add_draft(self.project, item_id='a' * 64, kind='message_link', agency_id='alpha-pd', request_id='R-1',
                            body='Fictional match subject', evidence={'why': 'Fixture email match'}, source_run_id=RUN)
         model = self.model()
         followup = next(row['id'] for row in model['queue']['rows'] if row['kind'] == 'reminder-no-response')
-        section = home.render_home(model, '').split('<section id="decide">', 1)[1].split('<section id="week">', 1)[0]
-        for ident, label, context in ((tie['id'], 'Review email match', 'Tie this message to a request'),
-                                      (followup, 'Review follow-up draft', 'Reminder: no reply')):
-            row = next((r for r in re.findall(r'<tr>.*?</tr>', section, re.S) if f'/review?id={ident}' in r), '')
-            self.assertRegex(row, r'(?s)<td id="(decision-context-\d+)">' + re.escape(context)
-                             + r'.*?<a class="decision-action" href="/review\?id=' + ident
-                             + r'" aria-describedby="\1">' + re.escape(label) + r'</a>')
+        self.assertIn(tie['id'], [r['id'] for r in model['queue']['rows']])
+        page = home.render_home(model, '')
+        section = page.split('<section id="decide">', 1)[1].split('<section id="home-overview">', 1)[0]
+        self.assertNotIn(tie['id'], page)
+        self.assertNotIn('Review email match', page)
+        self.assertIn('6 need your decision', page)
+        self.assertIn('href="/approve">See all 3 approvals</a>', section)
+        self.assertRegex(section, r'(?s)id="(decision-context-\d+)">Reminder: no reply.*?href="/approve\?id='
+                         + followup + r'" aria-describedby="\1">Review and approve</a>')
+        for destination in ('/packets', '/public-updates'):
+            self.assertIn(f'href="{destination}"', section)
         self.assertNotIn('<form', section)
+
+        # Recorded or unverified approvals must not create repeat-approval links or inflate the queue count.
+        for row in model['queue']['rows']:
+            if row['id'] == followup:
+                row['pending_apply'] = 'pending apply: phone_approve'
+            if row['kind'] == 'first-request':
+                row['approval_unverified'] = True
+        page = home.render_home(model, '')
+        self.assertNotIn(f'/approve?id={followup}', page)
+        self.assertIn('href="/approve">See all 1 approval</a>', page)
+        self.assertIn('4 need your decision', page)
 
     def test_approval_anchor_banner_follows_the_heading_and_defaults_to_unknown(self):
         model = self.model()  # live source: no pinned export
@@ -115,14 +131,13 @@ class Home(unittest.TestCase):
         self.assertIn("unknown — approvals are recorded but DEFERRED until the trust anchor is available.", page)
         self.assertNotIn("approvals verify", page)
 
-    # The existing Home content (including every decision destination) stays byte-identical outside the S1 surfaces.
+    # The campaign detail below the changed Home surfaces still matches the main fixture byte-for-byte.
     def test_rest_of_home_is_byte_identical_to_main(self):
         page = home.render_home(self.model(), "")
-        stripped = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', page, flags=re.S)
-        stripped = re.sub(r'<section id="(?:system|home-overview)".*?</section>\n', '', stripped, flags=re.S)
-        self.assertEqual(hashlib.sha256(stripped.encode()).hexdigest(), HOME_REST_SHA256)
-        self.assertTrue(page.index('id="approval-anchor"') < page.index('<section id="system">') <
-                        page.index('<p role="status">6 need your decision'))
+        detail = SECTION.sub('', page[page.index('<section id="week">'):])
+        self.assertEqual(hashlib.sha256(detail.encode()).hexdigest(), HOME_REST_SHA256)
+        self.assertTrue(page.index('id="approval-anchor"') < page.index('<section id="decide">') <
+                        page.index('<details id="more">') < page.index('<section id="system">'))
         self.assertEqual(page.count('<section id="system">'), 1)
 
     def test_layout_labels_and_review_links(self):
@@ -137,20 +152,17 @@ class Home(unittest.TestCase):
         for text in ('id="standing"', 'id="outstanding"', 'Site draft PR snapshot unavailable', 'CON-REDACT-1', 'CON-FIND-1'):
             self.assertTrue(start < page.index(text) < end, text)
         self.assertIn('<summary>More detail</summary>', page)
-        self.assertTrue(page.index('</table></section>') < page.index('id="week"') < start)
+        self.assertTrue(page.index('id="decide"') < page.index('id="home-overview"') < page.index('id="week"') < start)
         self.assertTrue(page.index('id="week"') < page.index('id="waiting"') < start)
         self.assertTrue(page.index('id="waiting"') < page.index('id="timeline"') < page.index('id="next"') < start)
-        table = page.split('<section id="decide">', 1)[1].split('<tbody>', 1)[1].split('</tbody>', 1)[0]
-        labels = {"first-request": "Review request draft", "reply-extension": "Review follow-up draft",
-                  "reminder-no-response": "Review follow-up draft", "holding": "Review public update",
-                  "proposed": "Review public update", "summary": "Review update packet"}
+        cards = page.split('<ul class="decision-cards" role="list">', 1)[1].split('</ul>', 1)[0]
+        self.assertIn('<h3><a href="/agency?agency=alpha-pd">ALPHA-PD</a></h3>', cards)
+        queue = {r['kind']: r for r in rows if r['source'] == 'queue'}
+        expected = [('/approve?id=' + queue[kind]['id'], 'Review and approve') for kind in
+                    ('reply-extension', 'reminder-no-response', 'first-request')]
+        expected += [('/public-updates', 'Review public update')] * 2 + [('/packets', 'Review update packet')]
         self.assertEqual(re.findall(r'<a class="decision-action" href="([^"]+)" aria-describedby="decision-context-\d+">([^<]+)</a>',
-                                    table), [(row["link"], labels[row["kind"]]) for row in rows])
-        queue = [r for r in rows if r["source"] == "queue"]
-        self.assertEqual([r["what"] for r in queue],
-                         ["First request", "Reply to an extension", "Reminder: no reply"])
-        self.assertLess(table.index(queue[0]["link"]), table.index(queue[1]["link"]))
-        self.assertLess(table.index(queue[1]["link"]), table.index(queue[2]["link"]))
+                                    cards), expected)
         self.assertEqual({r["link"] for r in rows if r["source"] == "packets"}, {"/packets"})
         self.assertEqual({r["what"] for r in rows if r["source"] == "public"}, {"Public status line (L1, 2026-11-04)"})
         self.assertEqual({r["what"] for r in rows if r["source"] == "packets"}, {"Update packet"})
@@ -202,7 +214,8 @@ class Home(unittest.TestCase):
         self.assertEqual([r["age_hours"] for r in rows], [0, 0])
         self.assertEqual([r["id"] for r in rows], [newer, older])
         page = home.render_home(model, "")
-        self.assertLess(page.index("/review?id=" + newer), page.index("/review?id=" + older))
+        # Both have no clock; the Approve queue breaks that tie by oldest creation first.
+        self.assertLess(page.index("/approve?id=" + older), page.index("/approve?id=" + newer))
 
     def test_decisions_cross_source_exact_time_order(self):
         model = self.model(send_config="not-read")
@@ -326,7 +339,7 @@ class Home(unittest.TestCase):
             model[source] = {"state": "unavailable", "code": "synthetic_bad"}
             page = home.render_home(model, "")
             self.assertIn(plain([source])[0] + ": unavailable", page)
-            self.assertIn("Needs your decision", page)
+            self.assertIn("Needs you", page)
         with mock.patch.object(home.mail_send, "results", side_effect=OSError):
             self.assertEqual(self.model(send_config="not-read")["sends"]["state"], "unavailable")
         (self.project / "approvals" / home.mail_send.RESULTS).write_bytes(b"invalid\n")
@@ -356,24 +369,24 @@ class UnknownCounts(unittest.TestCase):
             page = home.render_home(model, '')
             start, end = page.index('<section id="home-overview"'), page.index('<section id="decide">')
             overview = page[start:page.index('</section>', start)]
-            self.assertLess(start, end)
-            self.assertIn('id="decide"', page)
+            self.assertLess(end, start)
             self.assertNotIn('<form', overview)
-            self.assertEqual(re.findall(r'href="([^"]+)"', overview), ['/board?filter=overdue', '#decide'])
-            return overview
+            self.assertEqual(re.findall(r'href="([^"]+)"', overview), ['/board?filter=overdue'])
+            return overview, page
 
-        html = overview()
-        for text in ('>1 marked overdue<', '>6 need your decision<'):
-            self.assertIn(text, html)
+        html, page = overview()
+        self.assertIn('>1 overdue<', html)
+        self.assertIn('6 need your decision', page)
         model['waiting']['rows'] = []
         model['queue']['rows'] = model['public']['lines'] = model['packets']['rows'] = []
-        html = overview()
-        for text in ('>0 marked overdue<', '>0 need your decision<'):
-            self.assertIn(text, html)
+        html, page = overview()
+        self.assertIn('>0 overdue<', html)
+        self.assertIn('All caught up. Nothing needs you.', page)
         model['received'] = model['packets'] = {'state': 'unavailable'}
-        html = overview()
-        for text in ('Unknown — request data is incomplete', 'Unknown — some decision sources could not be loaded'):
-            self.assertIn(text, html)
+        html, page = overview()
+        self.assertIn('Overdue requests: unknown — request data is incomplete', html)
+        self.assertIn('unknown need your decision', page)
+        self.assertNotIn('All caught up', page)
 
     def test_complete_fixture_has_no_banner_and_known_counts(self):
         page = home.render_home(self.model(), '')
@@ -472,7 +485,7 @@ class Week(unittest.TestCase):
                 page = home.render_home(self.model(), '')
             code = 'calendar_unreadable' if isinstance(result, Exception) else '&lt;bad&gt;'
             self.assertIn(unavailable_note('Calendar', code.replace('&lt;', '<').replace('&gt;', '>')).replace('<', '&lt;').replace('>', '&gt;'), page)
-            self.assertIn('Needs your decision', page)
+            self.assertIn('Needs you', page)
             self.assertIn('More detail', page)
             self.assertNotIn('private detail', page)
             self.assertNotIn('Nothing due in the next 7 days.', page)
@@ -658,7 +671,7 @@ class Waiting(unittest.TestCase):
             section = page.split('<section id="timeline">')[1].split('</section>')[0]
             self.assertEqual(section.count('<p'), 1)
             self.assertIn(unavailable_note('Timeline', code), section)
-            self.assertIn('Needs your decision', page)
+            self.assertIn('Needs you', page)
             self.assertIn('Next actions: unavailable until the request timeline loads.', page)
             self.assertNotIn('No next steps recorded.', page)
         model, _ = self.page([self.request('r')])
@@ -674,13 +687,13 @@ class Routes(panel.ServerCase):
         get = lambda path: self.http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})
         status, _, page = get("/")
         self.assertEqual(status, 200)
-        self.assertIn("Needs your decision", page)
+        self.assertIn("Needs you", page)
         section = SECTION.search(page)[0]
         self.assertEqual(re.findall(r'<a href="([^"]*)">', section), ["/runs", "/drafts?state=pending"])
         self.assertEqual(re.findall(r"</a>: ([^<]*)</li>", section), ["unknown", "1"])
-        link = "/review?id=" + self.draft_row["id"]
+        link = "/approve?id=" + self.draft_row["id"]
         self.assertRegex(page, r'<a class="decision-action" href="' + re.escape(link)
-                         + r'" aria-describedby="decision-context-\d+">Review [^<]+</a>')
+                         + r'" aria-describedby="decision-context-\d+">Review and approve</a>')
         self.assertEqual(get(link)[0], 200)
         self.assertIn(self.draft_row["id"], get("/dashboard")[2])
         with mock.patch.object(panel.ap, "load_dashboard", return_value={"synthetic": True}):

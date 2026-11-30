@@ -112,7 +112,11 @@ class ServedExport(Panel):
             home = self.get("/")
             self.assertIn("Follow-ups 1", home)  # the one pending draft
             self.assertIn("Packets 1", home)  # the proposed packet awaits a decision
-            self.assertIn("/review?id=" + self.pending_id, home)
+            approval_path = "/approve?id=" + self.pending_id
+            self.assertIn(approval_path, home)
+            queue_page = self.get(approval_path)
+            self.assertIn('1 of 1 · most overdue first', queue_page)
+            self.assertIn('/review?id=' + self.pending_id, queue_page)
             for source in ("approval queue", "update packets", "sent-mail results", "public updates"):
                 self.assertNotIn(source + ": unavailable", home)
             pending = html.unescape(self.get("/review?id=" + self.pending_id))
