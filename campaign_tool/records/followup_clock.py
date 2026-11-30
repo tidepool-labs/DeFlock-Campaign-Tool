@@ -214,13 +214,17 @@ TIE_EVIDENCE_UNAVAILABLE = "Pending message ties could not be checked"
 TRACKER_ALIAS = "Tracker request reference also appears in the ledger; reconcile it before drafting"
 
 
+def _normalized_ref(ref):
+    return " ".join(ref.casefold().split()) if isinstance(ref, str) else ref
+
+
 def _ledger_refs(register):
-    return {r["request_id"] for r in register.get("requests", []) if r.get("ledger_request_id") is not None}
+    return {_normalized_ref(r["request_id"]) for r in register.get("requests", []) if r.get("ledger_request_id") is not None}
 
 
 def _alias_reason(row, ledger_refs):
-    # An exact external reference collision is not proof of a link. Hold only the unresolved tracker row.
-    if row.get("ledger_request_id") is None and row.get("request_id") in ledger_refs:
+    # A reference collision is not proof of a link. Hold only the unresolved tracker row.
+    if row.get("ledger_request_id") is None and _normalized_ref(row.get("request_id")) in ledger_refs:
         return TRACKER_ALIAS
     return None
 
