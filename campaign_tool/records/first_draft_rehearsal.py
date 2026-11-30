@@ -180,7 +180,7 @@ def copy_inputs(source, project, run_id):
     return project / ce.LEDGER
 
 
-def run(source, run_id, agency, emit=print):
+def run(source, run_id, agency, emit=print, *, thankyou_queue_only=False):
     from campaign_tool.records import approval_queue as aq, followup_clock as fc, rehearse_anchor as anchor
     from campaign_tool.records import rehearsal_trust as trust, run_stages
 
@@ -193,7 +193,8 @@ def run(source, run_id, agency, emit=print):
         before = digest(ledger)
         try:
             anchor._write_private(project / fc.SETTINGS_FILE, json.dumps({'schema': fc.SETTINGS_SCHEMA,
-                                  'default': {'signature': signature}, 'agencies': {agency: {'autonomy': 'draft'}}}))
+                                  'default': {} if thankyou_queue_only else {'signature': signature},
+                                  'agencies': {agency: {'autonomy': 'draft'}}}))
             fresh, existing, _ = plan(project, run_id)
             if not fresh and existing:
                 raise Refused('ALREADY_PENDING' if existing == ['pending'] else 'ALREADY_QUEUED')
@@ -204,14 +205,29 @@ def run(source, run_id, agency, emit=print):
             emit('r2 OK new=1')
             first = fc.queue_followups(project, run_id)
             row = next((r for r in aq.load_queue(project) if r['id'] == ident), None)
-            require((first['created'], first['existing']) == (1, 0) and row and row['status'] == 'pending', 'QUEUE_CREATE_FAILED')
-            require(signature in row['body'].splitlines()
+            if row is None or row['status'] != 'pending' or (first['created'], first['existing']) != (1, 0):
+                raise Refused('QUEUE_CREATE_FAILED')
+            if thankyou_queue_only:
+                from campaign_tool.records import draft_residue
+                expected = dict(revision=0, source_run_id=run_id, agency_id=agency, request_id=candidate['request_id'],
+                                item_id=candidate['item_id'], kind=candidate['kind'])
+                require(all(row.get(k) == v for k, v in expected.items()) and
+                        all(row['evidence'].get(k) == candidate[k] for k in ('clock_kind', 'clock_date')),
+                        'QUEUE_ORIGIN_MISMATCH')
+                ending_ok = row['body'].rstrip().splitlines()[-1:] == ['Thank you.'] and not draft_residue.codes(row['body'])
+            else:
+                ending_ok = signature in row['body'].splitlines()
+            require(ending_ok
                     and not any(w in row['body'].casefold() for w in ('violat', 'unlawful', 'penalt', 'lawsuit', 'sue')),
                     'DRAFT_TEXT_CHECK_FAILED')
             queued = digest(project / 'approvals' / 'queue.jsonl')
             replay = fc.queue_followups(project, run_id)
             require((replay['created'], replay['existing']) == (0, 1)
                     and digest(project / 'approvals' / 'queue.jsonl') == queued, 'QUEUE_REPLAY_CHANGED')
+            if thankyou_queue_only:
+                require(digest(ledger) == before, 'LEDGER_CHANGED')
+                emit('half-A OK THANKYOU pending revision=0; replay unchanged; not placed')
+                return
             emit('r3 OK created=1 then created=0 existing=1')
             anchor._write_private(sandbox / run_stages.SANDBOX_MARKER, '{"sandbox_marker_version":1}\n')
             signers, = anchor.make_signer(sandbox)
@@ -231,6 +247,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ('engine', 'expect-engine', 'project-copy', 'run-id', 'agency'):
         parser.add_argument('--' + arg, required=True)
+    parser.add_argument('--thankyou-queue-only', action='store_true',
+                        help='Rehearse a no-name reminder on the copy; stop before signing or fake placement.')
     args = parser.parse_args(argv)
     engine = Path(args.engine).resolve()
     try:
@@ -244,7 +262,7 @@ def main(argv=None):
         return 2
     print('r1 OK engine=' + args.expect_engine)
     try:
-        run(Path(args.project_copy).absolute(), args.run_id, args.agency)
+        run(Path(args.project_copy).absolute(), args.run_id, args.agency, thankyou_queue_only=args.thankyou_queue_only)
     except Exception as error:
         print('REHEARSAL REFUSED ' + (str(error) if isinstance(error, Refused) else type(error).__name__))
         return 1
