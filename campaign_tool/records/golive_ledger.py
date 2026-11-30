@@ -29,18 +29,29 @@ def _report_proofs(reports):
             return stage['outcomes'] == expected
         if stage["name"] == "adoption":
             counts = stage["counts"]
-            if (stage["status"] != "ok" or stage.get("error_code") or counts["failed"]
+            status, error = stage["status"], stage.get("error_code")
+            coded_warning = status == "warn" and error == "ADOPTION_CODED_GAPS"
+            if (not (coded_warning or (status == "ok" and not error)) or counts["failed"]
                     or counts["output"] <= 0 or counts["output"] + counts["skipped"] != counts["input"]):
                 return False
-            # stage_adoption counts only two kinds of skips: prior adoption and
-            # coded gaps. A complete GAP_NONE partition rules out the latter.
             # Legacy reports without a partition still need zero skips.
             if "outcomes" not in stage:
-                return counts["skipped"] == 0
-            return stage["outcomes"] == [{"code": "GAP_NONE", "count": counts["input"]}]
+                return not coded_warning and counts["skipped"] == 0
+            outcomes = stage["outcomes"]
+            if len({r["code"] for r in outcomes}) != len(outcomes) or any(
+                r["count"] <= 0 or not (r["code"] == "GAP_NONE" or r["code"].startswith("GA_")) for r in outcomes
+            ):
+                return False
+            gap_count = sum(r["count"] for r in outcomes if r["code"] != "GAP_NONE")
+            return (sum(r["count"] for r in outcomes) == counts["input"]
+                    and gap_count <= counts["skipped"] and coded_warning == (gap_count > 0))
         return True
 
-    filtered = [dict(report, stages=[stage for stage in report["stages"] if eligible_stage(stage)])
+    # Only the ledger treats these already-qualified adoption warnings as proof.
+    # Summarize a copy so the stored report and general status view retain the warning.
+    filtered = [dict(report, stages=[dict(stage, status="ok", error_code=None)
+                                    if stage["name"] == "adoption" and stage["status"] == "warn" else stage
+                                    for stage in report["stages"] if eligible_stage(stage)])
                 for report in reports]
     rows = cast(list[dict], golive_stages.summarize(filtered, None)["stages"])
     return {row["stage"]: row["last_proven_run"] for row in rows}

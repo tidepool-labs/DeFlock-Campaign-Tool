@@ -534,9 +534,9 @@ class GoLiveLedgerTests(unittest.TestCase):
         self.write_report(data)
         self.assertEqual(self.loaded()['8']['live'], NOT_POSITIVE)
 
-    def test_mixed_new_and_previously_adopted_requires_an_explicit_gap_free_partition(self):
-        # A growing mailbox still proves new adoption; unknown skips, coded gaps
-        # (even accepted ones), idle work and an unaccounted input do not.
+    def test_mixed_new_and_previously_adopted_requires_a_consistent_partition(self):
+        # Unknown skips, gaps not reported as an accepted-gap warning, idle work,
+        # and an unaccounted input must not earn adoption proof.
         for count, new, skipped, code, want in (
             (3, 1, 2, "GAP_NONE", REPORT), (3, 1, 2, None, NOT_POSITIVE),
             (3, 1, 2, "GA_OTHER", NOT_POSITIVE), (3, 1, 2, "GB_OTHER", NOT_POSITIVE),
@@ -554,6 +554,47 @@ class GoLiveLedgerTests(unittest.TestCase):
                             data['needs_g'].append(dict(stage='adoption', code='ADOPTION_UNACCEPTED_GAP', severity='action', count=count))
                 self.write_report(data)
                 self.assertEqual(self.loaded()['7']['live'], want)
+
+    def test_ga61_accepted_gaps_with_new_adoption_are_live_but_idle_is_not(self):
+        # A valid warning no longer hides new work; a retry with no new output earns no proof.
+        for new, expected in ((4, (REPORT, "LIVE", None)), (0, (NOT_POSITIVE, "REHEARSED", "live"))):
+            with self.subTest(new=new):
+                data = report()
+                set_stage(data, "adoption", "warn", count=221, output=new, skipped=221-new,
+                          code="ADOPTION_CODED_GAPS")
+                stage = next(s for s in data["stages"] if s["name"] == "adoption")
+                stage["outcomes"] = [dict(code="GA_ORIGINAL_SCOPE_UNRESOLVED", count=100),
+                                     dict(code="GA_UNSUPPORTED_RFC822_PART", count=20),
+                                     dict(code="GAP_NONE", count=101)]
+                data["needs_g"] = [dict(stage="adoption", code="ADOPTION_CODED_GAPS", severity="action", count=120)]
+                self.write_report(data)
+                self.write_record(record("7", "rehearsal"))
+                result = self.loaded()["7"]
+                self.assertEqual((result["live"], result["state"], result["next"]), expected)
+
+    def test_ga61_adoption_proof_requires_new_work_and_consistent_gap_accounting(self):
+        # Exercise the ledger predicate directly: some corrupt partitions would also fail loading.
+        for label, status, code, failed, skipped, partition, want in (
+            ("all new", "ok", None, 0, 0, [("GAP_NONE", 10)], REPORT),
+            ("accepted", "warn", "ADOPTION_CODED_GAPS", 0, 6, [("GA_OTHER", 2), ("GAP_NONE", 8)], REPORT),
+            ("blocking", "warn", "ADOPTION_CODED_GAPS", 0, 6, [("GB_IDENTITY_CONFLICT", 2), ("GAP_NONE", 8)], NOT_POSITIVE),
+            ("blocking overflow", "warn", "ADOPTION_CODED_GAPS", 0, 6, [("GB_OTHER", 2), ("GAP_NONE", 8)], NOT_POSITIVE),
+            ("failed", "fail", "ADOPTION_FAILED", 1, 5, [("GA_OTHER", 2), ("GAP_NONE", 8)], NOT_POSITIVE),
+            ("other warning", "warn", "ADOPTION_BACKUP_SKIPPED", 0, 6, [("GA_OTHER", 2), ("GAP_NONE", 8)], NOT_POSITIVE),
+            ("incomplete partition", "warn", "ADOPTION_CODED_GAPS", 0, 6, [("GA_OTHER", 2)], NOT_POSITIVE),
+            ("warn without gaps", "warn", "ADOPTION_CODED_GAPS", 0, 6, [("GAP_NONE", 10)], NOT_POSITIVE),
+            ("more gaps than skips", "warn", "ADOPTION_CODED_GAPS", 0, 1, [("GA_OTHER", 2), ("GAP_NONE", 8)], NOT_POSITIVE),
+            ("legacy clean", "ok", None, 0, 0, None, REPORT),
+            ("legacy with skips", "ok", None, 0, 6, None, NOT_POSITIVE),
+        ):
+            with self.subTest(label=label):
+                data = report()
+                set_stage(data, "adoption", status, count=10, output=10-skipped-failed,
+                          skipped=skipped, failed=failed, code=code)
+                if partition is not None:
+                    stage = next(s for s in data["stages"] if s["name"] == "adoption")
+                    stage["outcomes"] = [dict(code=kind, count=n) for kind, n in partition]
+                self.assertEqual(self.ledger(reports=[data])["7"]["live"], want)
 
     def test_c5_older_positive_adoption_survives_newer_idle_and_test_runs(self):
         """C5: Keep the old positive run ID, never a newer idle or test proof."""
