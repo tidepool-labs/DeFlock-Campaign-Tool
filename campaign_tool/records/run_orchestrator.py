@@ -986,6 +986,22 @@ def cmd_notify_fallback(args):
     return 0
 
 
+NOTIFY_SUPPRESSED_CODE = "NOTIFY_SUPPRESSED_ATTENDED"
+
+
+def cmd_notify_suppressed(args):
+    """Attended controlled run (G64): record that nothing was sent; never a send path."""
+    report = json.loads(Path(args.report).read_text(encoding="utf-8"))
+    run_report.validate_run_report(report)
+    if not notify_pending(report):
+        return EXIT_NOT_NEEDED
+    report["stages"][-1] = stage_entry("notify", "skipped", code=NOTIFY_SUPPRESSED_CODE)
+    report["overall_status"] = roll_up(report["stages"])
+    run_report.validate_run_report(report)
+    atomic_write_json(args.report, report)
+    return 0
+
+
 def cmd_stub_stage(args):
     return stub_stage(args.stage, args.fixture)
 
@@ -1036,6 +1052,10 @@ def build_parser():
     fallback.add_argument("--exit-code", type=int, required=True)
     fallback.add_argument("--only-if-pending", action="store_true")
     fallback.set_defaults(func=cmd_notify_fallback)
+
+    suppressed = sub.add_parser("notify-suppressed", help="attended run: record that no notification was sent")
+    suppressed.add_argument("--report", required=True)
+    suppressed.set_defaults(func=cmd_notify_suppressed)
 
     stub = sub.add_parser("stub-stage", help="synthetic stage backend (TEST and harness only)")
     stub.add_argument("--stage", choices=WORK_STAGES, required=True)
