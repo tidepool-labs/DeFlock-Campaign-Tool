@@ -68,6 +68,24 @@ class FirstDraft(Base):
             with self.assertRaisesRegex(rehearsal.Refused, '^PROJECT_COPY_MARKER_REQUIRED$'):
                 rehearsal.run(self.root, ties.RUN, 'ag1')
 
+    def test_half_a_checks_actual_text_without_signing_or_placement(self):
+        # A signature-assisted pass must never count as the no-name queue rehearsal.
+        from campaign_tool.records import draft_templates, rehearse_anchor
+        before = self.files()
+        for body, valid in [('Status?\n\nThank you.', True), ('Status?\nThank you.\nDesk', False),
+                            ('[EDIT ME: request]\nThank you.', False)]:
+            with self.subTest(body=body), patch.object(draft_templates, 'render_followup', return_value=body) as render, \
+                    patch.object(rehearse_anchor, 'make_signer', side_effect=AssertionError('signed')):
+                lines = []
+                if valid:
+                    rehearsal.run(self.root, ties.RUN, 'ag1', lines.append, thankyou_queue_only=True)
+                    self.assertEqual(lines[-1], 'half-A OK THANKYOU pending revision=0; replay unchanged; not placed')
+                else:
+                    with self.assertRaisesRegex(rehearsal.Refused, 'DRAFT_TEXT_CHECK_FAILED'):
+                        rehearsal.run(self.root, ties.RUN, 'ag1', lines.append, thankyou_queue_only=True)
+                self.assertIsNone(render.call_args.kwargs['signature'])
+                self.assertEqual(self.files(), before)
+
     def test_r3_r4_r5_exact_draft_replay_and_twin_refusal(self):
         # The place/join must use the exact revision actually queued, not a fixture row.
         self.queue_tie([{'agency_id': 'ag2', 'request_id': 'r2', 'why': 'fictional choice'}])
