@@ -18,7 +18,7 @@ class MountAlias(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(os.path.realpath(tmp.name))
-        self.work = self.base / "work"  # stands for the host dir agentorange-flock binds at /workspace/flockbot/work
+        self.work = self.base / "work"  # a host dir a container bind-mounts at /ctr/work
         self.project = self.work / "slo"
         (self.project / "processing-v1").mkdir(parents=True)
         self.runtime = self.base / "runtime"
@@ -34,7 +34,7 @@ class MountAlias(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def container_writer(self, pid=4242, path="/workspace/flockbot/work/slo/processing-v1/ledger.sqlite"):
+    def container_writer(self, pid=4242, path="/ctr/work/slo/processing-v1/ledger.sqlite"):
         (self.proc / str(pid) / "fd").mkdir(parents=True)
         (self.proc / str(pid) / "fd" / "3").symlink_to(path)  # what the host /proc shows for a container process
 
@@ -56,13 +56,13 @@ class MountAlias(unittest.TestCase):
 
     def test_container_writer_seen_through_alias(self):
         self.container_writer()
-        code, lines, doc = self.audit("%s=/workspace/flockbot/work" % self.work)
+        code, lines, doc = self.audit("%s=/ctr/work" % self.work)
         self.assertEqual(code, 1)
         self.assertIn("OPEN_FILE", lines)
         self.assertEqual(doc["checks"]["open_files"]["count"], 1)
         self.assertEqual(doc["checks"]["mount_aliases"], {
-            "declared": [[str(self.work), "/workspace/flockbot/work"]],
-            "alias_roots": ["/workspace/flockbot/work/slo"], "unmatched": 0})
+            "declared": [[str(self.work), "/ctr/work"]],
+            "alias_roots": ["/ctr/work/slo"], "unmatched": 0})
         self.assertIs(doc["all_writers_stopped"], False)
 
     def test_alias_equal_to_root_and_cwd(self):
@@ -72,18 +72,18 @@ class MountAlias(unittest.TestCase):
         self.assertEqual((code, doc["checks"]["open_files"]["count"]), (1, 1))
 
     def test_sibling_prefix_is_not_a_match(self):
-        self.container_writer(path="/workspace/flockbot/work/slo-old/x")  # outside the root at its alias
-        code, lines, doc = self.audit("%s=/workspace/flockbot/work" % self.work)
+        self.container_writer(path="/ctr/work/slo-old/x")  # outside the root at its alias
+        code, lines, doc = self.audit("%s=/ctr/work" % self.work)
         self.assertEqual((code, doc["checks"]["open_files"]["count"], doc["all_writers_stopped"]), (0, 0, True))
 
     def test_quiet_alias_audit_is_accepted_by_backup_evidence_check(self):
-        code, _, doc = self.audit("%s=/workspace/flockbot/work" % self.work)
+        code, _, doc = self.audit("%s=/ctr/work" % self.work)
         self.assertEqual(code, 0)
         quiescence = records_backup._evidence(self.out, None, (str(self.project),))
         self.assertTrue(quiescence.all_writers_stopped)
 
     def test_unmatched_alias_fails_closed(self):
-        code, lines, doc = self.audit("/elsewhere=/workspace/flockbot/work")
+        code, lines, doc = self.audit("/elsewhere=/ctr/work")
         self.assertEqual(code, 1)
         self.assertIn("MOUNT_ALIAS_UNMATCHED", lines)
         self.assertEqual(doc["checks"]["mount_aliases"]["unmatched"], 1)
@@ -100,8 +100,8 @@ class MountAlias(unittest.TestCase):
                 mock.patch("campaign_tool.records.recovery.records_profile.named_account",
                            lambda name, **kw: (name, str(self.base / "home-coder"))):
             doc = qa._audit(str(self.project), str(self.runtime), str(self.units), roots_user="coder",
-                            aliases=[(str(self.work), "/workspace/flockbot/work")])
-        self.assertEqual(scan.call_args[0][0], [str(self.project), "/workspace/flockbot/work/slo"])
+                            aliases=[(str(self.work), "/ctr/work")])
+        self.assertEqual(scan.call_args[0][0], [str(self.project), "/ctr/work/slo"])
         self.assertEqual(doc["checks"]["open_files"]["count"], 1)
 
 
