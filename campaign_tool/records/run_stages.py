@@ -1104,8 +1104,10 @@ def stage_outputs(args):
     # Untied received messages become 'tie to a request' decisions (DFGL-04): own try, own code; earlier outputs stay.
     try:
         from .outcomes.unmatched import write_run_unmatched
-        draft_counts["message_links"] = known_count(
-            {"created": write_run_unmatched(args.project, args.run_id, include_created=True)[1]}, "created")
+        # F26: recandidated (revision bumps on still-pending ties) is NOT a draft_queue_counts key: the stage-result schema is
+        # additionalProperties=false there; the row's revision + history carry the evidence.
+        _report, created, _recandidated = write_run_unmatched(args.project, args.run_id, include_created=True)
+        draft_counts["message_links"] = known_count({"created": created}, "created")
     except StageTimeout:
         raise
     except Exception:  # noqa: BLE001 - content-free additive warning; never expose private exception text

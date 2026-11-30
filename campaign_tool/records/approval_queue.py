@@ -362,6 +362,13 @@ def _fold(root, raw, verify=True):
         elif kind == "reject":
             _need(isinstance(ev.get("reason"), str) and row["status"] == "pending", "queue_invalid")
             row.update(status="rejected", reason=ev["reason"], actor=ev["actor"])
+        elif kind == "recandidate":  # F26: a later run found a different candidate set for a still-pending tie
+            _need(row["kind"] == draft_templates.MESSAGE_LINK and row["status"] == "pending"
+                  and link_supersedes(row) is None and isinstance(ev.get("body"), str)
+                  and isinstance(ev.get("candidates"), list) and isinstance(row.get("evidence"), dict), "queue_invalid")
+            row.update(body=ev["body"], evidence={**row["evidence"], "candidates": ev["candidates"]}, actor=ev["actor"])
+            for stale in ("approval_recorded", "approval_unverified", "approved_by", "approval_evidence", "approved_choice"):
+                row.pop(stale, None)
         elif kind == "approve":
             ap = ev.get("approval")
             _need(isinstance(ap, dict) and row["status"] == "pending" and ap.get("signed_revision") == row["revision"]
@@ -466,7 +473,7 @@ def history(root, id):
         original, edits, current = None, [], None
         for line in raw.splitlines():
             ev = _strict_load(line, "queue_invalid")
-            if ev["id"] != id or ev["event"] not in ("draft", "edited"):
+            if ev["id"] != id or ev["event"] not in ("draft", "edited", "recandidate"):
                 continue
             body = ev["snapshot"].get("body") if ev["event"] == "draft" else ev["body"]
             _need(isinstance(body, str), "queue_invalid")
@@ -692,7 +699,10 @@ def _read_source(path):
 
 def queue_message_links(root, run_id, drafts):
     """One pending ``message_link`` decision per untied message (DFGL-04). Metadata only; an existing row
-    (pending, approved or rejected) is left alone so a decision is never reopened. -> {created, existing}."""
+    (pending, approved or rejected) is never reopened. F26: a still-PENDING ordinary tie whose freshly derived
+    candidate set differs from its stored one gets a ``recandidate`` event (revision+1, pipeline actor, new body +
+    candidates) so a later ledger seed makes it selectable; approved, rejected and re-tie rows are left alone.
+    -> {created, existing, recandidated}."""
     wanted = {}
     for d in drafts:
         draft = {"item_id": d["item_id"], "kind": draft_templates.MESSAGE_LINK, "agency_id": d["agency_id"],
@@ -703,9 +713,19 @@ def queue_message_links(root, run_id, drafts):
         rows = _fold(root, store.raw(), verify=False)
         new = [_event("draft", ident, 0, PIPELINE_ACTOR, snapshot=draft)
                for ident, draft in wanted.items() if ident not in rows]
-        if new:
-            store.append(new)
-    return {"created": len(new), "existing": len(wanted) - len(new)}
+        refreshed = []
+        for ident, draft in wanted.items():
+            row = rows.get(ident)
+            if row is None or row["status"] != "pending" or link_supersedes(row) is not None:
+                continue
+            fresh = draft["evidence"].get("candidates") or []
+            if _canon(fresh) == _canon((row.get("evidence") or {}).get("candidates") or []):
+                continue
+            refreshed.append(_event("recandidate", ident, row["revision"] + 1, PIPELINE_ACTOR, body=draft["body"],
+                                    candidates=fresh, source_run_id=run_id))
+        if new or refreshed:
+            store.append(new + refreshed)
+    return {"created": len(new), "existing": len(wanted) - len(new), "recandidated": len(refreshed)}
 
 
 def queue_message_relink(root, run_id, draft):
