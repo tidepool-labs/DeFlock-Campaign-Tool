@@ -43,6 +43,9 @@
 #   70     internal orchestrator error
 #   73     another run holds the overlap lock; this slot was skipped
 #          (nothing attempted, skip receipt written, no queueing)
+#   74     (--attended only) the run could not be committed: the notify
+#          suppression, arrival-state read, receipt or report publication
+#          failed; nothing was published to reports/ and no receipt is kept
 #   75     Docker daemon or records container not ready within the bounded
 #          readiness deadline (including hung docker commands)
 #   78     configuration, identity, image or stage plan check failed, or
@@ -224,6 +227,15 @@ TARGET_DIR="$RUNTIME_DIR/$TARGET"
 mkdir -p "$TARGET_DIR/reports" "$TARGET_DIR/alerts" "$TARGET_DIR/work"
 LOG="$TARGET_DIR/run-records.log"
 REPORT="$TARGET_DIR/reports/$RUN_ID.json"
+FINAL_REPORT=$REPORT
+if [ "$ATTENDED" -eq 1 ]; then
+  # G125: an attended run stages every report (normal, abort, orchestrator
+  # failure) privately. Only attended_commit publishes it, by ONE rename, after
+  # the notify stage is recorded suppressed and the receipt exists. A stop before
+  # that rename leaves no archived report or new latest pointer. A receipt staged
+  # in the last pre-commit window is not proof of a run without its paired report.
+  REPORT="$TARGET_DIR/work/attended-$RUN_ID.json"
+fi
 SCHED_FLAG=
 [ "$SCHEDULED" -eq 0 ] || SCHED_FLAG=--scheduled
 [ "$ARRIVAL" -eq 0 ] || SCHED_FLAG=--arrival
@@ -407,9 +419,20 @@ publish_pointer() {
     log "notify: could not publish run-report.json"
 }
 
-attended_receipt() {
-  # $1 exit code. Binds this run id to the systemd invocation; the attended
-  # readback reads THIS file and reports/<run_id>.json, never the latest pointer.
+attended_commit() {
+  # $1 exit code. G64/G125: the notify helper is never called on any path.
+  # Order: (1) staged report records notify skipped/NOTIFY_SUPPRESSED_ATTENDED,
+  # (2) arrival state read tri-state (unreadable is NOT "nothing pending"),
+  # (3) receipt binding run id to INVOCATION_ID, (4) ONE rename publishes the
+  # report = the commit point, (5) pointer. Any failure before (4) returns 1:
+  # nothing is published and finish exits 74. The attended readback:
+  # COMMITTED <=> reports/<run_id>.json AND attended/<run_id>.json.
+  src=0
+  orch notify-suppressed --report "$REPORT" </dev/null 9>&- || src=$?
+  if [ "$src" -ne 0 ]; then
+    log "attended: could not record notify suppression rc=$src"; return 1
+  fi
+  log "notify: SUPPRESSED (attended run); nothing sent"
   ar=0
   arr has-work --stamps-only --runtime-dir "$RUNTIME_DIR" || ar=$?
   case "$ar" in
@@ -417,33 +440,34 @@ attended_receipt() {
     1) pend=false;;
     *) log "attended: could not read arrival state rc=$ar"; return 1;;
   esac
-  marker=false
-  [ ! -e "$RUNTIME_DIR/arrival.pending" ] || marker=true
-  mkdir -p "$TARGET_DIR/attended" || return 1
-  rec="$TARGET_DIR/attended/$RUN_ID.json"
-  if printf '{"schema":"records-attended-run-v1","run_id":"%s","invocation_id":"%s","target":"%s","exit":%s,"notify":"suppressed","drain":"suppressed","stamps_pending":%s,"pending_marker":%s,"at":"%s"}\n' \
-    "$RUN_ID" "$INVOCATION_ID" "$TARGET" "$1" "$pend" "$marker" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$rec.tmp" &&
-    mv -fT "$rec.tmp" "$rec"; then
-    return 0
+  if [ -e "$RUNTIME_DIR/arrival.pending" ] || [ -L "$RUNTIME_DIR/arrival.pending" ]; then
+    marker=true
+  elif [ -d "$RUNTIME_DIR" ] && [ -r "$RUNTIME_DIR" ] && [ -x "$RUNTIME_DIR" ]; then
+    marker=false
+  else
+    log "attended: could not read arrival marker"; return 1
   fi
-  rm -f "$rec.tmp"
-  return 1
+  rec="$TARGET_DIR/attended/$RUN_ID.json"
+  if ! { mkdir -p "$TARGET_DIR/attended" &&
+         printf '{"schema":"records-attended-run-v1","run_id":"%s","invocation_id":"%s","target":"%s","exit":%s,"notify":"suppressed","drain":"suppressed","stamps_pending":%s,"pending_marker":%s,"at":"%s"}\n' \
+           "$RUN_ID" "$INVOCATION_ID" "$TARGET" "$1" "$pend" "$marker" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$rec.tmp" &&
+         mv -fT "$rec.tmp" "$rec"; }; then
+    rm -f "$rec.tmp" 2>/dev/null
+    log "attended: could not write receipt"; return 1
+  fi
+  if ! mv -fT "$REPORT" "$FINAL_REPORT"; then
+    rm -f "$rec" 2>/dev/null
+    log "attended: could not publish the report"; return 1
+  fi
+  REPORT=$FINAL_REPORT
+  publish_pointer
+  return 0
 }
 
 notify() {
   # Never fatal (Oct 16 regression). Every path below returns 0.
+  # Attended runs never reach here: finish calls attended_commit instead.
   set +e
-  if [ "$ATTENDED" -eq 1 ]; then
-    # G64: the attended run never calls the notify helper on ANY path (success,
-    # stage failure, preflight abort, interrupt). Record it; nothing is sent.
-    orch notify-suppressed --report "$REPORT" </dev/null 9>&-
-    src=$?
-    [ "$src" -eq 0 ] || log "attended: could not record notify suppression rc=$src"
-    log "notify: SUPPRESSED (attended run); nothing sent"
-    publish_pointer
-    set -e
-    return 0
-  fi
   PYTHONPATH="$ENGINE_DIR" "$TIMEOUT" -k "$KILL_AFTER" "$NOTIFY_TIMEOUT" \
     "$HOST_PYTHON" -B "$NOTIFY" --report "$REPORT" --alerts-dir "$TARGET_DIR/alerts" \
     --exit-code "$RUN_EXIT" --log "$LOG" --env-file "$NOTIFY_ENV_FILE" \
@@ -586,7 +610,14 @@ finish() {
   # $1 exit code
   RUN_EXIT=$1
   log "finished exit=$1"
-  notify
+  if [ "$ATTENDED" -eq 1 ]; then
+    if ! attended_commit "$1"; then
+      log "attended: run NOT committed (no report published, no receipt); exiting 74 instead of $1"
+      exit 74
+    fi
+  else
+    notify
+  fi
 # SCHEDULE-SNAPSHOT-BEGIN
   case "$1" in 0|1[0-6]) schedule_snapshot_step;; esac
 # SCHEDULE-SNAPSHOT-END
@@ -603,10 +634,6 @@ finish() {
     esac
   fi
   drain "$1"
-  if [ "$ATTENDED" -eq 1 ] && ! attended_receipt "$1"; then
-    log "attended: could not write receipt; exiting 74 instead of $1"
-    exit 74
-  fi
   exit "$1"
 }
 

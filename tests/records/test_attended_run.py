@@ -205,20 +205,62 @@ class G64Attended(G64Base):
         blocked = self.target_dir / "attended"
         blocked.write_text("fictional obstruction")
         result = self.attended()
-        self.assertNotEqual(result.returncode, 0, self.log())
+        self.assertEqual(result.returncode, 74, self.log())
         self.assertIn("attended: could not write receipt", self.log())
         self.assertEqual(blocked.read_text(), "fictional obstruction")
         self.assert_no_attended_receipt_or_side_effects()
+        self.assert_no_published_report()
 
     def test_i_unreadable_arrival_state_is_not_empty_or_success(self):
         # A regular file where the arrival directory belongs makes has-work exit 2, not 1.
         state = self.runtime / "arrival"
         state.write_text("fictional invalid state")
         result = self.attended()
-        self.assertNotEqual(result.returncode, 0, self.log())
+        self.assertEqual(result.returncode, 74, self.log())
         self.assertIn("attended: could not read arrival state", self.log())
         self.assertEqual(state.read_text(), "fictional invalid state")
         self.assert_no_attended_receipt_or_side_effects()
+        self.assert_no_published_report()
+
+    def assert_no_published_report(self):
+        self.assertEqual(self.reports(), [])
+        self.assertFalse((self.target_dir / "run-report.json").exists())
+
+    def test_j_stop_during_finish_publishes_nothing(self):
+        # Publishing before notify suppression leaves an unpaired report if finish is stopped.
+        import signal
+        active = self.tmp / "finish-active"
+        shim = self.tmp / "host-python"
+        shim.write_text('#!/bin/sh\n'
+                        '[ "${4:-}" != notify-suppressed ] || {\n'
+                        '  : > "$FINISH_ACTIVE"\n'
+                        '  exec sleep 60\n'
+                        '}\n'
+                        'exec "$REAL_PYTHON" "$@"\n')
+        shim.chmod(0o700)
+        self.render(HOST_PYTHON=str(shim))
+        self.stamp("inbox-watch", REF_A)
+        arrival.mark_pending(self.runtime)
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "RECORDS_NOTIFY_API_BASE": self.api,
+               "ARRIVAL_QUIET_SECONDS": "0", "INVOCATION_ID": INV,
+               "FINISH_ACTIVE": str(active), "REAL_PYTHON": sys.executable}
+        # Orchestrator and its stages have already exited at this cut. The
+        # blocking shim execs sleep in the wrapper group: stop all live descendants.
+        proc = subprocess.Popen(["/bin/sh", str(self.script), "--target", "TEST", "--scheduled", "--attended"],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            self.assertTrue(self.wait_for(lambda: active.exists() or proc.poll() is not None))
+            self.assertTrue(active.exists(), self.log())
+        finally:
+            if self.group_alive(proc.pid):
+                os.killpg(proc.pid, signal.SIGTERM)
+            self.assertNotEqual(proc.wait(timeout=30), 0)
+            self.assertTrue(self.wait_for(lambda: not self.group_alive(proc.pid)))
+        self.assert_no_published_report()
+        self.assert_no_attended_receipt_or_side_effects()
+        self.assertEqual(len(list((self.target_dir / "work").glob("attended-run_*.json"))), 1)
+        self.assertEqual([s["ref"] for s in arrival.pending(self.runtime)], [REF_A])
+        self.assertTrue((self.runtime / "arrival.pending").exists())
 
 
 class G64Control(G64Base):
