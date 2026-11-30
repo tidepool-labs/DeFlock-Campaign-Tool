@@ -16,8 +16,11 @@ def records(check_tsv, agency_slugs, now, *, source_name="site-check.tsv"):
     """Return one live record from headerless TSV (UTF-8 bytes or text).
 
     The caller supplies the expected public slugs independently of the capture.
+    The source name must be site-check-<site main SHA>.tsv (7–40 hex digits).
     Counts are encoded as code suffixes; receipt bytes are hashed verbatim.
     """
+    if not re.fullmatch(r"site-check-[0-9a-fA-F]{7,40}\.tsv", source_name):
+        raise ValueError("SITE_RELEASE_SHA_REQUIRED")
     raw = check_tsv.encode("utf-8") if isinstance(check_tsv, str) else check_tsv
     observed = {}
     for line, row in enumerate(raw.splitlines(), 1):
@@ -59,7 +62,7 @@ def records(check_tsv, agency_slugs, now, *, source_name="site-check.tsv"):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("check_tsv", type=Path, help="captured slug/status TSV")
+    parser.add_argument("check_tsv", type=Path, help="captured slug/status TSV named site-check-<site-main-sha>.tsv")
     parser.add_argument("campaign", type=Path, help="campaign directory with its agency roster")
     parser.add_argument("--json", action="store_true", help="print a JSON array instead of TSV")
     args = parser.parse_args(argv)
