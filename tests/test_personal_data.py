@@ -973,6 +973,7 @@ _MODULES = {
     "synthetic rehearsal files only, in an explicit empty owner-only sandbox; no catalog store": "records.rehearse_arrival",
     "synthetic stage 19 rehearsal files only, under the caller's private sandbox; no live records or catalog writes": "records.rehearse_backup",
     "synthetic stage 4 rehearsal only: private sandbox and loopback fixture writes": "records.rehearse_portal",
+    "arrival wake only: one empty dot-file created and removed at once in the private runtime arrival dir (which it may create 0700); no record bytes, no project or catalog writes": "records.writer_lease",
     "synthetic rehearsal inputs and evidence written only in the caller's private sandbox; no personal-data store": "records.rehearse_monitoring",
     "synthetic phone rehearsal marker and allowed signers only, inside the caller's private sandbox": "records.rehearse_phone_sign",
     "synthetic stage-15 rehearsal files only under an empty private sandbox; no live records or sends": "records.rehearse_followup_engine",
@@ -1160,6 +1161,7 @@ MODULE_FUNCTIONS = {
     'records.mail_poll': ('_poll_receipt', '_write_once', 'poll',),
     'records.records_backup': ('backup_main', 'check_main',),  # backup_main appends DIR/backup-digests.jsonl (0600) after a verified local backup set; check_main is read-only on the backup dir and writes only the pipeline-health alert files in the separate <into>-alerts dir; never off-box
     'records.quiescence_audit': ('main',),  # writes only the 0600 evidence file --out, outside the project
+    'records.writer_lease': ('wake',),  # one empty 0600 dot-file created and removed in RUNTIME/arrival; nothing persists
     'records.holds': ('_commit', '_write_receipt',),  # HOLD-RELEASE-1: one new 0600 receipt (sha256 prefixes and codes) in an owner-only dir outside the project; the ledger write is attempt counters only
     'records.mail_resolution_census': ('inventory',),
     'records.mail_resolution_proposal': ('write_proposal',),  # one new 0600 policy proposal outside the project; no ids on stdout
