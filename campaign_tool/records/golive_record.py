@@ -165,8 +165,23 @@ def from_live(path, now):
     return rows
 
 
+SITE_SCHEMA = "records-site-page-check-v1"
+SITE_WITHDRAWN = "SITE_RELEASE_WITHDRAWN"
+
+
 def _identity(record):
+    # A stage 17b page capture is bound to the served release named in its
+    # file (site-check-<release sha>.tsv). Identical page statuses captured
+    # from a different release are different evidence, not a replay.
+    if record["source"]["schema"] == SITE_SCHEMA:
+        return record["source"]["sha256"], record["source"]["name"], record["stage"], record["kind"]
     return record["source"]["sha256"], record["stage"], record["kind"]
+
+
+def _is_withdrawal(record):
+    """A stage 17b fail that withdraws one misattributed site capture."""
+    return (record["stage"] == "17b" and record["kind"] == "live" and record["source"]["schema"] == SITE_SCHEMA
+            and record["result"] == "fail" and record["codes"] == [SITE_WITHDRAWN])
 
 
 def _covered(old, record):
@@ -178,9 +193,15 @@ def _covered(old, record):
     same verified export). The fail stays on record and the newest row is the
     pass. Nothing follows a pass, a second fail is not recorded, and a pass
     that is not newer than the recorded fail is refused (run the check again).
+
+    The one exception after a pass is a stage 17b withdrawal: a single newer
+    SITE_RELEASE_WITHDRAWN fail on the same capture and release name. Only an
+    earlier withdrawal covers it; the withdrawn pass still covers a replay.
     """
     if _identity(old) != _identity(record):
         return False
+    if _is_withdrawal(record):
+        return _is_withdrawal(old) or (old["result"] == "pass" and record["recorded_at"] <= old["recorded_at"])
     return not (record["kind"] == "live" and old["result"] == "fail" and record["result"] == "pass"
                 and record["recorded_at"] > old["recorded_at"])
 
@@ -217,6 +238,7 @@ def append(record, evidence_dir):
         # Serialize full-digest deduplication with other recorder invocations,
         # including duplicates whose timestamps give them different filenames.
         fcntl.flock(dir_fd, fcntl.LOCK_EX)
+        latest_site = None
         with os.scandir(dir_fd) as entries:
             for count, entry in enumerate(entries, start=1):
                 if entry.name == name:
@@ -227,6 +249,17 @@ def append(record, evidence_dir):
                     old = golive_evidence._read_at(dir_fd, entry.name)
                     if _covered(old, record):
                         raise EvidenceDuplicate()
+                    if old["stage"] == "17b" and old["kind"] == "live" and (
+                            latest_site is None or entry.name > golive_evidence._filename(latest_site)):
+                        latest_site = old
+        # A withdrawal may only retract the capture the ledger currently
+        # reads for 17b, and only a pass recorded before it. Withdrawing an
+        # older row would hide a newer correct capture behind a fail.
+        if _is_withdrawal(record) and (
+                latest_site is None or latest_site["result"] != "pass"
+                or _identity(latest_site) != _identity(record)
+                or latest_site["recorded_at"] >= record["recorded_at"]):
+            raise ValueError("WITHDRAWAL_TARGET_NOT_LATEST_PASS")
         scratch = f".golive-{uuid4().hex}.tmp"
         fd = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dir_fd)
         try:
