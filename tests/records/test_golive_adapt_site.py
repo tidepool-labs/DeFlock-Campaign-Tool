@@ -15,9 +15,10 @@ from campaign_tool.records import golive_adapt_site as site, golive_evidence
 
 NOW = datetime(2026, 11, 22, 10, 1, 2, 123, timezone(timedelta(hours=-8)))
 STAMP = "2026-11-22T18:01:02Z"
+CAPTURE_NAME = "site-check-a1b2c3d.tsv"
 
 
-def expected(raw, result, codes, name="site-check.tsv"):
+def expected(raw, result, codes, name=CAPTURE_NAME):
     return {
         "schema": "records-golive-evidence-v1", "stage": "17b", "kind": "live",
         "result": result, "recorded_at": STAMP, "engine": None, "actor": "operator",
@@ -40,7 +41,7 @@ class SiteRecordsTests(unittest.TestCase):
         )
         for text, result, codes in cases:
             with self.subTest(text=text):
-                row = site.records(text, iter(("alpha", "beta")), NOW)
+                row = site.records(text, iter(("alpha", "beta")), NOW, source_name=CAPTURE_NAME)
                 self.assertEqual(row, expected(text.encode(), result, codes))
                 self.assertIsNone(golive_evidence.validate(row))
 
@@ -58,14 +59,14 @@ class SiteRecordsTests(unittest.TestCase):
         for roster, reason in cases:
             with self.subTest(roster=roster):
                 with self.assertRaises(ValueError) as cm:
-                    site.records("alpha\t200\n", iter(roster), NOW)
+                    site.records("alpha\t200\n", iter(roster), NOW, source_name=CAPTURE_NAME)
                 self.assertIs(type(cm.exception), ValueError)
                 self.assertEqual(str(cm.exception), reason)
 
     def test_c1_timestamp_requires_instant(self):
         """C1: A local timestamp must not silently produce UTC evidence."""
         with self.assertRaises(ValueError) as cm:
-            site.records("alpha\t200", ["alpha"], NOW.replace(tzinfo=None))
+            site.records("alpha\t200", ["alpha"], NOW.replace(tzinfo=None), source_name=CAPTURE_NAME)
         self.assertIs(type(cm.exception), ValueError)
         self.assertEqual(str(cm.exception), "timestamp must identify an instant")
 
@@ -78,7 +79,7 @@ class SiteRecordsTests(unittest.TestCase):
         for row in cases:
             with self.subTest(row=row):
                 with self.assertRaises(ValueError) as cm:
-                    site.records(b"alpha\t200\n" + row + b"\n", ["alpha"], NOW)
+                    site.records(b"alpha\t200\n" + row + b"\n", ["alpha"], NOW, source_name=CAPTURE_NAME)
                 self.assertIs(type(cm.exception), ValueError)
                 reason = "duplicate slug" if row.startswith(b"alpha") else "expected slug and HTTP status"
                 self.assertEqual(str(cm.exception), f"line 2: {reason}")
@@ -94,7 +95,7 @@ class SiteCliTests(unittest.TestCase):
             {"agency_id": "zz-beta", "name": "Beta", "slug": "renamed"},
             {"agency_id": "zz-gamma", "name": "Gamma", "selected": False},
         ]), encoding="utf-8")
-        self.capture = self.root / "operator-capture.tsv"
+        self.capture = self.root / CAPTURE_NAME
 
     def snapshot(self):
         return {path.relative_to(self.root): None if path.is_dir() else path.read_bytes()
@@ -120,7 +121,25 @@ class SiteCliTests(unittest.TestCase):
         raw = b"alpha\t200\r\nrenamed\t200\r\n"
         status, out, err = self.run_cli(raw, "--json")
         self.assertEqual((status, json.loads(out), err),
-                         (0, [expected(raw, "pass", [], "operator-capture.tsv")], ""))
+                         (0, [expected(raw, "pass", [])], ""))
+
+    def test_release_sha_names_are_preserved(self):
+        """Short and full site release IDs must both survive in the evidence source."""
+        raw = b"alpha\t200\n"
+        for release in ("a1b2c3d", "ab" * 20):
+            name = f"site-check-{release}.tsv"
+            with self.subTest(name=name):
+                self.assertEqual(site.records(raw, ["alpha"], NOW, source_name=name),
+                                 expected(raw, "pass", [], name))
+
+    def test_release_sha_missing_or_malformed_refuses_without_evidence(self):
+        """An all-200 capture must not pass on a date or a partial hex match."""
+        for name in ("site-check.tsv", "site-check-1507.tsv", "site-check-za1b2c3d.tsv",
+                     "site-check-" + "a" * 41 + ".tsv"):
+            with self.subTest(name=name):
+                self.capture = self.root / name
+                self.assertEqual(self.run_cli(b"alpha\t200\nrenamed\t200\n", "--json"),
+                                 (2, "", "golive_adapt_site: SITE_RELEASE_SHA_REQUIRED\n"))
 
     def test_c3_tsv_failure(self):
         """C3: Negative evidence is emitted but cannot look like CLI success."""
