@@ -39,6 +39,7 @@ FAILED, MANUAL, EMPTY, OUTPUT, SANDBOX, ENGINE, STALE, MISMATCH, INCOMPLETE = _C
 _STAGE_REQUIRED = {
     "A1": ("rehearse_host_console", ("host_export", "private_listener", "selected_board", "listener_closed")),
     "A2": ("rehearse_export", ("build_import", "selected_run", "sealed_snapshot")),
+    "A4": ("rehearse_access_evidence", ("private_fixture", "anonymous_only", "exposed_board_refused")),
     "2": ("rehearse_sync", ("prepare_mailbox", "failed_fetch_is_not_ok", "empty_fetch_is_not_ok", "sync_fetches_receipts",
                             "unreadable_status_warns", "delta_sees_new_message", "no_sends")),
     "8": ("rehearse_digest_gates", ("count_gated_only", "proposal_needs_review", "blocked_work_visible")),

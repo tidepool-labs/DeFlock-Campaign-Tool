@@ -48,6 +48,7 @@ GATES = {definition["gate_id"]: definition for definition in (
         "a4-hostname", "A4", "Public admin hostname",
         _prior("s10-console", "Console gate"),
         _rehearsal("A3", "New console rehearsal"),
+        _rehearsal("A4", "Anonymous access rehearsal"),
     ),
 )}
 
