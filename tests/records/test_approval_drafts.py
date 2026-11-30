@@ -1,6 +1,7 @@
 """Cited reply drafts: selection, exact citations, no-send guarantee, CLI and the outputs-stage seam."""
 import contextlib
 import errno
+import hashlib
 import io
 import json
 import os
@@ -125,6 +126,99 @@ class RendererTests(Base):
     def test_nothing_hardcoded_to_one_campaign(self):
         other = dt.render(item(9, "extension", agency="other-city-pd", request="REQ-77"))[1]
         self.assertIn("public records request REQ-77", other)
+
+
+class PlanEqualsWriter(Base):
+    """F33: a per-item screen misses file-level refusals and existing rows."""
+
+    def plan(self, path):
+        from campaign_tool.records import cli
+        out, err = io.StringIO(), io.StringIO()
+        old_umask = os.umask(0o077)
+        try:
+            with mock.patch.object(sys, "argv", ["records", "drafts", "plan", "--project", str(self.root),
+                                                 "--received", str(path)]), contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                code = cli.main()
+        finally:
+            os.umask(old_umask)
+        if code:
+            self.assertEqual(code, 1)
+            self.assertEqual(out.getvalue(), "")
+            return err.getvalue().strip()
+        self.assertEqual(err.getvalue(), "")
+        return json.loads(out.getvalue())
+
+    def compare(self, items, expected):
+        path = self.write(received(items))
+        self.assertEqual(self.plan(path), expected)
+        if isinstance(expected, str):
+            with self.assertRaises(aq.ApprovalQueueError) as caught:
+                aq.queue_received_items(self.root, "run-1", path)
+            self.assertEqual(caught.exception.code, expected)
+        else:
+            counts = aq.queue_received_items(self.root, "run-1", path)
+            self.assertEqual(self.plan(path), {"new": 0, "existing": counts["created"] + counts["existing"],
+                                               "skipped": counts["skipped"]})
+            self.assertEqual({"new": counts["created"], "existing": counts["existing"], "skipped": counts["skipped"]},
+                             expected)
+
+    def seed(self):
+        path = self.write(received([item(1, "fee")], "prior"), "prior")
+        aq.queue_received_items(self.root, "prior", path)
+        return self.root / "approvals" / "queue.jsonl"
+
+    def test_one(self):
+        self.compare([item(1, "fee")], {"new": 1, "existing": 0, "skipped": 0})
+
+    def test_identical_twins_collapse(self):
+        self.compare([item(1, "fee"), item(1, "fee")], {"new": 1, "existing": 0, "skipped": 0})
+
+    def test_conflict_refuses_whole_file(self):
+        self.compare([item(1, "fee"), item(1, "fee", request="different")], "source_conflict")
+
+    def test_uncited_item_refuses_whole_file(self):
+        self.compare([item(2, "fee"), {**item(1, "fee"), "kind_basis": {}}], "source_invalid")
+
+    def test_unlinked_is_skipped(self):
+        self.compare([{**item(1, "fee"), "request_id": None}], {"new": 0, "existing": 0, "skipped": 1})
+
+    def test_already_queued_is_existing(self):
+        self.seed()
+        self.compare([item(1, "fee")], {"new": 0, "existing": 1, "skipped": 0})
+
+    def test_project_bound_approval_does_not_require_replica(self):
+        journal = self.seed()
+        row = aq.load_queue(self.root)[0]
+        approval = aq._event("approve", row["id"], 1, "fixture", approval={
+            "signed_revision": 0, "project": aq._project_id(self.root), "signature": "fictional",
+            "principal": "fixture"})
+        with journal.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(approval, separators=(",", ":")) + "\n")
+        self.compare([item(1, "fee")], {"new": 0, "existing": 1, "skipped": 0})
+
+    def test_missing_queue_is_empty_and_not_created(self):
+        path = self.write(received([item(1, "fee")]))
+        self.assertEqual(self.plan(path), {"new": 1, "existing": 0, "skipped": 0})
+        self.assertFalse((self.root / "approvals").exists())
+
+    def test_plan_refuses_busy_writer_then_retries(self):
+        journal = self.seed()
+        before = journal.read_bytes()
+        path = self.write(received([item(1, "fee")]))
+        # A plan that skips the shared lock could report counts from a partial append.
+        with aq._Store(self.root, True), mock.patch.object(aq, "LOCK_SECONDS", -1):
+            self.assertEqual(self.plan(path), "queue_busy")
+        self.assertEqual(self.plan(path), {"new": 0, "existing": 1, "skipped": 0})
+        self.assertEqual(journal.read_bytes(), before)
+
+    def test_plan_leaves_journal_sha_identical(self):
+        journal = self.seed()
+        path = self.write(received([item(1, "fee"), item(2, "fee")]))
+        before = hashlib.sha256(journal.read_bytes()).hexdigest()
+        for _ in range(2):
+            self.assertEqual(self.plan(path), {"new": 1, "existing": 1, "skipped": 0})
+            self.assertEqual(hashlib.sha256(journal.read_bytes()).hexdigest(), before)
 
 
 class QueueTests(Base):

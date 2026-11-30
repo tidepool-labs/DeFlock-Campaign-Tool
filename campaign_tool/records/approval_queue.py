@@ -745,10 +745,10 @@ def queue_message_relink(root, run_id, draft):
     return ident, True
 
 
-def queue_received_items(root, run_id, received_path):
-    """Draft from exactly this run's received-items file. Metadata-only summary."""
-    doc = _strict_load(_read_source(received_path), "source_invalid")
-    _need(isinstance(doc, dict) and doc.get("schema") == "records-received-item-v1" and doc.get("run_id") == run_id
+def plan_received_items(doc, run_id, rows):
+    """Return (new snapshots by ID, existing count, skipped count) without I/O."""
+    _need(isinstance(doc, dict) and doc.get("schema") == "records-received-item-v1"
+          and isinstance(run_id, str) and bool(run_id) and doc.get("run_id") == run_id
           and isinstance(doc.get("items"), list), "source_invalid")
     wanted, seen, skipped = {}, {}, 0
     for item in doc["items"]:
@@ -770,20 +770,61 @@ def queue_received_items(root, run_id, received_path):
                  "request_id": item["request_id"], "body": body, "evidence": evidence, "source_run_id": run_id}
         _check_draft(**draft)
         wanted[draft_id(item["item_id"], kind)] = draft
-    created = existing = 0
-    with _Store(root, True) as store:
+    new, existing = _match_received_items(wanted, rows)
+    return new, existing, skipped
+
+
+def _match_received_items(wanted, rows):
+    if not rows:
+        return wanted, 0
+    new, existing = {}, 0
+    for ident, draft in wanted.items():
+        if ident in rows:
+            _need(_same_source(rows[ident], draft), "source_conflict")
+            existing += 1
+        else:
+            new[ident] = draft
+    return new, existing
+
+
+def _read_received_doc(path):
+    return _strict_load(_read_source(path), "source_invalid")
+
+
+def _received_summary(root, doc, run_id, *, write):
+    # Validate the entire source before opening a writer store: an invalid source
+    # must not even create the approvals directory. Compare against rows under the lock.
+    wanted, _, skipped = plan_received_items(doc, run_id, {})
+    with _Store(root, write) as store:
         rows = _fold(root, store.raw(), verify=False)
-        new = []
-        for ident, draft in wanted.items():
-            if ident in rows:
-                _need(_same_source(rows[ident], draft), "source_conflict")
-                existing += 1
-            else:
-                new.append(_event("draft", ident, 0, PIPELINE_ACTOR, snapshot=draft))
-        if new:
-            store.append(new)  # one write: all or nothing is reported
-        created = len(new)
+        new, existing = _match_received_items(wanted, rows)
+        if write and new:
+            store.append([_event("draft", ident, 0, PIPELINE_ACTOR, snapshot=draft) for ident, draft in new.items()])
+        return len(new), existing, skipped
+
+
+def queue_received_items(root, run_id, received_path):
+    """Draft from exactly this run's received-items file. Metadata-only summary."""
+    created, existing, skipped = _received_summary(root, _read_received_doc(received_path), run_id, write=True)
     return {"created": created, "existing": existing, "skipped": skipped}
+
+
+def drafts_main():
+    parser = argparse.ArgumentParser(prog="records drafts", description="Read-only draft planning. Queues nothing.")
+    sub = parser.add_subparsers(dest="action", required=True)
+    plan = sub.add_parser("plan", help="report how many received items would produce new drafts")
+    plan.add_argument("--project", required=True)
+    plan.add_argument("--received", required=True)
+    args = parser.parse_args()
+    try:
+        doc = _read_received_doc(args.received)
+        run_id = doc.get("run_id") if isinstance(doc, dict) else None
+        new, existing, skipped = _received_summary(args.project, doc, run_id, write=False)
+    except ApprovalQueueError as error:
+        print(error.code, file=sys.stderr)
+        return 1
+    print(json.dumps({"new": new, "existing": existing, "skipped": skipped}))
+    return 0
 
 
 # ---- command line --------------------------------------------------------------------------

@@ -34,6 +34,7 @@ COMMANDS = {
     "mail-poll": ("mail_poll", "main"),
     "approve": ("publish", "approve_main"),
     "approvals": "approval_queue",
+    "drafts": ("approval_queue", "drafts_main"),
     "followups": "followup_clock",
     "next-steps": ("next_steps", "main"),
     "e2e-proof": ("e2e_proof", "main"),
