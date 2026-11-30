@@ -41,10 +41,13 @@ class GoLiveRecordLiveTests(unittest.TestCase):
         return result.returncode, result.stdout.splitlines(), result.stderr
 
     def test_records_every_row_private_and_reader_compatible(self):
+        # A multi-stage array is recorded one stage per invocation (--stage); see test_refusals_write_nothing.
         rows = [row("9"), row("10")]
-        status, names, err = self.cli(self.save(rows))
-        self.assertEqual((status, err), (0, ""))
-        self.assertEqual(sorted(names), sorted(golive_evidence._filename(r) for r in rows))
+        path = self.save(rows)
+        for stage in ("9", "10"):
+            status, names, err = self.cli(path, "--stage", stage)
+            self.assertEqual((status, len(names), err), (0, 1, ""))
+        self.assertEqual(sorted(p.name for p in self.evidence.iterdir()), sorted(golive_evidence._filename(r) for r in rows))
         for path in self.evidence.iterdir():
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(sorted(golive_evidence.load(self.evidence), key=lambda r: r["stage"]),
@@ -91,6 +94,9 @@ class GoLiveRecordLiveTests(unittest.TestCase):
             "future": ([row("9"), row("10", recorded_at="2099-01-01T00:00:00Z")], "live input row is future-dated"),
             "pass with codes": ([row("9", codes=["SOMETHING_WRONG"])], "live input pass row carries failure codes"),
             "stage twice": ([row("9"), row("9", name="other.json")], "live input names a stage twice"),
+            "two stages without --stage": ([row("9"), row("10")], "--stage is required: live input names stages 9, 10"),
+            "fail row for another stage without --stage": ([row("A2"), row("20", result="fail", codes=["APPROVAL_ANCHOR_UNAVAILABLE"])],
+                                                           "--stage is required: live input names stages A2, 20"),
             "invalid row after a valid one": ([row("9"), extra], "$: unexpected field"),
             "too many rows": ([row("9", name=f"o{i}.json") for i in range(29)], "live input has more than 28 rows"),
             "not JSON": ("[{", "invalid receipt JSON"),
