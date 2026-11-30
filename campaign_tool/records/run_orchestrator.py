@@ -962,7 +962,7 @@ def cmd_run(args):
     signal.signal(signal.SIGINT, _on_signal)
     return execute(config, args.run_id, mode, args.started_at, args.deadline_epoch,
                    args.report, args.work_dir, trigger=report_trigger(mode, scheduled), arrivals=arrivals,
-                   attended=args.attended)
+                   attended=getattr(args, "attended", False))
 
 
 def cmd_abort(args):
