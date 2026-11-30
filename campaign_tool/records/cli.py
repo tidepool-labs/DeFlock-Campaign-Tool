@@ -97,6 +97,7 @@ COMMANDS = {
     "comparison-worksheet": ("comparison_worksheet", "main"),
     "comparison-input": ("comparison_input", "main"),
     "quiescence-audit": ("quiescence_audit", "main"),
+    "writer-lease": ("writer_lease", "main"),
     "tracker-proposals": ("tracker_update_proposals", "main"),
     "units-diff": ("units_diff", "main"),
     "outcomes-diff": ("outcomes.changes", "main"),
@@ -116,6 +117,16 @@ def main():
         if not platform_status()["supported"]:
             require()
             return 2
+    # Worker-side admission (WP-19-1 slice 4), held for this process's lifetime. Exempt: the lease tool itself, and
+    # arrival coordination, which lives in the runtime dir outside the backup roots and must queue arrivals that come
+    # in during a window (mark-pending) instead of losing them.
+    if args.command not in ("writer-lease", "arrival"):
+        from .writer_lease import EXIT_HELD, EXIT_INVALID, HELD, LeaseError, worker_admission
+        try:
+            worker_admission()
+        except LeaseError as error:
+            print(f"records {args.command}: {error.code}", file=sys.stderr)
+            return EXIT_HELD if error.code == HELD else EXIT_INVALID
     target = COMMANDS[args.command]
     module_name, function = target if isinstance(target, tuple) else (target, "main")
     module = importlib.import_module("." + module_name, __package__)
