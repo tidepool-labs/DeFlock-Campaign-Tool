@@ -70,7 +70,47 @@ class BoardSearch(unittest.TestCase):
             self.assertNotIn('id=untrusted', page)
             self.assertEqual('/messages#received-i-1' in page, available)
             self.assertEqual('/messages#sent-k1' in page, available)
-        self.assertIn('Could not check whether a reply is ready', cb.render_request(self.model, 'alpha-pd', view, None))
+        self.assertIn('Could not check whether a draft is ready', cb.render_request(self.model, 'alpha-pd', view, None))
+
+    def next_step(self, view, drafts=()):
+        with patch.object(console_pages, 'has_path', return_value=True):
+            page = cb.render_request(self.model, 'alpha-pd', view, None if drafts is None else list(drafts))
+        return page.split('<h2>Next step</h2>', 1)[1].split('</section>', 1)[0]
+
+    def test_unreadable_queue_still_shows_the_recorded_action(self):
+        # G113 N2: an unreadable approval queue must not hide who acts next.
+        view = cb.agency_view(self.model, 'alpha-pd')[0]
+        card = self.next_step(view, None)
+        self.assertIn('Could not check whether a draft is ready', card)
+        self.assertIn('coordinator: draft a cited follow-up for review', card)
+
+    def test_overdue_agency_wait_is_not_nothing_needed_and_no_past_check(self):
+        # G113 N3/N4: a passed agency promise is overdue on the board; the detail must agree, never a past date.
+        view = dict(cb.agency_view(self.model, 'alpha-pd')[0], promised=['2026-11-02'],
+                    extension_chain={'new_dates': []}, clocks={'due': '2026-11-10'},
+                    next_action={'owner': 'agency', 'action': 'wait for the agency; the determination period is running'},
+                    overdue_marks=[{'kind': 'promised_date_passed', 'date': '2026-11-02', 'label': 'past the promised date'}])
+        card = self.next_step(view)
+        self.assertNotIn('Nothing needed', card)
+        self.assertIn('Overdue', card)
+        self.assertNotIn('Next check 2026-11-02', card)
+        waiting = dict(view, overdue_marks=[])
+        self.assertIn('Nothing needed. Next check 2026-11-10.', self.next_step(waiting))
+
+    def test_every_draft_approve_serves_is_linked(self):
+        # G113 N5/N6: /approve serves every verified pending mail kind; the detail links the same rows.
+        view = cb.agency_view(self.model, 'alpha-pd')[0]
+        for kind, word in (('reply-extension', 'Reply'), ('followup-missing-records', 'Reply'),
+                           ('followup-playbook', 'Draft'), ('reminder-promised-date', 'Draft')):
+            with self.subTest(kind=kind):
+                card = self.next_step(view, [{'id': 'd-1', 'status': 'pending', 'kind': kind,
+                                              'agency_id': 'Invented Station', 'request_id': 'L-R-1'}])
+                self.assertIn('href="/approve?id=d-1"', card)
+                self.assertIn('%s ready to approve' % word, card)
+                recorded = self.next_step(view, [{'id': 'd-1', 'status': 'pending', 'kind': kind,
+                                                  'pending_apply': 'pending apply: approve',
+                                                  'agency_id': 'Invented Station', 'request_id': 'L-R-1'}])
+                self.assertNotIn('/approve?id=d-1', recorded)
 
     def test_detail_shows_the_coordinators_recorded_next_action(self):
         # An open request assigned to the coordinator is not a no-action request.

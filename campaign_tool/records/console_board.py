@@ -399,31 +399,51 @@ def render_board(model, today, which="all", q=""):
     return "\n".join(out + ["</main></body></html>"]) + "\n"
 
 
+def _next_step(model, agency, view, drafts, approve_route, approve):
+    """Next-step card. Total over (drafts readable?, draft served by /approve?, closed, overdue, owner).
+
+    A draft link uses /approve's own predicate (approve.MAIL_KINDS/RECORDED), so the card links exactly the
+    drafts that page serves. "Nothing needed" only for closed, owner none, or owner agency with nothing overdue.
+    A next-check date is never in the past of the run.
+    """
+    out = []
+    ids = {v for v in (view['request_id'], view['ledger_request_id']) if v}
+    ready = [d for d in drafts or [] if d.get('status') == 'pending' and not d.get('approval_unverified')
+             and d.get('pending_apply') not in approve.RECORDED and d.get('kind') in approve.MAIL_KINDS
+             and d.get('id') and d.get('request_id') in ids and cd._key(model, d.get('agency_id')) == agency]
+    if ready:
+        draft = min(ready, key=lambda d: (d.get('created_at') or '', d['id']))
+        what = 'Reply' if draft['kind'] in approve.REPLY_KINDS else 'Draft'
+        out.append('<p><a href="%s">%s ready to approve &rarr;</a></p>' % (esc(
+            ('/approve' if approve_route else '/review') + '?' + urllib.parse.urlencode({'id': draft['id']})), what))
+        return out
+    if drafts is None:
+        out.append('<p>Could not check whether a draft is ready.</p>')
+    if view['closed']:
+        return out + ['<p>Nothing needed.</p>']
+    marks = [m for m in view['overdue_marks'] if m.get('kind') != 'unknown']
+    for m in marks:
+        out.append('<p class="overdue"><strong>Overdue</strong>: %s%s.</p>' % (
+            esc(m.get('label')), esc(' (%s)' % m['date'] if m.get('date') else '')))
+    owner, action = view['next_action'].get('owner'), view['next_action'].get('action')
+    if owner == 'G':
+        return out + ['<p>%s.</p>' % esc(action or 'Review this request')]
+    if owner == 'none' or (owner == 'agency' and not marks):
+        today = _day((model['timeline'].get('doc') or {}).get('as_of'))
+        dates = [*view['promised'], *(view['extension_chain'].get('new_dates') or []), view['clocks'].get('due')]
+        future = sorted(d for d in (_day(v) for v in dates) if d and today and d >= today)
+        check = ' Next check %s.' % future[0].isoformat() if future and owner == 'agency' else ''
+        return out + ['<p>%s</p>' % esc('Nothing needed.' + check)]
+    return out + ['<p>%s: %s</p>' % (esc(owner), esc(action))]
+
+
 def render_request(model, agency, view, drafts):
     from . import console_pages
-    from .golive_draft_join import REPLY_KINDS
+    from . import console_page_approve as approve
 
     out = _head('Request %s — %s' % (view['request_id'], view['agency']), model)
     out.append('<section><h2>Next step</h2>')
-    ids = {v for v in (view['request_id'], view['ledger_request_id']) if v}
-    replies = [d for d in drafts or [] if d.get('status') == 'pending' and not d.get('approval_unverified')
-               and d.get('kind') in REPLY_KINDS and d.get('id')
-               and d.get('request_id') in ids and cd._key(model, d.get('agency_id')) == agency]
-    if replies:
-        reply = min(replies, key=lambda d: (d.get('created_at') or '', d['id']))
-        path = '/approve' if console_pages.has_path('/approve') else '/review'
-        out.append('<p><a href="%s">Reply ready to approve &rarr;</a></p>' % esc(
-            path + '?' + urllib.parse.urlencode({'id': reply['id']})))
-    elif drafts is None:
-        out.append('<p>Could not check whether a reply is ready.</p>')
-    elif not view['closed'] and view['next_action'].get('owner') == 'G':
-        out.append('<p>%s.</p>' % esc(view['next_action'].get('action') or 'Review this request'))
-    elif not view['closed'] and view['next_action'].get('owner') == 'coordinator' and view['next_action'].get('action'):
-        out.append('<p>coordinator: %s</p>' % esc(view['next_action']['action']))
-    else:
-        check = next((v for v in (*reversed(view['promised']), view['clocks'].get('due')) if _day(v)), None)
-        next_check = '' if view['closed'] or check is None else ' Next check %s.' % check
-        out.append('<p>%s</p>' % esc('Nothing needed.' + next_check))
+    out.extend(_next_step(model, agency, view, drafts, console_pages.has_path('/approve'), approve))
     out.append('</section><section><h2>What happened</h2><ol>')
     events = sorted((e for e in view['events'] if not e.get('superseded')),
                     key=lambda e: str(e.get('date') or ''), reverse=True)
