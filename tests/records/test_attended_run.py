@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 from tests.records.test_arrival_runtime import ArrivalRuntime, harness, REF_A, REF_B  # noqa: E402
 from campaign_tool.records import arrival  # noqa: E402
 
-INV = "0123456789abcdef0123456789abcdef"
+INV = "00000000000000000000000000abcdef"
 SUPPRESSED = "NOTIFY_SUPPRESSED_ATTENDED"
 
 
