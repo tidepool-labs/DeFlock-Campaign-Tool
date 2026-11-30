@@ -39,6 +39,17 @@ class PureTieHold(unittest.TestCase):
         _, counts = fc._plan(doc(rows), self.settings, [], AS_OF, frozenset({("ag1", "r1")}))
         self.assertEqual(counts["skipped_tie_pending"], 1)
 
+    def test_alias_hold_is_case_insensitive(self):
+        # A case or whitespace mismatch must not create a second reminder for the same external reference.
+        for ledger_ref, tracker_ref in (("R-1", "r-1"), ("R  1", "R 1"), ("R 1", "R\t1")):
+            with self.subTest(ledger_ref=ledger_ref, tracker_ref=tracker_ref):
+                rows = [ledger_row("ag1", ledger_ref, "r1"), row("tracker:alternate", tracker_ref)]
+                held = []
+                drafts, _ = fc._plan(doc(rows), self.settings, [], AS_OF, frozenset(), held)
+                self.assertEqual(held, [{"agency_key": "tracker:alternate", "request_id": tracker_ref,
+                                         "reason": fc.TRACKER_ALIAS}])
+                self.assertEqual([draft["request_id"] for draft in drafts], [ledger_ref])
+
     def test_unreadable_evidence_holds_every_ledger_request_but_not_a_tracker_only_row(self):
         rows = [ledger_row("ag1", "R-1", "r1"), dict(row("tracker:ag3", "T-3"), ledger_request_id=None), row("ag4", "R-4")]
         self.assertEqual(self.kinds(rows, None), [("tracker:ag3", "reminder-no-response"), ("ag4", "reminder-no-response")])
