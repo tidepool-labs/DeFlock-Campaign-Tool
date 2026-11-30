@@ -378,7 +378,8 @@ def write_run_unmatched(project, run_id, include_created=False):
           "unmatched_received_items")
     with snapshot_ro(project / "processing-v1" / "ledger.sqlite") as db:
         report = collect(db, received, run_id=run_id)
-    created = queue_message_links(project, run_id, [_draft(e) for e in report["messages"]])["created"]
+    outcome = queue_message_links(project, run_id, [_draft(e) for e in report["messages"]])
+    created, recandidated = outcome["created"], outcome.get("recandidated", 0)
     for entry in report["messages"]:
         del entry["agency_id"]
     target, temporary = outcomes / "unmatched-messages.json", outcomes / ".unmatched-messages.json.tmp"
@@ -389,4 +390,4 @@ def write_run_unmatched(project, run_id, include_created=False):
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(temporary, target)
-    return (report, created) if include_created else report
+    return (report, created, recandidated) if include_created else report
