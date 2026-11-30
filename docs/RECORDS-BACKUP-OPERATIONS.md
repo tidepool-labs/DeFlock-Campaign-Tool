@@ -194,8 +194,8 @@ The evidence is an attestation the operator makes. The library does not authenti
 It is off unless `RECORDS_WRITER_LEASE` names an existing regular file (absolute path; never created). With it set, every
 `records <command>` takes the lease **shared inside its own process** before it runs, so a writer started by
 `docker exec -d` holds it until its own exit; a lease taken only by the launcher would not cover that child.
-`records arrival` is exempt: its coordination state lives in the runtime dir, outside the backup roots, and
-`mark-pending` must queue an arrival that comes in during a window. A writer that
+`records arrival mark-pending` alone is exempt: it must queue an arrival that comes in during a window (every other
+`arrival` subcommand takes the lease). A writer that
 finds the window open exits 75 (`WRITER_LEASE_HELD`); a missing, relative, symlinked or non-regular lease exits 2
 (`WRITER_LEASE_INVALID`). The path must name the same file on both sides of a bind mount.
 
@@ -206,7 +206,8 @@ finds the window open exits 75 (`WRITER_LEASE_HELD`); a missing, relative, symli
 - At the end it writes **one** arrival wake, and only when arrival work is pending: systemd does not re-trigger an
   arrival that was held during the window. The wake creates and removes a dot-file in `R/arrival`, which stamp scans
   ignore. `records writer-lease wake --runtime R` does the same after a fence restores triggers. Without pending work
-  nothing is written.
+  nothing is written. A failed wake never replaces the command's exit code: the summary carries
+  `wake_error: WRITER_LEASE_WAKE_FAILED` and the arrival stays pending for the next run (`wake` alone exits 1).
 - `records writer-lease check --lease L` exits 0 when a writer would be admitted now, 75 when a window holds the lease.
 
 The lease is not quiescence evidence. Writers outside the `records` entry point (the daily mail, other units) still need

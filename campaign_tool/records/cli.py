@@ -118,9 +118,9 @@ def main():
             require()
             return 2
     # Worker-side admission (WP-19-1 slice 4), held for this process's lifetime. Exempt: the lease tool itself, and
-    # arrival coordination, which lives in the runtime dir outside the backup roots and must queue arrivals that come
-    # in during a window (mark-pending) instead of losing them.
-    if args.command not in ("writer-lease", "arrival"):
+    # only `arrival mark-pending`, which must queue an arrival that comes in during a window instead of losing it.
+    exempt = args.command == "writer-lease" or (args.command == "arrival" and args.arguments[:1] == ["mark-pending"])
+    if not exempt:
         from .writer_lease import EXIT_HELD, EXIT_INVALID, HELD, LeaseError, worker_admission
         try:
             worker_admission()

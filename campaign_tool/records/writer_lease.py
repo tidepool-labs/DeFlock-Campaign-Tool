@@ -28,6 +28,7 @@ EXIT_HELD = 75  # EX_TEMPFAIL: try again after the window
 EXIT_INVALID = 2
 HELD = "WRITER_LEASE_HELD"
 INVALID = "WRITER_LEASE_INVALID"
+WAKE_FAILED = "WRITER_LEASE_WAKE_FAILED"
 SCHEMA = "records-writer-lease-v1"
 
 
@@ -79,15 +80,21 @@ def worker_admission(environ=None):
 
 
 def wake(runtime):
-    """One arrival-path wake when arrival work is pending; returns True when written."""
+    """One arrival-path wake when arrival work is pending; True when written. Raises LeaseError(WAKE_FAILED)."""
     from . import arrival
-    if not os.path.isabs(runtime) or not arrival.has_work(runtime):
+    if not os.path.isabs(runtime):
         return False
-    folder = os.path.join(runtime, "arrival")
-    name = os.path.join(folder, ".wake-%d" % os.getpid())
-    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    os.close(fd)
-    os.unlink(name)
+    try:
+        if not arrival.has_work(runtime):
+            return False
+        folder = os.path.join(runtime, "arrival")
+        arrival._check_dir(folder, True)  # mark-pending alone does not create the watched dir
+        name = os.path.join(folder, ".wake-%d" % os.getpid())
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        os.close(fd)
+        os.unlink(name)
+    except (OSError, arrival.ArrivalError):
+        raise LeaseError(WAKE_FAILED) from None
     return True
 
 
@@ -116,9 +123,13 @@ def window(path, command, runtime=None):
         os.close(fd)  # the window ends once the child has exited too
         for sig, handler in previous.items():
             signal.signal(sig, handler)
-    woke = wake(runtime) if runtime is not None else False
-    return code, {"schema": SCHEMA, "action": "window", "exit": code, "woke": woke,
-                  "signals": sorted(set(forwarded))}
+    summary = {"schema": SCHEMA, "action": "window", "exit": code, "woke": False, "signals": sorted(set(forwarded))}
+    if runtime is not None:
+        try:
+            summary["woke"] = wake(runtime)
+        except LeaseError as error:  # never masks the command's exit code; the arrival stays pending for the next run
+            summary["wake_error"] = error.code
+    return code, summary
 
 
 def main(argv=None):
@@ -134,7 +145,11 @@ def main(argv=None):
     probe.add_argument("--lease", required=True)
     args = parser.parse_args(argv)
     if args.action == "wake":
-        print(json.dumps({"schema": SCHEMA, "action": "wake", "woke": wake(args.runtime)}))
+        try:
+            print(json.dumps({"schema": SCHEMA, "action": "wake", "woke": wake(args.runtime)}))
+        except LeaseError as error:
+            print(json.dumps({"schema": SCHEMA, "action": "wake", "woke": False, "code": error.code}))
+            return 1
         return 0
     if args.action == "check":
         try:

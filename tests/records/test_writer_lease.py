@@ -86,9 +86,36 @@ class WriterLease(unittest.TestCase):
 
     def test_arrival_coordination_queues_during_window(self):
         self.holder("ex")
-        code, _ = self.cli("arrival", "mark-pending", "--runtime-dir", str(self.runtime), env={wl.ENV: str(self.lease)})
-        self.assertEqual(code, 0)  # exempt: an arrival during the window is queued, not lost
+        env = {wl.ENV: str(self.lease)}
+        code, _ = self.cli("arrival", "mark-pending", "--runtime-dir", str(self.runtime), env=env)
+        self.assertEqual(code, 0)  # the one exemption: an arrival during the window is queued, not lost
         self.assertTrue(arrival.has_work(str(self.runtime)))
+        out = self.root / "claimed.json"
+        for argv in (("claim", "--runtime-dir", str(self.runtime), "--run-id", "run_20261130T000000Z_0000abcd",
+                      "--out", str(out)), ("take-pending", "--runtime-dir", str(self.runtime)),
+                     ("stamp", "--runtime-dir", str(self.runtime), "--source", "mail", "--ref", "a" * 64)):
+            with self.subTest(sub=argv[0]):
+                self.assertEqual(self.cli("arrival", *argv, env=env)[0], wl.EXIT_HELD)  # other arrival writes leased
+        self.assertFalse(out.exists())
+        self.assertTrue(arrival.has_work(str(self.runtime)))
+        self.assertEqual(os.listdir(self.runtime / "arrival"), [])
+
+    def test_wake_creates_missing_arrival_dir_and_failure_keeps_exit_code(self):
+        bare = self.root / "bare"
+        bare.mkdir(mode=0o700)
+        arrival.mark_pending(str(bare))  # mark-pending alone does not create bare/arrival
+        self.assertFalse((bare / "arrival").exists())
+        code, summary = wl.window(str(self.lease), ["false"], str(bare))
+        self.assertEqual((code, summary["woke"], "wake_error" in summary), (1, True, False))
+        self.assertEqual(os.listdir(bare / "arrival"), [])
+        os.chmod(bare / "arrival", 0o755)  # unsafe watched dir: wake fails, exit code still passes through
+        code, summary = wl.window(str(self.lease), ["sh", "-c", "exit 3"], str(bare))
+        self.assertEqual((code, summary["woke"], summary["wake_error"]), (3, False, wl.WAKE_FAILED))
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            self.assertEqual(wl.main(["wake", "--runtime", str(bare)]), 1)
+        self.assertEqual(json.loads(out.getvalue())["code"], wl.WAKE_FAILED)
+        self.assertTrue(arrival.has_work(str(bare)))  # still pending for the next run
 
     def test_invalid_lease_fails_closed(self):
         link = self.root / "link.lease"
