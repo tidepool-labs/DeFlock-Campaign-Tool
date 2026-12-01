@@ -84,7 +84,7 @@ class RegistryAndDescribeTests(PackTestCase):
         self.assertEqual(pack.describe("s5-engine-switch"), {
             "gate_id": "s5-engine-switch", "stages": ["15"], "title": "Sitting 5 engine switch",
             "required_pins": ["live", "wrapper"], "optional_pins": [],
-            "inputs": ["disk", "evidence", "live", "pair", "wrapper"]})
+            "inputs": ["attended", "disk", "evidence", "live", "pair", "wrapper"]})
         self.assertEqual(pack.describe("s6a-trust-mount")["required_pins"],
                          ["disk_floor_gib", "live_json_sha256", "run_records_sha256"])
         self.assertEqual(pack.describe("s6a-trust-mount")["inputs"],

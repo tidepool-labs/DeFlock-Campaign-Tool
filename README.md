@@ -145,7 +145,9 @@ python3 -m campaign_tool.records requests-import --project PROJECT --tracker MAS
 Add `--apply` to insert missing agencies and requests. The CSV must have an `agency`
 and `request_id` for each row, with unique request IDs; `submitted` (or `submitted_at`)
 and `status` are optional. The request ID becomes the reference used to suggest matches
-from mail subjects. Conflicting identities refuse the whole import. Existing rows are
+from mail subjects. Conflicting identities refuse the whole import, including a request ID
+the ledger already holds under another agency or spelling
+(`tracker_row_N:external_ref_conflict`; fix the tracker's agency name). Existing rows are
 never updated; rerunning with the same tracker adds zero rows. The import does not link
 mail, refresh pending decisions, or write approvals. The next outputs run can suggest
 candidates; each link still needs review.

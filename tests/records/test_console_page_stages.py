@@ -57,8 +57,8 @@ class StagePage(Base):
         # Protect navigation, deterministic table projection and the write-method boundary, not the proof rules.
         proof = self.archive_report(6)
         html = self.get()
-        self.assertIn(("Go-live stages", "/stages"), console_pages.nav_links())
-        self.assertIn('<a href="/stages" aria-current="page">Go-live stages</a>', html)
+        self.assertNotIn(("Go-live stages", "/stages"), console_pages.nav_links())
+        self.assertIn('<title>Go-live stages</title>', html)
         self.assertEqual(re.findall(r"<tr><td>([^<]+)</td>", html), list(golive_stages.STAGES))
         self.assertIn(f'<a href="/run?id={proof}">{proof}</a>', self.row(html, "2"))
         self.assertIn("<td>external: not provable from run reports</td>", self.row(html, "A1"))

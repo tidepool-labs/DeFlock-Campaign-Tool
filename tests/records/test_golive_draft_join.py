@@ -78,6 +78,22 @@ class Pass(Join):
 
 
 class Refusals(Join):
+    def test_contradictory_rows_in_a_sealed_export_emit_no_evidence(self):
+        # A seal authenticates bytes, not uniqueness. Taking the first row can certify a stale placement.
+        for run, filename, key, changes in ((RUN, "queue.json", "id", {"revision": 2}),
+                                            (tcs.RUN2, "mail-drafts.json", "queue_id", {"state": "superseded"})):
+            def conflict(dest):
+                path = dest / "console-model" / filename
+                doc = json.loads(path.read_text())
+                row = next(r for r in doc["rows"] if r[key] == self.approved_id)
+                doc["rows"].append({**row, **changes})
+                path.write_text(json.dumps(doc))
+
+            with self.subTest(filename=filename):
+                name = self.make_export(run, mutate=conflict)
+                self.assertEqual(self.run_cli(name, "ok", 1, "--evidence-row"),
+                                 (2, "EXPORT_UNVERIFIED reason=export_rows_invalid\n"))
+
     def test_c3_reply_row_missing(self):
         # Protects C3. Bug: an unknown id is reported as an unplaced or mismatched reply.
         self.refused(self.make_export(), None, 0, "REPLY_ROW_MISSING", ident="f" * 64)

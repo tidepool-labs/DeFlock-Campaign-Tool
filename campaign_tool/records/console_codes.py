@@ -101,6 +101,8 @@ CODES = {
     "GATES_LEDGER_UNREADABLE": "The records ledger could not be read, so the review gates did not run.",
     "GATE_BLOCKED": "A review gate is blocking some findings until a person decides.",
     "GATE_REVIEW_REQUIRED": "Findings were proposed and are waiting for a person to review them.",
+    "GATE_COMPLETED_THIS_RUN": "Review gate items that were finished during this run.",
+    "GATE_OTHER": "Review gate items that were not finished during this run (done earlier or still waiting).",
     # outputs
     "OUTPUTS_DIGEST_REFUSED": "The usage digest was refused.",
     "OUTPUTS_LEDGER_BUSY": "The records ledger was busy, so this run's outputs were skipped for now.",

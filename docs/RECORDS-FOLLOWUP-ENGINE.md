@@ -72,6 +72,23 @@ What clears it: a person records the determination date in the project's `MASTER
 rebuilt; the state becomes `none` and the clock is read again. An extension or a production date alone does not clear it,
 and `kit-response` does not feed this register.
 
+### Hold while a reply may be waiting to be tied
+
+A message that is not yet tied to a request sits in the approval queue as a pending "tie this message to a request"
+decision. Before queuing drafts, the planner reads every pending tie decision: the choices stored on the decision itself
+(what the console offers) plus the current evidence (`records link-evidence`: sender and ledger receipt date, read-only).
+A request listed by either for any pending tie gets no new reminder or
+formal-notice draft until that tie is decided (approved, rejected or re-tied); the queue summary counts it as
+`skipped_tie_pending` and `records followups plan` prints the same count plus a `held` list naming each held request
+(`agency_key`, `request_id`, `reason`; a recorded-reply hold is listed there too). The match is on the agency and the ledger
+request id (`ledger_request_id` in the register), so a tracker-only row is never held this way. When tie decisions are
+pending but their choices or evidence cannot be read (malformed stored choices - `evidence` must be an object whose
+`candidates` is a list, an empty list being valid, checked before any evidence is recomputed - ledger missing or busy, tracker
+unreadable), every request the ledger knows is held and the summary says `tie_evidence_unavailable: true`. With no pending tie decision the ledger is not opened and
+nothing changes. A draft already queued is never withdrawn or edited. `reminder_status` takes the same `waiting` set and
+shows `A reply may be waiting to be tied; decide that first` (or `Pending message ties could not be checked`); the console
+does not pass it yet, so its reminders list is unchanged in this slice.
+
 ## Tracker proposals
 
 `records tracker-proposals --project P --run-id R --out DIR` proposes tracker cells from agency replies already received. It reads the run's

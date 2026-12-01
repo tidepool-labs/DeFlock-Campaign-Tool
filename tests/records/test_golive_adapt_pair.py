@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool.records import golive_adapt_pair as adapter, golive_evidence, golive_ledger, golive_pair
+from campaign_tool.records import golive_adapt_pair as adapter, golive_evidence, golive_ledger, golive_pair, golive_record
 
 NOW = datetime(2026, 1, 2, 12, tzinfo=timezone.utc)
 OBSERVED = "2026-01-02T10:00:00Z"
@@ -33,7 +33,7 @@ def expected(**changes):
     return value
 
 
-def row(result="pass", codes=("PAIR_MATCH",), *, name="pair.json", raw=None, payload=None):
+def row(result="pass", codes=(), *, name="pair.json", raw=None, payload=None):
     if raw is None:
         raw = json.dumps(payload or report(), sort_keys=True, separators=(",", ":")).encode()
     return {"schema": "records-golive-evidence-v1", "stage": "15", "kind": "live", "result": result,
@@ -132,7 +132,7 @@ class PairCLITests(unittest.TestCase):
             path.write_bytes(raw)
             status, out, err = self.invoke(path, *self.pins(), "--json")
             self.assertEqual((status, json.loads(out), err), (0, [row(name="capture.json", raw=raw)], ""))
-            text = f"15\tlive\tpass\t{OBSERVED}\trecords-golive-pair-report-v1\tPAIR_MATCH\n"
+            text = f"15\tlive\tpass\t{OBSERVED}\trecords-golive-pair-report-v1\t\n"
             self.assertEqual(self.invoke(path, *self.pins()), (0, text, ""))
             self.assertEqual(path.read_bytes(), raw)
 
@@ -209,6 +209,26 @@ class PairCLITests(unittest.TestCase):
                     patch.object(os, "system", side_effect=boom):
                 self.assertEqual(self.invoke(path, *self.pins(), "--json")[0], 0)
             self.assertEqual((sorted(os.listdir(tmp)), path.read_bytes()), before)
+
+    def test_d_json_output_is_accepted_by_golive_record_live(self):
+        """(d): the documented path `golive_adapt_pair --json > F` then `golive_record live F` records the
+        pass row and the ledger reads stage 15 LIVE; a drift row is recorded as a fail (exit 1). Fails if
+        golive_record refuses the adapter's own output (a pass row carrying PAIR_MATCH did: exit 2,
+        "live input pass row carries failure codes", so stage 15 could never be recorded LIVE)."""
+        for payload, status, state in ((report(), 0, "LIVE"), (report(live_sha256=OTHER), 1, "BLOCKED")):
+            with self.subTest(state=state), tempfile.TemporaryDirectory(dir=".") as tmp:
+                saved, adapted, evd = Path(tmp) / "pair.json", Path(tmp) / "live15.json", Path(tmp) / "evd"
+                saved.write_text(json.dumps(payload))
+                evd.mkdir(mode=0o700)
+                out = self.invoke(saved, *self.pins(), "--json")[1]
+                adapted.write_text(out)
+                err = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                    self.assertEqual(golive_record.main(["live", str(adapted), "--evidence", str(evd)]), status)
+                self.assertEqual(err.getvalue(), "")
+                self.assertEqual(golive_evidence.load(evd), json.loads(out))
+                rows = golive_ledger.build([], golive_evidence.load(evd), NOW)
+                self.assertEqual(next(item for item in rows if item["stage"] == "15")["state"], state)
 
 
 class PairLedgerTests(unittest.TestCase):

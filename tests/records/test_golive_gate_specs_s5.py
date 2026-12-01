@@ -25,7 +25,7 @@ LIVE = json.dumps({'engine': f'engine-{ENGINE}'}).encode()
 PINS = {'wrapper': sha256(WRAPPER).hexdigest(), 'live': sha256(LIVE).hexdigest()}
 PASS_CODES = {
     SWITCH: [('sha256_pin', 'GATE_SHA256_MATCH'), ('sha256_pin', 'GATE_SHA256_MATCH'),
-             ('disk_floor_gib', 'GATE_DISK_SUFFICIENT'), ('window', 'GATE_WINDOW_OPEN'),
+             ('disk_floor_gib', 'GATE_DISK_SUFFICIENT'), ('file_present', 'GATE_FILE_PRESENT'),
              ('evidence', 'EVIDENCE_MATCH')],
     BACKUP: [('file_present', 'GATE_FILE_PRESENT'), ('disk_floor_gib', 'GATE_DISK_SUFFICIENT'),
              ('evidence', 'EVIDENCE_MATCH')],
@@ -103,7 +103,8 @@ class GateEvaluationTests(support.GateFixture):
         super().setUp()
         self.files = {'wrapper': self.fixture('wrapper', WRAPPER), 'live': self.fixture('live', LIVE),
                       'disk': self.fixture('disk', f'Avail\n{FLOOR}\n'.encode()),
-                      'quiescence': self.fixture('quiet', b'synthetic quiescence capture\n')}
+                      'quiescence': self.fixture('quiet', b'synthetic quiescence capture\n'),
+                      'attended': self.fixture('attended', b'synthetic attended session record\n')}
         pair = golive_pair.inspect(self.files['wrapper'], self.files['live'])
         self.files['pair'] = self.fixture('pair.json', json.dumps(pair).encode())
 
@@ -132,7 +133,7 @@ class GateEvaluationTests(support.GateFixture):
             files['evidence'] = self.files['disk']
         for name in unavailable:
             files.pop(name)
-        consulted = {SWITCH: {'wrapper', 'live', 'disk'}, BACKUP: {'quiescence', 'disk'}, UNITS: set()}[gate_id]
+        consulted = {SWITCH: {'wrapper', 'live', 'disk', 'attended'}, BACKUP: {'quiescence', 'disk'}, UNITS: set()}[gate_id]
         codes = list(PASS_CODES[gate_id])
         outcomes = changes or {}
         # The evaluator reads pair JSON only for a fresh passing rehearsal.
@@ -221,14 +222,27 @@ class GateEvaluationTests(support.GateFixture):
                                     changes={i: ('unknown', 'GATE_DISK_UNPARSED')})
         self.assert_receipt(BACKUP, [self.row('19')], unavailable=('quiescence',), changes={0: MISSING})
 
-    def test_c3_pacific_window(self):
-        """C3: both the Thursday selector and Pacific minute bounds must apply."""
-        last_minute = NOW + timedelta(minutes=9)
-        self.assert_receipt(SWITCH, [self.row('15')], now=last_minute)
-        for delta in (timedelta(minutes=-1), timedelta(minutes=10), timedelta(days=1)):
+    def test_c3_attended_session_replaces_the_weekday_window(self):
+        """C3: any day and time passes with the attended record; without it the switch is NO-GO."""
+        self.assertNotIn('window', [c['type'] for c in pack.GATES[SWITCH]['checks']])
+        # Sunday 13:30, Monday 10:30 and Thursday 10:10 Pacific were all outside the old slot.
+        for delta in (timedelta(days=3, hours=3, minutes=30), timedelta(days=4, minutes=30),
+                      timedelta(minutes=10), timedelta(minutes=-1)):
             with self.subTest(delta=delta):
-                self.assert_receipt(SWITCH, [self.row('15')], now=NOW + delta,
-                                    changes={3: ('fail', 'GATE_WINDOW_CLOSED')})
+                self.assert_receipt(SWITCH, [self.row('15', age=timedelta(hours=1) - delta)], now=NOW + delta)
+                self.assert_receipt(SWITCH, [self.row('15', age=timedelta(hours=1) - delta)], now=NOW + delta,
+                                    unavailable=('attended',), changes={3: MISSING})
+        folder = self.root / 'attended-folder'
+        folder.mkdir()
+        self.assert_receipt(SWITCH, [self.row('15')], replace={'attended': folder}, changes={3: MISSING})
+
+    def test_c3_attended_record_never_stands_in_for_another_check(self):
+        """C3: the attended record keeps disk and rehearsal freshness in force (pins: test_c3_pair_pins)."""
+        low = self.fixture('low-disk-attended', f'Avail\n{FLOOR - 1}\n'.encode())
+        self.assert_receipt(SWITCH, [self.row('15')], replace={'disk': low},
+                            changes={2: ('fail', 'GATE_DISK_BELOW_FLOOR')})
+        self.assert_receipt(SWITCH, [self.row('15', age=timedelta(days=8))],
+                            changes={4: ('fail', 'EVIDENCE_STALE')})
 
     def test_c3_each_rehearsal_requires_qualification(self):
         """C3: no passing sibling, unrelated proof, or old/wrong-engine run may stand in."""

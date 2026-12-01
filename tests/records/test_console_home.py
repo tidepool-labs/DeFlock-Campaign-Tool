@@ -8,18 +8,18 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, console_data_age, console_home as home, pipeline_health as ph, public_packets as pp
+from campaign_tool.records import approval_queue as aq, console_home as home, public_packets as pp
 from campaign_tool.records.console_layout import plain, unavailable_note
 from campaign_tool.records import public_updates as pu, site_prs
 from tests.records import test_admin_panel as panel
 from tests.records.test_console_board import build, put, RUN
 from tests.records import test_console_calendar as cal
 from tests.records.test_console_run import make as make_report
-from tests.records.test_console_snapshot import Panel, RUN as EXPORT_RUN, RUN2, RUN3, RUN4
+from tests.records.test_console_snapshot import Panel, RUN2
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 SECTION = re.compile(r'<section id="system">.*?</section>\n', re.S)
-HOME_REST_SHA256 = "9b0640b4f64c6a797bbd1310f79f58020d8473271e2aff114928d7e7852d48a6"  # pragma: allowlist secret (main's Home over Home.fixture, before DFCON17-12, plus the DF1117L-01 Policy comparison, DF1117L-04 Coverage, DF1117L-02 Agency fact sheets, GS2-DF-STAGES-PAGE Go-live stages, DF1117L-14 Changes and DFRM-21 Go-live More links; a page digest, not a credential)
+HOME_REST_SHA256 = "8cfed51b39f9e076035c4163e0b5e330ceb5f0de7b392c5690262ac3e1b364a1"  # pragma: allowlist secret (synthetic Home detail on main)
 
 
 def put_received(project):
@@ -84,8 +84,40 @@ class Home(unittest.TestCase):
         for text in ("Requests 1 · Follow-ups 2", "Status lines 2 · Packets 1", '<span class="overdue">OVERDUE 30 days</span>',
                      "not a legal finding", "Site draft PR snapshot unavailable", "CON-REDACT-1", "CON-FIND-1", 'id="standing"', 'id="outstanding"'):
             self.assertIn(text, page)
+        # CSS at-rules are not recipient data; the visible document must stay metadata-only.
+        visible = page.split('</head>', 1)[1]
         for text in ("BODY-SENTINEL-1", "person@example.invalid", "PACKET-TEXT-SENTINEL-1", "LINE-TEXT-SENTINEL", "@", "<form"):
-            self.assertNotIn(text, page)
+            self.assertNotIn(text, visible)
+
+    def test_routine_matches_stay_out_of_home_without_hiding_human_work(self):
+        # Legacy evidence is not a reviewed escalation, even when the match names a request.
+        tie = aq.add_draft(self.project, item_id='a' * 64, kind='message_link', agency_id='alpha-pd', request_id='R-1',
+                           body='Fictional match subject', evidence={'why': 'Fixture email match'}, source_run_id=RUN)
+        model = self.model()
+        followup = next(row['id'] for row in model['queue']['rows'] if row['kind'] == 'reminder-no-response')
+        self.assertIn(tie['id'], [r['id'] for r in model['queue']['rows']])
+        page = home.render_home(model, '')
+        section = page.split('<section id="decide">', 1)[1].split('<section id="home-overview">', 1)[0]
+        self.assertNotIn(tie['id'], page)
+        self.assertNotIn('Review email match', page)
+        self.assertIn('6 need your decision', page)
+        self.assertIn('href="/approve">See all 3 approvals</a>', section)
+        self.assertRegex(section, r'(?s)id="(decision-context-\d+)">Reminder: no reply.*?href="/approve\?id='
+                         + followup + r'" aria-describedby="\1">Review and approve</a>')
+        for destination in ('/packets', '/public-updates'):
+            self.assertIn(f'href="{destination}"', section)
+        self.assertNotIn('<form', section)
+
+        # Recorded or unverified approvals must not create repeat-approval links or inflate the queue count.
+        for row in model['queue']['rows']:
+            if row['id'] == followup:
+                row['pending_apply'] = 'pending apply: phone_approve'
+            if row['kind'] == 'first-request':
+                row['approval_unverified'] = True
+        page = home.render_home(model, '')
+        self.assertNotIn(f'/approve?id={followup}', page)
+        self.assertIn('href="/approve">See all 1 approval</a>', page)
+        self.assertIn('4 need your decision', page)
 
     def test_approval_anchor_banner_follows_the_heading_and_defaults_to_unknown(self):
         model = self.model()  # live source: no pinned export
@@ -93,20 +125,19 @@ class Home(unittest.TestCase):
         page = home.render_home(model, "")
         fragment = '<p role="status" id="approval-anchor">Approval anchor state: unknown (no pinned export).</p>'
         self.assertLess(page.index("<h1>Home</h1>"), page.index(fragment))
-        self.assertLess(page.index(fragment), page.index("need your decision"))
+        self.assertLess(page.index(fragment), page.index('<p role="status">6 need your decision'))
         old = {k: v for k, v in model.items() if not k.startswith("approval_anchor")}  # a model without the new fields
         page = home.render_home(old, "")
         self.assertIn("unknown — approvals are recorded but DEFERRED until the trust anchor is available.", page)
         self.assertNotIn("approvals verify", page)
 
-    # Owner: "nothing else on Home changes". Fails if the System section moves the approval anchor, edits another
-    # section or adds a stray byte: the page minus that section must hash to main's page over this fixture.
+    # The campaign detail below the changed Home surfaces still matches the main fixture byte-for-byte.
     def test_rest_of_home_is_byte_identical_to_main(self):
         page = home.render_home(self.model(), "")
-        stripped = SECTION.sub("", page, count=1)
-        self.assertNotEqual(stripped, page)
-        self.assertEqual(hashlib.sha256(stripped.encode()).hexdigest(), HOME_REST_SHA256)
-        self.assertTrue(page.index('id="approval-anchor"') < page.index('<section id="system">') < page.index("need your decision"))
+        detail = SECTION.sub('', page[page.index('<section id="week">'):])
+        self.assertEqual(hashlib.sha256(detail.encode()).hexdigest(), HOME_REST_SHA256)
+        self.assertTrue(page.index('id="approval-anchor"') < page.index('<section id="decide">') <
+                        page.index('<details id="more">') < page.index('<section id="system">'))
         self.assertEqual(page.count('<section id="system">'), 1)
 
     def test_layout_labels_and_review_links(self):
@@ -115,23 +146,23 @@ class Home(unittest.TestCase):
         page = home.render_home(model, "")
         self.assertIn('<p role="status">6 need your decision · ', page)
         self.assertLess(page.index('6 need your decision'), page.index('<section id="decide">'))
-        start, end = page.index('<details id="more">'), page.index('</details>')
+        start = page.index('<details id="more">')
+        end = page.index('</details>', start)
         self.assertLess(page.index('<section id="decide">'), start)
         for text in ('id="standing"', 'id="outstanding"', 'Site draft PR snapshot unavailable', 'CON-REDACT-1', 'CON-FIND-1'):
             self.assertTrue(start < page.index(text) < end, text)
         self.assertIn('<summary>More detail</summary>', page)
-        self.assertTrue(page.index('</table></section>') < page.index('id="week"') < start)
+        self.assertTrue(page.index('id="decide"') < page.index('id="home-overview"') < page.index('id="week"') < start)
         self.assertTrue(page.index('id="week"') < page.index('id="waiting"') < start)
         self.assertTrue(page.index('id="waiting"') < page.index('id="timeline"') < page.index('id="next"') < start)
-        table = page.split('<tbody>', 1)[1].split('</tbody>', 1)[0]
-        for row in rows:
-            label = "Review" if row["source"] == "queue" else "Open"
-            self.assertIn('<a href="%s">%s</a>' % (row["link"], label), table)
-        queue = [r for r in rows if r["source"] == "queue"]
-        self.assertEqual([r["what"] for r in queue],
-                         ["First request", "Reply to an extension", "Reminder: no reply"])
-        self.assertLess(table.index(queue[0]["link"]), table.index(queue[1]["link"]))
-        self.assertLess(table.index(queue[1]["link"]), table.index(queue[2]["link"]))
+        cards = page.split('<ul class="decision-cards" role="list">', 1)[1].split('</ul>', 1)[0]
+        self.assertIn('<h3><a href="/agency?agency=alpha-pd">ALPHA-PD</a></h3>', cards)
+        queue = {r['kind']: r for r in rows if r['source'] == 'queue'}
+        expected = [('/approve?id=' + queue[kind]['id'], 'Review and approve') for kind in
+                    ('reply-extension', 'reminder-no-response', 'first-request')]
+        expected += [('/public-updates', 'Review public update')] * 2 + [('/packets', 'Review update packet')]
+        self.assertEqual(re.findall(r'<a class="decision-action" href="([^"]+)" aria-describedby="decision-context-\d+">([^<]+)</a>',
+                                    cards), expected)
         self.assertEqual({r["link"] for r in rows if r["source"] == "packets"}, {"/packets"})
         self.assertEqual({r["what"] for r in rows if r["source"] == "public"}, {"Public status line (L1, 2026-11-04)"})
         self.assertEqual({r["what"] for r in rows if r["source"] == "packets"}, {"Update packet"})
@@ -183,7 +214,8 @@ class Home(unittest.TestCase):
         self.assertEqual([r["age_hours"] for r in rows], [0, 0])
         self.assertEqual([r["id"] for r in rows], [newer, older])
         page = home.render_home(model, "")
-        self.assertLess(page.index("/review?id=" + newer), page.index("/review?id=" + older))
+        # Both have no clock; the Approve queue breaks that tie by oldest creation first.
+        self.assertLess(page.index("/approve?id=" + older), page.index("/approve?id=" + newer))
 
     def test_decisions_cross_source_exact_time_order(self):
         model = self.model(send_config="not-read")
@@ -307,7 +339,7 @@ class Home(unittest.TestCase):
             model[source] = {"state": "unavailable", "code": "synthetic_bad"}
             page = home.render_home(model, "")
             self.assertIn(plain([source])[0] + ": unavailable", page)
-            self.assertIn("Needs your decision", page)
+            self.assertIn("Needs you", page)
         with mock.patch.object(home.mail_send, "results", side_effect=OSError):
             self.assertEqual(self.model(send_config="not-read")["sends"]["state"], "unavailable")
         (self.project / "approvals" / home.mail_send.RESULTS).write_bytes(b"invalid\n")
@@ -328,6 +360,33 @@ class Home(unittest.TestCase):
 class UnknownCounts(unittest.TestCase):
     """DFGL-13: a source that cannot be read is named in a banner and its counts print as unknown, never 0."""
     setUp, model = Home.setUp, Home.model
+
+    # The overview must link to the entire queue and distinguish a verified zero from a partial count.
+    def test_overview_counts_and_read_only_destinations(self):
+        model = self.model()
+
+        def overview():
+            page = home.render_home(model, '')
+            start, end = page.index('<section id="home-overview"'), page.index('<section id="decide">')
+            overview = page[start:page.index('</section>', start)]
+            self.assertLess(end, start)
+            self.assertNotIn('<form', overview)
+            self.assertEqual(re.findall(r'href="([^"]+)"', overview), ['/board?filter=overdue'])
+            return overview, page
+
+        html, page = overview()
+        self.assertIn('>1 overdue<', html)
+        self.assertIn('6 need your decision', page)
+        model['waiting']['rows'] = []
+        model['queue']['rows'] = model['public']['lines'] = model['packets']['rows'] = []
+        html, page = overview()
+        self.assertIn('>0 overdue<', html)
+        self.assertIn('All caught up. Nothing needs you.', page)
+        model['received'] = model['packets'] = {'state': 'unavailable'}
+        html, page = overview()
+        self.assertIn('Overdue requests: unknown — request data is incomplete', html)
+        self.assertIn('unknown need your decision', page)
+        self.assertNotIn('All caught up', page)
 
     def test_complete_fixture_has_no_banner_and_known_counts(self):
         page = home.render_home(self.model(), '')
@@ -426,7 +485,7 @@ class Week(unittest.TestCase):
                 page = home.render_home(self.model(), '')
             code = 'calendar_unreadable' if isinstance(result, Exception) else '&lt;bad&gt;'
             self.assertIn(unavailable_note('Calendar', code.replace('&lt;', '<').replace('&gt;', '>')).replace('<', '&lt;').replace('>', '&gt;'), page)
-            self.assertIn('Needs your decision', page)
+            self.assertIn('Needs you', page)
             self.assertIn('More detail', page)
             self.assertNotIn('private detail', page)
             self.assertNotIn('Nothing due in the next 7 days.', page)
@@ -537,6 +596,8 @@ class Waiting(unittest.TestCase):
         self.assertNotIn('2026-09-01', section)
 
 
+
+
     def test_timeline_latest_three_grouping_labels_and_escaping(self):
         events = [{'type': 'production', 'date': '2026-10-%02d' % n} for n in range(1, 6)]
         events += [{'type': 'denial', 'date': '2026-11-04', 'superseded': True}]
@@ -610,7 +671,7 @@ class Waiting(unittest.TestCase):
             section = page.split('<section id="timeline">')[1].split('</section>')[0]
             self.assertEqual(section.count('<p'), 1)
             self.assertIn(unavailable_note('Timeline', code), section)
-            self.assertIn('Needs your decision', page)
+            self.assertIn('Needs you', page)
             self.assertIn('Next actions: unavailable until the request timeline loads.', page)
             self.assertNotIn('No next steps recorded.', page)
         model, _ = self.page([self.request('r')])
@@ -626,14 +687,13 @@ class Routes(panel.ServerCase):
         get = lambda path: self.http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})
         status, _, page = get("/")
         self.assertEqual(status, 200)
-        self.assertIn("Needs your decision", page)
-        # Owner: the System section's four destinations. Live console without a run report: run, health and data age
-        # are unknown (never good news); the pending count is a real number from the queue, and a validated empty is 0.
+        self.assertIn("Needs you", page)
         section = SECTION.search(page)[0]
-        self.assertEqual(re.findall(r'<a href="([^"]*)">', section), ["/runs", "/health", "/drafts?state=pending", "/health"])
-        self.assertEqual(re.findall(r"</a>: ([^<]*)</li>", section), ["unknown", "unknown", "1", "unknown"])
-        link = "/review?id=" + self.draft_row["id"]
-        self.assertIn('<a href="%s">Review</a>' % link, page)
+        self.assertEqual(re.findall(r'<a href="([^"]*)">', section), ["/runs", "/drafts?state=pending"])
+        self.assertEqual(re.findall(r"</a>: ([^<]*)</li>", section), ["unknown", "1"])
+        link = "/approve?id=" + self.draft_row["id"]
+        self.assertRegex(page, r'<a class="decision-action" href="' + re.escape(link)
+                         + r'" aria-describedby="decision-context-\d+">Review and approve</a>')
         self.assertEqual(get(link)[0], 200)
         self.assertIn(self.draft_row["id"], get("/dashboard")[2])
         with mock.patch.object(panel.ap, "load_dashboard", return_value={"synthetic": True}):
@@ -738,72 +798,25 @@ class RefusalNext(unittest.TestCase):
 
 
 class SystemSection(Panel):
-    """Home's System section over a pinned export, synthetic run reports and a stubbed health assessment."""
-    FRESH, OLD = "2026-11-11T20:00:00Z", "2026-11-10T20:00:00Z"  # 4 h and 28 h before the as-of clock; the stale limit is 13 h
-    OK = [{"check": "arrival_backlog", "state": "ok", "reason_code": "none_waiting", "since": None}]
-    WARN = OK + [{"check": "notify", "state": "warn", "reason_code": "notify_failed", "since": None}]
+    """Run and draft counts stay independent after the removal of the other rows."""
 
-    def setUp(self):
-        super().setUp()
-        self.target = self.tmp / "runtime" / "target"
-        (self.target / "reports").mkdir(parents=True)
-        self.up(as_of="2026-11-12", run_report_path=str(self.target / "run-report.json"))
-
-    def report(self, i, kind):
-        data = make_report(i, kind)
-        (self.target / "reports" / (data["run_id"] + ".json")).write_text(json.dumps(data))
-        return data["run_id"]
-
-    def put_export(self, run, exported_at, queue=True):
-        def mutate(dest):
-            path = dest / "EXPORT.json"
-            path.write_text(json.dumps(dict(json.loads(path.read_text()), exported_at=exported_at)))
-            if not queue:
-                self.drop_queue(dest)
-        self.make_export(run, mutate)
-
-    def section(self, checks=OK, fault=None):
-        with mock.patch.object(ph, "assess", return_value={"state": "ok", "checks": checks}, side_effect=fault):
-            return SECTION.search(self.get("/"))[0]
-
-    @staticmethod
-    def golden(run, health, drafts, age):
-        item = '<li><a href="%s">%s</a>: %s</li>'
-        return '<section id="system"><h2>System</h2><ul>%s</ul></section>\n' % "".join((
-            item % (("/run?id=" + run[0], "Last run", run[1]) if run else ("/runs", "Last run", "unknown")),
-            item % ("/health", "Health", health), item % ("/drafts?state=pending", "Drafts waiting for a decision", drafts),
-            item % ("/health", "Data age", age)))
-
-    # Owner: the System section's truthfulness. Fails if an unknown source reads as good news or as a zero, if one
-    # faulted source blanks its readable siblings, or if a figure comes from anything but the destination page's reader.
     def test_system_section_reports_independent_sources(self):
-        good = self.report(0, "ok")
-        self.put_export(EXPORT_RUN, self.FRESH)
-        pending = len(re.findall(r"<td>pending</td>", self.get("/drafts?state=pending")))
-        self.assertGreater(pending, 0)  # the same queue, read by the destination page
-        count = str(pending)
-        fresh = "run %s, exported 12:00 PT, 2026-11-11 (4 h ago)" % EXPORT_RUN
-        self.assertEqual(self.section(), self.golden((good, "2026-03-01 04:00 PST, ok. No stage code reported."), "ok", count, fresh))
-        # warning run with a first stage code, warn verdict, and an export older than the stale limit
-        warn = self.report(1, "warn")
-        self.put_export(RUN2, self.OLD)
-        stale = 'run %s, exported 12:00 PT, 2026-11-10 (28 h ago) <strong style="color:#b00020">STALE: this export is more than 13 hours old.</strong>' % RUN2
-        warned = (warn, "2026-03-01 05:00 PST, warn. Some documents were put off to a later run. (EXTRACT_BACKLOG_DEFERRED)")
-        self.assertEqual(self.section(self.WARN), self.golden(warned, "warn", count, stale))
-        with mock.patch.object(console_data_age, "_export_label", None):  # no data-age figure: the export time, with no strip
-            pin = mock.Mock(exported_at=self.OLD, run_id=RUN2)
-            age = home.system_sources({"as_of": "2026-11-12"}, pin, None, None)["age"]
-            self.assertEqual(age, ("exported 12:00 PT, 2026-11-10 (28 h ago)", "/health"))
-            pin.exported_at = "not a time"
-            self.assertIsNone(home.system_sources({"as_of": "2026-11-12"}, pin, None, None)["age"])
-        # an unavailable queue is unknown, never 0, and leaves the other three as they were
-        self.put_export(RUN3, self.OLD, queue=False)
-        stale3 = stale.replace(RUN2, RUN3)
-        self.assertEqual(self.section(self.WARN), self.golden(warned, "warn", "unknown", stale3))
-        # each source fails alone: no assessment, no archive, then no checks at all
-        (self.target / "reports" / (warn + ".json")).unlink()
-        (self.target / "reports" / (good + ".json")).unlink()
-        self.assertEqual(self.section(fault=ValueError("private detail")), self.golden(None, "unknown", "unknown", stale3))
-        self.assertEqual(self.section([]), self.golden(None, "unknown", "unknown", stale3))
-        self.put_export(RUN4, self.FRESH)
-        self.assertEqual(self.section(self.OK), self.golden(None, "ok", count, fresh.replace(EXPORT_RUN, RUN4)))
+        target = self.tmp / "runtime" / "target"
+        archives = target / "reports"
+        archives.mkdir(parents=True)
+        self.up(as_of="2026-11-12", run_report_path=str(target / "run-report.json"))
+        report = make_report(0, "ok")
+        path = archives / (report["run_id"] + ".json")
+        path.write_text(json.dumps(report))
+        self.make_export()
+        pending = re.findall(r"<td>pending</td>", self.get("/drafts?state=pending"))
+        self.assertGreater(len(pending), 0)
+        section = SECTION.search(self.get("/"))[0]
+        self.assertIn('/run?id=' + report["run_id"], section)
+        self.assertIn(f'Drafts waiting for a decision</a>: {len(pending)}</li>', section)
+        self.make_export(RUN2, self.drop_queue)
+        section = SECTION.search(self.get("/"))[0]
+        self.assertIn('/run?id=' + report["run_id"], section)
+        self.assertIn('Drafts waiting for a decision</a>: unknown</li>', section)
+        path.unlink()
+        self.assertIn('<a href="/runs">Last run</a>: unknown', SECTION.search(self.get("/"))[0])

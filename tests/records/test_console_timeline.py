@@ -105,8 +105,8 @@ class TimelinePage(Base):
         self.assertIn("<td>DATED</td>", next(r for r in rows if "same day</td>" in r))
         self.assertIn("arithmetic on our records, not a legal finding", body)
         self.assertIn("OVERDUE (COMPUTED, basis DATED): " + tl.OVERDUE_LABEL, body)
-        self.assertEqual(re.findall(r'aria-current="page">([^<]*)<', body), ["Timeline"])
-        self.assertIn('<a href="/timeline" aria-current="page">Timeline</a>', body)
+        self.assertEqual(re.findall(r'aria-current="page">([^<]*)<', body), ["Messages"])
+        self.assertIn('<a href="/timeline" aria-current="page">Messages</a>', body)
         # Each filter on its own, then together.
         self.assertEqual(len(self.rows(get, "/timeline?agency=" + urllib.parse.quote(GAMMA, safe=""))[0]), 2)
         self.assertEqual(len(self.rows(get, "/timeline?kind=call")[0]), 4)
@@ -240,9 +240,9 @@ class TimelinePage(Base):
         self.assertEqual(basis, {"DATED|manual promise noted", "INFERRED|register promise", "INFERRED|stated in a letter"})
 
     def test_nav_timeline_link_points_at_the_page_and_home_keeps_its_section(self):
-        self.assertIn(("Timeline", "/timeline"), layout.LINKS)
+        self.assertIn(("Messages", "/timeline"), layout.LINKS)
         write(self.project, mixed())
         status, body = self.live()("/")
         self.assertEqual(status, 200)
         self.assertIn('<section id="timeline">', body)
-        self.assertIn('<a href="/timeline">Timeline</a>', body)
+        self.assertIn('<a href="/timeline">Messages</a>', body)

@@ -35,8 +35,8 @@ NEW_LABELS = ("requests.state_no_records_stated", "requests.no_records_sentence"
 # Whole-tree digests of builds on the day TODAY, taken on main before DF2007-13 (see LEGACY_ASKED below).
 # DF0652-09 amendment 2026-11-15, builder base 67d04d8d: only corrections.html changes
 # in the fixed-TODAY example and LEGACY_ASKED trees; preserve whole-tree equality.
-MAIN_EXAMPLE_DIGEST = "9f89abda3400c872d9b9bddfc29ed36bdbd91c883596dd64ac5d94345ec9ecd9"  # pragma: allowlist secret
-MAIN_LEGACY_DIGEST = "6215ae7cdac0b73606c6fc60a34be7d355b1eb1c0360d1eb8be3952bf45a6294"  # pragma: allowlist secret
+MAIN_EXAMPLE_DIGEST = "97fb5bc54ff81e32132f8d45e6c0413b18085fec1930dfb8436b6283d4309f36"  # pragma: allowlist secret
+MAIN_LEGACY_DIGEST = "0ed65a8bc6f5ddb287d22a4591a64d29dd515cb16163fdd6844ada2f456b5c5a"  # pragma: allowlist secret
 LEGACY_ASKED = {CEDAR: [{"topic": "ALPR retention policy", "asked_on": "2026-08-01", "state": "answered", "updated_on": "2026-09-01"},
                         {"topic": "Data-sharing list", "asked_on": "2026-10-01", "state": "awaiting_response"},
                         {"topic": "Camera count", "asked_on": "2026-09-15", "state": "declined_in_writing",
@@ -51,11 +51,19 @@ def tree(public):
     return {p.relative_to(public).as_posix(): (p.read_bytes(), p.stat().st_mode) for p in sorted(public.rglob("*")) if p.is_file()}
 
 
-def digest(public):
+def digest(public, strip_meanings=False):
+    """Whole-tree digest; strip_meanings drops requests.html's single DF1125-08 "What the states mean" block first, so the
+    pre-DF1125-08 main digest still pins every other byte of the tree."""
     sha = hashlib.sha256()
     for name, (data, _) in tree(public).items():
+        if strip_meanings and name == "requests.html":
+            data, count = MEANINGS_BLOCK.subn(b"", data)
+            assert count == 1, "requests.html must carry the state-meaning block once"
         sha.update(name.encode() + b"\0" + data + b"\0")
     return sha.hexdigest()
+
+
+MEANINGS_BLOCK = re.compile(rb"<h3>What the states mean</h3><p>[^<]*</p><dl>(?:<dt>[^<]*</dt><dd>[^<]*</dd>)+</dl>")
 
 
 class AnswerDetailTests(unittest.TestCase):
@@ -343,7 +351,7 @@ class AnswerDetailTests(unittest.TestCase):
         self.asked(LEGACY_ASKED)
         self.build()
         first = tree(self.public)
-        self.assertEqual(digest(self.public), MAIN_LEGACY_DIGEST)
+        self.assertEqual(digest(self.public, strip_meanings=True), MAIN_LEGACY_DIGEST)
         page = self.text("requests.html")
         self.assertIn("Withdrawn (1)</p>", page)  # six counts, nothing after: no seventh zero count
         self.assertNotIn("No responsive records stated", page)

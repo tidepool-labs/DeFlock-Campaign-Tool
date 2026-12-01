@@ -296,10 +296,10 @@ def _legend(model):
     return OTHER_LEGEND % c.law_package
 
 
-def _head(title, model):
+def _head(title, model, *, page_style=""):
     notes = ['<p class="diag" role="status">%s</p>' % esc(console_layout.unavailable_note(*console_layout.plain([k]), s.get("code")))
              for k, s in sources(model).items() if s["state"] != "ok"]
-    return [console_layout.start(title, "Agencies"),
+    return [console_layout.start(title, "Requests", page_style=page_style),
             "<h1>%s</h1>" % esc(title), "<p>Run %s. %s Nothing is fetched, sent or published.</p>" % (
                 esc(model["run_id"]), esc(LABEL))] + _campaign_note(model) + notes
 
@@ -323,8 +323,48 @@ def _ago(days):
     return "no contact recorded" if days is None else ("today" if days == 0 else "%d days ago" % days)
 
 
+BOARD_STYLE = """
+.board-filters{display:flex;flex-wrap:wrap;gap:.35rem;margin:1rem 0}
+.board-filters a,.board-filters strong{display:inline-flex;align-items:center;min-height:44px;
+ padding:.35rem .7rem;border:1px solid #9aafbd;border-radius:.4rem;margin:0}
+.board-filters strong{background:#174b76;color:white}
+.board-cards,.board-cards-heading{display:none}
+@media(max-width:699px){
+ main .board-table{display:none}
+ .board-cards-heading{display:block;font-size:1.1rem;margin:.8rem 0 .55rem}
+ .board-cards{display:grid;gap:.75rem;list-style:none;margin:0;padding:0}
+ .board-cards li{padding:.7rem .85rem;border:1px solid #b7c7d3;border-radius:.6rem;background:#f7fafc}
+ .board-cards h3{font-size:1.05rem;margin:0}
+ .board-cards dl{display:grid;grid-template-columns:minmax(0,6.5rem) minmax(0,1fr);gap:.15rem .6rem;margin:.25rem 0}
+ .board-cards dt{font-weight:600}.board-cards dd{margin:0}
+ .board-cards summary{cursor:pointer;color:#174b76;font-weight:600}
+}
+"""
+
+
+def _board_cells(row):
+    overdue = "; ".join(row["overdue"]) or ("clock unknown" if row["clock_unknown"] else "")
+    agency = urllib.parse.quote(row["agency_key"] or "", safe="")
+    due = "%s (%s)" % (row["due"], BASIS_WORD.get(row["basis"], "UNKNOWN")) if row["due"] else "unknown"
+    return {
+        "Agency": '<a href="/agency?agency=%s">%s</a>' % (esc(agency), esc(row["agency"])),
+        "Request": esc(row["request_id"]), "Tier 1 (logs / audits)": esc(row["tier1"]),
+        "Stage": esc(row["stage"]), "Received": _received_cell(row), "Last contact": esc(_ago(row["last_contact_days"])),
+        "Statutory due": esc(due), "Promised": esc(row["promised"] or ""), "Overdue": esc(overdue),
+        "Next action": esc(row["next_action"]), "Owner": esc(row["owner"]),
+    }
+
+
+def _board_card(cells):
+    primary = ("Request", "Stage", "Next action", "Owner", "Statutory due", "Overdue")
+    def fields(keys):
+        return "".join('<dt>%s</dt><dd>%s</dd>' % (esc(label), cells[label] or "&mdash;") for label in keys)
+    return ('<li><h3>%s</h3><dl>%s</dl><details><summary>Request details</summary><dl>%s</dl></details></li>'
+            % (cells["Agency"], fields(primary), fields(k for k in cells if k != "Agency" and k not in primary)))
+
+
 def render_board(model, today, which="all"):
-    out = _head("Board: every request, every agency", model)
+    out = _head("Requests", model, page_style=BOARD_STYLE)
     missing = console_layout.plain(k for k, s in sources(model).items() if s["state"] != "ok")
     if missing:
         out.insert(1, console_layout.sources_banner(missing))
@@ -332,29 +372,24 @@ def render_board(model, today, which="all"):
         return "\n".join(out + ["<p>No timeline for this run, so no requests can be listed.</p></main></body></html>"]) + "\n"
     rows = board_rows(model, today)
     c = counters(model, rows, today)
-    out.append('<p role="status">Requests: %d. Overdue: %d. Drafts pending: %d. Links expiring within %d days: %s.</p>' % (
+    out.append('<p role="status">All requests: %d. Overdue: %d. Drafts pending: %d. Links expiring within %d days: %s.</p>' % (
         c["requests"], c["overdue"], c["drafts_pending"], EXPIRING_DAYS,
         "unavailable" if c["links_expiring_14d"] is None else c["links_expiring_14d"]))
-    out.append('<nav aria-label="Filters">%s</nav>' % " ".join(
-        ("<strong>%s</strong>" % esc(t)) if k == which else '<a href="/board?filter=%s">%s</a>' % (k, esc(t))
-        for k, t in FILTERS.items()))
-    shown = [r for r in rows if keep(r, which)]
+    out.append('<nav class="board-filters" aria-label="Filters">%s</nav>' % " ".join(
+        ('<strong aria-current="page">%s</strong>' % esc(t)) if k == which else
+        '<a href="/board?filter=%s">%s</a>' % (k, esc(t)) for k, t in FILTERS.items()))
+    shown = [_board_cells(r) for r in rows if keep(r, which)]
     if not shown:
         out.append("<p>No requests match this filter.</p>")
     else:
-        head = ("Agency", "Request", "Tier 1 (logs / audits)", "Stage", "Received", "Last contact", "Statutory due", "Promised",
-                "Overdue", "Next action", "Owner")
-        out.append("<table><caption>Requests, needs action first</caption><thead><tr>%s</tr></thead><tbody>" % "".join(
-            '<th scope="col">%s</th>' % esc(h) for h in head))
-        for r in shown:
-            overdue = "; ".join(r["overdue"]) or ("clock unknown" if r["clock_unknown"] else "")
-            cells = ['<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(r["agency_key"] or "", safe="")),
-                                                               esc(r["agency"])),
-                     esc(r["request_id"]), esc(r["tier1"]), esc(r["stage"]), _received_cell(r),
-                     esc(_ago(r["last_contact_days"])),
-                     esc("%s (%s)" % (r["due"], BASIS_WORD.get(r["basis"], "UNKNOWN")) if r["due"] else "unknown"),
-                     esc(r["promised"] or ""), esc(overdue), esc(r["next_action"]), esc(r["owner"])]
-            out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells))
+        out.append('<h2 class="board-cards-heading" id="board-card-title">Requests, needs action first</h2>')
+        out.append('<ul class="board-cards" aria-labelledby="board-card-title" role="list">')
+        out.extend(_board_card(cells) for cells in shown)
+        out.append("</ul>")
+        out.append('<table class="board-table"><caption>Requests, needs action first</caption><thead><tr>%s</tr></thead><tbody>' % "".join(
+            '<th scope="col">%s</th>' % esc(h) for h in shown[0]))
+        for cells in shown:
+            out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells.values()))
         out.append("</tbody></table>")
     return "\n".join(out + ["</main></body></html>"]) + "\n"
 
