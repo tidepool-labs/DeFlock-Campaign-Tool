@@ -1373,6 +1373,15 @@ def config_invalid(args):
 def main(argv=None):
     os.umask(0o077)
     args = parser().parse_args(argv)
+    # Worker-side writer lease (WP-19-1 slice 4, wired by DF-1618): opt-in via RECORDS_WRITER_LEASE, forwarded by the
+    # orchestrator. Taken SHARED before any stage work and held until this process exits, so a backup window
+    # (exclusive) is refused while this stage runs, and this stage is refused while a window is open.
+    from .writer_lease import EXIT_HELD, EXIT_INVALID, HELD, LeaseError, worker_admission
+    try:
+        lease = worker_admission()  # noqa: F841 - the open descriptor IS the lease
+    except LeaseError as error:
+        print(json.dumps(result("fail", {"failed": 1}, error.code)))
+        return EXIT_HELD if error.code == HELD else EXIT_INVALID
     if config_invalid(args):
         print(json.dumps(result("fail", {"failed": 1}, "STAGE_CONFIG_INVALID")))
         return 1

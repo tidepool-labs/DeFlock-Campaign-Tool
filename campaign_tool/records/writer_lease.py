@@ -24,6 +24,9 @@ import subprocess
 import sys
 
 ENV = "RECORDS_WRITER_LEASE"
+# The same lease file as seen inside the records container. The rendered run wrapper exports it (opt-in) and the
+# orchestrator forwards it across each ``docker exec ... env`` stage boundary as ``RECORDS_WRITER_LEASE``.
+CONTAINER_ENV = "RECORDS_WRITER_LEASE_CONTAINER"
 EXIT_HELD = 75  # EX_TEMPFAIL: try again after the window
 EXIT_INVALID = 2
 HELD = "WRITER_LEASE_HELD"
