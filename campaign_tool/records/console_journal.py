@@ -115,6 +115,33 @@ def read(journal):
     return parse(raw)
 
 
+MODEL_LINK_KIND = "message_link_model"
+
+
+def _model_link_envelope(entry):
+    """Structural compatibility only: never authenticate a verdict or authorize an effect here."""
+    fields = {"entry_id", "schema", "kind", "at", "actor", "route", "action", "target_id", "revision_seen", "value",
+              "source_project_id", "export_run_id", "export_name", "provenance"}
+    if set(entry) != fields or entry['action'] != MODEL_LINK_KIND or entry['value'] not in ('LINK', 'NONE'):
+        return False
+    if not all(isinstance(entry[k], str) and entry[k].strip() for k in fields - {'revision_seen', 'provenance'}):
+        return False
+    if not _HEX64.fullmatch(entry['target_id']) or type(entry['revision_seen']) is not int or entry['revision_seen'] < 0:
+        return False
+    proof = entry['provenance']
+    if not isinstance(proof, dict) or set(proof) not in ({'proposer', 'checker'}, {'proposer', 'checker', 'arbiter'}):
+        return False
+    ids = ('job_id', 'model', 'execution_id', 'fire_id')
+    for row in proof.values():
+        if not isinstance(row, dict) or set(row) != {*ids, 'verdicts_sha256'}:
+            return False
+        if not all(isinstance(v, str) and v.strip() for v in row.values()) or not _HEX64.fullmatch(row['verdicts_sha256']):
+            return False
+    proposer = proof['proposer']
+    return (len(entry['actor']) <= 80 and entry['actor'] == f"model:{proposer['model']}/{proposer['job_id']}"
+            and all(len({r[k] for r in proof.values()}) == len(proof) for k in (*ids, 'verdicts_sha256')))
+
+
 def parse(raw):
     """The entries of journal bytes (also used by DFGL-16C's apply, which reads them from a stream)."""
     entries = []
@@ -123,8 +150,9 @@ def parse(raw):
             entry = json.loads(line)
             body = {k: v for k, v in entry.items() if k != "entry_id"}
             good = entry.get("schema") == SCHEMA and entry["entry_id"] == hashlib.sha256(_canon(body).encode()).hexdigest()
-            if good and "kind" in entry:  # the one known kind, with its own strict envelope; no permissive default
-                good = entry["kind"] == FINDING_KIND and bool(finding_value(entry))
+            if good and "kind" in entry:  # unknown typed envelopes refuse the whole complete stream
+                good = (_model_link_envelope(entry) if entry['kind'] == MODEL_LINK_KIND else
+                        entry['kind'] == FINDING_KIND and bool(finding_value(entry)))
         except (ValueError, AttributeError, KeyError):
             good = False
         if not good:
