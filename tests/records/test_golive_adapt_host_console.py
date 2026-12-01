@@ -17,10 +17,10 @@ from campaign_tool.records import (admin_panel, console_snapshot, golive_adapt_c
                                    golive_evidence, golive_ledger, golive_record)
 from campaign_tool.records.rehearse_console import _build_export
 
-ENGINE = "93f230f27bfc3c2606a2c9432eb10cd462d9f142"
+ENGINE = "e1" * 20  # low-entropy stand-ins: the credential scan flags real-looking hex
 NOW = datetime(2026, 12, 1, 16, tzinfo=timezone.utc)
 STAMP = "2026-12-01T15:27:08Z"
-INVOCATION = "aa51ba8a3fbd43a3942be1ee7a1a1b01"
+INVOCATION = "a1" * 16
 A3_PASS = "".join(f"{label} PASS\n" for label in golive_adapt_console.expected_labels()).encode()
 
 
