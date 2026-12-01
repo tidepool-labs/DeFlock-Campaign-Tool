@@ -17,7 +17,7 @@ def encode(entry):
 class MixedJournal(unittest.TestCase):
     def setUp(self):
         td = tempfile.TemporaryDirectory(); self.addCleanup(td.cleanup)
-        p = Path(td.name); self.root = str(p / 'project'); Path(self.root).mkdir(); self.stream = p / 'journal'
+        p = Path(td.name).resolve(); self.root = str(p / 'project'); Path(self.root).mkdir(); self.stream = p / 'journal'
         item = aq.add_draft(self.root, item_id='fixture', kind='reply-extension', agency_id='fictional', request_id='test', body='fixture', evidence={}, source_run_id='test')
         self.legacy = dict(schema=cj.SCHEMA, at='2090-01-01T00:00:00Z', actor='fixture', route='test', action='reject', target_id=item['id'], revision_seen=0, value='fixture', source_project_id=aq._project_id(self.root), export_run_id='test', export_name='test')
         prov = {role: dict(model='m'+n, job_id='j'+n, execution_id='e'+n, fire_id='f'+n, verdicts_sha256=n*64) for n, role in [('1','proposer'),('2','checker')]}
@@ -67,8 +67,14 @@ class MixedJournal(unittest.TestCase):
     def test_invalid_complete_entry_after_legacy_prevents_any_apply(self):
         assert isinstance(self.typed['provenance'],dict)
         dup=copy.deepcopy(self.typed['provenance']); dup['checker']['fire_id']=dup['proposer']['fire_id']
-        for change in ({'actor':'fixture'}, {'revision_seen':True}, {'action':'reject'}, {'value':'HOLD'}, {'provenance':{}}, {'provenance':dup}, {'kind':'unknown'}, {'signature':'not-permitted'}):
+        # A model action with its kind omitted must not fall through as a legacy row.
+        without_kind = self.typed.copy()
+        del without_kind['kind']
+        changes = ({'actor':'fixture'}, {'revision_seen':True}, {'action':'reject'}, {'value':'HOLD'},
+                   {'provenance':{}}, {'provenance':dup}, {'kind':'unknown'}, {'signature':'not-permitted'})
+        for change in (*changes, None):
             with self.subTest(change=change):
-                raw=encode(self.legacy)+encode(dict(self.typed,**change)); self.stream.write_bytes(raw)
+                row = without_kind if change is None else dict(self.typed, **change)
+                raw=encode(self.legacy)+encode(row); self.stream.write_bytes(raw)
                 self.assertEqual(self.invoke(),(1,[],'decisions-apply: refused (journal_invalid)')); self.assertEqual(ap.ledger(self.root),({},{})); self.assertEqual(self.stream.read_bytes(),raw)
                 self.assertEqual(aq.load_queue(self.root)[0]['status'],'pending')

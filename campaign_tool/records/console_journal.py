@@ -150,9 +150,10 @@ def parse(raw):
             entry = json.loads(line)
             body = {k: v for k, v in entry.items() if k != "entry_id"}
             good = entry.get("schema") == SCHEMA and entry["entry_id"] == hashlib.sha256(_canon(body).encode()).hexdigest()
-            if good and "kind" in entry:  # unknown typed envelopes refuse the whole complete stream
-                good = (_model_link_envelope(entry) if entry['kind'] == MODEL_LINK_KIND else
-                        entry['kind'] == FINDING_KIND and bool(finding_value(entry)))
+            if good and entry.get("action") == MODEL_LINK_KIND:  # never treat a model link as legacy
+                good = entry.get("kind") == MODEL_LINK_KIND and _model_link_envelope(entry)
+            elif good and "kind" in entry:  # unknown or mismatched typed envelopes refuse the whole stream
+                good = entry["kind"] == FINDING_KIND and bool(finding_value(entry))
         except (ValueError, AttributeError, KeyError):
             good = False
         if not good:
