@@ -71,7 +71,8 @@ class MixedJournal(unittest.TestCase):
         without_kind = self.typed.copy()
         del without_kind['kind']
         changes = ({'actor':'fixture'}, {'revision_seen':True}, {'action':'reject'}, {'value':'HOLD'},
-                   {'provenance':{}}, {'provenance':dup}, {'kind':'unknown'}, {'signature':'not-permitted'})
+                   {'provenance':{}}, {'provenance':dup}, {'kind':'unknown'}, {'signature':'not-permitted'},
+                   {'at':'not-a-timestamp'}, {'at':'2090-02-30T00:00:00Z'}, {'at':'0001-01-01T00:00:00Z'})
         for change in (*changes, None):
             with self.subTest(change=change):
                 row = without_kind if change is None else dict(self.typed, **change)

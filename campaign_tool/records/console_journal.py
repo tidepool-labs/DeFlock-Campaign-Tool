@@ -128,6 +128,14 @@ def _model_link_envelope(entry):
         return False
     if not _HEX64.fullmatch(entry['target_id']) or type(entry['revision_seen']) is not int or entry['revision_seen'] < 0:
         return False
+    # A typed entry must be displayable by the Decisions reader before any apply.
+    if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', entry['at']):
+        return False
+    from zoneinfo import ZoneInfo
+    try:
+        datetime.fromisoformat(entry['at']).astimezone(ZoneInfo('America/Los_Angeles'))
+    except (ValueError, OverflowError):
+        return False
     proof = entry['provenance']
     if not isinstance(proof, dict) or set(proof) not in ({'proposer', 'checker'}, {'proposer', 'checker', 'arbiter'}):
         return False
