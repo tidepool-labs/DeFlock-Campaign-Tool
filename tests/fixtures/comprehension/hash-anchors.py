@@ -11,7 +11,8 @@
     '0000000000000000000000000000000000000000000000000000000000000006': '2825d09e60945d3c22555141f17cabe40e28eb2af3284009df55ff1367cd6cee',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     # Re-pin after EXTRACT_LEDGER_BUSY (DFB-LEDGER-BUSY-1): a locked ledger in the extract stage is a warn.
     # Re-pin after --catalog-new-adoptions (stage 8, catalog_new): opt-in extract flag, default off.
-    '0000000000000000000000000000000000000000000000000000000000000007': 'c5b1656fdf0e2b7246a7db2ad45f05b00e61bada48f17bc496790a4bff7a93da',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
+    # Re-pin after DF-1618: run_stages takes the opt-in worker-side writer lease before any stage work.
+    '0000000000000000000000000000000000000000000000000000000000000007': '5f05ba654ddab87dd5aba87d5eb003cd837eedea3fbc6589d6b11978611b776e',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000008': '4dbba442fd931c7f589a1dafe8c3dd6c440a2cd58a39fadfbb2a0ac0ce3f71e6',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000009': '593e07418bb7c85c3cd806d5d795872da1e6cc4cf07eaf169908ef6ed94299af',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '000000000000000000000000000000000000000000000000000000000000000a': '5ed0b87eece77d6792f057e7bb006c3ef139b4cf11970ffceee9772759479f39',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
