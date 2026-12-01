@@ -155,7 +155,7 @@ class Pipeline:
     def __init__(self, root, *, jurisdiction="us-ca", account="local", model=None, challenge=None,
                  redaction_allowlist=(), redaction_denylist=(), event_date=None, opener=None,
                  ocr_tools=None, ocr_tool_signature=None, extraction_timeout=180, native_workbook_policy=None,
-                 ocr_vision=None, ocr_page_timeout=None, ocr_vision_timeout=None):
+                 ocr_vision=None, ocr_page_timeout=None, ocr_vision_timeout=None, run_id=None):
         self.root = Root(root).prepare()
         self.jurisdiction, self.account = jurisdiction, account
         self.model, self.challenge, self.opener = model, challenge, opener
@@ -185,7 +185,12 @@ class Pipeline:
                 raise ValueError("trusted_workbook_policy_required")
             self.config["native_workbook_policy"] = native_workbook_policy.binding
         self.config_sha256 = sha(encoded(self.config))
-        self.run_id = "run-" + uuid.uuid4().hex
+        # ``run_id`` binds the stage runner to an orchestrator report run (catalog_new only);
+        # every other caller keeps a fresh private stage-runner id.
+        if run_id is not None and (not isinstance(run_id, str)
+                                   or re.fullmatch(r"run_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8}", run_id) is None):
+            raise RunError("invalid_run_id")
+        self.run_id = run_id or "run-" + uuid.uuid4().hex
         self._stage = None
         self._contexts = {}
         self.review_retirement = {"state": "complete", "processed": 0}

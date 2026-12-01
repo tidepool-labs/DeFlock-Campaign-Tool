@@ -946,7 +946,7 @@ _MODULES = {
     "records pipeline: ledger, objects, review queues, runner state; listed unknown at runtime": """
         records.schedule_snapshot records.site_prs records.draft_promote records.agency_draft_export
         records.admin_panel records.agency_reconciliation records.agency_run.events_ingest records.agency_run.evidence_index records.agency_run.pages records.agency_run.lint_all records.agency_run.lint_receipt records.analysis_bridge records.analysis_config records.analysis_packets records.approval_queue records.arrival records.arrival_summary records.bounded_resume records.catalog records.catalog_links records.finding_review records.finding_review_apply
-        records.catalog_stage records.comparison_input records.comparison_worksheet records.tracker_update_proposals records.console_calendar records.console_documents records.console_export records.contained_resume records.e2e_proof records.container_host records.export_clearance
+        records.catalog_stage records.catalog_new records.comparison_input records.comparison_worksheet records.tracker_update_proposals records.console_calendar records.console_documents records.console_export records.contained_resume records.e2e_proof records.container_host records.export_clearance
         records.extract.ocr records.extract.vision records.extraction_ledger records.extraction_routes records.first_request records.agency_policy_matrix records.agency_response_sheet
         records.gates.batch_report records.gates.collect_reviews records.gates.reconcile_coverage
         records.gates.safe_output records.gates.validate_findings records.intake.document_drop
@@ -1167,6 +1167,7 @@ MODULE_FUNCTIONS = {
     'records.mail_resolution_census': ('inventory',),
     'records.mail_resolution_proposal': ('write_proposal',),  # one new 0600 policy proposal outside the project; no ids on stdout
     'records.native_extract': ('_write_private', 'run', 'write_awaiting_ocr', 'write_failure_manifest', 'write_private_list',),
+    'records.catalog_new': ('run',),  # stage-8 opt-in: catalog stage via the existing runner + one counts-only 0600 runs/catalog-new-<run>.json
     'records.ocr_closure': ('load_cas_page', 'load_cas_vision',),
     'records.ocr_review': ('export', 'mark',),
     'records.ocr_stage': (
