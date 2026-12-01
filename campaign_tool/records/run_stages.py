@@ -49,6 +49,10 @@ the run report.
   workbooks are held as ``WORKBOOK_POLICY_REQUIRED``. The flag comes from the
   operator stage plan only, and the TEST plan does not set it (owner policy
   authorization is a deployment gate, docs/NATIVE-WORKBOOK-COMPOSITION.md).
+  ``--catalog-new-adoptions`` (operator stage plan only, default off) then
+  advances only the deterministic catalog stage for in-scope documents this
+  run's adoption added, bound to ``--run-id`` (``catalog_new``); the extract
+  result line is unchanged and its counts go to ``runs/catalog-new-<run>.json``.
 * ``digest_gates``: ledger stage-state roll-up for the gated stages; anything
   past privacy needs the owner, so it is review-required, never accepted.
 * ``outputs``: writes a counts-only snapshot under ``DIR/run-outputs/``.
@@ -807,6 +811,14 @@ def stage_counts(db):
     return counts
 
 
+def _ocr_pipeline_kwargs(ocr):
+    """The Pipeline OCR arguments ``native_extract.run`` uses, so a catalog pipeline has the same profile."""
+    ocr = ocr or {}
+    return {"ocr_tools": ocr.get("tools"), "ocr_tool_signature": ocr.get("tool_signature"),
+            "ocr_vision": ocr.get("vision"), "ocr_page_timeout": ocr.get("page_timeout"),
+            "ocr_vision_timeout": ocr.get("vision_timeout")}
+
+
 def stage_extract(args):
     """Phase 1 native-text extraction; see ``native_extract`` for the per-document codes."""
     try:
@@ -881,6 +893,19 @@ def stage_extract(args):
     stage, code = extract_result(summary)
     if "refusals" in summary:
         stage["refusals"] = summary["refusals"]
+    if getattr(args, "catalog_new_adoptions", False):
+        # Owner decision 2026-11-30 (stage 8): opt-in, operator stage plan only. Catalog only the
+        # in-scope documents this run's adoption added, bound to the report run id. Its counts go
+        # to the private runs/catalog-new-<run>.json; the extract result line is never changed.
+        from . import catalog_new
+        try:
+            catalog_new.run(processing, run_id=args.run_id, deadline=deadline, clock=time.monotonic,
+                            max_documents=args.max_documents,
+                            pipeline_kwargs={"native_workbook_policy": policy, **_ocr_pipeline_kwargs(ocr)})
+        except StageTimeout:
+            raise
+        except Exception:  # noqa: BLE001 - catalog never changes the extraction outcome
+            pass
     try:
         from .ocr_review import ChainBroken, pending, pages
     except (ImportError, SyntaxError) as error:
@@ -1294,6 +1319,9 @@ def parser():
     p.add_argument("--ocr-vision-timeout", type=int, default=None,
                    help="extract: with --ocr-vision-config, timeout of each vision child (10..600, default 300)")
     p.add_argument("--campaign-root", help="outputs: campaign root; queues next-step drafts (nothing is sent)")
+    p.add_argument("--catalog-new-adoptions", action="store_true",
+                   help="extract: also catalog the in-scope documents this run's adoption added, bound to "
+                        "--run-id (operator stage plan only; default off; see catalog_new)")
     p.add_argument("--require-sandbox", action="store_true",
                    help="refuse unless PROJECT holds the .t12-sandbox-v1 marker (TEST plans)")
     return p
@@ -1327,6 +1355,8 @@ def config_invalid(args):
             return True
 
     if not 1 <= args.timeout <= 2700 or not 1 <= args.max_documents <= 5000:
+        return True
+    if args.catalog_new_adoptions and args.stage != "extract":
         return True
     if args.document_timeout is not None and (
             not 10 <= args.document_timeout <= ne.MAX_DOCUMENT_TIMEOUT
