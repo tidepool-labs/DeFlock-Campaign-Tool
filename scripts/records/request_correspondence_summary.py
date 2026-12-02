@@ -20,6 +20,7 @@ Progress is matched on the exact agency, request and queue ID; a neighbouring re
 inherits it. An approval must name the draft revision it applies to and a placement must carry the applied decision
 and the same revision, so a later edit (at any higher revision; the export need not hold every revision) returns the
 queue to PENDING_DRAFT. A draft that answers an original not received for its own request is SOURCE_UNATTRIBUTED.
+Conflicting source claims for one ledger request's queue and draft revision refuse the export, even after approval.
 An unlinked later approval or placement otherwise makes the queue HISTORY_INCOMPLETE, with no decision or message
 proof. Both blocked states keep the highest revision observed and require a newer draft to recover. Placement in
 Drafts is never reported as sent: this summary has no sent state. Events outside the ledger are counted as unmatched.
@@ -137,6 +138,7 @@ def outgoing(events, key, attributed):
     resolving an unattributed source.
     """
     queues = {}
+    draft_sources = {}
     for e in events:
         kind = e["kind"]
         if (e["agency_id"], e["request_id"]) != key or kind not in ("draft", "approval_applied", "drafts_placement"):
@@ -146,8 +148,10 @@ def outgoing(events, key, attributed):
                                               "decision_id": None, "message_id": None})
         current = q["revision"]
         if kind == "draft":
+            source = e.get("original_sha256")
+            if draft_sources.setdefault((e["queue_id"], n), source) != source:
+                raise Refused("conflicting draft sources for one queue revision")
             if n > current:
-                source = e.get("original_sha256")
                 state = UNATTRIBUTED if source is not None and source not in attributed else PENDING
                 q.update(state=state, revision=n, decision_id=None, message_id=None)
         elif (kind == "approval_applied" and q["state"] == PENDING

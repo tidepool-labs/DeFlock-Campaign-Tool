@@ -147,6 +147,32 @@ class SummaryTests(unittest.TestCase):
                 again = events + [late, LINK | {"kind": "draft", "revision": 6, "original_sha256": A}]
                 self.assertEqual(self.summary(fixture(again))[("alpha", "R-OLD")]["replies"][0]["state"], rcs.PENDING)
 
+    def test_same_draft_revision_cannot_name_two_sources(self):
+        # First-wins attribution could display proof for a contradictory export, even after placement.
+        draft, approval, placement = chain()
+        for a, b in ((A, B), (B, A), (None, A), (A, None)):
+            first, other = (draft | {"original_sha256": s} for s in (a, b))
+            for events in ([first, other, approval, placement], [first, approval, placement, other]):
+                with self.subTest(sources=(a, b), late=events[-1] == other):
+                    self.path.write_text(json.dumps(fixture(events)), encoding="utf-8")
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with redirect_stdout(stdout), redirect_stderr(stderr):
+                        self.assertEqual(rcs.main([str(self.path)]), 2)
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertIn("conflicting draft sources", stderr.getvalue())
+
+    def test_draft_replays_and_independent_queues_do_not_conflict(self):
+        draft, approval, placement = chain()
+        absent = {k: v for k, v in draft.items() if k != "original_sha256"}
+        for first, replay in ((draft, dict(draft)), (absent, draft | {"original_sha256": None})):
+            events = [first, replay, approval, placement, replay,
+                      draft | {"queue_id": "q-other", "original_sha256": B},
+                      draft | NEW | {"original_sha256": C}]
+            replies = self.summary(fixture(events))[("alpha", "R-OLD")]["replies"]
+            self.assertEqual(next(q for q in replies if q["queue_id"] == LINK["queue_id"]),
+                             {"queue_id": LINK["queue_id"], "state": rcs.PLACED, "revision": 2,
+                              "decision_id": "D-test", "message_id": "M-test"})
+
     def test_corrected_draft_leaves_source_unattributed(self):
         # Review t_ad6b46ca item 2: attribution is re-evaluated on every later draft, both ways.
         link = OLD | {"queue_id": "q-fix"}
