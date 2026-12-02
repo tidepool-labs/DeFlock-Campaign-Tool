@@ -82,8 +82,8 @@ class SummaryTests(unittest.TestCase):
                 self.assertEqual((replies["q-other"]["state"], replies["q-other"]["message_id"]), (rcs.INCOMPLETE, None))
 
     def test_placement_is_never_sent(self):
-        data = fixture(chain() + [LINK | {"kind": "mock_send_receipt", "revision": 2, "message_id": "M-test",
-                                          "send_receipt_id": "S"}, LINK | {"kind": "sent", "revision": 2}])
+        data = fixture(chain() + [LINK | {"kind": "mock_send_receipt", "revision": 8, "message_id": "M-test",
+                                          "send_receipt_id": "S"}, LINK | {"kind": "sent", "revision": 8}])
         self.path.write_text(json.dumps(data), encoding="utf-8")
         out = rcs.build(self.path)
         self.assertEqual(out["sent_state"], "NOT_REPORTED")
@@ -174,6 +174,31 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(rows[("alpha", "R-NEW")]["replies"][0]["state"], rcs.UNATTRIBUTED)
         self.assertEqual(rows[("alpha", "R-NEW")]["replies"][0]["decision_id"], None)
 
+    def test_blocked_queue_only_recovers_above_all_seen_revisions(self):
+        # A blocked queue must retain later revision evidence without taking its approval/placement proof.
+        draft, approval, placement = chain()
+        first_gap = placement | {"revision": 5}
+        stale_chain = [draft | {"revision": 6}, approval | {"from_revision": 6, "revision": 7},
+                       placement | {"revision": 7}]
+        for blocked, history in ((rcs.INCOMPLETE, [draft, first_gap]),
+                                 (rcs.UNATTRIBUTED, [draft | {"original_sha256": B}, first_gap])):
+            # A later revision may appear in the event revision or in an approval's claimed predecessor.
+            for high in (placement | {"revision": 8}, approval | {"revision": 7, "from_revision": 8}):
+                with self.subTest(blocked=blocked, high=high):
+                    events = history + [high] + stale_chain
+                    at_mark = events + [draft | {"revision": 8}]
+                    for prefix in (events, at_mark):
+                        reply = self.summary(fixture(prefix))[("alpha", "R-OLD")]["replies"][0]
+                        self.assertEqual(
+                            (reply["state"], reply["revision"], reply["decision_id"], reply["message_id"]),
+                            (blocked, 8, None, None),
+                        )
+                    fresh = [draft | {"revision": 9}, approval | {"from_revision": 9, "revision": 10},
+                             placement | {"revision": 10}]
+                    reply = self.summary(fixture(at_mark + fresh))[("alpha", "R-OLD")]["replies"][0]
+                    self.assertEqual((reply["state"], reply["revision"], reply["decision_id"], reply["message_id"]),
+                                     (rcs.PLACED, 10, "D-test", "M-test"))
+
     def test_original_claimed_by_two_requests_is_withheld(self):
         data = fixture()
         data["received"].append(NEW | {"original_sha256": A, "item_id": "item-a3"})
@@ -203,6 +228,25 @@ class SummaryTests(unittest.TestCase):
                 self.path.write_text(json.dumps(data), encoding="utf-8")
                 with self.assertRaises(rcs.Refused):
                     rcs.build(self.path)
+
+    def test_cli_refuses_malformed_event_fields(self):
+        # Validate before hashing IDs or a draft digest, and never silently summarize a malformed export.
+        draft, approval, placement = chain()
+        cases = ((draft, "agency_id", []), (draft, "request_id", {}), (draft, "queue_id", []),
+                 (draft, "revision", True), (draft, "kind", []),
+                 (draft | {"revision": 3}, "original_sha256", []),
+                 (draft, "original_sha256", "short"), (approval, "from_revision", "1"),
+                 (approval, "decision_id", {}), (placement, "decision_id", []), (placement, "message_id", 7),
+                 (draft | {"agency_id": "unmatched"}, "request_id", []))
+        for event, field, value in cases:
+            with self.subTest(kind=event["kind"], field=field, value=value):
+                self.path.write_text(json.dumps(fixture(chain() + [event | {field: value}])), encoding="utf-8")
+                out = subprocess.run([sys.executable, str(SCRIPT), str(self.path)], capture_output=True,
+                                     text=True, check=False)
+                self.assertEqual(out.returncode, 2, out.stderr)
+                self.assertEqual(out.stdout, "")
+                self.assertTrue(out.stderr.startswith("refused:"), out.stderr)
+                self.assertIn(field, out.stderr)
 
     def test_cli_text_and_refusal_exit_codes_and_no_writes(self):
         self.path.write_text(json.dumps(fixture()), encoding="utf-8")

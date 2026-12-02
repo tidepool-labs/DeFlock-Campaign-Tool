@@ -9,7 +9,7 @@ INPUT.json (``request-correspondence-input-v1``) is a sanitized export with thre
 * ``received``: received originals, each ``{"agency_id", "request_id", "original_sha256", "item_id"}``; several parts
   of one original are several rows with the same ``original_sha256`` and count once;
 * ``events``: reply-draft events, each naming ``agency_id``, ``request_id``, ``queue_id``, ``revision`` and ``kind``:
-  ``draft`` (optional ``original_sha256`` the draft answers), ``approval_applied`` (``from_revision``,
+  ``draft`` (``original_sha256`` the draft answers, omitted or null if absent), ``approval_applied`` (``from_revision``,
   ``decision_id``) or ``drafts_placement`` (``decision_id``, ``message_id``).
 
 For each ledger request it prints the incoming state (AWAITING_REPLY, RECEIVED, or NEEDS_ATTRIBUTION when an original
@@ -19,11 +19,10 @@ queue ID: PENDING_DRAFT, APPROVED or PLACED_IN_DRAFTS with the revision, decisio
 Progress is matched on the exact agency, request and queue ID; a neighbouring request to the same agency never
 inherits it. An approval must name the draft revision it applies to and a placement must carry the applied decision
 and the same revision, so a later edit (at any higher revision; the export need not hold every revision) returns the
-queue to PENDING_DRAFT. A draft that answers an original not received for its own request is SOURCE_UNATTRIBUTED and
-goes no further until a later draft answers one of the request's own originals. An approval or placement that does
-not validly advance its queue but names a later revision (including one with no draft of its own) is
-HISTORY_INCOMPLETE and carries no decision or message proof. Placement in Drafts is never reported as
-sent: this summary has no sent state. Events for a request that is not in the ledger are counted as unmatched.
+queue to PENDING_DRAFT. A draft that answers an original not received for its own request is SOURCE_UNATTRIBUTED.
+An unlinked later approval or placement otherwise makes the queue HISTORY_INCOMPLETE, with no decision or message
+proof. Both blocked states keep the highest revision observed and require a newer draft to recover. Placement in
+Drafts is never reported as sent: this summary has no sent state. Events outside the ledger are counted as unmatched.
 
 Exit 0 = summary printed, 2 = refused, usage or unreadable input. Review aid only: it infers no deadline, fulfilment
 or legal conclusion, opens no mailbox and writes no file, queue, store or ledger. Standard library only.
@@ -54,6 +53,28 @@ def _ident(value):
     return isinstance(value, str) and value.strip() != "" and len(value) <= 200
 
 
+def _validate_event(event):
+    for field in ("agency_id", "request_id", "queue_id", "kind"):
+        if not _ident(event.get(field)):
+            raise Refused(f"an event has invalid {field}")
+    revision = event.get("revision")
+    if type(revision) is not int or revision < 1:
+        raise Refused("an event has invalid revision")
+    kind = event["kind"]
+    if kind == "draft":
+        source = event.get("original_sha256")
+        if source is not None and not (isinstance(source, str) and HEX64.fullmatch(source)):
+            raise Refused("a draft event has invalid original_sha256")
+    if kind in ("approval_applied", "drafts_placement") and not _ident(event.get("decision_id")):
+        raise Refused("an event has invalid decision_id")
+    if kind == "approval_applied":
+        predecessor = event.get("from_revision")
+        if type(predecessor) is not int or predecessor < 0:
+            raise Refused("an approval event has invalid from_revision")
+    if kind == "drafts_placement" and not _ident(event.get("message_id")):
+        raise Refused("a placement event has invalid message_id")
+
+
 def load(path):
     try:
         st = os.lstat(path)
@@ -82,6 +103,8 @@ def load(path):
         if not (_ident(r.get("agency_id")) and _ident(r.get("request_id")) and _ident(r.get("item_id"))
                 and isinstance(r.get("original_sha256"), str) and HEX64.fullmatch(r["original_sha256"])):
             raise Refused("a received row lacks agency_id, request_id, item_id or a sha256 original")
+    for event in data["events"]:
+        _validate_event(event)
     return data, keys
 
 
@@ -106,45 +129,39 @@ def incoming(data, keys):
 
 
 def outgoing(events, key, attributed):
-    """One entry per queue ID of this exact request, advanced only by exact-revision evidence.
+    """Reduce validated events for this request in list order.
 
-    Events apply in list order. A draft at any revision above the current one starts over at that revision (the
-    history need not be contiguous): earlier approval and placement no longer apply, and the draft's source is
-    attributed afresh, so a corrected draft leaves SOURCE_UNATTRIBUTED. A draft at or below the current revision is
-    stale and ignored. An approval or placement that does not validly advance the queue but names a revision above the
-    current one (for example a placement at revision N+1 with no matching approval) means the exported history is
-    missing a step: the queue becomes HISTORY_INCOMPLETE, its old proof is cleared, and it goes no further until a
-    later draft. Such evidence at or below the current revision is ignored.
+    Revision is a high-water mark for recognized events, even when they cannot advance the state. Only a draft
+    strictly above that mark can start over, clear old proof and re-evaluate attribution. Approval and placement
+    can advance only the exact expected chain; other later evidence raises the mark and clears proof, without
+    resolving an unattributed source.
     """
     queues = {}
     for e in events:
-        if (e.get("agency_id"), e.get("request_id")) != key or not _ident(e.get("queue_id")):
+        kind = e["kind"]
+        if (e["agency_id"], e["request_id"]) != key or kind not in ("draft", "approval_applied", "drafts_placement"):
             continue
-        n = e.get("revision")
-        if type(n) is not int or n < 1:
-            continue
-        q = queues.setdefault(e["queue_id"], {"queue_id": e["queue_id"], "state": None, "revision": 0,
+        n = e["revision"]
+        q = queues.setdefault(e["queue_id"], {"queue_id": e["queue_id"], "state": INCOMPLETE, "revision": 0,
                                               "decision_id": None, "message_id": None})
-        kind = e.get("kind")
+        current = q["revision"]
         if kind == "draft":
-            if n <= q["revision"]:
-                continue
-            source = e.get("original_sha256")
-            state = UNATTRIBUTED if source is not None and source not in attributed else PENDING
-            q.update(state=state, revision=n, decision_id=None, message_id=None)
-        elif kind not in ("approval_applied", "drafts_placement") or q["state"] in (UNATTRIBUTED, INCOMPLETE):
-            continue
-        elif (kind == "approval_applied" and q["state"] == PENDING and n == q["revision"] + 1
-              and type(e.get("from_revision")) is int and e["from_revision"] == q["revision"]
-              and _ident(e.get("decision_id"))):
+            if n > current:
+                source = e.get("original_sha256")
+                state = UNATTRIBUTED if source is not None and source not in attributed else PENDING
+                q.update(state=state, revision=n, decision_id=None, message_id=None)
+        elif (kind == "approval_applied" and q["state"] == PENDING
+              and n == current + 1 and e["from_revision"] == current):
             q.update(state=APPROVED, revision=n, decision_id=e["decision_id"])
-        elif (kind == "drafts_placement" and q["state"] == APPROVED and n == q["revision"]
-              and e.get("decision_id") == q["decision_id"] and _ident(e.get("message_id"))):
+        elif (kind == "drafts_placement" and q["state"] == APPROVED
+              and n == current and e["decision_id"] == q["decision_id"]):
             q.update(state=PLACED, message_id=e["message_id"])
-        elif n > q["revision"] or (kind == "approval_applied" and type(e.get("from_revision")) is int
-                                   and e["from_revision"] > q["revision"]):
-            q.update(state=INCOMPLETE, revision=n, decision_id=None, message_id=None)
-    return [q for _, q in sorted(queues.items()) if q["state"] is not None]
+        else:
+            observed = max(n, e["from_revision"]) if kind == "approval_applied" else n
+            if observed > current:
+                state = UNATTRIBUTED if q["state"] == UNATTRIBUTED else INCOMPLETE
+                q.update(state=state, revision=observed, decision_id=None, message_id=None)
+    return [q for _, q in sorted(queues.items())]
 
 
 def build(path):
@@ -160,7 +177,7 @@ def build(path):
                      "conflicting_originals": sorted(got["conflicting"]),
                      "replies": outgoing(data["events"], key, set(got["originals"]))})
     known = set(keys)
-    unmatched_events = sum(1 for e in data["events"] if (e.get("agency_id"), e.get("request_id")) not in known)
+    unmatched_events = sum(1 for e in data["events"] if (e["agency_id"], e["request_id"]) not in known)
     return {"schema": SCHEMA, "requests": rows, "unmatched_received_rows": unmatched_received,
             "unmatched_events": unmatched_events, "sent_state": "NOT_REPORTED", "note": NOTE}
 
