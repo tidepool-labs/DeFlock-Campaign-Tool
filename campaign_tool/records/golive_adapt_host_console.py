@@ -2,7 +2,7 @@
 
 ``capture`` is a read-only readback of one running ``campaign_tool.records panel`` user
 service: its systemd invocation (unchanged across the capture), the process argv and
-working tree revision, a 127.0.0.1-only listener owned by that process, and one loopback
+in-process source attestation, a 127.0.0.1-only listener owned by that process, and one loopback
 ``GET /board`` whose footer must name the export its own ``--export-root`` currently pins.
 It prints the readback JSON on stdout. It never starts, stops or reloads a unit, never
 writes a file and never contacts anything but 127.0.0.1.
@@ -25,12 +25,14 @@ import re
 import stat
 import subprocess
 import sys
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from . import console_check, console_snapshot, golive_evidence
 
-SCHEMA = "records-host-console-readback-v1"
+SCHEMA = "records-host-console-readback-v2"
+_SOURCE_PREFIX = "RECORDS_PANEL_SOURCE_V1 "
 MAX_BYTES = 64 * 1024
 MAX_AGE = timedelta(hours=24)
 PANEL = ["-m", "campaign_tool.records", "panel"]
@@ -60,10 +62,6 @@ def _process(pid):
     with open(f"/proc/{pid}/cmdline", "rb") as stream:
         argv = [part.decode("utf-8", "replace") for part in stream.read().split(b"\0") if part]
     cwd = os.readlink(f"/proc/{pid}/cwd")
-    with open(f"/proc/{pid}/stat", "rb") as stream:
-        ticks = int(stream.read().rpartition(b")")[2].split()[19])
-    with open("/proc/stat", "rb") as stream:
-        boot = next(int(line.split()[1]) for line in stream if line.startswith(b"btime "))
     sockets = set()
     for fd in os.listdir(f"/proc/{pid}/fd"):
         try:
@@ -72,23 +70,96 @@ def _process(pid):
             continue
         if target.startswith("socket:["):
             sockets.add(target[8:-1])
-    return argv, cwd, boot + ticks / os.sysconf("SC_CLK_TCK"), sockets
+    return argv, cwd, _started(pid), sockets
+
+
+def _started(pid):
+    with open(f"/proc/{pid}/stat", "rb") as stream:
+        ticks = int(stream.read().rpartition(b")")[2].split()[19])
+    with open("/proc/stat", "rb") as stream:
+        boot = next(int(line.split()[1]) for line in stream if line.startswith(b"btime "))
+    # /proc/stat's boot timestamp is rounded down to whole seconds.
+    return boot + ticks / os.sysconf("SC_CLK_TCK")
 
 
 def _git(cwd, *args):
-    return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=10)
+    return subprocess.run(["git", "--no-optional-locks", "-C", cwd, *args], capture_output=True, text=True, timeout=10)
 
 
-def _source(cwd, started):
-    """Revision, clean tracked tree, and tracked Python files modified after the process started."""
-    head = _git(cwd, "rev-parse", "HEAD")
-    status = _git(cwd, "status", "--porcelain", "--untracked-files=no")
-    files = _git(cwd, "ls-files", "-z", "campaign_tool")
-    if head.returncode or status.returncode or files.returncode:
+def _source(root, started, origins=()):
+    """Check a source checkout identified by loaded modules, never by the service cwd."""
+    top = _git(root, "rev-parse", "--show-toplevel")
+    head = _git(root, "rev-parse", "HEAD")
+    status = _git(root, "status", "--porcelain", "--untracked-files=all", "--", "campaign_tool")
+    files = _git(root, "ls-files", "-z", "campaign_tool")
+    if (any(result.returncode for result in (top, head, status, files))
+            or Path(top.stdout.strip()) != root or not _HEX40.fullmatch(head.stdout.strip())):
         return None, False, 0
-    newer = sum(1 for name in files.stdout.split("\0")
-                if name.endswith(".py") and os.stat(os.path.join(cwd, name)).st_mtime > started)
+    tracked = {root / name for name in files.stdout.split("\0") if name.endswith(".py")}
+    if not tracked or any(origin not in tracked for origin in origins):
+        return None, False, 0
+    newer = 0
+    for path in tracked:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or path.resolve() != path:
+            return None, False, 0
+        if max(info.st_mtime, info.st_ctime) > started:
+            newer += 1
     return head.stdout.strip(), status.stdout == "", newer
+
+
+def _loaded_source(panel_spec, started):
+    """Only attest a Git source install with the actual loaded Records entry point and panel."""
+    try:
+        panel = Path(panel_spec.origin).resolve(strict=True)
+        if panel.parts[-3:] != ("campaign_tool", "records", "admin_panel.py"):
+            return None
+        root = panel.parents[2]
+        entry = getattr(sys.modules.get("__main__"), "__spec__", None)
+        if getattr(entry, "name", None) != "campaign_tool.records.__main__":
+            return None
+        spec_list = [entry, panel_spec] + [getattr(module, "__spec__", None)
+                     for name, module in tuple(sys.modules.items())
+                     if name == "campaign_tool" or name.startswith("campaign_tool.")]
+        origins = [Path(spec.origin).resolve(strict=True) for spec in spec_list]
+        revision, clean, newer = _source(root, started, origins)
+        if revision and clean and not newer:
+            return {"root": str(root), "revision": revision}
+    except (AttributeError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def log_panel_source(panel_spec):
+    """Emit a local startup witness, with nothing added to web responses."""
+    try:
+        proof = _loaded_source(panel_spec, _started(os.getpid()))
+    except (OSError, ValueError, IndexError, StopIteration):
+        return
+    if proof is not None:
+        print(_SOURCE_PREFIX + json.dumps(proof), flush=True)
+
+
+def _journal_source(unit, invocation, pid, started):
+    if not _INVOCATION.fullmatch(invocation):
+        return None, False, 0
+    try:
+        done = subprocess.run(["journalctl", "--user", "--no-pager", "-o", "cat", "-n", "2",
+                               "--grep", "^" + _SOURCE_PREFIX, "_TRANSPORT=stdout",
+                               f"_SYSTEMD_USER_UNIT={unit}", f"_SYSTEMD_INVOCATION_ID={invocation}",
+                               f"_PID={pid}"], capture_output=True, text=True, timeout=5)
+        lines = done.stdout.splitlines()
+        if done.returncode or len(lines) != 1 or not lines[0].startswith(_SOURCE_PREFIX):
+            return None, False, 0
+        proof = json.loads(lines[0][len(_SOURCE_PREFIX):], object_pairs_hook=golive_evidence._unique_object)
+        if (not isinstance(proof, dict) or proof.keys() != {"root", "revision"}
+                or not isinstance(proof["root"], str) or not os.path.isabs(proof["root"])):
+            return None, False, 0
+        # Do not let a new checkout at the same path inherit the startup attestation.
+        result = _source(Path(proof["root"]), started)
+        return result if result[0] == proof["revision"] else (None, False, 0)
+    except (OSError, ValueError, RecursionError, RuntimeError, subprocess.SubprocessError):
+        return None, False, 0
 
 
 def _listeners(port, sockets):
@@ -113,8 +184,18 @@ def _listeners(port, sockets):
     return sorted(found, key=lambda item: item["address"])
 
 
-def _option(argv, name):
-    return argv[argv.index(name) + 1] if name in argv[:-1] else None
+def _panel_args(argv):
+    from .admin_panel import panel_parser
+
+    # Match the service's interpreter prefix, not a panel-looking argument value.
+    for index in (1, 2):
+        if argv[index:index + 3] == PANEL and (index == 1 or argv[1] == "-B"):
+            try:
+                with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+                    return panel_parser().parse_args(argv[index + 3:])
+            except SystemExit:
+                return None
+    return None
 
 
 def _board(port, pin):
@@ -140,9 +221,9 @@ def capture(unit, now=None):
     """Return one readback dict of ``unit``; reads only, writes nothing."""
     state, invocation, pid, restarts = _show(unit)
     argv, cwd, started, sockets = _process(pid) if pid > 0 else ([], "", 0.0, set())
-    revision, clean, newer = _source(cwd, started) if cwd else (None, False, 0)
-    port_text, root = _option(argv, "--port"), _option(argv, "--export-root")
-    port = int(port_text) if port_text and port_text.isdigit() and 0 < int(port_text) < 65536 else 0
+    args = _panel_args(argv)
+    port = args.port if args and 0 < args.port < 65536 else 0
+    root = os.path.abspath(os.path.join(cwd, args.export_root)) if args and cwd and args.export_root else None
     pin = None
     if root:
         try:
@@ -152,6 +233,7 @@ def capture(unit, now=None):
             pin = None
     board = _board(port, pin) if port else {"status": 0, "csp": False, "marker": False, "sha256": None, "bytes": 0}
     listeners = _listeners(port, sockets) if port else []
+    revision, clean, newer = _journal_source(unit, invocation, pid, started) if args else (None, False, 0)
     state_after, invocation_after, pid_after, restarts_after = _show(unit)
     now = now or datetime.now(timezone.utc)
     return {
@@ -195,7 +277,7 @@ def _problem(value, engine):
             or value["invocation_after"] != value["invocation"] or value["main_pid_after"] != value["main_pid"]
             or value["nrestarts_after"] != value["nrestarts"]):
         return "HOST_INVOCATION_CHANGED"
-    if not any(argv[index:index + 3] == PANEL for index in range(len(argv))):
+    if _panel_args(argv) is None:
         return "HOST_NOT_PANEL"
     if value["revision"] != engine:
         return "HOST_REVISION_MISMATCH"

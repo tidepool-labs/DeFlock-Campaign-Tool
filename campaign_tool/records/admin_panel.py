@@ -1347,7 +1347,7 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
 
 # ---- command line ------------------------------------------------------------------------------------
 
-def main(argv=None):
+def panel_parser():
     parser = argparse.ArgumentParser(
         prog="records panel", description="Private local records dashboard; sends nothing.",
         epilog="Documentation: docs/RECORDS-ADMIN-PANEL.md")
@@ -1385,7 +1385,11 @@ def main(argv=None):
     parser.add_argument("--access-keys", metavar="FILE",
                         help="owner-only JWKS copy of the Access signing keys; with --public-origin every POST and every "
                              "public-Host GET needs a signature-verified Access token (required with --decisions-dir)")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv=None):
+    args = panel_parser().parse_args(argv)
     timers = tuple(args.timer_unit) if args.timer_unit else DEFAULT_TIMERS
     try:
         check_run_id(args.run_id)
@@ -1453,6 +1457,10 @@ def main(argv=None):
     print(f"Records dashboard on http://127.0.0.1:{server.server_address[1]}/ (loopback only). " + (
         "Approve and send is configured (off until enabled)." if args.send_config else "Nothing is sent.")
         + (" Public origin: " + args.public_origin if args.public_origin else ""), flush=True)
+    if args.export_root and os.environ.get("INVOCATION_ID"):
+        from .golive_adapt_host_console import log_panel_source
+
+        log_panel_source(__spec__)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -183,13 +183,25 @@ class CaptureTests(unittest.TestCase):
         self.argv = ["/usr/bin/python3", "-B", "-m", "campaign_tool.records", "panel", "--export-root",
                      str(self.export_root), "--run-id", "auto", "--port", str(self.port)]
         self.sockets = sockets
+        self.unit = "records-console.service"
+        self.installed = str(base / "installed")
+        self.proof = a1._SOURCE_PREFIX + json.dumps({"root": self.installed, "revision": ENGINE}) + "\n"
 
-    def capture(self, sockets=None, shows=None):
+    def capture(self, sockets=None, shows=None, *, journal_text=None):
         shows = list(shows or [("active/running", INVOCATION, 4242, 0)] * 2)
+        text = self.proof if journal_text is None else journal_text
         with patch.object(a1, "_show", side_effect=shows), \
-                patch.object(a1, "_process", return_value=(self.argv, "/w", 0.0, self.sockets if sockets is None else sockets)), \
-                patch.object(a1, "_source", return_value=(ENGINE, True, 0)):
-            return a1.capture("records-console.service", now=NOW - timedelta(minutes=5))
+                patch.object(a1, "_process", return_value=(self.argv, str(self.export_root.parent), 0.0,
+                                                          self.sockets if sockets is None else sockets)), \
+                patch.object(a1.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=text)) as query, \
+                patch.object(a1, "_source", return_value=(ENGINE, True, 0)) as source:
+            value = a1.capture(self.unit, now=NOW - timedelta(minutes=5))
+        if text == self.proof:
+            source.assert_called_once_with(Path(self.installed), 0.0)
+            for field in (f"_SYSTEMD_USER_UNIT={self.unit}", f"_SYSTEMD_INVOCATION_ID={INVOCATION}",
+                          "_PID=4242", "_TRANSPORT=stdout"):
+                self.assertIn(field, query.call_args.args[0])
+        return value
 
     def adapt(self, value):
         return a1.records(json.dumps(value).encode(), NOW, engine=ENGINE)
@@ -200,6 +212,26 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual((value["board"]["status"], value["board"]["csp"], value["board"]["marker"]), (200, True, True))
         self.assertEqual(value["export"]["run_id"], console_snapshot.Pinner(str(self.export_root)).pin().run_id)
         self.assertEqual(self.adapt(value)["result"], "pass")
+
+    def test_service_relative_root_and_native_option_forms(self):
+        # Real exported board, but service and capture use different directories.
+        self.argv = self.argv[:5] + ["--export-root=" + self.export_root.name, "--run-id", "auto",
+                                    "--port", "1", "--port=" + str(self.port)]
+        value = self.capture()
+        self.assertEqual(value["port"], self.port)
+        self.assertEqual(value["export_root"], str(self.export_root))
+        self.assertTrue(value["board"]["marker"])
+
+    def test_clean_service_cwd_is_not_source_proof(self):
+        # A panel can serve the expected export even though no loaded-package proof exists.
+        # The old implementation promoted the clean cwd's revision in that case.
+        for text in ("", self.proof * 2, self.proof.replace(ENGINE, "b" * 40)):
+            with self.subTest(witness=text):
+                self.assertEqual(self.adapt(self.capture(journal_text=text))["codes"], ["HOST_REVISION_MISMATCH"])
+
+    def test_native_default_port(self):
+        self.argv = self.argv[:-2]
+        self.assertEqual(self.capture()["port"], 8765)
 
     def test_stale_export_or_foreign_listener_or_restart_fail(self):
         real = console_snapshot.Pinner(str(self.export_root)).pin()
@@ -219,6 +251,37 @@ class CaptureTests(unittest.TestCase):
         value = self.capture()
         self.assertEqual((value["listeners"], value["board"]["status"]), ([], 0))
         self.assertEqual(self.adapt(value)["codes"], ["HOST_NOT_LOOPBACK"])
+
+
+class LoadedSourceTests(unittest.TestCase):
+    def test_source_is_selected_from_loaded_panel_not_service_directory(self):
+        # Actual origin files in distinct trees; fake only the Git queries, not the provenance check.
+        base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        service = base / "service-cwd"
+        files = ("campaign_tool/records/__main__.py", "campaign_tool/records/admin_panel.py")
+        for root in (service, base / "installed"):
+            for name in files:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+        installed = base / "installed"
+        other = "a0" * 20
+        panel = SimpleNamespace(origin=str(installed / files[1]))
+        entry = SimpleNamespace(name="campaign_tool.records.__main__", origin=str(installed / files[0]))
+
+        def git(root, *args):
+            response = {"rev-parse": str(root) if args[1] == "--show-toplevel"
+                        else ENGINE if root == service else other,
+                        "status": "", "ls-files": "\0".join(files)}
+            return SimpleNamespace(stdout=response[args[0]], returncode=0)
+
+        started = datetime.now(timezone.utc).timestamp() + 5
+        running = SimpleNamespace(modules={"__main__": SimpleNamespace(__spec__=entry)})
+        with patch.object(a1, "sys", running), patch.object(a1, "_git", side_effect=git):
+            self.assertEqual(a1._loaded_source(panel, started), {"root": str(installed), "revision": other})
+            # Mixing the expected cwd's entry point with the other install must not be attested.
+            entry.origin = str(service / files[0])
+            self.assertIsNone(a1._loaded_source(panel, started))
 
 
 class CLITests(unittest.TestCase):
