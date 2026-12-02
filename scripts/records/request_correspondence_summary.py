@@ -20,7 +20,8 @@ Progress is matched on the exact agency, request and queue ID; a neighbouring re
 inherits it. An approval must name the draft revision it applies to and a placement must carry the applied decision
 and the same revision, so a later edit (at any higher revision; the export need not hold every revision) returns the
 queue to PENDING_DRAFT. A draft that answers an original not received for its own request is SOURCE_UNATTRIBUTED.
-Conflicting source claims for one ledger request's queue and draft revision refuse the export, even after approval.
+Conflicting drafts (source), approvals (predecessor or decision), or placements (decision or message) for the same
+ledger request, queue and revision refuse the export, even if the conflicting proof arrives after placement.
 An unlinked later approval or placement otherwise makes the queue HISTORY_INCOMPLETE, with no decision or message
 proof. Both blocked states keep the highest revision observed and require a newer draft to recover. Placement in
 Drafts is never reported as sent: this summary has no sent state. Events outside the ledger are counted as unmatched.
@@ -139,11 +140,18 @@ def outgoing(events, key, attributed):
     """
     queues = {}
     draft_sources = {}
+    proofs = {}
     for e in events:
         kind = e["kind"]
         if (e["agency_id"], e["request_id"]) != key or kind not in ("draft", "approval_applied", "drafts_placement"):
             continue
         n = e["revision"]
+        # Compare every claim, not just events eligible to advance the displayed state.
+        if kind != "draft":
+            proof = ((e["from_revision"], e["decision_id"]) if kind == "approval_applied"
+                     else (e["decision_id"], e["message_id"]))
+            if proofs.setdefault((e["queue_id"], n, kind), proof) != proof:
+                raise Refused(f"conflicting {kind} proof for one queue revision")
         q = queues.setdefault(e["queue_id"], {"queue_id": e["queue_id"], "state": INCOMPLETE, "revision": 0,
                                               "decision_id": None, "message_id": None})
         current = q["revision"]

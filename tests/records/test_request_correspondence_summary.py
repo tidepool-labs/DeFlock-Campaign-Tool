@@ -119,8 +119,8 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual((reply["state"], reply["revision"]), (rcs.INCOMPLETE, 3))
         reply = self.summary(fixture(events[:1] + [late | {"revision": 2}]))[("alpha", "R-OLD")]["replies"][0]
         self.assertEqual((reply["state"], reply["revision"]), (rcs.INCOMPLETE, 2))
-        # Evidence at or below the current revision does not disturb a valid placement.
-        for stale in (late | {"revision": 2, "decision_id": "other"}, late | {"revision": 1},
+        # Noncontradictory evidence at or below the current revision does not disturb a valid placement.
+        for stale in (events[2], late | {"revision": 1},
                       LINK | {"kind": "approval_applied", "from_revision": 0, "revision": 1, "decision_id": "D-old"}):
             with self.subTest(stale=stale):
                 reply = self.summary(fixture(events + [stale]))[("alpha", "R-OLD")]["replies"][0]
@@ -160,6 +160,32 @@ class SummaryTests(unittest.TestCase):
                         self.assertEqual(rcs.main([str(self.path)]), 2)
                     self.assertEqual(stdout.getvalue(), "")
                     self.assertIn("conflicting draft sources", stderr.getvalue())
+
+    def test_conflicting_approval_or_placement_refuses_the_whole_export(self):
+        # A first-wins reducer hides a second claim, especially after it has already displayed placement.
+        draft, approval, placement = chain()
+        for event, change in ((approval, {"decision_id": "D-other"}), (approval, {"from_revision": 0}),
+                              (placement, {"decision_id": "D-other"}), (placement, {"message_id": "M-other"})):
+            other = event | change
+            for index in (1, 2, 3):  # before approval, before placement, after placement
+                events = [draft, approval, placement]
+                events.insert(index, other)
+                with self.subTest(kind=event["kind"], change=change, index=index):
+                    self.path.write_text(json.dumps(fixture(events)), encoding="utf-8")
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with redirect_stdout(stdout), redirect_stderr(stderr):
+                        self.assertEqual(rcs.main([str(self.path)]), 2)
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertIn("conflicting", stderr.getvalue())
+
+    def test_approval_and_placement_replays_and_separate_queues_keep_proof(self):
+        draft, approval, placement = chain()
+        events = [draft, approval, dict(approval), placement, dict(approval), dict(placement)]
+        for scope in (NEW, {"queue_id": "q-other"}):
+            events.extend([approval | scope | {"decision_id": "D-other"}, placement | scope | {"message_id": "M-other"}])
+        rows = self.summary(fixture(events))
+        reply = next(q for q in rows[("alpha", "R-OLD")]["replies"] if q["queue_id"] == LINK["queue_id"])
+        self.assertEqual((reply["state"], reply["decision_id"], reply["message_id"]), (rcs.PLACED, "D-test", "M-test"))
 
     def test_draft_replays_and_independent_queues_do_not_conflict(self):
         draft, approval, placement = chain()
@@ -209,7 +235,7 @@ class SummaryTests(unittest.TestCase):
         for blocked, history in ((rcs.INCOMPLETE, [draft, first_gap]),
                                  (rcs.UNATTRIBUTED, [draft | {"original_sha256": B}, first_gap])):
             # A later revision may appear in the event revision or in an approval's claimed predecessor.
-            for high in (placement | {"revision": 8}, approval | {"revision": 7, "from_revision": 8}):
+            for high in (placement | {"revision": 8}, approval | {"revision": 6, "from_revision": 8}):
                 with self.subTest(blocked=blocked, high=high):
                     events = history + [high] + stale_chain
                     at_mark = events + [draft | {"revision": 8}]
