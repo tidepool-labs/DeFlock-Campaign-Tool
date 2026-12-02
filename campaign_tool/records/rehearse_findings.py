@@ -354,22 +354,24 @@ def _tree(sandbox):
 # whole document: a sibling element or a head directive can affect the payload without wrapping it.
 _PACKET_PARENTS = {
     "body": (None,),
-    "a": ("body", "nav", "p"), "p": ("header", "nav", "main", "section"),
+    "a": ("body", "nav", "div"), "p": ("header", "main", "section"),
     "header": ("body",), "nav": ("body",), "main": ("body",), "h1": ("main",), "section": ("main",),
+    "details": ("nav",), "summary": ("details",), "div": ("details",),
     "h2": ("section",), "h3": ("section",), "pre": ("section",), "dl": ("section",),
     "dt": ("dl",), "dd": ("dl",),
 }
 _PACKET_ATTRS = {
     "main": {"id": ("content",), "tabindex": ("-1",)},
     "a": {"class": ("skip",), "aria-current": ("page",)},
-    "p": {"class": ("notice", "more"), "role": ("status",)},
-    "nav": {"aria-label": ("Sections",), "class": ("side",)},
+    "p": {"class": ("notice",), "role": ("status",)},
+    "nav": {"aria-label": ("Sections",), "class": ("tabs",)},
+    "details": {"class": ("more",)}, "div": {"class": ("tab-menu",)},
 }
 _PACKET_START_TAG = re.compile(r'<[a-z][a-z0-9]*(?: [a-z][a-z0-9-]*="[^"<>]*")*>')
 # SHA-256 through the literal </head> of console_layout.start("Update packets"). Do not compute the
 # expected value from the live renderer: changes to either stylesheet or to head directives need an
 # explicit check that the payload is still visible before refreshing this pin.
-_PACKET_HEAD_SHA256 = "c412626f914a693ee3f8c06b527e52daf0b67eecfa5704cfab115577d72e5c99"
+_PACKET_HEAD_SHA256 = "fb6ed47b6e2b4485cf97356dd43e620d58a00acf8c665650055f36c5a7b4cd09"  # pragma: allowlist secret -- SHA-256 of the public source template, not a credential
 
 
 class _PacketPayload(HTMLParser):

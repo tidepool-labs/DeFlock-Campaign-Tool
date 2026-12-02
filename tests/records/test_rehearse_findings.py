@@ -359,12 +359,12 @@ class PacketPagePresentation(unittest.TestCase):
             ("stylesheet-link", page.replace("</head>", '<link rel="stylesheet" href="/synthetic.css"></head>', 1)),
             ("unexpected-meta", page.replace("</head>", '<meta name="description" content="Synthetic"></head>', 1)),
             ("inline-style", page.replace("<h1>", '<h1 style="color: navy">', 1)),
-            ("unknown-class", page.replace('class="side"', 'class="synthetic"', 1)),
-            ("duplicate-class", page.replace('class="side"', 'class="side" class="side"', 1)),
+            ("unknown-class", page.replace('class="skip"', 'class="synthetic"', 1)),
+            ("duplicate-class", page.replace('class="skip"', 'class="skip" class="skip"', 1)),
             ("invalid-nesting", page.replace("</h1>", "<p>Synthetic.</p></h1>", 1)),
         ):
             with self.subTest(name=name), mock.patch.object(console_packets, "render", return_value=changed):
-                self.assertNotEqual(changed, page)
+                self.assertTrue(changed != page, "fixture mutation did not match the rendered markup")
                 self.assertIn(f"<pre>{escape(self.expected.decode())}</pre>", changed)
                 self.assertIn(f"<dd>{PACKET_ID}</dd>", changed)
                 self.assertIn("<dt>status</dt><dd>proposed</dd>", changed)
