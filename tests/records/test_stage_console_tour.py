@@ -1,11 +1,15 @@
 """Stage console tour: which stage 10-14 exhibit a person can reach by links, with swap and unknown-draft controls."""
+import hashlib
 import importlib.util
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
+
+from campaign_tool.records import approval_queue
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "records" / "stage_console_tour.py"
 _spec = importlib.util.spec_from_file_location("stage_console_tour", SCRIPT)
@@ -43,9 +47,16 @@ def fake_project(root, stage, drop=()):
 
 
 def projects(root, **kw):
-    made = {s: fake_project(root, s, drop=kw.get("drop", ())) for s in ("10", "11", "12", "13")}
-    made["14"] = made["13"]
-    return made
+    return {s: fake_project(root, s, drop=kw.get("drop", ())) for s in tour_mod.DRIVERS}
+
+
+def selected(made):
+    return {s: tour_mod.select_run(project) for s, project in made.items()}
+
+
+def fake_consoles(made, runs, sites):
+    return {s: tour_mod.Console(site(pages), (approval_queue._project_id(made[s]), runs[s]))
+            for s, pages in sites.items()}
 
 
 def site(pages, unlisted=None):
@@ -113,19 +124,42 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(tour_mod.classify(self.exhibit([]), pages)["status"], tour_mod.MISSING)
 
     def test_receipt_row_keeps_pages_depth_and_a_token_hash_but_no_page_text(self):
-        pages = tour_mod.crawl(site({"/a": "<p>seen-id secret page text</p>"}))
-        row = tour_mod.classify(self.exhibit(["seen-id"], expect=("/a",)), pages)
-        self.assertEqual(row["shown_on"], [{"page": "/a", "link_depth": 1}])
+        pages = tour_mod.crawl(site({"/documents": "<p>seen-id secret page text</p>"}))
+        row = tour_mod.classify(self.exhibit(["seen-id"], expect=("/documents",)), pages)
+        self.assertEqual(row["shown_on"], [{"page": "/documents", "link_depth": 1}])
         self.assertTrue(row["expected_page_shows_it"])
         self.assertNotIn("secret page text", json.dumps(row))
         self.assertNotIn("seen-id", json.dumps(row))
 
+    def test_a_page_beyond_the_limit_makes_missing_and_unlinked_inconclusive(self):
+        fetch = site({"/documents": "<p>found-first</p>", "/timeline": "<p>found-late</p>"})
+        pages = tour_mod.crawl(fetch, wanted=("/timeline",), limit=2)
+        self.assertEqual(tour_mod.classify(self.exhibit(["found-first"]), pages)["status"], "NAVIGABLE")
+        self.assertEqual(tour_mod.classify(self.exhibit(["found-late"]), pages)["status"], "INCONCLUSIVE")
+        missing = tour_mod.classify(self.exhibit(["not-yet-found"], expect=("/timeline",)), pages)
+        self.assertEqual(missing["status"], "INCONCLUSIVE")
+        self.assertIsNone(missing["expected_page_shows_it"])
+
+    def test_calendar_month_browsing_is_outside_the_disclosed_stage_scope(self):
+        fetch = site({"/calendar?month=2026-12": "calendar text", "/documents?id=one": "document text"})
+        walked = tour_mod.crawl(fetch, limit=2)
+        self.assertTrue(walked.complete)
+        self.assertEqual(set(walked.pages), {"/", "/documents?id=one"})
+        self.assertIn("excludes Calendar month browsing", tour_mod.NOTE)
+
+    def test_exact_limit_with_duplicate_links_is_complete(self):
+        def fetch(path):
+            return 200, '<a href="/documents">one</a><a href="/documents">again</a>' if path == "/" else "docs"
+
+        self.assertTrue(tour_mod.crawl(fetch, limit=2).complete)
+
 
 class TourTests(unittest.TestCase):
-    def run_tour(self, sites, **kw):
+    def run_tour(self, sites, *, drop=(), crawl_limit=tour_mod.PAGE_LIMIT):
         with tempfile.TemporaryDirectory() as tmp:
-            made = projects(Path(tmp), **kw)
-            return tour_mod.tour(made, {k: site(v) for k, v in sites.items()})
+            made = projects(Path(tmp), drop=drop)
+            runs = selected(made)
+            return tour_mod.tour(made, fake_consoles(made, runs, sites), runs, crawl_limit=crawl_limit)
 
     def sites(self, **per_stage):
         base = stage_sites()
@@ -155,6 +189,57 @@ class TourTests(unittest.TestCase):
         self.assertEqual(self.status(receipt, "12", "item id"), tour_mod.NAVIGABLE)
         self.assertEqual((receipt["result"], receipt["failed"]), ("FAIL", ["swap_into_stage_10"]))
 
+    def test_swapping_stage_10_and_11_cannot_pass_with_no_visible_foreign_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            made = projects(Path(tmp))
+            # Same run ID, different source projects. Neither serves a stage-exclusive ID.
+            (made["10"] / "run-outputs/run_10").rename(made["10"] / "run-outputs/run_11")
+            runs = selected(made)
+            self.assertEqual(runs["10"], runs["11"])
+            consoles = fake_consoles(made, runs, self.sites())
+            consoles["10"], consoles["11"] = consoles["11"], consoles["10"]
+            receipt = tour_mod.tour(made, consoles, runs)
+        for stage in ("10", "11"):
+            self.assertEqual(receipt["controls"]["swap_into_stage_" + stage], {
+                "result": "FAIL", "export_identity": "MISMATCH", "foreign_unique_ids_shown": []})
+        self.assertEqual(receipt["failed"], ["swap_into_stage_10", "swap_into_stage_11"])
+
+    def test_unavailable_identity_or_wrong_run_cannot_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            made = projects(Path(tmp))
+            runs = selected(made)
+            consoles = fake_consoles(made, runs, self.sites())
+            good = consoles["10"]
+            for identity, result in ((None, "INCONCLUSIVE"), ((good.identity[0], "run_wrong"), "FAIL")):
+                consoles["10"] = good._replace(identity=identity)
+                receipt = tour_mod.tour(made, consoles, runs)
+                self.assertEqual(receipt["result"], result)
+                self.assertEqual(receipt["controls"]["swap_into_stage_10"]["result"], result)
+                self.assertEqual(self.status(receipt, "10", "comparison rows"), "INCONCLUSIVE")
+
+    def test_incomplete_tour_cannot_certify_no_swap_or_a_missing_view(self):
+        receipt = self.run_tour(self.sites(**{"11": {"/first": "no proposal", "/documents": OWN["11"]}}),
+                                crawl_limit=2)
+        self.assertEqual(receipt["result"], "INCONCLUSIVE")
+        self.assertIn("swap_into_stage_11", receipt["inconclusive"])
+        self.assertFalse(receipt["stages"]["11"]["crawl_complete"])
+        self.assertEqual(self.status(receipt, "11", "proposal id"), "INCONCLUSIVE")
+        self.assertIn("incomplete crawl", tour_mod.render(receipt))
+
+    def test_reached_dynamic_query_and_path_values_are_not_serialized(self):
+        marker = "synthetic-private-id-tail"
+        sites = self.sites(**{"12": {
+            **stage_sites()["12"],
+            "/documents?id=" + marker: "<p>aaaa-twelve-001 bbbb-twelve-002</p>",
+            "/documents/" + marker: "<p>aaaa-twelve-001 bbbb-twelve-002</p>",
+        }})
+        receipt = self.run_tour(sites)
+        self.assertEqual(self.status(receipt, "12", "item id"), tour_mod.NAVIGABLE)
+        row = next(e for e in receipt["stages"]["12"]["exhibits"] if "item id" in e["exhibit"])
+        self.assertIn({"page": "other console page", "link_depth": 1}, row["shown_on"])
+        self.assertNotIn(marker, json.dumps(receipt))
+        self.assertNotIn(marker, tour_mod.render(receipt))
+
     def test_a_foreign_id_leaks_even_when_only_one_of_several_is_shown_or_they_are_on_separate_pages(self):
         # Contract: one foreign unique id on any reachable page fails the swap control. Bug caught: the control asked
         # for ALL of a foreign stage's ids on ONE page, so a partial or split leak passed.
@@ -177,9 +262,11 @@ class TourTests(unittest.TestCase):
         def leaking(path):
             return (200, "<p>draftthirteen1</p>") if path.startswith("/review") else good(path)
         with tempfile.TemporaryDirectory() as tmp:
-            fetchers = {k: site(v) for k, v in stage_sites().items()}
-            fetchers["13"] = leaking
-            receipt = tour_mod.tour(projects(Path(tmp)), fetchers)
+            made = projects(Path(tmp))
+            runs = selected(made)
+            consoles = fake_consoles(made, runs, stage_sites())
+            consoles["13"] = consoles["13"]._replace(fetch=leaking)
+            receipt = tour_mod.tour(made, consoles, runs)
         self.assertEqual(receipt["controls"]["unknown_draft_review"]["result"], "FAIL")
         self.assertIn("unknown_draft_review", receipt["failed"])
 
@@ -227,6 +314,41 @@ class CliTests(unittest.TestCase):
 
 
 class RealConsoleTests(unittest.TestCase):
+    def test_run_name_order_disagrees_with_mtime_at_the_real_export_boundary(self):
+        from tests.records import test_console_documents as tcd
+        with tempfile.TemporaryDirectory() as tmp:
+            made = projects(Path(tmp))
+            project = made["11"]
+            tcd.build(project)
+            run_dir = project / "run-outputs" / tcd.RUN
+            relative = Path("outcomes/gap-proposals.json")
+            source = run_dir / relative
+            later_name = project / "run-outputs" / "run_zz"
+            doc = json.loads(source.read_text())
+            doc["run_id"] = later_name.name
+            doc["agencies"][0]["requests"][0]["proposals"][0]["question"] = "wrong-run question"
+            write(later_name / relative, doc)
+            os.utime(later_name, (100, 100))
+            os.utime(run_dir, (200, 200))
+            os.utime(project / "run-outputs/run_11", (50, 50))
+            runs = selected(made)
+            consoles = fake_consoles(made, runs, stage_sites())
+            server, handle = tour_mod.serve(project, runs["11"])
+            try:
+                consoles["11"] = tour_mod.console_view(server)
+                receipt = tour_mod.tour(made, consoles, runs)
+                info = receipt["stages"]["11"]
+                self.assertEqual(info["run"], server.pinner.pin().run_id)
+                self.assertEqual(info["run"], tcd.RUN)
+                self.assertEqual(info["sources"][0]["sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+                review_question = next(e for e in info["exhibits"] if "question" in e["exhibit"])
+                self.assertEqual(review_question["status"], "NAVIGABLE")
+                self.assertEqual(receipt["controls"]["swap_into_stage_11"]["export_identity"], "MATCH")
+            finally:
+                server.shutdown()
+                server.server_close()
+                handle.cleanup()
+
     def test_a_real_console_shows_the_passage_and_question_but_no_page_for_the_proposal_id(self):
         # Contract: the tour reads what the real admin console serves. Bug caught: a stage 11 proposal id counted as
         # reachable because a short id happens to occur in some link target.
@@ -239,8 +361,9 @@ class RealConsoleTests(unittest.TestCase):
             for n, prop in enumerate(doc["agencies"][0]["requests"][0]["proposals"]):
                 prop["proposal_id"] = "proposal-unique-%04d" % n
             path.write_text(json.dumps(doc))
-            found, _, run = tour_mod.exhibits("11", project)
-            server, handle = tour_mod.serve(project)
+            run = tour_mod.select_run(project)
+            found, _ = tour_mod.exhibits("11", project, run)
+            server, handle = tour_mod.serve(project, run)
             try:
                 pages = tour_mod.crawl(tour_mod.make_fetch(server.server_port))
             finally:
@@ -248,6 +371,8 @@ class RealConsoleTests(unittest.TestCase):
                 server.server_close()
                 handle.cleanup()
         status = {e["label"]: tour_mod.classify(e, pages)["status"] for e in found}
+        self.assertTrue(pages.complete)
+        self.assertEqual(status["gap proposal: the denial passage it cites"], tour_mod.NAVIGABLE)
         self.assertEqual(status["gap proposal: its review question"], tour_mod.NAVIGABLE)
         self.assertEqual(status["gap proposal: its own proposal id"], tour_mod.MISSING)
         self.assertEqual(run, tcd.RUN)
