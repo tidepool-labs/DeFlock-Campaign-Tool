@@ -146,16 +146,20 @@ def append(record, evidence_dir):
         # Serialize full-digest deduplication with other recorder invocations,
         # including duplicates whose timestamps give them different filenames.
         fcntl.flock(dir_fd, fcntl.LOCK_EX)
+        count = 0
         with os.scandir(dir_fd) as entries:
             for count, entry in enumerate(entries, start=1):
                 if entry.name == name:
                     raise EvidenceDuplicate()
-                if count >= golive_evidence._MAX_FILES:
+                if count > golive_evidence._MAX_FILES:
                     raise ValueError("evidence directory is full")
                 if entry.name.endswith(".json"):
                     old = golive_evidence._read_at(dir_fd, entry.name)
                     if _identity(old) == _identity(record):
                         raise EvidenceDuplicate()
+        # At capacity, the last entry can still be a duplicate; only new rows need a slot.
+        if count >= golive_evidence._MAX_FILES:
+            raise ValueError("evidence directory is full")
         scratch = f".golive-{uuid4().hex}.tmp"
         fd = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dir_fd)
         try:

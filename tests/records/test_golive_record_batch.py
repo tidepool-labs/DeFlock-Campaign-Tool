@@ -1,5 +1,6 @@
 """Contracts C1-C4 of the one-pass go-live receipt recorder (synthetic receipts only)."""
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import errno
 import json
@@ -325,6 +326,40 @@ class BatchTests(unittest.TestCase):
                 self.assertEqual(len(real.recorded), expected_rows)
                 self.assertTrue(real.refused)
                 self.assertTrue(all(message.endswith("evidence directory is full") for _, message in real.refused))
+
+    def test_c3_dry_run_matches_duplicate_checks_at_capacity(self):
+        """C3: Neither a full identity replay nor a filename collision uses a slot.
+
+        Bug caught: append skipping the last entry at capacity, or dry-run treating a
+        same-name row with a different full digest as a new publication.
+        """
+        path = self.put("rehearsal.json", self.rehearsal())
+        record = golive_record.from_rehearsal(path, "18", NOW)
+        source = record["source"]
+        assert isinstance(source, dict)
+        digest = source["sha256"]
+        other = "0" if digest[8] != "0" else "1"
+        collision = dict(record, source=dict(source, sha256=digest[:8] + other * 56))
+        scandir = os.scandir
+
+        @contextmanager
+        def sorted_entries(*args, **kwargs):
+            with scandir(*args, **kwargs) as entries:
+                yield iter(sorted(entries, key=lambda entry: entry.name))
+
+        cases = ((record, NOW + timedelta(minutes=1), 2), (collision, NOW, 2), (collision, NOW, 3))
+        for index, (seed, clock, limit) in enumerate(cases):
+            with self.subTest(clock=clock, limit=limit):
+                evidence = self.root / f"duplicates-{index}"
+                evidence.mkdir()
+                (evidence / "0-notes.txt").touch()  # Guarantee the evidence row is inspected last.
+                golive_record.append(seed, evidence)
+                with patch.object(os, "scandir", sorted_entries), patch.object(golive_evidence, "_MAX_FILES", limit):
+                    dry = batch.record_all(self.receipts, evidence, clock, dry_run=True)
+                    real = batch.record_all(self.receipts, evidence, clock)
+                self.assertEqual(real, dry)
+                self.assertEqual(real, batch.Report([], 1, [], 0))
+                self.assertEqual(golive_evidence.load(evidence), [seed])
 
     def test_c3_cli_exit_1_when_refused_but_others_recorded(self):
         """C3: A refusal exits 1 yet the good receipts are on file; the message names the file."""

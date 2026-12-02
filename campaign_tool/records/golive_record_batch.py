@@ -175,11 +175,13 @@ def record_all(receipts, evidence, now, dry_run=False):
     """Record every receipt under `receipts`; one bad file never stops the others."""
     candidates = scan(receipts)
     try:
-        seen = {_identity(record) for record in golive_evidence.load(evidence)}
+        existing = golive_evidence.load(evidence)
     except ValueError:
         raise ValueError("unusable evidence directory") from None
     # A dry run models publication capacity too: `append` refuses a new row once the directory
-    # holds _MAX_FILES entries of any kind (an existing identity is still a duplicate).
+    # holds _MAX_FILES entries of any kind, after checking both identity and filename.
+    seen = {_identity(record) for record in existing} if dry_run else set()
+    names = {golive_evidence._filename(record) for record in existing} if dry_run else set()
     entries = _entry_count(evidence) if dry_run else 0
     recorded, refused, already, ignored = [], [], 0, 0
     for candidate in candidates:
@@ -197,15 +199,18 @@ def record_all(receipts, evidence, now, dry_run=False):
             continue
         for record in records:
             if dry_run:
-                if _identity(record) in seen:
+                identity = _identity(record)
+                name = golive_evidence._filename(record)
+                if identity in seen or name in names:
                     already += 1
                 elif entries >= golive_evidence._MAX_FILES:
                     refused.append((candidate.name, f"stage {record['stage']}: evidence directory is full"))
                     break
                 else:
-                    seen.add(_identity(record))
+                    seen.add(identity)
+                    names.add(name)
                     entries += 1
-                    recorded.append(golive_evidence._filename(record))
+                    recorded.append(name)
                 continue
             try:
                 recorded.append(golive_record.append(record, evidence).name)
