@@ -144,22 +144,24 @@ class SyntheticDrivers(unittest.TestCase):
         self.refusal(error="--out is required unless --list is used")
 
     def unusable_out(self, out):
-        """Refuse an unusable --out with one stderr line, before any driver or engine lookup runs."""
+        """Refuse an unusable --out as an argument error before any driver or engine lookup runs."""
         before = sorted(self.root.rglob("*"))
         with patch.object(rehearse, "_run_driver") as run_driver, \
-                redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
-            try:
-                status = rehearse.main(["--out", str(out), "--stage", "3"])
-            except SystemExit as exc:
-                status = exc.code
-        self.assertEqual((status, stdout.getvalue()), (2, ""))
-        self.assertEqual(stderr.getvalue(), "rehearse: --out is not a usable directory\n")
+                redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr, \
+                self.assertRaises(SystemExit) as exc:
+            rehearse.main(["--out", str(out), "--stage", "3"])
+        self.assertEqual((exc.exception.code, stdout.getvalue()), (2, ""))
+        diagnostic = stderr.getvalue()
+        self.assertTrue(diagnostic.startswith("usage: "), diagnostic)
+        self.assertEqual(diagnostic.splitlines()[-1].partition(": error: ")[2],
+                         "--out is not a usable directory")
+        self.assertNotIn(str(out), diagnostic)
         run_driver.assert_not_called()
         self.engine.assert_not_called()
         self.assertEqual(sorted(self.root.rglob("*")), before)
 
     def test_out_that_is_a_file_refused(self):
-        """Unit C1: --out naming a regular file exits 2 with one line, not a FileExistsError traceback."""
+        """Unit C1: --out naming a regular file exits through argparse, not a traceback."""
         self.driver("rehearse_a")
         self.out.write_text("not a directory", encoding="utf-8")
         self.unusable_out(self.out)

@@ -100,8 +100,7 @@ def main(argv=None):
         out = args.out.resolve()
         out.mkdir(mode=0o700, parents=True, exist_ok=True)
     except (OSError, RuntimeError):
-        print("rehearse: --out is not a usable directory", file=sys.stderr)
-        return 2
+        parser.error("--out is not a usable directory")
     engine = rehearsal_receipt.engine_identity()
     all_qualified = True
     for driver in selected:
