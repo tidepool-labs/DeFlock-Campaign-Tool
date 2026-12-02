@@ -219,11 +219,16 @@ def _board(port, pin):
 
 def capture(unit, now=None):
     """Return one readback dict of ``unit``; reads only, writes nothing."""
+    from .admin_panel import PanelError, export_root_from_cwd
+
     state, invocation, pid, restarts = _show(unit)
     argv, cwd, started, sockets = _process(pid) if pid > 0 else ([], "", 0.0, set())
     args = _panel_args(argv)
     port = args.port if args and 0 < args.port < 65536 else 0
-    root = os.path.abspath(os.path.join(cwd, args.export_root)) if args and cwd and args.export_root else None
+    try:
+        root = export_root_from_cwd(args.export_root, cwd) if args and cwd else None
+    except PanelError:
+        root = None
     pin = None
     if root:
         try:

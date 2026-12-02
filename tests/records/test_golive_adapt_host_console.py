@@ -221,6 +221,10 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(value["port"], self.port)
         self.assertEqual(value["export_root"], str(self.export_root))
         self.assertTrue(value["board"]["marker"])
+        alias = self.export_root.parent / "alias"
+        alias.symlink_to(self.export_root, target_is_directory=True)
+        self.argv[5] = "--export-root=alias"
+        self.assertEqual(self.adapt(self.capture())["codes"], ["HOST_EXPORT_UNAVAILABLE"])
 
     def test_clean_service_cwd_is_not_source_proof(self):
         # A panel can serve the expected export even though no loaded-package proof exists.

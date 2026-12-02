@@ -1388,10 +1388,24 @@ def panel_parser():
     return parser
 
 
+def export_root_from_cwd(root, cwd):
+    """Resolve a relative export only when it preserves the canonical-path guard."""
+    if root is None or os.path.isabs(root):
+        return root
+    if not root:
+        raise PanelError("export_mode_invalid")
+    path = os.path.join(cwd, root)
+    normalized = os.path.abspath(path)
+    if os.path.realpath(path) != normalized:
+        raise PanelError("export_mode_invalid")
+    return normalized
+
+
 def main(argv=None):
     args = panel_parser().parse_args(argv)
     timers = tuple(args.timer_unit) if args.timer_unit else DEFAULT_TIMERS
     try:
+        args.export_root = export_root_from_cwd(args.export_root, os.getcwd())
         check_run_id(args.run_id)
         parse_as_of(args.as_of)
         _check_stale_hours(args.stale_hours)
