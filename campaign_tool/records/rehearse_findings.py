@@ -21,6 +21,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import stat
 import subprocess
@@ -349,48 +350,89 @@ def _tree(sandbox):
     return {str(path.relative_to(sandbox)): path.read_bytes() for path in sorted(sandbox.rglob("*")) if path.is_file()}
 
 
-# What the /packets renderer may wrap around a payload <pre>: only these ancestors, with only these
-# attributes (none of them can hide, move or restyle the block).
-_VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"))
-_SHOWN_IN = {"html": {"lang"}, "body": set(), "main": {"id", "tabindex"}, "section": set()}
+# The read-only /packets renderer uses a small, asset-free HTML vocabulary. An allowlist applies to the
+# whole document: a sibling element or a head directive can affect the payload without wrapping it.
+_PACKET_PARENTS = {
+    "body": (None,),
+    "a": ("body", "nav", "p"), "p": ("header", "nav", "main", "section"),
+    "header": ("body",), "nav": ("body",), "main": ("body",), "h1": ("main",), "section": ("main",),
+    "h2": ("section",), "h3": ("section",), "pre": ("section",), "dl": ("section",),
+    "dt": ("dl",), "dd": ("dl",),
+}
+_PACKET_ATTRS = {
+    "main": {"id": ("content",), "tabindex": ("-1",)},
+    "a": {"class": ("skip",), "aria-current": ("page",)},
+    "p": {"class": ("notice", "more"), "role": ("status",)},
+    "nav": {"aria-label": ("Sections",), "class": ("side",)},
+}
+_PACKET_START_TAG = re.compile(r'<[a-z][a-z0-9]*(?: [a-z][a-z0-9-]*="[^"<>]*")*>')
+# SHA-256 through the literal </head> of console_layout.start("Update packets"). Do not compute the
+# expected value from the live renderer: changes to either stylesheet or to head directives need an
+# explicit check that the payload is still visible before refreshing this pin.
+_PACKET_HEAD_SHA256 = "c412626f914a693ee3f8c06b527e52daf0b67eecfa5704cfab115577d72e5c99"
 
 
 class _PacketPayload(HTMLParser):
-    """The /packets renderer uses one attribute-free plain-text <pre> per proposed packet, visibly placed."""
+    """Accept the known static shell and extract its plain-text payload; do not try to interpret CSS."""
 
-    def __init__(self):
+    def __init__(self, page):
         super().__init__(convert_charrefs=True)
-        self.blocks = []
-        self.text = None
-        self.open = []
+        head, end, body = page.partition("</head>")
+        if (not end or hashlib.sha256((head + end).encode("utf-8")).hexdigest() != _PACKET_HEAD_SHA256
+                or not body.startswith("<body>") or not body.endswith("</body></html>")):
+            self._unexpected()
+        body = body.removesuffix("</html>")
+        self.lines = body.split("\n")
+        self.blocks: list[str] = []
+        self.content: list[str] = []
+        self.open: list[str] = []
+        self.body_seen = False
+        self.feed(body)
+        self.close()
+        if self.open:
+            self._unexpected()
+
+    def _unexpected(self, *args, **kwargs):
+        raise _StepFailed("FINDINGS_PACKETS_PAGE")
+
+    handle_comment = handle_startendtag = handle_pi = handle_decl = unknown_decl = _unexpected
 
     def handle_starttag(self, tag, attrs):
-        if self.text is not None:
-            raise _StepFailed("FINDINGS_PACKETS_PAGE")
-        if tag == "pre":
-            # A hidden/styled/classed <pre> or a hidden/unknown ancestor is not a payload shown for review.
-            if attrs or any(t not in _SHOWN_IN or {k for k, _ in a} - _SHOWN_IN[t] for t, a in self.open):
-                raise _StepFailed("FINDINGS_PACKETS_PAGE")
-            self.text = []
-        elif tag not in _VOID:
-            self.open.append((tag, attrs))
+        parent = self.open[-1] if self.open else None
+        if (parent not in _PACKET_PARENTS.get(tag, ())
+                or not _PACKET_START_TAG.fullmatch(self.get_starttag_text() or "")):
+            self._unexpected()
+        values = dict(attrs)
+        if len(values) != len(attrs):
+            self._unexpected()
+        if tag == "body":
+            if self.body_seen:
+                self._unexpected()
+            self.body_seen = True
+        if tag == "a":
+            href = values.pop("href", None)
+            if not href or not href.startswith(("/", "#")) or href.startswith("//"):
+                self._unexpected()
+        allowed = _PACKET_ATTRS.get(tag, {})
+        if any(value not in allowed.get(name, ()) for name, value in values.items()):
+            self._unexpected()
+        self.open.append(tag)
 
     def handle_data(self, data):
-        if self.text is not None:
-            self.text.append(data)
+        parent = self.open[-1] if self.open else None
+        if parent == "pre":
+            self.content.append(data)
+        elif parent is None and data.strip():
+            self._unexpected()
 
     def handle_endtag(self, tag):
-        if self.text is not None:
-            if tag != "pre":
-                raise _StepFailed("FINDINGS_PACKETS_PAGE")
-            self.blocks.append("".join(self.text))
-            self.text = None
-        elif not self.open or self.open[-1][0] != tag:
-            # The renderer's markup is well nested. A stray or mismatched end tag is where this stack and a
-            # browser's end-tag recovery can disagree about which ancestors (e.g. a hidden one) are still open.
-            raise _StepFailed("FINDINGS_PACKETS_PAGE")
-        else:
-            self.open.pop()
+        line, col = self.getpos()
+        if not self.open or self.open.pop() != tag or not self.lines[line - 1].startswith(f"</{tag}>", col):
+            # Refuse HTML5 error recovery that could disagree with our view of the payload's ancestors.
+            self._unexpected()
+        if tag == "pre":
+            self.blocks.append("".join(self.content))
+            self.content.clear()
 
 
 def _console_findings(p):
@@ -407,10 +449,7 @@ def _console_findings(p):
     if (status != 200 or page.count("<section>") != 1 or "Packets switch: OFF." not in page or "<form" in page
             or "<dd>%s</dd>" % row["id"] not in page or "<dt>status</dt><dd>proposed</dd>" not in page):
         raise _StepFailed("FINDINGS_PACKETS_PAGE")
-    payload = _PacketPayload()
-    payload.feed(page)
-    payload.close()
-    if payload.text is not None or payload.blocks != [expected]:
+    if _PacketPayload(page).blocks != [expected]:
         raise _StepFailed("FINDINGS_PACKETS_PAGE")
     with _trusted(p):  # the review's signature is re-verified against the sandbox anchor
         model = console_findings.load_all(root)

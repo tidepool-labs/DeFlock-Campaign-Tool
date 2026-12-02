@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout
 import hashlib
+from html import escape
 from io import StringIO
 import json
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import stat
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -318,6 +320,58 @@ class C1Steps(Base):
             return real(root)
         with mock.patch.object(console_findings, "load_all", side_effect=writes):
             self.failed("console_findings", "FINDINGS_CONSOLE_WROTE")
+
+
+class PacketPagePresentation(unittest.TestCase):
+    """Check the real read-only packet renderer without signing or touching a journal."""
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.paths = driver._paths(root)
+        self.expected = b'Synthetic <sample> &lt;\nSecond line.'
+        row = dict(PACKET, id=PACKET_ID, status="proposed", revision=0,
+                   proposed_at="2026-11-02", age_hours=0, expires_at="2026-11-16")
+        self.source = SimpleNamespace(packets_pending=lambda: [row], packets_status=lambda: {"switch": "OFF"},
+                                      packet_payload=lambda _: self.expected)
+        self.enterContext(mock.patch.object(console_packets, "LiveSource", return_value=self.source))
+        self.enterContext(mock.patch.object(driver, "_trusted"))
+        self.enterContext(mock.patch.object(public_packets, "pending", return_value=[row]))
+        self.enterContext(mock.patch.object(public_packets, "payload", return_value=self.expected))
+        model = {"state": "ok", "broken": 0, "rows": [{"agency": SLUG, "finding_id": FINDING,
+                 "topic": TOPIC, "review_state": "approved"}]}
+        self.enterContext(mock.patch.object(console_findings, "load_all", return_value=model))
+
+        def findings(handler):
+            handler._send(200, f"1 finding in every review state. {FINDING}")
+            return True
+
+        self.enterContext(mock.patch.object(driver.console_page_findings, "serve", side_effect=findings))
+
+    def test_accepts_the_shipped_shell_and_exact_payload(self):
+        self.assertEqual(driver._console_findings(self.paths), [self.paths.journal])
+
+    def test_refuses_unapproved_page_presentation_even_with_exact_payload(self):
+        page = console_packets.render(str(self.paths.project), None)
+        for name, changed in (
+            ("extra-style", page.replace("</head>", "<style>pre { color: navy }</style></head>", 1)),
+            ("changed-style", page.replace("</style>", "pre { color: navy }</style>", 1)),
+            ("changed-style-media", page.replace("max-width:699px", "max-width:698px", 1)),
+            ("stylesheet-link", page.replace("</head>", '<link rel="stylesheet" href="/synthetic.css"></head>', 1)),
+            ("unexpected-meta", page.replace("</head>", '<meta name="description" content="Synthetic"></head>', 1)),
+            ("inline-style", page.replace("<h1>", '<h1 style="color: navy">', 1)),
+            ("unknown-class", page.replace('class="side"', 'class="synthetic"', 1)),
+            ("duplicate-class", page.replace('class="side"', 'class="side" class="side"', 1)),
+            ("invalid-nesting", page.replace("</h1>", "<p>Synthetic.</p></h1>", 1)),
+        ):
+            with self.subTest(name=name), mock.patch.object(console_packets, "render", return_value=changed):
+                self.assertNotEqual(changed, page)
+                self.assertIn(f"<pre>{escape(self.expected.decode())}</pre>", changed)
+                self.assertIn(f"<dd>{PACKET_ID}</dd>", changed)
+                self.assertIn("<dt>status</dt><dd>proposed</dd>", changed)
+                self.assertIn("Packets switch: OFF.", changed)
+                with self.assertRaises(driver._StepFailed) as refused:
+                    driver._console_findings(self.paths)
+                self.assertEqual(refused.exception.args, ("FINDINGS_PACKETS_PAGE",))
 
 
 class C1PacketState(Base):
