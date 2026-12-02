@@ -266,11 +266,13 @@ class LetterText(Base):
                                "Gov. Code", "§", "Camera audit logs", "Clock:"):
                     self.assertNotIn(banned, body)
                 missing, _ = fc._render(dict(candidate, signature=None), doc(requests), "run-1")
-                self.assertEqual(missing.count("[EDIT ME:"), 1)
-                self.assertEqual(len(draft_residue.codes(missing)), 1)
-                self.assertIn("[EDIT ME: signature]", missing)
                 if candidate["kind"] == fc.NOTICE:
+                    self.assertIn("[EDIT ME: signature]", missing)
                     self.assertIn("This follows our reminder of 2030-01-20.", body)
+                else:
+                    # An optional printed name is not the approval signature. No invented signer or edit slot.
+                    self.assertEqual(missing, body.removesuffix("Thank you,\n\n" + self.signature + "\n") + "Thank you.\n")
+                    self.assertEqual(draft_residue.codes(missing), [])
         fallback = fc_render(self, fc.NOTICE)
         self.assertEqual(fallback.count("[EDIT ME: date of our reminder]"), 1)
 
@@ -855,7 +857,8 @@ class AnswerUnrecorded(Base):
             rows = [arrived(state, *issues, promised=promised)]
             found, counts = fc._plan(doc(rows), settings, prior, AS_OF)
             self.assertEqual(found, [])
-            self.assertEqual(counts, {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 1})
+            self.assertEqual(counts, {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 1,
+                                  "skipped_tie_pending": 0})
         # none and the absent key behave as before: both clocks and the notice ladder draft
         for legacy in (arrived("none", promised=promised), row(promised=promised)):
             found, counts = fc._plan(doc([legacy]), settings, prior, AS_OF)
@@ -865,7 +868,8 @@ class AnswerUnrecorded(Base):
         # the held row is not also counted as off, issue or not due
         off = fc.load_settings(self.root)
         self.assertEqual(fc._plan(doc([arrived("arrived_unrecorded")]), off, [], AS_OF)[1],
-                         {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 1})
+                         {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 1,
+                          "skipped_tie_pending": 0})
 
     def test_queue_summary_counts_and_existing_drafts_untouched(self):
         self.enable()

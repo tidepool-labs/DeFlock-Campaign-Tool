@@ -252,8 +252,18 @@ def route(state_row, clock_row, queue_rows, as_of, *, items=None, coverage_rows=
     return out
 
 
+AGENCY_FILE_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+# An agency key that cannot name a per-agency file (e.g. a display-name key with spaces or ':') has no coverage
+# table and no agency-asks file: its engine routes go to a person instead of failing every other agency's route.
+AGENCY_KEY_NOT_FILE_SAFE = "agency_key_not_file_safe"
+
+
+def _file_safe(agency):
+    return isinstance(agency, str) and AGENCY_FILE_KEY.fullmatch(agency) is not None
+
+
 def _table(project, agency):
-    if not isinstance(agency, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", agency):
+    if not _file_safe(agency):
         raise ValueError("followup_route_agency")
     path = checked_path(str(project / "followup-coverage" / (agency + ".tsv")), existing=False)
     try:
@@ -304,7 +314,8 @@ def route_run(project, run_id, *, analysis_root=None, findings=None):
     except FileNotFoundError:
         ratings = {"requests": []}
     by_items = followup_state._index(ratings["requests"])
-    tables = {r["agency_key"]: _table(project, r["agency_key"]) for r in states["requests"]}
+    tables = {r["agency_key"]: _table(project, r["agency_key"]) if _file_safe(r["agency_key"]) else []
+              for r in states["requests"]}
     denials = same_run_denials(project, run_id)
     rows = []
     for state in states["requests"]:
@@ -312,11 +323,13 @@ def route_run(project, run_id, *, analysis_root=None, findings=None):
         matching = [q for q in queue if (q["agency_id"], q["request_id"]) == key]
         other_ids = {q["id"] for q in queue if q["agency_id"] == key[0] and q["request_id"] != key[1]}
         table = [r for r in tables[key[0]] if r["queue_id"] not in other_ids]
-        rows.append({"agency_key": key[0], "request_id": key[1], "review_required": True,
-                     **route(state, clocks.get(key, {}), matching, states["as_of"],
-                             items=by_items.get(key), coverage_rows=table,
-                             reviewed_findings=followup_findings.for_request(findings, *key),
-                             denial_entries=denials.get(key, ()))})
+        routed = route(state, clocks.get(key, {}), matching, states["as_of"],
+                       items=by_items.get(key), coverage_rows=table,
+                       reviewed_findings=followup_findings.for_request(findings, *key),
+                       denial_entries=denials.get(key, ()))
+        if routed["handled_by"] == "engine" and not _file_safe(key[0]):
+            routed.update(handled_by="manual", reason=AGENCY_KEY_NOT_FILE_SAFE, asks_for=[], covered=[])
+        rows.append({"agency_key": key[0], "request_id": key[1], "review_required": True, **routed})
     return rows
 
 

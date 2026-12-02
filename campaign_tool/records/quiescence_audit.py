@@ -20,6 +20,7 @@ from .runtime_fds import receive_runtime_fds, RuntimeSocketError, RUNTIME_SOCKET
 PROC_ROOT = "/proc"
 MAX_AGE = 120
 MAX_UNITS = 65536
+MOUNT_ALIAS_INVALID = "MOUNT_ALIAS_INVALID"
 WRITER_UNITS = (
     "records-run.service", "records-run.timer", "records-arrival.path", "records-arrival.service",
     "deflockslo-daily-mail.service", "deflockslo-daily-mail.timer", "records-console.service",
@@ -104,6 +105,33 @@ def _open_files_user(roots):
     return {"count": held, "proc_unreadable": unreadable}
 
 
+def _parse_alias(value):
+    """``HOST=ALIAS`` from --mount-alias: a host directory and the path a container bind-mounts it at. A container
+    writer's /proc/<pid>/fd shows the container path, so a host-path scan alone misses it (WP-19-1 C7)."""
+    host, sep, alias = value.partition("=")
+    for path in (host, alias):
+        if (not sep or not os.path.isabs(path) or os.path.normpath(path) != path or path == "/" or ";" in path
+                or "\n" in path):
+            raise ValueError(MOUNT_ALIAS_INVALID)
+    if host == alias:
+        raise ValueError(MOUNT_ALIAS_INVALID)
+    return host, alias
+
+
+def _alias_roots(roots, aliases):
+    """(alias roots, unmatched): each backup root inside a declared host directory, seen at its container path."""
+    found, unmatched = [], 0
+    for host, alias in aliases:
+        hit = False
+        for root in roots:
+            for seen in dict.fromkeys((root, os.path.realpath(root))):
+                if seen == host or seen.startswith(host + "/"):
+                    found.append(alias + seen[len(host):])
+                    hit = True
+        unmatched += not hit
+    return list(dict.fromkeys(found)), unmatched
+
+
 def _lock(runtime, *, runtime_fd=None):
     try:
         fd = (os.open(os.path.join(runtime, "run-records.lock"), os.O_RDONLY | os.O_NOFOLLOW)
@@ -138,7 +166,7 @@ def _pending(runtime_fd):
         os.close(fd)
 
 
-def audit(project, runtime, units_file, *, runtime_socket=None, roots_user=None):
+def audit(project, runtime, units_file, *, runtime_socket=None, roots_user=None, aliases=()):
     account = None
     if roots_user is not None:  # root-only, resolved before any runtime, units, proc or output access
         from .recovery.records_profile import named_account
@@ -146,14 +174,14 @@ def audit(project, runtime, units_file, *, runtime_socket=None, roots_user=None)
     if (runtime is None) == (runtime_socket is None):
         raise RuntimeSocketError(RUNTIME_SOCKET_UNSAFE)
     if runtime_socket is None:
-        return _audit(project, runtime, units_file, roots_user=account)
+        return _audit(project, runtime, units_file, roots_user=account, aliases=aliases)
     with receive_runtime_fds(runtime_socket) as source:
-        doc = _audit(project, None, units_file, runtime_fd=source.runtime_fd, roots_user=account)
+        doc = _audit(project, None, units_file, runtime_fd=source.runtime_fd, roots_user=account, aliases=aliases)
         doc["runtime_source"] = "socket"
         return doc
 
 
-def _audit(project, runtime, units_file, *, runtime_fd=None, roots_user=None):
+def _audit(project, runtime, units_file, *, runtime_fd=None, roots_user=None, aliases=()):
     """Evidence for ``records backup``: ``roots`` names every root the backup reads (the project, then each declared
     off-project store root that exists), and the open-file check covers each of them."""
     from .recovery.records_profile import ProfileIncomplete, backup_roots
@@ -168,10 +196,18 @@ def _audit(project, runtime, units_file, *, runtime_fd=None, roots_user=None):
     if unsafe:
         codes.append("ROOTS_UNSAFE")
     checks["open_files"] = {"count": 0, "proc_unreadable": 0}
+    scanned = list(roots)
+    if aliases:  # evidence keys appear only when aliases are declared; records backup checks roots, not these
+        extra, unmatched = _alias_roots(roots, aliases)
+        scanned += [path for path in extra if path not in scanned]
+        checks["mount_aliases"] = {"declared": [list(pair) for pair in aliases], "alias_roots": extra,
+                                   "unmatched": unmatched}
+        if unmatched:
+            codes.append("MOUNT_ALIAS_UNMATCHED")  # a declared alias covering no backup root is a wrong declaration
     if roots_user is not None:
-        checks["open_files"] = _open_files_user(roots)
+        checks["open_files"] = _open_files_user(scanned)
     else:
-        for root in roots:
+        for root in scanned:
             for key, value in _open_files(root).items():
                 checks["open_files"][key] += value
     if checks["open_files"]["count"]:
@@ -202,8 +238,16 @@ def main(argv=None):
     source.add_argument("--runtime-socket")
     parser.add_argument("--units-file", required=True, help="captured units (first line Captured=<epoch>), or - for stdin")
     parser.add_argument("--roots-user", help="root auditor only: check the backup roots of this account")
+    parser.add_argument("--mount-alias", action="append", default=[], metavar="HOST=ALIAS",
+                        help="a host directory and the container path it is bind-mounted at; the open-file check also "
+                             "covers each backup root inside HOST at its ALIAS path (repeatable)")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    try:
+        aliases = [_parse_alias(value) for value in args.mount_alias]
+    except ValueError:
+        print(MOUNT_ALIAS_INVALID)
+        return 2
     project, out = os.path.abspath(args.project), os.path.realpath(args.out)  # out resolved through symlinks
     if out.startswith(os.path.realpath(project) + "/"):
         print("OUT_INSIDE_PROJECT")
@@ -211,7 +255,8 @@ def main(argv=None):
     from .recovery.records_profile import ProfileIncomplete
     try:
         doc = audit(project, os.path.abspath(args.runtime) if args.runtime is not None else None,
-                    args.units_file, runtime_socket=args.runtime_socket, roots_user=args.roots_user)
+                    args.units_file, runtime_socket=args.runtime_socket, roots_user=args.roots_user,
+                    aliases=aliases)
         raw = (json.dumps(doc, sort_keys=True) + "\n").encode()
         fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         try:

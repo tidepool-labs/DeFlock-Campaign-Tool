@@ -78,11 +78,14 @@ class RendererTests(Base):
                           None, None, None, None])
         ext = out[sha(1)][1]
         self.assertIn("November 30", ext)
-        self.assertIn('page 1: "We will respond by November 30."', ext)
+        self.assertIn('page 1', ext)
+        self.assertIn('    | We will respond by November 30.', ext)
         self.assertIn("    | Second line.", ext)  # newline kept inside the delimited block
-        self.assertIn(dt.DRAFT_BANNER, ext)
-        self.assertIn("State: pending-approval", ext)
-        self.assertIn("Target agency: agency-a", ext)
+        from campaign_tool.records import draft_residue
+        self.assertEqual(draft_residue.codes(ext), [])  # no mandatory cleanup before approval
+        self.assertNotIn(dt.FOOTER.strip(), ext)
+        self.assertNotIn(items[0]['item_id'], ext)
+        self.assertIn('not agreeing or objecting', ext)
         self.assertNotIn("unlawful", ext.lower())
         miss = out[sha(4)][1]
         self.assertIn('1. page 3, finding', miss)
@@ -91,7 +94,16 @@ class RendererTests(Base):
         self.assertIn("not proof", miss)
         self.assertIn("Gov. Code 7922.535", miss)
         self.assertEqual(len(out[sha(4)][2]["findings"]), 2)
-        self.assertIn("authorizes any charge or payment", out[sha(3)][1])
+        # An eligible fee reply is a letter G can approve without stripping review instructions.
+        fee = out[sha(3)]
+        assert fee is not None
+        fee_body, evidence = fee[1:]
+        self.assertEqual(draft_residue.codes(fee_body), [])
+        self.assertNotIn(dt.FOOTER.strip(), fee_body)
+        self.assertNotIn(items[2]["item_id"], fee_body)
+        self.assertIn(items[2]["request_id"], fee_body)
+        self.assertEqual(evidence["kind_basis"], items[2]["kind_basis"])
+        self.assertIn("authorizes any charge or payment", fee_body)
         self.assertIn("[EDIT ME: date the request was sent]", out[sha(2)][1])  # nothing invented
         self.assertIn("request for reconsideration", out[sha(2)][1])
 
@@ -112,7 +124,7 @@ class RendererTests(Base):
 
     def test_nothing_hardcoded_to_one_campaign(self):
         other = dt.render(item(9, "extension", agency="other-city-pd", request="REQ-77"))[1]
-        self.assertIn("other-city-pd / REQ-77", other)
+        self.assertIn("public records request REQ-77", other)
 
 
 class QueueTests(Base):

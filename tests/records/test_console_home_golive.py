@@ -41,10 +41,14 @@ class HomeGoLiveTests(Base):
     def get(self, expected, client=None):
         status, _, page = (client or self.client).send("GET", "/")
         self.assertEqual(status, 200)
-        line = f'<p id="golive-status" role="status">{expected} <a href="/golive">Go-live</a></p>'
-        self.assertEqual(re.findall(r'<p id="golive-status"[^>]*>.*?</p>', page), [line])
-        self.assertLess(page.index(line), page.index('<section id="system">'))
-        return page.replace(line + "\n", "", 1)
+        self.assertNotIn('of 22', page)
+        self.assertNotIn('golive-status', page)
+        self.assertNotIn('href="/golive"', page)
+        if expected != self.UNAVAILABLE:
+            code, _, internal = (client or self.client).send("GET", "/golive")
+            self.assertEqual(code, 200)
+            self.assertIn(expected.split(";", 1)[0], internal)
+        return page
 
     def test_c1_first_ordered_step_and_pipeline_count(self):
         """C1: The first planned item need not be the first unfinished ledger row."""
@@ -53,18 +57,19 @@ class HomeGoLiveTests(Base):
         set_stage(archive, "sync")
         self.write(self.reports / (archive["run_id"] + ".json"), archive)
         self.write_live("A1")
-        self.get("1 of 22 pipeline stages live · Next: pipeline — Rehearse offline for stage 7 (Catalogue / adoption).")
+        self.get("1 of 22 pipeline stages live; 0 pipeline stages machine-proven · Next: pipeline — Rehearse offline for stage 7 (Catalogue / adoption).")
 
     def test_c1_all_live(self):
         """C1: An empty plan is complete, not unavailable or a missing first item error."""
         for stage in golive_catalog.STAGES:
             self.write_live(stage)
-        self.get("22 of 22 pipeline stages live · No remaining steps.")
+        self.get("22 of 22 pipeline stages live; 2 pipeline stages machine-proven · No planned actions.")
 
     def test_c2_missing_or_invalid_inputs(self):
         """C2: Missing or invalid archives change only the line, with no error detail."""
         self.write_live("1")
-        baseline = self.get("1 of 22 pipeline stages live · Next: pipeline — Rehearse offline for stage 2 (Email intake / sync).")
+        baseline = self.get("1 of 22 pipeline stages live; 1 pipeline stage machine-proven · "
+                            "Next: pipeline — Rehearse offline for stage 2 (Email intake / sync).")
         with self.subTest(input="unconfigured"):
             self.assertEqual(self.get(self.UNAVAILABLE, self.start(None)), baseline)
         for directory in (self.reports, self.evidence):
@@ -77,6 +82,17 @@ class HomeGoLiveTests(Base):
                 self.assertEqual(self.get(self.UNAVAILABLE), baseline)
                 invalid.rename(directory / "ignored.txt")
 
+    def test_narrow_overview_styles_stay_on_home(self):
+        """The narrow spacing rule must reach Home, not the shared Go-live layout."""
+        media = '@media(max-width:360px)'
+        status, _, home_page = self.client.send("GET", "/")
+        self.assertEqual(status, 200)
+        page_style = re.search(r'<style id="page-style">(.*?)</style>', home_page, re.S)
+        self.assertIn(media, page_style[1] if page_style else "")
+        status, _, golive_page = self.client.send("GET", "/golive")
+        self.assertEqual(status, 200)
+        self.assertNotIn(media, golive_page)
+
     def test_c3_other_system_lines_unchanged(self):
         """C3: The banner leaves the existing System links, counts and order intact."""
         # The whole-page pin uses a bare Home model. Also check the route with go-live enabled.
@@ -84,7 +100,5 @@ class HomeGoLiveTests(Base):
         self.assertEqual(re.findall(r'<section id="system">.*?</section>', page), [
             '<section id="system"><h2>System</h2><ul>'
             '<li><a href="/runs">Last run</a>: unknown</li>'
-            '<li><a href="/health">Health</a>: unknown</li>'
-            '<li><a href="/drafts?state=pending">Drafts waiting for a decision</a>: 3</li>'
-            '<li><a href="/health">Data age</a>: unknown</li></ul></section>'
+            '<li><a href="/drafts?state=pending">Drafts waiting for a decision</a>: 3</li></ul></section>'
         ])

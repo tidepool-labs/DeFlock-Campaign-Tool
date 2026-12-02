@@ -34,6 +34,7 @@ PUBLICATION_FIELDS = ("state", "published_at", "updated_at", "corrections", "upd
 DECISIONS = ("approve", "reject", "changes_requested")
 MAX_DRAFT_BYTES = 1024 * 1024
 MAX_RECEIPTS_BYTES = 4 * 1024 * 1024
+REPLY_ASKS = Path("private") / "reply-asks.json"  # DF1125-04: the private record of the day each agency was asked
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 MAX_ROSTER_BYTES, MAX_REVIEWERS = 256 * 1024, 200
@@ -157,6 +158,10 @@ def _text(name, value, limit):
         raise ValueError(f"--{name} is longer than {limit} characters")
     if any(unicodedata.category(ch) == "Cc" for ch in value):
         raise ValueError(f"--{name} contains control characters")
+    try:  # e.g. undecodable command-line bytes: the private log could never store it
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"--{name} is not valid UTF-8 text; nothing was written") from None
     return value.strip()
 
 
@@ -983,9 +988,26 @@ def _known_for(root, document):
     return None
 
 
-def publish(root, draft_path, approved_by, now=None):
-    """Write content/findings/<slug>.json as published and log it privately; never builds or deploys."""
+def _reply_wait(document, moment):
+    """DF1125-04: the reply_by day that a still-pending agency_response makes this publish wait for, else None.
+    The publish day is the earlier of the local and the UTC calendar day, so a publish never counts as early as the
+    deadline day before both calendars have reached it."""
+    response = document.get("agency_response")
+    if not isinstance(response, dict) or response.get("status") != "pending":
+        return None
+    reply_by = content.reply_day(response.get("reply_by"))
+    if reply_by is None:  # the loader refuses this first; never read as "no deadline"
+        raise ValueError("agency_response.reply_by: must be a real YYYY-MM-DD date; nothing was written")
+    day = min(moment.astimezone(timezone.utc).date(), moment.astimezone().date())
+    return reply_by if day < reply_by else None
+
+
+def publish(root, draft_path, approved_by, now=None, before_reply_deadline=None):
+    """Write content/findings/<slug>.json as published and log it privately; never builds or deploys.
+    A pending agency reply request holds the publish until its reply_by day unless ``before_reply_deadline`` gives
+    the reason (1-200 characters), which is logged with the publish."""
     draft = load_draft(draft_path)
+    moment = now or datetime.now(timezone.utc)
     if "updates" in draft and draft["updates"] != []:  # DF0022-06: history is outside the reviewed hash, so it cannot ride a first publish
         raise ValueError("updates require an already published finding")
     receipts = _load_receipts(_receipts_path(root, draft))
@@ -996,9 +1018,24 @@ def publish(root, draft_path, approved_by, now=None):
     approved_by = _text("approved-by", approved_by, 120)
     if _who(approved_by) == _who(draft.get("author")):
         raise ValueError("the author cannot approve publication of their own finding")
-    when = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    when = moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     document = dict(reviewed_view(draft), state="published", published_at=when, corrections=[])
     finding = content.load_finding(document, str(draft_path), known_agency_ids=_known_for(root, document))
+    waits_for, early, asked = _reply_wait(document, moment), None, None
+    if before_reply_deadline is not None:
+        reason = _text("before-reply-deadline", before_reply_deadline, 200)
+        if waits_for is None:
+            raise ValueError("--before-reply-deadline is only for a finding whose agency reply deadline has not "
+                             "come yet and has no reply recorded; nothing was written")
+        early = {"reply_by": str(waits_for), "reason": reason}
+    response = document.get("agency_response")
+    if isinstance(response, dict) and response.get("status") == "pending":  # a broken record refuses either way
+        asked = _reply_ask(root, draft["id"], response, moment.astimezone().date())
+    if before_reply_deadline is None and waits_for is not None:
+        record = f"the asking record says you asked on {asked}" if asked else "no asking record exists"
+        raise ValueError(f"publish refused: the agency was given until {waits_for} to reply and no reply is recorded; "
+                         f"{record}. Wait until {waits_for}, record the reply with finding reply, or "
+                         "give --before-reply-deadline REASON; nothing was written")
     _fitting(document, f"content/findings/{finding['slug']}.json", "publish", True)  # before any folder, lock or log
     if not _real_dir(root / "content"):
         raise ValueError(f"{root / 'content'}: no content/ directory in this campaign")
@@ -1010,10 +1047,10 @@ def publish(root, draft_path, approved_by, now=None):
         approval = {"artefact_id": draft["id"], "content_hash": reviewed_hash(draft), "approved_by": approved_by,
                     "approved_on": when[:10], "status": "approved"}  # the person at the CLI is the recorded approver
         publication_gate.assert_publishable(draft["id"], reviewed_hash(load_draft(draft_path)), [approval])  # re-read: an edit refuses
-        return dict(_publish_locked(root, draft, finding, document, approved_by, when), receipt_trust=trust)
+        return dict(_publish_locked(root, draft, finding, document, approved_by, when, early), receipt_trust=trust)
 
 
-def _publish_locked(root, draft, finding, document, approved_by, when):
+def _publish_locked(root, draft, finding, document, approved_by, when, early=None):
     folder = root / "content" / "findings"
     if not _real_dir(folder):
         folder.mkdir()
@@ -1030,6 +1067,8 @@ def _publish_locked(root, draft, finding, document, approved_by, when):
         raise ValueError(f"cited records not registered and stored: {problems}")
     entry = {"at": when, "action": "publish", "id": finding["id"], "slug": finding["slug"],
              "content_sha256": reviewed_hash(draft), "approved_by": approved_by}
+    if early is not None:  # DF1125-04: published before the agency's reply deadline, and why
+        entry["before_reply_deadline"] = early
     _write_logged(root, folder, target, document, entry)
     return {"published": finding["slug"], "path": f"content/findings/{target.name}"}
 
@@ -1145,8 +1184,13 @@ def _open_log(root):
     return log_fd
 
 
+def _log_line(entry):
+    """The exact bytes one log entry appends; a writer builds them before it writes anything else."""
+    return (json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+
+
 def _append(log_fd, entry):
-    os.write(log_fd, (json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8"))
+    os.write(log_fd, entry if isinstance(entry, bytes) else _log_line(entry))
     os.fsync(log_fd)
 
 
@@ -1163,6 +1207,7 @@ def _fitting(document, label, operation, sort_keys):
 def _write_logged(root, folder, target, document, entry):
     """Atomically (re)write ``target`` and append ``entry`` to private/publication-log.jsonl (0600)."""
     data = _fitting(document, f"content/findings/{target.name}", entry["action"], True).encode("utf-8")  # before the log
+    line = _log_line(entry)  # DF1125-04: an entry that cannot be logged refuses before the finding is written
     log_fd = _open_log(root)  # a bad log refuses before the finding is written, never leaving an unlogged publish
     try:
         fd, temporary = tempfile.mkstemp(dir=folder, prefix=".publish-", suffix=".tmp")
@@ -1178,7 +1223,7 @@ def _write_logged(root, folder, target, document, entry):
         finally:
             if os.path.lexists(temporary):
                 os.unlink(temporary)
-        _append(log_fd, entry)
+        _append(log_fd, line)
     finally:
         os.close(log_fd)
 
@@ -1478,6 +1523,82 @@ def reply_request(root, draft_path, by, today=None):
     return {"id": draft["id"], "status": "pending", "written": str(target)}
 
 
+def _reply_asks(root, today):
+    """DF1125-04: every entry of private/reply-asks.json, validated ({} when the file is absent). A present file that
+    is not a regular, valid record refuses as a whole, naming the file, entry and field, never their content. The
+    writer's bounds hold for every entry: asked_on is not after ``today`` and not after the entry's reply_by."""
+    path = Path(root) / REPLY_ASKS
+    if not os.path.lexists(path):
+        return {}
+    asks = _read_json(path, MAX_DRAFT_BYTES, "asking record")
+    if not isinstance(asks, dict) or not all(isinstance(k, str) and _ID.fullmatch(k) for k in asks):
+        raise _PathError(f"{path}: asking record must be a JSON object keyed by finding id; nothing was written")
+    for finding_id, entry in asks.items():
+        if not isinstance(entry, dict) or set(entry) != {"asked_on", "reply_by"}:
+            raise _PathError(f"{path}: entry {finding_id} must have exactly asked_on and reply_by; "
+                             "nothing was written")
+        for field in ("asked_on", "reply_by"):
+            if not isinstance(entry[field], str) or content.reply_day(entry[field]) is None:
+                raise _PathError(f"{path}: entry {finding_id} field {field} must be a real YYYY-MM-DD date; "
+                                 "nothing was written")
+        asked = content.reply_day(entry["asked_on"])
+        if asked > today:
+            raise _PathError(f"{path}: entry {finding_id} field asked_on is after today; nothing was written")
+        if asked > content.reply_day(entry["reply_by"]):
+            raise _PathError(f"{path}: entry {finding_id} field asked_on is after its reply_by; nothing was written")
+    return asks
+
+
+def _reply_ask(root, finding_id, response, today):
+    """DF1125-04: the asked_on day in private/reply-asks.json for this finding, else None. The whole file is validated
+    first; an entry whose reply_by is not the draft's, or whose asked_on is before the draft's prepared_on, refuses
+    without repeating any date. ``response`` is the draft's pending agency_response."""
+    entry = _reply_asks(root, today).get(finding_id)
+    if entry is None:
+        return None
+    path = Path(root) / REPLY_ASKS
+    if entry["reply_by"] != response.get("reply_by"):
+        raise _PathError(f"{path}: entry {finding_id} field reply_by is not the draft's reply deadline; "
+                         "nothing was written")
+    prepared = content.reply_day(response.get("prepared_on"))
+    if prepared is None or content.reply_day(entry["asked_on"]) < prepared:
+        raise _PathError(f"{path}: entry {finding_id} field asked_on is before the request's prepared day; "
+                         "nothing was written")
+    return entry["asked_on"]
+
+
+def record_asked(root, draft_path, asked_on, today=None):
+    """Record privately the day the organizer really asked the agency (private/reply-asks.json, 0600). The draft is
+    never rewritten, so its reviewed content and receipts stay current. Sends nothing."""
+    root, today = Path(root), today or date.today()
+    asked = content.reply_day(asked_on)
+    if asked is None or asked > today:
+        raise ValueError("--asked-on: must be a real YYYY-MM-DD date, not after today; nothing was written")
+    _reply_draft_path(root, draft_path)
+    if not _real_dir(root / "private"):
+        raise ValueError(f"{root / 'private'}: no private/ directory in this campaign")
+    with _locked(root / "private", ".publish.lock"):
+        _, draft, _ = _reply_context(root, draft_path)
+        response = draft.get("agency_response")
+        if not isinstance(response, dict):
+            raise ValueError("prepare a reply request first; nothing was written")
+        if response.get("status") != "pending":
+            raise ValueError("a reply is already recorded on this draft; nothing was written")
+        prepared = content._agency_response(response, "agency_response", _cited_hashes(draft), today)
+        if not content.reply_day(prepared["prepared_on"]) <= asked <= content.reply_day(prepared["reply_by"]):
+            raise ValueError(f"--asked-on: must be from the request's prepared day ({prepared['prepared_on']}) "
+                             f"through its reply deadline ({prepared['reply_by']}); nothing was written")
+        before = _reply_ask(root, draft["id"], prepared, today)
+        if before == str(asked):
+            return {"id": draft["id"], "asked_on": before, "unchanged": True}
+        if before is not None:
+            raise ValueError(f"an asking record already says you asked on {before}; nothing was written")
+        asks = dict(_reply_asks(root, today))  # every entry validated before the file is rewritten
+        asks[draft["id"]] = {"asked_on": str(asked), "reply_by": prepared["reply_by"]}
+        _write_private(root / REPLY_ASKS, dict(sorted(asks.items())), ".reply-asks-")
+    return {"id": draft["id"], "asked_on": str(asked), "reply_by": prepared["reply_by"]}
+
+
 def record_reply(root, draft_path, status, on, asked_on, text=None, record=None, today=None):
     """Record the agency's reply (or silence) on the prepared draft; only the draft is rewritten, atomically.
     ``asked_on`` attests that the organizer really asked; ``record``: a library prefix of the record received."""
@@ -1499,6 +1620,10 @@ def record_reply(root, draft_path, status, on, asked_on, text=None, record=None,
         prepared = content._agency_response(draft["agency_response"], "agency_response", _cited_hashes(draft), today)
         if not content.reply_day(prepared["prepared_on"]) <= asked <= content.reply_day(prepared["reply_by"]):
             raise ValueError("--asked-on: invalid date or date order")
+        recorded = _reply_ask(root, draft["id"], prepared, today)
+        if recorded is not None and recorded != str(asked):
+            raise ValueError(f"--asked-on {asked} is not the day in the asking record ({recorded}); "
+                             "nothing was written")
         if status == "no_response" and when < content.reply_day(prepared["reply_by"]):
             raise ValueError("no_response requires --on on or after the reply deadline")
         reply = {"status": status, "prepared_on": prepared["prepared_on"], "reply_by": prepared["reply_by"],

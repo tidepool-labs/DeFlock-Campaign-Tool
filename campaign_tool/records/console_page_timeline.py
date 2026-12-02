@@ -16,7 +16,7 @@ from .outcomes import timeline as _tl
 from .outcomes.reading import esc
 
 PATHS = ("/timeline",)
-NAV = None  # the primary nav owns the Timeline link (console_layout.LINKS)
+NAV = None  # the Messages tab links here until it has its own page.
 PAGE_SIZE = 100
 PARAMS = ("agency", "month", "kind", "page")
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -126,7 +126,7 @@ def _marks(model, agency):
 
 
 def render(model, filters, page_rows=(), total=0):
-    out = [console_layout.start("Timeline: every agency", "Timeline"), "<h1>Timeline: every agency</h1>",
+    out = [console_layout.start("Timeline: every agency", "Messages"), "<h1>Timeline: every agency</h1>",
            "<p>Run %s. %s Nothing is fetched, sent or published.</p>" % (esc(model["run_id"]), esc(cb.LABEL))]
     if model["timeline"]["state"] != "ok":
         out.append('<p class="diag" role="status">%s</p>' % esc(UNAVAILABLE + " " + console_layout.unavailable_note(
@@ -139,8 +139,11 @@ def render(model, filters, page_rows=(), total=0):
                                   else "No events are recorded in this run's timeline."))
         return "\n".join(out + [console_layout.END])
     page = filters["page"]
+    destinations = [(page - 1, "Previous page"), (page + 1, "Next page")]
+    if page > 2:  # On page 2, Previous page already goes to the first page.
+        destinations.insert(0, (1, "First page"))
     links = " ".join('<a href="%s">%s</a>' % (esc(_href(filters, n)), text)
-                     for n, text in ((page - 1, "Previous page"), (page + 1, "Next page")) if 1 <= n <= pages)
+                     for n, text in destinations if 1 <= n <= pages)
     out.append('<nav aria-label="Timeline pagination"><p role="status">%d events, newest first (dates in Pacific time). '
                'Page %d of %d.</p>%s</nav>' % (total, page, pages, links))
     out.append("<table><caption>Events across agencies</caption><thead><tr>%s</tr></thead><tbody>" % "".join(
