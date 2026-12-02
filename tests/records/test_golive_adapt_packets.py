@@ -382,6 +382,20 @@ class StagingTests(Base):
         with self.assertRaises(ValueError):
             adapter.records(self.raw(), OBSERVED, *staged)
 
+    def test_proposal_digest_is_validated_before_lookup(self):
+        """An invalid digest must be refused before reaching the packet digest index."""
+        current, release, proposal = self.staging()
+        written = mock.MagicMock()
+        written.__contains__.return_value = False
+        for value in ("not-a-digest", "", 0, None):
+            with self.subTest(value=value):
+                written.reset_mock()
+                bad_proposal = {**proposal, "site_change_sha256": value}
+                with self.assertRaises(ValueError):
+                    adapter._staged(written, *self.encode(current, release, bad_proposal), OBSERVED)
+                written.__contains__.assert_not_called()
+                self.assert_staging_refused(current, release, bad_proposal, label=f"format-{value}")
+
     def test_absent_or_malformed_staging_is_refused(self):
         """Absent stage: a missing staging copy, a release that is not publish/correct, an unknown schema, a synthetic
         rehearsal manifest, or a release time that is naive or after observed-at. Bug caught: defaulting when absent."""

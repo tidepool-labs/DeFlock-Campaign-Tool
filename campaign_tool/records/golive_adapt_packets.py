@@ -178,7 +178,9 @@ def _staged(written, current_raw, release_raw, proposal_raw, observed_at):
         raise ValueError("release is not current")
     if authority.get("manifest_sha256") != hashlib.sha256(proposal_raw).hexdigest():
         raise ValueError("proposal manifest differs from the release authority")
-    if proposal.get("synthetic_rehearsal") is not None or proposal.get("site_change_sha256") not in written:
+    site_digest = proposal.get("site_change_sha256")
+    if (proposal.get("synthetic_rehearsal") is not None or not _sha(site_digest)
+            or site_digest not in written):
         raise ValueError("release is not for a written packet")
     return published
 
