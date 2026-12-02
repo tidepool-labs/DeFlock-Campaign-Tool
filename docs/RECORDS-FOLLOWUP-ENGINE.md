@@ -45,8 +45,9 @@ copy never counts; a delivery whose direction or time cannot be established give
 The optional `default.signature` in `followup-settings.json` supplies the project
 name and public sending address (maximum 200 characters and three newline-separated
 lines, no other control characters). Per-agency signatures are not accepted.
-An absent signature leaves `[EDIT ME: signature]`; invalid settings turn all
-reminders off. A formal notice uses the approved reminder's recorded approval day,
+With no configured signature, ordinary reminders end with “Thank you.” rather than
+inventing a sender name. Formal notices keep `[EDIT ME: signature]` in that case.
+Invalid settings still turn all reminders off. A formal notice uses the approved reminder's recorded approval day,
 not proof of sending; if unavailable it leaves `[EDIT ME: date of our reminder]`.
 G must check this date before approving the exact text. Missing request dates also
 remain edit placeholders. The residue and owner-approval/send gates are unchanged.
