@@ -49,6 +49,10 @@ the run report.
   workbooks are held as ``WORKBOOK_POLICY_REQUIRED``. The flag comes from the
   operator stage plan only, and the TEST plan does not set it (owner policy
   authorization is a deployment gate, docs/NATIVE-WORKBOOK-COMPOSITION.md).
+  ``--catalog-new-adoptions`` (operator stage plan only, default off) then
+  advances only the deterministic catalog stage for in-scope documents this
+  run's adoption added, bound to ``--run-id`` (``catalog_new``); the extract
+  result line is unchanged and its counts go to ``runs/catalog-new-<run>.json``.
 * ``digest_gates``: ledger stage-state roll-up for the gated stages; anything
   past privacy needs the owner, so it is review-required, never accepted.
 * ``outputs``: writes a counts-only snapshot under ``DIR/run-outputs/``.
@@ -807,6 +811,14 @@ def stage_counts(db):
     return counts
 
 
+def _ocr_pipeline_kwargs(ocr):
+    """The Pipeline OCR arguments ``native_extract.run`` uses, so a catalog pipeline has the same profile."""
+    ocr = ocr or {}
+    return {"ocr_tools": ocr.get("tools"), "ocr_tool_signature": ocr.get("tool_signature"),
+            "ocr_vision": ocr.get("vision"), "ocr_page_timeout": ocr.get("page_timeout"),
+            "ocr_vision_timeout": ocr.get("vision_timeout")}
+
+
 def stage_extract(args):
     """Phase 1 native-text extraction; see ``native_extract`` for the per-document codes."""
     try:
@@ -881,6 +893,19 @@ def stage_extract(args):
     stage, code = extract_result(summary)
     if "refusals" in summary:
         stage["refusals"] = summary["refusals"]
+    if getattr(args, "catalog_new_adoptions", False):
+        # Owner decision 2026-11-30 (stage 8): opt-in, operator stage plan only. Catalog only the
+        # in-scope documents this run's adoption added, bound to the report run id. Its counts go
+        # to the private runs/catalog-new-<run>.json; the extract result line is never changed.
+        from . import catalog_new
+        try:
+            catalog_new.run(processing, run_id=args.run_id, deadline=deadline, clock=time.monotonic,
+                            max_documents=args.max_documents,
+                            pipeline_kwargs={"native_workbook_policy": policy, **_ocr_pipeline_kwargs(ocr)})
+        except StageTimeout:
+            raise
+        except Exception:  # noqa: BLE001 - catalog never changes the extraction outcome
+            pass
     try:
         from .ocr_review import ChainBroken, pending, pages
     except (ImportError, SyntaxError) as error:
@@ -953,12 +978,37 @@ def extract_result(summary):
     return result("ok", counts, **extra), 0
 
 
+def _gate_completions(db, run_id):
+    """Count current slots backed by a production transition from THIS invocation.
+
+    Older stores predate the controller. Their inventory remains readable,
+    but without immutable transition and authority rows it earns no proof.
+    """
+    if not isinstance(run_id, str) or not re.fullmatch(r"run_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8}", run_id):
+        return 0
+    if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN "
+                  "('stage_transitions','stage_validation_authority')").fetchone()[0] != 2:
+        return 0
+    return db.execute("""
+        SELECT count(*) FROM stage_state s
+        JOIN stage_transitions t ON t.receipt_sha256=s.receipt_sha256 AND t.stage=s.stage
+          AND t.subject_sha256=s.original_sha256 AND t.run_id=s.run_id AND t.status=s.status
+        JOIN stage_events e ON e.sequence=t.event_sequence AND e.receipt_sha256=t.receipt_sha256
+          AND e.original_sha256=t.subject_sha256 AND e.stage=t.stage AND e.status=t.status AND e.run_id=t.run_id
+        JOIN receipts r ON r.sha256=t.receipt_sha256 AND r.subject_sha256=t.subject_sha256 AND r.stage=t.stage
+        JOIN stage_validation_authority a ON a.receipt_sha256=t.receipt_sha256 AND a.run_id=t.run_id
+          AND a.validator_id=t.validator_id AND a.test_only=0
+        WHERE s.run_id=? AND s.status='done' AND s.stage IN (?,?,?,?,?)
+        """, (run_id, *GATED)).fetchone()[0]
+
+
 def stage_digest_gates(args):
     _, processing, _ = paths(args.project)
     try:
         with ledger_ro(processing) as db:
             counts = stage_counts(db)
             proposals = db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0]
+            completed = 0 if proposals else _gate_completions(db, getattr(args, 'run_id', None))
     except LedgerBusy:
         return busy("GATES_LEDGER_BUSY")
     except sqlite3.Error:
@@ -971,7 +1021,13 @@ def stage_digest_gates(args):
     items = needs(("GATE_BLOCKED", "action", blocked))
     if proposals or blocked:
         return result("warn", out, "GATE_REVIEW_REQUIRED", review_required=proposals, needs_g=items), 0
-    return result("ok", out, needs_g=items), 0
+    line = result("ok", out, needs_g=items)
+    if 0 < completed <= done:
+        line['gate_event_run'] = args.run_id
+        line['outcomes'] = [{'code': 'GATE_COMPLETED_THIS_RUN', 'count': completed}]
+        if out['input'] > completed:
+            line['outcomes'].append({'code': 'GATE_OTHER', 'count': out['input'] - completed})
+    return line, 0
 
 
 CAMPAIGN_ROOT_POINTER = ".campaign-root"
@@ -1263,6 +1319,9 @@ def parser():
     p.add_argument("--ocr-vision-timeout", type=int, default=None,
                    help="extract: with --ocr-vision-config, timeout of each vision child (10..600, default 300)")
     p.add_argument("--campaign-root", help="outputs: campaign root; queues next-step drafts (nothing is sent)")
+    p.add_argument("--catalog-new-adoptions", action="store_true",
+                   help="extract: also catalog the in-scope documents this run's adoption added, bound to "
+                        "--run-id (operator stage plan only; default off; see catalog_new)")
     p.add_argument("--require-sandbox", action="store_true",
                    help="refuse unless PROJECT holds the .t12-sandbox-v1 marker (TEST plans)")
     return p
@@ -1297,6 +1356,8 @@ def config_invalid(args):
 
     if not 1 <= args.timeout <= 2700 or not 1 <= args.max_documents <= 5000:
         return True
+    if args.catalog_new_adoptions and args.stage != "extract":
+        return True
     if args.document_timeout is not None and (
             not 10 <= args.document_timeout <= ne.MAX_DOCUMENT_TIMEOUT
             # an operator-pinned budget the stage deadline can never honour; unpinned, the
@@ -1312,6 +1373,15 @@ def config_invalid(args):
 def main(argv=None):
     os.umask(0o077)
     args = parser().parse_args(argv)
+    # Worker-side writer lease (WP-19-1 slice 4, wired by DF-1618): opt-in via RECORDS_WRITER_LEASE, forwarded by the
+    # orchestrator. Taken SHARED before any stage work and held until this process exits, so a backup window
+    # (exclusive) is refused while this stage runs, and this stage is refused while a window is open.
+    from .writer_lease import EXIT_HELD, EXIT_INVALID, HELD, LeaseError, worker_admission
+    try:
+        lease = worker_admission()  # noqa: F841 - the open descriptor IS the lease
+    except LeaseError as error:
+        print(json.dumps(result("fail", {"failed": 1}, error.code)))
+        return EXIT_HELD if error.code == HELD else EXIT_INVALID
     if config_invalid(args):
         print(json.dumps(result("fail", {"failed": 1}, "STAGE_CONFIG_INVALID")))
         return 1

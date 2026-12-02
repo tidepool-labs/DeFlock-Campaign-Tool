@@ -86,7 +86,8 @@ def records(export_root, run_report, now):
         engine = None
     common = {"schema": "records-golive-evidence-v1", "kind": "live", "actor": "pipeline", "engine": engine,
               "recorded_at": now.isoformat(timespec="seconds").replace("+00:00", "Z")}
-    rows = [dict(common, stage=stage, result="pass" if ok else "fail", codes=[code], source=dict(source))
+    # A pass row carries no codes: golive_record live refuses a pass row with any code.
+    rows = [dict(common, stage=stage, result="pass" if ok else "fail", codes=[] if ok else [code], source=dict(source))
             for stage, ok, code in (("A2", a2_ok, reason.upper()),
                                     ("20", state == anchor.OK, "APPROVAL_ANCHOR_" + state.upper()))]
     for row in rows:

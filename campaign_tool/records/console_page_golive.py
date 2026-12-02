@@ -7,7 +7,7 @@ from . import console_layout, console_runs_model, golive_catalog, golive_evidenc
 from .outcomes.reading import esc
 
 PATHS = ("/golive",)
-NAV = ("Go-live", 16)
+NAV = None
 _HEADINGS = ("Stage", "Name", "Rehearsed", "Gate", "Live", "State", "Next")
 # Match only the loader's file diagnostics, not its directory, run ID, or schema details.
 _REPORT_FILE = re.compile(r'''(['"])([^/\\\r\n]+\.json)\1: (?:invalid report|unreadable report|duplicate run ID \w+)''')
@@ -66,6 +66,7 @@ def _evidence(run_report_path):
 
     rows = golive_ledger.build(reports, evidence, now)
     return (f'<p role="status">{esc(golive_ledger._summary(rows))}</p>'
+            + f'<p>{esc(golive_ledger.proof_summary(golive_ledger.proven_count(rows)))}. Human acceptance is separate.</p>'
             + _table("Pipeline stages", (row for row in rows if row["pipeline"]))
             + _table("Console stages", (row for row in rows if not row["pipeline"])))
 
@@ -75,5 +76,5 @@ def serve(handler):
         return False
     body = ("<h1>Go-live</h1><p>Read-only. Evidence shows recorded progress; it does not authorize a stage to run.</p>"
             + _evidence(handler.options.get("run_report_path")))
-    handler._send(200, console_layout.shell(NAV[0], body, active=NAV[0]))
+    handler._send(200, console_layout.shell("Go-live", body))
     return True

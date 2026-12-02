@@ -2,6 +2,7 @@
 import hashlib
 import http.client
 import json
+import re
 import tempfile
 import threading
 import urllib.parse
@@ -122,6 +123,25 @@ class Boards(unittest.TestCase):
         self.assertIn("R-4", ids("waiting"))
         self.assertNotIn("R-3", ids("ours"))
         self.assertEqual(len(ids("all")), 4)
+
+    def test_phone_requests_keep_the_desktop_order_fields_and_filter(self):
+        # A separate phone list must not drop a row, bypass the selected filter or lose its next action.
+        model = self.model()
+        for selected, expected in (("all", ["R-1", "R-2", "R-4", "R-3"]), ("overdue", ["R-1"]),
+                                   ("closed", ["R-3"])):
+            with self.subTest(selected=selected):
+                page = cb.render_board(model, TODAY, selected)
+                phone, desktop = page.split('class="board-table"', 1)
+                self.assertRegex(phone, '<strong aria-current="page">%s</strong>' % cb.FILTERS[selected])
+                self.assertEqual(re.findall(r'<dt>Request</dt><dd>(R-\d+)</dd>', phone), expected)
+                self.assertEqual(re.findall(r'<td>(R-\d+)</td>', desktop), expected)
+                if selected == "overdue":
+                    for label in ("Stage", "Statutory due", "Overdue", "Next action", "Owner"):
+                        self.assertIn(f"<dt>{label}</dt><dd>", phone)
+                    self.assertIn(tl.OVERDUE_LABEL, phone)
+                    self.assertIn('<summary>Request details</summary>', phone)
+                self.assertNotIn("<form", page)
+        self.assertNotIn('id="page-style"', cb.render_agency(model, "alpha-pd"))
 
     def test_tier1_status_and_agency_page_clocks_and_marks(self):
         m = self.model()
@@ -535,9 +555,10 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: unknown</p><p>Policy comparison: unknown</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "118e66f90f8e8606c45344aa39818f0086ee3d4c46fa59de6fac099f07e96006", TRACKER: "c34c9c263c0d55e2328cc835d5fabfdcd97443d0e120a693cd88b928fad03440"}  # pragma: allowlist secret -- SHA-256 of synthetic agency pages before DF1117L-03, not credentials
+        digests = {"alpha-pd": "a49fd6f98c312f322e9d7e2a339265314ad000828c8415e64ec145170a19ed3e", TRACKER: "398699292fb5f927c058d3aebf91c37c305f83c1fedb5dd07dd855a8744f9c9f"}  # pragma: allowlist secret -- SHA-256 of synthetic main pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
+            body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)
             start = body.index('<section aria-label="Facts and policy">')
             end = body.index("</section>\n", start) + len("</section>\n")
             self.assertEqual(hashlib.sha256((body[:start] + body[end:]).encode()).hexdigest(), digest)
