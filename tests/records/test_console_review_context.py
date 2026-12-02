@@ -179,10 +179,12 @@ class ReviewContextTests(Panel):
         self.assertNotIn('>Leave pending</a>', links)
         self.make_export()
         self.up()
+        # Rejecting one draft must leave the other drafts reachable from Home's decision cards.
         home = self.get('/')
-        self.assertIn('/review?id=' + first['id'], home)
-        self.assertIn('/review?id=' + last['id'], home)
-        self.assertNotIn('/review?id=' + middle['id'], home)
+        cards = home[home.index('<section id="decide">'):home.index('<section id="home-overview">')]
+        for row in (first, last):
+            self.assertIn('/approve?id=' + row['id'], cards)
+        self.assertNotIn(middle['id'], cards)
         page = self.get('/review?id=' + middle['id'])
         self.assertIn(f'<a href="/review?id={last["id"]}">Next</a>', page)
         self.assertNotIn('>Leave pending</a>', page)

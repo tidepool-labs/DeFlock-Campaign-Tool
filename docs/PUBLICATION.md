@@ -114,7 +114,8 @@ the stale ones and the `review_blockers` list (two independent approvals coverin
 and privacy, with no reject or changes_requested on the current content).
 
 Campaign binding: each campaign holds a random id in `D/private/campaign-id.json` (0600, written once by `init`,
-or by the first `finding review` or `finding reviewers add` in an older campaign, and never replaced). Every
+or by the first `finding review` or `finding reviewers add` in an older campaign, and never replaced; an encrypted
+`backup --private-work` carries it with the receipts, so they still count after a restore). Every
 receipt records it as `campaign_id`, and the `review-payload` bytes a reviewer signs include it, so a receipt or
 signature made in one campaign does not approve the same finding in another. Only approvals carrying this
 campaign's id count; a current approval with another campaign's id adds the blocker `foreign_campaign_receipt`,
@@ -288,6 +289,22 @@ request for comment. It holds no address, full hash, body text, private note or 
 nothing; asking the agency is your own manual step. It stores `agency_response: {status: "pending",
 prepared_on, reply_by}` on the draft. **Pending means prepared, not asked**, and a pending reply is never
 published.
+
+While the reply is still pending, `finding publish` waits for the deadline: on a day before `reply_by` it refuses,
+names the deadline and writes nothing, whether or not you have asked yet (a lost or never-sent ask looks the same).
+It publishes once a reply is recorded or from the `reply_by` day on; the day counts as the earlier of the local and
+the UTC calendar day. To publish earlier anyway, add `--before-reply-deadline REASON` (1-200 characters, no control
+characters): the publish entry in `private/publication-log.jsonl` then carries `before_reply_deadline: {reply_by,
+reason}`. The flag is refused when nothing is waiting. A finding without a pending reply publishes as before.
+
+`python3 -m campaign_tool finding reply-asked DRAFT --directory D --asked-on D` records privately the day you really
+asked the agency, in `private/reply-asks.json` (0600, one entry per finding id: `asked_on` and the draft's
+`reply_by`). The day must lie from the request's `prepared_on` through its `reply_by` and not after today. The draft
+is not rewritten, so its reviewed content and receipts stay current; nothing is sent. A second record for the same
+finding with another day is refused. The publish refusal then says on which day you asked; publishing still waits
+for `reply_by`. If that file is present but is not a regular file of valid entries, or its `reply_by` is not the
+draft's, `finding publish` for a pending finding refuses and names the file and the field. `finding reply` then needs
+`--asked-on` to be the recorded day.
 
 `python3 -m campaign_tool finding reply DRAFT --directory D --status received|declined|no_response --on D
 --asked-on D [--text T] [--record PREFIX]` records the outcome on the draft. `--asked-on` is your attestation of

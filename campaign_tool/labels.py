@@ -219,6 +219,48 @@ DEFAULTS = {
     "agency.report_checked": "checked {date}", "agency.report_kind_annual_report": "Annual report",
     "agency.report_kind_audit_summary": "Audit summary", "agency.report_kind_usage_statistics": "Usage statistics",
     "agency.report_kind_surveillance_report": "Surveillance report", "agency.report_kind_other": "Other",
+    # DF1125-09: the organizer's policy- and contract-check readings (exact English the pages always showed).
+    "agency.policy_check_heading": "What the posted policy covers (organizer reading, not a legal review)",
+    "agency.policy_check_addressed": "addressed", "agency.policy_check_unclear": "unclear",
+    "agency.policy_check_not_found": "not found in the posted policy",
+    "agency.policy_check_checked": "Checked {date} against {policy}.", "agency.policy_check_link": "the posted policy",
+    # DF1125-02: the organizer looked for a posted policy and did not find one (an observation, never a conclusion).
+    "agency.policy_not_found": "We did not find a posted ALPR usage policy on {site} (checked {date}).",
+    "agency.policy_not_found_site": "the agency's site",
+    "agency.contract_check_heading": "What the contract says (organizer reading, not a legal review)",
+    "agency.contract_check_addressed": "addressed", "agency.contract_check_unclear": "unclear",
+    "agency.contract_check_not_found": "not found in the linked contract",
+    "agency.contract_check_scope": "Not found describes this reading, not whether a term exists elsewhere.",
+    "agency.contract_check_checked": "Checked {date} against {contract}.",
+    "agency.contract_check_link": "the linked contract", "agency.contract_check_checklist": "Checklist: draft.",
+    "agency.check_page": "(page {page})", "agency.law_package": "Law package: {status}.",
+    "agency.law_package_unavailable": "status unavailable",
+    "agency.law_status_draft": "draft, not legally reviewed", "agency.law_status_reviewed": "reviewed on {date}",
+    # DF1125-09 slice 2: the pre-meeting and vendor-portal sharing sections (exact English the pages always showed).
+    "agency.pre_meeting_heading": "Public meeting before the camera program",
+    "agency.pre_meeting_found": "{body} discussed it on {date} ({record}). Checked {checked}.",
+    "agency.pre_meeting_record_link": "official record",
+    "agency.pre_meeting_not_found": "We have not found a record of one yet (checked {checked}).",
+    "agency.pre_meeting_rule": "Rule: {citation}.",
+    "agency.sharing_heading": "Who the vendor portal lists as receiving data",
+    "agency.sharing_intro": "As listed on {portal}, transcribed by the organizer (checked {date}): {count}.",
+    "agency.sharing_portal_link": "the vendor transparency portal",
+    "agency.sharing_count_one": "{n} agency", "agency.sharing_count_many": "{n} agencies",
+    "agency.sharing_col_state": "State", "agency.sharing_col_kind": "Kind", "agency.sharing_col_agencies": "Agencies",
+    "agency.sharing_kind_local": "local", "agency.sharing_kind_state": "state", "agency.sharing_kind_federal": "federal",
+    "agency.sharing_kind_private": "private", "agency.sharing_kind_unknown": "unknown",
+    "agency.sharing_outside": "Out of state and federal:", "agency.sharing_more": "and {n} more",
+    "agency.sharing_rule": "Sharing rule: {citation}.", "agency.sharing_bulletin": "Attorney General bulletin: {citation}.",
+    # DF1125-09 slice 3: the local-rules block (exact English the pages always showed).
+    "agency.local_rules_heading": "Local rules on record",
+    "agency.local_rules_notice": ("These are organizer transcriptions of local ordinances, not a determination about the "
+                                  "agency's conduct."),
+    "agency.local_rule_in_force": "In force on build date", "agency.local_rule_future": "Not yet in force on build date",
+    "agency.local_rule_past": "Past — not in force on build date",
+    "agency.local_rule_label": "local rule, organizer-transcribed, not legally reviewed",
+    "agency.local_rule_id": "Rule: {rule_id}", "agency.local_rule_duty": "Duty as written: {duty}",
+    "agency.local_rule_effective": "Effective from {start} to {end}", "agency.local_rule_open": "open",
+    "agency.local_rule_source": "Official source (organizer-recorded)", "agency.local_rule_checked": "checked {date}",
     "agency.page": "Agency page", "agency.page_description": "Records and findings for {name}",
     "agency.published_findings": "Published findings", "agency.source_records": "Source records",
     "agency.received": "received {date}", "agency.in_library": "In the source library",
@@ -249,6 +291,8 @@ DEFAULTS = {
     "agencies.glance_asked": "Records items asked", "agencies.glance_report": "Latest report",
     "agencies.glance_no_report": "none on record",
     "agencies.glance_not_checked": "not checked", "agencies.glance_posted": "posted", "agencies.glance_checked": "checked {date}",
+    "agencies.glance_not_found": "not found",  # DF1125-02
+    "agencies.glance_asked_counted": "Records items asked is our own count on {date}.",  # DF1125-07
     "footer.requests": "What we have asked for",  # DF1103-13
     "standings.heading": "Where things stand",  # DF1952-10
     "standings.agencies": "Agencies we have asked for records",
@@ -258,6 +302,8 @@ DEFAULTS = {
     "standings.cameras": "Community-mapped camera points; ownership unconfirmed",
     "standings.none_yet": "none yet",
     "standings.deadline": "Next verified written-comment deadline",
+    "standings.as_of": "Counts as of {date}.",  # DF1125-07: the build date
+    "standings.map_as_of": "(map data as of {date})", "standings.map_date_unknown": "(map date unknown)",
     "cameras.empty": "No community-mapped points are listed yet.",
     "requests.title": "What we have asked for",
     "requests.description": ("Every records request this campaign has publicly listed for an agency, newest first, "
@@ -277,6 +323,22 @@ DEFAULTS = {
     "requests.withheld_sections": "The agency cited Government Code sections {sections} when withholding records.",
     "requests.note": ("Each row is a request we have listed on an agency's page, in the state we last recorded. "
                       "This page does not say any response is late."),
+    # DF1125-08: "What the states mean". An organizer-entered row can pair any state with any detail (extension, fee,
+    # sections), so each state's sentence only says what the state does NOT tell a reader ("This state does not say ..."),
+    # never what happened or what was recorded; the intro is the one fact true on every path.
+    "requests.meaning_heading": "What the states mean",
+    "requests.meaning_intro": ("A state is the category our records give a request. "
+                               "Each note below says what that state does not tell you."),
+    "requests.meaning_awaiting_response": ("This state does not say a reply is late, "
+                                           "or that the agency has not been in touch."),
+    "requests.meaning_acknowledged": "This state does not say whether the agency will provide any records.",
+    "requests.meaning_partly_answered": "This state does not say what was provided, or whether the rest will follow.",
+    "requests.meaning_answered": ("This state does not say that every record asked for was provided, "
+                                  "or that we have checked what was provided."),
+    "requests.meaning_declined_in_writing": "This state does not say whether the refusal was lawful.",
+    "requests.meaning_withdrawn": ("This state does not say why the request was withdrawn, "
+                                   "or what, if anything, the agency sent before then."),
+    "requests.meaning_no_records_stated": "This state does not say that no such records exist.",
     "requests.empty": "No public requests are listed yet.",
     "requests.caption": "Every public request across agencies, newest first",
     "requests.col_agency": "Agency", "requests.col_topic": "Topic", "requests.col_asked_on": "Asked on",
@@ -477,6 +539,9 @@ PAGE_DEFAULTS = {
     "cameras.page_heading": "Community-mapped points; ownership unconfirmed.",
     "cameras.page_lead": "Points are community reports from OpenStreetMap, not confirmed agency ownership.",
     "cameras.page_description": "List of community-mapped points by city; ownership unconfirmed",
+    # DF1125-09 slice 3: the cameras-list counters and the empty suspected-locations line.
+    "cameras.group_count_one": "{n} mapped point", "cameras.group_count_many": "{n} mapped points",
+    "cameras.group_more": "and {n} more on the map", "suspected.none": "No suspected locations are listed.",
     "packet.link": "Printable packet", "packet.heading": "Findings packet", "packet.title": "Findings packet",
     "packet.description": "Every published finding on one printable page",
     "packet.intro": "As of {date} · {count} published findings · print or save as PDF",
