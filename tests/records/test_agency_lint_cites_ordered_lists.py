@@ -86,6 +86,22 @@ class OrderedListCitesTest(unittest.TestCase):
         self.assertEqual(lint_cites.lint("9. Please confirm\n10. Please clarify.", set()), [])
         self.assertEqual(lint_cites.lint("9. We saw 24 cameras\n10.\nPlease clarify.", set()), [(1, C4)])
 
+    def test_oversized_ordinals_preserve_list_and_citation_boundaries(self):
+        # int() raises on long decimal input. A real successor still delimits
+        # the citation; a non-successor must remain an unsourced fact.
+        first = "9" * 5000
+        successor = "1" + "0" * 5000
+        text = f"{first}. See Gov. Code § 7922.000\n{successor}.\nUNVERIFIED"
+        self.assertEqual(lint_cites.lint(text, set()), [(1, "C1_label_missing")])
+        text = f"{first}. Please confirm\n{successor[:-1]}1."
+        self.assertEqual(lint_cites.lint(text, set()), [(2, C4)])
+
+    def test_next_ordinal_retains_decimal_and_leading_zero_support(self):
+        # String comparison alone would reject successors with mixed decimal
+        # digit scripts or zero padding that the prior int() accepted.
+        text = "٠٠٩) Please confirm\n０１０)\nPlease clarify."
+        self.assertEqual(lint_cites.lint(text, set()), [])
+
     def test_lone_number_without_list_evidence_stays_a_fact(self):
         # Nonconsecutive, mixed-delimiter, plain-text and month-wrapped numbers are not markers
         # (after "Mar." the sentence split reports the number on its own line, still as a fact).

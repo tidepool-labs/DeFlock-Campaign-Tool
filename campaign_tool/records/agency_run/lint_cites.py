@@ -13,8 +13,9 @@ import os
 import re
 import stat
 import sys
+from unicodedata import decimal
 
-RULES_VERSION = "2"  # bump on any rule change: agency lint receipts bind it
+RULES_VERSION = "3"  # bump on any rule change: agency lint receipts bind it
 DRAFT_MAX, PACKAGE_MAX = 512 * 1024, 2 * 1024 * 1024
 NUM = r"[0-9]+(?:\.[0-9]+)*"
 CODE = (r"(?:Gov\.?|Government|Civ\.?|Civil|Penal|Veh\.?|Vehicle|Sts\.? & Hy\.?|"
@@ -38,6 +39,21 @@ NUMWORD = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelv
 MONTH_END = re.compile(rf"\b{MONTH}\s*$", re.I)
 
 
+def _ordinal_digits(digits):
+    if not digits.isascii():
+        digits = "".join(str(decimal(char)) for char in digits)
+    return digits.lstrip("0") or "0"
+
+
+def _is_next_ordinal(previous, candidate):
+    # Carry in decimal text: no int() size limit or global interpreter change.
+    previous = _ordinal_digits(previous)
+    prefix = previous.rstrip("9")
+    zeros = "0" * (len(previous) - len(prefix))
+    successor = prefix[:-1] + str(int(prefix[-1]) + 1) if prefix else "1"
+    return _ordinal_digits(candidate) == successor + zeros
+
+
 def _lone_marker_starts_item(raw, span):
     """True when a marker-only line has list-boundary evidence (see MARKER_ONLY)."""
     marker = MARKER_ONLY.match(raw)
@@ -46,7 +62,7 @@ def _lone_marker_starts_item(raw, span):
     if SENTENCE_END.search(span[-1][1]):
         return True
     item = ORDERED_ITEM.match(span[0][1])
-    return bool(item) and item.group(2) == marker.group(2) and int(marker.group(1)) == int(item.group(1)) + 1
+    return bool(item) and item.group(2) == marker.group(2) and _is_next_ordinal(item.group(1), marker.group(1))
 FACT = re.compile(
     r"\b\d{4}-\d{2}-\d{2}\b|\b" + MONTH + r"\s+\d{1,2}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b"
     r"|\b\d{2,}\b|\b" + NUMWORD + r"\s+(?:documents|pages|requests|records|cameras|days|files|messages)\b"
