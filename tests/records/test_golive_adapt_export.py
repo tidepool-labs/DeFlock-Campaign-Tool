@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool.records import golive_adapt_export as adapter, golive_evidence
+from campaign_tool.records import golive_adapt_export as adapter, golive_evidence, golive_ledger, golive_record
 from tests.records.test_pipeline_health import report_for
 
 NOW = datetime(2026, 11, 22, 12, tzinfo=timezone.utc)
@@ -47,9 +47,9 @@ class ExportEvidenceTests(unittest.TestCase):
                   "engine": engine, "actor": "pipeline",
                   "source": {"schema": schema, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "name": path.name}}
         return [dict(common, stage="A2", result="pass" if export_status == "CURRENT" else "fail",
-                     codes=["CONSOLE_EXPORT_" + export_status]),
+                     codes=[] if export_status == "CURRENT" else ["CONSOLE_EXPORT_" + export_status]),
                 dict(common, stage="20", result="pass" if anchor_state == "OK" else "fail",
-                     codes=["APPROVAL_ANCHOR_" + anchor_state])]
+                     codes=[] if anchor_state == "OK" else ["APPROVAL_ANCHOR_" + anchor_state])]
 
     def assert_records(self, expected, *, root=True):
         actual = adapter.records(self.root if root else None, self.report, NOW)
@@ -59,6 +59,8 @@ class ExportEvidenceTests(unittest.TestCase):
 
     def test_c1_current(self):
         """C1: Matching current export passes both; age alone must not mark it stale."""
+        self.assert_records(self.expected("CURRENT"))
+        self.write_manifest(exported_at="2026-11-22T13:00:00+01:00", approval_anchor={"state": "ok"})
         self.assert_records(self.expected("CURRENT"))
 
     def switch_after_pin(self, target):
@@ -133,8 +135,20 @@ class ExportEvidenceTests(unittest.TestCase):
 
     def test_c1_unreadable(self):
         """C1: Invalid export bytes cannot be proof; failure binds the real run-report bytes."""
-        for raw in ("{", json.dumps({"run_id": self.latest["run_id"], "schema": "unrecognised"})):
-            with self.subTest(raw=raw):
+        manifest = json.loads(self.manifest.read_bytes())
+        manifest.pop("exported_at")
+        # A matching run alone used to turn even a future export into ledger evidence.
+        cases = {
+            "broken JSON": "{",
+            "wrong schema": json.dumps({"run_id": self.latest["run_id"], "schema": "unrecognised"}),
+            "future timestamp": json.dumps(dict(manifest, exported_at="2026-11-22T12:01:00Z")),
+            "missing timestamp": json.dumps(manifest),
+            "malformed timestamp": json.dumps(dict(manifest, exported_at="not a date")),
+            "timezone-less timestamp": json.dumps(dict(manifest, exported_at="2026-11-20T12:00:00")),
+            "non-string timestamp": json.dumps(dict(manifest, exported_at=None)),
+        }
+        for case, raw in cases.items():
+            with self.subTest(case=case):
                 self.manifest.write_text(raw, encoding="utf-8")
                 self.assert_records(self.expected("UNREADABLE", "UNKNOWN", from_report=True))
 
@@ -159,7 +173,8 @@ class ExportEvidenceTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         args = ["--export-root", str(self.root), "--run-report", str(self.report), *flags]
         # Freeze only the clock; exercise the real CLI parser, reader and serializer.
-        with patch.object(adapter, "datetime") as clock, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with (patch.object(adapter, "datetime", wraps=datetime) as clock,
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
             clock.now.return_value = NOW
             status = adapter.main(args)
         return status, out.getvalue(), err.getvalue()
@@ -180,3 +195,23 @@ class ExportEvidenceTests(unittest.TestCase):
         self.report.write_text("{", encoding="utf-8")
         self.manifest.write_text("{", encoding="utf-8")
         self.assertEqual(self.cli(), (2, "", "CONSOLE_EXPORT_EVIDENCE_BAD_INPUT\n"))
+
+    def test_c4_json_output_is_accepted_by_golive_record_live(self):
+        """C4: the documented path `golive_adapt_export --json > F` then `golive_record live F --stage S` records
+        the row and the ledger reads S LIVE on a pass, BLOCKED on a fail (exit 1). Fails if golive_record refuses
+        the adapter's own pass row (one carrying CONSOLE_EXPORT_CURRENT or APPROVAL_ANCHOR_OK did: exit 2, "live
+        input pass row carries failure codes", so A2 and 20 could never be recorded LIVE)."""
+        for anchor_state, stage, status, state in (("ok", "A2", 0, "LIVE"), ("ok", "20", 0, "LIVE"),
+                                                   ("unavailable", "20", 1, "BLOCKED")):
+            with self.subTest(anchor=anchor_state, stage=stage):
+                self.write_manifest(approval_anchor={"state": anchor_state})
+                adapted, evd = self.base / f"live-{anchor_state}-{stage}.json", self.base / f"evd-{anchor_state}-{stage}"
+                evd.mkdir(mode=0o700)
+                adapted.write_text(self.cli("--json")[1], encoding="utf-8")
+                err = io.StringIO()
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                    self.assertEqual(golive_record.main(["live", str(adapted), "--evidence", str(evd), "--stage", stage]),
+                                     status)
+                self.assertEqual(err.getvalue(), "")
+                rows = golive_ledger.build([], golive_evidence.load(evd), NOW)
+                self.assertEqual(next(item for item in rows if item["stage"] == stage)["state"], state)

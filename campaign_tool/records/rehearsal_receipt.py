@@ -19,7 +19,7 @@ from . import release_manifest
 from .run_stages import SANDBOX_MARKER
 
 SCHEMA = "records-rehearsal-v1"
-FAILED, MANUAL, EMPTY, OUTPUT, SANDBOX, ENGINE, STALE, MISMATCH = _CODES = (
+FAILED, MANUAL, EMPTY, OUTPUT, SANDBOX, ENGINE, STALE, MISMATCH, INCOMPLETE = _CODES = (
     "REHEARSAL_FAILED_STEP",
     "REHEARSAL_MANUAL_STEP",
     "REHEARSAL_NO_STEPS",
@@ -28,7 +28,32 @@ FAILED, MANUAL, EMPTY, OUTPUT, SANDBOX, ENGINE, STALE, MISMATCH = _CODES = (
     "REHEARSAL_ENGINE_UNKNOWN",
     "REHEARSAL_STALE",
     "REHEARSAL_ENGINE_MISMATCH",
+    "REHEARSAL_STAGE_INCOMPLETE",
 )
+# A receipt that claims one of these stages qualifies only when it comes from the stage's own driver and records every
+# one of that driver's steps. Stage 11 is the real replay through the outputs stage plus the cited-denial control and
+# the no-send check; a receipt with only the early (adapter-level) steps, or from another module, is not stage 11 evidence.
+# Stage 2 is the real sync stage against the stand-in fetch, its three failure controls, the hand-off to delta and the
+# child fence; a receipt without any of them, or from another driver, is not stage 2 evidence.
+# Stage 9 likewise needs the fact-sheet driver's quote/citation and NOT FOUND checks, not just the replay steps.
+# Stage 5 needs the extract driver's OCR-wait and no-send controls; stage 9's driver also saves mail and extracts text,
+# so without this entry its receipt could be recorded as stage 5 evidence.
+# Stage 6 needs the OCR driver's real-tool check, the CAS-verified page receipt and the native-page control; the
+# stage-5 receipt (an image only WAITING for OCR) or any other driver's receipt is not stage 6 evidence.
+_STAGE_REQUIRED = {
+    "A1": ("rehearse_host_console", ("host_export", "private_listener", "selected_board", "listener_closed")),
+    "A2": ("rehearse_export", ("build_import", "selected_run", "sealed_snapshot")),
+    "A4": ("rehearse_access_evidence", ("private_fixture", "anonymous_only", "exposed_board_refused")),
+    "2": ("rehearse_sync", ("prepare_mailbox", "failed_fetch_is_not_ok", "empty_fetch_is_not_ok", "sync_fetches_receipts",
+                            "unreadable_status_warns", "delta_sees_new_message", "no_sends")),
+    "5": ("rehearse_extract", ("save_mail", "extract_text", "ocr_wait_is_explicit", "no_sends")),
+    "6": ("rehearse_ocr", ("tools_ready", "save_mail", "ocr_page_bound", "native_page_not_counted_as_ocr", "no_sends")),
+    "8": ("rehearse_digest_gates", ("count_gated_only", "proposal_needs_review", "blocked_work_visible")),
+    "9": ("rehearse_facts", ("save_mail", "extract_text", "write_factsheets", "statements_quote_source",
+                             "silent_fields_not_found", "no_sends")),
+    "11": ("rehearse_gap_proposals", ("seed_denial", "received_denial", "proposal_written", "proposal_is_review_only",
+                                      "cited_denial_proposes_nothing", "no_sends")),
+}
 _FIELDS = {
     "schema", "module", "stages", "started_at", "finished_at", "engine",
     "steps", "manual_steps", "codes", "result", "qualified", "qualify_codes",
@@ -101,9 +126,13 @@ def _validate_shape(receipt):
         raise ValueError("invalid rehearsal receipt schema")
     if not _matches(r"[A-Za-z_][A-Za-z_0-9]*", receipt["module"]):
         raise ValueError("invalid rehearsal module basename")
-    for key in ("stages", "manual_steps"):
-        if not _list_of(receipt[key], lambda item: isinstance(item, str)):
-            raise ValueError("invalid rehearsal string list")
+    stages = receipt["stages"]
+    if not stages or not _list_of(stages, lambda item: isinstance(item, str) and item.strip()):
+        raise ValueError("rehearsal stages must be a nonempty list of nonblank strings")
+    if len(set(stages)) != len(stages):
+        raise ValueError("duplicate rehearsal stage identity")
+    if not _list_of(receipt["manual_steps"], lambda item: isinstance(item, str)):
+        raise ValueError("invalid rehearsal string list")
     if not _list_of(receipt["codes"], _code):
         raise ValueError("invalid rehearsal driver codes")
     if _timestamp(receipt["finished_at"]) < _timestamp(receipt["started_at"]):
@@ -112,10 +141,15 @@ def _validate_shape(receipt):
         raise ValueError("invalid rehearsal engine identity")
     if not isinstance(receipt["steps"], list):
         raise ValueError("invalid rehearsal steps")
+    step_names = set()
     for step in receipt["steps"]:
         if (not _keys(step, {"name", "code", "outputs"}) or not isinstance(step["name"], str)
-                or not _code(step["code"]) or not isinstance(step["outputs"], list)):
+                or not step["name"].strip() or not _code(step["code"])
+                or not isinstance(step["outputs"], list)):
             raise ValueError("invalid rehearsal step")
+        if step["name"] in step_names:
+            raise ValueError("duplicate rehearsal step name")
+        step_names.add(step["name"])
         for output in step["outputs"]:
             if (not _keys(output, {"path", "sha256"})
                     or not _matches(r"[0-9a-f]{64}", output["sha256"])):
@@ -203,6 +237,11 @@ def _qualify(receipt, now, target_engine, max_age_days, observations):
         bad.add(MANUAL)
     if not receipt["steps"]:
         bad.add(EMPTY)
+    names = [step["name"] for step in receipt["steps"]]
+    for stage in receipt["stages"]:
+        module, required = _STAGE_REQUIRED.get(stage, (None, ()))
+        if module is not None and (receipt["module"] != module or not set(required) <= set(names)):
+            bad.add(INCOMPLETE)
     if engine is None:
         bad.add(ENGINE)
     elif target_engine is not None and engine != target_engine:

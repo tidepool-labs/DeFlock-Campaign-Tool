@@ -30,6 +30,7 @@ MAX_BODY_BYTES = 64 * 1024
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 _SHA = re.compile(r"[a-f0-9]{64}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_PART = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,256}")  # a MIME part label as the extraction recorded it (REC-MAIL-CITE-1)
 _SOURCE_KIND = {"extension": "reply-extension", "denial": "appeal-denial", "fee": "fee-reply"}
 
 
@@ -39,6 +40,23 @@ class DraftSourceError(ValueError):
 
 def _citation(page, quote):
     return type(page) is int and page >= 1 and isinstance(quote, str) and bool(quote.strip())
+
+
+def _cited(entry):
+    """A page citation, or (REC-MAIL-CITE-1) a citation of an unpaginated mail text part: ``page`` None plus the
+    item's own MIME ``part`` and an exact quote. A mail body is never given a page; a comparison finding stays page-only."""
+    if not isinstance(entry, dict):
+        return False
+    if "part" in entry:
+        part, quote = entry["part"], entry.get("quote")
+        return (entry.get("page") is None and isinstance(part, str) and _PART.fullmatch(part) is not None
+                and bool(part.strip()) and isinstance(quote, str) and bool(quote.strip()))
+    return _citation(entry.get("page"), entry.get("quote"))
+
+
+def _where(entry):
+    """Human wording of a checked citation: ``page N`` or ``message part P``."""
+    return f"page {entry['page']}" if entry.get("page") is not None else f"message part {entry['part']}"
 
 
 def _need(condition, message):
@@ -64,9 +82,9 @@ def validate_item(item):
     basis = item.get("kind_basis")
     _need(isinstance(basis, dict), "kind_basis")
     if kind == "other":
-        _need(basis.get("page") is None and basis.get("quote") is None, "kind_basis")
+        _need(basis.get("page") is None and basis.get("quote") is None and "part" not in basis, "kind_basis")
     else:
-        _need(_citation(basis.get("page"), basis.get("quote")), "kind_basis")
+        _need(_cited(basis), "kind_basis")
     for key in ("agency_id", "request_id"):
         value = item.get(key)
         _need(value is None or (isinstance(value, str) and _ID.fullmatch(value)), key)
@@ -83,7 +101,7 @@ def validate_item(item):
     deadlines = item.get("deadlines", [])
     _need(isinstance(deadlines, list), "deadlines")
     for d in deadlines:
-        _need(isinstance(d, dict) and _citation(d.get("page"), d.get("quote")) and _text(d.get("date_text", "")),
+        _need(isinstance(d, dict) and _cited(d) and _text(d.get("date_text", "")),
               "deadline")
         date = d.get("date")
         _need(date is None or isinstance(date, str), "deadline")
@@ -118,8 +136,10 @@ def _deadline_lines(item):
     lines = []
     for number, d in enumerate(item.get("deadlines", []), 1):
         date = d.get("date")
-        lines.append(f"  {number}. page {d['page']}: \"{d['quote']}\""
-                     + (f" (date as the item recorded it: {date})" if date else " (date not resolved; check the page)"))
+        lines.append(f"  {number}. {_where(d)}: \"{d['quote']}\""
+                     + (f" (date as the item recorded it: {date})" if date else
+                        " (date not resolved; check the page)" if d.get("page") is not None else
+                        " (date not resolved; check the message)"))
     return lines
 
 
@@ -136,7 +156,7 @@ def _header(item, kind, why):
 
 def _quote_basis(item):
     b = item["kind_basis"]
-    return f"The agency wrote (page {b['page']}):\n\n{_block(b['quote'])}\n\n"
+    return f"The agency wrote ({_where(b)}):\n\n{_block(b['quote'])}\n\n"
 
 
 def _references(findings):
@@ -157,21 +177,23 @@ def render(item):
     findings = item["findings"]
     gaps = [f for f in findings if f["rating"] == "gap"]
     if kind == "reply-extension":
-        why = "the agency recorded an extension notice; ask for the expected date and any written basis."
-        text = (_header(item, kind, why) + _quote_basis(item)
+        # Cite the notice itself; keep queue metadata and review prompts out of the signed text.
+        dates = "".join(f"Timing in your notice ({_where(d)}):\n\n{_block(d['quote'])}\n"
+                        + (f"(date as the item recorded it: {d['date']})\n" if d.get('date') else "") + "\n"
+                        for d in item.get('deadlines', []))
+        text = (f"Hello,\n\nI am writing about public records request {item['request_id']}.\n\n"
+                + _quote_basis(item) + dates
                 + "Thank you for your notice. We are not agreeing or objecting to anything by writing now; please tell us:\n"
                 "1. The date by which you expect to send your response, or the date a first rolling production will be sent.\n"
                 "2. Whether there is a written statement of the basis for the extension, and if so a copy of it.\n"
-                "3. Whether any records are ready to release now.\n\n"
-                f"Thank you,\n\n{EDIT.format('name')}\n\n")
+                "3. Whether any records are ready to release now.\n\nThank you.\n")
     elif kind == "fee-reply":
-        why = "the agency recorded a fee; ask for an itemized estimate and its basis. No payment is authorized."
-        text = (_header(item, kind, why) + _quote_basis(item)
+        # Approval metadata belongs on the queue row, not in the letter G signs.
+        text = (f"Hello,\n\nI am writing about public records request {item['request_id']}.\n\n" + _quote_basis(item)
                 + "Thank you for your notice about fees. Nothing here authorizes any charge or payment. Please send:\n"
                 "1. An itemized estimate of the cost, with the legal basis for each charge you rely on.\n"
                 "2. Confirmation that the records can be provided as electronic copies.\n"
-                "3. Whether any waiver or reduction is available.\n\n"
-                f"Thank you,\n\n{EDIT.format('name')}\n\n")
+                "3. Whether any waiver or reduction is available.\n\nThank you.\n")
     elif kind == "appeal-denial":
         why = "the agency recorded a denial; this is a draft request for reconsideration, not a filed appeal."
         quoted = _block(item["kind_basis"]["quote"])
@@ -179,7 +201,7 @@ def render(item):
             name=item["agency_id"], subject=f" ({item['request_id']})", first="",
             sent_on=EDIT.format("date the request was sent"), channel=EDIT.format("channel"),
             denied_on=item.get("received_at") or EDIT.format("received date not recorded"), status="draft",
-            stated=f"The agency wrote, as quoted from page {item['kind_basis']['page']}:\n{quoted}\n\n",
+            stated=f"The agency wrote, as quoted from {_where(item['kind_basis'])}:\n{quoted}\n\n",
             first_ask=kit_track.ASK_REST, former_note="", current_ask="", citations="")
         refs = _references(findings)
         text = (_header(item, kind, why) + body
@@ -196,13 +218,15 @@ def render(item):
                 + "\n".join(lines) + "\n\n"
                   "If a record was withheld, please name the legal basis for each record or category.\n\n"
                   f"Thank you,\n\n{EDIT.format('name')}\n\n")
-    text += FOOTER
+    if kind not in ("fee-reply", "reply-extension"):
+        text += FOOTER
     _need(len(text.encode("utf-8")) <= MAX_BODY_BYTES, "body_bound")
     evidence = {"item_id": item["item_id"], "kind_basis": dict(item["kind_basis"]),
                 "findings": [{k: f.get(k) for k in ("finding_id", "rating", "rule_ref", "policy_ref", "page", "quote",
                                                     "comparison_ref")} for f in (gaps if kind == "followup-missing-records"
                                                                                   else findings)],
-                "deadlines": [{k: d.get(k) for k in ("date_text", "date", "page", "quote")}
+                "deadlines": [{**{k: d.get(k) for k in ("date_text", "date", "page", "quote")},
+                               **({"part": d["part"]} if "part" in d else {})}
                               for d in item.get("deadlines", [])]}
     return kind, text, evidence
 
@@ -243,7 +267,10 @@ def render_followup(kind, *, agency, request_id, asked, request_date, clock_kind
         reminder = _clean(reminder_date) if reminder_date else EDIT.format("date of our reminder")
         status += f" This follows our reminder of {reminder}."
         ask += " Please reply in writing."
+    closing = "Thank you."
+    if signature or kind == "formal-notice-no-response":
+        closing = f"Thank you,\n\n{signature or EDIT.format('signature')}"
     text = (f"Hello,\n\nI am writing about public records request {request_id}, sent on {sent}. {status}\n\n"
-            f"{ask}\n\nThank you,\n\n{signature or EDIT.format('signature')}\n")
+            f"{ask}\n\n{closing}\n")
     _need(len(text.encode("utf-8")) <= MAX_BODY_BYTES, "body_bound")
     return text

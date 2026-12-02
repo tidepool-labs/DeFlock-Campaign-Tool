@@ -21,6 +21,19 @@ PLAIN_KINDS = {
 DISCONNECTED = (("redaction", "CON-REDACT-1"), ("finding", "CON-FIND-1"))
 NEXT = {"next-site-update": ("site-update", "site"), "next-social-post": ("social-post", "social"),
         "next-followup-probe": ("follow-up", "followup")}
+HOME_STYLE = """
+.decision-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;padding:0;list-style:none}
+.decision-cards li{background:#edf4f6;color:#122a3a;border:1px solid #c7d9e0;border-radius:.65rem;
+    padding:.65rem;overflow-wrap:anywhere}
+.decision-cards h3,.decision-cards p{margin:0 0 .35rem}.decision-cards h3{font-size:1rem}
+#decide .decision-action,#decide .approve-all{display:inline-flex;align-items:center;justify-content:center;
+    min-height:44px;max-width:100%;padding:.35rem .65rem;border-radius:.4rem;background:#174b76;color:white;
+    font-weight:650;line-height:1.25;text-align:center;overflow-wrap:anywhere}
+#decide :is(.decision-action,.approve-all):hover{background:#103957}
+#decide a:focus-visible{outline-offset:2px}
+@media(max-width:699px){main h1{margin:.1rem 0 .5rem}.decision-cards{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:360px){.decision-cards li{padding:.5rem;line-height:1.35}}
+"""
 
 
 def load(project, run_id, run_report_path=None, now=None, *, send_config=None, meetings_dir=None, source=None):
@@ -54,6 +67,8 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
     try:
         board = cb.load(project, run_id)
         model["received"] = board["received"]
+        model["deadlines"] = board["deadlines"]
+        model["refusals"] = board["refusals"]
         model["deadlines"] = board["deadlines"]
         model["refusals"] = board["refusals"]
         model["waiting"] = ({"state": "ok", "rows": waiting_rows(board, model["now"].date()), "reminders": model["reminders"],
@@ -308,7 +323,7 @@ def unavailable_sources(model):
     return [k for k in keys if not (k == "waiting" and "timeline" in keys)]
 
 
-# ---- System: one line per source for a phone screen (DFCON17-12); each item fails alone as "unknown" --------
+# Existing run and draft history shortcuts; monitoring lives on its internal pages.
 
 def _guard(read, *args):
     """A source's (html, link) or None; any fault of that one source leaves it unknown and the others untouched."""
@@ -316,11 +331,6 @@ def _guard(read, *args):
         return read(*args)
     except Exception:  # noqa: BLE001 - deliberate: a System item must never take Home down or hide its siblings
         return None
-
-
-def _as_of(options):
-    from . import admin_panel
-    return admin_panel.parse_as_of(options.get("as_of"))[0]
 
 
 def _last_run(options):
@@ -336,34 +346,6 @@ def _last_run(options):
     return esc(text), "/run?id=" + urllib.parse.quote(report["run_id"])
 
 
-def _health(options, pin, analysis_root):
-    from . import console_page_health
-    report, _fault = console_page_health.assessment(options, pin, analysis_root, _as_of(options))
-    return esc(console_page_health.verdict(report.get("checks", []))), "/health"
-
-
-def _data_age(options, pin, stale_hours):
-    from . import console_data_age
-    if pin is None:
-        return None  # live project data: no export time, and nothing says it is fresh
-    now = _as_of(options)
-    figure = getattr(console_data_age, "_export_label", None)  # DFCON17-05's figure, when present
-    if callable(figure):
-        label = figure(pin, options.get("run_report_path"), now, stale_hours or console_data_age.DEFAULT_STALE_HOURS)
-        return None if label == "Data age: unknown" else label.removeprefix("Data from "), "/health"
-    exported = datetime.fromisoformat(pin.exported_at)
-    if exported.tzinfo is None or exported > now:
-        return None
-    return "exported %s (%d h ago)" % (exported.astimezone(console_data_age.PACIFIC).strftime("%H:%M PT, %Y-%m-%d"),
-                                       (now - exported) // timedelta(hours=1)), "/health"
-
-
-def system_sources(options, pin, analysis_root, stale_hours):
-    """The System items that read beyond the loaded Home model (run history, health, export age)."""
-    return {"run": _guard(_last_run, options), "health": _guard(_health, options, pin, analysis_root),
-            "age": _guard(_data_age, options, pin, stale_hours)}
-
-
 def _pending_drafts(queue):
     """The /drafts?state=pending count from the same queue reader and row projection; a fault is unknown, never 0."""
     from . import console_page_drafts
@@ -375,39 +357,36 @@ def _pending_drafts(queue):
         return None
 
 
-def _golive(run_report_path, now):
-    from . import console_page_golive, golive_catalog, golive_evidence, golive_ledger, golive_next
-
-    target = co._target(run_report_path)
-    if target is None:
-        return None
-    reports = console_page_golive._reports(target / "reports", now)
-    evidence = golive_evidence.load(target / "golive-evidence")
-    rows = golive_ledger.build(reports, evidence, now)
-    steps = golive_next.plan(rows)
-    next_step = "No remaining steps."
-    if steps:
-        first = steps[0]
-        stage = first["stage"]
-        next_step = "Next: %s — %s for stage %s (%s)." % (
-            first["owner"], golive_next._ACTION_TEXT[first["action"]], stage, golive_catalog.STAGES[stage].label)
-    return "%s · %s" % (golive_ledger._summary(rows), next_step)
-
-
 def render_system(model):
-    sources = model.get("system") or {}
     drafts = _pending_drafts(model.get("queue") or {})
-    items = (("Last run", sources.get("run") or (None, "/runs")),
-             ("Health", sources.get("health") or (None, "/health")),
-             ("Drafts waiting for a decision", (drafts, "/drafts?state=pending")),
-             ("Data age", sources.get("age") or (None, "/health")))
+    items = (("Last run", model.get("last_run") or (None, "/runs")),
+             ("Drafts waiting for a decision", (drafts, "/drafts?state=pending")))
     return '<section id="system"><h2>System</h2><ul>%s</ul></section>' % "".join(
         '<li><a href="%s">%s</a>: %s</li>' % (esc(link), esc(label), "unknown" if value is None else value)
         for label, (value, link) in items)
 
 
+def render_overview(overdue):
+    status = 'Overdue requests: unknown — request data is incomplete' if overdue is None else f'{overdue} overdue'
+    return ('<section id="home-overview"><h2>Campaign at a glance</h2>'
+            '<p><a href="/board?filter=overdue">%s</a></p></section>' % esc(status))
+
+
 def render_home(model, token):
-    rows = decision_rows(model, model["now"].date())
+    from . import console_page_approve
+    today = model["now"].date()
+    queue = model["queue"]
+    approvals = console_page_approve.pending(queue.get("rows", []), model, today) if queue["state"] == "ok" else []
+    approval_order = {row['id']: i for i, row in enumerate(approvals)}
+    # S7a carries line metadata only, not a reviewed escalation. Never infer a
+    # human decision from a legacy candidate, actor, or pending status.
+    rows = [row for row in decision_rows(model, today) if row['kind'] != 'message_link'
+            and not (row['source'] == 'queue' and row['kind'] in console_page_approve.MAIL_KINDS
+                     and row['id'] not in approval_order)]
+    rows.sort(key=lambda row: approval_order.get(row['id'], len(approvals)) if row['source'] == 'queue'
+              else len(approvals))
+    agency_names = {req['agency_key']: req['agency'] for req in cb._requests(model)
+                    if req.get('agency_key') and req.get('agency')}
     missing = unavailable_sources(model)
     decision_count = str(len(rows)) if not {"queue", "public", "packets", "sends"} & set(missing) else "unknown"
     calendar = model["calendar"]
@@ -416,20 +395,22 @@ def render_home(model, token):
     week_count = str(len(week)) if known else "unknown"
     no_clock = calendar.get("no_clock", 0) if known else 0
     waiting = model["waiting"]
-    waiting_count = ("%d waiting on agencies (%d overdue)" % (len(waiting["rows"]), sum(bool(r["overdue"]) for r in waiting["rows"]))
-                     if waiting["state"] == "ok" and "received" not in missing else "waiting on agencies: unknown")
-    out = ([console_layout.sources_banner(console_layout.plain(missing))] if missing else []) + [
-           "<h1>Home</h1>",
-           '<p role="status" id="approval-anchor">%s</p>' % esc(approval_anchor_status.paragraph(
-               model.get("approval_anchor", "unknown"), model.get("approval_anchor_pinned", True)))]
-    if "golive" in model:  # The Home route supplies this request-scoped observation.
-        status = model["golive"] or "Go-live status unavailable."
-        out.append('<p id="golive-status" role="status">%s <a href="/golive">Go-live</a></p>' % esc(status))
-    out += [render_system(model),
-           '<p role="status">%s need your decision · %s due in the next 7 days · %s</p>' % (decision_count, week_count, waiting_count)
+    overdue = (sum(bool(r["overdue"]) for r in waiting["rows"])
+               if waiting["state"] == "ok" and "received" not in missing else None)
+    waiting_count = ("%d waiting on agencies (%d overdue)" % (len(waiting["rows"]), overdue)
+                     if overdue is not None else "waiting on agencies: unknown")
+    out = ["<h1>Home</h1>"]
+    if missing:
+        out.append(console_layout.sources_banner(console_layout.plain(missing)))
+    out.append('<p role="status" id="approval-anchor">%s</p>' % esc(approval_anchor_status.paragraph(
+        model.get("approval_anchor", "unknown"), model.get("approval_anchor_pinned", True))))
+    out += ['<p role="status">%s need your decision · %s due in the next 7 days · %s</p>' % (decision_count, week_count, waiting_count)
            + ('<p role="status" class="diag">%d open request%s no usable due date, so the 7-day count may be low.</p>' % (
               no_clock, " has" if no_clock == 1 else "s have") if no_clock else ""),
-           '<section id="decide"><h2>Needs your decision</h2>']
+           '<section id="decide"><h2>Needs you</h2>']
+    if approvals:
+        out.append('<a class="approve-all" href="/approve">See all %d approval%s</a>' %
+                   (len(approvals), 's' if len(approvals) != 1 else ''))
     counts = ["%s %d" % (label, count) for group, label in zip(GROUPS, LABELS)
               if (count := sum(r["kind_group"] == group for r in rows))]
     if counts:
@@ -440,14 +421,16 @@ def render_home(model, token):
             out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note(*console_layout.plain([source]), state.get("code"))))
     if model["packets"]["state"] == "ok" and not model["packets"]["rows"]:
         out.append("<p>No packets pending.</p>")
-    if decision_count == "unknown" and not rows:
-        out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>')
+    if not rows:
+        out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>'
+                   if decision_count == "unknown" else '<p>All caught up. Nothing needs you.</p>')
     seen, total = {}, {}
     for row in rows:
         total[(row["agency"], row["what"])] = total.get((row["agency"], row["what"]), 0) + 1
-    out.append('<table><thead><tr>' + "".join('<th scope="col">%s</th>' % title for title in
-               ("Agency", "What", "Waiting since", "Open")) + '</tr></thead><tbody>')
-    for row in rows:
+    if rows:
+        out.append('<ul class="decision-cards" role="list">')
+    for number, row in enumerate(rows, 1):
+        context_id = f"decision-context-{number}"
         what = esc(row["what"])
         key = (row["agency"], row["what"])
         if total[key] > 1:  # identical rows differ only by their link target: say which of several this is (S2-11)
@@ -459,13 +442,26 @@ def render_home(model, token):
             what += "<br>" + esc(row["why"])
         if row["source"] == "queue":
             from . import mail_preview
-            what += mail_preview.context_html(model.get("review_context", {}).get(row["id"]))
+            context = mail_preview.context_html(model.get("review_context", {}).get(row["id"]))
+            if context:
+                what += '<details><summary>Review details</summary>%s</details>' % context
+        name = agency_names.get(row['agency'], row['agency']) or 'Agency not identified'
         agency = '<a href="/agency?agency=%s">%s</a>' % (
-            esc(urllib.parse.quote(row["agency"] or "", safe="")), esc(row["agency"]))
-        cells = [agency, what, esc(co._ago(row["age_hours"])),
-                 '<a href="%s">%s</a>' % (esc(row["link"]), "Review" if row["source"] == "queue" else "Open")]
-        out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % cell for cell in cells))
-    out.append('</tbody></table></section><section id="week"><h2>Next 7 days</h2>')
+            esc(urllib.parse.quote(row["agency"] or "", safe="")), esc(name)) if row['agency'] else esc(name)
+        href = row['link']
+        label = {"sends": "Review delivery", "public": "Review public update", "packets": "Review update packet"}.get(row["source"])
+        if row['source'] == 'queue' and row['id'] in approval_order:
+            href = '/approve?id=' + urllib.parse.quote(row['id'], safe='')
+            label = 'Review and approve'
+        if label is None:
+            label = {"request": "Review request draft", "site-update": "Review site suggestion",
+                     "social-post": "Review post suggestion"}.get(row["kind_group"], "Review follow-up draft")
+        link = '<a class="decision-action" href="%s" aria-describedby="%s">%s</a>' % (esc(href), context_id, esc(label))
+        out.append('<li><h3>%s</h3><div id="%s">%s</div><p>%s</p>%s</li>' % (
+            agency, context_id, what, esc(co._ago(row["age_hours"])), link))
+    if rows:
+        out.append('</ul>')
+    out.extend(('</section>', render_overview(overdue), '<section id="week"><h2>Next 7 days</h2>'))
     out.append("<p>%s</p>" % esc(cb.COMPUTED_LEGEND))
     if calendar["state"] != "ok":
         out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note("Calendar", calendar.get("code"))))
@@ -491,6 +487,7 @@ def render_home(model, token):
     out.append(render_waiting(waiting, model["now"].date()))
     out.append(render_progress(model, model["now"].date()))
     out.append('<details id="more"><summary>More detail</summary>')
+    out.append(render_system(model))
     out.append(console_standing.render_standing(model, model["now"].date()))
     out.append(console_outstanding.render_outstanding(model))
     if "site_prs" in model:  # DF2007-09: read from the operator-captured sidecar, never a count of zero when unavailable
@@ -502,7 +499,7 @@ def render_home(model, token):
         else:
             out.append("<p>%s: source not connected yet (%s).</p>" % (kind, code))
     out.append('</details>')
-    return console_layout.shell("Home", "\n".join(out), "Home")
+    return console_layout.shell("Home", "\n".join(out), "Home", page_style=HOME_STYLE)
 
 
 
@@ -519,8 +516,6 @@ def serve(handler):
         return True
     model["findings_configured"] = getattr(handler.server, "analysis_root", None) is not None
     model["site_prs"] = site_prs.read(handler)  # independent of the timeline and queue
-    model["system"] = system_sources(options, handler.pin, getattr(handler.server, "analysis_root", None),
-                                     getattr(handler.server, "stale_hours", None))
-    model["golive"] = _guard(_golive, options.get("run_report_path"), model["now"])
+    model["last_run"] = _guard(_last_run, options)
     handler._send(200, render_home(model, handler.csrf_token()))
     return True

@@ -4,6 +4,7 @@ Forking to run your own campaign? See [docs/FORK-AND-RUN.md](docs/FORK-AND-RUN.m
 
 Start with a roadmap issue and a small reproducible synthetic fixture.
 Never attach real mailboxes, credentials, subscriber lists, signed URLs or private records.
+Reports are kept privately, not in this public repo.
 
 Keep source and deployment changes separate. Describe implemented behavior, remaining
 work and actual validation results. Submit tests for provenance, deduplication,
