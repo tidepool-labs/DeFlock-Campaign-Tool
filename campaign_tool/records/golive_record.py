@@ -287,7 +287,7 @@ def main(argv=None):
     parser.add_argument("kind", choices=("rehearsal", "gate", "live"))
     parser.add_argument("receipt", type=Path, help="receipt file, or for live an adapter --json output file")
     parser.add_argument("--evidence", required=True, type=Path, help="existing evidence directory")
-    parser.add_argument("--stage", help="select a declared stage (required for multi-stage rehearsals)")
+    parser.add_argument("--stage", help="select a declared stage (required for multi-stage rehearsals and live inputs)")
     args = parser.parse_args(argv)
     now = datetime.now(timezone.utc)
     try:
@@ -300,6 +300,12 @@ def main(argv=None):
                 if not records:
                     raise ValueError("stage is not declared in the "
                                      + ("gate receipt" if args.kind == "gate" else "live input"))
+            elif args.kind == "live" and len(records) > 1:
+                # An adapter array naming several stages is recorded one stage per
+                # invocation: a stray fail row for another stage (A2/20, 18/3) must
+                # never be appended by omission. Refused before the first write.
+                raise ValueError("--stage is required: live input names stages "
+                                 + ", ".join(record["stage"] for record in records))
         for record in records:
             print(append(record, args.evidence).name)
     except (ValueError, OSError) as exc:

@@ -69,7 +69,9 @@ not re-read sandbox outputs. Keep the original receipts for review.
 
 Live rows come from an adapter, not from a receipt. Save the adapter's `--json`
 output (a JSON array of evidence rows, e.g. from `golive_adapt_facts` or
-`golive_adapt_gaps`) to a file and record it; `--stage` keeps one row:
+`golive_adapt_gaps`) to a file and record it; when the array names more than
+one stage, `--stage` is required and keeps one row (one invocation per stage;
+without it the recorder refuses with exit `2` and writes nothing):
 
 ```sh
 python3 -B -m campaign_tool.records.golive_record live scratch/facts.json --stage 9 --evidence scratch/golive-evidence
