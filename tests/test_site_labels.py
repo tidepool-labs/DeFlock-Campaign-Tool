@@ -263,6 +263,33 @@ class LabelsTest(unittest.TestCase):
         # agency.action*: the fixture records no agency actions (test_agency_actions_labels_replace_every_fixed_string below).
         # agency.report*: the fixture records no reports (tests/test_agency_reports.py overrides every one).
         # agency.archived_copy: the fixture records no archived copy (tests/test_agency_archives.py overrides it).
+        # agency.policy_check_*, agency.contract_check_*, agency.check_page, agency.law_package*: the fixture records no
+        # policy or contract reading (tests/test_site_reading_labels.py overrides every one).
+        reading = ["agency.check_page", "agency.contract_check_addressed", "agency.contract_check_checked",
+                   "agency.contract_check_checklist", "agency.contract_check_heading", "agency.contract_check_link",
+                   "agency.contract_check_not_found", "agency.contract_check_scope", "agency.contract_check_unclear",
+                   "agency.law_package", "agency.law_package_unavailable", "agency.law_status_draft",
+                   "agency.law_status_reviewed", "agency.policy_check_addressed",
+                   "agency.policy_check_checked", "agency.policy_check_heading", "agency.policy_check_link",
+                   "agency.policy_check_not_found", "agency.policy_check_unclear"]
+        # agency.pre_meeting_*, agency.sharing_*: the fixture records no pre-implementation meeting or portal recipient
+        # list (tests/test_site_sharing_labels.py overrides every one).
+        reading += ["agency.pre_meeting_found", "agency.pre_meeting_heading", "agency.pre_meeting_not_found",
+                    "agency.pre_meeting_record_link", "agency.pre_meeting_rule", "agency.sharing_bulletin",
+                    "agency.sharing_col_agencies", "agency.sharing_col_kind", "agency.sharing_col_state",
+                    "agency.sharing_count_many", "agency.sharing_count_one", "agency.sharing_heading",
+                    "agency.sharing_intro", "agency.sharing_kind_federal", "agency.sharing_kind_local",
+                    "agency.sharing_kind_private", "agency.sharing_kind_state", "agency.sharing_kind_unknown",
+                    "agency.sharing_more", "agency.sharing_outside", "agency.sharing_portal_link", "agency.sharing_rule"]
+        # agency.local_rule*: the fixture has no law/local-rules.json (tests/test_site_rules_cameras_labels.py overrides
+        # every one).
+        reading += ["agency.local_rule_checked", "agency.local_rule_duty", "agency.local_rule_effective",
+                    "agency.local_rule_future", "agency.local_rule_id", "agency.local_rule_in_force",
+                    "agency.local_rule_label", "agency.local_rule_open", "agency.local_rule_past",
+                    "agency.local_rule_source", "agency.local_rules_heading", "agency.local_rules_notice"]
+        # agency.policy_not_found*, agencies.glance_not_found: the fixture records no policy search (DF1125-02;
+        # tests/test_policy_not_found.py overrides every one).
+        reading += ["agencies.glance_not_found", "agency.policy_not_found", "agency.policy_not_found_site"]
         absent = ["agency.action_kind_cameras_added", "agency.action_kind_cameras_removed",
                   "agency.action_kind_contract_ended", "agency.action_kind_contract_paused",
                   "agency.action_kind_contract_renewed", "agency.action_kind_contract_signed", "agency.action_kind_other",
@@ -282,6 +309,8 @@ class LabelsTest(unittest.TestCase):
                   "agency.transparency_same", "agency.transparency_searches_last_30_days",
                   "agency.transparency_shared_with_agencies", "agency.transparency_up",
                   "agency.votes_heading", "agency.votes_more", "agency.votes_none", "agency.votes_source",
+                  # cameras.group_more: only over 2 000 mapped points (tests/test_site_rules_cameras_labels.py).
+                  "cameras.group_more",
                   "correction_counts.caption", "correction_counts.col_accepted", "correction_counts.col_declined",
                   "correction_counts.col_open", "correction_counts.col_quarter", "correction_counts.col_received",
                   "correction_counts.empty", "correction_counts.heading", "correction_counts.lead",
@@ -329,6 +358,10 @@ class LabelsTest(unittest.TestCase):
                   "requests.extension", "requests.fee_quoted", "requests.fee_status_paid", "requests.fee_status_unpaid",
                   "requests.fee_status_waived", "requests.no_records_sentence", "requests.no_records_sentence_dated",
                   "requests.state_no_records_stated", "requests.withheld_sections",
+                  # DF1125-08: the fixture lists no asked items, so no state meaning renders (tests/test_site_requests.py)
+                  "requests.meaning_heading", "requests.meaning_intro", "requests.meaning_awaiting_response",
+                  "requests.meaning_acknowledged", "requests.meaning_partly_answered", "requests.meaning_answered",
+                  "requests.meaning_declined_in_writing", "requests.meaning_withdrawn", "requests.meaning_no_records_stated",
 
                   "schedule.join_many", "schedule.join_two", "schedule.ordinal_1", "schedule.ordinal_2",
                   "schedule.ordinal_3", "schedule.ordinal_4", "schedule.ordinal_last", "schedule.rule",
@@ -348,7 +381,9 @@ class LabelsTest(unittest.TestCase):
                   "supporters.description", "supporters.joined", "supporters.kind.business",
                   "supporters.kind.civil_liberties", "supporters.kind.community", "supporters.kind.faith",
                   "supporters.kind.labor", "supporters.kind.neighborhood", "supporters.kind.other", "supporters.title",
-                  "vote.absent", "vote.abstain", "vote.no", "vote.recused", "vote.yes"]
+                  "vote.absent", "vote.abstain", "vote.no", "vote.recused", "vote.yes",
+                  # suspected.none: the fixture has no suspected-locations file (tests/test_site_rules_cameras_labels.py).
+                  "suspected.none"]
         # DF1109-16 page labels the fixture does not reach, or that a bare marker hides (a marker without {month},
         # {kinds} or {methods} drops the nested label): tests/test_site_label_completion.py observes every one.
         completion = ["footer.newsletters", "legal.duty", "legal.exceptions", "legal.exceptions_text", "legal.heading",
@@ -360,7 +395,7 @@ class LabelsTest(unittest.TestCase):
                       "timeline.event_records_requested", "timeline.event_request_update", "timeline.event_statement",
                       "timeline.join_three", "timeline.join_two", "timeline.kind_coverage", "timeline.kind_finding_update",
                       "timeline.kind_statement", "timeline.source_link", "timeline.unknown_agency"]
-        self.assertEqual(sorted(set(DEFAULTS) - set(JS_DEFAULTS) - seen), sorted(absent + completion))  # js.*: the script tests below
+        self.assertEqual(sorted(set(DEFAULTS) - set(JS_DEFAULTS) - seen), sorted(absent + completion + reading))  # js.*: the script tests below
 
     def test_supporters_labels_replace_every_fixed_string_when_organizations_are_listed(self):
         root = self.root("rich", labels={key: f"X{key}X" for key in DEFAULTS})

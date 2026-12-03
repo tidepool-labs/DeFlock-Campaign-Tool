@@ -9,6 +9,12 @@ from .outcomes.reading import esc
 from . import denial_log, denial_reply_check, followup_clock
 
 READ_ONLY = "Read-only export: decisions are unavailable here."
+EDITOR_STYLE = """
+main a.draft-editor-link{display:inline-flex;align-items:center;min-height:44px;padding:.5rem .85rem;
+    border-radius:.35rem;background:#174b76;color:white;font-weight:650;text-decoration:none}
+main a.draft-editor-link:hover{background:#103957}
+#draft-editor{scroll-margin-top:1rem}#body{resize:vertical}
+"""
 
 RESIDUE = {"edit_placeholder": "[EDIT ME] placeholder left", "draft_heading": "Draft heading left",
            "draft_banner": "Draft banner left", "reviewer_notes": "Notes for the reviewer left",
@@ -171,7 +177,70 @@ def candidate_url(ident, choice):
     return "/review?id=%s&choice=%s" % (urllib.parse.quote(ident), urllib.parse.quote(choice, safe=""))
 
 
-def render_link(row, token, payload, refusal=None, *, read_only=False, choice=None, withheld=False, phone=""):
+TIE_VERDICTS = {"ONE_CANDIDATE": "One possible request", "SEVERAL": "Several possible requests", "NONE": "No possible request"}
+SENDER_KINDS = {"agency_portal": "one agency's records portal", "records_portal": "a records portal several agencies share",
+                "agency_mail": "an agency contact address from the request tracker", "own_mailbox": "our own mailbox",
+                "other": "not an agency or portal we know", "unknown": "unknown"}
+
+
+def tie_evidence(source, row):
+    """The sender + date evidence row bound to this pending tie (C2), or None when it is not available."""
+    try:
+        found = source.link_evidence(row["id"])
+    except (approval_queue.ApprovalQueueError, AttributeError, OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(found, dict) or (found.get("decision_id"), found.get("message_sha256")) != (row["id"], row.get("item_id")):
+        return None  # stale or another decision's row: never shown as this message's evidence
+    return found
+
+
+def offered(row, candidate):
+    """True only when signing this decision for the candidate's request names the same agency/request pair: the pair is
+    resolved by the signable-choice validator (the signed choice line), so a stale agency is never shown as offered."""
+    request_id, agency_id = candidate.get("request_id"), candidate.get("agency_id")
+    try:
+        line = approval_queue.message_link_choice_line(row, request_id)
+    except approval_queue.ApprovalQueueError:
+        return False
+    return line == f"choice: {request_id} (agency {agency_id})"
+
+
+def render_tie_evidence(row, evidence):
+    """Read-only hints beside the choice (C2): the verdict, the sender kind, the message date and each possible request.
+    Nothing here is a tie or offers one; the person still chooses and signs."""
+    out = ['<section id="tie-evidence"><h2>Evidence (sender and date only)</h2>']
+    if not isinstance(evidence, dict) or evidence.get("verdict") not in TIE_VERDICTS:
+        out.append("<p>Evidence is not available for this message. Refresh the export to see it.</p></section>")
+        return "".join(out)
+    verdict = TIE_VERDICTS[evidence["verdict"]]
+    if evidence.get("not_a_response_candidate"):
+        verdict += " - probably not a reply to a request"
+    out.append('<p id="tie-verdict"><strong>%s</strong></p><ul>' % esc(verdict))
+    out.append("<li>Sender: %s (%s)</li>" % (esc(evidence.get("sender_domain") or "unknown"),
+                                             esc(SENDER_KINDS.get(evidence.get("sender_kind"), "unknown"))))
+    out.append("<li>Message date: %s</li>" % esc(evidence.get("received_date") or "unknown"))
+    later = evidence.get("later_requests_excluded")
+    if isinstance(later, int) and later > 0:
+        out.append("<li>%d later request(s) left out: submitted after this message</li>" % later)
+    missing = evidence.get("contact_agencies_not_in_ledger")
+    if isinstance(missing, int) and missing > 0:
+        out.append("<li>The sender matches %d agency contact(s) whose requests are not in the records ledger yet</li>" % missing)
+    out.append("</ul>")
+    candidates = [c for c in evidence.get("candidates") or [] if isinstance(c, dict)]
+    if candidates:
+        out.append('<ul class="tie-candidates">')
+        for c in candidates:
+            when = ("submitted %s, on or before the message date" % c["submitted_date"] if c.get("dated_after_request")
+                    else "submitted %s" % (c.get("submitted_date") or "date unknown"))
+            note = "" if offered(row, c) else "; not offered for signing in this decision"
+            out.append("<li>%s (agency %s): %s%s</li>" % (esc(c.get("request_id") or "unknown"), esc(c.get("agency_id") or "unknown"),
+                                                       esc(when), esc(note)))
+        out.append("</ul>")
+    out.append("<p>These are hints, not a decision. Nothing is tied until you choose a request and sign.</p></section>")
+    return "".join(out)
+
+
+def render_link(row, token, payload, refusal=None, *, read_only=False, choice=None, withheld=False, phone="", evidence=None):
     """A message_link row, two steps. Step 1 lists the candidates (links, no signable text). Step 2 (``choice`` selected,
     ``payload`` the exact text for that one candidate) shows the bound ``choice:`` line and the payload, and an approve form
     carrying that choice. A selection whose exported payload is missing (``withheld``) offers rejection only."""
@@ -193,6 +262,7 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
         out.append('<p role="alert" class="diag">%s. Nothing was saved or decided.</p>' % esc(message.rstrip(".")))
     candidates = row["evidence"].get("candidates", []) if pending else []
     if pending:
+        out.append(render_tie_evidence(row, evidence))
         out.append("<h2>Approve</h2>")
         if payload is None:
             if withheld:
@@ -231,7 +301,7 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
 
 
 def render(project, row, history, preview, token, payload, send_config=None, *, run_id=None, refusal=None, source=None,
-           export=None, journal=False, context=None, pending_rows=(), phone=""):
+           export=None, journal=False, context=None, pending_rows=(), phone="", queue_header=None):
     from . import admin_panel as ap
 
     title = "Review: %s for %s / %s" % (row["kind"].replace("-", " "), row["agency_id"], row["request_id"])
@@ -250,6 +320,11 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     message, field_name, typed = refusal or (None, None, None)
     live = export is None or journal  # a read-only export (no journal) renders no form
     out = ["<h1>%s</h1><p role=\"status\">%s%s</p>" % (esc(title), status, pending_note(row))]
+    in_queue = queue_header is not None
+    if in_queue:
+        out.append(queue_header)
+    else:
+        out.append(queue_return_link(row))
     if export is not None:
         out.append(export_note(export))
     if unverified:
@@ -274,8 +349,12 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                                                   esc(str(proof.get("signature_sha256"))[:12])))
     if message:
         out.append('<p role="alert" class="diag">%s. Nothing was saved or decided.</p>' % esc(message.rstrip(".")))
+    if editable:
+        out.append('<p><a class="draft-editor-link" href="#draft-editor">%s</a></p>' % (
+            "Revise draft" if revise else "Edit draft"))
     out.append(mail_preview.context_html(context))
-    out.append(navigation(row, pending_rows))
+    if not in_queue:
+        out.append(navigation(row, pending_rows))
     out.append("<dl>")
     copy = row["kind"] in draft_templates.REVIEW_COPY_KINDS
     for label, value in [] if copy or (export is not None and context is None) else (("To", preview["to"] or "Unknown"), ("To note", preview["to_note"]),
@@ -306,23 +385,30 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     if not copy and preview["body_header_lines"]:
         warnings.append("Lines %s: the body has its own To/Subject/From lines; the real headers are shown above" %
                         ", ".join(map(str, preview["body_header_lines"])))
+    warning_html = ""
     if warnings:
-        out.append("<h2>Warnings</h2><ul>" + "".join("<li>%s</li>" % esc(w) for w in warnings) + "</ul>")
+        heading = "h3" if editable else "h2"
+        warning_html = f"<{heading}>Warnings</{heading}><ul>" + "".join(
+            "<li>%s</li>" % esc(w) for w in warnings) + "</ul>"
     # The initial newline prevents HTML's textarea newline stripping from losing a body newline.
-    field = '<label for="body">Draft text</label><textarea id="body" name="body" rows="28"%s>\n%s</textarea>' % (
-        " required" if editable else " readonly", esc(typed if field_name == "body" else row["body"]))
+    field = '<label for="body">Draft text</label><textarea id="body" name="body" %s>\n%s</textarea>' % (
+        'rows="12" required aria-describedby="draft-editor-help"' if editable else 'rows="28" readonly',
+        esc(typed if field_name == "body" else row["body"]))
     if editable:
         # Keep the editor form open through the signing controls. Both buttons submit
         # this very textarea and revision; Save remains a separate action.
         out.append('<form method="post" action="/approvals/edit">'
                    '<input type="hidden" name="csrf_token" value="%s">'
                    '<input type="hidden" name="id" value="%s">'
-                   '<input type="hidden" name="return" value="review">%s%s'
+                   '<input type="hidden" name="return" value="review">%s'
+                   '<h2 id="draft-editor" tabindex="-1">Draft editor</h2>%s'
+                   '<p id="draft-editor-help">%s Saving does not approve, send, or publish this draft.</p>%s'
                    '<button type="submit">%s</button>' %
-                   (esc(token), esc(row["id"]), ap.revision_field(row), field,
-                    "Revise; clears approval" if revise else "Save edit"))
+                   (esc(token), esc(row["id"]), ap.revision_field(row), warning_html,
+                    "A changed draft needs a fresh signature." if revise else "Save your changes before signing.",
+                    field, "Revise; clears approval" if revise else "Save edit"))
     else:
-        out.append(field)
+        out.extend((warning_html, field))
     edits = history["edits"]
     out.append("<h2>Edit history</h2><p>Original sha256 %s, current sha256 %s, %d edits</p>" % (
         esc(history["original"]["sha256"][:12]), esc(history["current"]["sha256"][:12]), len(edits)))
@@ -350,6 +436,8 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     elif decisions and row.get("edit_pending"):
         out.append('<h2>Approve</h2><p role="status">Waiting for edit to apply. '
                    'Wait for the refreshed export, then review and approve.</p></form>')
+        if in_queue:
+            out.append('<p>Save or discard your edit first. If you already saved it, wait for the refreshed records.</p>')
     elif decisions:
         out.append('<h2>Approve</h2><pre id="approval-payload">%s</pre>' % esc(payload.decode("utf-8")))
         if journal:
@@ -358,23 +446,36 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                    "(<code>ssh-keygen -Y sign -n deflock-approval</code>) and paste the signature. "
                    "The console holds no key and never signs. Approval does not send or publish. "
                    + ("This is a draft-copy decision only.</p>" if copy else
+                      "Check Drafts after approval.</p>" if in_queue else
                       "For mail, continue to the separate send check after approval.</p>"))
+        approve = ("Approve with pasted signature" if phone else "Approve") if in_queue else approval_label(row, switches)
         out.append('<label for="signature">Detached SSH signature</label>'
                    '<textarea id="signature" name="signature">%s</textarea>'
                    '<button type="submit" formaction="/approvals/approve">%s</button></form>' %
-                   (esc(typed if field_name == "signature" else ""), esc(approval_label(row, switches))))
-        out.append(phone)  # "Approve with phone" (journal mode): its own form after the typed one, which is unchanged
-        out.append(ap._form("/approvals/reject", token, row["id"], "",
-                            '<label for="reason">Rejection reason</label>'
-                            '<input id="reason" name="reason" required maxlength="2000" value="%s">' % esc(
-                                typed if field_name == "reason" else ""),
-                            "Reject with reason", back="review"))
-    if decisions and live and row.get("edit_pending"):
+                   (esc(typed if field_name == "signature" else ""), esc(approve)))
+        out.append(phone)
+        if in_queue:
+            out.append('<p>Nothing is sent. Check Drafts and continue after approval.</p>')
+        else:
+            out.append(ap._form("/approvals/reject", token, row["id"], "",
+                                '<label for="reason">Rejection reason</label>'
+                                '<input id="reason" name="reason" required maxlength="2000" value="%s">' % esc(
+                                    typed if field_name == "reason" else ""),
+                                "Reject with reason", back="review"))
+    if decisions and live and row.get("edit_pending") and not in_queue:
         out.append(ap._form("/approvals/reject", token, row["id"], "",
                             '<label>Rejection reason<input name="reason" required maxlength="2000"></label>',
                             "Reject with reason", back="review"))
     out.append('<p><a href="/">Back</a></p>')
-    return console_layout.shell(title, "\n".join(out), active="Approvals")
+    return console_layout.shell(title, "\n".join(out), active="Approve", page_style=EDITOR_STYLE if editable else "")
+
+
+def queue_return_link(row):
+    from .console_page_approve import MAIL_KINDS, RECORDED
+
+    if row["kind"] in MAIL_KINDS and (row["status"] == "approved" or row.get("pending_apply") in RECORDED):
+        return '<p><a href="/approve?done=%s">Check Drafts and continue</a></p>' % esc(row["id"])
+    return ""
 
 
 def navigation(row, rows):
@@ -418,12 +519,13 @@ def refuse(handler, ident, message, typed, choice=None):
     return _show(handler, ident, 400, (message,) + typed, choice)
 
 
-def _show(handler, ident, status, refusal, choice=None):
+def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, rows=None):
     options = handler.options
     project, source, pin = options["project"], options["source"], handler.pin
     journal = handler.server.decisions_dir is not None
     try:
-        rows = {r["id"]: r for r in source.queue_rows()}
+        if rows is None:
+            rows = {r["id"]: r for r in source.queue_rows()}
         if ident not in rows:
             handler._fail(404)
             return True
@@ -448,9 +550,10 @@ def _show(handler, ident, status, refusal, choice=None):
                         withheld = True  # an older export: no signable text for this candidate
             phone = (console_phone.section(handler, row, payload, choice)
                      if journal and pin is not None and payload is not None and not row.get("approval_unverified") else "")
+            evidence = tie_evidence(source, row) if row["status"] == "pending" else None
             handler._send(status, render_link(row, handler.csrf_token(), payload, refusal,
                                               read_only=pin is not None and not journal, choice=choice, withheld=withheld,
-                                              phone=phone))
+                                              phone=phone, evidence=evidence))
             return True
         if choice is not None and status == 200:  # only a tie is selected by a candidate
             handler._fail(400)
@@ -465,11 +568,11 @@ def _show(handler, ident, status, refusal, choice=None):
             preview = (mail_preview.preview(project, row, handler.server.mail_drafts_config)
                        if handler.server.mail_drafts_config is not None else context["preview"])
         payload = source.queue_payload(ids[0]) if row["status"] == "pending" and not row.get("approval_unverified") else None
-        phone = (console_phone.section(handler, row, payload)
+        phone = (console_phone.section(handler, row, payload, in_queue=queue_header is not None)
                  if journal and pin is not None and payload is not None and not row.get("edit_pending") else "")
         page = render(project, row, history, preview, handler.csrf_token(), payload,
                       options.get("send_config"), run_id=options["run_id"], refusal=refusal, source=source, export=pin,
-                      journal=journal, context=context, pending_rows=rows.values(), phone=phone)
+                      journal=journal, context=context, pending_rows=rows.values(), phone=phone, queue_header=queue_header)
     except (approval_queue.ApprovalQueueError, mail_send.MailSendError, mail_drafts.MailDraftError,
             OSError, ValueError, KeyError, TypeError):
         handler._fail(503)

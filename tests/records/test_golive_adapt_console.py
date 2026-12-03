@@ -16,7 +16,7 @@ OBSERVED = datetime(2026, 1, 2, 10, tzinfo=timezone.utc)
 STAMP = "2026-01-02T10:00:00Z"
 # Pinned independently of the adapter so a console_check change shows up here.
 LABELS = ("GET /", "GET /board", "GET /documents", "GET /calendar", "GET /settings", "GET /next-steps",
-          "GET /send", "POST /approvals/reject", "export")
+          "GET /golive", "GET /send", "POST /approvals/reject", "export")
 LOOPBACK = "CONSOLE_LOOPBACK_ONLY"
 
 

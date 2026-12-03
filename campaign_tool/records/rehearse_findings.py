@@ -16,10 +16,12 @@ import argparse
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import csv
 import hashlib
+from html.parser import HTMLParser
 from io import StringIO
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import stat
 import subprocess
@@ -348,17 +350,108 @@ def _tree(sandbox):
     return {str(path.relative_to(sandbox)): path.read_bytes() for path in sorted(sandbox.rglob("*")) if path.is_file()}
 
 
+# The read-only /packets renderer uses a small, asset-free HTML vocabulary. An allowlist applies to the
+# whole document: a sibling element or a head directive can affect the payload without wrapping it.
+_PACKET_PARENTS = {
+    "body": (None,),
+    "a": ("body", "nav", "div"), "p": ("header", "main", "section"),
+    "header": ("body",), "nav": ("body",), "main": ("body",), "h1": ("main",), "section": ("main",),
+    "details": ("nav",), "summary": ("details",), "div": ("details",),
+    "h2": ("section",), "h3": ("section",), "pre": ("section",), "dl": ("section",),
+    "dt": ("dl",), "dd": ("dl",),
+}
+_PACKET_ATTRS = {
+    "main": {"id": ("content",), "tabindex": ("-1",)},
+    "a": {"class": ("skip",), "aria-current": ("page",)},
+    "p": {"class": ("notice",), "role": ("status",)},
+    "nav": {"aria-label": ("Sections",), "class": ("tabs",)},
+    "details": {"class": ("more",)}, "div": {"class": ("tab-menu",)},
+}
+_PACKET_START_TAG = re.compile(r'<[a-z][a-z0-9]*(?: [a-z][a-z0-9-]*="[^"<>]*")*>')
+# SHA-256 through the literal </head> of console_layout.start("Update packets"). Do not compute the
+# expected value from the live renderer: changes to either stylesheet or to head directives need an
+# explicit check that the payload is still visible before refreshing this pin.
+_PACKET_HEAD_SHA256 = "fb6ed47b6e2b4485cf97356dd43e620d58a00acf8c665650055f36c5a7b4cd09"  # pragma: allowlist secret -- SHA-256 of the public source template, not a credential
+
+
+class _PacketPayload(HTMLParser):
+    """Accept the known static shell and extract its plain-text payload; do not try to interpret CSS."""
+
+    def __init__(self, page):
+        super().__init__(convert_charrefs=True)
+        head, end, body = page.partition("</head>")
+        if (not end or hashlib.sha256((head + end).encode("utf-8")).hexdigest() != _PACKET_HEAD_SHA256
+                or not body.startswith("<body>") or not body.endswith("</body></html>")):
+            self._unexpected()
+        body = body.removesuffix("</html>")
+        self.lines = body.split("\n")
+        self.blocks: list[str] = []
+        self.content: list[str] = []
+        self.open: list[str] = []
+        self.body_seen = False
+        self.feed(body)
+        self.close()
+        if self.open:
+            self._unexpected()
+
+    def _unexpected(self, *args, **kwargs):
+        raise _StepFailed("FINDINGS_PACKETS_PAGE")
+
+    handle_comment = handle_startendtag = handle_pi = handle_decl = unknown_decl = _unexpected
+
+    def handle_starttag(self, tag, attrs):
+        parent = self.open[-1] if self.open else None
+        if (parent not in _PACKET_PARENTS.get(tag, ())
+                or not _PACKET_START_TAG.fullmatch(self.get_starttag_text() or "")):
+            self._unexpected()
+        values = dict(attrs)
+        if len(values) != len(attrs):
+            self._unexpected()
+        if tag == "body":
+            if self.body_seen:
+                self._unexpected()
+            self.body_seen = True
+        if tag == "a":
+            href = values.pop("href", None)
+            if not href or not href.startswith(("/", "#")) or href.startswith("//"):
+                self._unexpected()
+        allowed = _PACKET_ATTRS.get(tag, {})
+        if any(value not in allowed.get(name, ()) for name, value in values.items()):
+            self._unexpected()
+        self.open.append(tag)
+
+    def handle_data(self, data):
+        parent = self.open[-1] if self.open else None
+        if parent == "pre":
+            self.content.append(data)
+        elif parent is None and data.strip():
+            self._unexpected()
+
+    def handle_endtag(self, tag):
+        line, col = self.getpos()
+        if not self.open or self.open.pop() != tag or not self.lines[line - 1].startswith(f"</{tag}>", col):
+            # Refuse HTML5 error recovery that could disagree with our view of the payload's ancestors.
+            self._unexpected()
+        if tag == "pre":
+            self.blocks.append("".join(self.content))
+            self.content.clear()
+
+
 def _console_findings(p):
-    """(a) /packets lists the one pending packet, switch OFF, no form; (b) /findings lists the source finding, not the packet."""
+    """/packets shows the exact pending payload, switch OFF, no form; /findings shows the source finding, not the packet."""
     before = _tree(p.sandbox)
     project, root = str(p.project), os.path.realpath(p.analysis)
     (row,) = public_packets.pending(project, read_only=True)
     packets = _Handler("/packets", project, root)
-    if not console_packets.serve(packets) or len(packets.sent) != 1:
-        raise _StepFailed("FINDINGS_PACKETS_PAGE")
+    with _trusted(p):
+        expected = public_packets.payload(project, row["id"], read_only=True).decode("utf-8")
+        if not console_packets.serve(packets) or len(packets.sent) != 1:
+            raise _StepFailed("FINDINGS_PACKETS_PAGE")
     status, page = packets.sent[0]
     if (status != 200 or page.count("<section>") != 1 or "Packets switch: OFF." not in page or "<form" in page
             or "<dd>%s</dd>" % row["id"] not in page or "<dt>status</dt><dd>proposed</dd>" not in page):
+        raise _StepFailed("FINDINGS_PACKETS_PAGE")
+    if _PacketPayload(page).blocks != [expected]:
         raise _StepFailed("FINDINGS_PACKETS_PAGE")
     with _trusted(p):  # the review's signature is re-verified against the sandbox anchor
         model = console_findings.load_all(root)

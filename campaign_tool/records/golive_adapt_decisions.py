@@ -79,7 +79,7 @@ def records(export_root, run_report, now):
         engine = None
     row = {"schema": "records-golive-evidence-v1", "stage": "A5", "kind": "live", "result": "pass" if ok else "fail",
            "recorded_at": now.isoformat(timespec="seconds").replace("+00:00", "Z"), "engine": engine,
-           "source": source, "actor": "pipeline", "codes": ["DECISIONS_APPLIED", "APPROVAL_ANCHOR_OK"] if ok else codes}
+           "source": source, "actor": "pipeline", "codes": codes}  # empty on a pass, as golive_record live requires
     golive_evidence.validate(row)
     return row
 
@@ -88,14 +88,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--export-root", type=Path, required=True)
     parser.add_argument("--run-report", type=Path, required=True)
-    parser.add_argument("--json", action="store_true", help="print the evidence row as JSON")
+    parser.add_argument("--json", action="store_true",
+                        help="print the evidence row as a one-row JSON array (the input golive_record live takes)")
     args = parser.parse_args(argv)
     try:
         row = records(args.export_root, args.run_report, datetime.now(timezone.utc))
     except (OSError, ValueError, RecursionError):
         print(BAD_INPUT, file=sys.stderr)
         return 2
-    print(json.dumps(row) if args.json else " ".join([row["stage"], row["result"], *row["codes"]]))
+    print(json.dumps([row]) if args.json else " ".join([row["stage"], row["result"], *row["codes"]]))
     return 0 if row["result"] == "pass" else 1
 
 

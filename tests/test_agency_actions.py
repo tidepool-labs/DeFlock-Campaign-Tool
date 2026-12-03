@@ -613,7 +613,7 @@ class PublishTests(Base):
                 self.assertNotIn(PRIVATE_TEXT, str(caught.exception))
                 self.assertEqual(self.tree(self.root / "public"), baseline)  # pre-existing public/ untouched
                 self.assertEqual(self.tree(self.root / "content"), before_inputs)
-                problems = content_problems(self.root)
+                problems = content_problems(self.root, today=TODAY)  # the build's day, not the wall clock
                 self.assertTrue(any(line.startswith(fragment) for line in problems), problems)
                 self.assertNotIn(PRIVATE_TEXT, "\n".join(problems))
         self.path.unlink()

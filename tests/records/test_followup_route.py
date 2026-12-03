@@ -366,23 +366,23 @@ class SameDayReplyRunTests(unittest.TestCase):
     AS_OF = "2030-02-01"
     SEND = "2030-01-22T09:00:00Z"
 
-    def build(self, root, reply_day, rating):
+    def build(self, root, reply_day, rating, keys=("alpha-pd", "beta-pd")):
         """Real timeline over synthetic receipts; two agencies share one request id."""
         rows = [{"agency_key": key, "agency": key.upper(), "request_id": "REQ-1", "ledger_request_id": "led-" + key,
                  "status": "open", "asked": "1. Search logs", "issues": [],
                  "deadline": {"state": "past_due_reminder", "due": "2030-01-20", "basis": "recorded_receipt"},
-                 "promised": {"state": "none", "date": None}} for key in ("alpha-pd", "beta-pd")]
+                 "promised": {"state": "none", "date": None}} for key in keys]
         register = {"schema": "records-request-register-v1", "as_of": self.AS_OF, "requests": rows}
         outbox = [{"agency_id": row["agency_key"], "request_id": "REQ-1", "state": "sent", "kind": "send_followup",
                    "sent_at": self.SEND, "idempotency_key": "send-" + row["agency_key"],
                    "message_id": "<%s@example.test>" % row["agency_key"]} for row in rows]
-        received = {"items": [{"agency_id": "alpha-pd", "request_id": "REQ-1", "item_id": "item-1",
+        received = {"items": [{"agency_id": keys[0], "request_id": "REQ-1", "item_id": "item-1",
                                "kind": "response", "received_at": reply_day + "T10:00:00Z", "deadlines": []}]}
         report = timeline.build_timeline(register, received, [], outbox, [], run_id="r1")
         asks = [{"ask_id": "ask-1", "text": "Search logs", "rating": rating, "evidence": []}]
         ratings = {"schema": "records-response-items-v1", "run_id": "r1",
                    "requests": [{"agency_key": key, "request_id": "REQ-1", "asks": asks}
-                                for key in ("alpha-pd", "beta-pd")]}
+                                for key in keys]}
         out = root / "run-outputs" / "r1"
         (out / "outcomes").mkdir(parents=True)
         (out / "outcomes" / "timeline.json").write_text(json.dumps(report))
@@ -421,3 +421,25 @@ class SameDayReplyRunTests(unittest.TestCase):
                 self.assertEqual(states["beta-pd"], "silence")
                 self.assertEqual((routes["beta-pd"]["pattern"], routes["beta-pd"]["handled_by"]),
                                  ("silence", "followup_clock"))
+
+    def test_display_name_agency_key_goes_to_a_person_and_never_fails_the_other_agencies(self):
+        """A live register key like 'City: Police' cannot name a per-agency file: its engine route becomes manual."""
+        for unsafe in ("City of Alpha: Police Dept", "Alpha/Beta PD", "../alpha", ".alpha"):
+            with self.subTest(key=unsafe), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.build(root, "2030-01-22", "withheld", keys=(unsafe, "beta-pd"))
+                (root / "followup-coverage").mkdir()
+                before = self.snapshot(root)
+                routes = {r["agency_key"]: r for r in fr.route_run(root, "r1")}
+                self.assertEqual(self.snapshot(root), before)
+                self.assertEqual((routes[unsafe]["pattern"], routes[unsafe]["handled_by"], routes[unsafe]["reason"]),
+                                 ("blanket_denial", "manual", fr.AGENCY_KEY_NOT_FILE_SAFE))
+                self.assertEqual((routes[unsafe]["asks_for"], routes[unsafe]["covered"]), ([], []))
+                self.assertEqual((routes["beta-pd"]["pattern"], routes["beta-pd"]["handled_by"]),
+                                 ("silence", "followup_clock"))
+                with self.assertRaises(ValueError):  # the file lookup itself still refuses the key
+                    fr._table(root, unsafe)
+        with tempfile.TemporaryDirectory() as tmp:  # a file-safe key keeps the engine route
+            root = Path(tmp)
+            self.build(root, "2030-01-22", "withheld", keys=("alpha_pd-2", "beta-pd"))
+            self.assertEqual(fr.route_run(root, "r1")[0]["handled_by"], "engine")

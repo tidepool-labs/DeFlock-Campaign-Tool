@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from campaign_tool.records import approval_queue as aq, console_apply, console_export as ce
-from campaign_tool.records import golive_adapt_decisions as adapter, golive_evidence
+from campaign_tool.records import golive_adapt_decisions as adapter, golive_evidence, golive_ledger, golive_record
 from tests.records.test_console_export import tree_state, unlock
 from tests.records.test_pipeline_health import report_for
 
@@ -89,7 +89,7 @@ class DecisionsEvidenceTests(unittest.TestCase):
         self.assertEqual(self.row(), {
             "schema": "records-golive-evidence-v1", "stage": "A5", "kind": "live", "result": "pass", "engine": None,
             "recorded_at": (self.now + timedelta(minutes=1)).isoformat().replace("+00:00", "Z"), "actor": "pipeline",
-            "codes": ["DECISIONS_APPLIED", "APPROVAL_ANCHOR_OK"],
+            "codes": [],
             "source": {"schema": ce.SCHEMA, "sha256": hashlib.sha256(self.manifest.read_bytes()).hexdigest(),
                        "name": ce.MANIFEST}})
 
@@ -100,7 +100,7 @@ class DecisionsEvidenceTests(unittest.TestCase):
         self.make([(ID_A, APPLIED), (ID_B, STALE)])
         manifest = json.loads(self.manifest.read_bytes())
         self.assertEqual(manifest["apply_outcomes"][ID_B], {"outcome": STALE, "refusal": STALE})
-        self.assertEqual((self.row()["result"], self.row()["codes"]), ("pass", ["DECISIONS_APPLIED", "APPROVAL_ANCHOR_OK"]))
+        self.assertEqual((self.row()["result"], self.row()["codes"]), ("pass", []))
 
     def test_c3_refusals_only_or_no_receipts_is_none_applied(self):
         """C3: no APPLIED outcome (refusals only, or none recorded) fails DECISIONS_NONE_APPLIED.
@@ -231,8 +231,8 @@ class DecisionsEvidenceTests(unittest.TestCase):
         self.make([(ID_A, APPLIED)])
         args = ("--export-root", str(self.root), "--run-report", str(self.report_path))
         code, out, err = self.cli(*args, "--json")
-        self.assertEqual((code, err, json.loads(out)["result"]), (0, "", "pass"))
-        self.assertEqual(self.cli(*args)[:2], (0, "A5 pass DECISIONS_APPLIED APPROVAL_ANCHOR_OK\n"))
+        self.assertEqual((code, err, [row["result"] for row in json.loads(out)]), (0, "", ["pass"]))
+        self.assertEqual(self.cli(*args)[:2], (0, "A5 pass\n"))
         value = json.loads(self.manifest.read_bytes())
         value["applied_journal_ids"] = []
         self.manifest.write_text(json.dumps(value), encoding="utf-8")
@@ -240,6 +240,28 @@ class DecisionsEvidenceTests(unittest.TestCase):
         self.report_path.write_text("{", encoding="utf-8")
         self.assertEqual(self.cli("--export-root", str(self.base / "empty"), "--run-report", str(self.report_path)),
                          (2, "", adapter.BAD_INPUT + "\n"))
+
+    def test_c5_json_output_is_accepted_by_golive_record_live(self):
+        """C5: the documented path `golive_adapt_decisions --json > F` then `golive_record live F` records the row
+        and the ledger reads A5 LIVE on a pass, BLOCKED on a fail (exit 1). Fails if golive_record refuses the
+        adapter's own output: a single object (not an array) or a pass row carrying DECISIONS_APPLIED and
+        APPROVAL_ANCHOR_OK both did (exit 2), so A5 could never be recorded LIVE."""
+        for receipts, status, state in (([(ID_A, APPLIED)], 0, "LIVE"), ([(ID_A, STALE)], 1, "BLOCKED")):
+            with self.subTest(state=state):
+                self.make(receipts)
+                adapted, evd = self.base / "live-a5.json", self.base / "evd"
+                evd.mkdir(mode=0o700)
+                adapted.write_text(self.cli("--export-root", str(self.root), "--run-report", str(self.report_path),
+                                            "--json")[1], encoding="utf-8")
+                err = io.StringIO()
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                    self.assertEqual(golive_record.main(["live", str(adapted), "--evidence", str(evd)]), status)
+                self.assertEqual(err.getvalue(), "")
+                rows = golive_ledger.build([], golive_evidence.load(evd), self.now + timedelta(minutes=1))
+                self.assertEqual(next(item for item in rows if item["stage"] == "A5")["state"], state)
+                shutil.rmtree(evd)
+                adapted.unlink()
+                self.reset()
 
 
 if __name__ == "__main__":
