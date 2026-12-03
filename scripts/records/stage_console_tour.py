@@ -208,16 +208,26 @@ def _norm(body):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text))) + " " + links
 
 
+def _fetch_response(fetch, path):
+    try:
+        return fetch(path)
+    except (OSError, http.client.HTTPException):
+        return None, ""
+
+
 def crawl(fetch, wanted=(), limit=PAGE_LIMIT):
-    """Walk links from Home, retaining whether the frontier was exhausted; direct probes get no link depth."""
+    """Complete only if every linked and wanted page was inspected; direct probes get no link depth."""
     pages, queue = {}, deque([("/", 0)])
     enqueued = {"/"}
+
+    def inspect(path, depth):
+        status, body = _fetch_response(fetch, path)
+        pages[path] = (status, _norm(body) if status == 200 else "", depth)
+        return body if status == 200 else ""
+
     while queue and len(pages) < limit:
         path, depth = queue.popleft()
-        status, body = fetch(path)
-        pages[path] = (status, _norm(body), depth)
-        if status != 200:
-            continue
+        body = inspect(path, depth)
         for link in _links(body):
             # Calendar only renders an agenda and an effectively open-ended prev/next month graph, not exhibit links.
             if (link.startswith("/") and not link.startswith("//") and not link.startswith(SKIP)
@@ -226,9 +236,8 @@ def crawl(fetch, wanted=(), limit=PAGE_LIMIT):
                 queue.append((link, depth + 1))
     for path in wanted:
         if path not in pages:
-            status, body = fetch(path)
-            pages[path] = (status, _norm(body), None)
-    return Crawl(pages, not queue)
+            inspect(path, None)
+    return Crawl(pages, not queue and all(status == 200 for status, _, _ in pages.values()))
 
 
 def where(tokens, pages):
@@ -307,11 +316,14 @@ def tour(stage_projects, consoles, runs, *, crawl_limit=PAGE_LIMIT):
     if identities["13"] != "MATCH":
         control("unknown_draft_review", INCONCLUSIVE)
     else:
-        status, body = consoles["13"].fetch("/review?id=" + UNKNOWN_DRAFT)
-        text = _norm(body)
-        shows = any(t in text for e in own["13"][0] for t in e["tokens"])
-        ok = status in (400, 404, 409) and not shows
-        control("unknown_draft_review", "PASS" if ok else "FAIL", http=status, shows_any_draft=shows)
+        status, body = _fetch_response(consoles["13"].fetch, "/review?id=" + UNKNOWN_DRAFT)
+        if status is None:
+            control("unknown_draft_review", INCONCLUSIVE)
+        else:
+            text = _norm(body)
+            shows = any(t in text for e in own["13"][0] for t in e["tokens"])
+            ok = status in (400, 404, 409) and not shows
+            control("unknown_draft_review", "PASS" if ok else "FAIL", http=status, shows_any_draft=shows)
     receipt["result"] = "FAIL" if receipt["failed"] else (INCONCLUSIVE if receipt["inconclusive"] else "PASS")
     return receipt
 

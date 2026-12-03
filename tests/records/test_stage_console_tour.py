@@ -1,5 +1,6 @@
 """Stage console tour: which stage 10-14 exhibit a person can reach by links, with swap and unknown-draft controls."""
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -55,7 +56,9 @@ def selected(made):
 
 
 def fake_consoles(made, runs, sites):
-    return {s: tour_mod.Console(site(pages), (approval_queue._project_id(made[s]), runs[s]))
+    # A healthy console can answer an expected review route even if it has no exhibit there.
+    empty_views = dict.fromkeys(("/comparison", "/facts", "/documents", "/timeline", "/drafts"), "")
+    return {s: tour_mod.Console(site(pages, unlisted=empty_views), (approval_queue._project_id(made[s]), runs[s]))
             for s, pages in sites.items()}
 
 
@@ -75,7 +78,7 @@ def site(pages, unlisted=None):
 
 
 def stage_sites():
-    """Each stage's own console shows only that stage's exhibits (stage 11 has no page for its proposal id)."""
+    """Synthetic stage views, including a Stage 11 exhibit whose ID is absent from Documents."""
     return {"10": {"/comparison": "<p>ag-ten</p>", "/facts": "<p>ten quote text</p>"},
             "11": {"/documents": "<p>eleven passage</p><p>eleven question?</p>"},
             "12": {"/documents": "<p>aaaa-twelve-001 bbbb-twelve-002</p>", "/timeline": "<p>REQ-12</p>"},
@@ -97,8 +100,10 @@ class ClassifyTests(unittest.TestCase):
     def test_id_only_in_a_link_target_counts_and_script_text_and_error_pages_do_not(self):
         pages = tour_mod.crawl(site({"/a": '<a href="/doc?id=target-id">go</a><script>var s="script-id"</script>'}))
         self.assertEqual(tour_mod.classify(self.exhibit(["target-id"]), pages)["status"], tour_mod.NAVIGABLE)
-        self.assertEqual(tour_mod.classify(self.exhibit(["script-id"]), pages)["status"], tour_mod.MISSING)
-        self.assertEqual(tour_mod.classify(self.exhibit(["not found"]), pages)["status"], tour_mod.MISSING)
+        for token in ("script-id", "not found"):
+            row = tour_mod.classify(self.exhibit([token]), pages)
+            self.assertEqual(row["status"], tour_mod.INCONCLUSIVE)  # the linked target returned 404
+            self.assertEqual(row["shown_on"], [])
 
     def test_links_and_ids_inside_script_and_style_are_neither_followed_nor_shown(self):
         # Contract: only real document links are traversed and only visible text is searched. Bug caught: an href-like
@@ -226,6 +231,36 @@ class TourTests(unittest.TestCase):
         self.assertEqual(self.status(receipt, "11", "proposal id"), "INCONCLUSIVE")
         self.assertIn("incomplete crawl", tour_mod.render(receipt))
 
+    def test_failed_home_link_or_direct_probe_cannot_certify_absence_or_no_swap(self):
+        # An exhausted queue is not coverage if a review page failed or the connection broke.
+        with tempfile.TemporaryDirectory() as tmp:
+            made = projects(Path(tmp))
+            runs = selected(made)
+            consoles = fake_consoles(made, runs, self.sites())
+            healthy = consoles["11"].fetch
+            failures = (("/", 503), ("/documents", 403), ("/timeline", 503),
+                        ("/timeline", TimeoutError), ("/documents", http.client.IncompleteRead))
+            for path, error in failures:
+                with self.subTest(path=path, error=error):
+                    def fetch(target):
+                        if target != path:
+                            return healthy(target)
+                        if error is TimeoutError:
+                            raise TimeoutError()
+                        if error is http.client.IncompleteRead:
+                            raise http.client.IncompleteRead(b"partial reply")
+                        return error, OWN["11"]
+
+                    consoles["11"] = consoles["11"]._replace(fetch=fetch)
+                    receipt = tour_mod.tour(made, consoles, runs)
+                    self.assertEqual(receipt["result"], "INCONCLUSIVE")
+                    self.assertFalse(receipt["stages"]["11"]["crawl_complete"])
+                    self.assertEqual(self.status(receipt, "11", "proposal id"), "INCONCLUSIVE")
+                    self.assertEqual(receipt["controls"]["swap_into_stage_11"]["result"], "INCONCLUSIVE")
+                    self.assertEqual(receipt["controls"]["swap_into_stage_12"]["result"], "PASS")
+                    if path == "/timeline":  # positive evidence on a reached page survives an unrelated failure
+                        self.assertEqual(self.status(receipt, "11", "question"), "NAVIGABLE")
+
     def test_reached_dynamic_query_and_path_values_are_not_serialized(self):
         marker = "synthetic-private-id-tail"
         sites = self.sites(**{"12": {
@@ -257,18 +292,31 @@ class TourTests(unittest.TestCase):
         self.assertEqual(self.status(receipt, "12", "item id"), tour_mod.MISSING)
 
     def test_unknown_draft_must_not_open_any_draft(self):
-        good = site(stage_sites()["13"])
-
-        def leaking(path):
-            return (200, "<p>draftthirteen1</p>") if path.startswith("/review") else good(path)
         with tempfile.TemporaryDirectory() as tmp:
             made = projects(Path(tmp))
             runs = selected(made)
             consoles = fake_consoles(made, runs, stage_sites())
-            consoles["13"] = consoles["13"]._replace(fetch=leaking)
-            receipt = tour_mod.tour(made, consoles, runs)
-        self.assertEqual(receipt["controls"]["unknown_draft_review"]["result"], "FAIL")
-        self.assertIn("unknown_draft_review", receipt["failed"])
+            good = consoles["13"].fetch
+            # Require an actual rejection; a disconnected probe must not pass or abort the receipt.
+            cases = ((200, "<p>draftthirteen1</p>", "FAIL"), (404, "<p>draftthirteen1</p>", "FAIL"),
+                     (503, "unavailable", "FAIL"), (404, "not found", "PASS"),
+                     (None, "", "INCONCLUSIVE"))
+            for status, body, result in cases:
+                with self.subTest(status=status, result=result):
+                    def fetch(path):
+                        if not path.startswith("/review"):
+                            return good(path)
+                        if status is None:
+                            raise http.client.RemoteDisconnected("no response")
+                        return status, body
+
+                    consoles["13"] = consoles["13"]._replace(fetch=fetch)
+                    receipt = tour_mod.tour(made, consoles, runs)
+                    self.assertEqual(receipt["controls"]["unknown_draft_review"]["result"], result)
+                    self.assertEqual(receipt["controls"]["swap_into_stage_13"]["result"], "PASS")
+                    self.assertEqual(receipt["result"], result)
+                    if result == "FAIL":
+                        self.assertIn("unknown_draft_review", receipt["failed"])
 
     def test_a_stage_output_with_nothing_to_look_for_is_refused(self):
         # Bug caught: an exhibit with no tokens reading as shown everywhere (or nowhere) without saying so.
