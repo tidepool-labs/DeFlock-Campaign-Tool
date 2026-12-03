@@ -29,8 +29,9 @@ LIST_PREFIX = re.compile(rf"^\s*(?:[-+*]\s+|{ORDERED_MARKER}\s+(?=\S))")
 ORDERED_PREFIX = re.compile(rf"^[^\S\n]*{ORDERED_MARKER}(?=\s|\Z)")
 # A line holding only an ordered marker starts an item only with boundary evidence:
 # paragraph start, a previous line that ends a sentence, or the next ordinal (same
-# delimiter) of the current ordered item. Otherwise, and always after a month name
-# (the day of "March\n12."), it is wrapped text and stays a possible fact.
+# delimiter) followed by a line beginning with an uppercase letter in the same
+# paragraph. Otherwise the successor is ambiguous and stays a possible fact,
+# as does a number after a month name (the day of "March\n12.").
 MARKER_ONLY = re.compile(r"^\s*(\d+)([.)])\s*$")
 ORDERED_ITEM = re.compile(r"^\s*(\d+)([.)])(?:\s|$)")
 SENTENCE_END = re.compile(r"[.!?][\"'\u201d\u2019)\]]*\s*$")
@@ -55,13 +56,16 @@ def _is_next_ordinal(previous, candidate):
     return _ordinal_digits(candidate) == successor + zeros
 
 
-def _lone_marker_starts_item(raw, span):
+def _lone_marker_starts_item(raw, span, following):
     """True when a marker-only line has list-boundary evidence (see MARKER_ONLY)."""
     marker = MARKER_ONLY.match(raw)
     if not marker or not span or MONTH_END.search(span[-1][1]):
         return False
     if SENTENCE_END.search(span[-1][1]):
         return True
+    # Sequence alone cannot distinguish a new item from a wrapped count.
+    if not following.lstrip()[:1].isupper():
+        return False
     item = ORDERED_ITEM.match(span[0][1])
     return bool(item) and item.group(2) == marker.group(2) and _is_next_ordinal(item.group(1), marker.group(1))
 FACT = re.compile(
@@ -134,8 +138,9 @@ def lint(text, sections):
     for paragraph in paragraphs:
         # List items delimit C4 sentence spans even without terminal punctuation.
         spans, span = [], []
-        for number, raw in paragraph:
-            starts_item = bool(LIST_PREFIX.match(raw)) or _lone_marker_starts_item(raw, span)
+        for index, (number, raw) in enumerate(paragraph):
+            following = paragraph[index + 1][1] if index + 1 < len(paragraph) else ""
+            starts_item = bool(LIST_PREFIX.match(raw)) or _lone_marker_starts_item(raw, span, following)
             if starts_item and span:
                 spans.append(span)
                 span = []

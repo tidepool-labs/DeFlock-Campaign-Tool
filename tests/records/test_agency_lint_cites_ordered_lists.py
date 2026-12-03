@@ -88,6 +88,16 @@ class OrderedListCitesTest(unittest.TestCase):
         self.assertEqual(lint_cites.lint("9. Please confirm\n10. Please clarify.", set()), [])
         self.assertEqual(lint_cites.lint("9. We saw 24 cameras\n10.\nPlease clarify.", set()), [(1, C4)])
 
+    def test_successor_without_clear_item_text_stays_a_fact(self):
+        # A successor alone is also how a wrapped count can look. Neither an
+        # empty item nor ordinary continuation text resolves that ambiguity.
+        for delimiter in (".", ")"):
+            for suffix in ("", " ", "\t"):
+                for following in ("", "\n\nPlease clarify.", "\n11. Please clarify.", "\ndocuments arrived later."):
+                    with self.subTest(delimiter=delimiter, suffix=suffix, following=following):
+                        text = f"9{delimiter} We received\n10{delimiter}{suffix}{following}"
+                        self.assertEqual(lint_cites.lint(text, set()), [(2, C4)])
+
     def test_oversized_ordinals_preserve_list_and_citation_boundaries(self):
         # int() raises on long decimal input. A real successor still delimits
         # the citation; a non-successor must remain an unsourced fact.
