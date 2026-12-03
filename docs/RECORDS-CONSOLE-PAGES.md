@@ -14,12 +14,10 @@ One entry per page of the records console, in the order of its menu (the menu is
 ## The menu
 
 ### [Home](/)
-Shows the approval-anchor status, a System line (last run, health, drafts waiting, data age; each can say "unknown" alone), what needs a decision, the next 7 days, requests waiting on agencies, a timeline and next steps. Source: export, plus the run report for the System line.
-Buttons: none, only Review and Open links. Needs: `--run-report` for last run and health (else "unknown"); `--analysis-root` for the Finding review line; `--stale-hours` sets when data is stale. The System items link to `/run?id=`, `/health` and `/drafts?state=pending`.
+Home starts with the approval-anchor status and [Needs you](/#decide). Then it shows overdue requests, the next 7 days, requests waiting on agencies, and the campaign timeline. More detail holds the last run and drafts overview. Home links are read-only; none records an approval.
 
-### [Approvals](/#decide)
-The "Needs your decision" part of Home: drafts, follow-ups, update packets and public status lines waiting for G, oldest first, with an overdue note (on our records, not a legal finding). Source: export queue, packets and public-update files.
-Buttons: none here; Review opens the draft. If a source is unavailable the count says "unknown", never 0.
+### [Approve](/approve)
+Home links here for mail drafts ready for review, most overdue first. Routine email matches are not part of Home's decision list. Other decisions, including update packets and public status lines, still open their own review pages. If a source is unavailable, Home's total says "unknown", never 0.
 
 ### [Agencies](/board)
 Every request for every agency, with filters, then one page per agency ([agency page](/agency?agency=AGENCY_ID)) with refusals, stated retention and message ties. Source: export timeline, received items and retention table.
