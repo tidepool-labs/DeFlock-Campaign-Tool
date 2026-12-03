@@ -487,8 +487,8 @@ def first_failed_exit(stages):
 
 
 def execute(config, run_id, mode, started_at, deadline_epoch, report_path, work_dir,
-            env=None, trigger=None, arrivals=None):
-    """Run every work stage and write the report. Return the run exit code."""
+            env=None, trigger=None, arrivals=None, *, attended=False):
+    """Run work stages and report, except when an attended run is interrupted."""
     schema = load_stage_result_schema()
     env = dict(os.environ if env is None else env)
     env.update({"RECORDS_RUN_ID": run_id, "RECORDS_RUN_TARGET": config["target"]})
@@ -556,6 +556,10 @@ def execute(config, run_id, mode, started_at, deadline_epoch, report_path, work_
     report = build_report(run_id, mode, started_at, stages, new_data, review_required,
                           list(needs_g.values()), trigger=trigger, arrivals=arrivals,
                           arrival_summary=arrival_summary, draft_queue_counts=draft_queue_counts, **extract_blocks)
+    # An attended stop is not a completed run. Ordinary interruptions retain
+    # the diagnostic report and stage-specific exit status.
+    if attended and _SIGNAL_STATE["interrupted"]:
+        return 130
     atomic_write_json(report_path, report)
     return first_failed_exit(stages)
 
@@ -977,7 +981,8 @@ def cmd_run(args):
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
     return execute(config, args.run_id, mode, args.started_at, args.deadline_epoch,
-                   args.report, args.work_dir, trigger=report_trigger(mode, scheduled), arrivals=arrivals)
+                   args.report, args.work_dir, trigger=report_trigger(mode, scheduled), arrivals=arrivals,
+                   attended=getattr(args, "attended", False))
 
 
 def cmd_abort(args):
@@ -1003,6 +1008,22 @@ def cmd_notify_fallback(args):
     record_notify_outcome(report, sent=False, reason=args.reason)
     atomic_write_json(args.report, report)
     write_notify_alert(args.alerts_dir, report, args.reason, args.exit_code)
+    return 0
+
+
+NOTIFY_SUPPRESSED_CODE = "NOTIFY_SUPPRESSED_ATTENDED"
+
+
+def cmd_notify_suppressed(args):
+    """Attended controlled run (G64): record that nothing was sent; never a send path."""
+    report = json.loads(Path(args.report).read_text(encoding="utf-8"))
+    run_report.validate_run_report(report)
+    if not notify_pending(report):
+        return EXIT_NOT_NEEDED
+    report["stages"][-1] = stage_entry("notify", "skipped", code=NOTIFY_SUPPRESSED_CODE)
+    report["overall_status"] = roll_up(report["stages"])
+    run_report.validate_run_report(report)
+    atomic_write_json(args.report, report)
     return 0
 
 
@@ -1032,6 +1053,7 @@ def build_parser():
     run.add_argument("--report", required=True)
     run.add_argument("--work-dir", required=True)
     run.add_argument("--scheduled", action="store_true")
+    run.add_argument("--attended", action="store_true", help="do not report interrupted work")
     run.add_argument("--arrival", action="store_true")
     run.add_argument("--arrivals-file")
     run.set_defaults(func=cmd_run)
@@ -1056,6 +1078,10 @@ def build_parser():
     fallback.add_argument("--exit-code", type=int, required=True)
     fallback.add_argument("--only-if-pending", action="store_true")
     fallback.set_defaults(func=cmd_notify_fallback)
+
+    suppressed = sub.add_parser("notify-suppressed", help="attended run: record that no notification was sent")
+    suppressed.add_argument("--report", required=True)
+    suppressed.set_defaults(func=cmd_notify_suppressed)
 
     stub = sub.add_parser("stub-stage", help="synthetic stage backend (TEST and harness only)")
     stub.add_argument("--stage", choices=WORK_STAGES, required=True)

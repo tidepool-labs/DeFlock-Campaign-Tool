@@ -28,6 +28,7 @@ CODES = {
     "SANDBOX_MARKER_MISSING": "The project folder has no sandbox marker, so the run refused to start.",
     "SANDBOX_MARKER_UNSAFE": "The project folder's sandbox marker is not safe, so the run refused to start.",
     "NOTIFY_PENDING": "The summary notification had not been sent when this report was written.",
+    "NOTIFY_SUPPRESSED_ATTENDED": "Attended controlled run: no summary notification was sent, by design.",
     "NOTIFY_FAILED": "The summary notification could not be sent.",
     "NOTIFY_HELPER_TIMEOUT": "The notification helper took too long, so the summary was not sent.",
     # sync, delta, adoption

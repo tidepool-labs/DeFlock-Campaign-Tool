@@ -121,6 +121,14 @@ LIVE plan's project is refused at render.
 - `--scheduled` sets report mode `scheduled` only with systemd's non-empty
   `INVOCATION_ID`; running the flag by hand without it reports `manual`. A
   plan with mode `test` always reports `test`.
+- For an authorized `--scheduled --attended` invocation, a run is committed
+  only when `reports/<run_id>.json` and `attended/<run_id>.json` both exist and
+  match that invocation. The report rename is the commit point; the latest
+  pointer is updated afterward and is not attended-run evidence. A stop before
+  commit can leave a staged report in `work/` and an unpaired receipt, neither
+  of which is proof of completion. Exit 74 means the run was not committed;
+  the wrapper did not publish a report or advance the pointer. Neither an
+  incomplete pair nor exit 74 authorizes a live retry.
 - Receipts go to `RUNTIME_DIR/NAME/`: `run-report.json` (latest),
   `reports/<run_id>.json`, `alerts/`, `run-records.log` and `work/` (stage
   stdout spool, unlinked immediately).
