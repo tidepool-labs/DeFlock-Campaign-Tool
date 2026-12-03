@@ -255,11 +255,22 @@ def _link_payloads(project, row):
 
 
 def _message_links(project):
-    """The current ties for the "This tie is wrong" control (hashes, request ids, link-line fingerprint only). None when the
-    file cannot be read (the control is then withheld)."""
+    """Current link fingerprints and decision metadata, including lines that tie no request.
+    None when the file cannot be read (the control is then withheld)."""
     try:
         return unmatched.link_fingerprints(project)
     except (OSError, ValueError):
+        return None
+
+
+def _link_evidence(project):
+    """{decision id: link-evidence row} for the pending ties (C2; sender + date hints only, read-only). None when the
+    evidence cannot be read: the review page then says it is unavailable, never 'no match'. Any failure of this advisory
+    reader is contained here, so it can never make the queue model (decisions, payloads) unavailable."""
+    from .outcomes import link_evidence
+    try:
+        return {row["decision_id"]: row for row in link_evidence.load(project)["messages"]}
+    except Exception:
         return None
 
 
@@ -277,6 +288,19 @@ def _model_queue(project, now):
     if links is not None:
         model["message_links"] = links
     return model
+
+
+TIE_EVIDENCE = "tie-evidence.json"  # C2: advisory, its own file, so it can never grow or break queue.json
+MAX_TIE_EVIDENCE = 8 * 1024 * 1024  # larger -> written as unavailable (the page asks for nothing it cannot show)
+
+
+def _model_tie_evidence(project, now):
+    """{"rows": {decision id: link-evidence row}} for the pending ties, or unavailable when the reader fails."""
+    pending = [r for r in approval_queue.load_queue(project) if r["status"] == "pending"]
+    if not any(r["kind"] == draft_templates.MESSAGE_LINK for r in pending):
+        return {"rows": {}}
+    evidence = _link_evidence(project)
+    return {"state": "unavailable", "code": "link_evidence_unreadable"} if evidence is None else {"rows": evidence}
 
 
 def _model_packets(project, now):
@@ -337,7 +361,8 @@ def _model_cited(project, now, run_id=None, out_dir=None):
 
 MODEL = {"queue.json": _model_queue, "packets.json": _model_packets, "public-updates.json": _model_public_updates,
          "mail-drafts.json": _model_mail_drafts, "sends.json": _model_sends, "ocr-pages.json": _model_ocr_pages,
-         console_holds.NAME: _model_holds, FOLLOWUPS: _model_followups, CITED: _model_cited}
+         console_holds.NAME: _model_holds, FOLLOWUPS: _model_followups, CITED: _model_cited,
+         TIE_EVIDENCE: _model_tie_evidence}
 PLAIN = {"campaign-summary.json"}  # the count projection (campaign_summary): its own schema, written last
 MODEL_SCHEMA = "records-console-model-v1"
 MODEL_DIR = "console-model"
@@ -369,6 +394,9 @@ def write_model(project, out_dir, now, models=None, *, run_id=None):
             data = console_cited_pages.encode(body)
         else:
             data = (json.dumps(body, indent=1, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+        if name == TIE_EVIDENCE and len(data) > MAX_TIE_EVIDENCE:
+            body = {**head, "state": "unavailable", "code": "tie_evidence_too_large"}
+            data = (json.dumps(body, indent=1, sort_keys=True) + "\n").encode("utf-8")
         path = os.path.join(out_dir, MODEL_DIR, name)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as out:

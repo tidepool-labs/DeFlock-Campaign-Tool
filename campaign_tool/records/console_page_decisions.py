@@ -104,6 +104,9 @@ def _status(at, cutoff, ident, evidence):
 
 
 def _item(entry):
+    if entry.get("kind") == console_journal.MODEL_LINK_KIND:
+        verdict = entry["value"] if entry["value"] in ("LINK", "NONE") else "Unknown"
+        return "Model verdict: %s (recorded actor/job: %s)" % (verdict, entry["actor"]), "Message link"
     action = entry.get("action")
     label, kind, link = ACTIONS.get(action if isinstance(action, str) else "", ("Unknown action", "Unknown item", None))
     if link == "/review":
@@ -146,7 +149,10 @@ def serve(handler):
                 '</tr></thead><tbody>')
     for at, ident, local, entry in records:
         action, item = _item(entry)
+        status = _status(at, cutoff, ident, evidence)
+        if status == "Applied" and entry.get("kind") == console_journal.MODEL_LINK_KIND and entry["value"] == "LINK":
+            status = "Linked automatically"
         body.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-            esc(local.strftime("%Y-%m-%d %H:%M:%S %Z")), esc(action), item, esc(_status(at, cutoff, ident, evidence))))
+            esc(local.strftime("%Y-%m-%d %H:%M:%S %Z")), esc(action), item, esc(status)))
     body.append("</tbody></table></div>")
     return send(200, "".join(body))

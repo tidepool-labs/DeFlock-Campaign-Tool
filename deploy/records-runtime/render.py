@@ -29,7 +29,11 @@ and records-analysis.timer; without it the output is exactly as before.
 Opt-in console units (DFCON17-15): VALUES.json keys console_port (1024..65535, not 8781) and console_export_root
 (absolute), required together, optionally console_decisions_dir, also render records-console.service (loopback
 panel, never --send-config) and records-console-check.service/.timer (hourly `records console-check`). Any other
-send/bind/console key, a port equal to another rendered listener or a half pair is refused before any write.
+send/bind/console key, a port equal to another rendered listener, a half pair, or a console_decisions_dir different
+from DECISIONS_DIR (approvals journaled where the wrapper never replays them) is refused before any write.
+console_check_port (instead of console_port, with console_export_root, without console_decisions_dir) renders ONLY
+records-console-check.service/.timer, byte-identical to the group's pair, for a console installed by another step; that
+port may be the reserved 8781 because the check only probes it and nothing rendered listens on it.
 
 Output: run-records.sh (0700), records-run.service, records-run.timer,
 records-arrival.path, records-arrival.service, records-health.service,
@@ -64,6 +68,10 @@ MAIL_ARRIVAL_TEMPLATES = (("mail-arrival-stamp.sh.in", "mail-arrival-stamp.sh", 
 CONSOLE_BLOCK = re.compile(r"^# CONSOLE-EXPORT-BEGIN.*?^# CONSOLE-EXPORT-END\n", re.MULTILINE | re.DOTALL)
 # Nested inside it: rendered only when DECISIONS_DIR (the host journal directory of `records panel --decisions-dir`) is given too.
 DECISIONS_BLOCK = re.compile(r"^# DECISIONS-APPLY-BEGIN.*?^# DECISIONS-APPLY-END\n", re.MULTILINE | re.DOTALL)
+# DF-1618: the worker-side writer lease in run-records.sh.in, rendered only when WRITER_LEASE (host path of the lease
+# file) and CONTAINER_WRITER_LEASE (the same file inside the records container) are both given.
+WRITER_LEASE_BLOCK = re.compile(r"^# WRITER-LEASE-BEGIN.*?^# WRITER-LEASE-END\n", re.MULTILINE | re.DOTALL)
+WRITER_LEASE_KEYS = ("WRITER_LEASE", "CONTAINER_WRITER_LEASE")
 # Rendered only when BACKUP_DIR (the backup directory as mounted in the container) is given.
 BACKUP_CHECK_TEMPLATES = (("records-backup-check.service.in", "records-backup-check.service", 0o600),
                           ("records-backup-check.timer.in", "records-backup-check.timer", 0o600))
@@ -78,7 +86,10 @@ ANALYSIS_TEMPLATES = (("run-analysis.sh.in", "run-analysis.sh", 0o700),
 CONSOLE_TEMPLATES = (("records-console.service.in", "records-console.service", 0o600),
                      ("records-console-check.service.in", "records-console-check.service", 0o600),
                      ("records-console-check.timer.in", "records-console-check.timer", 0o600))
-CONSOLE_KEYS = {"console_port", "console_export_root", "console_decisions_dir"}
+# console_check_port instead of console_port renders ONLY the check pair (no panel) for a console that is already
+# installed by another step, so that port may be a reserved one (8781); it never listens and has no decisions dir.
+CONSOLE_CHECK_TEMPLATES = CONSOLE_TEMPLATES[1:]
+CONSOLE_KEYS = {"console_port", "console_check_port", "console_export_root", "console_decisions_dir"}
 CONSOLE_PORT_RANGE = (1024, 65535)
 CONSOLE_RESERVED_PORTS = {8781}  # the existing SSH-fallback console
 CONSOLE_PANEL_FLAGS = {"--export-root", "--run-id", "--run-report", "--port", "--actor", "--decisions-dir"}
@@ -103,7 +114,9 @@ ABSOLUTE = {"ANALYSIS_ROOT", "BACKUP_DIR", "ENGINE_DIR", "DOCKER", "TIMEOUT", "F
             # PORTAL-ARGV-1: root-owned egress policy of the opt-in live-portal plan only.
             "PORTAL_EGRESS_FILE",
             # AUD-DF1: the TEST plan's own sandbox project, adoption config and approval file.
-            "CONTAINER_PROJECT_DIR_TEST", "ADOPTION_CONFIG_TEST", "CONTAINER_APPROVAL_FILE_TEST"}
+            "CONTAINER_PROJECT_DIR_TEST", "ADOPTION_CONFIG_TEST", "CONTAINER_APPROVAL_FILE_TEST",
+            # DF-1618: the writer lease file, host and container paths.
+            "WRITER_LEASE", "CONTAINER_WRITER_LEASE"}
 INTEGERS = {"RUN_UID", "DOCKER_WAIT_ATTEMPTS", "DOCKER_WAIT_DELAY", "DOCKER_WAIT_MAX_DELAY",
             "DOCKER_CMD_TIMEOUT", "DOCKER_WAIT_DEADLINE", "NOTIFY_TIMEOUT", "RUN_BUDGET_SECONDS",
             "MIN_FREE_BYTES"}
@@ -159,22 +172,29 @@ def split_console(values):
         lower = key.lower()
         if REFUSED_KEY.search(lower) or (lower.startswith("console_") and key != "CONSOLE_EXPORT_DIR"):
             raise RenderError(f"{key}: refused; the console is loopback-only with no send config, bind or extra flags "
-                              f"(only console_port, console_export_root and console_decisions_dir are accepted)")
+                              f"(only console_port, console_check_port, console_export_root and console_decisions_dir "
+                              f"are accepted)")
     if not console:
         return rest, None
+    check_only = "console_check_port" in console
+    if check_only and ("console_port" in console or "console_decisions_dir" in console):
+        raise RenderError("console_check_port: renders only the check pair for an installed console; "
+                          "not with console_port or console_decisions_dir")
+    port_key = "console_check_port" if check_only else "console_port"
     if "console_decisions_dir" in console and not {"console_port", "console_export_root"} <= set(console):
         raise RenderError("console_decisions_dir: needs console_port and console_export_root")
-    if set(console) & {"console_port", "console_export_root"} != {"console_port", "console_export_root"}:
-        raise RenderError("console: console_port and console_export_root are required together")
-    port = console["console_port"]
+    if set(console) & {port_key, "console_export_root"} != {port_key, "console_export_root"}:
+        raise RenderError(f"console: {port_key} and console_export_root are required together")
+    port = console[port_key]
     if isinstance(port, bool) or not (isinstance(port, int) or isinstance(port, str)
                                       and re.fullmatch(r"[1-9][0-9]{0,4}", port)):
-        raise RenderError("console_port: expected a decimal integer")
+        raise RenderError(f"{port_key}: expected a decimal integer")
     port = int(port)
-    if not CONSOLE_PORT_RANGE[0] <= port <= CONSOLE_PORT_RANGE[1] or port in CONSOLE_RESERVED_PORTS:
-        raise RenderError(f"console_port: expected {CONSOLE_PORT_RANGE[0]} to {CONSOLE_PORT_RANGE[1]}, "
-                          f"not {sorted(CONSOLE_RESERVED_PORTS)}")
-    checked = {"CONSOLE_PORT": str(port)}
+    reserved = set() if check_only else CONSOLE_RESERVED_PORTS
+    if not CONSOLE_PORT_RANGE[0] <= port <= CONSOLE_PORT_RANGE[1] or port in reserved:
+        raise RenderError(f"{port_key}: expected {CONSOLE_PORT_RANGE[0]} to {CONSOLE_PORT_RANGE[1]}"
+                          + (f", not {sorted(reserved)}" if reserved else ""))
+    checked = {"CONSOLE_PORT": str(port), "CHECK_ONLY": check_only}
     for key, name in (("console_export_root", "CONSOLE_EXPORT_ROOT"), ("console_decisions_dir", "CONSOLE_DECISIONS_DIR")):
         if key not in console:
             continue
@@ -186,6 +206,22 @@ def split_console(values):
     checked["CONSOLE_DECISIONS_ARGS"] = (f" --decisions-dir {checked['CONSOLE_DECISIONS_DIR']}"
                                          if "CONSOLE_DECISIONS_DIR" in checked else "")
     return rest, checked
+
+
+def check_decisions_pairing(values, console):
+    """Refuse a panel journal directory that differs from the wrapper's DECISIONS_DIR (D49 finding).
+
+    The panel appends approvals to `<console_decisions_dir>/decisions.jsonl`; the wrapper's apply step replays
+    `$DECISIONS_DIR/decisions.jsonl` and returns quietly when that file is absent. Two different directories would
+    record approvals that are never applied. The comparison is exact: the console value is already normalised, so a
+    DECISIONS_DIR that only normalises to it (`..`, `.`, `//`, trailing slash) is refused too, because `..` after a
+    symlinked component can name another directory than the lexical result. Either one alone is unchanged (staged
+    roll-out)."""
+    panel = (console or {}).get("CONSOLE_DECISIONS_DIR")
+    wrapper = values.get("DECISIONS_DIR")
+    if panel is not None and wrapper is not None and panel != wrapper:
+        raise RenderError("console_decisions_dir: differs from DECISIONS_DIR (must be the identical normalised "
+                          "path); approvals the panel records would never be applied by the wrapper")
 
 
 def check_console_listener(port, files):
@@ -231,6 +267,12 @@ def check_values(values):
         raise RenderError("ANALYSIS_ROOT: expected a normalised absolute path")
     if "RECORDS_DROP_DIR" in values:
         check_drop_dir(values["RECORDS_DROP_DIR"], values.get("RUNTIME_DIR"))
+    lease = [key for key in WRITER_LEASE_KEYS if key in values]
+    if lease and len(lease) != len(WRITER_LEASE_KEYS):
+        raise RenderError("writer lease: WRITER_LEASE and CONTAINER_WRITER_LEASE are required together")
+    for key in lease:
+        if os.path.normpath(values[key]) != values[key]:
+            raise RenderError(f"{key}: expected a normalised absolute path")
 
 
 def check_portal_values(values):
@@ -378,6 +420,7 @@ def check_overlap(plans):
 def render(values, targets, out):
     values, console = split_console(values)
     check_values(values)
+    check_decisions_pairing(values, console)
     out = Path(out).resolve()
     if inside_git_checkout(out):
         raise RenderError("out: refusing to write rendered private files inside a Git checkout")
@@ -413,6 +456,8 @@ def render(values, targets, out):
             text = CONSOLE_BLOCK.sub("", text)
         if "DECISIONS_DIR" not in values:
             text = DECISIONS_BLOCK.sub("", text)
+        if "WRITER_LEASE" not in values:
+            text = WRITER_LEASE_BLOCK.sub("", text)
         files.append((output, substitute(text, {**values, **extra}, template), mode))
     for template, output, mode in BACKUP_CHECK_TEMPLATES if "BACKUP_DIR" in values else ():
         text = (HERE / template).read_text(encoding="utf-8")
@@ -439,12 +484,15 @@ def render(values, targets, out):
         plans.append((name, config))
     check_overlap(plans)
     if console:  # opt-in console group; the other units above are untouched
-        check_console_listener(console["CONSOLE_PORT"], files)
-        for template, output, mode in CONSOLE_TEMPLATES:
+        check_only = console.pop("CHECK_ONLY")
+        if not check_only:
+            check_console_listener(console["CONSOLE_PORT"], files)
+        for template, output, mode in CONSOLE_CHECK_TEMPLATES if check_only else CONSOLE_TEMPLATES:
             text = (HERE / template).read_text(encoding="utf-8")
             used.update(PLACEHOLDER.findall(text))
             files.append((output, substitute(text, {**values, **console}, template), mode))
-        check_console_service(next(text for output, text, _ in files if output == "records-console.service"))
+        if not check_only:
+            check_console_service(next(text for output, text, _ in files if output == "records-console.service"))
         check_health_timer(next(text for output, text, _ in files if output == "records-console-check.timer"))
     unknown = sorted(set(values) - used - set(TIMER_KEYS))
     if unknown:

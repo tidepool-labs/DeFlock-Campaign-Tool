@@ -279,7 +279,11 @@ def _profile(profile):
     return roots, inventories
 
 
-def _boundary(q, roots):
+def _boundary(q, roots, limit=BOUNDARY_SECONDS):
+    """The attestation must be fresh (<= BOUNDARY_SECONDS) when a backup starts. The end-of-backup recheck passes
+    BOUNDARY_SECONDS + OPERATION_SECONDS: the operation deadline already bounds the elapsed time, and completion also
+    requires the full source inventory and root owners to be unchanged, so a large set that copies for longer than
+    BOUNDARY_SECONDS is not refused merely for taking that long."""
     require(type(q) is CallerQuiescence and q.all_writers_stopped is True and
             q.basis == "independent_all_writer_audit" and _digest(q.evidence_sha256) and
             q.roots == tuple(str(r) for r in roots), "independent_caller_quiescence_required")
@@ -288,7 +292,7 @@ def _boundary(q, roots):
         observed = datetime.fromisoformat(q.observed_utc)
     except ValueError:
         raise RecoveryError("utc_boundary_required") from None
-    require(observed.tzinfo is not None and 0 <= (datetime.now(timezone.utc) - observed).total_seconds() <= BOUNDARY_SECONDS,
+    require(observed.tzinfo is not None and 0 <= (datetime.now(timezone.utc) - observed).total_seconds() <= limit,
             "quiescence_attestation_expired")
     return {"basis": q.basis, "observed_utc": q.observed_utc, "evidence_sha256": q.evidence_sha256,
             "caller_confirmed_all_writers_stopped": True, "independently_verified_by_library": False}
@@ -398,14 +402,33 @@ def _deadline(deadline):
     require(time.monotonic() <= deadline, "operation_timeout")
 
 
-def _snapshot_quiescent(source, destination, deadline):
-    """No-sidecar source: immutable SQLite read, never create source WAL/SHM.
+def _wal_state(source):
+    """None when the source needs the WAL-aware v1 path; otherwise the empty-WAL identity to recheck.
 
-    Immutable mode is safe only under the required independent caller boundary.
-    Existing sidecars retain the WAL-aware v1 snapshot path, not immutable mode.
+    A rollback journal, or a WAL holding any bytes (frames), keeps the v1 path. A WAL that is absent or empty means
+    every committed page is in the main file, so an immutable read is complete and never opens or rewrites -shm.
+    """
+    if os.path.lexists(str(source) + "-journal"):
+        return None
+    try:
+        info = os.lstat(str(source) + "-wal")
+    except FileNotFoundError:
+        return "absent"
+    if not stat.S_ISREG(info.st_mode) or info.st_size != 0:
+        return None
+    return fingerprint(info)
+
+
+def _snapshot_quiescent(source, destination, deadline):
+    """No rollback journal and no WAL frames: immutable SQLite read, never create or touch source WAL/SHM.
+
+    Immutable mode is safe only under the required independent caller boundary. A leftover empty -wal and its -shm
+    (left by a closed WAL-mode writer) are never opened, so the source inventory stays unchanged. A non-empty WAL or
+    a rollback journal retains the WAL-aware v1 snapshot path, not immutable mode.
     """
     _deadline(deadline)
-    if any(os.path.lexists(str(source) + suffix) for suffix in ("-wal", "-shm", "-journal")):
+    wal = _wal_state(source)
+    if wal is None:
         result = snapshot_ledger(source, destination)
         _deadline(deadline)
         return result
@@ -434,6 +457,7 @@ def _snapshot_quiescent(source, destination, deadline):
             after = os.stat(src_name, dir_fd=src_parent, follow_symlinks=False)
         require(fingerprint(before) == fingerprint(os.fstat(source_file)) == fingerprint(after),
                 "ledger_path_changed")
+        require(_wal_state(source) == wal, "ledger_wal_changed_during_snapshot")
         with source_fd(destination) as (fd, info):
             digest = hashlib.sha256()
             while block := os.read(fd, 1024 * 1024):
@@ -493,7 +517,7 @@ def backup_v2(destination, profile, *, quiescence):
             after.update(_inventory(r, frozenset(profile.outside), _strict(roots, profile.stores)))
             _deadline(started + OPERATION_SECONDS)
         require(before == after and owners == {str(r): root_owner(r) for r in roots}, "scope_changed_during_backup")
-        _boundary(quiescence, roots)
+        _boundary(quiescence, roots, BOUNDARY_SECONDS + OPERATION_SECONDS)
         _deadline(started + OPERATION_SECONDS)
         manifest = {"schema": SCHEMA, "engine_version": __version__, "scope": "declared_profile_closed",
                     "roots": [str(r) for r in roots], "required_roles": sorted(REQUIRED_ROLES - set(absent)),

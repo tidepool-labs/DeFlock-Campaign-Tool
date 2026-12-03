@@ -46,12 +46,31 @@ class ReviewTests(ServerCase):
         self.assertEqual(unescape(payload).encode(), aq.approval_payload(self.project, self.draft_row["id"]))
         for text in ("clerk@example.test", "owner@example.test", "Synthetic subject", "<dd>yes</dd>",
                      "Attachments</dt><dd>None", "[EDIT ME] placeholder left", "Lines 2, 3:",
-                     "&lt;why&gt;&amp;", "&lt;limit&gt;", "No edits", 'href="/">Back', 'rows="28"'):
+                     "&lt;why&gt;&amp;", "&lt;limit&gt;", "No edits", 'href="/">Back'):
             self.assertIn(text, page)
         self.assertNotIn("<script>", page)
         self.assertEqual(page.count('name="return" value="review"'), 2)
         self.assertEqual(tree_state(self.project), before)
         self.assertIn('>Review</a>', self.get("/dashboard")[2])
+
+    def test_editor_shortcut_lands_before_warnings_in_the_existing_form(self):
+        # A fragment pointing below the warnings or at a duplicate form could hide
+        # the draft's risks or detach the body from the revision being approved.
+        page = self.get()[2]
+        markers = ('role="status"', 'href="#draft-editor">Edit draft</a>',
+                   '<form method="post" action="/approvals/edit">',
+                   'id="draft-editor" tabindex="-1"', '<h3>Warnings</h3>',
+                   'id="draft-editor-help"', '<textarea id="body" name="body" rows="12"',
+                   '>Save edit</button>', 'formaction="/approvals/approve"')
+        for marker in markers:
+            self.assertIn(marker, page)
+        positions = [page.index(marker) for marker in markers]
+        self.assertEqual(positions, sorted(positions))
+        shared_form = page[positions[2]:].split('</form>', 1)[0]
+        self.assertIn('name="expected_revision"', shared_form)
+        self.assertIn('name="csrf_token"', shared_form)
+        self.assertIn('aria-describedby="draft-editor-help"', shared_form)
+        self.assertIn('formaction="/approvals/approve"', shared_form)
 
     def test_bad_unknown_duplicate_ids_and_unreadable_queue(self):
         before = journal(self.project)
@@ -109,6 +128,7 @@ class ReviewTests(ServerCase):
         self.assertIn("Approved, not sent. Not in the Drafts mailbox yet: not_placed.", page)
         self.assertNotIn(" readonly", page)
         self.assertIn("Revise; clears approval", page)
+        self.assertIn('href="#draft-editor">Revise draft</a>', page)
         self.assertNotIn('formaction="/approvals/approve"', page)
         before = journal(self.project)
         self.assertEqual(self.post("approve", signature=signature)[0], 303)
@@ -406,6 +426,7 @@ class ReviewTests(ServerCase):
             page = self.get()[2]
             self.assertIn(warning, page)
             self.assertNotIn("Revise; clears approval", page)
+            self.assertNotIn('href="#draft-editor"', page)  # no shortcut to a blocked revision
             self.assertNotIn('href="/send?', page)
         # A definitive failure resolves the same-revision attempt; a different id is irrelevant.
         self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": "attempt"}, {"state": "failed"},
