@@ -98,9 +98,19 @@ class Upgrade:
             self.sources(base, new, True)
             before, state = self.observe(self.new, 'candidate')
             need(stored == dict(profile=self.profile_pin, state=state), 'UNDO_BASELINE_DRIFT')
-            safe[0] = False
-            self.pair.restore(folder, digest, partial=False)
-            self.reload(self.old, 'old', before, state)
+            try:
+                safe[0] = False
+                self.pair.restore(folder, digest, partial=False)
+                self.reload(self.old, 'old', before, state)
+            except BaseException:
+                need(identity(self.lease) == state['lease'] and identity(self.journal) == state['journal'],
+                     'UNVERIFIED_RESTORE_HISTORY')
+                # Use the captured candidate, never re-read the render tree.
+                self.pair.recover_candidate(base, new)
+                current = host.props(NAMES[-1], 'InvocationID')['InvocationID']
+                self.reload(self.new, 'candidate', current, state)
+                safe[0] = True
+                raise ValueError('UNDO_FAILED_CANDIDATE_VERIFIED') from None
             safe[0] = True
             return {'state': 'RESTORED', 'head': self.old}
 

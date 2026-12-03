@@ -128,6 +128,81 @@ class RuntimeUpgrade(unittest.TestCase):
         self.assertTrue(self.op.fence.is_dir())
         self.assertEqual(self.op.pair.capture(self.op.pair.live, 'old'), self.old)
 
+    def test_partial_undo_recovers_candidate_under_all_locks_without_render(self):
+        # An error after an atomic replace must not release a mixed pair.
+        receipt = self.install()
+        (self.root / 'render').rename(self.root / 'render-offline')
+        real = files.put
+        for error in (OSError, InterruptedError):  # the CLI raises InterruptedError on TERM/HUP
+            for cut in files.NAMES:
+                def fail_after(path, row, before):
+                    self.excluded()
+                    real(path, row, before)
+                    if path == self.op.pair.live[cut] and row == self.old[cut]:
+                        raise error('synthetic interruption')
+
+                with self.subTest(error=error.__name__, cut=cut), patch.object(files, 'put', fail_after):
+                    with self.assertRaisesRegex(ValueError, 'UNDO_FAILED_CANDIDATE_VERIFIED'):
+                        self.op.undo(receipt['backup'], receipt['manifest_sha256'])
+                    self.assertEqual(self.op.pair.capture(self.op.pair.live, 'candidate'), self.new)
+                    self.assertFalse(self.op.fence.exists())
+        self.assertEqual(self.call_trace, ['candidate'] * (1 + 2 * len(files.NAMES)))
+
+    def test_undo_restart_or_readback_failure_recovers_candidate_only_if_verified(self):
+        # Exercise the real reload/readback loop; fake only systemctl and the
+        # host observations, not the undo transaction or its file operations.
+        receipt = self.install()
+        real_reload = upgrade.Upgrade.reload.__get__(self.op)
+        for failure in ('restart', 'readback', 'recovery-readback'):
+            restarts = []
+
+            def systemctl(args):
+                self.excluded()
+                if args[2] == 'restart':
+                    restarts.append(args[-1])
+                    if failure == 'restart' and len(restarts) == 1:
+                        raise OSError('synthetic failed restart')
+
+            def readback(_profile, _pair, head, side, _lease):
+                self.excluded()
+                _, state = self.observe(head, side)
+                if side == 'old' or failure == 'recovery-readback':
+                    raise ValueError('SYNTHETIC_READBACK_FAILURE')
+                return 'new-fixture-invocation', state
+
+            with (self.subTest(failure=failure),
+                  patch.object(self.op, 'reload', real_reload),
+                  patch.object(upgrade.host, 'call', systemctl),
+                  patch.object(upgrade.host, 'observe', readback),
+                  patch.object(upgrade.host.time, 'sleep')):
+                verified = failure != 'recovery-readback'
+                code = 'UNDO_FAILED_CANDIDATE_VERIFIED' if verified else 'SYNTHETIC_READBACK_FAILURE'
+                with self.assertRaisesRegex(ValueError, code):
+                    self.op.undo(receipt['backup'], receipt['manifest_sha256'])
+                self.assertEqual(restarts, [files.NAMES[-1]] * 2)
+                self.assertEqual(self.op.pair.capture(self.op.pair.live, 'candidate'), self.new)
+                self.assertEqual(self.op.fence.is_dir(), not verified)
+
+    def test_undo_recovery_does_not_overwrite_unknown_live_bytes(self):
+        # Validate all six preimages before recovery writes even one file.
+        receipt = self.install()
+        first, last = (self.op.pair.live[name] for name in (files.NAMES[0], files.NAMES[-1]))
+        real = files.put
+
+        def drift(path, row, before):
+            real(path, row, before)
+            if path == first:
+                last.write_bytes(b'unexpected fixture')
+                raise OSError('synthetic interruption')
+
+        with patch.object(files, 'put', drift):
+            with self.assertRaisesRegex(ValueError, 'UNDO_RECOVERY_DRIFT'):
+                self.op.undo(receipt['backup'], receipt['manifest_sha256'])
+        self.assertEqual(files.read(first), self.old[files.NAMES[0]])
+        self.assertEqual(last.read_bytes(), b'unexpected fixture')
+        self.assertEqual(self.call_trace, ['candidate'])
+        self.assertTrue(self.op.fence.is_dir())
+
     def test_late_undo_refuses_changed_history_and_corrupted_backup_before_first_write(self):
         receipt = self.install()
         backup, pin = receipt['backup'], receipt['manifest_sha256']

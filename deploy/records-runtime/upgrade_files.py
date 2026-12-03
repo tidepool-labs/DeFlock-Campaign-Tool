@@ -156,6 +156,16 @@ class Pair:
             put(self.live[name], new[name], old[name])
         need(self.capture(self.live, 'candidate') == new, 'INSTALL_READBACK')
 
+    def recover_candidate(self, old, candidate):
+        # Recognize only the two verified snapshots, including mode and group.
+        # Refuse drift anywhere before touching any file.
+        current = {name: read(self.live[name]) for name in NAMES}
+        need(all(current[name] in (old[name], candidate[name]) for name in NAMES), 'UNDO_RECOVERY_DRIFT')
+        for name in NAMES:
+            if current[name] != candidate[name]:
+                put(self.live[name], candidate[name], current[name])
+        need(self.capture(self.live, 'candidate') == candidate, 'UNDO_RECOVERY_READBACK')
+
     def restore(self, directory, pin, partial):
         old, _ = self.backup(directory, pin)
         # No dependency on the render tree for undo. Even after an interrupted
