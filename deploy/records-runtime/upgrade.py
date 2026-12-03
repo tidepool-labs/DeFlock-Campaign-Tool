@@ -55,6 +55,12 @@ class Upgrade:
 
     def wake_arrival(self):
         try:
+            host.wait_for_arrival_trigger()
+        except ValueError as exc:
+            # The switch is already resolved; leave queued work for normal recovery.
+            print(json.dumps({'arrival_wake_error': str(exc)}), file=sys.stderr)
+            return
+        try:
             writer_lease.wake(str(self.runtime))
         except writer_lease.LeaseError as exc:
             # Don't hide a refusal or recast a verified switch as a failure.

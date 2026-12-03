@@ -58,7 +58,11 @@ class RuntimeUpgrade(unittest.TestCase):
 
         self.patch(self.op, 'sources', lambda *unused: None)
         self.patch(upgrade.host, 'admission', lambda *unused: self.excluded())
-        self.patch(upgrade.host, 'props', lambda *_: {'InvocationID': 'fixture'})
+        def unit_props(_unit, *names, **_):
+            values = {'InvocationID': 'fixture', 'ActiveState': 'inactive', 'SubState': 'waiting'}
+            return {name: values[name] for name in names}
+
+        self.patch(upgrade.host, 'props', unit_props)
         self.patch(self.op, 'observe', self.observe)
         self.patch(self.op, 'reload', self.reload)
 
@@ -162,6 +166,49 @@ class RuntimeUpgrade(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'ARRIVAL_PENDING'):
                 self.install()
         self.assertIn(writer_lease.WAKE_FAILED, errors.getvalue())
+        self.assertTrue(arrival.has_work(self.op.runtime))
+        self.assertFalse(self.op.fence.exists())
+
+    def test_arrival_that_lost_the_lease_can_write_pending_after_release(self):
+        saw_busy = False
+        handoff = []
+
+        def lose_lease(*args):
+            nonlocal saw_busy
+            self.reload(*args)
+            self.excluded()
+            saw_busy = True
+
+        def unit_props(unit, *names, **_):
+            self.assertTrue(saw_busy)
+            self.assertFalse(self.op.fence.exists())
+            with self.op.lease.open('rb') as shared:
+                fcntl.flock(shared, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            if unit == 'records-arrival.service':
+                handoff.append(unit)
+                if len(handoff) == 1:
+                    self.assertFalse(arrival.has_work(self.op.runtime))
+                    return {'ActiveState': 'activating'}
+                arrival.mark_pending(self.op.runtime)
+                return {'ActiveState': 'inactive'}
+            self.assertEqual((unit, names), ('records-arrival.path', ('SubState',)))
+            return {'SubState': 'waiting'}
+
+        with (patch.object(self.op, 'reload', lose_lease), patch.object(upgrade.host, 'props', unit_props),
+              patch.object(writer_lease, 'wake', wraps=writer_lease.wake) as wake):
+            self.assertEqual(self.install()['state'], 'INSTALLED')
+            wake.assert_called_once_with(str(self.op.runtime))
+        self.assertEqual(len(handoff), 2)
+        self.assertTrue(arrival.take_pending(self.op.runtime))
+
+    def test_unsettled_arrival_trigger_reports_a_warning_without_relabeling_install(self):
+        arrival.mark_pending(self.op.runtime)
+        with (patch.object(upgrade.host, 'props', return_value={'ActiveState': 'activating'}),
+              patch.object(upgrade.host.time, 'monotonic', side_effect=(0, 20)),
+              patch.object(writer_lease, 'wake') as wake, redirect_stderr(io.StringIO()) as errors):
+            self.assertEqual(self.install()['state'], 'INSTALLED')
+            wake.assert_not_called()
+        self.assertIn('ARRIVAL_TRIGGER_NOT_READY', errors.getvalue())
         self.assertTrue(arrival.has_work(self.op.runtime))
         self.assertFalse(self.op.fence.exists())
 

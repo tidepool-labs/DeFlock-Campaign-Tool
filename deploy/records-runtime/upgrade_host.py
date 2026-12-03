@@ -24,11 +24,28 @@ def call(args, *, cwd=None, data=None, timeout=45):
     return result.stdout
 
 
-def props(unit, *names):
-    raw = call(['systemctl', '--user', 'show', unit, *('-p' + n for n in names)])
+def props(unit, *names, timeout=45):
+    raw = call(['systemctl', '--user', 'show', unit, *('-p' + n for n in names)], timeout=timeout)
     rows = dict(line.split('=', 1) for line in raw.decode().splitlines())
     need(set(rows) == set(names), 'UNIT_READBACK')
     return rows
+
+
+def wait_for_arrival_trigger():
+    """After lease release, let an in-flight refusal queue before testing for work."""
+    deadline = time.monotonic() + 10
+    try:
+        while True:
+            state = props('records-arrival.service', 'ActiveState', timeout=2)['ActiveState']
+            if state in ('inactive', 'failed'):
+                if props('records-arrival.path', 'SubState', timeout=2)['SubState'] == 'waiting':
+                    return
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    raise ValueError('ARRIVAL_TRIGGER_NOT_READY') from None
 
 
 def setting(wrapper, name):
