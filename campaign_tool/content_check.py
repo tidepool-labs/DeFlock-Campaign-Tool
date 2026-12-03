@@ -306,7 +306,7 @@ def content_problems(root, limit=LIMIT, faq_out=None, statements_out=None, today
         pages = _attempt(problems, 'pages/', lambda: load_pages(content_dir, slugs))
         if pages and any(page['slug'] == 'suspected' for page in pages):
             problems.append('content/pages/suspected.json: collides with generated suspected.html')
-    problems.extend(action_problems(root, agencies))  # DF0237-01: the build's own reader; None agencies skips only the id check
+    problems.extend(action_problems(root, agencies, today=today))  # DF0237-01: the build's own reader; None agencies skips only the id check
     day = today or date.today()
     officials = _officials(problems, root, agencies, day)  # RF0440-4: checked whether or not statements.json exists
     _statements(problems, root, officials, statements_out, day)  # DF1107-07
