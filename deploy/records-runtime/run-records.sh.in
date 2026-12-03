@@ -23,6 +23,15 @@
 #                  and exit 0 (not 73); the lock holder drains it with at
 #                  most one follow-up arrival run inside the same invocation
 #                  deadline. Report mode "arrival".
+#   --attended     attended controlled run (G64): only together with
+#                  --target and --scheduled, never with --arrival, and only
+#                  under systemd (INVOCATION_ID, 32 hex). Identical stages and
+#                  report; the notify helper is NEVER called (notify stage
+#                  skipped/NOTIFY_SUPPRESSED_ATTENDED), the drop folder is not
+#                  scanned and nothing is drained (no follow-up run): stamps and
+#                  arrival.pending stay pending for the next ordinary run. Writes
+#                  RUNTIME_DIR/NAME/attended/<run_id>.json binding the run id to
+#                  the invocation id.
 #
 # Exit codes:
 #   0      every work stage ok, warn or skipped
@@ -34,6 +43,9 @@
 #   70     internal orchestrator error
 #   73     another run holds the overlap lock; this slot was skipped
 #          (nothing attempted, skip receipt written, no queueing)
+#   74     (--attended only) the run could not be committed: the notify
+#          suppression, arrival-state read, receipt or report publication
+#          failed; nothing was published to reports/ and no receipt is kept
 #   75     Docker daemon or records container not ready within the bounded
 #          readiness deadline (including hung docker commands)
 #   78     configuration, identity, image or stage plan check failed, or
@@ -90,13 +102,14 @@ DF_TIMEOUT=10
 BACKSTOP_GRACE=15
 
 usage() {
-  printf '%s\n' "usage: run-records.sh [--target NAME] [--dry-run] [--scheduled | --arrival]" >&2
+  printf '%s\n' "usage: run-records.sh [--target NAME] [--dry-run] [--scheduled [--attended] | --arrival]" >&2
   exit 64
 }
 
 DRY_RUN=0
 SCHEDULED=0
 ARRIVAL=0
+ATTENDED=0
 TARGET_EXPLICIT=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -105,9 +118,21 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1; shift;;
     --scheduled) SCHEDULED=1; shift;;
     --arrival) ARRIVAL=1; shift;;
+    --attended) ATTENDED=1; shift;;
     *) usage;;
   esac
 done
+if [ "$ATTENDED" -eq 1 ]; then
+  # Controlled attended run (G64): explicit target, the timer's own report mode,
+  # never the arrival path or its internal follow-up, and only inside a systemd
+  # unit so the unit timeout and cgroup stop apply and the receipt can bind it.
+  [ "$ARRIVAL" -eq 0 ] && [ "$SCHEDULED" -eq 1 ] && [ "$TARGET_EXPLICIT" -eq 1 ] || usage
+  [ "${RECORDS_ARRIVAL_FOLLOWUP:-0}" = 0 ] || usage
+  if [ "$DRY_RUN" -eq 0 ]; then
+    case "${INVOCATION_ID:-}" in *[!0-9a-f]*|"") usage;; esac
+    [ "${#INVOCATION_ID}" -eq 32 ] || usage
+  fi
+fi
 if [ "$ARRIVAL" -eq 1 ]; then
   [ "$SCHEDULED" -eq 0 ] || usage
   [ "$TARGET_EXPLICIT" -eq 0 ] || [ "$TARGET" = "$SCHEDULED_TARGET" ] || usage
@@ -182,6 +207,10 @@ if [ "$DRY_RUN" -eq 1 ]; then
     printf '%s\n' "arrival: lock busy: write $RUNTIME_DIR/arrival.pending, exit 0 (not 73), never interrupt the holder"
     printf '%s\n' "arrival: the finishing holder drains pending with at most one follow-up arrival run inside the same invocation deadline"
   fi
+  if [ "$ATTENDED" -eq 1 ]; then
+    printf '%s\n' "attended: notify helper never called (NOTIFY_SUPPRESSED_ATTENDED); drop folder not scanned; no drain, no follow-up; pending arrivals stay pending"
+    printf '%s\n' "attended: receipt $RUNTIME_DIR/$TARGET/attended/<run_id>.json binds run_id to INVOCATION_ID"
+  fi
   orch plan --target-config "$TARGET_CONFIG"
   exit $?
 fi
@@ -201,6 +230,15 @@ TARGET_DIR="$RUNTIME_DIR/$TARGET"
 mkdir -p "$TARGET_DIR/reports" "$TARGET_DIR/alerts" "$TARGET_DIR/work"
 LOG="$TARGET_DIR/run-records.log"
 REPORT="$TARGET_DIR/reports/$RUN_ID.json"
+FINAL_REPORT=$REPORT
+if [ "$ATTENDED" -eq 1 ]; then
+  # G125: an attended run stages every report (normal, abort, orchestrator
+  # failure) privately. Only attended_commit publishes it, by ONE rename, after
+  # the notify stage is recorded suppressed and the receipt exists. A stop before
+  # that rename leaves no archived report or new latest pointer. A receipt staged
+  # in the last pre-commit window is not proof of a run without its paired report.
+  REPORT="$TARGET_DIR/work/attended-$RUN_ID.json"
+fi
 SCHED_FLAG=
 [ "$SCHEDULED" -eq 0 ] || SCHED_FLAG=--scheduled
 [ "$ARRIVAL" -eq 0 ] || SCHED_FLAG=--arrival
@@ -412,8 +450,60 @@ notify_fallback() {
   fi
 }
 
+publish_pointer() {
+  cp -f "$REPORT" "$TARGET_DIR/run-report.json.tmp" 2>/dev/null &&
+    mv -f "$TARGET_DIR/run-report.json.tmp" "$TARGET_DIR/run-report.json" ||
+    log "notify: could not publish run-report.json"
+}
+
+attended_commit() {
+  # $1 exit code. G64/G125: the notify helper is never called on any path.
+  # Order: (1) staged report records notify skipped/NOTIFY_SUPPRESSED_ATTENDED,
+  # (2) arrival state read tri-state (unreadable is NOT "nothing pending"),
+  # (3) receipt binding run id to INVOCATION_ID, (4) ONE rename publishes the
+  # report = the commit point, (5) pointer. Any failure before (4) returns 1:
+  # nothing is published and finish exits 74. The attended readback:
+  # COMMITTED <=> reports/<run_id>.json AND attended/<run_id>.json.
+  src=0
+  orch notify-suppressed --report "$REPORT" </dev/null 9>&- || src=$?
+  if [ "$src" -ne 0 ]; then
+    log "attended: could not record notify suppression rc=$src"; return 1
+  fi
+  log "notify: SUPPRESSED (attended run); nothing sent"
+  ar=0
+  arr has-work --stamps-only --runtime-dir "$RUNTIME_DIR" || ar=$?
+  case "$ar" in
+    0) pend=true;;
+    1) pend=false;;
+    *) log "attended: could not read arrival state rc=$ar"; return 1;;
+  esac
+  if [ -e "$RUNTIME_DIR/arrival.pending" ] || [ -L "$RUNTIME_DIR/arrival.pending" ]; then
+    marker=true
+  elif [ -d "$RUNTIME_DIR" ] && [ -r "$RUNTIME_DIR" ] && [ -x "$RUNTIME_DIR" ]; then
+    marker=false
+  else
+    log "attended: could not read arrival marker"; return 1
+  fi
+  rec="$TARGET_DIR/attended/$RUN_ID.json"
+  if ! { mkdir -p "$TARGET_DIR/attended" &&
+         printf '{"schema":"records-attended-run-v1","run_id":"%s","invocation_id":"%s","target":"%s","exit":%s,"notify":"suppressed","drain":"suppressed","stamps_pending":%s,"pending_marker":%s,"at":"%s"}\n' \
+           "$RUN_ID" "$INVOCATION_ID" "$TARGET" "$1" "$pend" "$marker" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$rec.tmp" &&
+         mv -fT "$rec.tmp" "$rec"; }; then
+    rm -f "$rec.tmp" 2>/dev/null
+    log "attended: could not write receipt"; return 1
+  fi
+  if ! mv -fT "$REPORT" "$FINAL_REPORT"; then
+    rm -f "$rec" 2>/dev/null
+    log "attended: could not publish the report"; return 1
+  fi
+  REPORT=$FINAL_REPORT
+  publish_pointer
+  return 0
+}
+
 notify() {
   # Never fatal (Oct 16 regression). Every path below returns 0.
+  # Attended runs never reach here: finish calls attended_commit instead.
   set +e
   PYTHONPATH="$ENGINE_DIR" "$TIMEOUT" -k "$KILL_AFTER" "$NOTIFY_TIMEOUT" \
     "$HOST_PYTHON" -B "$NOTIFY" --report "$REPORT" --alerts-dir "$TARGET_DIR/alerts" \
@@ -428,9 +518,7 @@ notify() {
     # Helper exited 0; make sure it actually recorded an outcome.
     notify_fallback helper_no_outcome --only-if-pending
   fi
-  cp -f "$REPORT" "$TARGET_DIR/run-report.json.tmp" 2>/dev/null &&
-    mv -f "$TARGET_DIR/run-report.json.tmp" "$TARGET_DIR/run-report.json" ||
-    log "notify: could not publish run-report.json"
+  publish_pointer
   set -e
   return 0
 }
@@ -444,6 +532,12 @@ notify() {
 # never drains again.
 drain() {
   [ "$FOLLOWUP" -eq 0 ] || return 0
+  if [ "$ATTENDED" -eq 1 ]; then
+    # G64: no drop scan, no take-pending, no follow-up. Arrivals stay pending
+    # for the next ordinary run (timer or path unit) after the session.
+    log "attended: drain SUPPRESSED; drop folder not scanned; pending arrivals left pending"
+    return 0
+  fi
   case "$1" in 0|1[0-6]) ;; *) return 0;; esac
   set +e
   arr scan-drop --runtime-dir "$RUNTIME_DIR" --drop-dir "$RECORDS_DROP_DIR"
@@ -555,7 +649,14 @@ finish() {
   # $1 exit code
   RUN_EXIT=$1
   log "finished exit=$1"
-  notify
+  if [ "$ATTENDED" -eq 1 ]; then
+    if ! attended_commit "$1"; then
+      log "attended: run NOT committed (no report published, no receipt); exiting 74 instead of $1"
+      exit 74
+    fi
+  else
+    notify
+  fi
 # SCHEDULE-SNAPSHOT-BEGIN
   case "$1" in 0|1[0-6]) schedule_snapshot_step;; esac
 # SCHEDULE-SNAPSHOT-END
@@ -668,21 +769,27 @@ fi
 
 # Work stages. The orchestrator owns per-stage timeouts and the overall
 # deadline (RUN_BUDGET_SECONDS from START_EPOCH, so the Docker wait counts).
-# GNU timeout is only a backstop: on its TERM the orchestrator records
-# RUN_INTERRUPTED and still writes the report. Stage stdout/stderr never
-# reach this log.
+# GNU timeout is only a backstop. Ordinary runs report an interruption;
+# attended runs exit without publishing one. Stage output never reaches this log.
 DEADLINE_EPOCH=$INVOCATION_DEADLINE_USE
 BACKSTOP=$((DEADLINE_EPOCH - $(date +%s) + BACKSTOP_GRACE))
 [ "$BACKSTOP" -ge 1 ] || BACKSTOP=1
+ATTENDED_FLAG=
+[ "$ATTENDED" -ne 1 ] || ATTENDED_FLAG=--attended
 set +e
 "$TIMEOUT" -k "$KILL_AFTER" "$BACKSTOP" env PYTHONPATH="$ENGINE_DIR" \
   "$HOST_PYTHON" -B -m campaign_tool.records.run_orchestrator run \
   --target-config "$TARGET_CONFIG" --expect-target "$TARGET" --run-id "$RUN_ID" \
   --started-at "$STARTED_AT" --deadline-epoch "$DEADLINE_EPOCH" --report "$REPORT" \
-  --work-dir "$TARGET_DIR/work" $SCHED_FLAG ${ARRIVALS_FILE:+--arrivals-file "$ARRIVALS_FILE"} </dev/null 9>&-
+  --work-dir "$TARGET_DIR/work" $SCHED_FLAG $ATTENDED_FLAG ${ARRIVALS_FILE:+--arrivals-file "$ARRIVALS_FILE"} </dev/null 9>&-
 rc=$?
 set -e
 if [ ! -f "$REPORT" ]; then
+  if [ "$ATTENDED" -eq 1 ]; then
+    case "$rc" in
+      124|130|137|143) log "attended: interrupted exit=$rc; no report or receipt"; exit "$rc";;
+    esac
+  fi
   log "ERROR: orchestrator exited rc=$rc without a run report"
   abort_report ORCHESTRATOR_FAILED
   finish 70
