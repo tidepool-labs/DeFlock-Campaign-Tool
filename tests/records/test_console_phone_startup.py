@@ -122,8 +122,10 @@ time.sleep(15)  # Backstop if the helper fails to terminate the process.
         try:
             launch, = self.launches()
             _, profile, child_tmp = launch
-            for path in (profile, child_tmp):
-                self.assertLessEqual(len(os.fsencode(os.path.realpath(path))), 60)
+            # The 60-byte budget is for the root, not the generated profile.
+            self.assertLessEqual(len(os.fsencode(os.path.realpath(child_tmp))), 60)
+            socket_path = Path(os.path.realpath(profile)) / 'SingletonSocket'
+            self.assertLessEqual(len(os.fsencode(socket_path)), 107)
         finally:
             phone.close()
         self.assert_cleaned(launch)
