@@ -35,7 +35,9 @@ from ..portal import collections as portal_collections, store as portal_store
 HEX = re.compile(r"[0-9a-f]{64}")
 LEDGER, INTAKE, PORTAL = ("processing-v1/ledger.sqlite", "processing-v1/intake/intake.sqlite",
                           "portal-queue-v1/portal.sqlite")
-JOURNALS = ("approvals/queue.jsonl", "public-packets.jsonl")
+# console_apply receipts every final decision outcome in approvals/decisions-applied.jsonl (append-only); it is the
+# apply journal paired with the approval queue, so a restore without it would forget which decisions were applied.
+JOURNALS = ("approvals/queue.jsonl", "approvals/decisions-applied.jsonl", "public-packets.jsonl")
 TABLES = {LEDGER: ("originals", "receipts", "occurrences", "mail_messages", "stage_state", "stage_artifacts",
                    "extraction_adapter_imports", "ledger_meta", "schema_migrations"),
           INTAKE: ("docs", "occurrences", "preservations", "meta"),
