@@ -22,6 +22,7 @@ from pathlib import Path
 SCHEMA = "records-unmatched-v1"
 LINK_SCHEMA = "records-message-link-v1"
 LINKS_NAME = "message-links.jsonl"
+NO_TIE = frozenset({"unmatched", "not_a_response"})
 MAX_CANDIDATES = 3
 MAX_FILE = 8 * 1024 * 1024
 HEX64 = re.compile(r"[a-f0-9]{64}")
@@ -68,29 +69,40 @@ def _link_rows(raw):
             invalid += 1
             continue
         rows[row["message_sha256"]] = {"agency_id": row["agency_id"], "request_id": row["request_id"],
-                                       "line_sha256": hashlib.sha256(line).hexdigest(), "supersedes": row.get("supersedes")}
+                                       "line_sha256": hashlib.sha256(line).hexdigest(), "supersedes": row.get("supersedes"),
+                                       "actor": row["actor"] if isinstance(row.get("actor"), str) else None,
+                                       "at": row["at"] if isinstance(row.get("at"), str) else None}
     return rows, invalid
 
 
 def current_link_rows(project):
-    """-> ({message_sha256: {agency_id, request_id, line_sha256, supersedes}}, invalid_line_count). Read-only; a missing
-    file is an empty state and creates nothing. Same row per message as read_links."""
+    """Read-only current rows (including no-tie sentinels) and invalid-line count; no file means an empty state."""
     path = Path(os.path.abspath(project)) / LINKS_NAME
     if _regular(path) is None:
         return {}, 0
     return _link_rows(path.read_bytes())
 
 
+def is_tie(row):
+    return row is not None and row["request_id"] not in NO_TIE
+
+
+def is_model_line(row):
+    actor = row.get("actor") if row is not None else None
+    return isinstance(actor, str) and actor.startswith("model:")
+
+
 def link_fingerprints(project):
-    """{message_sha256: {agency_id, request_id, line_sha256}} - what the "This tie is wrong" control needs, nothing more."""
+    """Current link fingerprints and decision metadata, retaining no-tie lines for console history."""
     rows = current_link_rows(project)[0]
-    return {sha: {k: row[k] for k in ("agency_id", "request_id", "line_sha256")} for sha, row in sorted(rows.items())}
+    fields = ("agency_id", "request_id", "line_sha256", "actor", "at")
+    return {sha: {k: row[k] for k in fields} for sha, row in sorted(rows.items())}
 
 
 def read_links(project):
-    """-> ({message_sha256: (agency_id, request_id)}, invalid_line_count). Latest line wins; bad lines are skipped."""
+    """-> ({message_sha256: (agency_id, request_id)}, invalid_line_count), excluding current no-tie lines."""
     rows, invalid = current_link_rows(project)
-    return {sha: (row["agency_id"], row["request_id"]) for sha, row in rows.items()}, invalid
+    return {sha: (row["agency_id"], row["request_id"]) for sha, row in rows.items() if is_tie(row)}, invalid
 
 
 def check_relink(current, supersedes, target):
@@ -172,7 +184,9 @@ def choose(row, choice):
     return match[0]["agency_id"], match[0]["request_id"]
 
 
-def _sender_domain(db, sha):
+def _from_address(db, sha):
+    """The single From address of the message's stored headers ("" when there is none or several), None when the
+    headers are malformed or the ledger has no mail row for it. Read-only."""
     rows = db.execute("SELECT headers FROM mail_messages WHERE eml_sha256=? ORDER BY id", (sha,)).fetchall()
     if not rows:
         rows = db.execute("SELECT m.headers FROM occurrences o JOIN occurrences p ON o.parent_occurrence_id=p.id "
@@ -181,12 +195,27 @@ def _sender_domain(db, sha):
         try:
             fields = json.loads(row[0]).get("fields", [])
             values = [v for k, v in fields if str(k).lower() == "from" and isinstance(v, str)]
-            address = parseaddr(values[0])[1] if len(values) == 1 else ""
+            return parseaddr(values[0])[1] if len(values) == 1 else ""
         except (ValueError, TypeError, AttributeError):
             return None
-        domain = address.rpartition("@")[2].strip().lower()
-        return domain if re.fullmatch(r"[a-z0-9.-]{1,253}", domain) else None
     return None
+
+
+def _sender_domain(db, sha):
+    address = _from_address(db, sha)
+    if address is None:
+        return None
+    domain = address.rpartition("@")[2].strip().lower()
+    return domain if re.fullmatch(r"[a-z0-9.-]{1,253}", domain) else None
+
+
+def _sender_mailbox(db, sha):
+    """The sender's whole plain-ASCII mail address, lowercased (``name@domain``), else None. Read-only."""
+    address = (_from_address(db, sha) or "").strip()
+    if not address.isascii():  # checked before lowercasing: some non-ASCII letters lowercase to ASCII
+        return None
+    address = address.lower()
+    return address if re.fullmatch(r"[a-z0-9._%+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+", address) else None
 
 
 def _subject(db, sha):
@@ -248,6 +277,7 @@ def _choice_lines(options):
 def collect(db, received, *, run_id):
     """Pure read of the ledger + this run's received items -> records-unmatched-v1 report."""
     entries = []
+    seen = set()
     for item in received["items"]:
         if item.get("request_id") is not None:
             continue
@@ -256,10 +286,14 @@ def collect(db, received, *, run_id):
             "SELECT COUNT(*) FROM occurrences WHERE kind='attachment' AND parent_occurrence_id IN "
             "(SELECT id FROM occurrences WHERE original_sha256=?)", (sha,)).fetchone()[0]
         domain = _sender_domain(db, sha)
-        entries.append({"message_sha256": sha, "received_date": (item.get("received_at") or "")[:10] or None,
-                        "sender_domain": domain, "attachment_count": attachments,
-                        "candidates": _candidates(db, item.get("agency_id"), domain, sha),
-                        "agency_id": item.get("agency_id")})
+        entry = {"message_sha256": sha, "received_date": (item.get("received_at") or "")[:10] or None,
+                 "sender_domain": domain, "attachment_count": attachments,
+                 "candidates": _candidates(db, item.get("agency_id"), domain, sha),
+                 "agency_id": item.get("agency_id")}
+        key = _canon(entry)
+        if key not in seen:
+            seen.add(key)
+            entries.append(entry)
     entries.sort(key=lambda e: e["message_sha256"])
     return {"schema": SCHEMA, "run_id": run_id, "review_required": True, "messages": entries}
 
@@ -344,7 +378,8 @@ def write_run_unmatched(project, run_id, include_created=False):
           "unmatched_received_items")
     with snapshot_ro(project / "processing-v1" / "ledger.sqlite") as db:
         report = collect(db, received, run_id=run_id)
-    created = queue_message_links(project, run_id, [_draft(e) for e in report["messages"]])["created"]
+    outcome = queue_message_links(project, run_id, [_draft(e) for e in report["messages"]])
+    created, recandidated = outcome["created"], outcome.get("recandidated", 0)
     for entry in report["messages"]:
         del entry["agency_id"]
     target, temporary = outcomes / "unmatched-messages.json", outcomes / ".unmatched-messages.json.tmp"
@@ -355,4 +390,4 @@ def write_run_unmatched(project, run_id, include_created=False):
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(temporary, target)
-    return (report, created) if include_created else report
+    return (report, created, recandidated) if include_created else report

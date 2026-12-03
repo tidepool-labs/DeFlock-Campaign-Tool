@@ -350,6 +350,19 @@ absent shows nothing. `agencies.html` shows "Posted ALPR usage policy (checked
 <date>, where we found it)" on that agency's card only; neither URL is fetched.
 Linking a policy says only that it was posted; it is not a finding about compliance.
 
+An agency's optional `profile.policy_search` (DF1125-02) records that an organizer looked for a posted ALPR usage
+policy and did not find one: `{"status": "not_found", "searched_url": "https://…", "checked_on": "YYYY-MM-DD"}`,
+exactly these three keys; `status` is always `not_found`, `searched_url` the https page searched (at most 500
+characters), `checked_on` not after the build date. It never coexists with `profile.alpr_policy` (the build refuses
+both). `agencies.html` and the agency page show one fixed sentence, "We did not find a posted ALPR usage policy on the
+agency's site (checked DATE).", with "the agency's site" linked to `searched_url` (labels `agency.policy_not_found`,
+`agency.policy_not_found_site`); it is an observation on that day, never a statement that a policy is required.
+`data/agencies.json` carries the same three keys as `policy_search` for an agency with a public page, only when it is
+recorded (`data/agencies.csv` gains no column). `doctor --stale-days` names it `content/agencies.json:<agency_id>.policy_search`,
+`content agency-profile list` lists it and `content agency-profile recheck --field policy_search` updates its date like
+the other dated profile records, and `content link-check` lists `searched_url` at
+`content/agencies.json:<agency_id>.profile.policy_search.searched_url`.
+
 ### Rechecking agency-profile dates (`content agency-profile`)
 
 `python3 -m campaign_tool content agency-profile list --directory D [--agency ID] [--json]` prints every recorded
@@ -443,6 +456,15 @@ every field as `<file>[n].profile.policy_check.<field>` on one line. The agency 
 ("addressed (page N)", "not found in the posted policy" or "unclear"), the check date, a link to the posted policy and the
 law package status label. It is an organizer's reading of what the document says, not a finding about compliance, and
 `not found` is never read as more than that. Nothing is fetched; the section is not in card JS, open data or feeds.
+Its wording follows `labels.json` (DF1125-09): `agency.policy_check_heading`, `agency.policy_check_addressed`,
+`agency.policy_check_unclear`, `agency.policy_check_not_found`, `agency.policy_check_checked` (`{date}`, `{policy}`),
+`agency.policy_check_link`, `agency.check_page` (`{page}`), `agency.law_package` (`{status}`),
+`agency.law_package_unavailable`, `agency.law_status_draft` and `agency.law_status_reviewed` (`{date}`, the package's
+review date as recorded); the contract reading below uses `agency.contract_check_heading`,
+`agency.contract_check_addressed`, `agency.contract_check_unclear`, `agency.contract_check_not_found`,
+`agency.contract_check_scope`, `agency.contract_check_checked` (`{date}`, `{contract}`), `agency.contract_check_link`,
+`agency.contract_check_checklist` and `agency.check_page`. The defaults are the English above; Spanish drafts are in
+`examples/labels/es.json`.
 
 An agency's optional `profile.pre_implementation_meeting` records the public meeting an organizer found before the
 agency's ALPR program started, for the public-comment rule in Civ. Code § 1798.90.55(a):
@@ -458,6 +480,9 @@ shipped law package by rule id `ca-civ-1798.90.55-public-comment-before-implemen
 the Rule line is left out and the build is not refused. It is an organizer-verified record and never fetched: "not found
 yet" is not a statement that no meeting was held, and the section makes no finding that one was required, missed or
 adequate. It is not in card JS, open data or feeds.
+Its wording follows `labels.json` (DF1125-09): `agency.pre_meeting_heading`, `agency.pre_meeting_found` (`{body}`,
+`{date}`, `{record}`, `{checked}`), `agency.pre_meeting_record_link`, `agency.pre_meeting_not_found` (`{checked}`),
+`agency.pre_meeting_rule` (`{citation}`) and the shared `agency.law_package` / `agency.law_status_*` labels above.
 
 An agency's optional `profile.sharing` (DF1207-08) records the agencies the vendor transparency portal names as receiving
 the agency's data, as an organizer transcribed them: `{"checked_on", "source_url", "recipients": [{"name", "state", "kind"}]}`.
@@ -482,6 +507,14 @@ sharing rule (`ca-civ-1798.90.55-sharing-limits`) and the 2023 Attorney General 
 rule the package lacks leaves out its line and never refuses the build. It lists what the portal names and draws no
 conclusion about any agency; `build` and `content-check` refuse a hand-edited list that breaks these rules. It is not in card
 JS, open data or feeds, and the portal is never contacted.
+Its wording follows `labels.json` (DF1125-09): `agency.sharing_heading`, `agency.sharing_intro` (`{portal}`, `{date}`,
+`{count}`), `agency.sharing_portal_link`, `agency.sharing_count_one` / `agency.sharing_count_many` (`{n}`),
+`agency.sharing_col_state`, `agency.sharing_col_kind`, `agency.sharing_col_agencies`, `agency.sharing_kind_local`,
+`_state`, `_federal`, `_private`, `_unknown` (the kind shown in the table and the list), `agency.sharing_outside`,
+`agency.sharing_more` (`{n}`), `agency.sharing_rule` and `agency.sharing_bulletin` (`{citation}`), and
+`agency.law_package` / `agency.law_status_*`. State codes and recipient names are shown as recorded. The defaults are
+the English above; Spanish drafts are in `examples/labels/es.json`. `/sharing.html` below keeps its fixed English (it
+is not part of DF1125-09).
 
 With at least one agency list, the build also writes `/sharing.html` (DF0237-04), "Who receives data from our agencies", with
 a footer link "Data-sharing lists" and a sitemap entry (only with a `base_url`); with none, none of these exist and every other
@@ -545,7 +578,11 @@ searches in the last 30 days and retention days from the newest `profile.transpa
 to the contract source, `contract.cost` as stated (`$12,345.60 per year`, linked to the contract source with its checked
 date; "not checked" without a cost) and the number of `asked` items linked to that card's `#<slug>-asked` list (0 shows "0"),
 then "Latest report" (DF0237-02, see `profile.reports`).
-A missing value shows "not checked"; content has no "policy not found" record yet, so that state is never shown.
+The note above the table ends "Records items asked is our own count on DATE." (DF1125-07, label
+`agencies.glance_asked_counted`), DATE being the build date: that column is the campaign's own build-time tally, not a
+number a source reported.
+A missing value shows "not checked". An agency with `profile.policy_search` (DF1125-02) shows "not found" in the
+policy cell, linked to the searched page with "checked DATE".
 No agencies, no table. On screens ≤ 640 px rows stack with each cell's header; print keeps the bordered table.
 
 #### Where things stand (home strip)
@@ -559,12 +596,15 @@ status or kit agencies; `/requests.html`); asked items answered or partly answer
 findings (corrected ones once, no drafts or withdrawn; `/findings/`); and community-mapped camera points, labelled
 "Community-mapped camera points; ownership unconfirmed" (every validated Point feature in the configured public cameras
 GeoJSON, whatever the city boundaries or list caps; zero without a map; `/cameras.html`). A mapped point is not evidence
-of agency ownership. Without a map, `cameras.html` is an empty page with the same disclaimer so the link resolves, it is
+of agency ownership. The camera-points row ends "(map data as of DATE)" with the map's own OpenStreetMap day from
+`map/snapshot.json`, or "(map date unknown)" without one (no snapshot, a null `osm_base` or no map), never the build
+date; under the list, "Counts as of DATE." gives the build date (DF1125-07). Without a map, `cameras.html` is an
+empty page with the same disclaimer so the link resolves, it is
 in the sitemap, and `cameras` is always a reserved page slug. One extra line, "Next verified written-comment deadline",
 shows the earliest `participation.written_comment.deadline` among noncancelled upcoming meetings that is strictly after
 the build date at 00:00 UTC (ties by meeting id), in its own UTC offset, linked to the meeting page; with none the line is
 absent. The strip reads only assembled public content and the configured public map, never `kit/`. Labels: `standings.*`
-and `cameras.empty`.
+(including `standings.as_of`, `standings.map_as_of`, `standings.map_date_unknown`) and `cameras.empty`.
 
 #### What we have asked for (`requests.html`)
 
@@ -580,7 +620,16 @@ build day, like the card, so that sentence changes from day to day. A missing `u
 asked date or today's date. The lead gives the number of rows and a count for each of the six states in the order
 `awaiting_response`, `acknowledged`, `partly_answered`, `answered`, `declined_in_writing`, `withdrawn` (zero counts included),
 counted from the very rows shown, and a seventh count for `no_records_stated` only when at least one row uses it; no state is inferred and nothing says a response is late. With no rows the page says "No
-public requests are listed yet." after the zero counts and shows no table. It reuses the `.glance-table` markup, so rows
+public requests are listed yet." after the zero counts and shows no table. **What the states mean (DF1125-08).** After the
+note, a page lists each state that appears in its rows once, in the same state order as the counts: a heading "What the
+states mean", one intro sentence (a state is the category our records give a request), and a definition list of the state
+word and one fixed limit sentence that starts "This state does not say ..." (for example, answered does not say every
+record asked for was provided or that we checked it; declined in writing does not say whether the refusal was lawful;
+awaiting response does not say a reply is late or that the agency has not been in touch). The sentences never say what
+happened or what was recorded, because an organizer-entered row may pair any state with any detail (an extension, a fee,
+cited sections) and a tracker-derived row may not; only a limit is true on both paths. They pass the legal-claim and
+advisory guards and are the labels `requests.meaning_heading`, `requests.meaning_intro` and `requests.meaning_<state>`;
+a page with no rows has no list and is byte-identical to before. It reuses the `.glance-table` markup, so rows
 stack on phones with each cell's header, and adds no CSP rule (a script, style and asset only with the filter below). It is linked as "What we have
 asked for" in the footer between the findings feed and Corrections (on every page), is listed once in `sitemap.xml` (with
 `base_url`, no `lastmod`), `requests.html` is a generated path (`public-assets/requests.html` is refused) and `requests` is a
@@ -771,6 +820,12 @@ alone never creates a page or an `agencies.html` entry (a page still needs a pub
 The section states that these are organizer transcriptions, not a determination about the agency's conduct. It is not legal
 advice and never says an agency complied or did not comply. The organizer and a human reviewer remain responsible for whether the source is
 authentic and whether the ordinance applies; nothing is checked automatically.
+Its wording follows `labels.json` (DF1125-09): `agency.local_rules_heading`, `agency.local_rules_notice`,
+`agency.local_rule_in_force` / `_future` / `_past` (the three build-date states), `agency.local_rule_label`,
+`agency.local_rule_id` (`{rule_id}`), `agency.local_rule_duty` (`{duty}`), `agency.local_rule_effective` (`{start}`,
+`{end}`), `agency.local_rule_open`, `agency.local_rule_source` and `agency.local_rule_checked` (`{date}`). The defaults are
+the English above; Spanish drafts are in `examples/labels/es.json`. Citations, rule ids, duties and dates are shown as
+recorded.
 
 `source_aliases` are derived: a city agency whose `agency_id` has entries in
 `sources.json` routes its evidence link to that entry's `fragment`, which is
@@ -1593,7 +1648,9 @@ not in the sitemap; a static file, so rebuild to refresh it),
 `cameras.html` (only with a map: the no-JS list of mapped points, one section
 per picker city by name, each point in the first city boundary holding it by the counts' half-open rule, then the
 `group_label` section; manufacturer/operator or "not tagged", an OSM node link or "no OSM link"; over 2 000 points each
-section lists 500 rows, then "and N more on the map"; linked from the map fallback and footer, in `sitemap.xml`),
+section lists 500 rows, then "and N more on the map"; linked from the map fallback and footer, in `sitemap.xml`; each
+section's count and the "more" line follow `labels.json`: `cameras.group_count_one` / `cameras.group_count_many` and
+`cameras.group_more`, all `{n}`, DF1125-09),
 `glossary.html` (only with a non-empty `content/glossary.json`: see Glossary),
 `faq.html` (only with a `content/faq.json`: see FAQ),
 `events.html` (only with a non-empty `content/events.json`: see Campaign events),
@@ -2245,6 +2302,7 @@ agency display name with unassigned entries last, and
 `schemas/suspected-locations-open-data.schema.json`. The campaign data licence
 applies only if specified; linked records keep their own rights. Presence reserves
 `suspected.html`; without the file, existing custom pages of that name still work.
+With no entries the page says "No suspected locations are listed." (label `suspected.none`, DF1125-09).
 The fixed notice is: **A suspected location is predicted by a document. It is not a confirmed camera.**
 
 With nonempty entries and a configured map, a separate checked “Suspected locations”

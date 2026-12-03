@@ -66,16 +66,24 @@ SCRIPT_BODY = r"""(function () {
     for (var i = 0; i < bytes.length; i++) { raw += String.fromCharCode(bytes[i]); }
     return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
+  var editor = document.getElementById("approve-queue") && document.getElementById("body");
+  function unsavedEdit() {
+    if (!editor || editor.value === editor.defaultValue) { return false; }
+    status.textContent = "Save or discard your edit first. Nothing was approved.";
+    return true;
+  }
   button.disabled = false;
   status.textContent = "Ready. Your phone will ask for Face ID or your passcode.";
   form.addEventListener("submit", function (event) {
     event.preventDefault();
+    if (unsavedEdit()) { return; }
     button.disabled = true;
     status.textContent = "Waiting for your phone...";
     navigator.credentials.get({publicKey: {challenge: decode(form.getAttribute("data-challenge")),
                                            rpId: window.location.hostname, userVerification: "required",
                                            timeout: 120000}})
       .then(function (credential) {
+        if (unsavedEdit()) { button.disabled = false; return; }
         var response = credential.response;
         form.elements.authenticator_data.value = encode(response.authenticatorData);
         form.elements.client_data.value = encode(response.clientDataJSON);
@@ -101,7 +109,7 @@ def _b64url(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def section(handler, row, payload, choice=None):
+def section(handler, row, payload, choice=None, *, in_queue=False):
     """The "Approve with phone" block for one pending row over ``payload`` (the pinned export's exact approval bytes),
     or "" when this console takes no journaled decision. Rendering it allows the page's one same-origin script."""
     if handler.server.decisions_dir is None or handler.pin is None or payload is None:
@@ -119,12 +127,13 @@ def section(handler, row, payload, choice=None):
             'It expires <span id="phone-expires">%s</span>. The tap is recorded here and verified and applied at the next '
             'records run. Approval does not send or publish.</p><pre id="phone-envelope">%s</pre>'
             '<form id="phone-approve" method="post" action="%s" data-challenge="%s">%s'
-            '<button type="submit" id="phone-approve-button" disabled>Approve with phone</button>'
+            '<button type="submit" id="phone-approve-button" disabled>%s</button>'
             '<p id="phone-status" role="status">Needs a browser with a passkey for this site. '
             'The typed signature still works.</p></form><script src="%s"></script></section>') % (
         esc(hashlib.sha256(payload).hexdigest()[:12]), esc(expires), esc(envelope), esc(ROUTE),
         esc(_b64url(phone_approval.challenge(envelope))),
-        "".join('<input type="hidden" name="%s" value="%s">' % (esc(k), esc(v)) for k, v in hidden), esc(SCRIPT))
+        "".join('<input type="hidden" name="%s" value="%s">' % (esc(k), esc(v)) for k, v in hidden),
+        "Approve" if in_queue else "Approve with phone", esc(SCRIPT))
 
 
 def serve(handler):
@@ -229,9 +238,12 @@ def post(handler):
         handler._fail(409, code, detail=REFUSED[code])
         return True
     if console_journal._record(handler, ACTION, ident, row["revision"], console_journal._canon(tap), choice):
+        from .console_review import queue_return_link
+
         back = esc("/review?id=" + urllib.parse.quote(ident))
+        continue_link = queue_return_link({**row, "pending_apply": "pending apply: phone_approve"})
         handler._send(200, console_layout.shell("Recorded", '<h1>Recorded</h1><p role="status">%s</p><p>Nothing is sent or '
                                                 "published. Approval is verified against the trust file when it is applied."
-                                                '</p><p><a href="%s">Back to the draft</a></p>' % (esc(RECORDED), back),
-                                                active="Approvals"))
+                                                '</p><p><a href="%s">Back to the draft</a></p>%s' %
+                                                (esc(RECORDED), back, continue_link), active="Approve"))
     return True
