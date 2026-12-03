@@ -279,7 +279,9 @@ class Relink(unittest.TestCase):
             self.assertNotEqual(rows[a]["line_sha256"], hashlib.sha256(unmatched._canon(json.loads(spaced)).encode()).hexdigest())
             self.assertEqual(rows[a]["supersedes"], line_hash(legacy.encode()))
             self.assertIsNone(rows[b]["supersedes"])
-            self.assertEqual(unmatched.link_fingerprints(tmp)[a], {"agency_id": "ag", "request_id": "r\u00e9", "line_sha256": rows[a]["line_sha256"]})
+            self.assertEqual(unmatched.link_fingerprints(tmp)[a], {"agency_id": "ag", "request_id": "r\u00e9",
+                                                                  "line_sha256": rows[a]["line_sha256"],
+                                                                  "actor": None, "at": None})
             # the legacy line stays readable and a replacement of the current (odd) line appends after it, byte for byte
             self.assertTrue(unmatched.append_link(tmp, a, "ag", "r3", "me", supersedes=rows[a]["line_sha256"]))
             self.assertTrue(path.read_bytes().startswith(raw))
@@ -637,12 +639,18 @@ class Timeline(unittest.TestCase):
         unmatched.append_link(base.live, self.m1, "alpha-pd", "L-R-1", "t")
         dest, _, model = base.export()
         self.assertEqual(model["queue.json"]["message_links"], unmatched.link_fingerprints(base.live))
-        for link in model["queue.json"]["message_links"].values():  # hashes, the current request and the fingerprint only
-            self.assertEqual(sorted(link), ["agency_id", "line_sha256", "request_id"])
+        (link,) = model["queue.json"]["message_links"].values()
+        self.assertEqual(sorted(link), ["actor", "agency_id", "at", "line_sha256", "request_id"])
+        self.assertEqual(link["actor"], "t")
         pin = console_snapshot.Pin(str(dest), tm.RUN, aq._project_id(base.live), "export", "2026-11-14T10:00:00Z")
         self.assertEqual(console_snapshot.SnapshotSource(pin).message_links(), console_snapshot.LiveSource(base.live).message_links())
         queue_path = dest / "console-model" / "queue.json"
         doc = json.loads(queue_path.read_text())
+        # An older export with links but without decision metadata must still expose the fingerprint.
+        legacy = {self.m1: {k: link[k] for k in ("agency_id", "request_id", "line_sha256")}}
+        doc["message_links"] = legacy
+        queue_path.write_text(json.dumps(doc))
+        self.assertEqual(console_snapshot.SnapshotSource(pin).message_links(), legacy)
         doc["message_links"] = {}
         queue_path.write_text(json.dumps(doc))
         self.assertEqual(console_snapshot.SnapshotSource(pin).message_links(), {})  # empty is a real, empty set

@@ -120,6 +120,31 @@ class RecordsBackupCli(unittest.TestCase):
         self.assertEqual((code, line["code"]), (1, "PROFILE_INCOMPLETE"))
         self.assertFalse((self.work / "sets").exists())
 
+    def test_decisions_applied_journal_is_backed_up_and_bound(self):
+        # console_apply's receipt journal (approvals/decisions-applied.jsonl) made the live profile incomplete.
+        parent = self.project / "approvals"
+        saved = parent.stat()
+        journal = parent / "decisions-applied.jsonl"
+        raw = b'{"entry_id": "e1", "outcome": "APPLIED"}\n'
+        journal.write_bytes(raw)
+        journal.chmod(0o600)
+
+        def restore():
+            journal.unlink()
+            os.utime(parent, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+        self.addCleanup(restore)
+        code, line = self.run_cli("backup", "--check-profile", "--project", str(self.project))
+        self.assertEqual((code, line["code"], line["unclassified"]), (0, "OK", 0))
+        code, line = self.backup()
+        self.assertEqual((code, line["code"]), (0, "OK"))
+        sets = self.work / "sets"
+        (target,) = [p for p in sets.iterdir() if p.name.startswith("set-")]
+        manifest = json.loads((target / "manifest.json").read_text())
+        (row,) = [r for r in manifest["files"] if r["source"] == str(journal)]
+        self.assertEqual((row["roles"], row["sha256"]), (["review_bundle"], hashlib.sha256(raw).hexdigest()))
+        (entry,) = [json.loads(l) for l in (sets / "backup-digests.jsonl").read_text().splitlines()]
+        self.assertEqual(v2.verify_v2(str(target), manifest_sha256=entry["manifest_sha256"])["files"], line["files"])
+
     def test_entry_limit_reported(self):
         from campaign_tool.records import records_backup
         out = io.StringIO()

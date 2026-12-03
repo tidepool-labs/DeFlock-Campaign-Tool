@@ -9,7 +9,7 @@ from . import console_data_age, console_layout, console_runs_model, pipeline_hea
 from .outcomes.reading import esc
 
 PATHS = ("/health",)
-NAV = ("System health", 20)
+NAV = None
 STATES = ("stop", "warn", "unknown", "ok")
 TOKEN = re.compile(r"[a-z_]{1,64}")
 ROLES = {"runtime": "Runtime", "records_root": "Records root"}
@@ -251,5 +251,5 @@ def serve(handler):
                  else "<p>Disk readings: unavailable: Disk checks are disabled.</p>",
                  "<h2>Console export freshness</h2>", _export(pin, path, now),
                  '<p><a href="/jobs">Jobs</a> · <a href="/runs">Run history</a></p>'))
-    handler._send(200, console_layout.shell(NAV[0], "\n".join(body), active=NAV[0]))
+    handler._send(200, console_layout.shell("System health", "\n".join(body)))
     return True

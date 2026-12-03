@@ -37,6 +37,11 @@ COMMANDS = {
     "followups": "followup_clock",
     "next-steps": ("next_steps", "main"),
     "e2e-proof": ("e2e_proof", "main"),
+    "golive": ("golive_ledger", "main"),
+    "golive-next": ("golive_next", "main"),
+    "golive-record": ("golive_record", "main"),
+    "golive-gate": ("golive_gate", "main"),
+    "rehearse": ("rehearse", "main"),
     "project-init": ("project_init", "main"),
     "mail-drafts": ("mail_drafts", "main"),
     "mail-send": ("mail_send", "main"),
@@ -92,9 +97,11 @@ COMMANDS = {
     "comparison-worksheet": ("comparison_worksheet", "main"),
     "comparison-input": ("comparison_input", "main"),
     "quiescence-audit": ("quiescence_audit", "main"),
+    "writer-lease": ("writer_lease", "main"),
     "tracker-proposals": ("tracker_update_proposals", "main"),
     "units-diff": ("units_diff", "main"),
     "outcomes-diff": ("outcomes.changes", "main"),
+    "link-evidence": ("outcomes.link_evidence", "main"),
 }
 
 
@@ -110,6 +117,16 @@ def main():
         if not platform_status()["supported"]:
             require()
             return 2
+    # Worker-side admission (WP-19-1 slice 4), held for this process's lifetime. Exempt: the lease tool itself, and
+    # only `arrival mark-pending`, which must queue an arrival that comes in during a window instead of losing it.
+    exempt = args.command == "writer-lease" or (args.command == "arrival" and args.arguments[:1] == ["mark-pending"])
+    if not exempt:
+        from .writer_lease import EXIT_HELD, EXIT_INVALID, HELD, LeaseError, worker_admission
+        try:
+            worker_admission()
+        except LeaseError as error:
+            print(f"records {args.command}: {error.code}", file=sys.stderr)
+            return EXIT_HELD if error.code == HELD else EXIT_INVALID
     target = COMMANDS[args.command]
     module_name, function = target if isinstance(target, tuple) else (target, "main")
     module = importlib.import_module("." + module_name, __package__)

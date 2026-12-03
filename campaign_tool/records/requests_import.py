@@ -37,6 +37,7 @@ def _plan(db, rows):
         key = name.strip().casefold()
         ids_by_name[key].append(agency_id)
         names_by_id[agency_id] = key
+    held_refs = {ref.casefold() for (ref,) in db.execute("SELECT external_ref FROM requests WHERE external_ref IS NOT NULL")}
     agencies, requests = [], []
     for row in rows:
         name, ref = row["agency"], row["request_id"]
@@ -63,6 +64,9 @@ def _plan(db, rows):
         # An existing agency-scoped reference may use a different canonical ID.
         if db.execute("SELECT 1 FROM requests WHERE agency_id=? AND external_ref=?", (agency_id, ref)).fetchone():
             continue
+        # The same reference held elsewhere (another agency, or another spelling) is a duplicate, not a new request.
+        if ref.casefold() in held_refs:
+            raise ValueError(f"tracker_row_{number}:external_ref_conflict")
         requests.append((ref, agency_id, ref, row.get("submitted_at") or None, row.get("status") or "unknown"))
     return agencies, requests
 
