@@ -349,17 +349,21 @@ class RealConsoleTests(unittest.TestCase):
                 server.server_close()
                 handle.cleanup()
 
-    def test_a_real_console_shows_the_passage_and_question_but_no_page_for_the_proposal_id(self):
-        # Contract: the tour reads what the real admin console serves. Bug caught: a stage 11 proposal id counted as
-        # reachable because a short id happens to occur in some link target.
+    def test_real_console_shows_proposal_ids_passages_and_questions_on_documents(self):
+        # Contract: the real Documents view makes each sampled proposal reachable. Two IDs with a common prefix
+        # must be distinct evidence; displaying only one cannot satisfy the other (or an unknown proposal ID).
         from tests.records import test_console_documents as tcd
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp) / "project"
             tcd.build(project)
             path = project / "run-outputs" / tcd.RUN / "outcomes" / "gap-proposals.json"
             doc = json.loads(path.read_text())
+            ids = []
+            prefix = "a" * 12
             for n, prop in enumerate(doc["agencies"][0]["requests"][0]["proposals"]):
-                prop["proposal_id"] = "proposal-unique-%04d" % n
+                ident = prefix + format(n, "052x")
+                ids.append(ident)
+                prop["proposal_id"] = ident
             path.write_text(json.dumps(doc))
             run = tour_mod.select_run(project)
             found, _ = tour_mod.exhibits("11", project, run)
@@ -370,11 +374,20 @@ class RealConsoleTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 handle.cleanup()
-        status = {e["label"]: tour_mod.classify(e, pages)["status"] for e in found}
+        rows = {e["label"]: tour_mod.classify(e, pages) for e in found}
+        status = {label: row["status"] for label, row in rows.items()}
         self.assertTrue(pages.complete)
         self.assertEqual(status["gap proposal: the denial passage it cites"], tour_mod.NAVIGABLE)
         self.assertEqual(status["gap proposal: its review question"], tour_mod.NAVIGABLE)
-        self.assertEqual(status["gap proposal: its own proposal id"], tour_mod.MISSING)
+        proposal = "gap proposal: its own proposal id"
+        self.assertEqual(status[proposal], tour_mod.NAVIGABLE)
+        self.assertIn({"page": "/documents", "link_depth": 1}, rows[proposal]["shown_on"])
+        self.assertGreater(len(ids), 1)
+        self.assertEqual(next(e["tokens"] for e in found if e["label"] == proposal), ids)
+        for ident in ids:
+            self.assertNotIn(ident, json.dumps(rows))
+        unknown = {"label": proposal, "tokens": [prefix + "f" * 52], "expect": ("/documents",)}
+        self.assertEqual(tour_mod.classify(unknown, pages)["status"], tour_mod.MISSING)
         self.assertEqual(run, tcd.RUN)
 
 

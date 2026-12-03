@@ -10,8 +10,8 @@ from the stage's output files, never typed here) on the pages a person can reach
 
   NAVIGABLE         shown on a page reached by links from Home,
   PRESENT_UNLINKED  a page answers with it but no link from Home leads there,
-  MISSING_VIEW      no page in the tour shows it (an unknown stage 11 proposal id stays MISSING_VIEW until the console
-                    has a page for it; the tour never invents one),
+  MISSING_VIEW      no page in the tour shows it (a stage 11 proposal is looked for on Documents; the tour never
+                    invents a view for an absent ID),
   INCONCLUSIVE      the export identity could not be verified or the crawl ended before absence could be established.
 
 Controls: each console must serve its own verified project/run, another stage's unique identifiers must be absent,
@@ -121,9 +121,11 @@ def exhibits(stage, project, run_id):
                  ("/facts",), False)]
     elif stage == "11":
         props = load("outcomes", "gap-proposals.json")
-        rows = [("gap proposal: the denial passage it cites", [_phrase(q) for q in _uniq(_walk(props, "quote", []))[:3]], (), False),
-                ("gap proposal: its review question", [_phrase(q) for q in _uniq(_walk(props, "question", []))[:3]], (), False),
-                ("gap proposal: its own proposal id", [i[:12] for i in _uniq(_walk(props, "proposal_id", []))[:3]], (), True)]
+        documents = ("/documents",)
+        # Documents renders full proposal IDs. A shared prefix is not evidence of the same proposal.
+        rows = [("gap proposal: the denial passage it cites", [_phrase(q) for q in _uniq(_walk(props, "quote", []))[:3]], documents, False),
+                ("gap proposal: its review question", [_phrase(q) for q in _uniq(_walk(props, "question", []))[:3]], documents, False),
+                ("gap proposal: its own proposal id", _uniq(_walk(props, "proposal_id", []))[:3], documents, True)]
     elif stage == "12":
         items, timeline = load("outcomes", "received-items.json"), load("outcomes", "timeline.json")
         rows = [("received item: its own item id", [i[:12] for i in _uniq(_walk(items, "item_id", []))[:3]], (), True),
