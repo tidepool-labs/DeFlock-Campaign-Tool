@@ -273,6 +273,43 @@ class RuntimeUpgrade(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'NO_QUIET_WINDOW'):
                 upgrade.host.quiet(self.op.runtime, allow_pending_arrival=True)
 
+    def test_readback_accepts_a_lease_blocked_arrival_still_queuing(self):
+        timers = {f'records-{name}.timer': 700_000_000
+                  for name in ('run', 'health', 'backup-check', 'console-check')}
+        jobs = b'117 records-arrival.service start running\n'
+        arrival_state = {'ActiveState': 'activating', 'SubState': 'start',
+                         'NeedDaemonReload': 'no', 'DropInPaths': ''}
+
+        def props(unit, *names):
+            if unit == 'records-arrival.path':
+                return {'SubState': 'running'}
+            if unit == 'records-arrival.service':
+                return {name: arrival_state[name] for name in names}
+            return {'ActiveState': 'inactive', 'SubState': 'dead',
+                    'NeedDaemonReload': 'no', 'DropInPaths': ''}
+
+        def systemctl(args):
+            if args[2] == 'list-jobs':
+                return jobs
+            return json.dumps([{'unit': unit, 'next': deadline} for unit, deadline in timers.items()]).encode()
+
+        with (patch.object(upgrade.host, 'props', props), patch.object(upgrade.host, 'call', systemctl),
+              patch.object(upgrade.host.time, 'time', return_value=0)):
+            with self.assertRaisesRegex(ValueError, 'ACTIVE_RECORDS_JOB'):
+                upgrade.host.quiet(self.op.runtime)
+            self.assertEqual(upgrade.host.quiet(self.op.runtime, allow_pending_arrival=True), timers)
+            for extra in (b'118 records-run.service start waiting\n', b'118 records-arrival.service stop running\n'):
+                jobs += extra
+                with self.assertRaisesRegex(ValueError, 'ACTIVE_RECORDS_JOB'):
+                    upgrade.host.quiet(self.op.runtime, allow_pending_arrival=True)
+                jobs = jobs[:-len(extra)]
+            for override in ({'ActiveState': 'failed', 'SubState': 'failed'}, {'DropInPaths': '/synthetic/override'}):
+                original = arrival_state.copy()
+                arrival_state.update(override)
+                with self.assertRaisesRegex(ValueError, 'SERVICE_NOT_CLEAN:arrival'):
+                    upgrade.host.quiet(self.op.runtime, allow_pending_arrival=True)
+                arrival_state = original
+
     def test_partial_undo_recovers_candidate_under_all_locks_without_render(self):
         # An error after an atomic replace must not release a mixed pair.
         receipt = self.install()

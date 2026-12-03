@@ -122,14 +122,24 @@ def check_source(profile, head, rows, lease, held):
 
 
 def quiet(runtime, *, allow_pending_arrival=False):
-    jobs = call(['systemctl', '--user', 'list-jobs', '--no-legend']).decode()
-    need(not re.search(r'\brecords-[\w-]+\.(service|path|timer)\b', jobs), 'ACTIVE_RECORDS_JOB')
+    jobs = call(['systemctl', '--user', 'list-jobs', '--no-legend', '--no-pager']).decode().splitlines()
+    for job in jobs:
+        # Only the post-restart readback, while holding the exclusive lease,
+        # may overlap a normal start of the arrival oneshot. It can queue
+        # work but cannot enter the records stages until the lease is free.
+        if allow_pending_arrival and job.split()[1:3] == ['records-arrival.service', 'start']:
+            continue
+        need(not re.search(r'\brecords-[\w-]+\.(service|path|timer)\b', job), 'ACTIVE_RECORDS_JOB')
     names = ('run', 'arrival', 'health', 'backup-check', 'console-check')
     for name in names:
         p = props('records-' + name + '.service', 'ActiveState', 'SubState', 'NeedDaemonReload', 'DropInPaths')
-        need(p == {'ActiveState': 'inactive', 'SubState': 'dead', 'NeedDaemonReload': 'no', 'DropInPaths': ''},
-             'SERVICE_NOT_CLEAN:' + name)
-    need(props('records-arrival.path', 'SubState')['SubState'] == 'waiting', 'ARRIVAL_STATE')
+        states = {('inactive', 'dead')}
+        if allow_pending_arrival and name == 'arrival':
+            states.add(('activating', 'start'))
+        need((p['ActiveState'], p['SubState']) in states and p['NeedDaemonReload'] == 'no'
+             and p['DropInPaths'] == '', 'SERVICE_NOT_CLEAN:' + name)
+    path_states = ('waiting', 'running') if allow_pending_arrival else ('waiting',)
+    need(props('records-arrival.path', 'SubState')['SubState'] in path_states, 'ARRIVAL_STATE')
     timers = json.loads(call(['systemctl', '--user', 'list-timers', '--all', 'records-*', '--output=json']))
     deadlines = {r['unit']: r['next'] for r in timers}
     need(set(deadlines) == {'records-' + n + '.timer' for n in names if n != 'arrival'} and
@@ -151,9 +161,13 @@ def observe(profile, pair, head, side, lease, *, allow_pending_arrival=False):
     need(console['SubState'] == 'running' and re.fullmatch(r'[0-9a-f]{32}', console['InvocationID'])
          and console['WorkingDirectory'] == str(cwd) and (Path('/proc') / console['MainPID'] / 'cwd').resolve() == cwd,
          'CONSOLE_IDENTITY')
-    for name in ('records-run.service', 'records-arrival.service'):
-        cmd = props(name, 'ExecStart')['ExecStart'].partition('argv[]=')[2].partition(' ;')[0].split()
-        need(cmd[:2] == ['/bin/sh', str(pair.live[NAMES[0]])], 'WRONG_RUNTIME')
+    def command(unit):
+        return unit['ExecStart'].partition('argv[]=')[2].partition(' ;')[0].split()
+
+    invoke = ['/bin/sh', str(pair.live[NAMES[0]])]
+    need(command(props('records-run.service', 'ExecStart'))[:2] == invoke, 'WRONG_RUNTIME')
+    arrival_unit = props('records-arrival.service', 'ExecStart', 'Type')
+    need(arrival_unit['Type'] == 'oneshot' and command(arrival_unit) == invoke + ['--arrival'], 'WRONG_RUNTIME')
     from campaign_tool.records import golive_pair
     result = golive_pair.inspect(pair.live[NAMES[0]], pair.live[NAMES[1]])
     need(result['engines'] == ['engine-' + head] and result['consistent'], 'PAIR_MISMATCH')
