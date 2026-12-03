@@ -79,8 +79,9 @@ def _day(value):
         return None
 
 
-def read_tracker(path, *, skip_blank=True):
-    """Missing is a coverage gap; unreadable/malformed is an error, never empty."""
+def read_tracker(path, *, skip_blank=True, extra=None):
+    """Missing is a coverage gap; unreadable/malformed is an error, never empty. ``extra`` (field -> aliases) maps
+    further columns for one caller only; the register itself never passes it."""
     try:
         path = checked_path(path, existing=False)
         if path.exists() and not stat.S_ISREG(path.lstat().st_mode):
@@ -97,13 +98,13 @@ def read_tracker(path, *, skip_blank=True):
     if not names or len(set(normalized)) != len(names):
         raise ValueError("tracker_header_invalid")
     mapping = {}
-    for field, aliases in COLUMNS.items():
+    for field, aliases in {**COLUMNS, **(extra or {})}.items():
         matches = [names[i] for i, name in enumerate(normalized) if name in aliases]
         if len(matches) > 1:
             raise ValueError("tracker_column_ambiguous:" + field)
         if matches:
             mapping[field] = matches[0]
-    gaps = ["tracker_column_missing:" + f for f in ("agency", "request_id") if f not in mapping]
+    gaps = ["tracker_column_missing:" + f for f in ("agency", "request_id", *(extra or {})) if f not in mapping]
     output = []
     for number, row in enumerate(reader, 2):
         if number > MAX_ROWS + 1:
@@ -336,7 +337,7 @@ def answer_arrived(deliveries, occurrences, mail_rows, start, determination_text
 
 
 def build_register(data, tracker=(), *, as_of, gaps=(), holiday=("absent", frozenset(), None)):
-    """``holiday`` is read_holidays' result; absent leaves every output byte-identical to the legacy register."""
+    """``holiday`` is read_holidays' result; absent leaves the default clock and omits holiday metadata."""
     today = _day(as_of)
     if today is None:
         raise ValueError("as_of_invalid")
@@ -387,7 +388,12 @@ def build_register(data, tracker=(), *, as_of, gaps=(), holiday=("absent", froze
             issues.append("holiday_list_invalid")
         clock = deadline(row, today, issues, holidays)
         promise = promised(row, today, issues)
-        started = _day(row.get("received_at")) or _day(row.get("submitted_at"))
+        submitted = _day(row.get("submitted_at"))
+        started = _day(row.get("received_at")) or submitted
+        # Admit explicit submission separately without changing the legacy clock input.
+        if submitted and (submitted > today or "source_conflict:submitted_at" in issues
+                          or "tracker_identity_unresolved" in issues):
+            submitted = None
         deliveries = []
         for oid, occurrence in sorted(occurrences.items()):
             if row["ledger_id"] is None or row["ledger_id"] not in members[oid]:
@@ -398,7 +404,7 @@ def build_register(data, tracker=(), *, as_of, gaps=(), holiday=("absent", froze
                                "mail": [{"id": m["id"], "received_at": m["received_at"], "subject": _subject(m)}
                                         for m in messages.get(occurrence["original_sha256"], [])]})
         arrival = answer_arrived(deliveries, occurrences, data["mail_messages"], started,
-                                 _text(row.get("determination_at")))
+                                 clock["determination_at"])
         if arrival["state"] == "unknown":
             issues.append("arrival_unresolved")
         asked = row.get("asked") or "Unknown — request scope not recorded"
@@ -434,6 +440,7 @@ def build_register(data, tracker=(), *, as_of, gaps=(), holiday=("absent", froze
                        "production_at": row.get("production_at"), "withheld": withheld, "missing": missing,
                        "status": row.get("status") or "unknown", "deadline": clock,
                        "promised": promise, "request_date": started.isoformat() if started else None,
+                       "submitted_at": submitted.isoformat() if submitted else None,
                        "answer_arrived": arrival,
                        "next_action": action, "action_reason": reason,
                        "sources": row["sources"], "issues": sorted(set(issues)), "fulfillment": "not_assessed"})
