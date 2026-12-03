@@ -1,0 +1,140 @@
+"""Attended, user-level switch for an already leased records runtime; never a first install."""
+
+import argparse
+
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import sys
+
+# Support python -I -B; load only this checkout's provisioned code.
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parents[1])]
+from upgrade_files import NAMES, Pair, exclusion, identity, need, plain_dir, put, stamp, verified_json
+import upgrade_host as host
+
+
+class Upgrade:
+    def __init__(self, filename, pin):
+        self.profile_pin = pin
+        p = self.profile = verified_json(filename, pin)
+        keys = {'runtime', 'units', 'lease', 'fence', 'render', 'backups', 'export', 'checkouts',
+                'container_user', 'container_python', 'port', 'old', 'candidate', 'pins', 'pins_sha256'}
+        need(set(p) == keys and all(re.fullmatch(r'[0-9a-f]{40}', p[k]) for k in ('old', 'candidate'))
+             and p['old'] != p['candidate'] and type(p['port']) is int and 0 < p['port'] < 65536,
+             'PROFILE_SHAPE')
+        need(re.fullmatch(r'[a-z_][a-z0-9_-]*', p['container_user']) and p['container_user'] != 'root'
+             and Path(p['container_python']).is_absolute(), 'SERVICE_USER')
+        self.old, self.new = p['old'], p['candidate']
+        manifest = verified_json(Path(p['pins']), p['pins_sha256'])
+        need((manifest['old'], manifest['candidate']) == (self.old, self.new), 'PINNED_RELEASE_MISMATCH')
+        self.runtime, self.lease, self.fence, self.backups = map(Path, (p['runtime'], p['lease'], p['fence'], p['backups']))
+        plain_dir(self.backups)
+        need(self.fence.name == 'INSTALL.lock' and self.lease.name == 'records-writer.lease', 'EXCLUSION_PATH')
+        self.locks = (self.runtime / 'run-records.lock', self.lease, self.runtime / 'decisions/decisions.lock')
+        self.journal = self.runtime / 'decisions/decisions.jsonl'
+        self.pair = Pair(self.runtime, Path(p['units']), Path(p['render']), manifest['six_files'])
+
+    def sources(self, base, candidate, held):
+        for head, rows in ((self.old, base), (self.new, candidate)):
+            wrapper = rows[NAMES[0]][0]
+            need(host.setting(wrapper, 'RUNTIME_DIR') == str(self.runtime), 'RUNTIME_PATH')
+            host.check_source(self.profile, head, rows, self.lease, held)
+        need(host.setting(base[NAMES[0]][0], 'WRITER_LEASE_CONTAINER') ==
+             host.setting(candidate[NAMES[0]][0], 'WRITER_LEASE_CONTAINER'), 'LEASE_MAPPING_CHANGED')
+
+    def observe(self, head, side):
+        return host.observe(self.profile, self.pair, head, side, self.lease)
+
+    def reload(self, head, side, before, anchor):
+        host.reload_console(self.profile, self.pair, head, side, before, anchor, self.lease)
+
+    def check(self, held=False):
+        base = self.pair.capture(self.pair.live, 'old')
+        new = self.pair.capture(self.pair.candidate, 'candidate')
+        self.sources(base, new, held)
+        return self.observe(self.old, 'old')
+
+    def install(self, attended, rehearsal):
+        # Expensive image qualification before and again inside the quiet window;
+        # do not consume time in a live window if a known prerequisite is absent.
+        previous = self.check()
+        with exclusion(self.fence, self.locks) as safe:
+            before, anchor = self.check(held=True)
+            need(previous == (before, anchor), 'PREFLIGHT_MOVED')
+            base = self.pair.capture(self.pair.live, 'old')
+            new = self.pair.capture(self.pair.candidate, 'candidate')
+            gate = host.admission(self.pair, self.profile, self.new, before, attended, rehearsal)
+            folder = self.backups / ('upgrade-' + stamp())
+            stored = dict(profile=self.profile_pin, state=anchor)
+            pin = self.pair.save(folder, base, stored)
+            put(folder / 's5-engine-switch.json', (json.dumps(gate, sort_keys=True).encode(), 0o600, os.getgid()), None)
+            need(self.pair.backup(folder, pin) == (base, stored), 'BACKUP_NOT_ARMED')
+            need(self.observe(self.old, 'old') == (before, anchor), 'STATE_CHANGED_BEFORE_WRITE')
+            print(json.dumps({'backup': folder.name, 'manifest_sha256': pin}), flush=True)
+            safe[0] = False
+            try:
+                self.pair.replace(base, new)
+                self.reload(self.new, 'candidate', before, anchor)
+            except BaseException:
+                need(identity(self.lease) == anchor['lease'] and identity(self.journal) == anchor['journal'],
+                     'UNVERIFIED_RESTORE_HISTORY')
+                current = host.props(NAMES[-1], 'InvocationID')['InvocationID']
+                self.pair.restore(folder, pin, partial=True)
+                self.reload(self.old, 'old', current, anchor)
+                safe[0] = True
+                raise ValueError('INSTALL_FAILED_RESTORE_VERIFIED') from None
+            safe[0] = True
+            return {'state': 'INSTALLED', 'head': self.new, 'backup': folder.name, 'manifest_sha256': pin}
+
+    def undo(self, name, digest):
+        need(re.fullmatch(r'upgrade-\d{8}T\d{12}Z', name) and re.fullmatch(r'[0-9a-f]{64}', digest), 'UNDO_ARGUMENTS')
+        folder = self.backups / name
+        with exclusion(self.fence, self.locks) as safe:
+            base, stored = self.pair.backup(folder, digest)
+            new = self.pair.capture(self.pair.live, 'candidate')
+            self.sources(base, new, True)
+            before, state = self.observe(self.new, 'candidate')
+            need(stored == dict(profile=self.profile_pin, state=state), 'UNDO_BASELINE_DRIFT')
+            safe[0] = False
+            self.pair.restore(folder, digest, partial=False)
+            self.reload(self.old, 'old', before, state)
+            safe[0] = True
+            return {'state': 'RESTORED', 'head': self.old}
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    p.add_argument('--profile', type=Path, required=True)
+    p.add_argument('--profile-sha256', required=True)
+    sub = p.add_subparsers(dest='command', required=True)
+    sub.add_parser('check')
+    i = sub.add_parser('install'); i.add_argument('--attended', type=Path, required=True)
+    i.add_argument('--rehearsal', type=Path, required=True)
+    u = sub.add_parser('undo'); u.add_argument('backup_name'); u.add_argument('manifest_sha256')
+    args = p.parse_args(argv)
+    os.umask(0o077)
+    def stop(_sig, _frame):
+        raise InterruptedError('INTERRUPTED')
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
+    try:
+        need(sys.flags.isolated and sys.dont_write_bytecode and os.getuid() != 0, 'REQUIRE_USER_ISOLATED_NO_BYTECODE')
+        op = Upgrade(args.profile, args.profile_sha256)
+        if args.command == 'check':
+            op.check(); result = {'state': 'PRECHECK_ONLY', 'head': op.new}
+        elif args.command == 'install':
+            result = op.install(args.attended, args.rehearsal)
+        else:
+            result = op.undo(args.backup_name, args.manifest_sha256)
+    except Exception as exc:
+        # No command stderr, private filenames, rendered settings or JSON bodies.
+        code = str(exc) if isinstance(exc, ValueError) and re.fullmatch(r'[A-Z][A-Z_0-9]+(:[\w.-]+)?', str(exc)) else type(exc).__name__
+        print(json.dumps({'state': 'REFUSED_OR_INTERRUPTED', 'code': code})); return 2
+    print(json.dumps(result)); return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

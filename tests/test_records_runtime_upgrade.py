@@ -1,0 +1,150 @@
+"""Private rendered bytes never enter this suite. Exercise real file replacement and flock."""
+
+from contextlib import redirect_stdout
+import fcntl
+import io
+import importlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+TOOLS = Path(__file__).resolve().parents[1] / 'deploy/records-runtime'
+previous = sys.path[:]
+try:
+    sys.path.insert(0, str(TOOLS))
+    upgrade = importlib.import_module('upgrade')
+    files = importlib.import_module('upgrade_files')
+finally:
+    sys.path[:] = previous
+
+
+class RuntimeUpgrade(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        r = self.root
+        for d in ('runtime', 'runtime/targets', 'runtime/decisions', 'units', 'render', 'backups'):
+            (r / d).mkdir(mode=0o700)
+        config: dict = {k: str(r / k) for k in ('runtime', 'units', 'render', 'backups', 'export', 'checkouts', 'pins')}
+        config.update(old='a' * 40, candidate='b' * 40, lease=str(r / 'records-writer.lease'),
+                      fence=str(r / 'INSTALL.lock'), port=1234, container_user='worker', container_python='/bin/python3')
+        pins = {}
+        self.old, self.new = {}, {}
+        for i, name in enumerate(files.NAMES):
+            mode = (0o700, 0o600, 0o600, 0o600, 0o600, 0o644)[i]
+            a = (f'old fixture {i}\n'.encode(), mode, os.getgid())
+            b = (f'new separately rendered body {i}\n'.encode(), mode, os.getgid())
+            path = [r / 'runtime' / name, r / 'runtime/targets' / name, r / 'units' / name][min(i, 2)]
+            files.put(path, a, None); files.put(r / 'render' / name, b, None)
+            self.old[name], self.new[name] = a, b
+            pins[name] = {'old': files.digest(a[0]), 'candidate': files.digest(b[0]), 'mode': oct(mode)}
+        doc = dict(old=config['old'], candidate=config['candidate'], six_files=pins)
+        (r / 'pins').write_text(json.dumps(doc))
+        config['pins_sha256'] = files.digest((r / 'pins').read_bytes())
+        (r / 'profile').write_text(json.dumps(config))
+        self.op = upgrade.Upgrade(r / 'profile', files.digest((r / 'profile').read_bytes()))
+        for lock in self.op.locks:
+            lock.touch(mode=0o600)
+        self.op.journal.touch(mode=0o600)
+        self.ids = [files.identity(p) for p in self.op.locks]
+        self.call_trace = []
+
+        self.patch(self.op, 'sources', lambda *unused: None)
+        self.patch(upgrade.host, 'admission', lambda *unused: self.excluded())
+        self.patch(upgrade.host, 'props', lambda *_: {'InvocationID': 'fixture'})
+        self.patch(self.op, 'observe', self.observe)
+        self.patch(self.op, 'reload', self.reload)
+
+    def patch(self, obj, name, value):
+        mock = patch.object(obj, name, value); mock.start(); self.addCleanup(mock.stop)
+
+    def excluded(self):
+        self.assertTrue(self.op.fence.is_dir())
+        for path in self.op.locks:
+            with path.open('rb') as second:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(second, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+    def observe(self, head, side):
+        self.op.pair.capture(self.op.pair.live, side)
+        return head, {'lease': files.identity(self.op.lease), 'journal': files.identity(self.op.journal)}
+
+    def reload(self, head, side, previous, state):
+        self.excluded()
+        self.assertEqual(self.observe(head, side)[1], state)
+        self.call_trace.append(side)
+
+    def install(self):
+        with redirect_stdout(io.StringIO()):
+            return self.op.install(self.root / 'unused', self.root / 'unused')
+
+    def tearDown(self):
+        for path, original in zip(self.op.locks, self.ids):
+            if path.exists():
+                self.assertEqual(files.identity(path), original)
+
+    def test_rendered_six_files_install_and_undo_without_render_tree(self):
+        receipt = self.install()
+        self.assertEqual(self.op.pair.capture(self.op.pair.live, 'candidate'), self.new)
+        (self.root / 'render').rename(self.root / 'render-offline')
+        self.op.undo(receipt['backup'], receipt['manifest_sha256'])
+        self.assertEqual(self.op.pair.capture(self.op.pair.live, 'old'), self.old)
+        self.assertEqual(self.call_trace, ['candidate', 'old'])
+        self.assertFalse(self.op.fence.exists())
+
+    def test_existing_reader_busy_or_missing_lease_never_creates_backup_or_lease(self):
+        with self.op.lease.open('rb') as held:
+            fcntl.flock(held, fcntl.LOCK_SH)
+            with self.assertRaises(BlockingIOError):
+                self.install()
+        self.op.lease.rename(self.root / 'held-aside')
+        with self.assertRaises(FileNotFoundError):
+            self.install()
+        self.assertFalse(self.op.lease.exists())
+        self.assertEqual(list(self.op.backups.iterdir()), [])
+
+    def test_each_partial_replace_recovers_exact_bytes_and_modes_with_lease_held(self):
+        real = files.put
+        for cut in files.NAMES:
+            def fail_after(path, row, before):
+                real(path, row, before)
+                if path == self.op.pair.live[cut] and row == self.new[cut]:
+                    raise OSError('synthetic interruption')
+            with self.subTest(cut=cut), patch.object(files, 'put', fail_after):
+                with self.assertRaisesRegex(ValueError, 'INSTALL_FAILED_RESTORE_VERIFIED'):
+                    self.install()
+                self.assertEqual(self.op.pair.capture(self.op.pair.live, 'old'), self.old)
+                self.assertFalse(self.op.fence.exists())
+
+    def test_unverified_service_restore_keeps_install_fence(self):
+        with patch.object(self.op, 'reload', side_effect=OSError):
+            with self.assertRaises(OSError):
+                self.install()
+        self.assertTrue(self.op.fence.is_dir())
+        self.assertEqual(self.op.pair.capture(self.op.pair.live, 'old'), self.old)
+
+    def test_late_undo_refuses_changed_history_and_corrupted_backup_before_first_write(self):
+        receipt = self.install()
+        backup, pin = receipt['backup'], receipt['manifest_sha256']
+        with self.assertRaisesRegex(ValueError, 'METADATA_PIN'):
+            self.op.undo(backup, '0' * 64)
+        self.op.journal.write_bytes(b'synthetic subsequent decision')
+        with self.assertRaisesRegex(ValueError, 'UNDO_BASELINE_DRIFT'):
+            self.op.undo(backup, pin)
+        (self.op.backups / backup / files.NAMES[-1]).write_bytes(b'corrupt fixture')
+        with self.assertRaisesRegex(ValueError, 'SIX_FILE_DRIFT'):
+            self.op.undo(backup, pin)
+        self.assertEqual(self.op.pair.capture(self.op.pair.live, 'candidate'), self.new)
+        self.assertFalse(self.op.fence.exists())
+
+    def test_wrong_render_or_pin_only_wrapper_is_not_installable(self):
+        (self.root / 'render' / files.NAMES[0]).write_bytes(self.old[files.NAMES[0]][0])
+        with self.assertRaisesRegex(ValueError, 'SIX_FILE_DRIFT'):
+            self.install()
+        self.assertEqual(list(self.op.backups.iterdir()), [])
+        self.assertEqual(self.op.pair.capture(self.op.pair.live, 'old'), self.old)

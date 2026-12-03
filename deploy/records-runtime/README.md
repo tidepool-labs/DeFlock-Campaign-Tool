@@ -39,6 +39,7 @@ Files
   downloads (PORTAL-ARGV-1), same generator; see "Portal download plan" below.
   Nothing selects it by default.
 - `render.py`: fail-closed renderer for all of the above.
+- `upgrade.py`: [attended six-file upgrade and undo](upgrade.md) for an existing leased runtime; not used by the renderer or scheduler.
 - Engine side: `campaign_tool/records/run_orchestrator.py`,
   `schemas/records-run-report-v1.json`, `schemas/records-stage-result-v1.json`.
 
