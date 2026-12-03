@@ -342,6 +342,8 @@ def main(argv=None):
         for entry in entries:
             if entry.get("kind") == cj.FINDING_KIND:
                 result = "ANALYSIS_TICK_REQUIRED"  # DF2007-06: left for `records analysis-tick --from-journal`; never receipted here
+            elif entry.get("kind") == cj.MODEL_LINK_KIND:
+                result = "MODEL_LINK_DEFERRED"  # compatibility reader only; do not write an intent or final receipt
             elif entry.get("action") == cj.REDACTION_ACTION:
                 result = "SIGNOFF_APPLY_REQUIRED"  # DF2007-08: left for `tools/flock_redact.py signoff-apply`; never receipted here
             elif entry["entry_id"] in done:
