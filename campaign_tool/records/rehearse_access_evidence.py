@@ -22,11 +22,11 @@ def _interpret(exposed):
     host = "console.invalid"
     lines = ["ACCESS CHECK"]
     failures = 0
-    for scheme, method, path, _, _ in edge._probes():
+    for scheme, method, path, _, _, phase in edge._probes():
         status = 200 if exposed and method == "GET" and path == "/board" else 403
         verdict = edge.judge("access", host, scheme, path, status, {})
         shown = path if scheme == "https" else "http://" + host + path
-        lines.append(f"{method} {shown} {status} - {verdict}")
+        lines.append(f"{method} {shown} [{phase}] {status} - {verdict}")
         failures += verdict == "FAIL"
     lines.append(f"FAIL {failures} probes" if failures else "PASS")
     return adapter.records("\n".join(lines).encode(), _CLOCK, _CLOCK)

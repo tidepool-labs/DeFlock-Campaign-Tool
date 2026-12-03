@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -96,7 +97,7 @@ class AccessSweepEvidenceTests(unittest.TestCase):
 
             with self.subTest(target=target):
                 text = sweep(redirect)
-                self.assertRegex(lines_of(text)[1], r"^GET / 302 \S+ FAIL$")
+                self.assertRegex(lines_of(text)[1], r"^GET / \[anonymous HTTPS\] 302 \S+ FAIL$")
                 self.assertRegex(lines_of(text)[-1], r"^FAIL [1-9][0-9]* probes$")
                 raw = blob(text)
                 self.assertEqual(adapter.records(raw, OBSERVED, NOW), expected(raw, "fail", ["ACCESS_SWEEP_FAILED"]))
@@ -113,14 +114,14 @@ class AccessSweepEvidenceTests(unittest.TestCase):
             with self.subTest(status=status, location=location):
                 text = sweep(refuse)
                 self.assertEqual(lines_of(text)[-1], "PASS")
-                self.assertRegex(lines_of(text)[1], rf"^GET / {status} \S+ ok$")
+                self.assertRegex(lines_of(text)[1], rf"^GET / \[anonymous HTTPS\] {status} \S+ ok$")
                 raw = blob(text)
                 self.assertEqual(adapter.records(raw, OBSERVED, NOW), expected(raw))
 
     def test_c5_ok_line_the_sweep_never_prints_is_refused(self):
         """C5: `ok` on an error, a 200 or a redirect with a widened host is refused; a 403 line keeps any host."""
         lines = lines_of(sweep())
-        method_path = lines[1].split(" ", 2)[:2]
+        method_path = [lines[1].rsplit(" ", 3)[0]]  # method, path and phase label
         for label, tail in {"error": "ERR:timeout - ok", "ok200": "200 - ok", "redirect-ipv6": "302 ::1 ok",
                             "redirect-words": "302 team.cloudflareaccess.com extra ok"}.items():
             with self.subTest(case=label):
@@ -149,6 +150,7 @@ class AccessSweepEvidenceTests(unittest.TestCase):
         statuses = (200, 204, 301, 302, 303, 307, 308, 400, 401, 403, 404, 500)
         for at, scheme in ((https_at, "https"), (http_at, "http")):
             method, shown = lines[at].split(" ")[:2]
+            prefix = lines[at].rsplit(" ", 3)[0]  # method, path and phase label
             path = shown if scheme == "https" else shown[len("http://" + HOST):]
             locations = (None, f"https://{access}/x", f"http://{access}/x", f"https://{HOST}{path}",
                          f"https://{HOST}/elsewhere", f"http://{HOST}{path}", "https://other.example/",
@@ -169,7 +171,7 @@ class AccessSweepEvidenceTests(unittest.TestCase):
             self.assertEqual(("301", HOST) in can_ok, scheme == "http")
             for status, host in sorted(seen):
                 with self.subTest(scheme=scheme, status=status, host=host):
-                    bent = f"{method} {shown} {status} {host} ok"
+                    bent = f"{prefix} {status} {host} ok"
                     raw = blob("\n".join([*lines[:at], bent, *lines[at + 1:]]) + "\n")
                     if (status, host) in can_ok:
                         self.assertEqual(adapter.records(raw, OBSERVED, NOW), expected(raw))
@@ -180,7 +182,7 @@ class AccessSweepEvidenceTests(unittest.TestCase):
         """C5 (t_0b3a427d): the sweep prints FAIL for 301/307/308 on an https probe, so such an `ok` line is refused,
         whatever the host; 302/303 `ok` needs an Access host and `?`/`-` hosts never pass a redirect."""
         lines = lines_of(sweep())
-        method_path = lines[1].split(" ", 2)[:2]
+        method_path = [lines[1].rsplit(" ", 3)[0]]  # method, path and phase label
         access = "team" + console_edge_smoke.ACCESS_SUFFIX
         for tail in (f"301 {access} ok", f"307 {access} ok", f"308 {access} ok", f"301 {HOST} ok", f"308 {HOST} ok",
                      f"302 {HOST} ok", f"303 {HOST} ok", "302 ? ok", "302 - ok", "301 - ok"):
@@ -215,7 +217,7 @@ class AccessSweepEvidenceTests(unittest.TestCase):
     def test_c2_probe_count_comes_from_the_current_code(self):
         """C2: A sweep that gains a probe makes the old transcript stale-by-version; a literal count would not notice."""
         old = blob(sweep())
-        extra = ("https", "GET", "/new-page", None, {})
+        extra = ("https", "GET", "/new-page", None, {}, "anonymous HTTPS")
         with patch.object(console_edge_smoke, "_probes", return_value=[*console_edge_smoke._probes(), extra]):
             self.assertEqual(refusal(old), "ACCESS_SWEEP_PROBE_COUNT")
             self.assertEqual(adapter.records(blob(sweep()), OBSERVED, NOW)["result"], "pass")
@@ -228,7 +230,9 @@ class AccessSweepEvidenceTests(unittest.TestCase):
         renamed = [lines[0], *[line.replace(" /board ", " /boards ", 1) for line in lines[1:-1]], lines[-1]]
         swapped = [lines[0], lines[2], lines[1], *lines[3:]]
         wrong_method = [lines[0], lines[1].replace("GET", "HEAD", 1), *lines[2:]]
-        for case in (renamed, swapped, wrong_method):
+        # A junk-round row relabelled as the anonymous round would let one round's result stand in for the other.
+        wrong_phase = [line.replace("[synthetic-junk HTTPS]", "[anonymous HTTPS]") for line in lines]
+        for case in (renamed, swapped, wrong_method, wrong_phase):
             with self.subTest(first=case[1][:14]):
                 self.assertEqual(refusal(blob("\n".join(case) + "\n")), "ACCESS_SWEEP_PROBE_SET")
 
@@ -242,6 +246,7 @@ class AccessSweepEvidenceTests(unittest.TestCase):
             "isolation verdict": [lines[0], lines[1].replace(" ok", " unreachable"), *lines[2:]],
             "bad status": [lines[0], lines[1].replace(" 302 ", " 3o2 ", 1), *lines[2:]],
             "blank line": [*lines[:3], "", *lines[4:]],
+            "no phase label": [re.sub(r" \[[^]]*\]", "", line) for line in lines],
         }
         for label, case in bad.items():
             with self.subTest(case=label):
