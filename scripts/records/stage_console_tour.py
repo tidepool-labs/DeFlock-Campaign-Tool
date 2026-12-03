@@ -15,7 +15,7 @@ from the stage's output files, never typed here) on the pages a person can reach
   INCONCLUSIVE      the export identity could not be verified or the crawl ended before absence could be established.
 
 Controls: each console must serve its own verified project/run, another stage's unique identifiers must be absent,
-and an unknown draft id must not open a draft. A missing view is a finding about the console, not a failure. Exit
+and an unknown draft id must return the known draft-free rejection page. A missing view is a finding, not a failure. Exit
 0 = controls pass, 1 = a failed or inconclusive control, 2 = usage, unreadable input or refused engine/output.
 
 Display aid only: loopback, read-only, nothing sent, no sign-in probe, no console or evaluator edit, no index write.
@@ -59,7 +59,7 @@ NOTE = ("Review aid on sandbox data; loopback, read-only, nothing sent. The stag
         "and non-review endpoints. A missing view is a finding within this scope, not a stage failure. Human findings "
         "stay blank; this is not acceptance.")
 Crawl = namedtuple("Crawl", "pages complete")
-Console = namedtuple("Console", "fetch identity")
+Console = namedtuple("Console", "fetch identity safe_404", defaults=(None,))
 
 
 class Refused(Exception):
@@ -182,6 +182,18 @@ def make_fetch(port):
     return fetch
 
 
+def _safe_404(pin):
+    """Expected whole response from fixed copy and verified export metadata, never from a fetched page or queue."""
+    from campaign_tool.records import admin_panel as ap, console_data_age, console_layout
+
+    page = console_layout.shell("Not found", '<h1>Not found</h1><p>%s</p><p><a href="/">Back to Home</a> '
+                                '<a href="/dashboard">Dashboard</a></p>' % ap.esc(ap.DETAIL[404]))
+    footer = '<footer class="muted"><p>Run %s, export %s, exported %s.</p></footer></main>' % (
+        ap.esc(pin.run_id), ap.esc(pin.name), ap.esc(pin.exported_at))
+    # The tour serves a single export with no run report. Age or layout drift may prevent a match, never prove one.
+    return console_data_age.insert(page.replace("</main>", footer, 1), pin=pin, now=ap.parse_as_of(None)[0])
+
+
 def console_view(server):
     """Pair the loopback reader with the verified pin from that same server's private, single-export root."""
     from campaign_tool.records import console_snapshot
@@ -190,7 +202,7 @@ def console_view(server):
     except console_snapshot.SnapshotError:
         pin = None
     identity = (pin.source_project_id, pin.run_id) if pin is not None else None
-    return Console(make_fetch(server.server_port), identity)
+    return Console(make_fetch(server.server_port), identity, _safe_404(pin) if pin is not None else None)
 
 
 def _markup(body):
@@ -320,10 +332,16 @@ def tour(stage_projects, consoles, runs, *, crawl_limit=PAGE_LIMIT):
         if status is None:
             control("unknown_draft_review", INCONCLUSIVE)
         else:
+            # An exhibit sample can prove presence, never absence. Compare the entire unnormalized response;
+            # attributes, comments and scripts are just as much a part of the returned page as its visible text.
+            safe = status == 404 and consoles["13"].safe_404 is not None and body == consoles["13"].safe_404
             text = _norm(body)
-            shows = any(t in text for e in own["13"][0] for t in e["tokens"])
-            ok = status in (400, 404, 409) and not shows
-            control("unknown_draft_review", "PASS" if ok else "FAIL", http=status, shows_any_draft=shows)
+            seen = any(t in text for e in own["13"][0] for t in e["tokens"])
+            if seen or status not in (400, 404, 409):
+                result = "FAIL"
+            else:
+                result = "PASS" if safe else INCONCLUSIVE
+            control("unknown_draft_review", result, http=status, shows_any_draft=True if seen else False if safe else None)
     receipt["result"] = "FAIL" if receipt["failed"] else (INCONCLUSIVE if receipt["inconclusive"] else "PASS")
     return receipt
 

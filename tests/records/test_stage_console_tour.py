@@ -58,7 +58,7 @@ def selected(made):
 def fake_consoles(made, runs, sites):
     # A healthy console can answer an expected review route even if it has no exhibit there.
     empty_views = dict.fromkeys(("/comparison", "/facts", "/documents", "/timeline", "/drafts"), "")
-    return {s: tour_mod.Console(site(pages, unlisted=empty_views), (approval_queue._project_id(made[s]), runs[s]))
+    return {s: tour_mod.Console(site(pages, unlisted=empty_views), (approval_queue._project_id(made[s]), runs[s]), "not found")
             for s, pages in sites.items()}
 
 
@@ -300,7 +300,7 @@ class TourTests(unittest.TestCase):
             # Require an actual rejection; a disconnected probe must not pass or abort the receipt.
             cases = ((200, "<p>draftthirteen1</p>", "FAIL"), (404, "<p>draftthirteen1</p>", "FAIL"),
                      (503, "unavailable", "FAIL"), (404, "not found", "PASS"),
-                     (None, "", "INCONCLUSIVE"))
+                     (409, "not found", "INCONCLUSIVE"), (None, "", "INCONCLUSIVE"))
             for status, body, result in cases:
                 with self.subTest(status=status, result=result):
                     def fetch(path):
@@ -317,6 +317,32 @@ class TourTests(unittest.TestCase):
                     self.assertEqual(receipt["result"], result)
                     if result == "FAIL":
                         self.assertIn("unknown_draft_review", receipt["failed"])
+
+    def test_unknown_draft_cannot_certify_unrecognized_rejection_bodies(self):
+        # A 404 can include draft content without exposing any of the sampled IDs.
+        with tempfile.TemporaryDirectory() as tmp:
+            made = projects(Path(tmp))
+            drafts = [{"event": "draft", "id": str(i) * 64,
+                       "snapshot": {"body": f"Synthetic rehearsal message {i}."}} for i in range(1, 5)]
+            write(made["13"] / "approvals/queue.jsonl", "".join(json.dumps(d) + "\n" for d in drafts))
+            runs = selected(made)
+            consoles = fake_consoles(made, runs, stage_sites())
+            good = consoles["13"].fetch
+            for label, body in (("body without ID", drafts[0]["snapshot"]["body"]),
+                                ("fourth draft", drafts[3]["id"]),
+                                ("hidden addition", "not found<!--" + drafts[3]["snapshot"]["body"] + "-->"),
+                                ("unrecognized", "Different error page")):
+                with self.subTest(label=label):
+                    def fetch(path):
+                        return (404, body) if path == "/review?id=" + tour_mod.UNKNOWN_DRAFT else good(path)
+
+                    consoles["13"] = consoles["13"]._replace(fetch=fetch)
+                    receipt = tour_mod.tour(made, consoles, runs)
+                    control = receipt["controls"]["unknown_draft_review"]
+                    self.assertEqual(control["result"], "INCONCLUSIVE")
+                    self.assertIsNone(control["shows_any_draft"])
+                    self.assertEqual(receipt["result"], "INCONCLUSIVE")
+                    self.assertNotIn(body, json.dumps(receipt) + tour_mod.render(receipt))
 
     def test_a_stage_output_with_nothing_to_look_for_is_refused(self):
         # Bug caught: an exhibit with no tokens reading as shown everywhere (or nowhere) without saying so.
@@ -362,6 +388,36 @@ class CliTests(unittest.TestCase):
 
 
 class RealConsoleTests(unittest.TestCase):
+    def test_real_unknown_draft_rejection_matches_only_the_complete_safe_page(self):
+        from tests.records import test_console_documents as tcd
+        with tempfile.TemporaryDirectory() as tmp:
+            made = projects(Path(tmp))
+            made["13"] = Path(tmp) / "export-project"
+            tcd.build(made["13"])
+            approval_queue.add_draft(made["13"], item_id="1" * 64, kind="reply-extension", agency_id="alpha-pd",
+                                     request_id="req-1", body="Synthetic export draft", evidence={}, source_run_id=tcd.RUN)
+            runs = selected(made)
+            consoles = fake_consoles(made, runs, stage_sites())
+            server, handle = tour_mod.serve(made["13"], runs["13"])
+            try:
+                real = tour_mod.console_view(server)
+                status, body = real.fetch("/review?id=" + tour_mod.UNKNOWN_DRAFT)
+                self.assertEqual(status, 404)
+                self.assertTrue(body and body == real.safe_404)
+                # Keep the rest of the crawl synthetic; exercise the real response and a one-comment mutation.
+                healthy = consoles["13"].fetch
+                for suffix, expected in (("", "PASS"), ("<!--synthetic addition-->", "INCONCLUSIVE")):
+                    def fetch(path):
+                        return (status, body + suffix) if path == "/review?id=" + tour_mod.UNKNOWN_DRAFT else healthy(path)
+
+                    consoles["13"] = real._replace(fetch=fetch)
+                    receipt = tour_mod.tour(made, consoles, runs)
+                    self.assertEqual(receipt["controls"]["unknown_draft_review"]["result"], expected)
+            finally:
+                server.shutdown()
+                server.server_close()
+                handle.cleanup()
+
     def test_run_name_order_disagrees_with_mtime_at_the_real_export_boundary(self):
         from tests.records import test_console_documents as tcd
         with tempfile.TemporaryDirectory() as tmp:
