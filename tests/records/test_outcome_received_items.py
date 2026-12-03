@@ -33,8 +33,10 @@ class ReceivedItemsTests(unittest.TestCase):
                                        FactSheetsTests.enroll, FactSheetsTests.tree)
 
     def setUp(self):
-        workspaces = Path(tempfile.gettempdir()) / "received-items" / "test-workspaces"
-        workspaces.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Own the workspace parents so cleanup cannot race a parallel test process.
+        root = self.enterContext(tempfile.TemporaryDirectory(prefix="received-items-"))
+        workspaces = Path(root) / "test-workspaces"
+        workspaces.mkdir(mode=0o700)
         self.temp = tempfile.TemporaryDirectory(prefix="received-", dir=workspaces)
         self.addCleanup(self.temp.cleanup)
         self.project = Path(self.temp.name)

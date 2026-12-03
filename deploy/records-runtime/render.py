@@ -68,6 +68,10 @@ MAIL_ARRIVAL_TEMPLATES = (("mail-arrival-stamp.sh.in", "mail-arrival-stamp.sh", 
 CONSOLE_BLOCK = re.compile(r"^# CONSOLE-EXPORT-BEGIN.*?^# CONSOLE-EXPORT-END\n", re.MULTILINE | re.DOTALL)
 # Nested inside it: rendered only when DECISIONS_DIR (the host journal directory of `records panel --decisions-dir`) is given too.
 DECISIONS_BLOCK = re.compile(r"^# DECISIONS-APPLY-BEGIN.*?^# DECISIONS-APPLY-END\n", re.MULTILINE | re.DOTALL)
+# DF-1618: the worker-side writer lease in run-records.sh.in, rendered only when WRITER_LEASE (host path of the lease
+# file) and CONTAINER_WRITER_LEASE (the same file inside the records container) are both given.
+WRITER_LEASE_BLOCK = re.compile(r"^# WRITER-LEASE-BEGIN.*?^# WRITER-LEASE-END\n", re.MULTILINE | re.DOTALL)
+WRITER_LEASE_KEYS = ("WRITER_LEASE", "CONTAINER_WRITER_LEASE")
 # Rendered only when BACKUP_DIR (the backup directory as mounted in the container) is given.
 BACKUP_CHECK_TEMPLATES = (("records-backup-check.service.in", "records-backup-check.service", 0o600),
                           ("records-backup-check.timer.in", "records-backup-check.timer", 0o600))
@@ -110,7 +114,9 @@ ABSOLUTE = {"ANALYSIS_ROOT", "BACKUP_DIR", "ENGINE_DIR", "DOCKER", "TIMEOUT", "F
             # PORTAL-ARGV-1: root-owned egress policy of the opt-in live-portal plan only.
             "PORTAL_EGRESS_FILE",
             # AUD-DF1: the TEST plan's own sandbox project, adoption config and approval file.
-            "CONTAINER_PROJECT_DIR_TEST", "ADOPTION_CONFIG_TEST", "CONTAINER_APPROVAL_FILE_TEST"}
+            "CONTAINER_PROJECT_DIR_TEST", "ADOPTION_CONFIG_TEST", "CONTAINER_APPROVAL_FILE_TEST",
+            # DF-1618: the writer lease file, host and container paths.
+            "WRITER_LEASE", "CONTAINER_WRITER_LEASE"}
 INTEGERS = {"RUN_UID", "DOCKER_WAIT_ATTEMPTS", "DOCKER_WAIT_DELAY", "DOCKER_WAIT_MAX_DELAY",
             "DOCKER_CMD_TIMEOUT", "DOCKER_WAIT_DEADLINE", "NOTIFY_TIMEOUT", "RUN_BUDGET_SECONDS",
             "MIN_FREE_BYTES"}
@@ -261,6 +267,12 @@ def check_values(values):
         raise RenderError("ANALYSIS_ROOT: expected a normalised absolute path")
     if "RECORDS_DROP_DIR" in values:
         check_drop_dir(values["RECORDS_DROP_DIR"], values.get("RUNTIME_DIR"))
+    lease = [key for key in WRITER_LEASE_KEYS if key in values]
+    if lease and len(lease) != len(WRITER_LEASE_KEYS):
+        raise RenderError("writer lease: WRITER_LEASE and CONTAINER_WRITER_LEASE are required together")
+    for key in lease:
+        if os.path.normpath(values[key]) != values[key]:
+            raise RenderError(f"{key}: expected a normalised absolute path")
 
 
 def check_portal_values(values):
@@ -444,6 +456,8 @@ def render(values, targets, out):
             text = CONSOLE_BLOCK.sub("", text)
         if "DECISIONS_DIR" not in values:
             text = DECISIONS_BLOCK.sub("", text)
+        if "WRITER_LEASE" not in values:
+            text = WRITER_LEASE_BLOCK.sub("", text)
         files.append((output, substitute(text, {**values, **extra}, template), mode))
     for template, output, mode in BACKUP_CHECK_TEMPLATES if "BACKUP_DIR" in values else ():
         text = (HERE / template).read_text(encoding="utf-8")
