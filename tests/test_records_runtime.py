@@ -298,7 +298,14 @@ class ConsoleExportStepTests(RuntimeHarness):
         template = (RUNTIME / "run-records.sh.in").read_text()
         self.assertNotIn("console", text.lower())
         self.assertNotIn("CONSOLE-EXPORT", text)
-        self.assertEqual(len(text.splitlines()), len(template.splitlines()) - len(list(self._block(template))))
+        self.assertEqual(len(text.splitlines()),
+                         len(template.splitlines()) - len(list(self._block(template))) - self._lease_lines(template))
+
+    @staticmethod
+    def _lease_lines(template):
+        """Lines of the opt-in WRITER-LEASE block (DF-1618), dropped when no writer lease is rendered."""
+        marks = [n for n, line in enumerate(template.splitlines()) if line.startswith("# WRITER-LEASE-")]
+        return sum(b - a + 1 for a, b in zip(marks[::2], marks[1::2]))
 
     @staticmethod
     def _block(template):
@@ -317,7 +324,7 @@ class ConsoleExportStepTests(RuntimeHarness):
         self.assertNotIn("decisions", text.lower())
         marks = [n for n, line in enumerate(template.splitlines()) if line.startswith("# DECISIONS-APPLY-")]
         inside = sum(b - a + 1 for a, b in zip(marks[::2], marks[1::2]))
-        self.assertEqual(len(text.splitlines()), len(template.splitlines()) - inside)
+        self.assertEqual(len(text.splitlines()), len(template.splitlines()) - inside - self._lease_lines(template))
         base = self.run_script("--target", "TEST")
         journal = self.tmp / "journal"
         journal.mkdir()
