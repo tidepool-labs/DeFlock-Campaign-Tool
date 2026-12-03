@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1])]
 from upgrade_files import NAMES, Pair, exclusion, identity, need, plain_dir, put, stamp, verified_json
 import upgrade_host as host
+from campaign_tool.records import writer_lease
 
 
 class Upgrade:
@@ -33,7 +34,8 @@ class Upgrade:
         self.runtime, self.lease, self.fence, self.backups = map(Path, (p['runtime'], p['lease'], p['fence'], p['backups']))
         plain_dir(self.backups)
         need(self.fence.name == 'INSTALL.lock' and self.lease.name == 'records-writer.lease', 'EXCLUSION_PATH')
-        self.locks = (self.runtime / 'run-records.lock', self.lease, self.runtime / 'decisions/decisions.lock')
+        # Match the normal writer's acquisition order and release the lease last.
+        self.locks = (self.lease, self.runtime / 'run-records.lock', self.runtime / 'decisions/decisions.lock')
         self.journal = self.runtime / 'decisions/decisions.jsonl'
         self.pair = Pair(self.runtime, Path(p['units']), Path(p['render']), manifest['six_files'])
 
@@ -51,6 +53,13 @@ class Upgrade:
     def reload(self, head, side, before, anchor):
         host.reload_console(self.profile, self.pair, head, side, before, anchor, self.lease)
 
+    def wake_arrival(self):
+        try:
+            writer_lease.wake(str(self.runtime))
+        except writer_lease.LeaseError as exc:
+            # Don't hide a refusal or recast a verified switch as a failure.
+            print(json.dumps({'arrival_wake_error': exc.code}), file=sys.stderr)
+
     def check(self, held=False):
         base = self.pair.capture(self.pair.live, 'old')
         new = self.pair.capture(self.pair.candidate, 'candidate')
@@ -61,7 +70,7 @@ class Upgrade:
         # Expensive image qualification before and again inside the quiet window;
         # do not consume time in a live window if a known prerequisite is absent.
         previous = self.check()
-        with exclusion(self.fence, self.locks) as safe:
+        with exclusion(self.fence, self.locks, self.wake_arrival) as safe:
             before, anchor = self.check(held=True)
             need(previous == (before, anchor), 'PREFLIGHT_MOVED')
             base = self.pair.capture(self.pair.live, 'old')
@@ -92,7 +101,7 @@ class Upgrade:
     def undo(self, name, digest):
         need(re.fullmatch(r'upgrade-\d{8}T\d{12}Z', name) and re.fullmatch(r'[0-9a-f]{64}', digest), 'UNDO_ARGUMENTS')
         folder = self.backups / name
-        with exclusion(self.fence, self.locks) as safe:
+        with exclusion(self.fence, self.locks, self.wake_arrival) as safe:
             base, stored = self.pair.backup(folder, digest)
             new = self.pair.capture(self.pair.live, 'candidate')
             self.sources(base, new, True)

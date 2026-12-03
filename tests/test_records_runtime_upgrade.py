@@ -1,6 +1,6 @@
 """Private rendered bytes never enter this suite. Exercise real file replacement and flock."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import fcntl
 import io
 import importlib
@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from campaign_tool.records import arrival, writer_lease
 
 TOOLS = Path(__file__).resolve().parents[1] / 'deploy/records-runtime'
 previous = sys.path[:]
@@ -97,6 +99,72 @@ class RuntimeUpgrade(unittest.TestCase):
         self.assertEqual(self.call_trace, ['candidate', 'old'])
         self.assertFalse(self.op.fence.exists())
 
+    def test_pending_arrival_wakes_once_after_install_undo_refusal_and_recovery(self):
+        wakes = []
+        real_open = os.open
+
+        def observe_wake(path, *args, **kwargs):
+            if Path(path).name.startswith('.wake-'):
+                self.assertFalse(self.op.fence.exists())
+                for lock in self.op.locks:
+                    with lock.open('rb') as released:
+                        fcntl.flock(released, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                wakes.append(path)
+            return real_open(path, *args, **kwargs)
+
+        def queue():
+            self.excluded()
+            arrival.mark_pending(self.op.runtime)
+
+        def late_arrival(*args):
+            self.reload(*args)
+            queue()  # after the final readback, before the lease is released
+
+        def held_refusal(*_):
+            queue()
+            raise ValueError('ARRIVAL_PENDING')
+
+        def failed_install_then_restore(*args):
+            if args[1] == 'candidate':
+                queue()
+                raise OSError('synthetic restart failure')
+            self.reload(*args)
+
+        with patch.object(writer_lease.os, 'open', observe_wake):
+            with patch.object(self.op, 'reload', late_arrival):
+                receipt = self.install()
+                self.assertEqual(len(wakes), 1)
+                self.assertTrue(arrival.take_pending(self.op.runtime))
+                self.op.undo(receipt['backup'], receipt['manifest_sha256'])
+                self.assertEqual(len(wakes), 2)
+                self.assertTrue(arrival.take_pending(self.op.runtime))
+            with patch.object(upgrade.host, 'admission', held_refusal):
+                with self.assertRaisesRegex(ValueError, 'ARRIVAL_PENDING'):
+                    self.install()
+            self.assertEqual(len(wakes), 3)
+            self.assertTrue(arrival.take_pending(self.op.runtime))
+            with patch.object(self.op, 'reload', failed_install_then_restore):
+                with self.assertRaisesRegex(ValueError, 'INSTALL_FAILED_RESTORE_VERIFIED'):
+                    self.install()
+            self.assertEqual(len(wakes), 4)
+            self.assertTrue(arrival.take_pending(self.op.runtime))
+            self.install()
+            self.assertEqual(len(wakes), 4)  # no pending work, no wake
+
+    def test_arrival_wake_failure_never_hides_the_refusal_or_clears_pending_work(self):
+        def held_refusal(*_):
+            arrival.mark_pending(self.op.runtime)
+            raise ValueError('ARRIVAL_PENDING')
+
+        with (patch.object(upgrade.host, 'admission', held_refusal),
+              patch.object(writer_lease, 'wake', side_effect=writer_lease.LeaseError(writer_lease.WAKE_FAILED)),
+              redirect_stderr(io.StringIO()) as errors):
+            with self.assertRaisesRegex(ValueError, 'ARRIVAL_PENDING'):
+                self.install()
+        self.assertIn(writer_lease.WAKE_FAILED, errors.getvalue())
+        self.assertTrue(arrival.has_work(self.op.runtime))
+        self.assertFalse(self.op.fence.exists())
+
     def test_existing_reader_busy_or_missing_lease_never_creates_backup_or_lease(self):
         with self.op.lease.open('rb') as held:
             fcntl.flock(held, fcntl.LOCK_SH)
@@ -122,11 +190,41 @@ class RuntimeUpgrade(unittest.TestCase):
                 self.assertFalse(self.op.fence.exists())
 
     def test_unverified_service_restore_keeps_install_fence(self):
-        with patch.object(self.op, 'reload', side_effect=OSError):
+        def failed_readback(*_):
+            arrival.mark_pending(self.op.runtime)
+            raise OSError('synthetic restart failure')
+
+        with (patch.object(self.op, 'reload', failed_readback),
+              patch.object(writer_lease, 'wake', wraps=writer_lease.wake) as wake):
             with self.assertRaises(OSError):
                 self.install()
+            wake.assert_not_called()
+        self.assertTrue(arrival.has_work(self.op.runtime))
         self.assertTrue(self.op.fence.is_dir())
         self.assertEqual(self.op.pair.capture(self.op.pair.live, 'old'), self.old)
+
+    def test_queued_arrivals_do_not_hide_other_readback_failures(self):
+        arrival.mark_pending(self.op.runtime)
+        timers = {f'records-{name}.timer': 700_000_000
+                  for name in ('run', 'health', 'backup-check', 'console-check')}
+
+        def props(_unit, *names):
+            return {name: {'SubState': 'waiting' if len(names) == 1 else 'dead', 'ActiveState': 'inactive',
+                           'NeedDaemonReload': 'no', 'DropInPaths': ''}[name] for name in names}
+
+        def systemctl(args):
+            if args[2] == 'list-jobs':
+                return b''
+            return json.dumps([{'unit': unit, 'next': deadline} for unit, deadline in timers.items()]).encode()
+
+        with (patch.object(upgrade.host, 'props', props), patch.object(upgrade.host, 'call', systemctl),
+              patch.object(upgrade.host.time, 'time', return_value=0)):
+            with self.assertRaisesRegex(ValueError, 'ARRIVAL_PENDING'):
+                upgrade.host.quiet(self.op.runtime)
+            self.assertEqual(upgrade.host.quiet(self.op.runtime, allow_pending_arrival=True), timers)
+            timers['records-run.timer'] = 1_000_000
+            with self.assertRaisesRegex(ValueError, 'NO_QUIET_WINDOW'):
+                upgrade.host.quiet(self.op.runtime, allow_pending_arrival=True)
 
     def test_partial_undo_recovers_candidate_under_all_locks_without_render(self):
         # An error after an atomic replace must not release a mixed pair.
@@ -163,8 +261,9 @@ class RuntimeUpgrade(unittest.TestCase):
                     if failure == 'restart' and len(restarts) == 1:
                         raise OSError('synthetic failed restart')
 
-            def readback(_profile, _pair, head, side, _lease):
+            def readback(_profile, _pair, head, side, _lease, *, allow_pending_arrival):
                 self.excluded()
+                self.assertTrue(allow_pending_arrival)
                 _, state = self.observe(head, side)
                 if side == 'old' or failure == 'recovery-readback':
                     raise ValueError('SYNTHETIC_READBACK_FAILURE')

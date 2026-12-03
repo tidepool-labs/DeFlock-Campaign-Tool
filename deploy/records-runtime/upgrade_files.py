@@ -93,26 +93,35 @@ def identity(p):
 
 
 @contextmanager
-def exclusion(directory, locks):
+def exclusion(directory, locks, on_release):
+    """The first lock is the writer lease; wake only after a safe exit."""
     plain_dir(directory.parent)
     directory.mkdir(mode=0o700)  # only our own empty install fence can be released
     fence_stat = directory.lstat()
-    with ExitStack() as stack:
-        healthy = [True]
-        try:
-            for path in locks:
-                before = identity(path)
-                need(before[3] == 0 and stat.S_IMODE(before[2]) in (0o600, 0o640), 'LOCK_METADATA')
-                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                stack.callback(os.close, fd)
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                need(os.path.samestat(os.fstat(fd), path.lstat()) and identity(path) == before, 'LOCK_MOVED')
-            yield healthy
-        finally:
-            if healthy[0]:
-                need(os.path.samestat(fence_stat, directory.lstat()), 'INSTALL_FENCE_MOVED')
-                directory.rmdir()
-                fsync_dir(directory.parent)
+    held_lease = fence_cleared = False
+    try:
+        with ExitStack() as stack:
+            healthy = [True]
+            try:
+                for i, path in enumerate(locks):
+                    before = identity(path)
+                    need(before[3] == 0 and stat.S_IMODE(before[2]) in (0o600, 0o640), 'LOCK_METADATA')
+                    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                    stack.callback(os.close, fd)
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    need(os.path.samestat(os.fstat(fd), path.lstat()) and identity(path) == before, 'LOCK_MOVED')
+                    if i == 0:
+                        held_lease = True
+                yield healthy
+            finally:
+                if healthy[0]:
+                    need(os.path.samestat(fence_stat, directory.lstat()), 'INSTALL_FENCE_MOVED')
+                    directory.rmdir()
+                    fsync_dir(directory.parent)
+                    fence_cleared = True
+    finally:
+        if held_lease and fence_cleared:
+            on_release()
 
 
 class Pair:

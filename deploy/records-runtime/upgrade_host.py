@@ -104,7 +104,7 @@ def check_source(profile, head, rows, lease, held):
          and stages and stages == [s['name'] for s in json.loads(plan)['stages']], 'PRESWITCH_FAILED')
 
 
-def quiet(runtime):
+def quiet(runtime, *, allow_pending_arrival=False):
     jobs = call(['systemctl', '--user', 'list-jobs', '--no-legend']).decode()
     need(not re.search(r'\brecords-[\w-]+\.(service|path|timer)\b', jobs), 'ACTIVE_RECORDS_JOB')
     names = ('run', 'arrival', 'health', 'backup-check', 'console-check')
@@ -118,11 +118,12 @@ def quiet(runtime):
     need(set(deadlines) == {'records-' + n + '.timer' for n in names if n != 'arrival'} and
          min(deadlines.values()) / 1e6 > time.time() + 600, 'NO_QUIET_WINDOW')
     from campaign_tool.records import arrival
-    need(not arrival.has_work(str(runtime)), 'ARRIVAL_PENDING')
+    if not allow_pending_arrival:
+        need(not arrival.has_work(str(runtime)), 'ARRIVAL_PENDING')
     return deadlines
 
 
-def observe(profile, pair, head, side, lease):
+def observe(profile, pair, head, side, lease, *, allow_pending_arrival=False):
     runtime = Path(profile['runtime'])
     rows = pair.capture(pair.live, side)
     cwd = Path(profile['checkouts']) / ('main-' + head[:7])
@@ -160,7 +161,7 @@ def observe(profile, pair, head, side, lease):
     need(re.fullmatch(r'exports/[0-9]{8}T[0-9]{6}Z-run_[A-Za-z0-9_]+', pointer), 'EXPORT_POINTER')
     return console['InvocationID'], dict(lease=identity(lease), journal=identity(runtime / 'decisions/decisions.jsonl'),
                                         seal=digest(read(export / pointer / 'EXPORT.json')[0]), tables=tables,
-                                        timers=quiet(runtime))
+                                        timers=quiet(runtime, allow_pending_arrival=allow_pending_arrival))
 
 
 def admission(pair, profile, head, invocation, attended, rehearsal):
@@ -199,7 +200,9 @@ def reload_console(profile, pair, head, side, previous, expected, lease):
     call(['systemctl', '--user', 'restart', 'records-console.service'])
     for i in range(6):
         try:
-            invocation, state = observe(profile, pair, head, side, lease)
+            # Admission is strict, but queued arrivals must not invalidate
+            # verification of either the new pair or its recovery.
+            invocation, state = observe(profile, pair, head, side, lease, allow_pending_arrival=True)
             need(invocation != previous and state == expected, 'POST_RESTART_DRIFT')
             return
         except (ValueError, OSError):
