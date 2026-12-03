@@ -28,15 +28,18 @@ import sys
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import TypeGuard
 
-from . import console_check, console_snapshot, golive_evidence
+from . import console_check, console_export, console_snapshot, golive_evidence
 
 SCHEMA = "records-host-console-readback-v2"
 _SOURCE_PREFIX = "RECORDS_PANEL_SOURCE_V1 "
 MAX_BYTES = 64 * 1024
+MAX_BOARD_BYTES = 4 * 1024 * 1024
 MAX_AGE = timedelta(hours=24)
 PANEL = ["-m", "campaign_tool.records", "panel"]
 _HEX40 = re.compile(r"[0-9a-f]{40}")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
 _INVOCATION = re.compile(r"[0-9a-f]{32}")
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _KEYS = {"schema", "observed_at", "unit", "state", "invocation", "invocation_after", "main_pid", "main_pid_after",
@@ -54,8 +57,11 @@ def _show(unit):
                            "ActiveState,SubState,InvocationID,MainPID,NRestarts"],
                           capture_output=True, text=True, timeout=5)
     props = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+    restarts = props.get("NRestarts", "")
+    if done.returncode or not re.fullmatch(r"[0-9]+", restarts):
+        raise ValueError("systemd restart count unavailable")
     return (f"{props.get('ActiveState', '')}/{props.get('SubState', '')}", props.get("InvocationID", ""),
-            int(props.get("MainPID") or 0), int(props.get("NRestarts") or 0))
+            int(props.get("MainPID") or 0), int(restarts))
 
 
 def _process(pid):
@@ -203,7 +209,7 @@ def _board(port, pin):
     try:
         connection.request("GET", "/board", headers={"Connection": "close"})
         with connection.getresponse() as response:
-            body = response.read(4 * 1024 * 1024 + 1)
+            body = response.read(MAX_BOARD_BYTES + 1)
             status, csp = response.status, response.headers.get_all("Content-Security-Policy")
     except (OSError, http.client.HTTPException):
         return {"status": 0, "csp": False, "marker": False, "sha256": None, "bytes": 0}
@@ -254,6 +260,14 @@ def capture(unit, now=None):
 
 # ---- adapt (pure) ----
 
+def _text(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and "\0" not in value
+
+
+def _count(value):
+    return type(value) is int and value >= 0
+
+
 def _parse(raw):
     if not isinstance(raw, bytes) or len(raw) > MAX_BYTES:
         raise ValueError("readback must be bounded bytes")
@@ -263,39 +277,71 @@ def _parse(raw):
         raise ValueError("readback is not JSON") from None
     if (not isinstance(value, dict) or value.keys() != _KEYS or value["schema"] != SCHEMA
             or not isinstance(value["observed_at"], str) or not _STAMP.fullmatch(value["observed_at"])
-            or not isinstance(value["argv"], list) or not all(isinstance(item, str) for item in value["argv"])
+            or not all(_text(value[key]) for key in ("unit", "state", "invocation", "invocation_after", "cwd"))
+            or not all(_count(value[key]) for key in ("main_pid", "main_pid_after", "nrestarts", "nrestarts_after",
+                                                     "source_newer", "port"))
+            or type(value["source_clean"]) is not bool
+            or not (value["revision"] is None or _text(value["revision"]) and _HEX40.fullmatch(value["revision"]))
+            or not (value["export_root"] is None or _text(value["export_root"]))
+            or not isinstance(value["argv"], list) or not all(_text(item) for item in value["argv"])
             or not isinstance(value["listeners"], list)
-            or not all(isinstance(item, dict) and item.keys() == _LISTENER_KEYS for item in value["listeners"])
+            or not all(isinstance(item, dict) and item.keys() == _LISTENER_KEYS
+                       and _text(item["address"]) and type(item["owned"]) is bool for item in value["listeners"])
             or not isinstance(value["board"], dict) or value["board"].keys() != _BOARD_KEYS
             or not (value["export"] is None or isinstance(value["export"], dict)
-                    and value["export"].keys() == _EXPORT_KEYS)):
+                    and value["export"].keys() == _EXPORT_KEYS and all(map(_text, value["export"].values())))):
+        raise ValueError("not a host console readback")
+    board = value["board"]
+    digest = board["sha256"]
+    if (not _count(board["status"]) or not _count(board["bytes"])
+            or type(board["csp"]) is not bool or type(board["marker"]) is not bool
+            or not (digest is None and board["status"] == 0 and board["bytes"] == 0
+                    or _text(digest) and _HEX64.fullmatch(digest))):
         raise ValueError("not a host console readback")
     return value
 
 
-def _problem(value, engine):
+def _export_matches(value, args, observed):
+    """Check saved identity and argv without consulting the adapter's filesystem."""
+    root, cwd, export = value["export_root"], value["cwd"], value["export"]
+    if (export is None or not root or not os.path.isabs(root) or not os.path.isabs(cwd)
+            or not args.export_root or args.run_id != "auto" or args.project is not None or args.render is not None):
+        return False
+    expected = os.path.normpath(os.path.join(cwd, args.export_root))
+    if (root != expected or not console_export.RUN_ID.fullmatch(export["run_id"])
+            or not console_export.NAME.fullmatch(export["name"]) or export["name"][17:] != export["run_id"]
+            or not _STAMP.fullmatch(export["exported_at"])):
+        return False
+    try:
+        exported = datetime.strptime(export["exported_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return exported <= observed
+
+
+def _problem(value, engine, observed):
     """The first problem code, in a fixed order, or None."""
-    argv = value["argv"]
-    if value["state"] != "active/running" or not isinstance(value["main_pid"], int) or value["main_pid"] <= 0:
+    if not value["unit"].endswith(".service") or value["state"] != "active/running" or value["main_pid"] <= 0:
         return "HOST_SERVICE_NOT_RUNNING"
-    if (not isinstance(value["invocation"], str) or not _INVOCATION.fullmatch(value["invocation"])
+    if (not _INVOCATION.fullmatch(value["invocation"])
             or value["invocation_after"] != value["invocation"] or value["main_pid_after"] != value["main_pid"]
             or value["nrestarts_after"] != value["nrestarts"]):
         return "HOST_INVOCATION_CHANGED"
-    if _panel_args(argv) is None:
+    args = _panel_args(value["argv"])
+    if args is None:
         return "HOST_NOT_PANEL"
     if value["revision"] != engine:
         return "HOST_REVISION_MISMATCH"
     if value["source_clean"] is not True or value["source_newer"] != 0:
         return "HOST_SOURCE_CHANGED"
     port = value["port"]
-    if (not isinstance(port, int) or not 0 < port < 65536
+    if (not 0 < port < 65536 or port != args.port
             or value["listeners"] != [{"address": f"127.0.0.1:{port}", "owned": True}]):
         return "HOST_NOT_LOOPBACK"
-    if value["export"] is None:
+    if not _export_matches(value, args, observed):
         return "HOST_EXPORT_UNAVAILABLE"
     board = value["board"]
-    if board["status"] != 200 or board["csp"] is not True or board["marker"] is not True:
+    if board["status"] != 200 or not board["csp"] or not board["marker"] or not 0 < board["bytes"] <= MAX_BOARD_BYTES:
         return "HOST_BOARD_MISMATCH"
     return None
 
@@ -312,7 +358,7 @@ def records(raw, now, *, engine, name="host-console.json"):
         raise ValueError("future observation time")
     if now - observed > MAX_AGE:
         raise ValueError("observation older than 24 hours")
-    problem = _problem(value, engine)
+    problem = _problem(value, engine, observed)
     row = {
         "schema": "records-golive-evidence-v1", "stage": "A1", "kind": "live",
         "result": "fail" if problem else "pass", "recorded_at": value["observed_at"],

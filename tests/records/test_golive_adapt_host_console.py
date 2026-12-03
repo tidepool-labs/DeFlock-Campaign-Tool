@@ -98,6 +98,44 @@ class AdaptTests(unittest.TestCase):
         raw = readback(revision="0" * 40, board={"marker": False})
         self.assertEqual(a1.records(raw, NOW, engine=ENGINE)["codes"], ["HOST_REVISION_MISMATCH"])
 
+    def test_malformed_measurements_are_refused_without_a_row(self):
+        for changes in (
+            dict(main_pid=True, main_pid_after=True), dict(nrestarts=None, nrestarts_after=None),
+            dict(nrestarts=-1, nrestarts_after=-1), dict(source_newer=False), dict(port=8781.0),
+            dict(listeners=[{"address": "127.0.0.1:8781", "owned": 1}]),
+            dict(export={"run_id": None, "name": None, "exported_at": None}),
+            dict(board={"sha256": None}), dict(board={"sha256": "bad"}),
+            dict(board={"status": 200.0}), dict(board={"bytes": True}),
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                a1.records(readback(**changes), NOW, engine=ENGINE)
+
+    def test_capture_refuses_unmeasured_restart_count(self):
+        props = "ActiveState=active\nSubState=running\nMainPID=1\n"
+        for restarts in ("", "NRestarts=\n", "NRestarts=-1\n"):
+            reply = SimpleNamespace(returncode=0, stdout=props + restarts)
+            with self.subTest(restarts=restarts), patch.object(a1.subprocess, "run", return_value=reply):
+                with self.assertRaisesRegex(ValueError, "restart count unavailable"):
+                    a1._show("records-console.service")
+
+    def test_inconsistent_measurements_cannot_pass(self):
+        for changes in (
+            dict(port=8782, listeners=[{"address": "127.0.0.1:8782", "owned": True}]),
+            dict(export_root=None), dict(export_root="/wrong"), dict(cwd="relative"),
+            dict(export={"name": "20261201T150018Z-different-run"}),
+            dict(export={"exported_at": "2026-02-30T15:00:17Z"}),
+            dict(export={"exported_at": "2026-12-01T15:27:09Z"}),
+            dict(board={"bytes": 0}), dict(board={"bytes": 4 * 1024 * 1024 + 1}),
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(a1.records(readback(**changes), NOW, engine=ENGINE)["result"], "fail")
+
+    def test_relative_root_uses_recorded_service_working_directory(self):
+        argv = json.loads(readback())["argv"]
+        argv[6] = "../e"
+        raw = readback(argv=argv)
+        self.assertEqual(a1.records(raw, NOW, engine=ENGINE), row(raw))
+
     def test_a3_transcript_and_malformed_input_are_refused(self):
         whole = json.loads(readback())
         extra = dict(whole, note="x")
@@ -171,8 +209,12 @@ class CaptureTests(unittest.TestCase):
         sandbox = base / "sb"
         sandbox.mkdir(mode=0o700)
         self.export_root, _ = _build_export(sandbox)
-        self.server = admin_panel.build_server(run_id="auto", actor="rehearsal", port=0,
-                                               export_root=str(self.export_root), system=False)
+        self.now = datetime.now(timezone.utc)
+        # The read-only fixture never exercises forms or enrolment; use inert sentinels.
+        with patch.object(admin_panel, "secrets", SimpleNamespace(token_urlsafe=lambda _: "fixture-unused",
+                                                                 token_bytes=lambda _: b"fixture-unused")):
+            self.server = admin_panel.build_server(run_id="auto", actor="rehearsal", port=0,
+                                                   export_root=str(self.export_root), system=False)
         self.addCleanup(self.server.server_close)
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
@@ -195,7 +237,7 @@ class CaptureTests(unittest.TestCase):
                                                           self.sockets if sockets is None else sockets)), \
                 patch.object(a1.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=text)) as query, \
                 patch.object(a1, "_source", return_value=(ENGINE, True, 0)) as source:
-            value = a1.capture(self.unit, now=NOW - timedelta(minutes=5))
+            value = a1.capture(self.unit, now=self.now)
         if text == self.proof:
             source.assert_called_once_with(Path(self.installed), 0.0)
             for field in (f"_SYSTEMD_USER_UNIT={self.unit}", f"_SYSTEMD_INVOCATION_ID={INVOCATION}",
@@ -204,7 +246,7 @@ class CaptureTests(unittest.TestCase):
         return value
 
     def adapt(self, value):
-        return a1.records(json.dumps(value).encode(), NOW, engine=ENGINE)
+        return a1.records(json.dumps(value).encode(), self.now, engine=ENGINE)
 
     def test_real_panel_passes(self):
         value = self.capture()
@@ -221,6 +263,7 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(value["port"], self.port)
         self.assertEqual(value["export_root"], str(self.export_root))
         self.assertTrue(value["board"]["marker"])
+        self.assertEqual(self.adapt(value)["result"], "pass")
         alias = self.export_root.parent / "alias"
         alias.symlink_to(self.export_root, target_is_directory=True)
         self.argv[5] = "--export-root=alias"
@@ -239,7 +282,8 @@ class CaptureTests(unittest.TestCase):
 
     def test_stale_export_or_foreign_listener_or_restart_fail(self):
         real = console_snapshot.Pinner(str(self.export_root)).pin()
-        stale = real._replace(run_id="run_20200101T000000Z_00000002")
+        other_run = "run_20200101T000000Z_00000002"
+        stale = real._replace(run_id=other_run, name=real.name[:17] + other_run)
         # Only the capture's own pin is stale; the server keeps serving the real export.
         fake = SimpleNamespace(Pinner=lambda root: SimpleNamespace(pin=lambda: stale),
                                SnapshotError=console_snapshot.SnapshotError)
