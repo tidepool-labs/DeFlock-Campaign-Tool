@@ -651,6 +651,99 @@ class RecoveryV2(unittest.TestCase):
             for suffix in ("-wal", "-shm", "-journal"):
                 self.assertFalse(Path(str(path) + suffix).exists())
 
+    def empty_wal_leftover_profile(self):
+        """Real-set shape: a closed WAL writer left a 0-byte -wal plus -shm; a read-only handle keeps them on disk."""
+        with closing(sqlite3.connect(self.intake)) as writer:
+            self.assertEqual(writer.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+            writer.execute("INSERT INTO occurrences VALUES('checkpointed',?)", (self.sha,))
+            writer.commit()
+            reader = sqlite3.connect(self.intake.as_uri() + "?mode=ro", uri=True)
+            self.addCleanup(reader.close)
+            reader.execute("PRAGMA query_only=ON")
+            self.assertEqual(reader.execute("SELECT COUNT(*) FROM occurrences").fetchone(), (3,))
+            self.assertEqual(writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0], 0)
+        extra = []
+        for suffix in ("-wal", "-shm"):
+            path = Path(str(self.intake) + suffix)
+            self.assertTrue(path.is_file())
+            path.chmod(0o600)
+            extra.append(v2.Store("intake" + suffix, str(path), included=False, exclusion="sqlite_sidecar"))
+        self.assertEqual(Path(str(self.intake) + "-wal").stat().st_size, 0)
+        return replace(self.profile, stores=self.profile.stores + tuple(extra))
+
+    def test_empty_wal_with_shm_uses_immutable_read_and_leaves_sidecars_untouched(self):
+        profile = self.empty_wal_leftover_profile()
+        sidecars = {s: Path(str(self.intake) + s) for s in ("-wal", "-shm")}
+        before = {s: (p.read_bytes(), v1.fingerprint(p.stat())) for s, p in sidecars.items()}
+        source_before = v2._inventory(self.source)
+        with patch.object(v2, "snapshot_ledger", side_effect=AssertionError("v1 WAL path must not run")):
+            result = self.backup(profile=profile)
+        self.assertEqual({s: (p.read_bytes(), v1.fingerprint(p.stat())) for s, p in sidecars.items()}, before)
+        self.assertEqual(v2._inventory(self.source), source_before)
+        pin = result["manifest_sha256"]
+        self.assertTrue(v2.verify_v2(str(self.base / "backup"), manifest_sha256=pin)["declared_scope_closed"])
+        with closing(sqlite3.connect((self.base / "backup/payload/intake").as_uri() + "?mode=ro&immutable=1",
+                                     uri=True)) as con:
+            self.assertEqual(con.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            self.assertEqual(con.execute("SELECT source FROM occurrences ORDER BY source").fetchall(),
+                             [("checkpointed",), ("source-one",), ("source-two",)])
+
+    def test_wal_frames_or_rollback_journal_keep_the_wal_aware_path(self):
+        calls = []
+        real = v2.snapshot_ledger
+        def spy(source, destination):
+            calls.append(Path(source))
+            return real(source, destination)
+        frames = self.quiescent_wal_profile()  # committed frames still in -wal
+        with patch.object(v2, "snapshot_ledger", spy):
+            self.backup(profile=frames, name="frames")
+        self.assertEqual(calls, [self.intake])
+        journal = Path(str(self.canonical) + "-journal")
+        journal.write_bytes(b""); journal.chmod(0o600)
+        self.assertIsNone(v2._wal_state(self.canonical))
+        self.assertEqual(v2._wal_state(self.receipt), "absent")
+
+    def test_wal_gaining_frames_during_immutable_snapshot_refuses(self):
+        profile = self.empty_wal_leftover_profile()
+        wal = Path(str(self.intake) + "-wal")
+        real = v2.require_standalone_snapshot
+        def late_frame(parent, name):
+            real(parent, name)
+            if name == "intake":
+                with open(wal, "ab") as f:
+                    f.write(b"SYNTHETIC LATE FRAME ONLY")
+        with patch.object(v2, "require_standalone_snapshot", late_frame):
+            with self.assertRaisesRegex(v1.RecoveryError, "ledger_wal_changed_during_snapshot"):
+                self.backup(profile=profile)
+        self.assertFalse((self.base / "backup/manifest.json").exists())
+
+    def test_long_copy_past_start_boundary_completes_but_operation_bound_holds(self):
+        real_copy = v2.copy_exact
+        class Clock(datetime):
+            shift = timedelta(0)
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + cls.shift
+        observed = (datetime.now(timezone.utc) - timedelta(seconds=100)).isoformat()
+        for shift, ok in ((timedelta(seconds=60), True),
+                          (timedelta(seconds=v2.OPERATION_SECONDS + 30), False)):
+            with self.subTest(shift=shift):
+                Clock.shift = timedelta(0)
+                def slow_copy(source, destination, **kw):
+                    result = real_copy(source, destination, **kw)
+                    Clock.shift = shift  # wall clock after a long real-set copy
+                    return result
+                name = "slow-%d" % shift.total_seconds()
+                with patch.object(v2, "datetime", Clock), patch.object(v2, "copy_exact", slow_copy):
+                    if ok:
+                        result = self.backup(q=replace(self.q, observed_utc=observed), name=name)
+                        self.assertTrue(v2.verify_v2(str(self.base / name),
+                                                     manifest_sha256=result["manifest_sha256"])["declared_scope_closed"])
+                    else:
+                        with self.assertRaisesRegex(v1.RecoveryError, "quiescence_attestation_expired"):
+                            self.backup(q=replace(self.q, observed_utc=observed), name=name)
+                        self.assertFalse((self.base / name / "manifest.json").exists())
+
     def test_unpaired_wal_exclusion_rejected(self):
         p = self.source/"unpaired-wal"; p.write_bytes(b"synthetic"); p.chmod(0o600)
         profile = replace(self.profile, stores=self.profile.stores+(v2.Store("unpaired", str(p), included=False, exclusion="sqlite_sidecar"),))

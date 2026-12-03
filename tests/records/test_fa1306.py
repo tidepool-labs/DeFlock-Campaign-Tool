@@ -51,6 +51,23 @@ def child(repo, selector, out):
     return proc
 
 
+def copy_source_tree(repo, target):
+    """Copy the repository's source files, not whatever peers write meanwhile.
+
+    A whole-tree copytree races sibling CI processes that create and delete
+    transient files in the checkout root (main run 46182568184 failed on a
+    vanished ``tmpXXXXXXXX``). Copy only the tracked (index) files: untracked
+    peer files are never inputs, and every copy error, including a tracked
+    file that is missing or disappears, propagates and fails the test.
+    """
+    listed = subprocess.run(['git', 'ls-files', '-z', '--cached'],
+                            cwd=repo, capture_output=True, check=True).stdout
+    for name in sorted(set(filter(None, listed.decode().split('\0')))):
+        destination = target / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(repo / name, destination, follow_symlinks=False)
+
+
 class Behavior(ChildTests):
     def world(self, installed=False):
         return s.World(self, installed)
@@ -209,7 +226,7 @@ class GateControl(unittest.TestCase):
     def test_schema_outside_savepoint_mutant_is_decisive(self):
         root = Path(tempfile.mkdtemp(prefix='gate-', dir=s.RUN))
         target = root / 'repo'
-        shutil.copytree(s.REPO, target, ignore=shutil.ignore_patterns('.git', '.venv', '__pycache__', 'node_modules'))
+        copy_source_tree(s.REPO, target)
         path = target / 'campaign_tool/records/ledger/original_resolution_mail.py'
         positive = path.read_text()
         marker = '        ensure_schema(con)\n'

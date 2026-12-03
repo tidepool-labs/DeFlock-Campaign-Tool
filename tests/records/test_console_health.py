@@ -90,7 +90,7 @@ class HealthPage(Panel):
             html = self.get("/health")
         ordered = ("Verdict:", "Pipeline checks", "Open alerts", "Backups", "Free disk space", "Console export freshness")
         self.assertEqual(re.findall(r"Verdict:|(?<=<h2>)[^<]+", html.split('<main', 1)[1]), list(ordered))
-        self.assertIn('<a href="/health" aria-current="page">System health</a>', html)
+        self.assertIn('<title>System health</title>', html)
         for fragment in ("Later check: stop", "No description is available for this reason (later_reason).",
                          "Since: 2026-11-04 14:30 PST", "Free: 19.5 GiB", "Filesystem: Runtime",
                          "Waiting arrivals: 0", '<a href="/jobs">Jobs</a>', '<a href="/runs">Run history</a>'):

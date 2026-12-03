@@ -190,6 +190,25 @@ def forward_trigger(argv, trigger):
     return argv[:at] + [f"{TRIGGER_ENV}={trigger}"] + argv[at:]
 
 
+def forward_lease(argv, environ):
+    """Carry the writer lease (WP-19-1 slice 4) into a containerized stage (DF-1618).
+
+    The rendered wrapper exports ``RECORDS_WRITER_LEASE_CONTAINER`` (the lease file's path inside the container) only
+    when the lease is configured. Like the trigger, it must cross ``docker exec ... env``; the stage then takes the
+    lease SHARED in its own process (``run_stages``), so it keeps it even when its docker client dies. Unset or empty:
+    argv unchanged. The value is passed as-is: the stage itself fails closed on an invalid path.
+    """
+    from .writer_lease import CONTAINER_ENV, ENV
+    path = environ.get(CONTAINER_ENV)
+    if not path or "exec" not in argv:
+        return argv
+    start = argv.index("exec")
+    if "env" not in argv[start:]:
+        return argv
+    at = start + argv[start:].index("env") + 1
+    return argv[:at] + [f"{ENV}={path}"] + argv[at:]
+
+
 def expand_argv(argv, run_id, target):
     values = {"{run_id}": run_id, "{target}": target}
     out = []
@@ -496,7 +515,8 @@ def execute(config, run_id, mode, started_at, deadline_epoch, report_path, work_
             stages.append(stage_entry(name, "fail", seconds=0, code="RUN_DEADLINE_REACHED"))
             blocked_by = "UPSTREAM_FAILED"
             continue
-        argv = forward_trigger(expand_argv(stage_argv(config,entry), run_id, config["target"]), trigger)
+        argv = forward_lease(forward_trigger(expand_argv(stage_argv(config,entry), run_id, config["target"]), trigger),
+                             env)
         try:
             status, counts, code, result, seconds = run_stage(
                 argv, min(entry["timeout_seconds"], remaining), schema, work_dir, env)
@@ -508,7 +528,7 @@ def execute(config, run_id, mode, started_at, deadline_epoch, report_path, work_
             code = "RUN_DEADLINE_REACHED"
         stages.append(stage_entry(name, status, counts, seconds, code))
         if result and "outcomes" in result and (result["outcomes"] or name in run_report.GAP_STAGES) \
-                and dict(result["counts"]) == counts:
+                and dict(result["counts"]) == counts and (name != 'digest_gates' or result.get('gate_event_run') == run_id):
             stages[-1]["outcomes"] = [dict(item) for item in result["outcomes"]]
         if result and code == "STAGE_INTERNAL_ERROR" == result.get("error_code") and "internal" in result:
             # Schema-valid class and function names only; never exception text, args, paths or lines.
