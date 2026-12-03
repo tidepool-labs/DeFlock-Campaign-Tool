@@ -79,8 +79,9 @@ def _day(value):
         return None
 
 
-def read_tracker(path, *, skip_blank=True):
-    """Missing is a coverage gap; unreadable/malformed is an error, never empty."""
+def read_tracker(path, *, skip_blank=True, extra=None):
+    """Missing is a coverage gap; unreadable/malformed is an error, never empty. ``extra`` (field -> aliases) maps
+    further columns for one caller only; the register itself never passes it."""
     try:
         path = checked_path(path, existing=False)
         if path.exists() and not stat.S_ISREG(path.lstat().st_mode):
@@ -97,13 +98,13 @@ def read_tracker(path, *, skip_blank=True):
     if not names or len(set(normalized)) != len(names):
         raise ValueError("tracker_header_invalid")
     mapping = {}
-    for field, aliases in COLUMNS.items():
+    for field, aliases in {**COLUMNS, **(extra or {})}.items():
         matches = [names[i] for i, name in enumerate(normalized) if name in aliases]
         if len(matches) > 1:
             raise ValueError("tracker_column_ambiguous:" + field)
         if matches:
             mapping[field] = matches[0]
-    gaps = ["tracker_column_missing:" + f for f in ("agency", "request_id") if f not in mapping]
+    gaps = ["tracker_column_missing:" + f for f in ("agency", "request_id", *(extra or {})) if f not in mapping]
     output = []
     for number, row in enumerate(reader, 2):
         if number > MAX_ROWS + 1:

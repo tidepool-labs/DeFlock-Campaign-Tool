@@ -178,6 +178,11 @@ class LiveSource:
         """{message_sha256: {agency_id, request_id, line_sha256}}: the current ties, read live and read-only."""
         return unmatched.link_fingerprints(self.project)
 
+    def link_evidence(self, ident):
+        """The sender + date evidence row of one pending tie (C2), computed live and read-only; None when unreadable."""
+        found = ce._link_evidence(self.project)
+        return None if found is None else found.get(ident)
+
     def packets_pending(self, now=None):
         return pp.pending(self.project, now)
 
@@ -320,6 +325,16 @@ class SnapshotSource:
         if type(links) is not dict:
             raise aq.ApprovalQueueError("message_links_missing")
         return links
+
+    def link_evidence(self, ident):
+        """The exported evidence row of one pending tie (C2), or None (an older export without it, or not exported):
+        the page then asks for a refresh, never shows 'no match'."""
+        if ce.TIE_EVIDENCE not in self._docs:
+            self._docs[ce.TIE_EVIDENCE] = self._load(ce.TIE_EVIDENCE)
+        doc = self._docs[ce.TIE_EVIDENCE]  # its own file: missing, oversize or unavailable never touches queue.json
+        mapping = doc.get("rows") if type(doc) is dict else None
+        found = mapping.get(ident) if type(mapping) is dict else None
+        return found if type(found) is dict else None
 
     # The exported packet rows were computed at export time; their ages are the ages then.
     def packets_pending(self, now=None):

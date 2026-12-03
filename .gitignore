@@ -7,6 +7,7 @@ __pycache__/
 .dev.vars*
 .wrangler/
 private/
+/reports/
 campaigns/
 my-campaign/
 public/

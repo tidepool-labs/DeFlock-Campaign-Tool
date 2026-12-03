@@ -92,7 +92,10 @@ class Served(Panel):
             self.assertIn(SNAPSHOTS[key], home)
             self.assertIn(SNAPSHOTS[key], settings)
             self.assertLess(home.index("<h1>Home</h1>"), home.index(SNAPSHOTS[key]))
-            self.assertLess(home.index(SNAPSHOTS[key]), home.index("need your decision"))
+            # The overview repeats the wording; the separator identifies the existing rollup.
+            rollup = home.index(" need your decision · ")
+            self.assertLess(home.index(SNAPSHOTS[key]), rollup)
+            self.assertLess(rollup, home.index('<section id="decide">'))
             self.assertLess(settings.index("Read-only. Changes are owner-only"), settings.index(SNAPSHOTS[key]))
             self.assertLess(settings.index(SNAPSHOTS[key]), settings.index("<h2>Sending</h2>"))
             for page in (home, settings):

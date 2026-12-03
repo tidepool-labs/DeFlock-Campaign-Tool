@@ -13,7 +13,7 @@ from itertools import permutations
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool.records import golive_catalog, golive_ledger, golive_next
+from campaign_tool.records import golive_catalog, golive_ledger, golive_next, rehearse
 
 
 NOW = datetime(2026, 1, 20, tzinfo=timezone.utc)
@@ -287,16 +287,23 @@ class CommandsTests(unittest.TestCase):
         self.assertEqual("\n".join(kept) + "\n", plain)
 
     def test_c2_rehearse_names_the_command_only_for_a_covered_stage(self):
-        """C2: Stage 4 has a driver; stage 2 says so instead of printing a command that would fail.
+        """C2: Stages 4 and 8 have drivers; a stage with no driver says so instead of printing a command that would fail.
 
         Bug caught: printing `records rehearse --stage 2` for every stage, which the CLI rejects.
+        The uncovered example hides stage 5's driver instead of assuming none exists, so adding a driver
+        for 5 (or any other stage) cannot break this test.
         """
         code, out, err = self.run_main([], "--stage", "4", "--commands")
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(out.endswith("\n   run: records rehearse --stage 4 --out <DIR>\n"))
-        code, out, err = self.run_main([], "--stage", "2", "--commands")
+        code, out, err = self.run_main([], "--stage", "8", "--commands")
         self.assertEqual((code, err), (0, ""))
-        self.assertTrue(out.endswith("\n   run: no rehearsal driver covers stage 2\n"))
+        self.assertTrue(out.endswith("\n   run: records rehearse --stage 8 --out <DIR>\n"))
+        without_five = tuple(d for d in rehearse.discover() if "5" not in d.STAGES)
+        with patch("campaign_tool.records.rehearse.discover", return_value=without_five):
+            code, out, err = self.run_main([], "--stage", "5", "--commands")
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.endswith("\n   run: no rehearsal driver covers stage 5\n"))
 
     def test_c2_gate_names_the_covering_pack_or_says_none(self):
         """C2: Stage 4's gate hint names c5-portal-apply; a stage no pack covers says so.
@@ -334,11 +341,13 @@ class CommandsTests(unittest.TestCase):
 
         Bug caught: a cached or literal stage list that misses a driver added later.
         """
-        item = [dict(stage="2", action="rehearse")]
-        self.assertEqual(golive_next.commands(item), ["no rehearsal driver covers stage 2"])
-        driver = type("Driver", (), {"STAGES": ("2",)})
+        item = [dict(stage="5", action="rehearse")]
+        without_five = tuple(d for d in rehearse.discover() if "5" not in d.STAGES)
+        with patch("campaign_tool.records.rehearse.discover", return_value=without_five):
+            self.assertEqual(golive_next.commands(item), ["no rehearsal driver covers stage 5"])
+        driver = type("Driver", (), {"STAGES": ("5",)})
         with patch("campaign_tool.records.rehearse.discover", return_value=(driver,)):
-            self.assertEqual(golive_next.commands(item), ["records rehearse --stage 2 --out <DIR>"])
+            self.assertEqual(golive_next.commands(item), ["records rehearse --stage 5 --out <DIR>"])
 
     def test_c3_json_command_key_exists_only_with_the_flag(self):
         """C3: --json adds one command string per item only with --commands, keeping the other keys.

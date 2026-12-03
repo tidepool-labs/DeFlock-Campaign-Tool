@@ -96,6 +96,32 @@ class PhoneTap(Apply):
         self.assertNotIn("script-src", headers["Content-Security-Policy"])
         self.assertEqual(self.lines(), [])
 
+    def test_approve_queue_keeps_the_same_phone_binding_and_continues_without_claiming_placement(self):
+        self.make_export()
+        self.up()
+        path = '/approve?id=' + self.pending_id
+        status, headers, page = self.fetch(path)
+        self.assertEqual(status, 200)
+        self.assertTrue(headers['Content-Security-Policy'].endswith("; script-src 'self'"))
+        self.assertIn('id="phone-approve-button" disabled>Approve</button>', page)
+        offered = self.offered(path)
+        assert offered is not None
+        envelope, _ = offered
+        parsed = phone_approval.parse_envelope(envelope)
+        payload = aq.approval_payload(self.live, self.pending_id)
+        self.assertEqual((parsed['decision'], parsed['payload_sha256']),
+                         (self.pending_id, hashlib.sha256(payload).hexdigest()))
+        status, _, recorded = self.tap(self.pending_id, envelope)
+        self.assertEqual(status, 200)
+        done = '/approve?done=' + self.pending_id
+        self.assertIn(f'href="{done}"', recorded)
+        continued = self.get(done)
+        self.assertIn('No Drafts placement confirmed', continued)
+        self.assertNotIn('In Drafts ✓', continued)
+        self.assertNotIn(path, continued)
+        self.assertEqual(self.get(path, status=404).count('phone-approve-button'), 0)
+        self.assertEqual(len(self.lines()), 1)
+
     # Bug caught: a good tap not journaled (or journaled twice), the CRLF a browser form sends breaking the envelope,
     # the console touching the live project, or a journaled tap that decisions-apply cannot apply.
     def test_a_good_tap_is_journaled_once_and_then_applies_through_decisions_apply(self):

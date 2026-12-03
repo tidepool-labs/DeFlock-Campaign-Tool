@@ -45,6 +45,9 @@
 # without recording an outcome: the wrapper then records the outcome itself.
 set -eu
 umask 077
+# The writer lease is configured only by the rendered writer lease block below, never inherited.
+unset RECORDS_WRITER_LEASE RECORDS_WRITER_LEASE_CONTAINER
+WRITER_LEASE_CONTAINER=
 
 RELEASE_COMMIT=@RELEASE_COMMIT@
 ENGINE_DIR=@ENGINE_DIR@
@@ -210,6 +213,40 @@ log() {
   printf '%s\n' "$line" >>"$LOG" 2>/dev/null || :
   printf '%s\n' "$line" >&2
 }
+
+# WRITER-LEASE-BEGIN (rendered only when WRITER_LEASE and CONTAINER_WRITER_LEASE are given; DF-1618)
+# One admission lease for every records writer (WP-19-1 slice 4); a backup window (`records writer-lease window`)
+# takes it EXCLUSIVE. This invocation holds it SHARED on fd 8 from here until it exits, before any arrival scan,
+# claim, docker call or stage: host children inherit fd 8 and the one follow-up run reuses the same open file
+# description. Each containerized stage and the console steps take their own shared lease from
+# RECORDS_WRITER_LEASE (the orchestrator and this script pass the container path across `docker exec ... env`),
+# so a stage that outlives its docker client still holds it. A window holds it: an arrival is queued in
+# arrival.pending for the window's end-of-window wake and exits 0; a scheduled or manual slot is skipped with a
+# receipt and exit 75. Nothing else is attempted. A missing or non-regular lease file refuses (fail closed).
+WRITER_LEASE=@WRITER_LEASE@
+WRITER_LEASE_CONTAINER=@CONTAINER_WRITER_LEASE@
+if [ "$FOLLOWUP" -eq 0 ]; then
+  { [ -f "$WRITER_LEASE" ] && [ ! -L "$WRITER_LEASE" ]; } || refuse WRITER_LEASE_INVALID
+  exec 8<"$WRITER_LEASE"
+fi
+if ! "$FLOCK" -s -n 8; then
+  if [ "$ARRIVAL" -eq 1 ]; then
+    if arr mark-pending --runtime-dir "$RUNTIME_DIR"; then
+      log "arrival queued: a backup window holds the writer lease; pending marker written"
+      exit 0
+    fi
+    log "ERROR: arrival could not record its pending marker"
+    exit 78
+  fi
+  log "skipped: a backup window holds the writer lease; nothing attempted"
+  skip="$TARGET_DIR/alerts/run-skipped-$RUN_ID.json"
+  printf '{"schema":"records-run-skipped-v1","kind":"writer_lease_held","run_id":"%s","target":"%s","at":"%s"}\n' \
+    "$RUN_ID" "$TARGET" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$skip.tmp" && mv -f "$skip.tmp" "$skip" ||
+    log "could not write skip receipt"
+  exit 75
+fi
+export RECORDS_WRITER_LEASE_CONTAINER="$WRITER_LEASE_CONTAINER"
+# WRITER-LEASE-END
 
 # Arrival prelude (REC-AUTO-1). Stamp completed files at the drop folder,
 # then do nothing at all when no stamp is pending. Coalesce a burst with a
@@ -452,7 +489,8 @@ decisions_apply_step() {
   [ -f "$DECISIONS_DIR/decisions.jsonl" ] || return 0
   set +e
   out=$("$TIMEOUT" -k "$KILL_AFTER" "$1" "$DOCKER" exec -i -u @CONTAINER_USER@ "$CONTAINER" \
-    env PYTHONPATH=@CONTAINER_ENGINE_DIR@ @CONTAINER_PYTHON@ -B -m campaign_tool.records \
+    env ${WRITER_LEASE_CONTAINER:+"RECORDS_WRITER_LEASE=$WRITER_LEASE_CONTAINER"} \
+    PYTHONPATH=@CONTAINER_ENGINE_DIR@ @CONTAINER_PYTHON@ -B -m campaign_tool.records \
     decisions-apply --project @CONTAINER_PROJECT_DIR@ --from-journal - <"$DECISIONS_DIR/decisions.jsonl" 2>&1 9>&-)
   arc=$?
   log "decisions apply rc=$arc $(printf '%s' "$out" | tr '\n' ';' | head -c 2000)"
@@ -478,7 +516,8 @@ console_export_step() {
 # DECISIONS-APPLY-END
   set +e
   err=$("$TIMEOUT" -k "$KILL_AFTER" "$ce_secs" "$DOCKER" exec -u @CONTAINER_USER@ "$CONTAINER" \
-    env PYTHONPATH=@CONTAINER_ENGINE_DIR@ @CONTAINER_PYTHON@ -B -m campaign_tool.records \
+    env ${WRITER_LEASE_CONTAINER:+"RECORDS_WRITER_LEASE=$WRITER_LEASE_CONTAINER"} \
+    PYTHONPATH=@CONTAINER_ENGINE_DIR@ @CONTAINER_PYTHON@ -B -m campaign_tool.records \
     console-export --project @CONTAINER_PROJECT_DIR@ --latest --stdout </dev/null 9>&- |
     PYTHONPATH="$ENGINE_DIR" "$TIMEOUT" -k "$KILL_AFTER" "$ce_secs" "$HOST_PYTHON" -B -m campaign_tool.records \
       console-import --out "$CONSOLE_EXPORT_DIR" --from-tar - 2>&1 >/dev/null 9>&-)

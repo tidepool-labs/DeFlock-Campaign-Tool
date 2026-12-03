@@ -27,6 +27,7 @@
         "unlisted": {"$ref": "#/$defs/count"}
       }
     },
+    "gate_event_run": {"type": "string", "description": "Current-run gate completion partition: checked against the orchestrator's invocation before copying outcomes.", "pattern": "^run_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8}$"},
     "draft_queue_counts": {
       "type": "object", "additionalProperties": false,
       "description": "Outputs stage only: drafts newly queued per producer this run. null means unknown (failed or did not run), never zero. Counts only.",

@@ -90,3 +90,17 @@ class RequestsImportTests(unittest.TestCase):
         before = self.files()
         self.assertEqual(self.command("--apply"), (1, {"error": "tracker_row_2:request_id_conflict"}))
         self.assertEqual(self.files(), before)
+
+    def test_reference_held_elsewhere_refuses_whole_file(self):
+        # A differently spelled agency (or reference) would otherwise create a second request for a known one,
+        # and the batch's other rows must not be applied either.
+        with store.ledger(self.db) as db, db:
+            db.execute("INSERT INTO agencies(id,name) VALUES ('current', 'Current Agency')")
+            db.execute("INSERT INTO requests(id,agency_id,external_ref,status) VALUES ('canonical','current','FB-123','closed')")
+        for row in ("Current Agency Records,FB-123", "Current Agency,fb-123"):
+            with self.subTest(row=row):
+                self.tracker.write_text(f"agency,request_id\nJuniper Agency,JA-777\n{row}\n", encoding="utf-8")
+                before = self.files()
+                for flags in ((), ("--apply",)):
+                    self.assertEqual(self.command(*flags), (1, {"error": "tracker_row_3:external_ref_conflict"}))
+                    self.assertEqual(self.files(), before)

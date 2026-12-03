@@ -628,7 +628,7 @@ def backup_cmd(args, root):
     from .backup import BackupError, export, export_into
     if args.into is not None:
         try:
-            name, manifest = export_into(root, args.into, args.encrypt_to)
+            name, manifest = export_into(root, args.into, args.encrypt_to, private_work=args.private_work)
         except (OSError, ValueError) as exc:  # one stderr line so cron mail stays one line
             text = " ".join((str(exc) if isinstance(exc, BackupError) else getattr(exc, "strerror", None) or type(exc).__name__).split())
             print(text if text.startswith("backup: ") else f"backup failed: {text}", file=sys.stderr)
@@ -637,7 +637,7 @@ def backup_cmd(args, root):
         print(f"backup ok: {name} {'encrypted' if manifest.get('encrypted') else 'UNENCRYPTED'} "
               f"files={counts['files']} bytes={counts['bytes']} manifest_sha256={manifest['manifest_sha256']}")
         return
-    manifest = export(root, args.out, encrypt_to=args.encrypt_to)
+    manifest = export(root, args.out, encrypt_to=args.encrypt_to, private_work=args.private_work)
     print(json.dumps({"out": str(args.out), "files": manifest["counts"]["files"], "bytes": manifest["counts"]["bytes"],
                       "objects": manifest["counts"].get("objects", 0), "engine_version": manifest["engine_version"],
                       "manifest_sha256": manifest["manifest_sha256"]},
@@ -1040,6 +1040,9 @@ def main():
     backup_out.add_argument("--out", help="Archive path to create (must not exist)")
     backup_out.add_argument("--into", help="Existing private folder; writes a new deflock-backup-<UTC stamp>.tar[.gpg] and prints one status line")
     backup_p.add_argument("--encrypt-to", default=None, help="Public key file; the archive is encrypted to it (GnuPG)")
+    backup_p.add_argument("--private-work", action="store_true",
+                          help="Also archive private/drafts/, private/reviews/, private/review-assignments/ and "
+                               "private/reviewers.json; needs an encryption key")
     restore_p = commands.add_parser("restore", help="Restore a backup into an empty directory")
     restore_p.add_argument("--file", required=True)
     restore_p.add_argument("--directory", required=True)
@@ -1138,6 +1141,7 @@ def main():
     outcome_p.add_argument("--spoke", metavar="N", help="How many members of the public spoke on the item, as the official minutes or record state (0-999; alone with --written or --comment-source it updates a recorded outcome)")
     outcome_p.add_argument("--written", metavar="M", help="How many written comments the official record says were received on the item (0-999)")
     outcome_p.add_argument("--comment-source", metavar="URL", help="https URL of the record that states the counts (default: the outcome's minutes URL, else its --source)")
+    outcome_p.add_argument("--clear", action="append", choices=("direction", "counts"), help="Remove only the recorded staff direction or public-comment counts from a recorded outcome (once; no other flag)")
     sent_p = commands.add_parser("meetings-comment-sent", help="Record a comment you submitted by hand on a staged "
                                  "meeting in kit/comments-sent.json; sends nothing")
     for flag in ("--directory", "--id", "--on"):
@@ -1572,7 +1576,7 @@ def main():
     profile_recheck.add_argument("--agency", required=True, help="agency_id in content/agencies.json")
     profile_recheck.add_argument("--field", required=True, choices=("alpr_policy", "policy_check", "contract", "contract_check",
                                                                    "pre_implementation_meeting", "sharing", "funding",
-                                                                   "transparency", "reports"))
+                                                                   "transparency", "reports", "policy_search"))
     profile_recheck.add_argument("--index", default=None, help="funding, transparency and reports only: the 1-based stored "
                                  "position that list prints (doctor names the same entry zero-based in brackets)")
     profile_recheck.add_argument("--checked-on", required=True, metavar="YYYY-MM-DD",
@@ -1616,6 +1620,8 @@ def main():
     snapshot.add_argument("--drop-oldest", action="store_true",
                           help="When 24 snapshots are stored, discard the oldest (only then) to make room")
     for verb, about in (("policy", "profile.alpr_policy: the posted ALPR policy document and the page you found it on"),
+                        ("policy-not-found", "profile.policy_search: you looked for a posted ALPR usage policy on the "
+                         "agency's site and did not find one (an agency has this or a posted policy, never both)"),
                         ("contract", "profile.contract: the signed agreement's vendor, term and optional stated cost")):
         writer = profile_cmds.add_parser(verb, help=f"Record {about} (the whole document; nothing is fetched)")
         writer.add_argument("--directory", required=True)
@@ -1623,6 +1629,9 @@ def main():
         if verb == "policy":
             writer.add_argument("--url", required=True, help="https URL of the policy document itself")
             writer.add_argument("--source-url", required=True, help="https URL of the agency page where you found it")
+        elif verb == "policy-not-found":
+            writer.add_argument("--searched-url", required=True,
+                                help="https URL of the agency page you searched, at most 500 characters")
         else:
             writer.add_argument("--vendor", required=True, help="Vendor as the agreement names it, 1-80 characters")
             writer.add_argument("--start", required=True, metavar="YYYY-MM-DD", help="Term start as the agreement states it")
@@ -1637,7 +1646,7 @@ def main():
         writer.add_argument("--checked-on", required=True, metavar="YYYY-MM-DD", help="Day you read it, not after today")
         writer.add_argument("--replace", action="store_true", help="Record the whole document again over an existing one")
         writer.add_argument("--drop-check", action="store_true", help="With --replace: remove the existing reading "
-                            f"({'policy_check' if verb == 'policy' else 'contract_check'}) in the same write")
+                            f"({'contract_check' if verb == 'contract' else 'policy_check'}) in the same write")
     for verb, about, kind in (("policy-check", "profile.policy_check: your reading of the stored policy against the seven-element checklist", "policy"),
                               ("contract-check", "profile.contract_check: your reading of the stored agreement against the eight-element checklist", "contract")):
         reader = profile_cmds.add_parser(verb, help=f"Record {about} (the URL is copied from the stored document; nothing is fetched; "
@@ -1720,6 +1729,9 @@ def main():
     publish_p = finding_cmds.add_parser("publish", help="Publish a fully reviewed draft to content/findings/ (no build)")
     for flag in ("--directory", "--approved-by"):
         publish_p.add_argument(flag, required=True)
+    publish_p.add_argument("--before-reply-deadline", metavar="REASON",
+                           help="Publish before the agency's reply deadline anyway (1-200 characters); the reason is "
+                                "kept in private/publication-log.jsonl")
     reply_req_p = finding_cmds.add_parser("reply-request", help="Write a private, never-sent request for comment to the "
                                           "draft's agency (kit/replies/<id>.md); preparing it is not asking")
     reply_req_p.add_argument("--directory", required=True)
@@ -1733,6 +1745,11 @@ def main():
                          "an unsent prepared request is not evidence of asking")
     reply_p.add_argument("--text", help="The reply as written, 1-2000 characters (received needs it)")
     reply_p.add_argument("--record", metavar="PREFIX", help="With received: 12-64 hex of the library record holding the reply")
+    asked_p = finding_cmds.add_parser("reply-asked", help="Record privately the day you really asked the agency "
+                                      "(private/reply-asks.json; the draft is not changed, nothing is sent)")
+    asked_p.add_argument("--directory", required=True)
+    asked_p.add_argument("--asked-on", required=True, metavar="YYYY-MM-DD",
+                         help="Day you asked, from the request's prepared day through its deadline, not after today")
     preview_p = finding_cmds.add_parser("preview", help="Render one draft's finding page privately to --out "
                                         "(banner, noindex; never public/, feed or sitemap)")
     for flag in ("--directory", "--out"):
@@ -1819,6 +1836,9 @@ def main():
     cr_decide.add_argument("--id", type=int, required=True)
     for flag in ("--on", "--note", "--directory"):
         cr_decide.add_argument(flag, required=True)
+    cr_decide.add_argument("--correction-date", dest="correction_date", metavar="D",
+                           help="accepted only: link the one correction on the finding dated D (from the received "
+                                "date through --on); the reply draft then names it")
     cr_cmds.add_parser("list", help="Open requests first, with days_open").add_argument("--directory", required=True)
     cr_reply = cr_cmds.add_parser("reply", help="Write a private, never-sent reply draft from the recorded decision "
                                   "(kit/corrections/replies/N.md; an existing draft is never replaced)")
@@ -1947,12 +1967,18 @@ def main():
                        ("list", "The registered names and directories"),
                        ("status", "One private line per campaign: counts and waiting gates; publishes nothing"),
                        ("today", "One private to-do list across every campaign, each item with its --campaign "
-                                 "command; read-only")):
+                                 "command; read-only"),
+                       ("bind-records", "Bind NAME to its records export root; reads only EXPORT.json of the current "
+                                        "export"),
+                       ("unbind-records", "Remove NAME's records binding; the export is not touched")):
         verb_p = campaigns.add_parser(verb, help=text)
-        if verb in ("add", "remove"):
+        if verb in ("add", "remove", "bind-records", "unbind-records"):
             verb_p.add_argument("name")
         if verb == "add":
             verb_p.add_argument("--directory", required=True)
+        if verb == "bind-records":  # DF1125-05
+            verb_p.add_argument("--export-root", required=True)
+            verb_p.add_argument("--replace", action="store_true", help="Replace an existing binding")
         if verb == "today":  # DF1109-15
             verb_p.add_argument("--as-of", help="YYYY-MM-DD to plan from (default today)")
             verb_p.add_argument("--json", dest="as_json", action="store_true", help="Print the items as JSON")
@@ -2379,8 +2405,11 @@ def main():
                 print("Run build to remove it from public/. Nothing was deployed.")
                 return
             if args.finding_command == "publish":
-                result = findings.publish(root, args.draft, args.approved_by)
+                result = findings.publish(root, args.draft, args.approved_by,
+                                          before_reply_deadline=args.before_reply_deadline)
                 print(json.dumps({k: v for k, v in result.items() if k != "receipt_trust"}))
+                if args.before_reply_deadline is not None:
+                    print("Published before the agency's reply deadline; the reason is in private/publication-log.jsonl.")
                 print("Not built or deployed. Run build, then review the site before any deploy.")
                 print(findings.trust_line(result["receipt_trust"]))
                 return
@@ -2393,6 +2422,11 @@ def main():
                 print(json.dumps(findings.record_reply(root, args.draft, args.status, args.on, args.asked_on,
                                                        text=args.text, record=args.record)))
                 print("Recorded only. Nothing was sent. The reply changes the reviewed text: review it again.")
+                return
+            if args.finding_command == "reply-asked":
+                print(json.dumps(findings.record_asked(root, args.draft, args.asked_on)))
+                print("Recorded privately in private/reply-asks.json. Nothing was sent, and the reviewed draft is "
+                      "unchanged. finding publish still waits for the reply deadline.")
                 return
             draft = findings.load_draft(args.draft)
             if args.finding_command == "review-payload":
@@ -2412,7 +2446,8 @@ def main():
             read_config(root)
             try:
                 result = (cr.add(root, args.finding, args.received, args.summary) if args.cr_command == "add" else
-                          cr.decide(root, args.id, args.decision, args.on, args.note) if args.cr_command == "decide"
+                          cr.decide(root, args.id, args.decision, args.on, args.note,
+                                    correction_date=args.correction_date) if args.cr_command == "decide"
                           else cr.reply(root, args.id) if args.cr_command == "reply" else cr.list_requests(root))
             except ValueError as exc:
                 fixes.emit(exc)
@@ -2540,6 +2575,10 @@ def main():
             elif args.agency_profile_command == "policy":
                 sys.stdout.write(content_profile.format_document(content_profile.write_policy(
                     root, args.agency, url=args.url, source_url=args.source_url, checked_on=args.checked_on,
+                    replace=args.replace, drop_check=args.drop_check)))
+            elif args.agency_profile_command == "policy-not-found":  # DF1125-02
+                sys.stdout.write(content_profile.format_document(content_profile.write_policy_not_found(
+                    root, args.agency, searched_url=args.searched_url, checked_on=args.checked_on,
                     replace=args.replace, drop_check=args.drop_check)))
             elif args.agency_profile_command == "contract":
                 sys.stdout.write(content_profile.format_document(content_profile.write_contract(
