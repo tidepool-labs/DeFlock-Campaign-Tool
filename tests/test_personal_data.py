@@ -946,7 +946,7 @@ _MODULES = {
     "records pipeline: ledger, objects, review queues, runner state; listed unknown at runtime": """
         records.schedule_snapshot records.site_prs records.draft_promote records.agency_draft_export
         records.admin_panel records.agency_reconciliation records.agency_run.events_ingest records.agency_run.evidence_index records.agency_run.pages records.agency_run.lint_all records.agency_run.lint_receipt records.analysis_bridge records.analysis_config records.analysis_packets records.approval_queue records.arrival records.arrival_summary records.bounded_resume records.catalog records.catalog_links records.finding_review records.finding_review_apply
-        records.catalog_stage records.comparison_input records.comparison_worksheet records.tracker_update_proposals records.console_calendar records.console_documents records.console_export records.contained_resume records.e2e_proof records.container_host records.export_clearance
+        records.catalog_stage records.catalog_new records.comparison_input records.comparison_worksheet records.tracker_update_proposals records.console_calendar records.console_documents records.console_export records.contained_resume records.e2e_proof records.container_host records.export_clearance
         records.extract.ocr records.extract.vision records.extraction_ledger records.extraction_routes records.first_request records.agency_policy_matrix records.agency_response_sheet
         records.gates.batch_report records.gates.collect_reviews records.gates.reconcile_coverage
         records.gates.safe_output records.gates.validate_findings records.intake.document_drop
@@ -973,6 +973,7 @@ _MODULES = {
     "synthetic rehearsal files only, in an explicit empty owner-only sandbox; no catalog store": "records.rehearse_arrival",
     "synthetic stage 19 rehearsal files only, under the caller's private sandbox; no live records or catalog writes": "records.rehearse_backup",
     "synthetic stage 4 rehearsal only: private sandbox and loopback fixture writes": "records.rehearse_portal",
+    "arrival wake only: one empty dot-file created and removed at once in the private runtime arrival dir (which it may create 0700); no record bytes, no project or catalog writes": "records.writer_lease",
     "synthetic rehearsal inputs and evidence written only in the caller's private sandbox; no personal-data store": "records.rehearse_monitoring",
     "synthetic phone rehearsal marker and allowed signers only, inside the caller's private sandbox": "records.rehearse_phone_sign",
     "synthetic stage-15 rehearsal files only under an empty private sandbox; no live records or sends": "records.rehearse_followup_engine",
@@ -988,6 +989,8 @@ _MODULES = {
     "synthetic stage-A4 access classification and marker in private sandbox only, no live observations": "records.rehearse_access_evidence",
     "synthetic stage-A1 host console panel observation only, under the caller's private sandbox; loopback only, no live records": "records.rehearse_host_console",
     "synthetic stage-9 fact-sheet rehearsal inputs only (fictional message, seed and content) under an empty private sandbox; no live records, sends or catalog store": "records.rehearse_facts",
+    "synthetic stage-5 save-and-extract rehearsal files only (stdlib-built message, PDF and PNG, stage results, no-send counts) under an empty private sandbox; no live mailbox, records, OCR or sends": "records.rehearse_extract",
+    "synthetic stage-6 OCR rehearsal files only (stdlib-built message and two-page PDF, a real local OCR receipt of fictional words, page methods, no-send counts) under an empty private sandbox; no live mailbox, records or sends": "records.rehearse_ocr",
     "review-only stage case exhibit (exhibit.json, EXHIBIT.md) written once into a new caller-named private directory; reads rehearsal outputs, no live records, sends or catalog store": "records.rehearsal_case_exhibit",
     "A6 phone enrolment: public passkey records (no secret material) in the operator's enrolment dir and page response bytes; no catalog store": "records.console_phone_enrol records.phone_enrol",
     "backup archives and keys": "backup backup_crypt",
@@ -1159,10 +1162,12 @@ MODULE_FUNCTIONS = {
     'records.mail_poll': ('_poll_receipt', '_write_once', 'poll',),
     'records.records_backup': ('backup_main', 'check_main',),  # backup_main appends DIR/backup-digests.jsonl (0600) after a verified local backup set; check_main is read-only on the backup dir and writes only the pipeline-health alert files in the separate <into>-alerts dir; never off-box
     'records.quiescence_audit': ('main',),  # writes only the 0600 evidence file --out, outside the project
+    'records.writer_lease': ('wake',),  # one empty 0600 dot-file created and removed in RUNTIME/arrival; nothing persists
     'records.holds': ('_commit', '_write_receipt',),  # HOLD-RELEASE-1: one new 0600 receipt (sha256 prefixes and codes) in an owner-only dir outside the project; the ledger write is attempt counters only
     'records.mail_resolution_census': ('inventory',),
     'records.mail_resolution_proposal': ('write_proposal',),  # one new 0600 policy proposal outside the project; no ids on stdout
     'records.native_extract': ('_write_private', 'run', 'write_awaiting_ocr', 'write_failure_manifest', 'write_private_list',),
+    'records.catalog_new': ('run',),  # stage-8 opt-in: catalog stage via the existing runner + one counts-only 0600 runs/catalog-new-<run>.json
     'records.ocr_closure': ('load_cas_page', 'load_cas_vision',),
     'records.ocr_review': ('export', 'mark',),
     'records.ocr_stage': (
@@ -1234,6 +1239,8 @@ MODULE_FUNCTIONS = {
     'records.rehearse_access_evidence': ('run',),  # synthetic classification and marker only
     'records.rehearse_host_console': ('run',),  # synthetic export and panel observation in the sandbox only
     'records.rehearse_facts': ('_inputs',),  # fictional message, seed and content in the sandbox only
+    'records.rehearse_extract': ('_Rehearsal._extract', '_Rehearsal._save', '_Rehearsal._write', '_Rehearsal.no_sends', 'run',),  # synthetic mail, extract stage results and no-send counts in the sandbox only
+    'records.rehearse_ocr': ('_Rehearsal._write', '_Rehearsal.native_page_not_counted_as_ocr', '_Rehearsal.no_sends', '_Rehearsal.ocr_page_bound', '_Rehearsal.save_mail', '_Rehearsal.tools_ready', '_raster', 'run',),  # synthetic scan, real OCR receipt of fictional words, page methods and no-send counts in the sandbox only
     'records.rehearse_adoption': ('_fenced', '_flip', '_marker',),  # sandbox marker, child audit hook inside the sandbox, one flipped byte of the synthetic export
     'records.review_bundle': ('_locked', '_new',),
     'records.review_retirement': ('arm', 'finish', 'start',),

@@ -266,11 +266,13 @@ class LetterText(Base):
                                "Gov. Code", "§", "Camera audit logs", "Clock:"):
                     self.assertNotIn(banned, body)
                 missing, _ = fc._render(dict(candidate, signature=None), doc(requests), "run-1")
-                self.assertEqual(missing.count("[EDIT ME:"), 1)
-                self.assertEqual(len(draft_residue.codes(missing)), 1)
-                self.assertIn("[EDIT ME: signature]", missing)
                 if candidate["kind"] == fc.NOTICE:
+                    self.assertIn("[EDIT ME: signature]", missing)
                     self.assertIn("This follows our reminder of 2030-01-20.", body)
+                else:
+                    # An optional printed name is not the approval signature. No invented signer or edit slot.
+                    self.assertEqual(missing, body.removesuffix("Thank you,\n\n" + self.signature + "\n") + "Thank you.\n")
+                    self.assertEqual(draft_residue.codes(missing), [])
         fallback = fc_render(self, fc.NOTICE)
         self.assertEqual(fallback.count("[EDIT ME: date of our reminder]"), 1)
 
