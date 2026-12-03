@@ -153,15 +153,20 @@ def classify(raw, validity, uid):
     mid = (message.get("Message-ID") or "").strip()
     pid = hashlib.sha256(("mid:" + mid if mid else "uid:%d:%d" % (validity, uid)).encode()).hexdigest()
     attachments, unsafe, text = 0, [], []
+    enclosed = set()
     for index, part in enumerate(message.walk()):
-        if part.is_multipart():
-            continue
         name = part.get_filename()
-        if name is not None:
-            attachments += 1
-            if UNSAFE_NAME.search(name):
+        attached = name is not None or part.get_content_disposition() == "attachment"
+        inside_attachment = id(part) in enclosed
+        if part.is_multipart() and (attached or inside_attachment):
+            # Retain walk indices and inspect nested names, but only count the outer file.
+            enclosed.update(id(child) for child in part.iter_parts())
+        if attached:
+            if not inside_attachment:
+                attachments += 1
+            if name is not None and UNSAFE_NAME.search(name):
                 unsafe.append({"part": index, "reason": "attachment_name_unsafe"})
-        elif part.get_content_type() in ("text/plain", "text/html"):
+        elif not inside_attachment and not part.is_multipart() and part.get_content_type() in ("text/plain", "text/html"):
             with contextlib.suppress(LookupError, ValueError):
                 text.append(part.get_content())
     notice = attachments == 0 and any(NOTICE_LINK.search(t) for t in text if isinstance(t, str))  # not a received file
