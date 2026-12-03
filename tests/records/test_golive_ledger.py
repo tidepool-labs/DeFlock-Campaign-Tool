@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool.records import golive_catalog, golive_evidence, golive_ledger, golive_stages
+from campaign_tool.records import golive_catalog, golive_evidence, golive_ledger, golive_record, golive_stages
 
 
 FIXTURE = Path("examples/run-report/records-run-report-v1.synthetic.json")
@@ -154,6 +154,49 @@ class GoLiveLedgerTests(unittest.TestCase):
         self.assertEqual(self.ledger(evidence=matching)["3"],
                          row("3", "Arrival trigger", rehearsed=PASS, gate=PASS, state="GATED", next_kind="live"))
 
+    def test_portal_and_packet_rehearsals_match_the_live_engine(self):
+        """Model the two qualified driver receipts without running either driver."""
+        # Engine equality is the contract; these fictional revisions need no real checkout.
+        installed = ENGINE
+        other = "b" * 40
+        recorded = datetime.fromisoformat(STAMP)
+        reference = record("3", "live", stamp=LATER, engine=installed)
+        # A driver receipt must retain its own engine when projected into the ledger;
+        # otherwise a rehearsal on a different checkout could falsely advance to gate.
+        for stage, module, steps in (
+            ("4", "rehearse_portal", ("start_stub", "policy", "fetch", "ledger")),
+            ("17", "rehearse_packets", ("propose", "approve_signed", "stage_release", "staged_files", "withdraw")),
+        ):
+            receipt = self.evidence.parent / f"{module}.json"
+            for engine, cell, state, next_kind in (
+                (installed, PASS, "REHEARSED", "gate"),
+                (other, dict(status="missing", recorded_at=STAMP, reason="ENGINE_CHANGED"), "BUILT", "rehearsal"),
+            ):
+                with self.subTest(stage=stage, engine=engine):
+                    receipt.write_text(json.dumps(dict(
+                        schema="records-rehearsal-v1", module=module, stages=[stage],
+                        started_at=STAMP, finished_at=STAMP, engine=engine,
+                        steps=[dict(name=name, code="OK", outputs=[]) for name in steps],
+                        manual_steps=[], codes=[], result="pass", qualified=True, qualify_codes=[],
+                    )), encoding="utf-8")
+                    rehearsal = golive_record.from_rehearsal(receipt, None, recorded)
+                    self.assertEqual((rehearsal["stage"], rehearsal["engine"], rehearsal["result"]),
+                                     (stage, engine, "pass"))
+                    got = self.ledger(evidence=[rehearsal, reference])[stage]
+                    self.assertEqual((got["rehearsed"], got["state"], got["next"]), (cell, state, next_kind))
+                    self.assertEqual((got["gate"], got["live"]), (MISSING, NO_LIVE))
+
+    def test_packet_rehearsal_does_not_supply_gate_or_live_proof(self):
+        """With no stage-16 live row and no stage-17 gate, the next step stays gate."""
+        # Neither a gate from Findings nor a packet rehearsal that staged and withdrew
+        # a fictional packet can substitute for stage 17's own attended gate or live row.
+        findings = [record("16", "rehearsal"), record("16", "gate", engine=None)]
+        rows = self.ledger(evidence=[*findings, record("17", "rehearsal", source_schema="records-rehearsal-v1")])
+        self.assertEqual((rows["16"]["state"], rows["16"]["live"]), ("GATED", NO_LIVE))
+        self.assertEqual((rows["17"]["rehearsed"], rows["17"]["gate"], rows["17"]["live"]),
+                         (PASS, MISSING, NO_LIVE))
+        self.assertEqual((rows["17"]["state"], rows["17"]["next"]), ("REHEARSED", "gate"))
+
     def test_engine_c1_gate_without_engine_ignores_newest_live_engine(self):
         """Engine C1: A recorded gate whose engine is null is judged by its own result, not the live engine."""
         # golive_record.from_gate always writes engine null; comparing it with the newest live
@@ -188,6 +231,54 @@ class GoLiveLedgerTests(unittest.TestCase):
         rows = self.ledger(evidence=[record("3", "rehearsal", engine=None), live])
         self.assertEqual(rows["3"]["rehearsed"], dict(status="missing", recorded_at=STAMP, reason="ENGINE_CHANGED"))
         self.assertEqual(self.ledger(evidence=[record("3", "rehearsal", engine=None)])["3"]["rehearsed"], PASS)
+
+    def test_engine_c4_live_record_without_engine_establishes_no_engine(self):
+        """Engine C4: a live row with a null engine (stage 9-14 joins/adapters) is not 'the' live engine."""
+        # Bug: the null-engine stage 13 row became the newest live engine, so every engine-named
+        # rehearsal in the ledger (13's own and other stages') read ENGINE_CHANGED and next=rehearsal.
+        null_live = record("13", "live", stamp=LATER, engine=None)
+        rows = self.ledger(evidence=[record("13", "rehearsal"), record("14", "rehearsal"), null_live])
+        self.assertEqual(rows["13"], row("13", "Reply drafts to approval queue", rehearsed=PASS,
+                                         live=dict(status="evidence", recorded_at=LATER), state="LIVE",
+                                         next_kind=None))
+        self.assertEqual(rows["14"]["rehearsed"], PASS)
+        # A live record naming an engine still decides, even when a newer null-engine row exists.
+        named = record("A2", "live", stamp=STAMP, engine="b" * 40)
+        changed = dict(status="missing", recorded_at=STAMP, reason="ENGINE_CHANGED")
+        rows = self.ledger(evidence=[record("13", "rehearsal"), named, null_live])
+        self.assertEqual(rows["13"]["rehearsed"], changed)
+        self.assertEqual(rows["13"]["next"], "rehearsal")
+        matching = self.ledger(evidence=[record("13", "rehearsal", engine="b" * 40), named, null_live])
+        self.assertEqual(matching["13"]["rehearsed"], PASS)
+        # C3 is unchanged: with only null-engine live rows no engine is known to distrust a null rehearsal.
+        self.assertEqual(self.ledger(evidence=[record("13", "rehearsal", engine=None), null_live])["13"]["rehearsed"],
+                         PASS)
+
+    def test_engine_c5_newer_null_live_row_on_same_stage_keeps_known_engine(self):
+        """Engine C5: a newer null-engine live row does not hide the same stage's named live engine."""
+        # Bug: the per-stage latest live row was taken before null engines were dropped, so the newer
+        # null row on 13 hid engine b; then nothing was compared and other engines' proofs read pass.
+        named = record("13", "live", stamp=STAMP, engine="b" * 40)
+        null_live = record("13", "live", stamp=LATER, engine=None)
+        changed = dict(status="missing", recorded_at=STAMP, reason="ENGINE_CHANGED")
+        for evidence in ([named, null_live], [null_live, named]):
+            rows = self.ledger(evidence=[record("13", "rehearsal"), record("14", "rehearsal"),
+                                         record("3", "rehearsal"), record("3", "gate"), *evidence])
+            # The live display still follows the stage's actual newest row.
+            self.assertEqual(rows["13"]["live"], dict(status="evidence", recorded_at=LATER))
+            self.assertEqual(rows["13"]["state"], "LIVE")
+            # Engine a proofs are compared with engine b, on the same stage and elsewhere.
+            self.assertEqual(rows["13"]["rehearsed"], changed)
+            self.assertEqual(rows["13"]["next"], "rehearsal")
+            self.assertEqual(rows["14"]["rehearsed"], changed)
+            self.assertEqual(rows["3"]["gate"], changed)
+            # Proofs naming engine b pass; the null-engine gate rule (C1) is unchanged.
+            rows = self.ledger(evidence=[record("13", "rehearsal", engine="b" * 40),
+                                         record("3", "gate", engine="b" * 40), *evidence])
+            self.assertEqual(rows["13"]["rehearsed"], PASS)
+            self.assertEqual(rows["13"]["next"], None)
+            self.assertEqual(rows["3"]["gate"], PASS)
+            self.assertEqual(self.ledger(evidence=[record("3", "gate", engine=None), *evidence])["3"]["gate"], PASS)
 
     def test_c2_later_fail_supersedes_pass_independently(self):
         """C2: Later failures win in both columns regardless of input order."""
@@ -336,7 +427,7 @@ class GoLiveLedgerTests(unittest.TestCase):
                 with self.subTest(boundary=boundary, stage=stage):
                     item = by_stage[stage]
                     self.assertEqual((item["rehearsed"], item["state"], item["next"]), want)
-        self.assertEqual(payload, dict(rows=expected, live_count=1, summary="1 of 22 pipeline stages live"))
+        self.assertEqual(payload, dict(rows=expected, live_count=1, proven_count=0, summary="1 of 22 pipeline stages live"))
         code, out, err = self.invoke()
         self.assertEqual((code, err, out.splitlines()[-1]), (0, "", "1 of 22 pipeline stages live"))
         self.assertIn(f"A1 | Console on the box | no | missing | not needed | evidence {STAMP} | LIVE | rehearsal",
@@ -430,6 +521,80 @@ class GoLiveLedgerTests(unittest.TestCase):
                                   row("8", "Digest gates", live=NOT_POSITIVE)))
         self.write_record(record("8", "live"))
         self.assertEqual(self.loaded()["8"], row("8", "Digest gates", live=RECEIPT, state="LIVE"))
+
+    def test_gate_event_proves_only_its_own_report(self):
+        # Even a positive old snapshot is not a completion for this run.
+        data = report()
+        set_stage(data, 'digest_gates', count=2, output=1, skipped=1)
+        gate = next(s for s in data['stages'] if s['name'] == 'digest_gates')
+        gate['outcomes'] = [dict(code='GATE_COMPLETED_THIS_RUN', count=1), dict(code='GATE_OTHER', count=1)]
+        self.write_report(data)
+        self.assertEqual(self.loaded()['8']['live'], REPORT)
+        del gate['outcomes']
+        self.write_report(data)
+        self.assertEqual(self.loaded()['8']['live'], NOT_POSITIVE)
+
+    def test_mixed_new_and_previously_adopted_requires_a_consistent_partition(self):
+        # Unknown skips, gaps not reported as an accepted-gap warning, idle work,
+        # and an unaccounted input must not earn adoption proof.
+        for count, new, skipped, code, want in (
+            (3, 1, 2, "GAP_NONE", REPORT), (3, 1, 2, None, NOT_POSITIVE),
+            (3, 1, 2, "GA_OTHER", NOT_POSITIVE), (3, 1, 2, "GB_OTHER", NOT_POSITIVE),
+            (3, 0, 3, "GAP_NONE", NOT_POSITIVE), (4, 1, 2, "GAP_NONE", NOT_POSITIVE),
+        ):
+            with self.subTest(count=count, new=new, code=code):
+                data = report()
+                set_stage(data, "adoption", count=count, output=new, skipped=skipped)
+                stage = next(s for s in data['stages'] if s['name'] == 'adoption')
+                if code:
+                    stage['outcomes'] = [dict(code=code, count=count)]
+                    if code != 'GAP_NONE':
+                        data['needs_g'] = [dict(stage='adoption', code='ADOPTION_CODED_GAPS', severity='action', count=count)]
+                        if code == 'GB_OTHER':
+                            data['needs_g'].append(dict(stage='adoption', code='ADOPTION_UNACCEPTED_GAP', severity='action', count=count))
+                self.write_report(data)
+                self.assertEqual(self.loaded()['7']['live'], want)
+
+    def test_ga61_accepted_gaps_with_new_adoption_are_live_but_idle_is_not(self):
+        # A valid warning no longer hides new work; a retry with no new output earns no proof.
+        for new, expected in ((4, (REPORT, "LIVE", None)), (0, (NOT_POSITIVE, "REHEARSED", "live"))):
+            with self.subTest(new=new):
+                data = report()
+                set_stage(data, "adoption", "warn", count=221, output=new, skipped=221-new,
+                          code="ADOPTION_CODED_GAPS")
+                stage = next(s for s in data["stages"] if s["name"] == "adoption")
+                stage["outcomes"] = [dict(code="GA_ORIGINAL_SCOPE_UNRESOLVED", count=100),
+                                     dict(code="GA_UNSUPPORTED_RFC822_PART", count=20),
+                                     dict(code="GAP_NONE", count=101)]
+                data["needs_g"] = [dict(stage="adoption", code="ADOPTION_CODED_GAPS", severity="action", count=120)]
+                self.write_report(data)
+                self.write_record(record("7", "rehearsal"))
+                result = self.loaded()["7"]
+                self.assertEqual((result["live"], result["state"], result["next"]), expected)
+
+    def test_ga61_adoption_proof_requires_new_work_and_consistent_gap_accounting(self):
+        # Exercise the ledger predicate directly: some corrupt partitions would also fail loading.
+        for label, status, code, failed, skipped, partition, want in (
+            ("all new", "ok", None, 0, 0, [("GAP_NONE", 10)], REPORT),
+            ("accepted", "warn", "ADOPTION_CODED_GAPS", 0, 6, [("GA_OTHER", 2), ("GAP_NONE", 8)], REPORT),
+            ("blocking", "warn", "ADOPTION_CODED_GAPS", 0, 6, [("GB_IDENTITY_CONFLICT", 2), ("GAP_NONE", 8)], NOT_POSITIVE),
+            ("blocking overflow", "warn", "ADOPTION_CODED_GAPS", 0, 6, [("GB_OTHER", 2), ("GAP_NONE", 8)], NOT_POSITIVE),
+            ("failed", "fail", "ADOPTION_FAILED", 1, 5, [("GA_OTHER", 2), ("GAP_NONE", 8)], NOT_POSITIVE),
+            ("other warning", "warn", "ADOPTION_BACKUP_SKIPPED", 0, 6, [("GA_OTHER", 2), ("GAP_NONE", 8)], NOT_POSITIVE),
+            ("incomplete partition", "warn", "ADOPTION_CODED_GAPS", 0, 6, [("GA_OTHER", 2)], NOT_POSITIVE),
+            ("warn without gaps", "warn", "ADOPTION_CODED_GAPS", 0, 6, [("GAP_NONE", 10)], NOT_POSITIVE),
+            ("more gaps than skips", "warn", "ADOPTION_CODED_GAPS", 0, 1, [("GA_OTHER", 2), ("GAP_NONE", 8)], NOT_POSITIVE),
+            ("legacy clean", "ok", None, 0, 0, None, REPORT),
+            ("legacy with skips", "ok", None, 0, 6, None, NOT_POSITIVE),
+        ):
+            with self.subTest(label=label):
+                data = report()
+                set_stage(data, "adoption", status, count=10, output=10-skipped-failed,
+                          skipped=skipped, failed=failed, code=code)
+                if partition is not None:
+                    stage = next(s for s in data["stages"] if s["name"] == "adoption")
+                    stage["outcomes"] = [dict(code=kind, count=n) for kind, n in partition]
+                self.assertEqual(self.ledger(reports=[data])["7"]["live"], want)
 
     def test_c5_older_positive_adoption_survives_newer_idle_and_test_runs(self):
         """C5: Keep the old positive run ID, never a newer idle or test proof."""

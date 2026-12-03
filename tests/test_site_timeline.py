@@ -18,6 +18,7 @@ from campaign_tool.cli import read_config
 from campaign_tool.content import ContentError, load_content
 from campaign_tool.site import Site, build_site
 from campaign_tool.timeline import LEAD, render_timeline, timeline_events
+from tests.test_agency_asked_outcomes import MEANINGS_BLOCK
 from tests.test_site_build import EXPECTED_CSP
 from tests.test_site_packet import PACKET, strip_packet_counterevidence
 
@@ -596,6 +597,9 @@ class TimelineTests(unittest.TestCase):
         # DF1109-08: the packet now also states the finding's Updates and counterevidence; assert and strip exactly those.
         self.assertEqual(other[PACKET].count(PACKET_UPDATES), 1)
         other[PACKET] = strip_packet_counterevidence(self, PACKET, other[PACKET].replace(PACKET_UPDATES, b"", 1))
+        # DF1125-08: requests.html now also carries one "What the states mean" block; strip exactly that one.
+        other["requests.html"], meanings = MEANINGS_BLOCK.subn(b"", other["requests.html"])
+        self.assertEqual(meanings, 1)
         self.assertEqual(digest(other), MAIN_POPULATED_OTHER_DIGEST)
         self.assertNotEqual(populated["timeline.html"], new["timeline.html"])
         sentinel = "SYNTHETIC-PRIVATE-SENTINEL-DO-NOT-PUBLISH"
@@ -610,7 +614,7 @@ MAIN_TIMELINE_DIGEST = "efa29cd2bb4b6da62d6e72a69410785a5dc93ddd8bc6700954e5f629
 # DF1109-09 recaptured MAIN_POPULATED_OTHER_DIGEST on top of that: its tree holds search.html/search.js, which now also search agencies and meetings.
 # DF0652-09 amendment 2026-11-15, builder base 67d04d8d: only corrections.html changes in
 # the populated TODAY tree; preserve timeline exclusion and packet normalization.
-MAIN_POPULATED_OTHER_DIGEST = "046cc1b4365fb4918cbd4ea51dc20685c20c11a75b857e40a0ae9c3a4cbbda59"  # pragma: allowlist secret -- public rendered-file SHA-256
+MAIN_POPULATED_OTHER_DIGEST = "065c3d5e4dc412a018d0ba2151f409143e49d522267ccf39f1ce6d84def18e30"  # pragma: allowlist secret -- public rendered-file SHA-256
 COUNCIL = "ca-cedar-city-council"
 NEW_KINDS = ("finding_update", "statement", "coverage")
 

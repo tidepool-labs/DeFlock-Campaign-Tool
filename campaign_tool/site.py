@@ -280,7 +280,9 @@ PUBLIC_OFFICIALS_TOP_LEVEL = {"schema_version", "campaign", "generated_from", "b
 PUBLIC_OFFICIALS_BODY_FIELDS = ("agency_id", "name", "officials")
 PUBLIC_OFFICIAL_FIELDS = ("name", "role", "profile_url", "source_url", "checked_on")
 OFFICIALS_CSV_COLUMNS = ("agency_id", "agency_name", "name", "role", "profile_url", "source_url", "checked_on")
-PUBLIC_AGENCY_JSON_ONLY = ("reports",)  # DF0237-02: recorded reports go to data/agencies.json only; the CSV header is unchanged
+PUBLIC_AGENCY_JSON_ONLY = ("reports", "policy_search")  # DF0237-02, DF1125-02: data/agencies.json only, present only when
+# recorded; the CSV header is unchanged
+PUBLIC_POLICY_SEARCH_FIELDS = ("status", "searched_url", "checked_on")  # DF1125-02: exactly the stored reading
 PUBLIC_ASKED_FIELDS = ("topic", "state", "asked_on", "updated_on")
 # DF2007-13: optional answer details, present on an exported item only when the organizer recorded them
 PUBLIC_ASKED_OPTIONAL = ("fee_quoted", "extension", "withheld_sections")
@@ -676,10 +678,10 @@ class Site:
                 self.rule_citations = {rule["rule_id"]: rule["citation"] for rule in package["rules"]}
                 self.law_status = law_status(package)
         # DF1207-06: the checklist's own package (never the campaign's) gives the label shown with a posted-policy reading.
-        self.checklist_law_status = None
+        self.checklist_package = None
         if any(a.get("policy_check") for a in model["agencies"]):
             try:
-                self.checklist_law_status = law_status(law.load_package(CHECKLIST_JURISDICTION))
+                self.checklist_package = law.load_package(CHECKLIST_JURISDICTION)
             except (OSError, ValueError):
                 pass
         # DF1207-07: the rule's citation and the package label come from the shipped package by rule id; absent -> no Rule line.
@@ -688,7 +690,7 @@ class Site:
             try:
                 package = law.load_package(CHECKLIST_JURISDICTION)
                 rule = next((r for r in package["rules"] if r["rule_id"] == PRE_MEETING_RULE_ID), None)
-                self.pre_meeting_rule = (rule["citation"], law_status(package)) if rule else None
+                self.pre_meeting_rule = (rule["citation"], self.law_status_label(package)) if rule else None
             except (OSError, ValueError):
                 pass
         # DF1207-08: the two rules a recipient list is read beside, by rule id from the checklist's package; one missing -> its line is left out.
@@ -697,9 +699,9 @@ class Site:
             try:
                 package = law.load_package(CHECKLIST_JURISDICTION)
                 cited = {r["rule_id"]: r["citation"] for r in package["rules"]}
-                self.sharing_rules = ([("Sharing rule", cited[i]) for i in (SHARING_RULE_ID,) if i in cited]
-                                      + [("Attorney General bulletin", cited[i]) for i in (SHARING_BULLETIN_ID,) if i in cited],
-                                      law_status(package))
+                self.sharing_rules = ([("agency.sharing_rule", cited[i]) for i in (SHARING_RULE_ID,) if i in cited]
+                                      + [("agency.sharing_bulletin", cited[i]) for i in (SHARING_BULLETIN_ID,) if i in cited],
+                                      self.law_status_label(package))
             except (OSError, ValueError, KeyError, TypeError):
                 pass
         # DF0237-04: the receiving agencies across every agency's list; the page cites the same two rules, by id, whatever the findings cite.
@@ -1133,16 +1135,19 @@ class Site:
                    ("records", len(self.model["sources"]), "/sources.html"),
                    ("findings", len(self.model["findings"]), "/findings/"),
                    ("cameras", points, "/cameras.html"))
+        day = self.map.get("snapshot_date") if self.map else None  # DF1125-07: the map's own day, never the build date
+        when = (self.t("standings.map_as_of", date=time_tag(day)) if day else self.t("standings.map_date_unknown"))
         rows = "".join(f'<li><a href="{href}">{self.t("standings." + key)}</a>: '
-                       + (f"<strong>{count}</strong>" if count else f'<strong>{self.t("standings.none_yet")}</strong>') + "</li>"
+                       + (f"<strong>{count}</strong>" if count else f'<strong>{self.t("standings.none_yet")}</strong>')
+                       + (f' <small class="map-as-of">{when}</small>' if key == "cameras" else "") + "</li>"
                        for key, count, href in metrics)
+        line = f'<p class="counts-as-of">{self.t("standings.as_of", date=time_tag(self.today.isoformat()))}</p>'
         deadline = self.next_written_deadline()
-        line = ""
         if deadline:
             meeting, raw = deadline
-            line = (f'<p class="comment-deadline">{self.t("standings.deadline")}: '
-                    f'<a href="/meetings/{e(meeting["id"])}.html">{e(meeting["body"])}</a>, '
-                    f'<time datetime="{e(raw)}">{e(self._deadline_when(datetime.fromisoformat(raw.replace("Z", "+00:00"))))}</time></p>')
+            line += (f'<p class="comment-deadline">{self.t("standings.deadline")}: '
+                     f'<a href="/meetings/{e(meeting["id"])}.html">{e(meeting["body"])}</a>, '
+                     f'<time datetime="{e(raw)}">{e(self._deadline_when(datetime.fromisoformat(raw.replace("Z", "+00:00"))))}</time></p>')
         return (f'    <section class="section" id="standings"><div class="section-heading"><div>'
                 f'<h2>{self.t("standings.heading")}</h2></div></div><ul>{rows}</ul>{line}</section>\n')
 
@@ -1323,42 +1328,69 @@ class Site:
         return (f'<section class="agency-reports"><{heading}>{self.t("agency.reports_heading")}</{heading}>'
                 f'<ul>{"".join(items)}</ul></section>')
 
+    def policy_not_found_line(self, agency):
+        """DF1125-02: one fixed sentence when the organizer looked for a posted ALPR usage policy and found none;
+        the searched page is linked and the day shown. An observation only, never a conclusion."""
+        search = agency.get("policy_search")
+        if not search:
+            return ""
+        site = (f'<a href="{e(search["searched_url"])}" rel="noopener noreferrer">'
+                f'{self.t("agency.policy_not_found_site")}</a>')
+        return (f'<p class="policy-not-found">'
+                f'{self.t("agency.policy_not_found", site=site, date=date_label(search["checked_on"]))}</p>')
+
     def policy_check_section(self, agency):
         """DF1207-06: the organizer's reading of which listed elements a posted policy addresses; fixed wording, no judgement."""
         check = agency.get("policy_check")
         if not check:
             return ""
-        words = {"not_found": "not found in the posted policy", "unclear": "unclear", "addressed": "addressed"}
-        items = "".join(f'<li>{e(item["label"])}: {words[item["status"]]}'
-                        + (f' (page {item["page"]})' if "page" in item else "") + "</li>" for item in check["elements"])
-        return ('<section class="policy-check"><h4>What the posted policy covers (organizer reading, not a legal review)</h4>'
-                f'<ul>{items}</ul><p>Checked {date_label(check["checked_on"])} against <a href="{e(check["policy_url"])}" '
-                f'rel="noopener noreferrer">the posted policy</a>. Law package: {e(self.checklist_law_status or "status unavailable")}.'
-                '</p></section>')
+        items = "".join(f'<li>{e(item["label"])}: {self.t("agency.policy_check_" + item["status"])}'
+                        + self.check_page(item) + "</li>" for item in check["elements"])
+        link = f'<a href="{e(check["policy_url"])}" rel="noopener noreferrer">{self.t("agency.policy_check_link")}</a>'
+        status = (self.law_status_label(self.checklist_package) if self.checklist_package
+                  else self.t("agency.law_package_unavailable"))
+        return (f'<section class="policy-check"><h4>{self.t("agency.policy_check_heading")}</h4><ul>{items}</ul>'
+                f'<p>{self.t("agency.policy_check_checked", date=date_label(check["checked_on"]), policy=link)} '
+                f'{self.t("agency.law_package", status=status)}</p></section>')
+
+    def check_page(self, item):
+        """DF1125-09: `` (page N)`` after a policy- or contract-check element that records its page; "" otherwise."""
+        return " " + self.t("agency.check_page", page=e(str(item["page"]))) if "page" in item else ""
+
+    def law_status_label(self, package):
+        """DF1125-09: law_status() through labels.json; the review date is kept as the package records it."""
+        if package["status"] == "reviewed":
+            return self.t("agency.law_status_reviewed", date=e(package["reviewed_at"]))
+        return self.t("agency.law_status_draft")
 
     def pre_meeting_section(self, agency):
         """DF1207-07: the public meeting an organizer found before the camera program, or that none has been found yet.
 
-        Fixed wording; a missing record is never turned into a statement that no meeting was held."""
+        The default wording is unchanged; displayed text follows labels.json (DF1125-09). A missing record is never
+        turned into a statement that no meeting was held."""
         meeting = agency.get("pre_implementation_meeting")
         if not meeting:
             return ""
         checked = date_label(meeting["checked_on"])
         if meeting["status"] == "found":
-            line = (f'{e(meeting["body"])} discussed it on {date_label(meeting["meeting_on"])} '
-                    f'(<a href="{e(meeting["source_url"])}" rel="noopener noreferrer">official record</a>). Checked {checked}.')
+            record = (f'<a href="{e(meeting["source_url"])}" rel="noopener noreferrer">'
+                      f'{self.t("agency.pre_meeting_record_link")}</a>')
+            line = self.t("agency.pre_meeting_found", body=e(meeting["body"]), date=date_label(meeting["meeting_on"]),
+                          record=record, checked=checked)
         else:
-            line = f"We have not found a record of one yet (checked {checked})."
-        rule = (f"<p>Rule: {e(self.pre_meeting_rule[0])}. Law package: {e(self.pre_meeting_rule[1])}.</p>"
-                if self.pre_meeting_rule else "")
+            line = self.t("agency.pre_meeting_not_found", checked=checked)
+        rule = (f'<p>{self.t("agency.pre_meeting_rule", citation=e(self.pre_meeting_rule[0]))} '
+                f'{self.t("agency.law_package", status=self.pre_meeting_rule[1])}</p>' if self.pre_meeting_rule else "")
         note = f'<p>{e(meeting["note"])}</p>' if meeting.get("note") else ""
-        return f'<section class="pre-meeting"><h4>Public meeting before the camera program</h4><p>{line}</p>{rule}{note}</section>'
+        return (f'<section class="pre-meeting"><h4>{self.t("agency.pre_meeting_heading")}</h4><p>{line}</p>'
+                f'{rule}{note}</section>')
 
     def sharing_section(self, agency):
         """DF1207-08: who the vendor transparency portal lists as receiving data, as the organizer transcribed it.
 
         Counts by state (the campaign's state first) and by kind, then every out-of-state and federal entry by name
-        (at most 100); fixed wording and no conclusion drawn. "" when the agency has no ``sharing``."""
+        (at most 100); no conclusion drawn. The default wording is unchanged; displayed text follows labels.json
+        (DF1125-09). "" when the agency has no ``sharing``."""
         sharing = agency.get("sharing")
         if not sharing:
             return ""
@@ -1368,22 +1400,26 @@ class Site:
             by_state[row["state"]] = by_state.get(row["state"], 0) + 1
         states = sorted(by_state, key=lambda code: (code != home, code))
         by_kind = {kind: sum(1 for row in rows if row["kind"] == kind) for kind in SHARING_KINDS}
-        count = lambda title, pairs: (f'<table><thead><tr><th scope="col">{title}</th><th scope="col">Agencies</th></tr></thead><tbody>'  # noqa: E731
-                                      + "".join(f'<tr><td>{e(label)}</td><td>{n}</td></tr>' for label, n in pairs) + '</tbody></table>')
+        kind = lambda code: (self.t("agency.sharing_kind_" + code) if "agency.sharing_kind_" + code in self.labels  # noqa: E731
+                             else e(code))
+        count = lambda title, pairs: (f'<table><thead><tr><th scope="col">{title}</th><th scope="col">'  # noqa: E731
+                                      f'{self.t("agency.sharing_col_agencies")}</th></tr></thead><tbody>'
+                                      + "".join(f'<tr><td>{label}</td><td>{n}</td></tr>' for label, n in pairs) + '</tbody></table>')
         outside = [row for row in rows if row["state"] != home or row["kind"] == "federal"]
-        listed = "".join(f'<li>{e(row["name"])}, {e(row["state"])} ({e(row["kind"])})</li>'
+        listed = "".join(f'<li>{e(row["name"])}, {e(row["state"])} ({kind(row["kind"])})</li>'
                          for row in outside[:100])
-        more = f'<p>and {len(outside) - 100} more</p>' if len(outside) > 100 else ""
+        more = f'<p>{self.t("agency.sharing_more", n=len(outside) - 100)}</p>' if len(outside) > 100 else ""
         rules = self.sharing_rules[0] if self.sharing_rules else []
-        cited = ("".join(f'<p>{e(label)}: {e(citation)}.</p>' for label, citation in rules)
-                 + (f'<p>Law package: {e(self.sharing_rules[1])}.</p>' if rules else ""))
-        return ('<section class="agency-sharing"><h4>Who the vendor portal lists as receiving data</h4>'
-                f'<p>As listed on <a href="{e(sharing["source_url"])}" rel="noopener noreferrer">the vendor transparency portal</a>, '
-                f'transcribed by the organizer (checked {date_label(sharing["checked_on"])}): '
-                f'{len(rows)} {"agency" if len(rows) == 1 else "agencies"}.</p>'
-                + count("State", [(code, by_state[code]) for code in states])
-                + count("Kind", [(kind, n) for kind, n in by_kind.items() if n])
-                + ('<p>Out of state and federal:</p>' + f'<ul>{listed}</ul>' + more if outside else "")
+        cited = ("".join(f'<p>{self.t(key, citation=e(citation))}</p>' for key, citation in rules)
+                 + (f'<p>{self.t("agency.law_package", status=self.sharing_rules[1])}</p>' if rules else ""))
+        portal = (f'<a href="{e(sharing["source_url"])}" rel="noopener noreferrer">'
+                  f'{self.t("agency.sharing_portal_link")}</a>')
+        total = self.t("agency.sharing_count_one" if len(rows) == 1 else "agency.sharing_count_many", n=len(rows))
+        return (f'<section class="agency-sharing"><h4>{self.t("agency.sharing_heading")}</h4>'
+                f'<p>{self.t("agency.sharing_intro", portal=portal, date=date_label(sharing["checked_on"]), count=total)}</p>'
+                + count(self.t("agency.sharing_col_state"), [(e(code), by_state[code]) for code in states])
+                + count(self.t("agency.sharing_col_kind"), [(kind(code), n) for code, n in by_kind.items() if n])
+                + (f'<p>{self.t("agency.sharing_outside")}</p>' + f'<ul>{listed}</ul>' + more if outside else "")
                 + cited + '</section>')
 
     def contract_check_block(self, agency, heading="h4"):
@@ -1393,15 +1429,14 @@ class Site:
         check = agency.get("contract_check")
         if not check:
             return ""
-        words = {"not_found": "not found in the linked contract", "unclear": "unclear", "addressed": "addressed"}
-        items = "".join(f'<li>{e(item["label"])}: {words[item["status"]]}'
-                        + (f' (page {item["page"]})' if "page" in item else "")
+        items = "".join(f'<li>{e(item["label"])}: {self.t("agency.contract_check_" + item["status"])}' + self.check_page(item)
                         + (f' <span class="contract-check-note">— {e(item["note"])}</span>' if "note" in item else "") + "</li>"
                         for item in check["elements"])
-        return (f'<section class="contract-check"><{heading}>What the contract says (organizer reading, not a legal review)</{heading}>'
-                f'<ul>{items}</ul><p>Not found describes this reading, not whether a term exists elsewhere.</p>'
-                f'<p>Checked {date_label(check["checked_on"])} against <a href="{e(check["contract_url"])}" '
-                'rel="noopener noreferrer">the linked contract</a>. Checklist: draft.</p></section>')
+        link = f'<a href="{e(check["contract_url"])}" rel="noopener noreferrer">{self.t("agency.contract_check_link")}</a>'
+        return (f'<section class="contract-check"><{heading}>{self.t("agency.contract_check_heading")}</{heading}>'
+                f'<ul>{items}</ul><p>{self.t("agency.contract_check_scope")}</p>'
+                f'<p>{self.t("agency.contract_check_checked", date=date_label(check["checked_on"]), contract=link)} '
+                f'{self.t("agency.contract_check_checklist")}</p></section>')
 
     def transparency_block(self, agency, heading="h4"):
         """Newest organizer-transcribed portal snapshot, as the vendor reported it, with change since the previous one."""
@@ -1548,7 +1583,9 @@ class Site:
             cells = [f'<a href="{e(page)}">{e(agency["name"])}</a>'] + [
                 sourced(newest["source_url"], e(newest[key]), newest["checked_on"]) if newest.get(key) is not None
                 else unchecked for key in ("cameras", "searches_last_30_days", "retention_days")]
-            cells += [sourced(policy["url"], self.t("agencies.glance_posted"), policy["checked_on"]) if policy else unchecked,
+            cells += [sourced(policy["url"], self.t("agencies.glance_posted"), policy["checked_on"]) if policy
+                      else sourced(agency["policy_search"]["searched_url"], self.t("agencies.glance_not_found"),
+                                   agency["policy_search"]["checked_on"]) if agency.get("policy_search") else unchecked,
                       sourced(contract["source_url"], time_tag(contract["end"]), contract["checked_on"]) if contract else unchecked,
                       sourced(contract["source_url"], e(self.contract_cost_amount(contract["cost"])) + " "
                               + self.t("agency.cost_" + contract["cost"]["period"]), contract["checked_on"])
@@ -1559,7 +1596,9 @@ class Site:
             rows.append('<tr><th scope="row" data-label="' + heads[0] + f'">{cells[0]}</th>'
                         + "".join(f'<td data-label="{head}">{cell}</td>' for head, cell in zip(heads[1:], cells[1:])) + "</tr>")
         return (f'<section class="at-a-glance" id="at-a-glance"><h3>{self.t("agencies.glance_heading")}</h3>'
-                f'<p>{self.t("agencies.glance_note")}</p><table class="glance-table"><caption>{self.t("agencies.glance_caption")}'
+                f'<p>{self.t("agencies.glance_note")} '
+                f'{self.t("agencies.glance_asked_counted", date=time_tag(self.today.isoformat()))}</p>'
+                f'<table class="glance-table"><caption>{self.t("agencies.glance_caption")}'
                 '</caption><thead><tr>' + "".join(f'<th scope="col">{head}</th>' for head in heads) + "</tr></thead><tbody>"
                 + "".join(rows) + "</tbody></table></section>")
 
@@ -1582,6 +1621,7 @@ class Site:
                     + (f'<p>{self.t("agency.findings", count=len(findings))} ' + ", ".join(
                         f'<a href="/findings/{e(f["slug"])}.html">{e(f["title"])}</a>' for f in findings) + '</p>' if findings else f'<p>{self.t("agency.no_findings")}</p>')
                     + (f'<p>{" · ".join(links)}</p>' if links else "") + policy_line(agency.get("alpr_policy"), self.labels["agency.archived_copy"])
+                    + self.policy_not_found_line(agency)
                     + self.policy_check_section(agency)
                     + self.pre_meeting_section(agency)
                     + self.contract_line(agency["contract"]) + self.contract_check_block(agency) + self.funding_block(agency) + self.reports_block(agency, "h4") + self.transparency_block(agency) + self.sharing_section(agency)
@@ -1638,6 +1678,17 @@ class Site:
         """requests/filter.js: the packaged template, read only when the filter is enabled."""
         return REQUESTS_FILTER_ASSET.read_text(encoding="utf-8")
 
+    def requests_meanings(self, states):
+        """DF1125-08: "What the states mean" for the states shown, in ASKED_STATES order, each once; "" when none.
+        Every default sentence is a limit ("This state does not say ..."): it says what the state alone does not establish,
+        so it holds for tracker-derived and organizer-entered rows alike, whatever details the row also carries."""
+        shown = [state for state in ASKED_STATES if state in states]
+        if not shown:
+            return ""
+        return (f'<h3>{self.t("requests.meaning_heading")}</h3><p>{self.t("requests.meaning_intro")}</p><dl>'
+                + "".join(f'<dt>{self.t("requests.state_" + state)}</dt><dd>{self.t("requests.meaning_" + state)}</dd>'
+                          for state in shown) + "</dl>")
+
     def requests_html(self):
         """/requests.html (DF1103-13): one table of every public asked item across agencies; the lead counts the same rows."""
         rows = self.request_rows()
@@ -1662,6 +1713,7 @@ class Site:
                   + "</tbody></table>") if rows else f'<p>{self.t("requests.empty")}</p>')
         main = (f'    <section class="section" id="content"><div class="section-heading"><div>'
                 f'<h2>{self.t("requests.title")}</h2></div></div>{lead}<p>{self.t("requests.note")}</p>'
+                + self.requests_meanings(states)
                 + (self.requests_filter_form(rows) if filtered else "") + table
                 + (f'<p class="sources-filter-empty" id="requests-filter-empty" hidden>{self.t("js.requests_empty")}</p>'
                    if filtered else "") + '</section>\n')
@@ -1750,23 +1802,25 @@ class Site:
         for rule in scoped:
             end = rule["effective_to"]
             if end is not None and end < today:
-                state = "Past — not in force on build date"
+                state = "agency.local_rule_past"
             elif rule["effective_from"] > today:
-                state = "Not yet in force on build date"
+                state = "agency.local_rule_future"
             else:
-                state = "In force on build date"
+                state = "agency.local_rule_in_force"
+            effective = self.t("agency.local_rule_effective", start=time_tag(rule["effective_from"]),
+                               end=time_tag(end) if end is not None else self.t("agency.local_rule_open"))
+            code = f'<code>{e(rule["rule_id"])}</code>'
             items.append(
                 f'<article class="local-rule"><h4>{e(rule["citation"])}</h4>'
-                f'<p><span class="status-pill">{e(state)}</span> <span class="status-pill">{e(law.LOCAL_RULE_LABEL)}</span></p>'
-                f'<p>Rule: <code>{e(rule["rule_id"])}</code></p>'
-                f'<p>Duty as written: {e(rule["duty"])}</p>'
-                f'<p>Effective from {time_tag(rule["effective_from"])} to '
-                f'{time_tag(end) if end is not None else "open"}</p>'
-                f'<p><a href="{e(rule["source_url"])}" rel="noopener noreferrer">Official source (organizer-recorded)</a>'
-                f' · checked {time_tag(rule["checked_on"])}</p></article>')
-        return ('<section class="local-rules"><h3>Local rules on record</h3>'
-                "<p>These are organizer transcriptions of local ordinances, not a determination about the agency's "
-                "conduct.</p>" + "".join(items) + "</section>")
+                f'<p><span class="status-pill">{self.t(state)}</span> <span class="status-pill">'
+                f'{self.t("agency.local_rule_label")}</span></p>'
+                f'<p>{self.t("agency.local_rule_id", rule_id=code)}</p>'
+                f'<p>{self.t("agency.local_rule_duty", duty=e(rule["duty"]))}</p>'
+                f'<p>{effective}</p>'
+                f'<p><a href="{e(rule["source_url"])}" rel="noopener noreferrer">{self.t("agency.local_rule_source")}</a>'
+                f' · {self.t("agency.local_rule_checked", date=time_tag(rule["checked_on"]))}</p></article>')
+        return (f'<section class="local-rules"><h3>{self.t("agency.local_rules_heading")}</h3>'
+                f'<p>{self.t("agency.local_rules_notice")}</p>' + "".join(items) + "</section>")
 
     def agency_html(self, agency):
         """``agencies/<slug>.html`` (DF2237-08): one agency's card facts, findings, source records and upcoming meetings."""
@@ -1788,7 +1842,8 @@ class Site:
                 + (f'<p>{e(profile["open"])}</p>' if profile["open"] else "")
                 + ('<p>' + " ".join(f'<span class="status-pill">{e(flag)}</span>' for flag in profile["flags"]) + '</p>'
                    if profile["flags"] else "")
-                + (f'<p>{" · ".join(links)}</p>' if links else "") + self.policy_check_section(agency) + self.pre_meeting_section(agency)
+                + (f'<p>{" · ".join(links)}</p>' if links else "") + self.policy_not_found_line(agency)
+                + self.policy_check_section(agency) + self.pre_meeting_section(agency)
                 + (policy_line(agency["alpr_policy"], self.labels["agency.archived_copy"]) if (agency.get("alpr_policy") or {}).get("archived_url") else "")
                 + (self.contract_line(agency["contract"]) if (agency["contract"] or {}).get("cost") or (agency["contract"] or {}).get("archived_url") else "")
                 + self.contract_check_block(agency, "h3")
@@ -2894,9 +2949,11 @@ class Site:
             table = ('<table><thead><tr><th scope="col">Manufacturer</th><th scope="col">Operator</th>'
                      '<th scope="col">OpenStreetMap</th>' + check_head + '</tr></thead><tbody>'
                      + "".join(f"<tr>{row[2]}</tr>" for row in shown) + '</tbody></table>') if rows else ""
-            more = f'<p>and {len(rows) - len(shown)} more on the map</p>' if len(shown) < len(rows) else ""
+            more = (f'<p>{self.t("cameras.group_more", n=len(rows) - len(shown))}</p>'
+                    if len(shown) < len(rows) else "")
+            count = self.t("cameras.group_count_one" if len(rows) == 1 else "cameras.group_count_many", n=len(rows))
             sections += (f'<section class="camera-group"><h3>{e(name or self.map["group_label"])}</h3>'
-                         f'<p>{len(rows)} mapped point{"" if len(rows) == 1 else "s"}</p>{table}{more}</section>')
+                         f'<p>{count}</p>{table}{more}</section>')
         # DF0137-13: map/history.json as a plain table once it has 2+ records (else nothing: the page is unchanged);
         # city columns only when every record has by_city, a city one record lacks shows a dash
         records, history = self.map.get("history") or [], ""
@@ -3050,7 +3107,7 @@ class Site:
         main = f'<section class="section"><h1>Suspected locations</h1><p>{NOTICE}</p>'
         main += '<p><a href="/data/suspected-locations.json">Suspected locations (JSON)</a> · <a href="/data.html">Open data catalogue</a></p>'
         if not groups:
-            main += '<p>No suspected locations are listed.</p>'
+            main += f'<p>{self.t("suspected.none")}</p>'
         for agency_id in sorted(groups, key=group_key):
             name = self.agencies_by_id[agency_id]['name'] if agency_id else 'Agency not specified'
             main += f'<h2>{e(name)}</h2><ul>'
@@ -3434,6 +3491,8 @@ class Site:
                    if agency.get("actions") else {}),  # DF0237-01: likewise, the page's order
                 **({"reports": [{k: r[k] for k in PUBLIC_REPORT_FIELDS + PUBLIC_ARCHIVE_FIELDS if k in r} for r in agency["reports"]]}
                    if agency.get("reports") else {}),  # DF0237-02: same order as the page, only when recorded
+                **({"policy_search": {k: agency["policy_search"][k] for k in PUBLIC_POLICY_SEARCH_FIELDS}}
+                   if agency.get("policy_search") else {}),  # DF1125-02: the dated "not found" reading, only when recorded
                 "camera_count": cities.get(agency["slug"], {}).get("cameraCount") or None}
 
     def officials_exported(self):
@@ -3457,6 +3516,7 @@ class Site:
                                                             "contract": (PUBLIC_CONTRACT_FIELDS + PUBLIC_ARCHIVE_FIELDS + ("cost",), {"cost": (PUBLIC_COST_FIELDS, {})}),
                                                             "funding": (PUBLIC_FUNDING_FIELDS + PUBLIC_ARCHIVE_FIELDS, {}),
                                                             "reports": (PUBLIC_REPORT_FIELDS + PUBLIC_ARCHIVE_FIELDS, {}),
+                                                            "policy_search": (PUBLIC_POLICY_SEARCH_FIELDS, {}),
                                                             "transparency": (PUBLIC_TRANSPARENCY_FIELDS + PUBLIC_ARCHIVE_FIELDS, {})})})
         return json.dumps(self.stamp_license(doc), ensure_ascii=False, sort_keys=True, indent=2) + "\n"
 

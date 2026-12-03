@@ -35,7 +35,7 @@ class RecordedDeadlineDateTests(unittest.TestCase):
         self.assertIn(f"(date as the item recorded it: {date})", body)
         self.assertEqual(evidence["deadlines"][0]["date"], date)
 
-    def test_unresolved_dates_keep_the_existing_note(self):
+    def test_unresolved_dates_quote_only_the_supplied_words(self):
         # Requiring a nonempty string would wrongly refuse unresolved but cited deadlines.
         for fields in ({}, {"date": None}, {"date": ""}):
             with self.subTest(fields=fields):
@@ -43,6 +43,7 @@ class RecordedDeadlineDateTests(unittest.TestCase):
                 assert result is not None
                 kind, body, evidence = result
                 self.assertEqual(kind, "reply-extension")
-                self.assertIn("(date not resolved; check the page)", body)
+                self.assertIn("    | We expect to respond by November 30.", body)
+                self.assertNotIn("check the page", body)  # no reviewer directions in correspondence
                 self.assertNotIn("date as the item recorded it:", body)
                 self.assertEqual(evidence["deadlines"][0]["date"], fields.get("date"))

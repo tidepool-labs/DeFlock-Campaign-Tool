@@ -2,9 +2,9 @@
 
 The console is started the way the hosted decision page runs (``records panel --export-root DIR --run-id auto
 --decisions-dir J``) over a synthetic export. A headless Chrome, sized and touch-emulated as a phone, opens the home
-page, taps through to one item and decides it with real taps and typing: reject (with a reason), edit (the draft
-text), tie a received message to a request (pick the request, paste the approval signature) and approve (paste the
-approval signature). Each decision must end as exactly one line of the decision journal and as "pending apply" on the
+page, taps an approval card to edit or approve, opens Full review to reject, or uses Draft history to exercise the
+legacy message-link form without putting it back on Home. Real taps and typing preserve the journal contract across
+those routes. Each decision must end as exactly one line of the decision journal and as "pending apply" on the
 page; the export and the live project must stay untouched. Until now these decisions were only tested by posting forms
 straight to the server, so a missing field, a control off screen or a page wider than the phone went unnoticed.
 
@@ -402,13 +402,20 @@ class PhoneJourney(Journal):
         self.assertTrue(width["meta"], where + ": no viewport meta tag")
         self.assertLessEqual(width["page"], WIDTH, "%s: the page is wider than the phone (%s px)" % (where, width["page"]))
 
-    def start_at(self, item_id):
-        """Home, then the one tap a person makes: the item in the 'needs your decision' list."""
+    def at(self, path):
+        self.assertEqual(self.phone.js("location.pathname + location.search"), path)
+        self.fits(path.split('?')[0])
+
+    def open_home(self):
         self.phone.open(self.base + "/")
-        self.fits("home")
-        self.phone.tap(link_to("/review?id=" + item_id), settle=True)
-        self.assertEqual(self.phone.js("location.pathname + location.search"), "/review?id=" + item_id)
-        self.fits("review " + item_id[:8])
+        self.at("/")
+
+    def start_at(self, item_id):
+        """An approval card must reach that exact draft, not the first item in the queue."""
+        self.open_home()
+        path = "/approve?id=" + item_id
+        self.phone.tap(link_to(path), settle=True)
+        self.at(path)
 
     def entries(self):
         return self.lines()
@@ -431,6 +438,9 @@ class PhoneJourney(Journal):
 
     def test_reject_with_a_reason(self):
         self.start_at(self.reject_id)
+        path = "/review?id=" + self.reject_id
+        self.phone.tap(link_to(path), settle=True)
+        self.at(path)
         before = self.entries()
         self.phone.type_into(by_label("Rejection reason"), "   ")  # spaces pass the phone's own check, not the server's
         self.phone.tap(submit_of("/approvals/reject"), settle=True)
@@ -462,7 +472,16 @@ class PhoneJourney(Journal):
         self.nothing_else_changed()
 
     def test_tie_a_message_to_a_request(self):
-        self.start_at(self.tie_id)
+        self.open_home()
+        path = "/review?id=" + self.tie_id
+        # The legacy form remains reachable, but routine matches are no longer Home decisions.
+        for hidden in (path, "/approve?id=" + self.tie_id):
+            self.assertIsNone(self.phone.js(link_to(hidden)))
+        self.phone.tap("document.querySelector('.tabs .more > summary')")
+        self.phone.tap(link_to("/drafts"), settle=True)
+        self.at("/drafts")
+        self.phone.tap(link_to(path), settle=True)
+        self.at(path)
         page = self.phone.text()
         self.assertIn("Tie this message to a request", page)
         before = self.entries()
