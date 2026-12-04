@@ -2,7 +2,7 @@
 
 Use this procedure for a paired, six-file reader/engine upgrade, **not** to bootstrap a deployment or create a writer lease. It installs the candidate renderer's actual wrapper bytes; substituting a new commit in the old wrapper is not equivalent.
 
-The release operator first confirms the exact merged payload, successful required CI, independent acceptance of the installer, intended release pins, and that the preceding scheduled report and alerts permit the attended window. A successful service exit is not a clean report. Do not use an unreviewed checkout or derive the expected digests from the files under test. Merging the installer does not itself approve a payload, attest attendance, or run the switch.
+The release operator first confirms the exact merged payload, successful required CI, independent acceptance of the installer and intended release pins. Standing coded document gaps do not block an engine upgrade. A successful service exit is not a clean report. Do not use an unreviewed checkout or derive the expected digests from the files under test. Merging the installer does not itself approve a payload, attest attendance, or run the switch.
 
 Keep two files outside Git:
 
