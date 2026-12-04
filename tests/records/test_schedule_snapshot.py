@@ -82,12 +82,48 @@ class SnapshotTests(Base):
                 source.write_text(json.dumps(report))
                 self.assertEqual(len(ss.export(self.target_dir / "reports", NOW)["runs"]), 1)
 
+    def test_schedule_warn_is_limited_to_matching_completed_document_gaps(self):
+        spec = schedule.Schedule("daily", "07:00,13:00,20:30")
+        report = report_for(NOW - timedelta(minutes=10), "ok")
+        report["overall_status"] = "warn"
+        for name, code in (("adoption", "ADOPTION_CODED_GAPS"), ("extract", "EXTRACT_DOCUMENT_FAILURES")):
+            next(s for s in report["stages"] if s["name"] == name).update(status="warn", error_code=code)
+        source = self.target_dir / "reports" / (report["run_id"] + ".json")
+        source.write_text(json.dumps(report))
+        path = self.snapshot()
+        def state(latest):
+            return ph._schedule(self.root, NOW, spec, path, latest)["state"]
+        self.assertEqual(state(report), "warn")
+        other = dict(report, run_id=report_for(NOW - timedelta(minutes=10), seq=1)["run_id"])
+        self.assertEqual(state(other), "stop")  # same seconds, different run
+        row = dict(run_id=report["run_id"], started_at=report["started_at"], ended_at=report["finished_at"],
+                   status="completed_with_gaps")
+        with patch.object(schedule, "_runs", return_value=([row], 0, 0)):
+            self.assertEqual(ph._schedule(self.root, NOW, spec, latest=report)["state"], "warn")
+            self.assertEqual(ph._schedule(self.root, NOW, spec, latest=other)["state"], "stop")
+        self.assertEqual(state(dict(report, finished_at="other")), "stop")
+        data = json.loads(path.read_text())
+        data["runs"][0]["status"] = "partial"
+        path.write_text(json.dumps(data))
+        self.assertEqual(state(report), "stop")
+        data["runs"][0]["status"] = "completed_with_gaps"
+        data["schema"] = ss.SCHEMA
+        for run in data["runs"]:
+            del run["fingerprint"]
+        path.write_text(json.dumps(data))
+        self.assertEqual(state(report), "stop")  # legacy snapshot has no identity
+        path = self.snapshot()
+        report["stages"][0].update(status="warn", error_code="SYNTHETIC_GAP")
+        self.assertEqual(state(report), "stop")
+
     def test_export_and_atomic_import_cli_allow_only_metadata_and_reject_bad_input(self):
         exported = subprocess.run([sys.executable, "-B", "-m", "campaign_tool.records.schedule_snapshot", "--reports",
                                    str(self.target_dir / "reports")], cwd=REPO, capture_output=True, text=True)
         self.assertEqual(exported.returncode, 0, exported.stderr)
         data = json.loads(exported.stdout)
-        self.assertEqual(set(data["runs"][0]), {"started_at", "ended_at", "status"})
+        self.assertEqual(set(data["runs"][0]), {"started_at", "ended_at", "status", "fingerprint"})
+        self.assertRegex(data["runs"][0]["fingerprint"], r"^[0-9a-f]{64}$")
+        self.assertNotIn(json.loads((self.target_dir / "run-report.json").read_text())["run_id"], exported.stdout)
         self.assertNotIn(str(self.root), exported.stdout)
         self.assertNotIn("run_id", exported.stdout)
         path = self.target_dir / "schedule-snapshot.json"

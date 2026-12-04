@@ -57,7 +57,7 @@ MAX_JSON_BYTES = 1024 * 1024
 LINE_MAX = 199
 WORD = {"ok": "ok", "warn": "WARNING", "unknown": "UNKNOWN", "stop": "STOPPED"}
 SCHEDULE_STATE = {"ok": "ok", "late": "ok", "degraded": "warn", "missed": "stop", "failed": "stop",
-                  "stalled": "stop", "gaps": "stop", "held": "stop", "never": "unknown"}
+                  "stalled": "stop", "gaps": "warn", "held": "stop", "never": "unknown"}
 
 
 class HealthError(Exception):
@@ -292,11 +292,28 @@ def _notify(target_dir, limits, now):
     return _check("notify", "ok", "notify_ok")
 
 
-def _schedule(records_root, now, spec, snapshot=None):
+def _coded_document_gaps(result, report, *, snapshot):
+    # A partial run also maps to 'gaps'. Never downgrade it, or use an unrelated report.
+    run = result["last_run"]
+    if (not report or report["mode"] != "scheduled" or report["overall_status"] != "warn"
+            or run["status"] != "completed_with_gaps" or result["slots"][0]["run_id"] != run["run_id"]
+            or (run["started_at"], run["ended_at"]) != (report["started_at"], report["finished_at"])):
+        return False
+    expected = schedule_snapshot.fingerprint(report["run_id"]) if snapshot else report["run_id"]
+    if run["run_id"] != expected:
+        return False
+    gaps = {(s["name"], s["status"], s["error_code"]) for s in report["stages"] if s["status"] != "ok"}
+    return bool(gaps) and gaps <= {("adoption", "warn", "ADOPTION_CODED_GAPS"),
+                                  ("extract", "warn", "EXTRACT_DOCUMENT_FAILURES")}
+
+
+def _schedule(records_root, now, spec, snapshot=None, latest=None):
     try:
         result = (schedule_snapshot.health(_read_json(snapshot), now, spec) if snapshot is not None
                   else schedule.health(records_root, now=now, spec=spec))
         state = SCHEDULE_STATE[result["status"]]
+        if result["status"] == "gaps" and not _coded_document_gaps(result, latest, snapshot=snapshot is not None):
+            state = "stop"
     except Exception:  # fail closed: an unreadable ledger is never ok
         return _check("schedule", "unknown", "schedule_unreadable")
     return _check("schedule", state, "missed_slot" if snapshot is not None and result["status"] == "missed"
@@ -499,7 +516,7 @@ def assess(*, runtime_dir, target, records_root, mail_store=None, now=None, limi
     backlog, waiting, age = _arrival_backlog(runtime_dir, now, limits)
     last_run, latest = _last_run(target_dir, now, limits, spec)
     checks = [backlog, _mail_poll(mail_store, now, limits), last_run, _run_failures(target_dir, latest, limits, now),
-              _outputs(target_dir, limits, now), _notify(target_dir, limits, now), _schedule(records_root, now, spec, schedule_snapshot_path), _analysis(analysis_root, now, limits),
+              _outputs(target_dir, limits, now), _notify(target_dir, limits, now), _schedule(records_root, now, spec, schedule_snapshot_path, latest), _analysis(analysis_root, now, limits),
               _console_export(console_export_root, latest, now, limits, pinned_run_id=pinned_export_run_id),
               _release_links(records_root, latest, now)]
     if check_disk:
