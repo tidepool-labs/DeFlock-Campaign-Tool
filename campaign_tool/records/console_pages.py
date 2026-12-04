@@ -88,6 +88,11 @@ def nav_links():
     return _NAV
 
 
+def has_path(path: str) -> bool:
+    """Whether an optional read-only destination is registered in this build."""
+    return path in _ROUTES
+
+
 def serve(handler) -> bool:
     """Dispatch an exact GET path without decoding or passing it to other pages."""
     callback = _ROUTES.get(handler.path.partition("?")[0])

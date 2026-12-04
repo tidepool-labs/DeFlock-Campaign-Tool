@@ -50,7 +50,7 @@ class BoardClockShapeTests(unittest.TestCase):
                 self.request["clocks"]["basis"] = basis
                 model, page = self.load_and_render()
                 self.assertEqual(model["timeline"]["state"], "ok")
-                self.assertIn(f"<td>{self.due} ({badge})</td>", page)
+                self.assertIn(f"<dt>Statutory due</dt><dd>{self.due} ({badge})</dd>", page)
 
     def test_null_and_omitted_basis_keep_the_fallback(self):
         # Legacy rows with an optional basis still render a due date.
@@ -59,4 +59,4 @@ class BoardClockShapeTests(unittest.TestCase):
                 self.request["clocks"] = clocks
                 model, page = self.load_and_render()
                 self.assertEqual(model["timeline"]["state"], "ok")
-                self.assertIn(f"<td>{self.due} (UNKNOWN)</td>", page)
+                self.assertIn(f"<dt>Statutory due</dt><dd>{self.due} (UNKNOWN)</dd>", page)
