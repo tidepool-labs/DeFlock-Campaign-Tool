@@ -11,6 +11,7 @@ import io
 import os
 import re
 import sys
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -27,7 +28,7 @@ ROLE = re.compile(r"[a-z][a-z0-9_-]{1,39}")
 STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})")
 CLAIM = re.compile(r"[ \t]*\[VERIFIED-ORIGINAL\]")
 NOTE_PAGE = re.compile(r"p\.([0-9]+)")
-RULES_VERSION = "1"  # bump on any rule change: agency lint receipts bind it
+RULES_VERSION = "3"  # bump on any rule change: agency lint receipts bind it
 DRAFT_MAX = 2 * 1024 * 1024
 PAGE_MAX = 5 * 1024 * 1024
 MIN_WORDS = 3
@@ -64,9 +65,30 @@ def _quotes(text):
     return found
 
 
+def _word_char(ch):
+    # Unlike re's \w, this includes marks in decomposed words.
+    return ch.isalnum() or ch == "_" or unicodedata.category(ch).startswith("M")
+
+
 def _verbatim(quote, page):
-    pos = 0
     segments = [_norm(s) for s in OMIT.split(quote)]
+    if len(segments) == 1:
+        text = segments[0]
+        if not text:
+            return False
+        leading, trailing = _word_char(text[0]), _word_char(text[-1])
+        at = page.find(text)
+        while at >= 0:
+            end = at + len(text)
+            cuts_start = leading and at > 0 and _word_char(page[at - 1])
+            cuts_end = trailing and end < len(page) and _word_char(page[end])
+            if not (cuts_start or cuts_end):
+                return True
+            at = page.find(text, at + 1)  # a later valid occurrence can overlap
+        return False
+
+    # Explicit omissions retain ordered substring matching.
+    pos = 0
     segments = [s for s in segments if s]
     if not segments:
         return False
