@@ -1,19 +1,22 @@
 """Content-free schedule evidence from the host wrapper's validated run reports.
 
-Only timestamps, fixed status codes and counts cross this boundary. The host
+Only timestamps, fixed status codes and opaque run fingerprints cross this boundary. The host
 recomputes slots at its current clock; a saved 'ok' is never replayed as health.
 """
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 
 from . import run_report, schedule
 
 SCHEMA = "records-schedule-snapshot-v1"
+BOUND_SCHEMA = "records-schedule-snapshot-v2"
 MAX_BYTES = 128 * 1024
 STATUSES = frozenset({"running", "completed", "completed_with_gaps", "partial", "held", "failed", "interrupted"})
 
@@ -27,18 +30,27 @@ def _stamp(value):
     return stamp
 
 
+def fingerprint(run_id):
+    return hashlib.sha256(run_id.encode("utf-8")).hexdigest()
+
+
 def validate(data, now):
     if not isinstance(data, dict) or set(data) != {"schema", "generated_at", "runs"}:
         raise ValueError("snapshot")
-    if data["schema"] != SCHEMA or _stamp(data["generated_at"]) > now:
+    if data["schema"] not in (SCHEMA, BOUND_SCHEMA) or _stamp(data["generated_at"]) > now:
         raise ValueError("snapshot clock")
     generated = _stamp(data["generated_at"])
 
     if not isinstance(data["runs"], list) or len(data["runs"]) > 200:
         raise ValueError("runs")
+    fields = {"started_at", "ended_at", "status"}
+    if data["schema"] == BOUND_SCHEMA:
+        fields.add("fingerprint")
     for run in data["runs"]:
-        if not isinstance(run, dict) or set(run) != {"started_at", "ended_at", "status"}:
+        if not isinstance(run, dict) or set(run) != fields:
             raise ValueError("run")
+        if "fingerprint" in run and not (isinstance(run["fingerprint"], str) and re.fullmatch("[0-9a-f]{64}", run["fingerprint"])):
+            raise ValueError("fingerprint")
         started = _stamp(run["started_at"])
         ended = _stamp(run["ended_at"]) if run["ended_at"] is not None else None
         if started > generated or (ended is not None and not started <= ended <= generated):
@@ -63,16 +75,17 @@ def export(reports, now=None):
         if report["mode"] == "test":
             continue
         status = {"ok": "completed", "warn": "completed_with_gaps", "fail": "failed"}[report["overall_status"]]
-        runs.append({"started_at": report["started_at"], "ended_at": report["finished_at"], "status": status})
-    data = {"schema": SCHEMA, "generated_at": now.isoformat(),
+        runs.append({"started_at": report["started_at"], "ended_at": report["finished_at"], "status": status,
+                     "fingerprint": fingerprint(report["run_id"])})
+    data = {"schema": BOUND_SCHEMA, "generated_at": now.isoformat(),
             "runs": runs}
     return validate(data, now)
 
 
 def health(data, now, spec):
     validate(data, now)
-    # Local numeric identities are used only by slot classification, never exported.
-    runs = [dict(run, run_id=str(index)) for index, run in enumerate(data["runs"])]
+    # v1 still classifies slots, but cannot identify a report for a gap exception.
+    runs = [dict(run, run_id=run.get("fingerprint", str(index))) for index, run in enumerate(data["runs"])]
     return schedule.health_from_runs(runs, 0, 0, now=now, spec=spec)
 
 

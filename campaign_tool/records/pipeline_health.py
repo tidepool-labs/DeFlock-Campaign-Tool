@@ -292,12 +292,15 @@ def _notify(target_dir, limits, now):
     return _check("notify", "ok", "notify_ok")
 
 
-def _coded_document_gaps(result, report):
+def _coded_document_gaps(result, report, *, snapshot):
     # A partial run also maps to 'gaps'. Never downgrade it, or use an unrelated report.
     run = result["last_run"]
     if (not report or report["mode"] != "scheduled" or report["overall_status"] != "warn"
             or run["status"] != "completed_with_gaps" or result["slots"][0]["run_id"] != run["run_id"]
             or (run["started_at"], run["ended_at"]) != (report["started_at"], report["finished_at"])):
+        return False
+    expected = schedule_snapshot.fingerprint(report["run_id"]) if snapshot else report["run_id"]
+    if run["run_id"] != expected:
         return False
     gaps = {(s["name"], s["status"], s["error_code"]) for s in report["stages"] if s["status"] != "ok"}
     return bool(gaps) and gaps <= {("adoption", "warn", "ADOPTION_CODED_GAPS"),
@@ -309,7 +312,7 @@ def _schedule(records_root, now, spec, snapshot=None, latest=None):
         result = (schedule_snapshot.health(_read_json(snapshot), now, spec) if snapshot is not None
                   else schedule.health(records_root, now=now, spec=spec))
         state = SCHEDULE_STATE[result["status"]]
-        if result["status"] == "gaps" and not _coded_document_gaps(result, latest):
+        if result["status"] == "gaps" and not _coded_document_gaps(result, latest, snapshot=snapshot is not None):
             state = "stop"
     except Exception:  # fail closed: an unreadable ledger is never ok
         return _check("schedule", "unknown", "schedule_unreadable")
