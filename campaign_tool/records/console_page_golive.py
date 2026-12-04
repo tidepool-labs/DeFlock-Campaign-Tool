@@ -9,6 +9,23 @@ from .outcomes.reading import esc
 PATHS = ("/golive",)
 NAV = None
 _HEADINGS = ("Stage", "Name", "Rehearsed", "Gate", "Live", "State", "Next")
+# Keep the same table and cells for the ledger reader and desktop. On phones,
+# read each row vertically rather than putting Next behind two scroll areas.
+_STYLE = """
+.golive-table{min-width:48rem}
+@media(max-width:699px){
+  main .golive-table{min-width:0;overflow:visible}
+  .golive-table caption,.golive-table tbody{display:block}
+  .golive-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .golive-table tbody tr{display:grid;grid-template-columns:3rem minmax(0,1fr);
+    border-top:2px solid #ccc;padding-block:.25rem}
+  .golive-table td{border:0;overflow-wrap:anywhere}
+  .golive-table td:nth-child(-n+2){font-weight:700}
+  .golive-table td[data-label]{display:grid;grid-column:1/-1;
+    grid-template-columns:6rem minmax(0,1fr);gap:.5rem}
+  .golive-table td[data-label]::before{content:attr(data-label) / "";font-weight:600}
+}
+"""
 # Match only the loader's file diagnostics, not its directory, run ID, or schema details.
 _REPORT_FILE = re.compile(r'''(['"])([^/\\\r\n]+\.json)\1: (?:invalid report|unreadable report|duplicate run ID \w+)''')
 _EVIDENCE_FILE = re.compile(r"([^/\\\r\n]+?\.json): ")
@@ -20,17 +37,23 @@ def _status(message, basename=None):
 
 
 def _table(title, rows):
-    headers = "".join(f'<th scope="col">{label}</th>' for label in _HEADINGS)
+    # Explicit roles retain table semantics when mobile CSS changes display types.
+    caption_id = title.lower().replace(" ", "-")
+    headers = "".join(f'<th scope="col" role="columnheader">{label}</th>' for label in _HEADINGS)
+    labels = ("", "", *(f' data-label="{label}"' for label in _HEADINGS[2:]))
     body = []
     for row in rows:
         stage = row["stage"]
         next_step = f'{row["next"]} ({golive_catalog.STAGES[stage].owner})' if row["next"] else "—"
         cells = (stage, row["label"], *(golive_ledger._cell(row[key]) for key in ("rehearsed", "gate", "live")),
                  row["state"], next_step)
-        body.append("<tr>" + "".join(f"<td>{esc(cell)}</td>" for cell in cells) + "</tr>")
+        body.append('<tr role="row">' + "".join(f'<td role="cell"{label}>{esc(cell)}</td>'
+                                                 for label, cell in zip(labels, cells)) + "</tr>")
     return (f'<h2>{title}</h2><div class="scroll" role="region" tabindex="0" aria-label="{title}">'
-            f'<table style="min-width:48rem"><caption>{title}</caption>'
-            f'<thead><tr>{headers}</tr></thead><tbody>{"".join(body)}</tbody></table></div>')
+            f'<table class="golive-table" role="table" aria-labelledby="{caption_id}">'
+            f'<caption id="{caption_id}">{title}</caption>'
+            f'<thead role="rowgroup"><tr role="row">{headers}</tr></thead>'
+            f'<tbody role="rowgroup">{"".join(body)}</tbody></table></div>')
 
 
 def _reports(directory, now):
@@ -76,5 +99,5 @@ def serve(handler):
         return False
     body = ("<h1>Go-live</h1><p>Read-only. Evidence shows recorded progress; it does not authorize a stage to run.</p>"
             + _evidence(handler.options.get("run_report_path")))
-    handler._send(200, console_layout.shell("Go-live", body))
+    handler._send(200, console_layout.shell("Go-live", body, page_style=_STYLE))
     return True
