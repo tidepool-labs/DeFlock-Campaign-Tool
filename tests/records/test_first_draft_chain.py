@@ -112,7 +112,11 @@ class FirstDraftChain(Journal):
         self.assertEqual(msg["Subject"], "Records request %s follow-up" % REQ)
         self.assertEqual(msg["From"], USER)
         self.assertEqual((msg["X-Records-Queue-Id"].strip(), msg["X-Records-Revision"].strip()), (self.rid, "1"))
-        self.assertIn(SIGNATURE_TEXT, msg.get_content())
+        # The text MIME part normalizes line endings and terminates the last line.
+        approved_body = row["body"].replace("\r\n", "\n").replace("\r", "\n")
+        if not approved_body.endswith("\n"):
+            approved_body += "\n"
+        self.assertEqual(msg.get_content().replace("\r\n", "\n"), approved_body)
         (journal_row,) = [r for r in md.placements(self.live) if r["queue_id"] == self.rid]
         self.assertEqual((journal_row["state"], journal_row["threaded"], journal_row["thread_reason"]),
                          ("placed", False, "thread_not_found"))
