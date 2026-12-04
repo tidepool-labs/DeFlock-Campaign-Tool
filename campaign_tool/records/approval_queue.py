@@ -210,6 +210,16 @@ def _lock(dir_fd, exclusive):
             raise ApprovalQueueError("queue_io") from error
 
 
+def _batch_append_bytes(events):
+    lines = [_canon(event).encode("utf-8") for event in events]
+    _need(all(len(line) <= MAX_EVENT for line in lines), "invalid_draft")
+    return b"".join(line + b"\n" for line in lines)
+
+
+def _check_append_capacity(journal_size, data):
+    _need(journal_size + len(data) <= MAX_JOURNAL, "queue_invalid")
+
+
 class _Store:
     """Context manager: root dir + approvals dir + lock held; read() folds, append() adds events."""
 
@@ -259,14 +269,14 @@ class _Store:
             os.close(fd)
 
     def append(self, events):
-        data = b"".join((_canon(e) + "\n").encode("utf-8") for e in events)
-        _need(all(len(_canon(e).encode("utf-8")) <= MAX_EVENT for e in events), "invalid_draft")
+        data = _batch_append_bytes(events)
         fd = _open_file(self.dir_fd, "queue.jsonl", os.O_WRONLY | os.O_APPEND, write=True)
         if fd is None:
             fd = _open_file(self.dir_fd, "queue.jsonl", os.O_WRONLY | os.O_APPEND, create=True, write=True)
-            _need(fd is not None, "queue_io")  # the journal vanished under the lock
+            if fd is None:
+                raise ApprovalQueueError("queue_io")  # the journal vanished under the lock
         try:
-            _need(os.fstat(fd).st_size + len(data) <= MAX_JOURNAL, "queue_invalid")
+            _check_append_capacity(os.fstat(fd).st_size, data)
             view = memoryview(data)
             while view:
                 view = view[os.write(fd, view):]
@@ -745,10 +755,10 @@ def queue_message_relink(root, run_id, draft):
     return ident, True
 
 
-def queue_received_items(root, run_id, received_path):
-    """Draft from exactly this run's received-items file. Metadata-only summary."""
-    doc = _strict_load(_read_source(received_path), "source_invalid")
-    _need(isinstance(doc, dict) and doc.get("schema") == "records-received-item-v1" and doc.get("run_id") == run_id
+def plan_received_items(doc, run_id, rows):
+    """Return (new snapshots by ID, existing count, skipped count) without I/O."""
+    _need(isinstance(doc, dict) and doc.get("schema") == "records-received-item-v1"
+          and isinstance(run_id, str) and bool(run_id) and doc.get("run_id") == run_id
           and isinstance(doc.get("items"), list), "source_invalid")
     wanted, seen, skipped = {}, {}, 0
     for item in doc["items"]:
@@ -770,20 +780,71 @@ def queue_received_items(root, run_id, received_path):
                  "request_id": item["request_id"], "body": body, "evidence": evidence, "source_run_id": run_id}
         _check_draft(**draft)
         wanted[draft_id(item["item_id"], kind)] = draft
-    created = existing = 0
-    with _Store(root, True) as store:
-        rows = _fold(root, store.raw(), verify=False)
-        new = []
-        for ident, draft in wanted.items():
-            if ident in rows:
-                _need(_same_source(rows[ident], draft), "source_conflict")
-                existing += 1
-            else:
-                new.append(_event("draft", ident, 0, PIPELINE_ACTOR, snapshot=draft))
+    new, existing = _match_received_items(wanted, rows)
+    return new, existing, skipped
+
+
+def _match_received_items(wanted, rows):
+    if not rows:
+        return wanted, 0
+    new, existing = {}, 0
+    for ident, draft in wanted.items():
+        if ident in rows:
+            _need(_same_source(rows[ident], draft), "source_conflict")
+            existing += 1
+        else:
+            new[ident] = draft
+    return new, existing
+
+
+def _read_received_doc(path):
+    return _strict_load(_read_source(path), "source_invalid")
+
+
+def _received_summary(root, doc, run_id, *, write):
+    # Validate the entire source before opening a writer store: an invalid source
+    # must not even create the approvals directory. Compare against rows under the lock.
+    wanted, _, skipped = plan_received_items(doc, run_id, {})
+    with _Store(root, write) as store:
+        # No approvals directory is an empty snapshot. If the directory exists
+        # without a lock, a first writer may be about to append. Don't read it
+        # unlocked or create anything to take a read-only snapshot.
+        if not write and store.dir_fd is not None:
+            _need(store.lock_fd is not None, "queue_busy")
+        raw = store.raw()
+        rows = _fold(root, raw, verify=False)
+        new, existing = _match_received_items(wanted, rows)
         if new:
-            store.append(new)  # one write: all or nothing is reported
-        created = len(new)
+            events = [_event("draft", ident, 0, PIPELINE_ACTOR, snapshot=draft) for ident, draft in new.items()]
+            if write:
+                store.append(events)
+            else:
+                _check_append_capacity(len(raw), _batch_append_bytes(events))
+        return len(new), existing, skipped
+
+
+def queue_received_items(root, run_id, received_path):
+    """Draft from exactly this run's received-items file. Metadata-only summary."""
+    created, existing, skipped = _received_summary(root, _read_received_doc(received_path), run_id, write=True)
     return {"created": created, "existing": existing, "skipped": skipped}
+
+
+def drafts_main():
+    parser = argparse.ArgumentParser(prog="records drafts", description="Read-only draft planning. Queues nothing.")
+    sub = parser.add_subparsers(dest="action", required=True)
+    plan = sub.add_parser("plan", help="report how many received items would produce new drafts")
+    plan.add_argument("--project", required=True)
+    plan.add_argument("--received", required=True)
+    args = parser.parse_args()
+    try:
+        doc = _read_received_doc(args.received)
+        run_id = doc.get("run_id") if isinstance(doc, dict) else None
+        new, existing, skipped = _received_summary(args.project, doc, run_id, write=False)
+    except ApprovalQueueError as error:
+        print(error.code, file=sys.stderr)
+        return 1
+    print(json.dumps({"new": new, "existing": existing, "skipped": skipped}))
+    return 0
 
 
 # ---- command line --------------------------------------------------------------------------
