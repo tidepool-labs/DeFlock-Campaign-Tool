@@ -202,6 +202,41 @@ class PlanEqualsWriter(Base):
         self.assertEqual(self.plan(path), {"new": 1, "existing": 0, "skipped": 0})
         self.assertFalse((self.root / "approvals").exists())
 
+    def test_plan_refuses_oversize_event_even_when_draft_body_fits(self):
+        oversize = dict(finding(40), rule_ref={"citation": "x" * aq.MAX_EVENT})
+        self.compare([item(1, "fee", [oversize])], "invalid_draft")
+        self.assertFalse((self.root / "approvals" / "queue.jsonl").exists())
+
+    def test_plan_refuses_append_beyond_journal_capacity(self):
+        journal = self.seed()
+        before = journal.read_bytes()
+        with mock.patch.object(aq, "MAX_JOURNAL", len(before) + 1):
+            self.compare([item(2, "fee")], "queue_invalid")
+        self.assertEqual(journal.read_bytes(), before)
+
+    def test_plan_refuses_first_writer_race_without_creating_a_lock(self):
+        approvals = self.root / "approvals"
+        approvals.mkdir(mode=0o700)
+        path = self.write(received([item(1, "fee")]))
+        with self.subTest(first_writer_started=False):
+            self.assertEqual(self.plan(path), "queue_busy")
+            self.assertEqual(list(approvals.iterdir()), [])
+
+        real_lock = aq._lock
+        with contextlib.ExitStack() as writer:
+            def after_reader_misses_lock(dir_fd, exclusive):
+                lock = real_lock(dir_fd, exclusive)
+                if not exclusive and lock is None:
+                    writer.enter_context(aq._Store(self.root, True))
+                return lock
+
+            with self.subTest(first_writer_started=True):
+                with mock.patch.object(aq, "_lock", side_effect=after_reader_misses_lock):
+                    self.assertEqual(self.plan(path), "queue_busy")
+        self.assertTrue((approvals / ".lock").exists())
+        self.assertFalse((approvals / "queue.jsonl").exists())
+        self.assertEqual(self.plan(path), {"new": 1, "existing": 0, "skipped": 0})
+
     def test_plan_refuses_busy_writer_then_retries(self):
         journal = self.seed()
         before = journal.read_bytes()

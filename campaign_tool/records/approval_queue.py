@@ -210,6 +210,16 @@ def _lock(dir_fd, exclusive):
             raise ApprovalQueueError("queue_io") from error
 
 
+def _batch_append_bytes(events):
+    lines = [_canon(event).encode("utf-8") for event in events]
+    _need(all(len(line) <= MAX_EVENT for line in lines), "invalid_draft")
+    return b"".join(line + b"\n" for line in lines)
+
+
+def _check_append_capacity(journal_size, data):
+    _need(journal_size + len(data) <= MAX_JOURNAL, "queue_invalid")
+
+
 class _Store:
     """Context manager: root dir + approvals dir + lock held; read() folds, append() adds events."""
 
@@ -259,14 +269,14 @@ class _Store:
             os.close(fd)
 
     def append(self, events):
-        data = b"".join((_canon(e) + "\n").encode("utf-8") for e in events)
-        _need(all(len(_canon(e).encode("utf-8")) <= MAX_EVENT for e in events), "invalid_draft")
+        data = _batch_append_bytes(events)
         fd = _open_file(self.dir_fd, "queue.jsonl", os.O_WRONLY | os.O_APPEND, write=True)
         if fd is None:
             fd = _open_file(self.dir_fd, "queue.jsonl", os.O_WRONLY | os.O_APPEND, create=True, write=True)
-            _need(fd is not None, "queue_io")  # the journal vanished under the lock
+            if fd is None:
+                raise ApprovalQueueError("queue_io")  # the journal vanished under the lock
         try:
-            _need(os.fstat(fd).st_size + len(data) <= MAX_JOURNAL, "queue_invalid")
+            _check_append_capacity(os.fstat(fd).st_size, data)
             view = memoryview(data)
             while view:
                 view = view[os.write(fd, view):]
@@ -796,10 +806,20 @@ def _received_summary(root, doc, run_id, *, write):
     # must not even create the approvals directory. Compare against rows under the lock.
     wanted, _, skipped = plan_received_items(doc, run_id, {})
     with _Store(root, write) as store:
-        rows = _fold(root, store.raw(), verify=False)
+        # No approvals directory is an empty snapshot. If the directory exists
+        # without a lock, a first writer may be about to append. Don't read it
+        # unlocked or create anything to take a read-only snapshot.
+        if not write and store.dir_fd is not None:
+            _need(store.lock_fd is not None, "queue_busy")
+        raw = store.raw()
+        rows = _fold(root, raw, verify=False)
         new, existing = _match_received_items(wanted, rows)
-        if write and new:
-            store.append([_event("draft", ident, 0, PIPELINE_ACTOR, snapshot=draft) for ident, draft in new.items()])
+        if new:
+            events = [_event("draft", ident, 0, PIPELINE_ACTOR, snapshot=draft) for ident, draft in new.items()]
+            if write:
+                store.append(events)
+            else:
+                _check_append_capacity(len(raw), _batch_append_bytes(events))
         return len(new), existing, skipped
 
 
