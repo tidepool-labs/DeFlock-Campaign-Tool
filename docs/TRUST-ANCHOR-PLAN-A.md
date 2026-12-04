@@ -41,8 +41,10 @@ of disk fit). No send, publication, image/engine-pin change or key in Git.
    Expect `0 0 755`, `0 0 644`. Agents never install/edit keys or print that file.
 3. **Attended preconditions:** no active records run; allow the full downtime
    before the next slot. The existing swap tool owns pause, snapshots, space/restore
-   checks, health and rollback. A retained `*-pre-ocr` container must be disposed of
-   only under its existing owner procedure, never deleted to force this run.
+   checks, health and rollback. If `*-pre-ocr` is occupied, leave it alone. Pass
+   the same `--retained-label LABEL` to dry-run and apply to retain this run's old
+   container as `<target>-pre-LABEL`. The name must be free; rollback reads the
+   saved label and checks the old container ID. Never delete a backup to make room.
    Run the reviewed design's A0 probe (operator only):
    `python3 /home/user/agent-work/r4-df-05-f1b/prototype/run_probes.py` → `RESULT 13/13`.
    This is still required: synthetic tests do not measure rootless ownership or hardware keys.
