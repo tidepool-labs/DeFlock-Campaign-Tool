@@ -72,8 +72,10 @@ class GoLivePageTests(Base):
         tables = main.findall("./div/table")
         self.assertEqual(len(tables), 2)
         for pipeline, table in zip((True, False), tables):
-            self.assertEqual([cell.text for cell in table.findall("./thead/tr/th")],
-                             ["Stage", "Name", "Rehearsed", "Gate", "Live", "State", "Next"])
+            headings = ["Stage", "Name", "Rehearsed", "Gate", "Live", "State", "Next"]
+            self.assertEqual([cell.text for cell in table.findall("./thead/tr/th[@role='columnheader']")], headings)
+            self.assertEqual([caption.get("id") for caption in table.findall("caption")],
+                             [table.attrib["aria-labelledby"]])
             expected = []
             for row in rows:
                 if row["pipeline"] != pipeline:
@@ -85,6 +87,11 @@ class GoLivePageTests(Base):
                             for column in (row["rehearsed"], row["gate"], row["live"])]
                 expected.append([stage, row["label"], *evidence, row["state"], next_step])
             self.assertEqual([[cell.text for cell in row] for row in table.findall("./tbody/tr")], expected)
+            # A phone row must not lose its field names when the header is visually clipped.
+            for row in table.findall("./tbody/tr"):
+                self.assertEqual(row.attrib.get("role"), "row")
+                self.assertEqual([cell.get("data-label") for cell in row.findall("td[@role='cell']")],
+                                 [None, None, *headings[2:]])
 
     def assert_diagnostic(self, expected, client=None):
         html = self.get(client=client)
@@ -145,7 +152,7 @@ class GoLivePageTests(Base):
             self.assert_diagnostic(f"Go-live evidence unavailable ({name}).")
 
     def test_c3_get_only_and_scroll_regions(self):
-        """C3: GET uses phone scroll regions and does not write; mutating methods cannot dispatch."""
+        """C3: GET attaches its phone layout and does not write; mutating methods cannot dispatch."""
         def snapshot():
             return {p.relative_to(self.target): (p.stat().st_mtime_ns, None if p.is_dir() else p.read_bytes())
                     for p in (self.target, *self.target.rglob("*"))}
@@ -154,7 +161,7 @@ class GoLivePageTests(Base):
         before = snapshot()
         html = self.get()
         self.assertIn('name="viewport" content="width=device-width, initial-scale=1"', html)
-        self.assertIn('.scroll{overflow-x:auto;max-width:100%}', html)
+        self.assertIn('<style id="page-style">' + console_page_golive._STYLE + '</style>', html)
         main = self.main(html)
         self.assertEqual(main.findtext("./p[@role='status']"), "0 of 22 pipeline stages live")
         regions = main.findall("./div[@role='region']")
@@ -162,7 +169,8 @@ class GoLivePageTests(Base):
             {"class": "scroll", "role": "region", "tabindex": "0", "aria-label": title}
             for title in ("Pipeline stages", "Console stages")
         ])
-        self.assertEqual([len(region.findall("table")) for region in regions], [1, 1])
+        self.assertEqual([len(region.findall("table[@class='golive-table'][@role='table']")) for region in regions],
+                         [1, 1])
         self.assertEqual(main.findall(".//form"), [])
         self.assertEqual(self.http.post("/golive", {})[0], 404)
         self.assertEqual(self.http.send("PUT", "/golive")[0], 405)

@@ -109,21 +109,22 @@ class ParsePageTests(Base):
         # Catches a parser that tolerates a partial page and so reports a false agree.
         html = self.html
         pipeline_cut = html.index("<h2>Console stages</h2>")
-        row_3 = f"<tr><td>3</td><td>{self.rows[2]['label']}</td>"
+        cell_3 = '<td role="cell">3</td>'
+        row_3 = f'<tr role="row">{cell_3}<td role="cell">{self.rows[2]["label"]}</td>'
         self.assertIn(row_3, html)
         cases = {
             "no tables": "<html><body><h1>Go-live</h1></body></html>",
             "no console table": html[:pipeline_cut],
             "no summary": html.replace('<p role="status">', "<p>"),
             "two summaries": html.replace("<h2>Pipeline", '<p role="status">1 of 22 pipeline stages live</p><h2>Pipeline', 1),
-            "duplicate stage": html.replace(row_3, row_3.replace("<td>3</td>", "<td>2</td>"), 1),
-            "unknown stage": html.replace(row_3, row_3.replace("<td>3</td>", "<td>ZZ9</td>"), 1),
-            "unknown state": html.replace("<td>LIVE</td>", "<td>DONE</td>", 1),
-            "lowercase state": html.replace("<td>GATED</td>", "<td>gated</td>", 1),
+            "duplicate stage": html.replace(row_3, row_3.replace(">3</td>", ">2</td>"), 1),
+            "unknown stage": html.replace(row_3, row_3.replace(">3</td>", ">ZZ9</td>"), 1),
+            "unknown state": html.replace('data-label="State">LIVE</td>', 'data-label="State">DONE</td>', 1),
+            "lowercase state": html.replace('data-label="State">GATED</td>', 'data-label="State">gated</td>', 1),
             "tables swapped": html.replace("Pipeline stages", "@").replace("Console stages", "Pipeline stages")
                                   .replace("@", "Console stages"),
             "renamed column": html.replace(">State</th>", ">Status</th>", 1),
-            "short row": html.replace("<td>3</td>", "", 1),
+            "short row": html.replace(cell_3, "", 1),
             "truncated": html[:html.index("</table>", pipeline_cut)],
             # Cut just after the last table, before the shell's closing markup: every row is present.
             "cut after console table": html[:html.rindex("</table>") + len("</table>")],
@@ -131,9 +132,11 @@ class ParsePageTests(Base):
             "cut after body": html[:html.rindex("</html>")],
         }
         for name, text in cases.items():
-            with self.subTest(case=name), self.assertRaises(ValueError) as raised:
-                golive_parity.parse_page(text)
-            self.assertNotIn("ZZ9", str(raised.exception))
+            with self.subTest(case=name):
+                self.assertNotEqual(text, html)
+                with self.assertRaises(ValueError) as raised:
+                    golive_parity.parse_page(text)
+                self.assertNotIn("ZZ9", str(raised.exception))
 
 
 class CompareTests(Base):
