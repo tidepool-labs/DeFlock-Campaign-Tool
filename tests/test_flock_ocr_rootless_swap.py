@@ -919,10 +919,16 @@ class RootlessApplyTests(RunMixin, unittest.TestCase):
 
     def test_rollback_from_a2_hold_restores_snapshot_and_keeps_current_state(self):
         self.replacement_writes()
-        self.assertEqual(self.run_swap(self.args())[0], swap.EXIT_HELD)
+        legacy = TARGET + "-pre-ocr"
+        self.fake.add(_container("4" * 64, legacy, OLD_IMAGE, False, [], [], [], {}))
+        code, out = self.run_swap(self.args(retained_label="next"))
+        self.assertEqual(code, swap.EXIT_HELD, out)
+        self.assertEqual(self.fake.find(TARGET + "-pre-next")["Id"], "1" * 64)
         run = self.run_dir()
         code, out = self.run_swap(["--rollback", str(run)])
         self.assertEqual(code, swap.EXIT_ROLLED_BACK, out)
+        self.assertEqual((self.fake.find(legacy)["Id"], self.fake.find(legacy)["State"]["Running"]),
+                         ("4" * 64, False))
         self.assertIn("mounts differing from S1: ['m00']", out)
         self.assert_live_unchanged()
         attempt = run / "rollback" / "m00" / "attempt-001"

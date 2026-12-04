@@ -1156,6 +1156,11 @@ class Swap:
             self.fail("--reuse-image: the image's layers do not extend the target's image layers")
         return {"run_dir": str(prev_dir), "new_image_id": image, "wheel_sha256": wheel}
 
+    @property
+    def retained_name(self):
+        # Existing receipts predate the label and always used -pre-ocr.
+        return f"{self.state['container']}-pre-{self.state.get('retained_label', 'ocr')}"
+
     def r1_record(self):
         args, st = self.args, self.state
         st.update({"container": args.container, "pause_units": list(args.pause_unit),
@@ -1180,9 +1185,10 @@ class Swap:
         st.update({"old_id": before["Id"], "old_image": before["Image"],
                    "target_was_running": bool(before["State"]["Running"])})
         st["helper_image"] = args.helper_image or before["Image"]
-        for suffix in ("-pre-ocr", "-ocr-failed"):
-            if self.inspect(args.container + suffix) is not None:
-                self.fail(f"a container named {args.container}{suffix} already exists")
+        st["retained_label"] = getattr(args, "retained_label", None) or "ocr"
+        for name in (self.retained_name, args.container + "-ocr-failed"):
+            if self.inspect(name) is not None:
+                self.fail(f"a container named {name} already exists")
         tag_id = self.image_id(args.new_tag)
         if args.reuse_image:
             st["reuse"] = self.check_reuse(before, tag_id)
@@ -1551,8 +1557,8 @@ class Swap:
     def c1_rename(self):
         self.require_gate()
         name = self.state["container"]
-        self.sh(["docker", "rename", name, f"{name}-pre-ocr"], effect=True)
-        info = self.inspect(f"{name}-pre-ocr", effect=True)
+        self.sh(["docker", "rename", name, self.retained_name], effect=True)
+        info = self.inspect(self.retained_name, effect=True)
         if not self.dry and (info is None or info["Id"] != self.state["old_id"]):
             self.fail("renamed container is not the recorded old container")
 
@@ -1713,7 +1719,7 @@ class Swap:
 
     def rb_rename_old_back(self, path):
         st = self.state
-        old = self.inspect(f"{st['container']}-pre-ocr")
+        old = self.inspect(self.retained_name)
         if old is None:
             current = self.inspect(st["container"])
             if current is None or current["Id"] != st["old_id"]:
@@ -1721,10 +1727,10 @@ class Swap:
             self.log("    rename never happened; old container keeps its name")
             return
         if old["Id"] != st["old_id"]:
-            raise StepFailed(f"{st['container']}-pre-ocr is not the recorded old container")
+            raise StepFailed(f"{self.retained_name} is not the recorded old container")
         if self.inspect(st["container"]) is not None:
             raise StepFailed(f"{st['container']} is still taken; the replacement was not set aside")
-        self.sh(["docker", "rename", f"{st['container']}-pre-ocr", st["container"]], effect=True)
+        self.sh(["docker", "rename", self.retained_name, st["container"]], effect=True)
 
     def rb_stop_all(self, path):
         self.stop_pause_units()
@@ -1950,7 +1956,7 @@ class Swap:
             return EXIT_OK
         self.state["phase"] = "complete"
         self.save_state()
-        self.log(f"swap: OK. Keep {self.state['container']}-pre-ocr, the old image and $RUN until the owner "
+        self.log(f"swap: OK. Keep {self.retained_name}, the old image and $RUN until the owner "
                  "signs off; then remove them. Watch the next coordinator and mail job complete.")
         return EXIT_OK
 
@@ -2394,6 +2400,7 @@ def parse_args(argv):
     mode.add_argument("--resume", metavar="RUN_DIR", help="continue a run held at A2")
     mode.add_argument("--rollback", metavar="RUN_DIR", help="roll back a held or interrupted run")
     parser.add_argument("--container", help="target container name")
+    parser.add_argument("--retained-label", help="keep the old container as <target>-pre-<label> (default: ocr)")
     parser.add_argument("--pause-unit", action="append", default=[],
                         help="systemd --user unit base name; BASE.timer is stopped, then BASE.service")
     parser.add_argument("--private", help="owner-private directory outside Git (created 0700)")
@@ -2426,6 +2433,9 @@ def parse_args(argv):
                              "requirement only; RELPATH is relative to its mount, SHA256 pins its bytes "
                              "(repeatable; --apply/--dry-run)")
     args = parser.parse_args(argv)
+    if args.retained_label is not None:
+        if args.mode not in ("dry-run", "apply") or not NAME_RE.fullmatch(args.retained_label):
+            parser.error("--retained-label needs a plain label on --dry-run or --apply; rollback uses the receipt")
     if args.trust_mount == "add" and not args.records_wrapper:
         parser.error("--trust-mount add requires --records-wrapper")
     if args.records_wrapper and args.trust_mount != "add":
