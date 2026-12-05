@@ -24,6 +24,18 @@ class TieCandidatesRefresh(_um.UnmatchedTests):
     def payloads(self):
         return console_export._model_queue(self.project, 0)["link_payloads"]
 
+    def sealed_queue(self, run):
+        work = self.project.parent / "export-tree"
+        out = self.project.parent / "sealed-console"
+        work.mkdir(mode=0o700)
+        out.mkdir(mode=0o700)
+        console_export.build(self.project, run, work)
+        handle = io.BytesIO()
+        console_export.write_tar(work, handle)
+        handle.seek(0)
+        console_export.install(str(out), handle)
+        return json.loads((out / "current" / "console-model" / "queue.json").read_text())
+
     def test_recandidate_revision_makes_the_tie_selectable(self):
         # A frozen queue row can disagree with the fresh unmatched report after ledger import.
         code, out = self.run_outputs()
@@ -100,21 +112,12 @@ class TieCandidatesRefresh(_um.UnmatchedTests):
         self.assertEqual((row["id"], row["status"], row["revision"]), (ident, "pending", 1))
         self.assertEqual([(c["agency_id"], c["request_id"]) for c in row["evidence"]["candidates"]],
                          [("caltrans", "req-a"), ("caltrans", "req-b")])
-        work = self.project.parent / "export-tree"
-        out = self.project.parent / "sealed-console"
-        work.mkdir(mode=0o700)
-        out.mkdir(mode=0o700)
         # Read-only SQLite snapshots can create WAL coordination sidecars. Compare durable state.
         def durable_tree():
             return {path: state for path, state in self.tree().items() if not path.endswith(("-wal", "-shm"))}
 
         before = durable_tree()
-        console_export.build(self.project, "evidenced", work)
-        handle = io.BytesIO()
-        console_export.write_tar(work, handle)
-        handle.seek(0)
-        console_export.install(str(out), handle)
-        model = json.loads((out / "current" / "console-model" / "queue.json").read_text())
+        model = self.sealed_queue("evidenced")
         self.assertEqual(model["link_payloads"][ident], {
             rid: aq.approval_payload(self.project, ident, choice=rid).decode() for rid in ("req-a", "req-b")})
         self.assertNotIn(ident, model["payloads"])
@@ -124,6 +127,44 @@ class TieCandidatesRefresh(_um.UnmatchedTests):
         self.assertIsNone(self.item(received, self.sha)["request_id"])
         self.assertFalse((self.project / "message-links.jsonl").exists())
         self.assertEqual(durable_tree(), before)
+
+    def test_second_agency_parent_withdraws_signable_choices_from_pending_attachment(self):
+        self.seed()
+        with store.ledger(self.database) as con:
+            con.execute("DELETE FROM joins WHERE original_sha256=?", (self.sha,))
+            con.execute("DELETE FROM mail_messages WHERE id='m1'")
+            con.execute("UPDATE agencies SET portal_host=id || '.example' WHERE id IN ('caltrans', 'other')")
+            con.commit()
+
+        def parent(mid, sha, agency, subject):
+            self.mail(mid, sha, subject, fields=[["From", "clerk@" + agency + ".example"], ["Subject", subject]])
+            with store.ledger(self.database) as con:
+                con.executemany("INSERT INTO occurrences VALUES(?,?,?,?,?,NULL,'fixture','{}')", [
+                    (mid, sha, "mail", mid, None), (mid + "-part", self.sha, "attachment", mid, mid)])
+                con.commit()
+
+        def attachment_row():
+            return next(r for r in aq.load_queue(self.project)
+                        if r["kind"] == "message_link" and r["item_id"] == self.sha)
+
+        parent("mail-a", "a" * 64, "caltrans", "Request update")
+        self.assertEqual(self.run_outputs()[0], 0)
+        first = attachment_row()
+        ident = first["id"]
+        self.assertEqual(sorted(self.payloads()[ident]), ["req-a", "req-b"])
+
+        parent("mail-b", "b" * 64, "other", "Re: [req-x]")
+        self.assertEqual(self.run_outputs("two-parents")[0], 0)
+        row = attachment_row()
+        self.assertEqual((row["id"], row["status"], row["revision"]), (ident, "pending", first["revision"] + 1))
+        self.assertEqual(row["evidence"]["candidates"], [])
+        model = self.sealed_queue("two-parents")
+        self.assertEqual(model["link_payloads"][ident], {})
+        self.assertNotIn(ident, model["payloads"])
+        for rid in ("req-a", "req-b", "req-x"):
+            with self.assertRaisesRegex(aq.ApprovalQueueError, "message_link_choice"):
+                aq.approval_payload(self.project, ident, choice=rid)
+        self.assertFalse((self.project / "message-links.jsonl").exists())
 
     def test_seeded_replay_does_not_recandidate_rejected_tie(self):
         # A queue-level rejection leaves a candidate producer able to replay the item;

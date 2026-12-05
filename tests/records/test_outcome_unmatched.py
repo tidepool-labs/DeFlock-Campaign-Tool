@@ -285,12 +285,16 @@ class UnmatchedTests(unittest.TestCase):
 
     def test_conflicting_mail_headers_do_not_supply_reference_evidence(self):
         self.refs(req_a="REF-ALPHA")
+        with store.ledger(self.database) as con:
+            con.execute("UPDATE agencies SET portal_host='caltrans.example' WHERE id='caltrans'")
+            con.commit()
         sha = "5" * 64
         self.mail("mfirst", sha, "REF-ALPHA")
         self.mail("mrepeat", sha, "REF-ALPHA")
         self.assertEqual([c["request_id"] for c in self.cands(sha)], ["req-a", "req-b"])
         self.mail("mconflict", sha, "Another subject")
-        self.assertEqual(self.cands(sha), [])
+        self.assertEqual(self.cands(sha, None, "caltrans.example"), [])
+        self.assertEqual(self.cands(sha, "caltrans"), [])
 
     def test_reference_token_boundaries_and_dedup_order(self):
         self.refs(req_a="REF-1234", req_b="R.9", req_x="AB")

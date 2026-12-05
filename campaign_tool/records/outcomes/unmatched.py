@@ -184,21 +184,29 @@ def choose(row, choice):
     return match[0]["agency_id"], match[0]["request_id"]
 
 
+def _mail_header_rows(db, sha):
+    """Distinguish no mail, one agreed header row, and competing mail identities (two or more)."""
+    if not sha:
+        return []
+    rows = db.execute("SELECT DISTINCT eml_sha256,headers FROM mail_messages WHERE eml_sha256=? LIMIT 2", (sha,)).fetchall()
+    if rows:
+        return rows
+    return db.execute("SELECT DISTINCT m.eml_sha256,m.headers FROM occurrences o "
+                      "JOIN occurrences p ON o.parent_occurrence_id=p.id JOIN mail_messages m ON m.id=p.id "
+                      "WHERE o.original_sha256=? LIMIT 2", (sha,)).fetchall()
+
+
 def _from_address(db, sha):
-    """The single From address of the message's stored headers ("" when there is none or several), None when the
-    headers are malformed or the ledger has no mail row for it. Read-only."""
-    rows = db.execute("SELECT headers FROM mail_messages WHERE eml_sha256=? ORDER BY id", (sha,)).fetchall()
-    if not rows:
-        rows = db.execute("SELECT m.headers FROM occurrences o JOIN occurrences p ON o.parent_occurrence_id=p.id "
-                          "JOIN mail_messages m ON m.id=p.id WHERE o.original_sha256=? ORDER BY m.id", (sha,)).fetchall()
-    for row in rows[:1]:
-        try:
-            fields = json.loads(row[0]).get("fields", [])
-            values = [v for k, v in fields if str(k).lower() == "from" and isinstance(v, str)]
-            return parseaddr(values[0])[1] if len(values) == 1 else ""
-        except (ValueError, TypeError, AttributeError):
-            return None
-    return None
+    """The single From address of an agreed mail row, or None if no single row can be read."""
+    rows = _mail_header_rows(db, sha)
+    if len(rows) != 1:
+        return None
+    try:
+        fields = json.loads(rows[0][1]).get("fields", [])
+        values = [v for k, v in fields if str(k).lower() == "from" and isinstance(v, str)]
+        return parseaddr(values[0])[1] if len(values) == 1 else ""
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        return None
 
 
 def _sender_domain(db, sha):
@@ -218,19 +226,8 @@ def _sender_mailbox(db, sha):
     return address if re.fullmatch(r"[a-z0-9._%+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+", address) else None
 
 
-def _subject(db, sha):
-    """The single verified Subject for this message or its parent mail, else None. Identical repeat receipts can
-    agree; distinct parent messages, conflicting headers and malformed or unbound headers supply no evidence."""
-    if not sha:
-        return None
-    rows = db.execute("SELECT DISTINCT eml_sha256,headers FROM mail_messages WHERE eml_sha256=? LIMIT 2", (sha,)).fetchall()
-    if not rows:
-        rows = db.execute("SELECT DISTINCT m.eml_sha256,m.headers FROM occurrences o "
-                          "JOIN occurrences p ON o.parent_occurrence_id=p.id JOIN mail_messages m ON m.id=p.id "
-                          "WHERE o.original_sha256=? LIMIT 2", (sha,)).fetchall()
-    if len(rows) != 1:
-        return None
-    (eml, headers), = rows
+def _subject(eml, headers):
+    """The single verified Subject from an agreed header row, else None."""
     try:
         data = json.loads(headers)
         if (data.get("schema") != "verified-eml-headers-v1" or data.get("source_original_sha256") != eml
@@ -256,7 +253,7 @@ def _portal_agency(db, domain):
     return owners[0] if len(owners) == 1 else None
 
 
-def _candidates(db, agency_id, domain, message_sha256=None):
+def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True):
     """Rank exact Subject references first, then registered requests of the one attributable agency.
 
     A typed document agency and verified Subject references must agree. With neither, only a dedicated
@@ -264,7 +261,10 @@ def _candidates(db, agency_id, domain, message_sha256=None):
     """
     order = "ORDER BY (r.determination_at IS NOT NULL OR r.production_at IS NOT NULL), r.submitted_at DESC, r.id"
     found = {}
-    subject = _subject(db, message_sha256)
+    mail = _mail_header_rows(db, message_sha256)
+    if len(mail) > 1:
+        return []  # competing parents or headers are a veto, not missing evidence for fallback
+    subject = _subject(*mail[0]) if mail and use_subject else None
     if subject:
         for rid, agency, ref in db.execute("SELECT r.id,r.agency_id,r.external_ref FROM requests r " + order).fetchall():
             if (isinstance(ref, str) and 3 <= len(ref) <= 40
@@ -371,11 +371,12 @@ def queue_relink(project, run_id, message_sha256, supersedes):
     if existing is not None:  # a repeated "wrong" never reopens a decision
         return ident, False
     current = current_link_rows(project)[0].get(message_sha256)
-    _need(current is not None and current["line_sha256"] == supersedes, "message_link_stale")
+    if current is None or current["line_sha256"] != supersedes:
+        raise ValueError("message_link_stale")
     try:
         with snapshot_ro(Path(os.path.abspath(project)) / "processing-v1" / "ledger.sqlite") as db:
-            domain = _sender_domain(db, message_sha256)
-            options = _candidates(db, current["agency_id"], domain)
+            # A replacement uses the current agency, but competing mail evidence still vetoes new choices.
+            options = _candidates(db, current["agency_id"], None, message_sha256, use_subject=False)
     except LedgerBusy:
         raise ValueError("message_link_ledger_busy") from None
     except sqlite3.Error:
