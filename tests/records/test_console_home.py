@@ -131,13 +131,17 @@ class Home(unittest.TestCase):
         self.assertIn("unknown — approvals are recorded but DEFERRED until the trust anchor is available.", page)
         self.assertNotIn("approvals verify", page)
 
-    # The campaign detail below the changed Home surfaces still matches the main fixture byte-for-byte.
+    # The campaign detail below the changed Home surfaces still matches the main fixture byte-for-byte; AGE-894 only
+    # moved the "More detail" opening tag up so that the detail sections sit inside it.
     def test_rest_of_home_is_byte_identical_to_main(self):
         page = home.render_home(self.model(), "")
-        detail = SECTION.sub('', page[page.index('<section id="week">'):])
+        detail = page[page.index('<section id="week">'):].replace(
+            '<section id="system">', '<details id="more"><summary>More detail</summary>\n<section id="system">', 1)
+        detail = SECTION.sub('', detail)
         self.assertEqual(hashlib.sha256(detail.encode()).hexdigest(), HOME_REST_SHA256)
         self.assertTrue(page.index('id="approval-anchor"') < page.index('<section id="decide">') <
-                        page.index('<details id="more">') < page.index('<section id="system">'))
+                        page.index('<details id="more">') < page.index('<section id="week">') <
+                        page.index('<section id="system">'))
         self.assertEqual(page.count('<section id="system">'), 1)
 
     def test_layout_labels_and_review_links(self):
@@ -152,9 +156,13 @@ class Home(unittest.TestCase):
         for text in ('id="standing"', 'id="outstanding"', 'Site draft PR snapshot unavailable', 'CON-REDACT-1', 'CON-FIND-1'):
             self.assertTrue(start < page.index(text) < end, text)
         self.assertIn('<summary>More detail</summary>', page)
-        self.assertTrue(page.index('id="decide"') < page.index('id="home-overview"') < page.index('id="week"') < start)
-        self.assertTrue(page.index('id="week"') < page.index('id="waiting"') < start)
-        self.assertTrue(page.index('id="waiting"') < page.index('id="timeline"') < page.index('id="next"') < start)
+        # AGE-894: the three Home sections come first; the older detail sections sit inside More detail.
+        self.assertTrue(page.index('id="decide"') < page.index('id="home-overview"') < page.index('id="not-working"')
+                        < start < page.index('id="week"') < end)
+        self.assertTrue(start < page.index('id="week"') < page.index('id="waiting"') < end)
+        self.assertTrue(page.index('id="waiting"') < page.index('id="timeline"') < page.index('id="next"') < end)
+        top = page[page.index('<main id="content"'):start]
+        self.assertEqual(re.findall(r'<section id="([^"]+)"', top), ['decide', 'home-overview', 'not-working'])
         cards = page.split('<ul class="decision-cards" role="list">', 1)[1].split('</ul>', 1)[0]
         self.assertIn('<h3><a href="/agency?agency=alpha-pd">ALPHA-PD</a></h3>', cards)
         queue = {r['kind']: r for r in rows if r['source'] == 'queue'}
@@ -362,6 +370,7 @@ class UnknownCounts(unittest.TestCase):
     setUp, model = Home.setUp, Home.model
 
     # The overview must link to the entire queue and distinguish a verified zero from a partial count.
+    # AGE-894: it is now "Overdue agencies": one read-only card per overdue agency (one tap to its timeline).
     def test_overview_counts_and_read_only_destinations(self):
         model = self.model()
 
@@ -371,22 +380,61 @@ class UnknownCounts(unittest.TestCase):
             overview = page[start:page.index('</section>', start)]
             self.assertLess(end, start)
             self.assertNotIn('<form', overview)
-            self.assertEqual(re.findall(r'href="([^"]+)"', overview), ['/board?filter=overdue'])
             return overview, page
 
         html, page = overview()
-        self.assertIn('>1 overdue<', html)
+        self.assertEqual(re.findall(r'href="([^"]+)"', html), ['/agency?agency=alpha-pd', '/board?filter=overdue'])
+        self.assertIn('<h2>Overdue agencies</h2>', html)
+        self.assertIn('<span class="overdue">OVERDUE 30 days</span><span class="muted">1 overdue request</span>', html)
+        self.assertIn('not a legal finding', html)
+        self.assertIn('>See all 1 overdue request<', html)
         self.assertIn('6 need your decision', page)
         model['waiting']['rows'] = []
         model['queue']['rows'] = model['public']['lines'] = model['packets']['rows'] = []
         html, page = overview()
-        self.assertIn('>0 overdue<', html)
+        self.assertEqual(re.findall(r'href="([^"]+)"', html), ['/board?filter=overdue'])
+        self.assertIn('No agency is overdue on our records.', html)
+        self.assertIn('>See all 0 overdue requests<', html)
         self.assertIn('All caught up. Nothing needs you.', page)
         model['received'] = model['packets'] = {'state': 'unavailable'}
         html, page = overview()
+        self.assertEqual(re.findall(r'href="([^"]+)"', html), [])
         self.assertIn('Overdue requests: unknown — request data is incomplete', html)
+        self.assertNotIn('No agency is overdue', html)
         self.assertIn('unknown need your decision', page)
         self.assertNotIn('All caught up', page)
+
+    def test_overdue_agencies_group_requests_most_overdue_first_and_escape(self):
+        model = self.model()
+        row = model['waiting']['rows'][0]
+        model['waiting']['rows'] = [
+            row | {'agency_key': 'b/<pd>', 'agency': '<Beta>', 'request_id': 'B-1', 'overdue': True, 'days': 40},
+            row | {'agency_key': 'b/<pd>', 'agency': '<Beta>', 'request_id': 'B-2', 'overdue': True, 'days': 3},
+            row | {'agency_key': 'alpha-pd', 'agency': 'ALPHA-PD', 'request_id': 'A-1', 'overdue': True, 'days': None},
+            row | {'agency_key': 'gamma', 'agency': 'Gamma', 'request_id': 'G-1', 'overdue': False, 'days': None}]
+        html = home.render_overview(3, model['waiting'])
+        self.assertEqual(re.findall(r'href="([^"]+)"', html),
+                         ['/agency?agency=b%2F%3Cpd%3E', '/agency?agency=alpha-pd', '/board?filter=overdue'])
+        self.assertIn('<strong>&lt;Beta&gt;</strong><span class="overdue">OVERDUE 40 days</span>'
+                      '<span class="muted">2 overdue requests</span>', html)
+        self.assertIn('<span class="overdue">OVERDUE</span><span class="muted">1 overdue request</span>', html)
+        self.assertNotIn('Gamma', html)
+        self.assertNotIn('<Beta>', html)
+
+    def test_drafts_to_review_count_and_three_home_sections(self):
+        page = home.render_home(self.model(), '')
+        decide = page.split('<section id="decide">', 1)[1].split('</section>', 1)[0]
+        self.assertIn('<p class="drafts-count"><strong>3</strong> drafts to review</p>', decide)
+        self.assertLess(decide.index('drafts to review'), decide.index('See all 3 approvals'))
+        model = self.model()
+        model['queue']['rows'] = []
+        self.assertIn('<strong>0</strong> drafts to review', home.render_home(model, ''))
+        model['queue'] = {'state': 'unavailable', 'code': 'synthetic_bad'}
+        self.assertNotIn('drafts to review', home.render_home(model, ''))  # unknown, never a 0 count
+        # No go-live evidence on this console: Not working yet says unknown, never "all working".
+        section = page.split('<section id="not-working">', 1)[1].split('</section>', 1)[0]
+        self.assertIn('Not working yet: unknown.', section)
+        self.assertNotIn('are working', section)
 
     def test_complete_fixture_has_no_banner_and_known_counts(self):
         page = home.render_home(self.model(), '')

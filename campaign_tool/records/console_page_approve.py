@@ -13,6 +13,21 @@ REPLY_KINDS = {'reply-extension', 'appeal-denial', 'fee-reply', 'followup-missin
 RECORDED = {'pending apply: approve', 'pending apply: phone_approve'}
 ERRORS = (approval_queue.ApprovalQueueError, mail_drafts.MailDraftError, mail_send.MailSendError,
           OSError, ValueError, KeyError, TypeError)
+# AGE-894: one plain guide on the phone review page. Approval never sends; G presses Send in his own mail app.
+GUIDE = ('<div class="approve-guide" id="approve-guide"><p><strong>How to send this</strong></p><ol>'
+         '<li>Read the draft below. To change it, tap Edit draft, then Save edit.</li>'
+         '<li>Tap Approve (your phone asks for Face ID or your passcode).</li>'
+         '<li>After the next records run verifies your approval, reopen this draft. Use the copy in your mail '
+         'app’s Drafts if it was saved there, or follow the copy instructions. Press Send in your mail app once.</li></ol>'
+         '<p>Nothing is ever sent from this console.</p>'
+         '<p><a href="#draft-editor">Read and edit</a> <a href="#phone-approval">Approve</a></p></div>')
+def send_yourself():
+    """Manual handoff only: do not start a new thread or copy addressing into a compose link."""
+    return ('<section class="draft" id="send-yourself"><h2>Send it from your mail app</h2>'
+            '<p>Copy the approved message body without changing it. In your mail app, check the right '
+            'recipient, subject, thread and any attachments before pressing Send once. If any details are '
+            'missing, verify them before sending. Nothing is sent from this console.</p>'
+            '<p><a class="send-yourself" href="#approved-message">Go to approved message body</a></p></section>')
 
 
 def pending(rows, model, today):

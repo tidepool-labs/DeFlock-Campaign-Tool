@@ -46,7 +46,8 @@ class LayoutTests(Base):
         self.assertIn('<title>&lt;b&gt;x&lt;/b&gt;</title>', html)
         self.assertIn(BANNER, html)
         self.assertIn('noindex,nofollow', html)
-        self.assertIn('.overdue{color:#b00020;font-weight:700}', html)
+        self.assertIn('.overdue{color:var(--coral);font-weight:700}', html)
+        self.assertIn('--coral:#b83d2c', html)  # the public site's coral, not a new colour
         self.assertIn('<style media="(max-width:699px)">', html)
         self.assertEqual(Markup(html).ids, ['content'])
         for forbidden in ('<script', 'http://', 'https://'):

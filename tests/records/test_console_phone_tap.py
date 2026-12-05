@@ -104,6 +104,12 @@ class PhoneTap(Apply):
         self.assertEqual(status, 200)
         self.assertTrue(headers['Content-Security-Policy'].endswith("; script-src 'self'"))
         self.assertIn('id="phone-approve-button" disabled>Approve</button>', page)
+        # AGE-894: the phone page says how sending works and that the console never sends; Approve is one tap away.
+        guide = page.index('id="approve-guide"')
+        self.assertLess(guide, page.index('id="phone-approval"'))
+        self.assertIn('Nothing is ever sent from this console.', page)
+        self.assertIn('<a href="#phone-approval">Approve</a>', page)
+        self.assertNotIn('id="approve-guide"', self.get('/review?id=' + self.pending_id))  # Full review keeps its layout
         offered = self.offered(path)
         assert offered is not None
         envelope, _ = offered

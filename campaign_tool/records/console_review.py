@@ -11,9 +11,24 @@ from . import denial_log, denial_reply_check, followup_clock
 READ_ONLY = "Read-only export: decisions are unavailable here."
 EDITOR_STYLE = """
 main a.draft-editor-link{display:inline-flex;align-items:center;min-height:44px;padding:.5rem .85rem;
-    border-radius:.35rem;background:#174b76;color:white;font-weight:650;text-decoration:none}
-main a.draft-editor-link:hover{background:#103957}
+    border-radius:.6rem;background:var(--ink);color:var(--cream);font-weight:650;text-decoration:none}
+main a.draft-editor-link:hover{background:#0f3d40}
 #draft-editor{scroll-margin-top:1rem}#body{resize:vertical}
+"""
+# AGE-894 phone layout for one draft. Attribute selectors keep element ids out of the stylesheet text, so a page's
+# markup (not its CSS) is what says whether a payload or phone control is present.
+REVIEW_STYLE = """
+.approve-guide{background:#e4f6f2;border:1px solid var(--mint);border-radius:.75rem;padding:.25rem 1rem;margin:.75rem 0}
+.approve-guide ol{padding-left:1.25rem;margin:.25rem 0}.approve-guide li{margin:.2rem 0}
+pre[id$="-payload"]{max-height:12rem;overflow:auto;font-size:.8rem;background:var(--paper);padding:.5rem .75rem;
+    border-radius:.5rem}
+section[id^="phone-"]{background:var(--card);border:2px solid var(--ink);border-radius:.75rem;padding:.25rem 1rem 1rem;
+    margin:1rem 0}
+section[id^="phone-"] pre{max-height:8rem;overflow:auto;font-size:.75rem;color:var(--muted)}
+section[id^="phone-"] button{width:100%;min-height:56px;font-size:1.15rem}
+a.send-yourself{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:.5rem 1.2rem;
+    border-radius:.6rem;background:var(--ink);color:var(--cream);font-weight:700;text-decoration:none}
+textarea[name=body]{font-size:1rem;line-height:1.5}
 """
 
 RESIDUE = {"edit_placeholder": "[EDIT ME] placeholder left", "draft_heading": "Draft heading left",
@@ -50,6 +65,8 @@ def approval_status(project, row, switches, source=None, delivery_block=None):
         return esc(delivery_block)
     placement = next((r for r in reversed(source.mail_drafts())
                       if (r["queue_id"], r["revision"]) == (row["id"], row["revision"])), {})
+    if not placement:
+        return "Approved, not sent. No copy in Drafts has been confirmed."
     if placement.get("state") not in ("placed", "found_existing"):
         return esc("Approved, not sent. Not in the Drafts mailbox yet: %s." % (
             placement.get("code") or placement.get("state") or "not_placed"))
@@ -323,6 +340,9 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     in_queue = queue_header is not None
     if in_queue:
         out.append(queue_header)
+        if decisions and phone and not row.get("edit_pending"):
+            from .console_page_approve import GUIDE
+            out.append(GUIDE)
     else:
         out.append(queue_return_link(row))
     if export is not None:
@@ -347,6 +367,16 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                    "signature sha256 %s).</p>" % (esc(row.get("approved_by")), esc(export.source_project_id),
                                                   esc(export.exported_at), esc(proof.get("signed_revision")),
                                                   esc(str(proof.get("signature_sha256"))[:12])))
+    from .console_page_approve import MAIL_KINDS, send_yourself
+    manual_handoff = (row["status"] == "approved" and not unverified and unsent and row["kind"] in MAIL_KINDS
+                      and switches["reason"] == "not_configured"
+                      and not any(r["queue_id"] == row["id"] and r["state"] in ("placed", "found_existing")
+                                  for r in source.mail_drafts()))
+    if manual_handoff:
+        out.append(send_yourself())
+        # This copy never shares the editable field, which may contain an unsigned change.
+        out.append('<p><label for="approved-message">Approved message body</label>'
+                   '<textarea id="approved-message" rows="12" readonly>\n%s</textarea></p>' % esc(row["body"]))
     if message:
         out.append('<p role="alert" class="diag">%s. Nothing was saved or decided.</p>' % esc(message.rstrip(".")))
     if editable:
@@ -467,7 +497,8 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                             '<label>Rejection reason<input name="reason" required maxlength="2000"></label>',
                             "Reject with reason", back="review"))
     out.append('<p><a href="/">Back</a></p>')
-    return console_layout.shell(title, "\n".join(out), active="Approve", page_style=EDITOR_STYLE if editable else "")
+    return console_layout.shell(title, "\n".join(out), active="Approve",
+                                page_style=(EDITOR_STYLE if editable else "") + REVIEW_STYLE)
 
 
 def queue_return_link(row):

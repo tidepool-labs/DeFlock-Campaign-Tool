@@ -41,14 +41,23 @@ class HomeGoLiveTests(Base):
     def get(self, expected, client=None):
         status, _, page = (client or self.client).send("GET", "/")
         self.assertEqual(status, 200)
+        # G 11-29: no build progress on Home (no counts, no Go-live link). G 12-05 (AGE-894): Home names each stage that
+        # is not working yet, with its reason and owner, and says unknown when stage status cannot be read.
         self.assertNotIn('of 22', page)
         self.assertNotIn('golive-status', page)
         self.assertNotIn('href="/golive"', page)
+        section = re.search(r'<section id="not-working">.*?</section>', page, re.S)[0]
+        self.assertEqual('Not working yet: unknown.' in section, expected == self.UNAVAILABLE)
         if expected != self.UNAVAILABLE:
             code, _, internal = (client or self.client).send("GET", "/golive")
             self.assertEqual(code, 200)
             self.assertIn(expected.split(";", 1)[0], internal)
         return page
+
+    @staticmethod
+    def rest(page):
+        """Home without its Not working yet section: nothing else reads the go-live inputs."""
+        return re.sub(r'<section id="not-working">.*?</section>', '', page, flags=re.S)
 
     def test_c1_first_ordered_step_and_pipeline_count(self):
         """C1: The first planned item need not be the first unfinished ledger row."""
@@ -57,29 +66,36 @@ class HomeGoLiveTests(Base):
         set_stage(archive, "sync")
         self.write(self.reports / (archive["run_id"] + ".json"), archive)
         self.write_live("A1")
-        self.get("1 of 22 pipeline stages live; 0 pipeline stages machine-proven · Next: pipeline — Rehearse offline for stage 7 (Catalogue / adoption).")
+        page = self.get("1 of 22 pipeline stages live; 0 pipeline stages machine-proven · Next: pipeline — Rehearse offline for stage 7 (Catalogue / adoption).")
+        section = re.search(r'<section id="not-working">.*?</section>', page, re.S)[0]
+        self.assertNotIn('Stage 2 ', section)  # live in the report
+        self.assertNotIn('Stage A1 ', section)  # a console row, not a pipeline stage
+        self.assertIn('Stage 7 · Catalogue / adoption', section)
 
     def test_c1_all_live(self):
         """C1: An empty plan is complete, not unavailable or a missing first item error."""
         for stage in golive_catalog.STAGES:
             self.write_live(stage)
-        self.get("22 of 22 pipeline stages live; 2 pipeline stages machine-proven · No planned actions.")
+        page = self.get("22 of 22 pipeline stages live; 2 pipeline stages machine-proven · No planned actions.")
+        self.assertIn('<p>Every stage is working.</p>', page)
 
     def test_c2_missing_or_invalid_inputs(self):
-        """C2: Missing or invalid archives change only the line, with no error detail."""
+        """C2: Missing or invalid archives change only the Not working yet section, with no error detail."""
         self.write_live("1")
-        baseline = self.get("1 of 22 pipeline stages live; 1 pipeline stage machine-proven · "
-                            "Next: pipeline — Rehearse offline for stage 2 (Email intake / sync).")
+        baseline = self.rest(self.get("1 of 22 pipeline stages live; 1 pipeline stage machine-proven · "
+                                      "Next: pipeline — Rehearse offline for stage 2 (Email intake / sync)."))
         with self.subTest(input="unconfigured"):
-            self.assertEqual(self.get(self.UNAVAILABLE, self.start(None)), baseline)
+            self.assertEqual(self.rest(self.get(self.UNAVAILABLE, self.start(None))), baseline)
         for directory in (self.reports, self.evidence):
             with self.subTest(input=directory.name, failure="missing"):
                 moved = directory.rename(self.target / "moved")
-                self.assertEqual(self.get(self.UNAVAILABLE), baseline)
+                self.assertEqual(self.rest(self.get(self.UNAVAILABLE)), baseline)
                 moved.rename(directory)
             with self.subTest(input=directory.name, failure="invalid"):
                 invalid = self.write(directory / "synthetic-private-detail.json", {"invalid": True})
-                self.assertEqual(self.get(self.UNAVAILABLE), baseline)
+                page = self.get(self.UNAVAILABLE)
+                self.assertEqual(self.rest(page), baseline)
+                self.assertNotIn("synthetic-private-detail", page)
                 invalid.rename(directory / "ignored.txt")
 
     def test_narrow_overview_styles_stay_on_home(self):
