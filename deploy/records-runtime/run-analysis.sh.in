@@ -140,6 +140,7 @@ else
   S_TICK=$?; fail 22
 fi
 
+# ANALYSIS-PACKET-IMPORT-BEGIN
 # 4 import staged packets, then move them to sent/.
 OUTBOX="$A/packet-outbox"
 HAVE=0
@@ -161,6 +162,7 @@ if [ "$HAVE" -eq 1 ] && [ "$DOCKER_UP" -eq 1 ]; then
   fi
   rm -f "$TAR"
 fi
+# ANALYSIS-PACKET-IMPORT-END
 
 note "cycle export=$S_EXPORT receive=$S_RECEIVE sync=$S_SYNC tick=$S_TICK import=$S_IMPORT exit=$RC"
 printf '%s\n' "analysis-cycle: export=$S_EXPORT receive=$S_RECEIVE sync=$S_SYNC tick=$S_TICK import=$S_IMPORT exit=$RC"
