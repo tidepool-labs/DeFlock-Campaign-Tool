@@ -1,8 +1,10 @@
 """DFGL-04: an untied received message becomes one 'tie to a request' decision; the approved link is used next run."""
 import json
+import re
 import stat
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from campaign_tool.records import admin_panel as ap, approval_queue as aq, run_stages
@@ -17,6 +19,9 @@ SUBJECT, SENDER = "SECRET-SUBJECT-LINE", "clerk-local@caltrans.example"
 
 
 class UnmatchedTests(unittest.TestCase):
+    database: Path
+    processing: Path
+    project: Path
     setUp0 = _ri.ReceivedItemsTests.setUp
     private, document, enroll, tree = (_ri.ReceivedItemsTests.private, _ri.ReceivedItemsTests.document,
                                       _ri.ReceivedItemsTests.enroll, _ri.ReceivedItemsTests.tree)
@@ -200,13 +205,28 @@ class UnmatchedTests(unittest.TestCase):
                              [{"request_id": "req-x", "agency_id": "other", "why": "portal domain"}])
             self.assertEqual(unmatched._candidates(con, None, "unknown.example"), [])
 
+    def test_shared_portal_does_not_supply_an_agency(self):
+        with store.ledger(self.database) as con:
+            con.execute("UPDATE agencies SET portal_host='portal.example' WHERE id IN ('caltrans', 'other')")
+            con.commit()
+        self.assertEqual(self.cands(self.sha, None, "mail.portal.example"), [])
+        self.assertEqual([c["request_id"] for c in self.cands(self.sha, "caltrans", "mail.portal.example")],
+                         ["req-b", "req-a"])
+        with store.ledger(self.database) as con:
+            con.execute("UPDATE agencies SET portal_host='vendor.example' WHERE id='caltrans'")
+            con.commit()
+        platforms = (("fixture", re.compile(r"(?:^|\.)vendor\.example$")),)
+        with patch("campaign_tool.records.outcomes.release_links.PLATFORMS", platforms):
+            self.assertEqual(self.cands(self.sha, None, "mail.vendor.example"), [])
+
     def mail(self, mid, sha, subject, **over):
         data = {"schema": "verified-eml-headers-v1", "source_original_sha256": sha, "parser_defects": [],
                 "fields": [["From", "Clerk <a@mail.unknown.example.invalid>"], ["Subject", subject]]}
         data.update(over)
         with store.ledger(self.database) as con:
-            con.execute("INSERT OR IGNORE INTO originals VALUES(?,?,?,?,?,?,?,?,?,?)",
-                        (sha, 1, None, None, "agency_original", "in_scope", "/x", "pending", None, "{}"))
+            if not con.execute("SELECT 1 FROM originals WHERE sha256=?", (sha,)).fetchone():
+                con.execute("INSERT INTO originals VALUES(?,?,?,?,?,?,?,?,?,?)",
+                            (sha, 1, None, None, "agency_original", "in_scope", "/x", "pending", None, "{}"))
             con.execute("INSERT INTO mail_messages VALUES(?,?,?,?,?,?,?,?,?,?)",
                         (mid, "acct", "INBOX", 1, 1000 + len(mid) * 100 + sum(map(ord, mid)), "<%s@example.test>" % mid, sha, json.dumps(data), "2041-02-03T10:00:00Z", "verified"))
             con.commit()
@@ -229,7 +249,8 @@ class UnmatchedTests(unittest.TestCase):
                  "fields": [["From", "c@unknown.example.invalid"], ["Subject", "Re: [ref-2041-001] PRIVATE-SUBJECT-SENTINEL"]]}),))
             con.commit()
         self.assertEqual(self.cands(self.sha, None, "unknown.example.invalid"),
-                         [{"request_id": "req-a", "agency_id": "caltrans", "why": "reference REF-2041-001 in the subject"}])
+                         [{"request_id": "req-a", "agency_id": "caltrans", "why": "reference REF-2041-001 in the subject"},
+                          {"request_id": "req-b", "agency_id": "caltrans", "why": "same agency"}])
         self.assertEqual(self.run_outputs()[0], 0)
         raw = (self.outcomes() / "unmatched-messages.json").read_text()
         self.assertNotIn("PRIVATE-SUBJECT-SENTINEL", raw)
@@ -239,6 +260,41 @@ class UnmatchedTests(unittest.TestCase):
         self.assertIn("1. request req-a (agency caltrans) \u2014 reference REF-2041-001 in the subject", row["body"])
         self.assertNotIn("PRIVATE-SUBJECT-SENTINEL", json.dumps(row))
         self.assertFalse((self.project / unmatched.LINKS_NAME).exists())
+
+    def test_mixed_identity_does_not_offer_requests(self):
+        self.refs(req_a="REF-ALPHA", req_x="REF-BETA")
+        self.mail("mrefs", "2" * 64, "REF-ALPHA and REF-BETA")
+        self.mail("mcross", "3" * 64, "REF-BETA")
+        self.assertEqual(self.cands("2" * 64), [])  # two request owners in one verified subject
+        self.assertEqual(self.cands("3" * 64, "caltrans"), [])  # exact subject contradicts typed document evidence
+        self.refs(req_x="REF-ALPHA")
+        with store.ledger(self.database) as con:
+            con.execute("INSERT INTO joins VALUES('crossed',?,?,?,?,?,?,?)",
+                        (self.sha, "other", "req-b", "fixture", "{}", "typed", None))
+            con.execute("UPDATE agencies SET portal_host='caltrans.example' WHERE id='caltrans'")
+            con.commit()
+        with run_stages.snapshot_ro(self.database) as db:
+            received = ri.collect(db, self.processing, None, run_id="test-run")
+            item = self.item(received, self.sha)
+            self.assertIn("typed_join_request_mismatch", item["diagnostics"])
+            report = unmatched.collect(db, {"items": [item]}, run_id="test-run")
+        (entry,) = report["messages"]
+        self.assertEqual(entry["candidates"], [])  # no recovery via the portal on crossed joins
+        self.mail("mduplicate", "4" * 64, "REF-ALPHA")
+        self.assertEqual(self.cands("4" * 64), [])  # one reference registered under two agencies
+
+    def test_conflicting_mail_headers_do_not_supply_reference_evidence(self):
+        self.refs(req_a="REF-ALPHA")
+        with store.ledger(self.database) as con:
+            con.execute("UPDATE agencies SET portal_host='caltrans.example' WHERE id='caltrans'")
+            con.commit()
+        sha = "5" * 64
+        self.mail("mfirst", sha, "REF-ALPHA")
+        self.mail("mrepeat", sha, "REF-ALPHA")
+        self.assertEqual([c["request_id"] for c in self.cands(sha)], ["req-a", "req-b"])
+        self.mail("mconflict", sha, "Another subject")
+        self.assertEqual(self.cands(sha, None, "caltrans.example"), [])
+        self.assertEqual(self.cands(sha, "caltrans"), [])
 
     def test_reference_token_boundaries_and_dedup_order(self):
         self.refs(req_a="REF-1234", req_b="R.9", req_x="AB")
