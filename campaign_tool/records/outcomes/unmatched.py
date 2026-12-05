@@ -219,31 +219,49 @@ def _sender_mailbox(db, sha):
 
 
 def _subject(db, sha):
-    """The one Subject string of the message's verified stored headers, else None (no mail row, malformed or unbound
-    headers, parser defects, a duplicate or non-string Subject). Same mail relation as _sender_domain; read-only."""
+    """The single verified Subject for this message or its parent mail, else None. Identical repeat receipts can
+    agree; distinct parent messages, conflicting headers and malformed or unbound headers supply no evidence."""
     if not sha:
         return None
-    rows = db.execute("SELECT eml_sha256,headers FROM mail_messages WHERE eml_sha256=? ORDER BY id", (sha,)).fetchall()
+    rows = db.execute("SELECT DISTINCT eml_sha256,headers FROM mail_messages WHERE eml_sha256=? LIMIT 2", (sha,)).fetchall()
     if not rows:
-        rows = db.execute("SELECT m.eml_sha256,m.headers FROM occurrences o JOIN occurrences p ON o.parent_occurrence_id=p.id "
-                          "JOIN mail_messages m ON m.id=p.id WHERE o.original_sha256=? ORDER BY m.id", (sha,)).fetchall()
-    for eml, headers in rows[:1]:
-        try:
-            data = json.loads(headers)
-            if (data.get("schema") != "verified-eml-headers-v1" or data.get("source_original_sha256") != eml
-                    or data.get("parser_defects") != []):
-                return None
-            values = [v for k, v in data["fields"] if str(k).lower() == "subject"]
-        except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
+        rows = db.execute("SELECT DISTINCT m.eml_sha256,m.headers FROM occurrences o "
+                          "JOIN occurrences p ON o.parent_occurrence_id=p.id JOIN mail_messages m ON m.id=p.id "
+                          "WHERE o.original_sha256=? LIMIT 2", (sha,)).fetchall()
+    if len(rows) != 1:
+        return None
+    (eml, headers), = rows
+    try:
+        data = json.loads(headers)
+        if (data.get("schema") != "verified-eml-headers-v1" or data.get("source_original_sha256") != eml
+                or data.get("parser_defects") != []):
             return None
-        return values[0] if len(values) == 1 and isinstance(values[0], str) else None
-    return None
+        values = [v for k, v in data["fields"] if str(k).lower() == "subject"]
+    except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
+        return None
+    return values[0] if len(values) == 1 and isinstance(values[0], str) else None
+
+
+def _portal_agency(db, domain):
+    """Keep the dedicated portal-domain suggestion, never infer identity from a shared portal."""
+    from .release_links import PLATFORMS
+
+    if not domain or any(pattern.search(domain) for _, pattern in PLATFORMS):
+        return None
+    owners = []
+    for agency, host in db.execute("SELECT id,portal_host FROM agencies WHERE portal_host IS NOT NULL"):
+        host = host.strip().lower() if isinstance(host, str) else ""
+        if host and (domain == host or domain.endswith("." + host)):
+            owners.append(agency)
+    return owners[0] if len(owners) == 1 else None
 
 
 def _candidates(db, agency_id, domain, message_sha256=None):
-    """Up to MAX_CANDIDATES {request_id, agency_id, why}: requests whose own external_ref (3-40 chars) is a whole token
-    of the message Subject first, then the agency's requests, else requests of the agency whose portal host matches the
-    sender domain. A request found twice keeps its strongest reason."""
+    """Rank exact Subject references first, then registered requests of the one attributable agency.
+
+    A typed document agency and verified Subject references must agree. With neither, only a dedicated
+    portal domain can supply the legacy suggestions. No candidate is a confirmed tie.
+    """
     order = "ORDER BY (r.determination_at IS NOT NULL OR r.production_at IS NOT NULL), r.submitted_at DESC, r.id"
     found = {}
     subject = _subject(db, message_sha256)
@@ -252,18 +270,21 @@ def _candidates(db, agency_id, domain, message_sha256=None):
             if (isinstance(ref, str) and 3 <= len(ref) <= 40
                     and re.search(r"(?<!\w)" + re.escape(ref) + r"(?!\w)", subject, re.IGNORECASE)):
                 found.setdefault(rid, {"request_id": rid, "agency_id": agency, "why": "reference %s in the subject" % ref})
-    limit = MAX_CANDIDATES + len(found)
+    owners = {c["agency_id"] for c in found.values()}
     if agency_id:
-        rows = db.execute("SELECT r.id,r.agency_id FROM requests r WHERE r.agency_id=? %s LIMIT %d" % (order, limit),
-                          (agency_id,)).fetchall()
+        owners.add(agency_id)
+    if len(owners) > 1:
+        return []
+    if owners:
+        agency_id = next(iter(owners))
         why = "same agency"
-    elif domain:
-        rows = db.execute("SELECT r.id,r.agency_id FROM requests r JOIN agencies a ON a.id=r.agency_id WHERE "
-                          "a.portal_host IS NOT NULL AND a.portal_host!='' AND (a.portal_host=? OR ? LIKE '%%.'||a.portal_host) "
-                          + order + " LIMIT %d" % limit, (domain, domain)).fetchall()
-        why = "portal domain"
     else:
-        rows, why = [], None
+        agency_id = _portal_agency(db, domain)
+        why = "portal domain"
+    if not agency_id:
+        return []
+    rows = db.execute("SELECT r.id,r.agency_id FROM requests r WHERE r.agency_id=? " + order + " LIMIT ?",
+                      (agency_id, MAX_CANDIDATES + len(found)))
     for rid, agency in rows:
         found.setdefault(rid, {"request_id": rid, "agency_id": agency, "why": why})
     return list(found.values())[:MAX_CANDIDATES]
@@ -286,9 +307,11 @@ def collect(db, received, *, run_id):
             "SELECT COUNT(*) FROM occurrences WHERE kind='attachment' AND parent_occurrence_id IN "
             "(SELECT id FROM occurrences WHERE original_sha256=?)", (sha,)).fetchone()[0]
         domain = _sender_domain(db, sha)
+        mixed_identity = {"ambiguous_agency_attribution", "typed_join_request_mismatch"}.intersection(
+            item.get("diagnostics", ()))
         entry = {"message_sha256": sha, "received_date": (item.get("received_at") or "")[:10] or None,
                  "sender_domain": domain, "attachment_count": attachments,
-                 "candidates": _candidates(db, item.get("agency_id"), domain, sha),
+                 "candidates": [] if mixed_identity else _candidates(db, item.get("agency_id"), domain, sha),
                  "agency_id": item.get("agency_id")}
         key = _canon(entry)
         if key not in seen:

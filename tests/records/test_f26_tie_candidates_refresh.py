@@ -1,4 +1,5 @@
 """A later outputs run refreshes only a still-pending ordinary message tie."""
+import io
 import json
 from unittest.mock import patch
 
@@ -77,6 +78,52 @@ class TieCandidatesRefresh(_um.UnmatchedTests):
             con.commit()
         self.assertEqual(self.run_outputs("after-approved")[0], 0)
         self.assertEqual(self.row(), approved)
+
+    def test_exact_message_evidence_refreshes_and_seals_only_its_agencys_choices(self):
+        # No typed attribution and no useful subject yet; a shared portal is not an agency.
+        with store.ledger(self.database) as con:
+            con.execute("DELETE FROM joins WHERE original_sha256=?", (self.sha,))
+            con.execute("UPDATE agencies SET portal_host='caltrans.example' WHERE id IN ('caltrans', 'other')")
+            con.commit()
+        self.assertEqual(self.run_outputs()[0], 0)
+        ident = self.row()["id"]
+        self.assertEqual(self.payloads(), {ident: {}})
+
+        self.seed()
+        with store.ledger(self.database) as con:
+            headers = json.loads(con.execute("SELECT headers FROM mail_messages WHERE id='m1'").fetchone()[0])
+            headers["fields"][1][1] = "Re: [req-a]"
+            con.execute("UPDATE mail_messages SET headers=? WHERE id='m1'", (json.dumps(headers),))
+            con.commit()
+        self.assertEqual(self.run_outputs("evidenced")[0], 0)
+        row = self.row()
+        self.assertEqual((row["id"], row["status"], row["revision"]), (ident, "pending", 1))
+        self.assertEqual([(c["agency_id"], c["request_id"]) for c in row["evidence"]["candidates"]],
+                         [("caltrans", "req-a"), ("caltrans", "req-b")])
+        work = self.project.parent / "export-tree"
+        out = self.project.parent / "sealed-console"
+        work.mkdir(mode=0o700)
+        out.mkdir(mode=0o700)
+        # Read-only SQLite snapshots can create WAL coordination sidecars. Compare durable state.
+        def durable_tree():
+            return {path: state for path, state in self.tree().items() if not path.endswith(("-wal", "-shm"))}
+
+        before = durable_tree()
+        console_export.build(self.project, "evidenced", work)
+        handle = io.BytesIO()
+        console_export.write_tar(work, handle)
+        handle.seek(0)
+        console_export.install(str(out), handle)
+        model = json.loads((out / "current" / "console-model" / "queue.json").read_text())
+        self.assertEqual(model["link_payloads"][ident], {
+            rid: aq.approval_payload(self.project, ident, choice=rid).decode() for rid in ("req-a", "req-b")})
+        self.assertNotIn(ident, model["payloads"])
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "message_link_choice"):
+            aq.approval_payload(self.project, ident, choice="req-x")
+        received = json.loads((self.outcomes("evidenced") / "received-items.json").read_text())
+        self.assertIsNone(self.item(received, self.sha)["request_id"])
+        self.assertFalse((self.project / "message-links.jsonl").exists())
+        self.assertEqual(durable_tree(), before)
 
     def test_seeded_replay_does_not_recandidate_rejected_tie(self):
         # A queue-level rejection leaves a candidate producer able to replay the item;
