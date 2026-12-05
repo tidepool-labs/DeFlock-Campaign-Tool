@@ -1,5 +1,6 @@
 """records decisions-apply: the console decision journal replayed on the live project inside the records run (DFGL-16C)."""
 import errno
+import html
 import io
 import json
 import os
@@ -450,9 +451,12 @@ class EditedApprovalCycle(Apply):
 
 class ApprovedRevisionCycle(Apply):
     def test_hosted_revise_waits_for_applied_edit_and_new_export(self):
-        ident = self.approved_id
+        # A recorded mailbox copy would independently hide the manual handoff.
+        ident = self.pending_id
+        aq.approve(self.live, ident, {"kind": "ssh", "signature": self.signer.sign(aq.approval_payload(self.live, ident))})
         original = aq.history(self.live, ident)["original"]
-        other = self.row(self.pending_id)
+        other = self.row(self.approved_id)
+        handoff = ('id="send-yourself"', 'id="approved-message"')
         old = self.sign(aq.approval_payload(self.live, ident).decode())
         queue = self.live / "approvals/queue.jsonl"
         before = queue.read_bytes()
@@ -461,6 +465,8 @@ class ApprovedRevisionCycle(Apply):
         page = self.get("/review?id=" + ident)
         self.assertIn("Revise; clears approval", page)
         self.assertNotIn('id="approval-payload"', page)
+        self.assertIn('id="send-yourself"', page)
+        self.assertIn('id="approved-message"', page)
         body = "\nRevised copy café <unsafe>&\n" + "complete words " * 500 + "NEW-TAIL"
         self.assertEqual(self.decide("/approvals/edit", id=ident, body=body, expected_revision="1")[0], 303)
         self.assertEqual(queue.read_bytes(), before)  # intent only
@@ -468,8 +474,11 @@ class ApprovedRevisionCycle(Apply):
         page = self.get("/review?id=" + ident)
         self.assertIn("Waiting for edit to apply", page)
         self.assertNotIn("NEW-TAIL", page)
+        self.assertFalse(any(marker in page for marker in handoff), "handoff shown before edit applies")
         self.assertEqual(self.apply(), ["APPLIED"])
-        self.assertIn("Waiting for edit to apply", self.get("/review?id=" + ident))
+        page = self.get("/review?id=" + ident)
+        self.assertIn("Waiting for edit to apply", page)
+        self.assertFalse(any(marker in page for marker in handoff), "handoff shown on stale approved export")
         self.assertTrue(queue.read_bytes().startswith(before))
         row = self.row(ident)
         self.assertEqual((row["status"], row["revision"], row["body"]), ("pending", 2, body))
@@ -479,6 +488,7 @@ class ApprovedRevisionCycle(Apply):
         page = self.get("/review?id=" + ident)
         self.assertIn("NEW-TAIL", page)
         self.assertNotIn("Waiting for edit to apply", page)
+        self.assertFalse(any(marker in page for marker in handoff), "handoff shown on unsigned revision")
         self.assertEqual(self.decide("/approvals/approve", id=ident, signature=old)[0], 303)
         self.assertEqual(self.apply(), ["ALREADY", "SIGNATURE_REFUSED"])
         fresh = self.exported("queue.json", ident)
@@ -486,7 +496,14 @@ class ApprovedRevisionCycle(Apply):
         self.assertEqual(self.decide("/approvals/approve", id=ident, signature=self.sign(fresh))[0], 303)
         self.assertEqual(self.apply(), ["ALREADY", "ALREADY", "APPLIED"])
         self.assertEqual(self.row(ident)["status"], "approved")
-        self.assertEqual(self.row(self.pending_id), other)
+        self.assertEqual(self.row(self.approved_id), other)
+        page = self.get("/review?id=" + ident)
+        self.assertFalse(any(marker in page for marker in handoff), "handoff shown before verified export")
+        self.make_export(RUN + "-3")
+        page = self.get("/review?id=" + ident)
+        self.assertIn('id="send-yourself"', page)
+        self.assertIn('<textarea id="approved-message" rows="12" readonly>\n'
+                      + html.escape(body) + "</textarea>", page)
 
     def test_revoked_signer_edit_new_export_current_key_approval(self):
         from tests.approval_signing import Signer

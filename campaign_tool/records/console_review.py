@@ -368,7 +368,9 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                                                   esc(export.exported_at), esc(proof.get("signed_revision")),
                                                   esc(str(proof.get("signature_sha256"))[:12])))
     from .console_page_approve import MAIL_KINDS, send_yourself
+    # The journal can know about a revision before the served export does.
     manual_handoff = (row["status"] == "approved" and not unverified and unsent and row["kind"] in MAIL_KINDS
+                      and not row.get("edit_pending")
                       and switches["reason"] == "not_configured"
                       and not any(r["queue_id"] == row["id"] and r["state"] in ("placed", "found_existing")
                                   for r in source.mail_drafts()))
