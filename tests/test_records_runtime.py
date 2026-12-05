@@ -1046,6 +1046,28 @@ class RendererTests(unittest.TestCase):
         with self.assertRaises(self.render.RenderError):  # the container values are required with the kit
             self.do_render(values={**self.values, "ANALYSIS_ROOT": "/srv/analysis"}, out=self.tmp / "partial")
 
+    def test_findings_only_cli_requires_analysis_root_and_changes_only_the_cycle(self):
+        values = {**self.values, "CONTAINER_USER": "records", "CONTAINER_ENGINE_DIR": "/srv/engine",
+                  "CONTAINER_PYTHON": "/usr/bin/python3", "CONTAINER_PROJECT_DIR": "/srv/project"}
+        values_path = self.tmp / "values.json"
+        values_path.write_text(json.dumps(values))
+        out = self.tmp / "findings-only"
+        argv = [sys.executable, "-B", str(RUNTIME / "render.py"), "--values", str(values_path),
+                "--out", str(out), "--target", f"TEST={STUB_TEMPLATE}", "--analysis-findings-only"]
+        refused = subprocess.run(argv, capture_output=True, text=True, check=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("requires an analysis root", refused.stderr)
+        self.assertFalse(out.exists())
+
+        subprocess.run([*argv, "--analysis-root", "/srv/analysis"], capture_output=True, check=True)
+        standard = self.tmp / "standard"
+        written = self.do_render(values={**values, "ANALYSIS_ROOT": "/srv/analysis"}, out=standard)
+        self.assertEqual({p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}, set(written))
+        self.assertEqual([name for name in written if (out / name).read_bytes() != (standard / name).read_bytes()],
+                         ["run-analysis.sh"])
+        self.assertIn("analysis-packets-import", (standard / "run-analysis.sh").read_text())
+        self.assertNotIn("analysis-packets-import", (out / "run-analysis.sh").read_text())
+
     def test_render_test_and_live_container_targets(self):
         targets = [("TEST", str(RUNTIME / "targets" / "test-container.json.in")),
                    ("LIVE", str(RUNTIME / "targets" / "live-container.json.in"))]
