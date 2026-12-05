@@ -7,14 +7,15 @@ MORE = (("Settings", "/settings"), ("Calendar", "/calendar"), ("Library", "/docu
         ("Dashboard", "/dashboard"), ("Oversight", "/oversight"),
         ("Public updates", "/public-updates"), ("Packets", "/packets"), ("OCR pages", "/ocr-review"), ("Finding review", "/findings/review"), ("Automation", "/automation"), ("Jobs", "/jobs"),
         ("Drafts and next steps", "/next-steps"))
-# Colours and type follow the public site (deflockslo.com): ink, cream, paper, coral and mint (AGE-894).
+# Colours and type follow the pilot's public campaign site: ink, cream, paper, coral and mint (AGE-894).
+# The brand line stays campaign-neutral: this engine renders any organizer's campaign.
 STYLE = """
 :root{--ink:#092b2d;--cream:#fff8ec;--paper:#f3eee4;--coral:#b83d2c;--mint:#9edfd3;--muted:#4d6060;
     --line:rgba(9,43,45,.16);--card:#fffdf8}
 *{box-sizing:border-box}body{margin:0;padding:0 0 2rem;background:var(--cream);color:var(--ink);
     font:17px/1.55 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
 body>header{background:var(--ink);color:var(--cream);padding:.75rem 1rem .6rem}
-body>header::before{content:"DeFlock SLO \\00B7  Campaign console";display:block;font-weight:700;font-size:1.15rem;
+body>header::before{content:"Campaign console";display:block;font-weight:700;font-size:1.15rem;
     letter-spacing:.01em}
 body>header .notice{margin:0;color:#ffab9f;font-size:.7rem;font-weight:700;letter-spacing:.04em}
 .data-age{padding:.35rem 1rem;font-size:.85rem;color:var(--muted);background:var(--paper);border-bottom:1px solid var(--line)}
