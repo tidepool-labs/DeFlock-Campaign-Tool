@@ -1005,6 +1005,12 @@ never takes the records run lock, so a records arrival is never stranded. With t
 3. ticks every review DAG (`analysis-tick`), which also resumes after a model card's `flock_review mark`;
 4. imports `.analysis/packet-outbox/*.json` as pending packets (`analysis-packets-import --from-tar -`) and moves them to `sent/`.
 
+For a findings-only rollout, add `--analysis-findings-only` when rendering the analysis kit.
+The rendered cycle still exports, receives, syncs and ticks, but reports `import=disabled`
+and neither reads nor drains `packet-outbox`. This does not enable the lane or approve
+findings or packets. Without the option the standard render retains the import step;
+install that variant only when the canonical packet-store owner is ready for it.
+
 Step output goes to `ROOT/.analysis/cycle.log`; stdout is one status line. Exit codes: 0 ok, 20 export, 21 receive/sync
 (including a still-pending pair), 22 tick, 23 import, 75 docker not ready, 78 preflight. A failed step does not stop the
 later ones.

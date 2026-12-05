@@ -42,7 +42,7 @@ class AnalysisCycleTests(unittest.TestCase):
         self.runtime.mkdir()
         self.render()
 
-    def render(self, project=None):
+    def render(self, project=None, *, findings_only=False):
         docker = self.tmp / "docker"
         docker.write_text(STUB.format(log=self.log))
         docker.chmod(0o700)
@@ -63,7 +63,8 @@ class AnalysisCycleTests(unittest.TestCase):
             "CONTAINER_PYTHON": sys.executable, "CONTAINER_PROJECT_DIR": str(project or self.project)}
         self.renders = getattr(self, "renders", 0) + 1
         out = self.tmp / ("rendered%d" % self.renders)
-        render.render(values, [("TEST", str(RUNTIME / "targets" / "stub.json.in"))], out)
+        render.render(values, [("TEST", str(RUNTIME / "targets" / "stub.json.in"))], out,
+                      analysis_findings_only=findings_only)
         self.script = out / "run-analysis.sh"
         self.assertNotIn("run-records.lock", self.script.read_text())
 
@@ -173,6 +174,30 @@ class AnalysisCycleTests(unittest.TestCase):
         self.assertEqual((list(outbox.glob("*.json")), [p.name for p in (outbox / "sent").iterdir()]), ([], [packets.name]))
         self.assertIn("proposed", self.cycle_log())
         self.assertEqual(len(packets.journal.read_text().splitlines()), 1)
+
+    def test_findings_only_ticks_but_does_not_import_even_a_valid_queued_packet(self):
+        packets = tp.AnalysisPacketImportTests("test_command_is_registered")
+        packets.setUp()
+        self.addCleanup(packets.doCleanups)
+        self.b.record(tb.R1, tb.AGY)
+        self.profile(tb.AGY, sample=True)
+        self.render(findings_only=True)
+        outbox = self.root / ".analysis" / "packet-outbox"
+        outbox.mkdir(mode=0o700)
+        packet = outbox / packets.name
+        packet.write_bytes(packets.data)
+        self.lane_on()
+
+        code, out = self.cycle()
+
+        self.assertEqual(code, 0, out)
+        self.assertIn("import=disabled", out)
+        self.assertEqual([row["stage"] for row in self.needs()], ["fact-drafts"])
+        self.assertTrue(self.calls("analysis-export"))
+        self.assertNotIn("analysis-packets-import", self.script.read_text())
+        self.assertEqual(self.calls("analysis-packets-import"), [])
+        self.assertEqual(list(outbox.iterdir()), [packet])
+        self.assertEqual(packet.read_bytes(), packets.data)
 
     def test_a_refused_packet_stays_in_the_outbox_and_the_cycle_reports_23(self):
         packets = tp.AnalysisPacketImportTests("test_command_is_registered")

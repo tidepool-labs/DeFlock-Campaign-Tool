@@ -24,7 +24,8 @@ any IANA zone). Each OnCalendar line is built from those after strict validation
 stays, so a slot missed during downtime catches up.
 
 With --analysis-root ROOT (and the CONTAINER_* values) it also renders run-analysis.sh (0700), records-analysis.service
-and records-analysis.timer; without it the output is exactly as before.
+and records-analysis.timer; without it the output is exactly as before. With --analysis-findings-only the wrapper
+does not read or import the packet outbox.
 
 Opt-in console units (DFCON17-15): VALUES.json keys console_port (1024..65535, not 8781) and console_export_root
 (absolute), required together, optionally console_decisions_dir, also render records-console.service (loopback
@@ -80,6 +81,8 @@ BACKUP_CHECK_TEMPLATES = (("records-backup-check.service.in", "records-backup-ch
 ANALYSIS_TEMPLATES = (("run-analysis.sh.in", "run-analysis.sh", 0o700),
                       ("records-analysis.service.in", "records-analysis.service", 0o600),
                       ("records-analysis.timer.in", "records-analysis.timer", 0o600))
+ANALYSIS_PACKET_BEGIN = "# ANALYSIS-PACKET-IMPORT-BEGIN\n"
+ANALYSIS_PACKET_END = "# ANALYSIS-PACKET-IMPORT-END\n"
 # DFCON17-15: rendered only when console_port and console_export_root are both given (lower-case keys, popped
 # from VALUES before the shell-safe check; console_decisions_dir is optional). The panel is hard-bound to
 # 127.0.0.1 and has no bind option, so no value may add a bind, --send-config or any other panel flag.
@@ -417,9 +420,11 @@ def check_overlap(plans):
                                   f"{live_name}'s project")
 
 
-def render(values, targets, out):
+def render(values, targets, out, *, analysis_findings_only=False):
     values, console = split_console(values)
     check_values(values)
+    if analysis_findings_only and "ANALYSIS_ROOT" not in values:
+        raise RenderError("--analysis-findings-only requires an analysis root")
     check_decisions_pairing(values, console)
     out = Path(out).resolve()
     if inside_git_checkout(out):
@@ -465,6 +470,14 @@ def render(values, targets, out):
         files.append((output, substitute(text, values, template), mode))
     for template, output, mode in ANALYSIS_TEMPLATES if "ANALYSIS_ROOT" in values else ():
         text = (HERE / template).read_text(encoding="utf-8")
+        if template == "run-analysis.sh.in":
+            before, begin, remainder = text.partition(ANALYSIS_PACKET_BEGIN)
+            block, end, after = remainder.partition(ANALYSIS_PACKET_END)
+            if not begin or not end or text.count(begin) != 1 or text.count(end) != 1:
+                raise RenderError(f"{template}: expected one packet import block")
+            text = before + ("S_IMPORT=disabled\n" if analysis_findings_only else block) + after
+            if analysis_findings_only and "analysis-packets-import" in text:
+                raise RenderError(f"{template}: packet import outside its block")
         used.update(PLACEHOLDER.findall(text))
         sh = str(PurePosixPath(values["RUN_RECORDS_SH"]).with_name("run-analysis.sh"))
         files.append((output, substitute(text, {**values, "RUN_ANALYSIS_SH": sh}, template), mode))
@@ -520,6 +533,8 @@ def main(argv=None):
     parser.add_argument("--target", action="append", default=[], metavar="NAME=TEMPLATE",
                         required=True)
     parser.add_argument("--analysis-root", help="also render the off-by-default analysis cycle kit for this root")
+    parser.add_argument("--analysis-findings-only", action="store_true",
+                        help="omit the canonical packet import step from the analysis cycle")
     args = parser.parse_args(argv)
     try:
         values = json.loads(Path(args.values).read_text(encoding="utf-8"))
@@ -531,7 +546,7 @@ def main(argv=None):
             if not sep or not template:
                 raise RenderError(f"--target {spec!r}: expected NAME=TEMPLATE")
             targets.append((name, template))
-        written = render(values, targets, args.out)
+        written = render(values, targets, args.out, analysis_findings_only=args.analysis_findings_only)
     except (OSError, ValueError) as exc:
         print(f"render: refused: {exc}", file=sys.stderr)
         return 1
