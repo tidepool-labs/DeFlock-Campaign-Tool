@@ -73,6 +73,21 @@ class OrderedListCitesTest(unittest.TestCase):
                 with self.subTest(text=text, suffix=suffix):
                     self.assertEqual(lint_cites.lint(text + suffix, set()), [(line, C4)])
 
+    def test_lone_number_after_an_abbreviation_stays_a_fact(self):
+        # RETURN #1: a continuation period must not hide a wrapped fact, even
+        # when the number looks like the next list item before uppercase text.
+        for before, after in (("The number of requests is approx.", ""),
+                              ("The tracking number is No.", ""),
+                              ("The count is (Approx.)", ""),
+                              ("11. The tracking number is No.", "\nPlease confirm."),
+                              ("The count could be, e.g.", ""),
+                              ("The exact count, i.e.", "")):
+            for marker in ("12.", "  12.\t", "12)"):
+                with self.subTest(before=before, marker=marker, after=after):
+                    self.assertEqual(lint_cites.lint(f"{before}\n{marker}{after}", set()), [(2, C4)])
+        # Lowercase "no." can end an actual sentence preceding a real item.
+        self.assertEqual(lint_cites.lint("We said no.\n12.\nPlease confirm.", set()), [])
+
     def test_next_ordinal_alone_after_an_unpunctuated_item_is_structure(self):
         # RETURN t_20fe73aa: "9. Please confirm\n10.\nPlease clarify." flagged line 2.
         for first, lone in (("9.", "10."), ("9)", "10)"), ("  9.", "  10."), ("1)", "2)")):

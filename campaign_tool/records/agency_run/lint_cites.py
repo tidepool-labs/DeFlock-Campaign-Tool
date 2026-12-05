@@ -15,7 +15,7 @@ import stat
 import sys
 from unicodedata import decimal
 
-RULES_VERSION = "4"  # bump on any rule change: agency lint receipts bind it
+RULES_VERSION = "5"  # bump on any rule change: agency lint receipts bind it
 DRAFT_MAX, PACKAGE_MAX = 512 * 1024, 2 * 1024 * 1024
 NUM = r"[0-9]+(?:\.[0-9]+)*"
 CODE = (r"(?:Gov\.?|Government|Civ\.?|Civil|Penal|Veh\.?|Vehicle|Sts\.? & Hy\.?|"
@@ -34,7 +34,9 @@ ORDERED_PREFIX = re.compile(rf"^[^\S\n]*{ORDERED_MARKER}(?=\s|\Z)")
 # as does a number after a month name (the day of "March\n12.").
 MARKER_ONLY = re.compile(r"^\s*(\d+)([.)])\s*$")
 ORDERED_ITEM = re.compile(r"^\s*(\d+)([.)])(?:\s|$)")
-SENTENCE_END = re.compile(r"[.!?][\"'\u201d\u2019)\]]*\s*$")
+SENTENCE_TAIL = r"[\"'\u201d\u2019)\]]*\s*$"
+SENTENCE_END = re.compile(r"[.!?]" + SENTENCE_TAIL)
+CONTINUING_ABBREVIATION_END = re.compile(r"\b(?:No|pp?|e\.g|i\.e|(?i:approx))\." + SENTENCE_TAIL)
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])(?<!\bpp\.)(?<!\bp\.)(?<!\bNo\.)(?<!\be\.g\.)(?<!\bi\.e\.)\s+")
 MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?"
 NUMWORD = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty)"
@@ -59,9 +61,14 @@ def _is_next_ordinal(previous, candidate):
 def _lone_marker_starts_item(raw, span, following):
     """True when a marker-only line has list-boundary evidence (see MARKER_ONLY)."""
     marker = MARKER_ONLY.match(raw)
-    if not marker or not span or MONTH_END.search(span[-1][1]):
+    if not marker or not span:
         return False
-    if SENTENCE_END.search(span[-1][1]):
+    previous = span[-1][1]
+    # Like a wrapped day, a number after a continuing abbreviation stays in
+    # the span even if it looks like the next ordinal. Do not mask it for C4.
+    if MONTH_END.search(previous) or CONTINUING_ABBREVIATION_END.search(previous):
+        return False
+    if SENTENCE_END.search(previous):
         return True
     # Sequence alone cannot distinguish a new item from a wrapped count.
     if not following.lstrip()[:1].isupper():
