@@ -238,12 +238,13 @@ def append(record, evidence_dir):
         # Serialize full-digest deduplication with other recorder invocations,
         # including duplicates whose timestamps give them different filenames.
         fcntl.flock(dir_fd, fcntl.LOCK_EX)
+        count = 0
         latest_site = None
         with os.scandir(dir_fd) as entries:
             for count, entry in enumerate(entries, start=1):
                 if entry.name == name:
                     raise EvidenceDuplicate()
-                if count >= golive_evidence._MAX_FILES:
+                if count > golive_evidence._MAX_FILES:
                     raise ValueError("evidence directory is full")
                 if entry.name.endswith(".json"):
                     old = golive_evidence._read_at(dir_fd, entry.name)
@@ -252,6 +253,9 @@ def append(record, evidence_dir):
                     if old["stage"] == "17b" and old["kind"] == "live" and (
                             latest_site is None or entry.name > golive_evidence._filename(latest_site)):
                         latest_site = old
+        # At capacity, the last entry can still be a duplicate; only new rows need a slot.
+        if count >= golive_evidence._MAX_FILES:
+            raise ValueError("evidence directory is full")
         # A withdrawal may only retract the capture the ledger currently
         # reads for 17b, and only a pass recorded before it. Withdrawing an
         # older row would hide a newer correct capture behind a fail.
