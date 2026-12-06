@@ -75,6 +75,41 @@ class LintQuotes(Base):
         self.assertEqual(code, 1)
         self.assertEqual(sum(" Q1 " in x for x in out.splitlines()), 2)
 
+    def test_rejects_partial_word_at_either_edge(self):
+        for quote, page in (
+            ("the response was complete", "the response was completed."),
+            ("the response was complete", "Lathe response was complete."),
+            ("meet at cafe\u0301", "meet at cafe\u0301teria."),
+            *(("meet at cafe", page) for mark in ("\u0301", "\u093e", "\u20dd")
+              for page in (f"meet at cafe{mark}.", f"e{mark}meet at cafe.")),
+        ):
+            with self.subTest(quote=quote, page=page):
+                self.page("D3", 1, page)
+                code, out, _ = self.run_lint(f'"{quote}" (D3 p.1)')
+                self.assertEqual((code, out.splitlines()[0]), (1, "1:1 Q1 not_verbatim D3 p.1"))
+
+    def test_finds_later_whole_occurrence_including_overlaps(self):
+        for quote, page in (
+            ("word a word", "sword a word a word."),
+            ("the response was complete", "the response was completed. (the response\nwas  complete)."),
+            ("meet at cafe\u0301", "Note: (meet at cafe\u0301)."),
+        ):
+            with self.subTest(quote=quote, page=page):
+                self.page("D3", 1, page)
+                code, out, _ = self.run_lint(f'"{quote}" (D3 p.1)')
+                self.assertEqual(code, 0, out)
+                self.assertIn("0 hits, 1 quotes checked", out)
+
+    def test_explicit_omissions_retain_substring_matching(self):
+        self.page("D3", 1, "the response eventually was completed. meet at cafe\u0301 before noon.")
+        for marker in ("[...]", "...", "\u2026"):
+            with self.subTest(marker=marker):
+                draft = (f'"the response {marker} was complete" (D3 p.1)\n'
+                         f'"meet at cafe {marker} before noon" (D3 p.1)')
+                code, out, _ = self.run_lint(draft)
+                self.assertEqual(code, 0, out)
+                self.assertIn("0 hits, 2 quotes checked", out)
+
     def test_marked_omission_order_and_missing_segment(self):
         self.page("D3", 1, "alpha beta gamma delta epsilon zeta")
         code, out, _ = self.run_lint('"epsilon [...] alpha beta" (D3 p.1)\n"alpha beta ... omega" (D3 p.1)\n'
