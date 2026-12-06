@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import console_board as cb, console_oversight as co, console_outstanding, console_standing, mail_send, public_packets
 from .outcomes.reading import BANNER, esc
-from . import approval_anchor_status, console_calendar, console_layout, console_snapshot, followup_clock, site_prs
+from . import approval_anchor_status, console_calendar, console_layout, console_not_working, console_snapshot, followup_clock, site_prs
 
 GROUPS = ("request", "follow-up", "send", "site-update", "social-post", "status-line", "packet")
 LABELS = ("Requests", "Follow-ups", "Sends", "Site updates", "Social posts", "Status lines", "Packets")
@@ -22,16 +22,33 @@ DISCONNECTED = (("redaction", "CON-REDACT-1"), ("finding", "CON-FIND-1"))
 NEXT = {"next-site-update": ("site-update", "site"), "next-social-post": ("social-post", "social"),
         "next-followup-probe": ("follow-up", "followup")}
 HOME_STYLE = """
+#approval-anchor,main>p[role=status]{font-size:.9rem;color:var(--muted);margin:.25rem 0}
+#decide,#home-overview,#not-working{background:var(--card);border:1px solid var(--line);border-radius:1rem;
+    padding:.1rem 1rem 1rem;margin-block:1rem}
+#decide>h2,#home-overview>h2,#not-working>h2{margin:.9rem 0 .5rem;font-size:1.3rem}
+.drafts-count{display:flex;align-items:baseline;gap:.5rem;margin:.25rem 0 .75rem;font-weight:650}
+.drafts-count strong{font-size:2.4rem;line-height:1;color:var(--ink);background:var(--mint);border-radius:.6rem;
+    padding:.15rem .6rem}
 .decision-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;padding:0;list-style:none}
-.decision-cards li{background:#edf4f6;color:#122a3a;border:1px solid #c7d9e0;border-radius:.65rem;
-    padding:.65rem;overflow-wrap:anywhere}
-.decision-cards h3,.decision-cards p{margin:0 0 .35rem}.decision-cards h3{font-size:1rem}
+.decision-cards li{background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:.75rem;
+    padding:.75rem;overflow-wrap:anywhere}
+.decision-cards h3,.decision-cards p{margin:0 0 .35rem}.decision-cards h3{font-size:1.05rem}
 #decide .decision-action,#decide .approve-all{display:inline-flex;align-items:center;justify-content:center;
-    min-height:44px;max-width:100%;padding:.35rem .65rem;border-radius:.4rem;background:#174b76;color:white;
-    font-weight:650;line-height:1.25;text-align:center;overflow-wrap:anywhere}
-#decide :is(.decision-action,.approve-all):hover{background:#103957}
+    min-height:48px;max-width:100%;padding:.45rem .9rem;border-radius:.6rem;background:var(--ink);color:var(--cream);
+    font-weight:650;line-height:1.25;text-align:center;overflow-wrap:anywhere;text-decoration:none}
+#decide .approve-all{margin-bottom:.75rem}
+#decide :is(.decision-action,.approve-all):hover{background:#0f3d40}
 #decide a:focus-visible{outline-offset:2px}
-@media(max-width:699px){main h1{margin:.1rem 0 .5rem}.decision-cards{grid-template-columns:minmax(0,1fr)}}
+.agency-cards,.stage-list{display:grid;gap:.5rem;padding:0;margin:.5rem 0;list-style:none}
+.agency-cards a{display:grid;gap:.1rem;padding:.65rem .8rem;border:1px solid var(--line);border-left:5px solid var(--coral);
+    border-radius:.6rem;background:var(--paper);text-decoration:none}
+.agency-cards a:hover{background:#efe6d6}
+.stage-list li{display:grid;gap:.1rem;padding:.6rem .8rem;border-radius:.6rem;background:var(--paper);
+    border-left:5px solid #c9a227}
+#more{margin-block:1.5rem}#more>summary{padding:.75rem 1rem;border:1px solid var(--line);border-radius:.75rem;
+    background:var(--card)}
+@media(max-width:699px){main h1{margin:.1rem 0 .5rem}.decision-cards{grid-template-columns:minmax(0,1fr)}
+    #decide .decision-action,#decide .approve-all{width:100%}}
 @media(max-width:360px){.decision-cards li{padding:.5rem;line-height:1.35}}
 """
 
@@ -366,10 +383,32 @@ def render_system(model):
         for label, (value, link) in items)
 
 
-def render_overview(overdue):
-    status = 'Overdue requests: unknown — request data is incomplete' if overdue is None else f'{overdue} overdue'
-    return ('<section id="home-overview"><h2>Campaign at a glance</h2>'
-            '<p><a href="/board?filter=overdue">%s</a></p></section>' % esc(status))
+def render_overview(overdue, waiting=None):
+    """Overdue agencies (AGE-894): one card per agency, most overdue first, each opening its timeline in one tap."""
+    out = ['<section id="home-overview"><h2>Overdue agencies</h2>']
+    if overdue is None:
+        out.append('<p role="status">%s</p>' % esc('Overdue requests: unknown — request data is incomplete'))
+        return "".join(out + ['</section>'])
+    if not overdue:
+        out.append('<p>No agency is overdue on our records.</p>')
+    else:
+        agencies = {}
+        for row in (waiting or {}).get("rows", []):
+            if row["overdue"]:
+                agency = agencies.setdefault(row["agency_key"] or "", {"name": row["agency"], "days": row["days"], "count": 0})
+                agency["count"] += 1
+        out.append('<p class="muted">Days past the due date on our records; not a legal finding.</p>'
+                   '<ul class="agency-cards" role="list">')
+        for key, agency in list(agencies.items())[:8]:
+            days = "OVERDUE" if agency["days"] is None else "OVERDUE %d days" % agency["days"]
+            out.append('<li><a href="/agency?agency=%s"><strong>%s</strong><span class="overdue">%s</span>'
+                       '<span class="muted">%d overdue request%s</span></a></li>' % (
+                           esc(urllib.parse.quote(key, safe="")), esc(agency["name"] or key or "Agency not identified"),
+                           esc(days), agency["count"], "" if agency["count"] == 1 else "s"))
+        out.append('</ul>')
+    out.append('<p><a href="/board?filter=overdue">See all %d overdue request%s</a></p>' % (
+        overdue, "" if overdue == 1 else "s"))
+    return "".join(out + ['</section>'])
 
 
 def render_home(model, token):
@@ -408,6 +447,9 @@ def render_home(model, token):
            + ('<p role="status" class="diag">%d open request%s no usable due date, so the 7-day count may be low.</p>' % (
               no_clock, " has" if no_clock == 1 else "s have") if no_clock else ""),
            '<section id="decide"><h2>Needs you</h2>']
+    if queue["state"] == "ok":
+        out.append('<p class="drafts-count"><strong>%d</strong> draft%s to review</p>' % (
+            len(approvals), "" if len(approvals) == 1 else "s"))
     if approvals:
         out.append('<a class="approve-all" href="/approve">See all %d approval%s</a>' %
                    (len(approvals), 's' if len(approvals) != 1 else ''))
@@ -461,7 +503,9 @@ def render_home(model, token):
             agency, context_id, what, esc(co._ago(row["age_hours"])), link))
     if rows:
         out.append('</ul>')
-    out.extend(('</section>', render_overview(overdue), '<section id="week"><h2>Next 7 days</h2>'))
+    # AGE-894: Home shows three sections (Needs you, Overdue agencies, Not working yet); the rest sits under More detail.
+    out.extend(('</section>', render_overview(overdue, waiting), console_not_working.render(model.get("not_working", {})),
+                '<details id="more"><summary>More detail</summary>', '<section id="week"><h2>Next 7 days</h2>'))
     out.append("<p>%s</p>" % esc(cb.COMPUTED_LEGEND))
     if calendar["state"] != "ok":
         out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note("Calendar", calendar.get("code"))))
@@ -486,7 +530,6 @@ def render_home(model, token):
     out.append('</section>')
     out.append(render_waiting(waiting, model["now"].date()))
     out.append(render_progress(model, model["now"].date()))
-    out.append('<details id="more"><summary>More detail</summary>')
     out.append(render_system(model))
     out.append(console_standing.render_standing(model, model["now"].date()))
     out.append(console_outstanding.render_outstanding(model))
@@ -517,5 +560,6 @@ def serve(handler):
     model["findings_configured"] = getattr(handler.server, "analysis_root", None) is not None
     model["site_prs"] = site_prs.read(handler)  # independent of the timeline and queue
     model["last_run"] = _guard(_last_run, options)
+    model["not_working"] = _guard(console_not_working.load, options.get("run_report_path")) or {"state": "unavailable"}
     handler._send(200, render_home(model, handler.csrf_token()))
     return True

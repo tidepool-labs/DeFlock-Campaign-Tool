@@ -7,27 +7,45 @@ MORE = (("Settings", "/settings"), ("Calendar", "/calendar"), ("Library", "/docu
         ("Dashboard", "/dashboard"), ("Oversight", "/oversight"),
         ("Public updates", "/public-updates"), ("Packets", "/packets"), ("OCR pages", "/ocr-review"), ("Finding review", "/findings/review"), ("Automation", "/automation"), ("Jobs", "/jobs"),
         ("Drafts and next steps", "/next-steps"))
+# Colours and type follow the pilot's public campaign site: ink, cream, paper, coral and mint (AGE-894).
+# The brand line stays campaign-neutral: this engine renders any organizer's campaign.
 STYLE = """
-*{box-sizing:border-box}body{margin:0;padding:1rem;background:white;color:#222;font:16px/1.5 system-ui,sans-serif}
-body>header .notice{margin:0}
+:root{--ink:#092b2d;--cream:#fff8ec;--paper:#f3eee4;--coral:#b83d2c;--mint:#9edfd3;--muted:#4d6060;
+    --line:rgba(9,43,45,.16);--card:#fffdf8}
+*{box-sizing:border-box}body{margin:0;padding:0 0 2rem;background:var(--cream);color:var(--ink);
+    font:17px/1.55 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+body>header{background:var(--ink);color:var(--cream);padding:.75rem 1rem .6rem}
+body>header::before{content:"Campaign console";display:block;font-weight:700;font-size:1.15rem;
+    letter-spacing:.01em}
+body>header .notice{margin:0;color:#ffab9f;font-size:.7rem;font-weight:700;letter-spacing:.04em}
+.data-age{padding:.35rem 1rem;font-size:.85rem;color:var(--muted);background:var(--paper);border-bottom:1px solid var(--line)}
 .skip{position:absolute;left:-999px;display:inline-flex;align-items:center;min-height:44px}.skip:focus{position:static}
 .scroll{overflow-x:auto;max-width:100%}
 .tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:relative;z-index:2;
-    background:#f5f8fa;border-block:1px solid #c7d9e0;margin:1rem 0}
+    background:var(--card);border-block:1px solid var(--line);margin:0 0 1rem}
 .tabs>a,.tabs summary{display:flex;align-items:center;justify-content:center;min-height:64px;text-align:center;
-    font-weight:650;overflow-wrap:anywhere;text-decoration:none;color:#174b76}
+    font-weight:650;overflow-wrap:anywhere;text-decoration:none;color:var(--ink)}
 .tabs summary{cursor:pointer;list-style:none}.tabs summary::-webkit-details-marker{display:none}
-.tabs>a[aria-current=page],.tabs>a:hover,.tabs summary:hover,.tabs details[open]>summary{background:#deebf3}
+.tabs>a[aria-current=page],.tabs>a:hover,.tabs summary:hover,.tabs details[open]>summary{background:var(--mint)}
 .tabs :focus-visible{outline-offset:-4px}
 .tab-menu{position:absolute;right:0;top:100%;width:min(24rem,100%);max-height:60vh;overflow:auto;overscroll-behavior:contain;
-    background:white;border:1px solid #c7d9e0;box-shadow:0 .4rem 1rem #0002}
-.tab-menu a{display:flex;align-items:center;min-height:44px;padding:.3rem .75rem;border-bottom:1px solid #e5edf2}
-main{min-width:0;overflow-wrap:anywhere}a{color:#174b76}a[aria-current=page]{font-weight:700}
-table{width:100%;border-collapse:collapse}th,td{padding:.25rem .5rem;text-align:left;vertical-align:top;
-border-bottom:1px solid #ccc;overflow-wrap:anywhere}pre,code,q{white-space:pre-wrap;overflow-wrap:anywhere}
-.overdue{color:#b00020;font-weight:700}.muted{color:#555}.diag{border-left:4px solid #804000;padding:.5rem}
-textarea,input[type=text]{width:100%;font:inherit}button{min-height:44px;padding:.5rem 1rem;font:inherit}
-.draft{border:1px solid #aaa;padding:.75rem;margin:.75rem 0}:focus-visible{outline:3px solid #804000}
+    background:var(--card);border:1px solid var(--line);border-radius:.75rem;box-shadow:0 .4rem 1rem #0002}
+.tab-menu a{display:flex;align-items:center;min-height:44px;padding:.3rem .75rem;border-bottom:1px solid var(--line)}
+main{min-width:0;overflow-wrap:anywhere;max-width:52rem;margin:0 auto;padding:0 1rem}a{color:var(--ink)}
+a[aria-current=page]{font-weight:700}h1{font-size:1.75rem;line-height:1.2;margin:.5rem 0 .75rem}
+h2{font-size:1.2rem;margin:1.5rem 0 .5rem}main>section,main>details{margin-block:1rem}
+table{width:100%;border-collapse:collapse}th,td{padding:.35rem .5rem;text-align:left;vertical-align:top;
+border-bottom:1px solid var(--line);overflow-wrap:anywhere}pre,code,q{white-space:pre-wrap;overflow-wrap:anywhere}
+.overdue{color:var(--coral);font-weight:700}.muted{color:var(--muted)}
+.diag{border-left:4px solid var(--coral);padding:.5rem .75rem;background:var(--paper);border-radius:0 .5rem .5rem 0}
+textarea,input[type=text]{width:100%;font:inherit;border:1px solid var(--line);border-radius:.5rem;padding:.5rem;
+    background:white;color:var(--ink)}
+button{min-height:48px;padding:.6rem 1.1rem;font:inherit;font-weight:650;border-radius:.6rem;border:0;
+    background:var(--ink);color:var(--cream);cursor:pointer}button:hover{background:#0f3d40}
+button:disabled{background:var(--paper);color:var(--muted);cursor:not-allowed}
+.draft{border:1px solid var(--line);border-radius:.75rem;background:var(--card);padding:.75rem 1rem;margin:.75rem 0}
+:focus-visible{outline:3px solid var(--coral)}
+details>summary{cursor:pointer;font-weight:650}
 """
 # Phone layout (under 700 px): one column; every link, button, field and summary at least 44 px (about a thumb);
 # tables scroll inside themselves instead of squeezing every column to one letter or widening the page.

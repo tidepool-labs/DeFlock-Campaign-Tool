@@ -4,6 +4,7 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 import re
+import urllib.parse
 from html import unescape
 from unittest import mock
 from types import SimpleNamespace
@@ -125,8 +126,8 @@ class ReviewTests(ServerCase):
         signature = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
         self.assertEqual(self.post("approve", signature=signature)[0], 303)
         page = self.get()[2]
-        self.assertIn("Approved, not sent. Not in the Drafts mailbox yet: not_placed.", page)
-        self.assertNotIn(" readonly", page)
+        self.assertIn("Approved, not sent. No copy in Drafts has been confirmed.", page)
+        self.assertIn('<textarea id="body" name="body" rows="12" required', page)
         self.assertIn("Revise; clears approval", page)
         self.assertIn('href="#draft-editor">Revise draft</a>', page)
         self.assertNotIn('formaction="/approvals/approve"', page)
@@ -203,6 +204,33 @@ class ReviewTests(ServerCase):
         signature = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
         self.assertEqual(self.post("approve", signature=signature)[0], 303)
 
+    # The fallback must not generate a compose link or show unapproved edits as signed text.
+    def test_send_yourself_offers_exact_approved_text_only_when_nothing_else_can_deliver(self):
+        def block(page):
+            match = re.search(r'<section class="draft" id="send-yourself">.*?</section>', page, re.S)
+            return match[0] if match else None
+
+        self.assertIsNone(block(self.get()[2]))  # pending: approve first
+        self.approve_review()
+        page = self.get()[2]
+        html = block(page)
+        assert html is not None
+        self.assertIn('href="#approved-message"', html)
+        self.assertNotIn('mailto:', html)
+        body = re.search(r'<textarea id="approved-message" rows="12" readonly>\n(.*?)</textarea>', page, re.S)
+        assert body is not None
+        self.assertEqual(unescape(body[1]), self.row()["body"])
+        self.assertIn("Nothing is sent from this console.", html)
+        self.assertNotIn("<script", html)
+        self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "placed"}])
+        self.assertIsNone(block(self.get()[2]))  # already in Drafts: send that copy, never a second one
+        (self.project / "approvals" / md.JOURNAL).unlink()
+        self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": "sent", "message_id": "<m@example.test>"}])
+        self.assertIsNone(block(self.get()[2]))  # delivered: nothing to send
+        (self.project / "approvals" / ms.RESULTS).unlink()
+        self.configure_send(enabled=False)
+        self.assertIsNone(block(self.get()[2]))  # a console send path exists: never two ways to send one draft
+
     def test_button_tracks_real_switches_and_cap_without_writes(self):
         self.assertIn(ms.REASONS["not_configured"], self.get()[2])
         self.configure_send(enabled=False)
@@ -237,7 +265,7 @@ class ReviewTests(ServerCase):
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "failed", "code": "mailbox_unavailable"}])
         self.assertIn("Not in the Drafts mailbox yet: mailbox_unavailable.", self.get()[2])
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "placed", "revision": self.row()["revision"] - 1}])
-        self.assertIn("Not in the Drafts mailbox yet: not_placed.", self.get()[2])
+        self.assertIn("No copy in Drafts has been confirmed.", self.get()[2])
         for state in ("placed", "found_existing"):
             self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": state}])
             self.assertIn('href="/send?id=' + self.draft_row["id"] + '">open the send check</a>', self.get()[2])

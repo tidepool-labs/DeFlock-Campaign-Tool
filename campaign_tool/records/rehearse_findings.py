@@ -371,7 +371,10 @@ _PACKET_START_TAG = re.compile(r'<[a-z][a-z0-9]*(?: [a-z][a-z0-9-]*="[^"<>]*")*>
 # SHA-256 through the literal </head> of console_layout.start("Update packets"). Do not compute the
 # expected value from the live renderer: changes to either stylesheet or to head directives need an
 # explicit check that the payload is still visible before refreshing this pin.
-_PACKET_HEAD_SHA256 = "fb6ed47b6e2b4485cf97356dd43e620d58a00acf8c665650055f36c5a7b4cd09"  # pragma: allowlist secret -- SHA-256 of the public source template, not a credential
+# AGE-894 refresh: the shared stylesheet took the public site's colours and type; it hides nothing new (the only
+# display:none is still the tab menu's disclosure marker), so the packet <pre> payload stays visible. The header
+# brand line is campaign-neutral text only.
+_PACKET_HEAD_SHA256 = "e317246f78ab4ed222ef3907a4426d67b1bb39822a7cba2fff14216ef96705ce"  # pragma: allowlist secret -- SHA-256 of the public source template, not a credential
 
 
 class _PacketPayload(HTMLParser):
