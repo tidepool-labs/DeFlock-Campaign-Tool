@@ -23,7 +23,7 @@ class EvidenceDuplicate(ValueError):
         super().__init__("EVIDENCE_DUPLICATE")
 
 
-def _read_receipt(path):
+def _read_receipt(path, *, max_bytes=None):
     # Parse and hash the same byte snapshot (including whitespace and newlines).
     path = Path(path)
     with golive_gate._parent_fd(path) as (parent, name):
@@ -31,7 +31,9 @@ def _read_receipt(path):
         with os.fdopen(fd, "rb") as stream:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError("receipt is not a regular file")
-            raw = stream.read()
+            raw = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
+    if max_bytes is not None and len(raw) > max_bytes:
+        raise ValueError(f"receipt exceeds {max_bytes} bytes")
     try:
         receipt = json.loads(raw.decode("utf-8"), object_pairs_hook=golive_evidence._unique_object)
     except (ValueError, RecursionError):
@@ -53,7 +55,11 @@ def from_rehearsal(path, stage, now):
 
     If stage is omitted (None), only a single distinct declared stage is unambiguous.
     """
-    receipt, digest, name = _read_receipt(path)
+    return _rehearsal_row(_read_receipt(path), stage, now)
+
+
+def _rehearsal_row(snapshot, stage, now):
+    receipt, digest, name = snapshot
     # qualify() performs the same validation as read(), on the hashed snapshot.
     qualified, codes = rehearsal_receipt.qualify(receipt, now=now)
     if stage is None:
@@ -73,7 +79,11 @@ def from_rehearsal(path, stage, now):
 
 def from_gate(path, now):
     """Project a consistent gate receipt into one record per distinct stage."""
-    receipt, digest, name = _read_receipt(path)
+    return _gate_rows(_read_receipt(path), now)
+
+
+def _gate_rows(snapshot, now):
+    receipt, digest, name = snapshot
     if (not isinstance(receipt, dict)
             or receipt.keys() != {"schema", "gate_id", "stages", "evaluated_at", "verdict", "checks", "inputs"}
             or receipt["schema"] != golive_gate.RECEIPT_SCHEMA
@@ -238,12 +248,13 @@ def append(record, evidence_dir):
         # Serialize full-digest deduplication with other recorder invocations,
         # including duplicates whose timestamps give them different filenames.
         fcntl.flock(dir_fd, fcntl.LOCK_EX)
+        count = 0
         latest_site = None
         with os.scandir(dir_fd) as entries:
             for count, entry in enumerate(entries, start=1):
                 if entry.name == name:
                     raise EvidenceDuplicate()
-                if count >= golive_evidence._MAX_FILES:
+                if count > golive_evidence._MAX_FILES:
                     raise ValueError("evidence directory is full")
                 if entry.name.endswith(".json"):
                     old = golive_evidence._read_at(dir_fd, entry.name)
@@ -252,6 +263,9 @@ def append(record, evidence_dir):
                     if old["stage"] == "17b" and old["kind"] == "live" and (
                             latest_site is None or entry.name > golive_evidence._filename(latest_site)):
                         latest_site = old
+        # At capacity, the last entry can still be a duplicate; only new rows need a slot.
+        if count >= golive_evidence._MAX_FILES:
+            raise ValueError("evidence directory is full")
         # A withdrawal may only retract the capture the ledger currently
         # reads for 17b, and only a pass recorded before it. Withdrawing an
         # older row would hide a newer correct capture behind a fail.
