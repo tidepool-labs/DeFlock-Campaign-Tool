@@ -1,6 +1,8 @@
 """A later outputs run refreshes only a still-pending ordinary message tie."""
 import io
 import json
+from email import policy
+from email.parser import BytesHeaderParser
 from unittest.mock import patch
 
 from campaign_tool.records import approval_queue as aq, console_export, run_stages
@@ -127,6 +129,41 @@ class TieCandidatesRefresh(_um.UnmatchedTests):
         self.assertIsNone(self.item(received, self.sha)["request_id"])
         self.assertFalse((self.project / "message-links.jsonl").exists())
         self.assertEqual(durable_tree(), before)
+
+    def test_header_only_multipart_message_offers_only_an_exact_reference(self):
+        # Mirror canonical_mail's bounded header parse; even a valid multipart
+        # message has no parsed subparts in this projection.
+        parsed = BytesHeaderParser(policy=policy.default).parsebytes(
+            b'Subject: Notice for req-a\r\nContent-Type: multipart/mixed; boundary="x"\r\n\r\n')
+        # Model the persisted projection from runtimes that record the body-only
+        # defect here. Newer Python versions no longer report it in header mode.
+        defects = ["MultipartInvariantViolationDefect"]
+        fields = [(k, str(v)) for k, v in parsed.items()]
+        headers = dict(schema="verified-eml-headers-v1", source_original_sha256=self.sha,
+                       parser_defects=defects, fields=fields)
+        self.seed()
+        with store.ledger(self.database) as con:
+            con.execute("DELETE FROM joins WHERE original_sha256=?", (self.sha,))
+            con.execute("UPDATE mail_messages SET headers=? WHERE id='m1'", (json.dumps(headers),))
+            con.commit()
+        self.assertEqual(self.run_outputs()[0], 0)
+        row = self.row()
+        self.assertEqual(row['status'], 'pending')
+        self.assertEqual(set(self.sealed_queue('test-run')['link_payloads'][row['id']]), {'req-a'})
+        self.assertFalse((self.project / 'message-links.jsonl').exists())
+
+        from campaign_tool.records.outcomes.unmatched import _candidates
+        with store.ledger(self.database) as con:
+            for changes in (
+                {'parser_defects': defects + ['MissingHeaderBodySeparatorDefect']},
+                {'source_original_sha256': '0' * 64},
+                {'fields': fields + [('Subject', 'req-b')]},
+                {'fields': [('Subject', 'req-a'), ('Content-Type', 'multipart/mixed')]},
+                {'fields': [('Subject', 'req-a and req-b'), fields[1]]},
+            ):
+                with self.subTest(changes=changes):
+                    con.execute("UPDATE mail_messages SET headers=? WHERE id='m1'", (json.dumps({**headers, **changes}),))
+                    self.assertEqual(_candidates(con, None, None, self.sha), [])
 
     def test_second_agency_parent_withdraws_signable_choices_from_pending_attachment(self):
         self.seed()

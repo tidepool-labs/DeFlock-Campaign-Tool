@@ -16,6 +16,7 @@ import re
 import sqlite3
 import stat
 import time
+from email import policy
 from email.utils import parseaddr
 from pathlib import Path
 
@@ -226,12 +227,24 @@ def _sender_mailbox(db, sha):
     return address if re.fullmatch(r"[a-z0-9._%+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+", address) else None
 
 
-def _subject(eml, headers):
+def _subject(eml, headers, *, multipart_projection=False):
     """The single verified Subject from an agreed header row, else None."""
     try:
         data = json.loads(headers)
-        if (data.get("schema") != "verified-eml-headers-v1" or data.get("source_original_sha256") != eml
-                or data.get("parser_defects") != []):
+        if data.get("schema") != "verified-eml-headers-v1" or data.get("source_original_sha256") != eml:
+            return None
+        if multipart_projection:
+            # Older BytesHeaderParser reports a missing MIME body even when the
+            # producer deliberately parsed only the header block. Trust no body.
+            if data.get("parser_defects") != ["MultipartInvariantViolationDefect"]:
+                return None
+            types = [v for k, v in data["fields"] if str(k).lower() == "content-type"]
+            if len(types) != 1 or not isinstance(types[0], str):
+                return None
+            content = policy.default.header_factory("Content-Type", types[0])
+            if content.defects or content.maintype != "multipart" or not content.params.get("boundary"):
+                return None
+        elif data.get("parser_defects") != []:
             return None
         values = [v for k, v in data["fields"] if str(k).lower() == "subject"]
     except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
@@ -265,6 +278,11 @@ def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True)
     if len(mail) > 1:
         return []  # competing parents or headers are a veto, not missing evidence for fallback
     subject = _subject(*mail[0]) if mail and use_subject else None
+    exact_only = False
+    if not subject and mail and use_subject and mail[0][0] == message_sha256:
+        # Never extend this exception to an attachment through its parent.
+        subject = _subject(*mail[0], multipart_projection=True)
+        exact_only = bool(subject)
     if subject:
         for rid, agency, ref in db.execute("SELECT r.id,r.agency_id,r.external_ref FROM requests r " + order).fetchall():
             if (isinstance(ref, str) and 3 <= len(ref) <= 40
@@ -275,6 +293,8 @@ def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True)
         owners.add(agency_id)
     if len(owners) > 1:
         return []
+    if exact_only:
+        return list(found.values()) if len(found) == 1 else []
     if owners:
         agency_id = next(iter(owners))
         why = "same agency"
