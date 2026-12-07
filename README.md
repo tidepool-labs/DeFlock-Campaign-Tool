@@ -152,6 +152,15 @@ never updated; rerunning with the same tracker adds zero rows. The import does n
 mail, refresh pending decisions, or write approvals. The next outputs run can suggest
 candidates; each link still needs review.
 
+To seed a campaign that already has registry IDs, use a private reviewed tracker
+copy with a `Canonical agency ID` column and pass `--canonical-agency-ids` for
+both preview and apply. Every row needs an exact registry slug (lowercase letters,
+digits and single hyphens between groups, at most 60 characters). A name and ID
+must agree with each other throughout the file and with any existing ledger row;
+the importer does not guess aliases or rename agencies. Preview first. The
+ledger custodian should back up the stopped ledger before apply and restore that
+backup if the readback fails, before resuming the runner.
+
 ## Planned, not yet implemented
 
 The current list of planned work, and of what is live, offline-only or frozen,
