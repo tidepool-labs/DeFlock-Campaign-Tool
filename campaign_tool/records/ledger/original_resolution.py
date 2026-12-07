@@ -22,6 +22,7 @@ FIELDS = {"schema", "original_sha256", "declaration_sha256", "policy_sha256",
           "role", "scope", "storage_path"}
 MAIL_FIELDS = mail.MAIL_FIELDS
 MAIL_SCHEMA = mail.MAIL_SCHEMA
+PORTAL_SCHEMA = "original_resolution_portal_v1"
 
 
 def digest(value):
@@ -117,7 +118,7 @@ def effective_original(con, subject, *, output_root=None, mail_policy=None):
         return mail.effective(con, subject, original, row, payload,
                               output_root=output_root, policy=mail_policy)
     require(type(payload) is dict and set(payload) == FIELDS
-            and payload["schema"] == migration.NAME and payload["original_sha256"] == subject,
+            and payload["schema"] in (migration.NAME, PORTAL_SCHEMA) and payload["original_sha256"] == subject,
             "original_resolution_payload_mismatch")
     require(digest(payload) == row["binding_sha256"]
             and payload["declaration_sha256"] == digest(original) == row["declaration_sha256"]
@@ -131,20 +132,53 @@ def effective_original(con, subject, *, output_root=None, mail_policy=None):
             "original_resolution_evidence_mismatch")
     occurrence = _named_row(con, "SELECT * FROM occurrences WHERE id=?",
                             (payload["capture_occurrence_id"],))
-    require(occurrence is not None and occurrence["original_sha256"] == subject
-            and occurrence["acquisition_method"] == "verified_local_capture",
-            "original_resolution_capture_unbound")
-    from ..intake import local_capture
+    require(isinstance(payload["storage_path"], str), "original_resolution_storage_binding")
     storage = Path(payload["storage_path"])
     require(storage.is_absolute() and storage.name == subject and storage.parent.name == "blobs",
             "original_resolution_storage_binding")
-    require(local_capture.verify_occurrence(occurrence, storage.parent.parent, subject,
-                expected_policy=payload["policy_sha256"], verify_cas=False) == payload["capture_receipt_sha256"],
-            "original_resolution_capture_receipt_changed")
+    if payload["schema"] == PORTAL_SCHEMA:
+        from ..portal.ledger_adapter import occurrence_receipt
+        from ..portal.policy import PortalError
+        require(payload["policy_sha256"] == _portal_policy(), "original_resolution_policy_mismatch")
+        try:
+            receipt = occurrence_receipt(occurrence, subject, original["bytes"], payload["storage_path"])
+        except (ValueError, PortalError):
+            raise ValueError("original_resolution_capture_unbound") from None
+        receipt_sha256 = receipt["id"]
+    else:
+        require(occurrence is not None and occurrence["original_sha256"] == subject
+                and occurrence["acquisition_method"] == "verified_local_capture",
+                "original_resolution_capture_unbound")
+        from ..intake import local_capture
+        receipt_sha256 = local_capture.verify_occurrence(occurrence, storage.parent.parent, subject,
+                         expected_policy=payload["policy_sha256"], verify_cas=False)
+    require(receipt_sha256 == payload["capture_receipt_sha256"], "original_resolution_capture_receipt_changed")
     original.update(role=payload["role"], scope=payload["scope"],
                     storage_path=payload["storage_path"], preservation_status="capture_validation_pending",
                     resolution_sha256=row["binding_sha256"])
     return original
+
+
+def _portal_policy():
+    from ..portal.ledger_adapter import ADAPTER_VERSION
+    return hashlib.sha256(ADAPTER_VERSION.encode()).hexdigest()
+
+
+def append_portal(con, *, subject, capture_receipt_sha256, capture_occurrence_id, storage_path):
+    """Append inside the verified portal enrollment transaction, after its occurrence."""
+    ensure_schema(con)
+    original = dict(con.execute("SELECT * FROM originals WHERE sha256=?", (subject,)).fetchone())
+    require(original["role"] == original["scope"] == "unresolved"
+            and original["storage_path"] is None, "original_resolution_not_unresolved")
+    _require_unaccepted(con, subject)
+    payload = dict(schema=PORTAL_SCHEMA, original_sha256=subject, declaration_sha256=digest(original),
+                   policy_sha256=_portal_policy(), capture_receipt_sha256=capture_receipt_sha256,
+                   capture_occurrence_id=capture_occurrence_id, byte_length=original["bytes"],
+                   role="original", scope="in_scope", storage_path=storage_path)
+    identity = digest(payload)
+    _insert(con, payload, identity)
+    effective_original(con, subject)
+    return identity
 
 
 def append_mail_export(con, *, subject, policy, verification_receipt_sha256, occurrence_id, storage_path, output_root):
@@ -191,6 +225,13 @@ def append_initial(con, *, subject, policy_sha256, capture_receipt_sha256,
             and json.loads(source["identity_json"]) == {"sha": subject}
             and legacy.get("sha") == subject and legacy.get("bytes") == original["bytes"]
             and legacy.get("format") == original["legacy_format"], "original_resolution_import_binding_mismatch")
+    _require_unaccepted(con, subject)
+    _insert(con, payload, identity)
+    effective_original(con, subject)
+    return identity, False
+
+
+def _require_unaccepted(con, subject):
     states = list(con.execute("SELECT stage,status,receipt_sha256 FROM stage_state WHERE original_sha256=?", (subject,)))
     require(len(states) == 7 and {row["stage"] for row in states} == set(store.STAGES)
             and all(row["status"] == "pending" and row["receipt_sha256"] is None for row in states),
@@ -202,8 +243,11 @@ def append_initial(con, *, subject, policy_sha256, capture_receipt_sha256,
                             "r.sha256 IN (p.privacy_receipt_sha256,p.independent_receipt_sha256) "
                             "WHERE r.subject_sha256=? LIMIT 1", (subject,)).fetchone(),
             "original_resolution_proposal_exists")
-    values = (subject, identity, payload["declaration_sha256"], policy_sha256,
-              capture_receipt_sha256, capture_occurrence_id, store.canonical(payload))
+
+
+def _insert(con, payload, identity):
+    values = (payload["original_sha256"], identity, payload["declaration_sha256"], payload["policy_sha256"],
+              payload["capture_receipt_sha256"], payload["capture_occurrence_id"], store.canonical(payload))
     pending = values
     con.create_function("original_resolution_append_allowed", -1, lambda *row: int(row == pending))
     try:
@@ -211,5 +255,3 @@ def append_initial(con, *, subject, policy_sha256, capture_receipt_sha256,
     finally:
         pending = None
         con.create_function("original_resolution_append_allowed", -1, lambda *row: 0)
-    effective_original(con, subject)
-    return identity, False

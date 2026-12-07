@@ -1,4 +1,4 @@
-"""Explicit portal byte enrollment. Default is inventory-only; no stage promotion.
+"""Explicit portal byte enrollment and preservation. Default is inventory-only.
 
 Trusted integration configuration supplies policy paths, not queue/record text.
 This module neither provisions a policy nor changes the upstream acquisition owner.
@@ -79,7 +79,7 @@ def run_download(queue, processing, *, apply=False, approval_loader=None,
     """Trusted caller only. Synthetic tests inject only loopback transport/loaders.
 
     A received item is download-DONE, even if canonical outbox delivery is pending.
-    It is not preserve-DONE. Delivery failures remain durable/retryable locally.
+    Preservation is separate. Both kinds of pending work remain retryable locally.
     """
     if not apply:
         return fetch_queue(queue, apply=False)
@@ -103,6 +103,8 @@ def run_download(queue, processing, *, apply=False, approval_loader=None,
         outcome = fetch_queue(queue,apply=True,approval_loader=approval_loader,
                               egress=egress,transport=transport,ledger=adapter,
                               limits=limits,fault=fault,preflight=validate_queue)
+        from .preserve import preserve_pending
+        outcome['preserve_pending'] = preserve_pending(adapter)
         return outcome
 
 
