@@ -856,6 +856,18 @@ proof remains S7's: a new-mail poll is followed by a report with trigger
 `arrival`. Rollback: remove only this drop-in and daemon-reload in S7; leave
 the existing mail job and run timers alone.
 
+For a Python poller without a dedicated status producer, install `poll_sidecar.py`
+alongside the producer and call `poll_sidecar.record(new_count, failure_count)` once,
+after the ordinary poll and its existing bookkeeping finish. Include empty polls;
+do not call it from a baseline, a timer probe or a retry of an old result. Do not
+change the poller's exit status. In the drop-in add `RuntimeDirectory=records-mail-status`
+and `RuntimeDirectoryMode=0700`; the status argument is then
+`%t/records-mail-status/${INVOCATION_ID}.json`. Use a dedicated directory, not a
+shared runtime or a message store. Each receipt contains only that invocation
+ID and the two counts. Systemd removes this temporary directory on service stop;
+a missing report for the current poll cannot consume yesterday's success. Undo
+the producer call and the drop-in together; do not start a mail job for proof.
+
 ## Arrival runs (REC-AUTO-1)
 
 A new message or a completed file at the records drop folder starts one

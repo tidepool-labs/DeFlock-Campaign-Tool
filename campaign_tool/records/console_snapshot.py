@@ -13,6 +13,7 @@ import stat
 import sys
 import threading
 from collections import namedtuple
+from contextlib import ExitStack
 
 from . import approval_queue as aq, console_cited_pages, console_export as ce, console_holds, console_ocr, mail_drafts, mail_send, public_packets as pp, public_updates as pu
 from .outcomes import unmatched
@@ -64,6 +65,54 @@ def _sha256(dir_fd, name):
         return digest.hexdigest()
     finally:
         os.close(fd)
+
+
+def sealed_release_register(root, run_id, cap):
+    """Read only the installed manifest and its same-run release register (no ledger or model scan)."""
+    try:
+        with ExitStack() as held:
+            def keep(fd):
+                if fd is None:
+                    raise SnapshotError("export_missing")
+                held.callback(os.close, fd)
+                return fd
+
+            def member(parent, name, limit):
+                fd = keep(ce._open_leaf(parent, name))
+                info = os.fstat(fd)
+                _need(info.st_nlink == 1 and info.st_uid == os.geteuid() and
+                      stat.S_IMODE(info.st_mode) == 0o400 and info.st_size <= limit, "export_unsafe")
+                raw = aq._read_capped(fd, limit)
+                _need(len(raw) <= limit, "export_oversize")
+                return raw
+
+            def sealed_dir(fd):
+                info = os.fstat(fd)
+                _need(_private_dir(info) and stat.S_IMODE(info.st_mode) == 0o500, "export_unsafe")
+                return fd
+
+            _need(os.path.isabs(root), "export_root_unsafe")
+            base = keep(aq._open_chain(root))
+            _need(_private_dir(os.fstat(base)), "export_root_unsafe")
+            target = os.readlink("current", dir_fd=base)
+            match = LINK.fullmatch(target)
+            _need(match and match[1][17:] == run_id, "export_run_mismatch")
+            top = sealed_dir(keep(ce._open_chain(base, target.split("/"))))
+            manifest = aq._strict_load(member(top, ce.MANIFEST, MAX_MANIFEST), "export_manifest_invalid")
+            _need(manifest["schema"] == ce.SCHEMA and manifest["run_id"] == run_id and
+                  PROJECT_ID.fullmatch(manifest["source_project_id"]), "export_manifest_invalid")
+            dirs = ["run-outputs", run_id, "outcomes"]
+            name = "release-links.json"
+            digest = manifest["files"]["/".join([*dirs, name])]
+            parent = top
+            for part in dirs:
+                parent = sealed_dir(keep(ce._open_dir(parent, part)))
+            data = member(parent, name, cap)
+            _need(hashlib.sha256(data).hexdigest() == digest and os.readlink("current", dir_fd=base) == target,
+                  "export_changed")
+            return data
+    except (OSError, SnapshotError, ce.ExportError, aq.ApprovalQueueError, KeyError, TypeError, RecursionError):
+        raise ValueError("register_unreadable") from None
 
 
 class Pinner:

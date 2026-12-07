@@ -326,6 +326,29 @@ class MailArrivalTests(unittest.TestCase):
         self.assertEqual(stderr.getvalue(), "MAIL_STAMP_FAILED\n")
         self.assertTrue(self.state.exists())
 
+    def test_poll_producer_binds_counts_to_one_service_invocation(self):
+        spec = importlib.util.spec_from_file_location("poll_sidecar", KIT / "poll_sidecar.py")
+        assert spec and spec.loader
+        producer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(producer)
+        directory = self.base / "service-runtime"
+        directory.mkdir(mode=0o700)
+        first, second = "a" * 32, "b" * 32
+        with mock.patch.dict(os.environ, RUNTIME_DIRECTORY=str(directory), INVOCATION_ID=first):
+            self.assertTrue(producer.record(0, 0))
+        self.status = directory / (first + ".json")
+        self.assertEqual(mail_arrival.read_status(self.status), dict(run_id=first, new_messages=0, failures=0))
+        self.assertEqual(self.status.stat().st_mode & 0o777, 0o600)
+        script = self.render()
+        self.hook(script)
+        before = self.state.read_bytes()
+        self.status = directory / (second + ".json")
+        self.assertEqual(self.hook(script).stderr, "MAIL_STATUS_UNREADABLE\n")
+        with mock.patch.dict(os.environ, RUNTIME_DIRECTORY=str(directory), INVOCATION_ID=second):
+            self.assertTrue(producer.record(0, 1))
+        self.assertEqual(self.hook(script).stderr, "MAIL_POLL_FAILED\n")
+        self.assertEqual(self.state.read_bytes(), before)
+
 
 if __name__ == "__main__":
     unittest.main()
