@@ -186,6 +186,22 @@ class ImportTests(Base):
             self.assertEqual(self.cli({**self.doc, key: "other"}, apply=True)[0], 0)
         self.assertEqual(len(aq.load_queue(self.project)), 3)
 
+    def test_followup_label_is_optional_bound_and_closed(self):
+        # The label is evidence only: same identity rules, same kind, and only follow-up values are accepted.
+        labelled = {**self.doc, "followup_kind": "reminder-promised-date"}
+        before = tree(self.project)
+        for value in ("reply-extension", "followup-playbook", "", None, ["reminder-no-response"]):
+            with self.subTest(value=value):
+                code, _, err = self.cli({**labelled, "followup_kind": value}, apply=True)
+                self.assertEqual((code, err.strip()), (2, "draft-import: input_followup_kind"))
+                self.assertEqual(tree(self.project), before)
+        self.doc = labelled
+        row = self.imported()
+        self.assertEqual((row["kind"], row["evidence"]["followup_kind"]), (di.KIND, "reminder-promised-date"))
+        unlabelled = {k: v for k, v in labelled.items() if k != "followup_kind"}
+        self.assertEqual(self.cli(unlabelled, apply=True)[0], 3)  # same identity, different evidence: conflict
+        self.assertNotIn("followup_kind", di.validate({**unlabelled, "draft_key": "letter-2"})["evidence"])
+
     def test_json_shape_types_hashes_and_duplicates_refuse_without_writes(self):
         cases = [[], [self.doc], {**self.doc, "extra": 1}, {k: v for k, v in self.doc.items() if k != "why"}]
         cases += [{**self.doc, k: v} for k, v in (("body", []), ("body", " "), ("body", "\ud800"),

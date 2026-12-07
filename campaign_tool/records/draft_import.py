@@ -13,6 +13,9 @@ from . import approval_queue as aq, draft_templates
 
 SCHEMA = "records-console-draft-input-v1"
 KIND = "correspondence-draft"
+# Optional label on an operator-checked correspondence draft that is a no-response or promised-date follow-up.
+# Bound into the evidence; placement and the envelope are unchanged. Values match followup_clock's draft kinds.
+FOLLOWUP_KINDS = ("reminder-no-response", "reminder-promised-date", "formal-notice-no-response")
 MAX_INPUT = 128 * 1024
 FIELDS = {"schema", "draft_key", "kind", "agency_id", "request_id", "body", "why", "source_run_id",
           "source_attachment_sha256", "source_section", "citations", "envelope"}
@@ -135,6 +138,9 @@ def validate(doc):
     fields = (FIELDS - {"envelope"}) | {"target"} if copy else FIELDS
     if kind == "draft-correction-notice":
         fields = fields | {"correction"}
+    if kind == KIND and "followup_kind" in doc:
+        _need(doc["followup_kind"] in FOLLOWUP_KINDS, "input_followup_kind")
+        fields = fields | {"followup_kind"}
     _need(set(doc) == fields, "input_fields")
     for key in ("draft_key", "agency_id", "request_id", "source_run_id", "source_section"):
         _need(isinstance(doc[key], str) and ID.fullmatch(doc[key]) is not None, "input_" + key)
@@ -159,7 +165,7 @@ def validate(doc):
     evidence = {k: doc[k] for k in ("schema", "draft_key", "why", "source_run_id", "source_attachment_sha256",
                                    "source_section", "citations")}
     evidence.update({k: doc[k] for k in ("target", "correction") if k in doc} if copy else
-                    {"envelope": doc["envelope"]})
+                    {k: doc[k] for k in ("envelope", "followup_kind") if k in doc})
     evidence.update(source="terra-import", body_sha256=hashlib.sha256(data).hexdigest())
     draft = {k: doc[k] for k in ("kind", "agency_id", "request_id", "body", "source_run_id")}
     draft.update(item_id=identity(doc), evidence=evidence)
