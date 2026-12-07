@@ -10,8 +10,16 @@ The canonical WP1 implementation is imported as a dependency, never copied here.
 ```sh
 python3 -B -m campaign_tool.records.portal --root /private/portal inventory --input /private/notices.json
 python3 -B -m campaign_tool.records.portal --root /private/portal status
+python3 -B -m campaign_tool.records.portal --root /private/portal requeue --item <item-id> --generation <current>
 python3 -B -m campaign_tool.records.portal --root /private/portal fetch
 ```
+
+`requeue` re-arms ONE `blocked` item for the link it already stores, for example
+after an engine fix changed how that link is fetched. It needs the item's current
+generation (from status): the item gets a new generation, `pending`, tries 0 and an
+`explicit_requeue` row in `portal_link_revisions`. Notices, attempts and versions are
+unchanged; every approval, egress, redirect and content check runs again at the next
+fetch. Any other state, a stale generation or an unknown item is refused unchanged.
 
 Fetch defaults to inventory-only. A trusted runner can inject transport, egress
 and ledger into `main()` or `fetch_queue()`. The standalone CLI can explicitly
@@ -56,7 +64,8 @@ A crash after bytes but before a receipt retries against the same object and
 checks its hash. A crash after canonical ledger commit but before outbox
 acknowledgement repeats the same receipt. Interrupted exhausted attempts become
 visible `retry_exhausted` blocks. Failed items do not halt unrelated retrievals.
-Permanent failures need a refreshed link or a future audited operator requeue.
+Permanent failures need a refreshed link or an audited operator requeue of the
+stored link (`requeue --item <id> --generation <current>`, below).
 
 Default limits: 25 MiB body, 25 seconds total fetch budget, 3 redirects, 3 attempts,
 30-second exponential retry backoff and 60 items per call. Settings have hard caps.
@@ -200,7 +209,7 @@ event order, response date or authoritative revision age.
 
 Private `portal_notice_links` retains source-to-URL-hash observations, including
 nonactivated alternatives. `portal_link_revisions` retains each activated generation,
-its source hash, old/new URL hashes and initial/new-notice/explicit-refresh reason.
+its source hash, old/new URL hashes and initial/new-notice/explicit-refresh/explicit-requeue reason.
 Existing candidate rows lacking this added history are not backfilled with invented
 provenance. Old receipts remain unchanged; notice hashes remain references pending
 trusted mail-source binding. Root schema remains unreleased candidate version 1;

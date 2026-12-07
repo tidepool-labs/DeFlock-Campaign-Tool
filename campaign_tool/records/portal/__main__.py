@@ -1,6 +1,7 @@
 """Offline portal sidecar. Apply requires caller-injected transport and egress."""
 import argparse
 import json
+import re
 from datetime import datetime, timezone
 from .engine import fetch_queue
 from .policy import PortalError, load_approval, url_parts
@@ -17,6 +18,9 @@ def main(argv=None, *, transport=None, egress=None, ledger=None):
     intake.add_argument("--input",required=True,help="Private JSON array of mail-delta notices {body,request_id,source_sha256}")
     intake.add_argument("--approval-file",required=True,help="root-owned administrator allowlist (read only)")
     sub.add_parser("status")
+    requeue=sub.add_parser("requeue",help="Re-arm one blocked item for its stored link (explicit generation)")
+    requeue.add_argument("--item",required=True)
+    requeue.add_argument("--generation",required=True,help="current generation (digits); validated after parsing")
     fetch=sub.add_parser("fetch")
     fetch.add_argument("--apply",action="store_true")
     fetch.add_argument("--approval-file")
@@ -61,6 +65,12 @@ def main(argv=None, *, transport=None, egress=None, ledger=None):
             result={"enrolled":outcome["enrolled"],"refused":outcome["refused"],
                     "skipped":outcome["skipped"],"status":queue.status()}
         elif args.command=="status":
+            result=queue.status()
+        elif args.command=="requeue":
+            # Validated here, not by argparse type=int, so a refusal never echoes the supplied value.
+            if not re.fullmatch(r"[1-9][0-9]{0,8}",args.generation):
+                raise PortalError("explicit_refresh_generation_required")
+            queue.requeue(args.item,expected_generation=int(args.generation))
             result=queue.status()
         else:
             loader=(lambda:load_approval(args.approval_file)) if args.approval_file else None
