@@ -327,6 +327,25 @@ class PortalTests(unittest.TestCase):
             self.queue=Queue(self.root)
         self.assertEqual(self.item()["generation"],2)
 
+    def test_requeue_cli_malformed_generation_echoes_nothing(self):
+        self.block_as_login_page()
+        blocked=self.item()
+        self.queue.close()
+        try:
+            for value in ("not-an-integer","0","01","-1","1.0","\u0661"," 1","9"*10):
+                with self.subTest(value=value):
+                    out,err=io.StringIO(),io.StringIO()
+                    with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
+                        code=main(["--root",str(self.root),"requeue","--item",self.key,"--generation",value])
+                    self.assertEqual(code,2)
+                    self.assertEqual(err.getvalue(),"")
+                    self.assertEqual(json.loads(out.getvalue())["error"],"portal_operation_failed")
+                    if value.strip() not in ("0","1"):
+                        self.assertNotIn(value.strip(),out.getvalue())
+        finally:
+            self.queue=Queue(self.root)
+        self.assertEqual(self.item(),blocked)
+
     def test_timeout_backoff_and_retry_limit(self):
         limits=Limits(backoff=0,max_attempts=2)
         self.run_fetch(FakeTransport(TimeoutError("sensitive value")),limits=limits)
