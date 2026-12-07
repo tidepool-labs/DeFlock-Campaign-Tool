@@ -6,6 +6,7 @@ import io
 import importlib
 import json
 import os
+
 from pathlib import Path
 import sys
 import tempfile
@@ -250,6 +251,42 @@ class RuntimeUpgrade(unittest.TestCase):
         self.assertTrue(self.op.fence.is_dir())
         self.assertEqual(self.op.pair.capture(self.op.pair.live, 'old'), self.old)
 
+    def test_timer_stable_occurrence_identity_and_fail_closed(self):
+        unit = 'records-health.timer'
+        data = {'Unit': 'records-health.service', 'RandomizedDelayUSec': '2min',
+                'FixedRandomDelay': 'no', 'AccuracyUSec': '1min', 'LastTriggerUSec': 'yesterday',
+                'LastTriggerUSecMonotonic': '100s', 'InvocationID': 'a' * 32,
+                'NextElapseUSecMonotonic': '0', 'OnClockChange': 'no', 'OnTimezoneChange': 'no',
+                'Persistent': 'yes', 'WakeSystem': 'no', 'RemainAfterElapse': 'yes',
+                'LoadState': 'loaded', 'ActiveState': 'active', 'SubState': 'waiting',
+                'NeedDaemonReload': 'no', 'DropInPaths': '',
+                'TimersCalendar': '{ OnCalendar=hourly ; next_elapse=@650 }'}
+        def show(_args):
+            return ''.join(f'{k}={v}\n' for k, v in data.items()).encode()
+        with patch.object(upgrade.host, 'call', show):
+            before = upgrade.host.timer_identity(unit, 700_000_000)
+            self.assertEqual(before, upgrade.host.timer_identity(unit, 710_000_000))
+            with self.assertRaisesRegex(ValueError, 'TIMER_READBACK'):
+                upgrade.host.timer_identity(unit, 771_000_000)
+            for key, value in (('TimersCalendar', '{ OnCalendar=hourly ; next_elapse=@690 }'),
+                               ('LastTriggerUSecMonotonic', '101s'), ('InvocationID', 'b' * 32),
+                               ('AccuracyUSec', '2min'), ('Persistent', 'no')):
+                old = data[key]; data[key] = value
+                self.assertNotEqual(before, upgrade.host.timer_identity(unit, 710_000_000))
+                data[key] = old
+            data['RandomizedDelayUSec'] = '0'
+            self.assertNotEqual(upgrade.host.timer_identity(unit, 700_000_000),
+                                upgrade.host.timer_identity(unit, 710_000_000))
+            for key, value in (('RandomizedDelayUSec', '3min'), ('NextElapseUSecMonotonic', '1s'),
+                               ('TimersCalendar', ''), ('NeedDaemonReload', 'yes')):
+                old = data[key]; data[key] = value
+                with self.assertRaisesRegex(ValueError, 'TIMER_READBACK'):
+                    upgrade.host.timer_identity(unit, 700_000_000)
+                data[key] = old
+            del data['LastTriggerUSec']
+            with self.assertRaisesRegex(ValueError, 'TIMER_READBACK'):
+                upgrade.host.timer_identity(unit, 700_000_000)
+
     def test_queued_arrivals_do_not_hide_other_readback_failures(self):
         arrival.mark_pending(self.op.runtime)
         timers = {f'records-{name}.timer': 700_000_000
@@ -265,6 +302,7 @@ class RuntimeUpgrade(unittest.TestCase):
             return json.dumps([{'unit': unit, 'next': deadline} for unit, deadline in timers.items()]).encode()
 
         with (patch.object(upgrade.host, 'props', props), patch.object(upgrade.host, 'call', systemctl),
+              patch.object(upgrade.host, 'timer_identity', side_effect=lambda unit, deadline: deadline),
               patch.object(upgrade.host.time, 'time', return_value=0)):
             with self.assertRaisesRegex(ValueError, 'ARRIVAL_PENDING'):
                 upgrade.host.quiet(self.op.runtime)
@@ -294,6 +332,7 @@ class RuntimeUpgrade(unittest.TestCase):
             return json.dumps([{'unit': unit, 'next': deadline} for unit, deadline in timers.items()]).encode()
 
         with (patch.object(upgrade.host, 'props', props), patch.object(upgrade.host, 'call', systemctl),
+              patch.object(upgrade.host, 'timer_identity', side_effect=lambda unit, deadline: deadline),
               patch.object(upgrade.host.time, 'time', return_value=0)):
             with self.assertRaisesRegex(ValueError, 'ACTIVE_RECORDS_JOB'):
                 upgrade.host.quiet(self.op.runtime)

@@ -121,6 +121,50 @@ def check_source(profile, head, rows, lease, held):
          and stages and stages == [s['name'] for s in json.loads(plan)['stages']], 'PRESWITCH_FAILED')
 
 
+def timer_identity(unit, deadline):
+    # TimersCalendar exposes the unrandomized next occurrence(s), unlike the
+    # sampled list-timers deadline. Preserve every calendar expression and its
+    # occurrence, and the trigger and unit identities, across daemon-reload.
+
+    fields = ('Unit', 'RandomizedDelayUSec', 'FixedRandomDelay', 'AccuracyUSec',
+              'LastTriggerUSec', 'LastTriggerUSecMonotonic', 'InvocationID',
+              'NextElapseUSecMonotonic', 'OnClockChange', 'OnTimezoneChange',
+              'Persistent', 'WakeSystem', 'RemainAfterElapse', 'LoadState',
+              'ActiveState', 'SubState', 'NeedDaemonReload', 'DropInPaths')
+    raw = call(['systemctl', '--user', '--timestamp=unix', 'show', '--all', unit,
+                *('-p' + k for k in (*fields, 'TimersCalendar', 'TimersMonotonic'))]).decode().splitlines()
+    rows = [line.split('=', 1) for line in raw if '=' in line]
+    calendars = sorted(value for key, value in rows if key == 'TimersCalendar')
+    values = {}
+    for key in fields:
+        found = [value for name, value in rows if name == key]
+        need(len(found) == 1, 'TIMER_READBACK')
+        values[key] = found[0]
+    need(calendars and all(re.fullmatch(r'\{ OnCalendar=.+ ; next_elapse=.+ \}', c)
+                           and 'next_elapse=n/a' not in c for c in calendars)
+         and not any(key == 'TimersMonotonic' for key, _ in rows)
+         and values['NextElapseUSecMonotonic'] == '0'
+         and values['OnClockChange'] == values['OnTimezoneChange'] == 'no'
+         and values['LoadState'] == 'loaded' and values['ActiveState'] == 'active'
+         and values['SubState'] == 'waiting' and values['NeedDaemonReload'] == 'no'
+         and values['DropInPaths'] == '' and values['Unit'] == unit.removesuffix('.timer') + '.service'
+         and re.fullmatch(r'[0-9a-f]{32}', values['InvocationID'])
+         and values['LastTriggerUSec'] not in ('', 'n/a')
+         and values['LastTriggerUSecMonotonic'] not in ('', 'n/a', '0')
+         and values['RandomizedDelayUSec'] in ('0', '2min')
+         and values['FixedRandomDelay'] in ('yes', 'no')
+         and values['AccuracyUSec'] and values['Persistent'] in ('yes', 'no')
+         and values['WakeSystem'] in ('yes', 'no') and values['RemainAfterElapse'] in ('yes', 'no'),
+         'TIMER_READBACK')
+    jitter = values['RandomizedDelayUSec'] == '2min' and values['FixedRandomDelay'] == 'no'
+    if jitter:
+        occurrences = [re.fullmatch(r'\{ OnCalendar=.+ ; next_elapse=@(\d+) \}', c) for c in calendars]
+        need(all(occurrences), 'TIMER_READBACK')
+        base = min(int(m[1]) for m in occurrences if m is not None) * 1_000_000
+        need(base <= deadline <= base + 120_000_000, 'TIMER_READBACK')
+    return {'calendar': calendars, 'properties': values, 'deadline': None if jitter else deadline}
+
+
 def quiet(runtime, *, allow_pending_arrival=False):
     jobs = call(['systemctl', '--user', 'list-jobs', '--no-legend', '--no-pager']).decode().splitlines()
     for job in jobs:
@@ -142,12 +186,42 @@ def quiet(runtime, *, allow_pending_arrival=False):
     need(props('records-arrival.path', 'SubState')['SubState'] in path_states, 'ARRIVAL_STATE')
     timers = json.loads(call(['systemctl', '--user', 'list-timers', '--all', 'records-*', '--output=json']))
     deadlines = {r['unit']: r['next'] for r in timers}
-    need(set(deadlines) == {'records-' + n + '.timer' for n in names if n != 'arrival'} and
-         min(deadlines.values()) / 1e6 > time.time() + 600, 'NO_QUIET_WINDOW')
+    need(len(timers) == len(deadlines) and set(deadlines) == {'records-' + n + '.timer' for n in names if n != 'arrival'} and
+         all(type(d) is int and d > (time.time() + 600) * 1_000_000 for d in deadlines.values()), 'NO_QUIET_WINDOW')
+    identities = {unit: timer_identity(unit, deadline) for unit, deadline in deadlines.items()}
     from campaign_tool.records import arrival
     if not allow_pending_arrival:
         need(not arrival.has_work(str(runtime)), 'ARRIVAL_PENDING')
-    return deadlines
+    return identities
+
+
+def golive_tables(page):
+    """Bind the complete ordered tables, ignoring only the two renderers' attributes."""
+    from campaign_tool.records import golive_catalog, golive_parity
+
+    need(len(page) <= 1000000, 'GOLIVE_SHAPE')
+    text = page.decode('utf-8')
+    parsed = golive_parity.parse_page(text)
+    need(set(parsed['rows']) == set(golive_catalog.STAGES), 'GOLIVE_SHAPE')
+    printed, total = golive_parity._summary_counts(parsed['summary'])
+    need(printed == golive_parity._live(parsed['rows'].items()) and total == golive_parity._pipeline_total(), 'GOLIVE_SHAPE')
+    sections = re.findall(r'<table\b[^>]*>.*?</table>', text, re.S)
+    need(len(sections) == 2 and text.count('<table') == 2 and text.count('</table>') == 2, 'GOLIVE_SHAPE')
+    normalized = []
+    headings = ('Stage', 'Name', 'Rehearsed', 'Gate', 'Live', 'State', 'Next')
+    for section, caption in zip(sections, ('Pipeline stages', 'Console stages')):
+        section = re.sub(r'<table (?:style="min-width:48rem"|class="golive-table" role="table" aria-labelledby="(?:pipeline|console)-stages")>', '<table>', section)
+        section = re.sub(r'<caption id="(?:pipeline|console)-stages">', '<caption>', section)
+        section = section.replace('<thead role="rowgroup">', '<thead>').replace('<tbody role="rowgroup">', '<tbody>')
+        section = section.replace('<tr role="row">', '<tr>').replace('<th scope="col" role="columnheader">', '<th scope="col">')
+        section = re.sub(r'<td role="cell"(?: data-label="(?:Rehearsed|Gate|Live|State|Next)")?>', '<td>', section)
+        header = ''.join('<th scope="col">' + h + '</th>' for h in headings)
+        cell = r'<td>[^<>]+</td>'
+        pattern = (r'<table><caption>' + caption + r'</caption><thead><tr>' + header
+                   + r'</tr></thead><tbody>(?:<tr>' + cell * 7 + r'</tr>)+</tbody></table>')
+        need(re.fullmatch(pattern, section) is not None, 'GOLIVE_SHAPE')
+        normalized.append(section)
+    return digest(''.join(normalized).encode('utf-8'))
 
 
 def observe(profile, pair, head, side, lease, *, allow_pending_arrival=False):
@@ -182,9 +256,7 @@ def observe(profile, pair, head, side, lease, *, allow_pending_arrival=False):
             need(response.status == 200, 'CONSOLE_HTTP')
             if route == '/golive':
                 page = response.read(1000001)
-                sections = re.findall(rb'<table\b[^>]*>.*?</table>', page, re.S)
-                need(len(page) <= 1000000 and len(sections) == 2, 'GOLIVE_SHAPE')
-                tables = digest(b''.join(sections))
+                tables = golive_tables(page)
         finally:
             conn.close()  # do not consume approval bodies
     export = Path(profile['export'])
