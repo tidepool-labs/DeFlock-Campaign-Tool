@@ -154,6 +154,34 @@ class Queue:
                                 (key,generation,source_sha256,url_hash,previous,reason))
         return key
 
+    def requeue(self, item, *, expected_generation):
+        """Operator re-arm of ONE blocked item for its stored link (e.g. after an engine fix).
+
+        Only a blocked item at exactly ``expected_generation`` is changed: a new generation,
+        pending, tries 0. The stored link, notices, attempts and versions are unchanged, and
+        every approval/egress check runs again at fetch time. Recorded as an explicit_requeue
+        link revision.
+        """
+        check_hash(item)
+        if type(expected_generation) is not int or expected_generation < 1:
+            raise PortalError("explicit_refresh_generation_required")
+        with self.lock(), self.db:
+            row = self.db.execute("SELECT * FROM portal_items WHERE id=?", (item,)).fetchone()
+            if row is None or row["generation"] != expected_generation:
+                raise PortalError("refresh_generation_conflict")
+            if row["state"] != "blocked":
+                raise PortalError("requeue_not_blocked")
+            url_hash = digest_bytes(row["last_url_private"].encode())
+            source = self.db.execute("SELECT source_sha256 FROM portal_notice_links WHERE item=? AND url_sha256=? "
+                                     "ORDER BY source_sha256 LIMIT 1", (item, url_hash)).fetchone()
+            if source is None:
+                raise PortalError("queue_notice_missing")
+            self.db.execute("UPDATE portal_items SET generation=generation+1,state='pending',reason=NULL,tries=0,"
+                            "next_attempt=0 WHERE id=?", (item,))
+            self.db.execute("INSERT INTO portal_link_revisions VALUES(?,?,?,?,?,?)",
+                            (item, expected_generation + 1, source[0], url_hash, url_hash, "explicit_requeue"))
+        return item
+
     def refuse(self, host, reason, url, source_sha256, *, now=None):
         """Record a non-allowlisted notice host; never enroll it for fetching.
 

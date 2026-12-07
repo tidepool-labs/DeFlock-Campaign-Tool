@@ -17,6 +17,9 @@ def main(argv=None, *, transport=None, egress=None, ledger=None):
     intake.add_argument("--input",required=True,help="Private JSON array of mail-delta notices {body,request_id,source_sha256}")
     intake.add_argument("--approval-file",required=True,help="root-owned administrator allowlist (read only)")
     sub.add_parser("status")
+    requeue=sub.add_parser("requeue",help="Re-arm one blocked item for its stored link (explicit generation)")
+    requeue.add_argument("--item",required=True)
+    requeue.add_argument("--generation",required=True,type=int)
     fetch=sub.add_parser("fetch")
     fetch.add_argument("--apply",action="store_true")
     fetch.add_argument("--approval-file")
@@ -61,6 +64,9 @@ def main(argv=None, *, transport=None, egress=None, ledger=None):
             result={"enrolled":outcome["enrolled"],"refused":outcome["refused"],
                     "skipped":outcome["skipped"],"status":queue.status()}
         elif args.command=="status":
+            result=queue.status()
+        elif args.command=="requeue":
+            queue.requeue(args.item,expected_generation=args.generation)
             result=queue.status()
         else:
             loader=(lambda:load_approval(args.approval_file)) if args.approval_file else None

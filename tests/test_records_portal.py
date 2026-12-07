@@ -271,6 +271,62 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(result["blocked"],1)
         self.assertEqual(result["received"],1)
 
+    def block_as_login_page(self):
+        self.run_fetch(FakeTransport(Response(200,{"Content-Type":"text/html"},[b"<html><form>"])))
+        self.assertEqual((self.item()["state"],self.reason()),("blocked","login_page"))
+
+    def test_requeue_blocked_item_refetches_stored_link(self):
+        self.block_as_login_page()
+        attempts=self.queue.status()["attempts"]
+        self.queue.requeue(self.key,expected_generation=1)
+        item=self.item()
+        self.assertEqual((item["state"],item["reason"],item["tries"],item["generation"]),("pending",None,0,2))
+        self.assertEqual(item["last_url_private"],URL)
+        revision=self.queue.db.execute("SELECT * FROM portal_link_revisions WHERE item=? AND generation=2",(self.key,)).fetchone()
+        self.assertEqual(revision["reason"],"explicit_requeue")
+        self.assertEqual(revision["url_sha256"],hashlib.sha256(URL.encode()).hexdigest())
+        self.assertEqual(revision["previous_url_sha256"],revision["url_sha256"])
+        self.assertEqual(revision["source_sha256"],SOURCE)
+        t=FakeTransport(response())
+        result=self.run_fetch(t)
+        self.assertEqual(result["received"],1)
+        self.assertEqual([url for url,_ in t.calls],[URL])
+        self.assertEqual(self.queue.status()["attempts"],attempts+1)
+
+    def test_requeue_refusals_change_nothing(self):
+        before=self.item()
+        with self.assertRaisesRegex(PortalError,"requeue_not_blocked"):
+            self.queue.requeue(self.key,expected_generation=1)
+        self.block_as_login_page()
+        blocked=self.item()
+        for kwargs,code in (({"expected_generation":2},"refresh_generation_conflict"),
+                            ({"expected_generation":0},"explicit_refresh_generation_required"),
+                            ({"expected_generation":True},"explicit_refresh_generation_required")):
+            with self.subTest(kwargs=kwargs),self.assertRaisesRegex(PortalError,code):
+                self.queue.requeue(self.key,**kwargs)
+        with self.assertRaisesRegex(PortalError,"refresh_generation_conflict"):
+            self.queue.requeue("0"*64,expected_generation=1)
+        with self.assertRaisesRegex(PortalError,"invalid_hash"):
+            self.queue.requeue("not-an-id",expected_generation=1)
+        self.assertEqual(self.item(),blocked)
+        self.assertEqual(before["generation"],blocked["generation"])
+        self.assertEqual(self.queue.db.execute("SELECT count(*) FROM portal_link_revisions WHERE reason='explicit_requeue'").fetchone()[0],0)
+
+    def test_requeue_cli(self):
+        self.block_as_login_page()
+        args=["--root",str(self.root),"requeue","--item",self.key,"--generation","1"]
+        self.queue.close()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(args),0)
+            self.assertEqual(json.loads(out.getvalue())["items"][0]["state"],"pending")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(args),2)
+            self.assertNotIn(self.key,out.getvalue())
+        finally:
+            self.queue=Queue(self.root)
+        self.assertEqual(self.item()["generation"],2)
+
     def test_timeout_backoff_and_retry_limit(self):
         limits=Limits(backoff=0,max_attempts=2)
         self.run_fetch(FakeTransport(TimeoutError("sensitive value")),limits=limits)
