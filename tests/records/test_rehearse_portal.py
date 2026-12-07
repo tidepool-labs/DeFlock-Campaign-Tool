@@ -90,8 +90,13 @@ class PortalRehearsalTests(unittest.TestCase):
                 "SELECT portal_host, original_sha256, retrieval_status FROM portal_items "
                 "ORDER BY original_sha256").fetchall(), [
                     ("127.0.0.1", digest, "bytes_verified_stage_pending") for digest in DIGESTS])
-            self.assertEqual(con.execute("SELECT status, count(*) FROM stage_state GROUP BY status").fetchall(),
-                             [("pending", 14)])
+            self.assertEqual(con.execute(
+                "SELECT original_sha256, status, receipt_sha256 IS NOT NULL FROM stage_state "
+                "WHERE stage='preserve' ORDER BY original_sha256").fetchall(),
+                [(digest, "done", 1) for digest in DIGESTS])
+            self.assertEqual(con.execute(
+                "SELECT status, receipt_sha256, count(*) FROM stage_state WHERE stage!='preserve' "
+                "GROUP BY status, receipt_sha256").fetchall(), [("pending", None, 12)])
         database = self.sandbox / "portal-queue/portal.sqlite"
         with closing(sqlite3.connect(database)) as con:
             attempts = con.execute(

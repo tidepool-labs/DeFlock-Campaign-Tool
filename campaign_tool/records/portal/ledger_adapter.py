@@ -7,7 +7,7 @@ import stat
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from .policy import PortalError, safe_ancestors
+from .policy import PortalError, safe_ancestors, strict_json
 from .store import check_hash, digest_bytes, sync_dir
 
 ADAPTER_VERSION = "portal-wp1-pending-1"
@@ -17,18 +17,38 @@ def canonical(value):
     return json.dumps(value,sort_keys=True,separators=(",",":"),allow_nan=False)
 
 
+def occurrence_receipt(occurrence, sha, size, path):
+    """Read the exact portal receipt bound to an enrolled occurrence and CAS path."""
+    if (occurrence is None or occurrence['kind'] != 'portal'
+            or occurrence['original_sha256'] != sha or occurrence['acquisition_method'] != ADAPTER_VERSION):
+        raise PortalError('portal_occurrence_unbound')
+    evidence = strict_json(occurrence['evidence'])
+    receipt = evidence.get('receipt') if isinstance(evidence, dict) else None
+    if (not isinstance(receipt, dict) or evidence.get('cas_path') != str(path)
+            or receipt.get('sha256') != sha or type(receipt.get('byte_count')) is not int
+            or receipt['byte_count'] != size):
+        raise PortalError('portal_occurrence_unbound')
+    check_hash(receipt.get('id'))
+    if occurrence['id'] != 'portal:' + receipt['id']:
+        raise PortalError('portal_occurrence_unbound')
+    return receipt
+
+
 def verify_cas(path, digest, size):
     path=safe_ancestors(path)
-    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     try:
         before=os.fstat(fd)
         if not stat.S_ISREG(before.st_mode) or before.st_uid!=os.geteuid() or before.st_mode&0o277 or before.st_size!=size:
             raise PortalError("canonical_cas_invalid")
-        sha=hashlib.sha256()
+        sha=hashlib.sha256();count=0
         while chunk:=os.read(fd,65536):
+            count+=len(chunk)
+            if count>size:
+                raise PortalError("canonical_cas_invalid")
             sha.update(chunk)
         after=os.fstat(fd)
-        if sha.hexdigest()!=digest or (before.st_ino,before.st_size,before.st_mtime_ns)!=(after.st_ino,after.st_size,after.st_mtime_ns):
+        if count!=size or sha.hexdigest()!=digest or (before.st_mode,before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_mode,after.st_size,after.st_mtime_ns,after.st_ctime_ns):
             raise PortalError("canonical_cas_invalid")
     finally:
         os.close(fd)
@@ -149,11 +169,12 @@ class WP1LedgerAdapter:
                 if old_run and (old_run["summary"]!=summary or old_run["kind"]!="portal_enrollment" or old_run["status"]!="pending_stage_validation"):
                     raise PortalError("canonical_run_changed")
                 original=self.store.effective_original(con,sha)
-                # An unresolved declaration of the same bytes (legacy import: no stored copy) is not a conflict.
-                # The portal adds its occurrence and keeps the verified copy in its CAS; the declaration row is
-                # left unchanged (no rebinding, no scope or stage change).
-                declared=bool(original) and original["role"]==original["scope"]=="unresolved" and original["storage_path"] is None
-                if original and (original["bytes"]!=size or (original["storage_path"]!=str(path) and not declared)):
+                # A same-bytes declaration with no stored copy can acquire an
+                # append-only resolution, never a replacement declaration.
+                unresolved=bool(original) and original['role']==original['scope']=='unresolved'
+                declared=unresolved and original['storage_path'] is None
+                if original and (original['bytes']!=size or (not declared and
+                                 (unresolved or original['storage_path']!=str(path)))):
                     raise PortalError("canonical_original_binding_conflict")
                 occurrence=con.execute("SELECT * FROM occurrences WHERE id=?",(occurrence_id,)).fetchone()
                 if occurrence and (occurrence["original_sha256"]!=sha or occurrence["kind"]!="portal" or occurrence["source_ref"]!=source_ref or occurrence["evidence"]!=evidence or occurrence["acquired_at"]!=stamp or occurrence["parent_occurrence_id"] is not None or occurrence["acquisition_method"]!=ADAPTER_VERSION):
@@ -165,7 +186,7 @@ class WP1LedgerAdapter:
                         (run_id,"portal_enrollment",stamp,stamp,ADAPTER_VERSION,None,None,None,"pending_stage_validation",summary))
                 if not original:
                     con.execute("INSERT INTO originals(sha256,bytes,mime_detected,first_seen_at,role,scope,storage_path,preservation_status,legacy_format,provenance_json) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                        (sha,size,receipt["provenance"]["http_evidence"][-1]["content_type"],stamp,"portal_original","unresolved",str(path),"receipt_validation_pending",None,summary))
+                        (sha,size,receipt["provenance"]["http_evidence"][-1]["content_type"],stamp,"original","unresolved",str(path),"receipt_validation_pending",None,summary))
                     for stage in self.store.STAGES:
                         con.execute("INSERT INTO stage_state(original_sha256,stage,status,receipt_sha256,owner,updated_at,run_id,reason) VALUES(?,?,?,?,?,?,?,?)",
                             (sha,stage,"pending",None,"trusted_stage_adapter",stamp,run_id,"portal bytes verified; trusted stage validation pending"))
@@ -192,6 +213,10 @@ class WP1LedgerAdapter:
                 if not occurrence:
                     con.execute("INSERT INTO occurrences(id,original_sha256,kind,source_ref,parent_occurrence_id,acquired_at,acquisition_method,evidence) VALUES(?,?,?,?,?,?,?,?)",
                         (occurrence_id,sha,"portal",source_ref,None,stamp,ADAPTER_VERSION,evidence))
+                if declared:
+                    from ..ledger.original_resolution import append_portal
+                    append_portal(con, subject=sha, capture_receipt_sha256=receipt['id'],
+                                  capture_occurrence_id=occurrence_id, storage_path=str(path))
                 if portal is None:
                     con.execute("INSERT INTO portal_items(id,portal_host,request_id,item_id,agency_id,title,notice_occurrence_id,retrieval_status,last_attempt_at,attempts,last_error,original_sha256) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                         (item["id"],item["host"],item["request_id"],item["item_id"],None,None,None,"bytes_verified_stage_pending",stamp,attempts_for_item,None,sha))

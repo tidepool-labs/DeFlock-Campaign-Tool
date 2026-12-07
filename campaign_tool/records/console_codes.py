@@ -65,6 +65,7 @@ CODES = {
     "PORTAL_DOWNLOAD_PENDING": "Portal downloads are waiting to be fetched.",
     "PORTAL_LEDGER_PENDING": "Downloaded portal files are not yet recorded in the ledger.",
     "PORTAL_PRESERVE_REVIEW_REQUIRED": "Downloaded portal files are waiting for review before they are preserved.",
+    "PORTAL_PRESERVE_PENDING": "Downloaded portal files could not yet be verified for preservation.",
     # extract (stage codes, then the per-document outcome codes they come from)
     "EXTRACT_IMPORT_FAILED": "The extraction tools could not be loaded.",
     "EXTRACT_WORKBOOK_POLICY_INVALID": "The spreadsheet handling policy is not valid.",

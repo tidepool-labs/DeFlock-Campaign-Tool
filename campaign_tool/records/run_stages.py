@@ -752,6 +752,7 @@ def stage_portal(args):
         return result("fail", {"input": len(notices), "skipped": len(notices), "failed": errors}, code,
                       needs_g=needs((code, "blocking", 1))), 1
     queue = None
+    preserve_pending = 0
     try:
         queue = Queue(str(portal))
         totals = {"enrolled": 0, "refused": 0, "skipped": 0}
@@ -764,6 +765,7 @@ def stage_portal(args):
             # Separate explicit opt-in; the default remains the existing dry run.
             from .portal.download import from_stage
             downloaded = from_stage(queue,args)
+            preserve_pending = downloaded.get('preserve_pending',0)
             dry = fetch_queue(queue, apply=False)
             dry['download'] = downloaded
         refused_hosts = queue.db.execute("SELECT COUNT(DISTINCT host) FROM portal_refusals").fetchone()[0]
@@ -776,6 +778,7 @@ def stage_portal(args):
     pending = sum(1 for item in dry.get("items", []) if item.get("state") not in ("received", "blocked"))
     applying = getattr(args,'portal_download',False)
     delivery_pending = dry.get('ledger_pending',0) if applying else 0
+
     counts = {"input": totals["enrolled"] + totals["refused"] + totals["skipped"],
               "output": totals["enrolled"], "skipped": totals["skipped"] + totals["refused"],
               "failed": errors + blocked}
@@ -785,7 +788,7 @@ def stage_portal(args):
                   ("PORTAL_NOTICE_UNREADABLE", "action", errors),
                   ("PORTAL_DOWNLOAD_PENDING" if applying else "PORTAL_FETCH_DRY_RUN_ONLY", "info", pending if applying else pending or totals["enrolled"]),
                   ("PORTAL_LEDGER_PENDING", "action", delivery_pending),
-                  ("PORTAL_PRESERVE_REVIEW_REQUIRED", "info", dry.get('download',{}).get('ledger_delivered',0)))
+                  ("PORTAL_PRESERVE_PENDING", "action", preserve_pending))
     if applying:
         counts['output'] = dry.get('download',{}).get('ledger_delivered',0)
     if delivery_pending:
@@ -795,6 +798,8 @@ def stage_portal(args):
         # HTTP 404) is counted on every run until resolved; the run continues (warn).
         return result("warn", counts, "PORTAL_HTTP_404" if http_404 else "PORTAL_FETCH_BLOCKED",
                       needs_g=items), 0
+    if preserve_pending:
+        return result('warn',counts,'PORTAL_PRESERVE_PENDING',needs_g=items),0
     if totals["refused"] or errors:
         code = "PORTAL_HOST_REFUSED" if totals["refused"] else "PORTAL_NOTICE_UNREADABLE"
         return result("warn", counts, code, needs_g=items), 0

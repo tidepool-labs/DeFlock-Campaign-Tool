@@ -6,13 +6,16 @@ an explicit overlay is required and its absence is an explicit skip.
 """
 import importlib
 import importlib.util
+import hashlib
 import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from campaign_tool.records.portal import Queue,fetch_queue
+from campaign_tool.records.portal.download import run_download
 from campaign_tool.records.portal.ledger_adapter import WP1LedgerAdapter
 from campaign_tool.records.portal.runner_bridge import PortalRunnerBridge
 from campaign_tool.records.portal.notice import inventory_notice
@@ -42,9 +45,11 @@ class WP1PortalTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
         self.queue=Queue(self.root/'queue')
         inventory_notice(self.queue,body='<a href="'+URL+'">synthetic record</a>',request_id='26-001',source_sha256=SOURCE,known_hosts={HOST})
-        self.database=self.root/'canonical'/'ledger.sqlite'
+        self.database=self.root/'processing'/'ledger.sqlite'
         self.store.initialize(self.database)
-        self.adapter=WP1LedgerAdapter(queue=self.queue,database=self.database,cas_root=self.root/'cas')
+        intake=self.database.parent/'intake'
+        intake.mkdir(mode=0o700)
+        self.adapter=WP1LedgerAdapter(queue=self.queue,database=self.database,cas_root=intake/'blobs')
 
     def tearDown(self):self.queue.close();self.temp.cleanup()
 
@@ -56,6 +61,82 @@ class WP1PortalTests(unittest.TestCase):
         row=dict(self.queue.db.execute('SELECT * FROM portal_versions ORDER BY rowid LIMIT 1').fetchone())
         row.pop('ledger_state');row['provenance']=json.loads(row.pop('provenance_json'))
         return row,self.queue.objects/row['sha256']
+
+    def download(self):
+        policy=approval()
+        return run_download(self.queue,self.database.parent,apply=True,
+                            approval_loader=lambda:policy,
+                            egress_loader=lambda:SimpleNamespace(allows=lambda *args:True),
+                            transport=FakeTransport(response()))
+
+    def assert_preserved(self, sha, scope):
+        from campaign_tool.records.native_extract import pending_subjects
+        receipt,_=self.receipt()
+        with self.store.ledger(self.database,readonly=True) as con:
+            original=self.store.effective_original(con,sha)
+            self.assertEqual((original['role'],original['scope'],original['storage_path']),
+                             ('original',scope,str(self.adapter.cas/sha)))
+            states=con.execute('SELECT stage,status FROM stage_state WHERE original_sha256=?',(sha,))
+            self.assertEqual(dict(states),{stage:'done' if stage=='preserve' else 'pending'
+                                           for stage in self.store.STAGES})
+            receipt_row=con.execute(
+                "SELECT a.validator_id,a.test_only,p.payload "
+                "FROM stage_validation_authority a JOIN stage_artifacts p ON p.sha256=a.receipt_sha256 "
+                "JOIN stage_state s ON s.receipt_sha256=a.receipt_sha256 WHERE s.original_sha256=?",(sha,)).fetchone()
+            self.assertTrue(receipt_row['validator_id'].startswith('portal-cas-preserver-v1:'))
+            self.assertEqual(receipt_row['test_only'],0)
+            packet=json.loads(receipt_row['payload'])
+            self.assertEqual((packet['role'],packet['model_or_tool']),('preserver','portal-cas-preserver-v1'))
+            evidence=json.loads(con.execute('SELECT payload FROM stage_artifacts WHERE sha256=?',
+                                           (packet['content_sha256'],)).fetchone()[0])
+            self.assertEqual(evidence['verification_receipt_sha256'],receipt['id'])
+            self.assertEqual(evidence['occurrence_ids'],['portal:'+receipt['id']])
+            self.assertEqual(evidence.get('resolution_sha256'),original.get('resolution_sha256'))
+            self.assertEqual(pending_subjects(SimpleNamespace(_query=con.execute)),[(sha,True)])
+
+    def test_new_portal_download_preserves_only_original(self):
+        outcome=self.download()
+        self.assertEqual(outcome['ledger_delivered'],1)
+        self.assert_preserved(hashlib.sha256(PDF).hexdigest(),'unresolved')
+        self.assertEqual(outcome['preserve_pending'],0)
+
+    def test_preserve_refusals_keep_delivery_and_pending_stage(self):
+        for problem in ('digest','size','missing_occurrence'):
+            with self.subTest(problem=problem):
+                self.tearDown();self.setUp()
+                self.assertEqual(self.fetch()['ledger_delivered'],1)
+                sha=hashlib.sha256(PDF).hexdigest()
+                blob=self.adapter.cas/sha
+                if problem=='missing_occurrence':
+                    with self.store.ledger(self.database) as con, con:
+                        con.execute('DELETE FROM occurrences WHERE original_sha256=?',(sha,))
+                else:
+                    blob.chmod(0o600)
+                    blob.write_bytes(b'!'*len(PDF) if problem=='digest' else PDF+b'!')
+                    blob.chmod(0o400)
+                outcome=self.download()
+                self.assertEqual((outcome['ledger_delivered'],outcome['ledger_pending'],outcome['preserve_pending']),
+                                 (0,0,1))
+                with self.store.ledger(self.database,readonly=True) as con:
+                    self.assertEqual(con.execute("SELECT status,receipt_sha256 FROM stage_state "
+                                                 "WHERE stage='preserve'").fetchone()[:],('pending',None))
+                    self.assertEqual(con.execute('SELECT COUNT(*) FROM stage_validation_authority').fetchone()[0],0)
+                self.assertEqual(self.count('portal_items'),1)
+                if problem!='missing_occurrence':
+                    blob.chmod(0o600);blob.write_bytes(PDF);blob.chmod(0o400)
+                    self.assertEqual(self.download()['preserve_pending'],0)
+                    self.assert_preserved(sha,'unresolved')
+
+    def test_already_acknowledged_legacy_delivery_is_resolved_without_refetch(self):
+        sha=self.declare(len(PDF))
+        # Model the previous release: ack enrollment while leaving the declaration unresolved.
+        with patch('campaign_tool.records.ledger.original_resolution.append_portal'):
+            self.assertEqual(self.fetch()['ledger_delivered'],1)
+        outcome=self.download()
+        self.assertEqual((outcome['attempted'],outcome['ledger_delivered'],outcome['preserve_pending']),(0,0,0))
+        self.assert_preserved(sha,'in_scope')
+        self.assertEqual(self.count('original_resolutions'),1)
+        self.assertEqual(self.count('occurrences'),1)
 
     def count(self,table):
         with self.store.ledger(self.database,readonly=True) as con:
@@ -201,7 +282,6 @@ class WP1PortalTests(unittest.TestCase):
 
     def declare(self,size,*,role='unresolved',scope='unresolved',storage=None):
         """A prior declaration of the fixture document's SHA-256, like a legacy import row (no stored copy)."""
-        import hashlib
         sha=hashlib.sha256(PDF).hexdigest();stamp='2026-09-22T00:00:00+00:00'
         with self.store.ledger(self.database) as con:
             con.execute("INSERT INTO runs(run_id,kind,started_at,ended_at,engine_version,image_digest,config_sha256,coverage_cutoff,status,summary) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -218,7 +298,7 @@ class WP1PortalTests(unittest.TestCase):
         sha=self.declare(len(PDF))
         with self.store.ledger(self.database,readonly=True) as con:
             before=dict(con.execute('SELECT * FROM originals WHERE sha256=?',(sha,)).fetchone())
-        result=self.fetch()
+        result=self.download()
         self.assertEqual(result['ledger_delivered'],1)
         self.assertEqual(self.queue.status()['ledger_pending'],0)
         with self.store.ledger(self.database,readonly=True) as con:
@@ -228,9 +308,14 @@ class WP1PortalTests(unittest.TestCase):
         self.assertEqual(self.count('originals'),1)
         self.assertEqual(self.count('stage_state'),7)
         self.assertEqual((self.adapter.cas/sha).read_bytes(),PDF)
+        self.assert_preserved(sha,'in_scope')
+        self.assertEqual(self.count('original_resolutions'),1)
         receipt,path=self.receipt()
+        before={table:self.count(table) for table in ('runs','occurrences','original_resolutions',
+                                                      'stage_events','stage_transitions')}
         self.adapter.record_original(receipt,path)  # replay stays idempotent
-        self.assertEqual(self.count('occurrences'),1)
+        self.assertEqual(self.download()['ledger_delivered'],0)
+        self.assertEqual({table:self.count(table) for table in before},before)
 
     def test_retry_drains_when_every_fetched_item_makes_a_new_version(self):
         from campaign_tool.records.portal import Limits
@@ -249,9 +334,12 @@ class WP1PortalTests(unittest.TestCase):
     def test_other_prior_declarations_still_conflict(self):
         for size,role,scope,storage in ((len(PDF)+1,'unresolved','unresolved',None),
                                         (len(PDF),'original','in_scope','/elsewhere/blobs/x'),
-                                        (len(PDF),'unresolved','unresolved','/elsewhere/blobs/x')):
+                                        (len(PDF),'unresolved','unresolved','/elsewhere/blobs/x'),
+                                        (len(PDF),'unresolved','unresolved','canonical-cas')):
             with self.subTest(size=size,role=role,storage=storage):
                 self.tearDown();self.setUp()
+                if storage=='canonical-cas':
+                    storage=str(self.adapter.cas/hashlib.sha256(PDF).hexdigest())
                 self.declare(size,role=role,scope=scope,storage=storage)
                 result=self.fetch()
                 self.assertEqual(result['ledger_delivered'],0)

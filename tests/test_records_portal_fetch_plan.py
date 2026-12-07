@@ -328,7 +328,8 @@ class PortalTests(unittest.TestCase):
             self.assertEqual((blob.stat().st_ino,blob.stat().st_mtime_ns),(before.st_ino,before.st_mtime_ns))
             self.assertEqual(w.queue.status()['versions'],1)
             with store.ledger(w.processing/'ledger.sqlite',readonly=True) as con:
-                self.assertEqual(set(r[0] for r in con.execute('SELECT status FROM stage_state')),{'pending'})
+                self.assertEqual(dict(con.execute('SELECT stage,status FROM stage_state')),
+                                 {stage:'done' if stage=='preserve' else 'pending' for stage in store.STAGES})
                 original=dict(con.execute('SELECT * FROM originals').fetchone())
                 self.assertEqual(original['storage_path'],str(blob))
                 self.assertEqual(original['preservation_status'],'receipt_validation_pending')
@@ -342,7 +343,7 @@ class PortalTests(unittest.TestCase):
             two=w.item('/documents/b',source=digest_bytes(b'second synthetic message'))
             report=w.fetch()
             self.assertEqual(report['ledger_delivered'],2)
-            self.assertEqual(w.canonical_counts(),(1,2,2,2,7))
+            self.assertEqual(w.canonical_counts(),(1,2,2,3,7))  # 2 enrollments + 1 preservation run
             self.assertEqual(len(list((w.processing/'intake'/'blobs').iterdir())),1)
             self.assertEqual(w.item_state(one)['current_sha256'],w.item_state(two)['current_sha256'])
             self.assertEqual(w.fixture.max_active,1)
@@ -459,7 +460,7 @@ class PortalTests(unittest.TestCase):
             w.queue.close(); w.queue=Queue(w.root/'portal-queue-v1')
             w.fetch()
             self.assertEqual(w.item_state(key)['state'],'received')
-            self.assertEqual(w.canonical_counts(),(1,1,1,1,7))
+            self.assertEqual(w.canonical_counts(),(1,1,1,2,7))
             self.assertEqual(w.queue.status()['versions'],1)
             self.assertEqual(w.queue.db.execute("SELECT count(*) FROM portal_attempts WHERE result='interrupted'").fetchone()[0],1)
         with world() as w:
@@ -484,7 +485,8 @@ class PortalTests(unittest.TestCase):
             again=w.fetch()
             self.assertEqual(again['attempted'],0)
             self.assertEqual(again['ledger_delivered'],1)
-            self.assertEqual(w.canonical_counts(),before)
+            self.assertEqual(again['preserve_pending'],0)
+            self.assertEqual(w.canonical_counts(),before[:3]+(before[3]+1,before[4]))
             self.assertEqual(len(w.fixture.calls),calls)
             self.assertEqual(w.queue.status()['ledger_pending'],0)
 
@@ -503,7 +505,7 @@ class PortalTests(unittest.TestCase):
             calls=len(w.fixture.calls); report=w.fetch()
             self.assertEqual(report['ledger_delivered'],1)
             self.assertEqual(len(w.fixture.calls),calls)
-            self.assertEqual(w.canonical_counts(),(1,2,2,2,7))
+            self.assertEqual(w.canonical_counts(),(1,2,2,3,7))
 
     def test_18_locks_serial_bound_and_unchanged_original(self):
         with world() as w:
@@ -631,14 +633,14 @@ class PortalTests(unittest.TestCase):
             report=w.fetch(limits=engine.Limits(max_items=126))
             self.assertEqual(report['attempted'],126)
             self.assertEqual(report['ledger_delivered'],126)
-            self.assertEqual(w.canonical_counts(),(1,126,126,126,7))
+            self.assertEqual(w.canonical_counts(),(1,126,126,127,7))
             self.assertEqual(w.fixture.max_active,1)
             before=len(w.fixture.calls); again=w.fetch(limits=engine.Limits(max_items=126))
             self.assertEqual(again['attempted'],0)
             self.assertEqual(len(w.fixture.calls),before)
 
     def test_26_actual_stage_notice_to_canonical_composition(self):
-        from campaign_tool.records.portal import download
+        from campaign_tool.records.portal import download, preserve
         from campaign_tool.records import run_coverage
         with world() as w:
             mail=w.root/'mail-history'; mail.mkdir(mode=0o700)
@@ -657,24 +659,28 @@ class PortalTests(unittest.TestCase):
                  mock.patch.object(download,'load_approval',side_effect=lambda path:approval()), \
                  mock.patch.object(download,'load_egress',side_effect=lambda path:egress()), \
                  mock.patch.object(download,'StdlibHTTPS',side_effect=make_transport):
-                line,exit_code=run_stages.stage_portal(args)
+                with mock.patch.object(preserve,'verify_cas',side_effect=policy.PortalError('canonical_cas_invalid')):
+                    line,exit_code=run_stages.stage_portal(args)
                 self.assertEqual(exit_code,0)
                 self.assertEqual(line['counts']['output'],1)
+                self.assertEqual(line['error_code'],'PORTAL_PRESERVE_PENDING')
+                self.assertEqual(line['needs_g'],[{'code':'PORTAL_PRESERVE_PENDING','severity':'action','count':1}])
                 calls=len(w.fixture.calls)
                 again,exit_code=run_stages.stage_portal(args)
                 self.assertEqual(again['counts']['output'],0)
+                self.assertEqual(again['status'],'ok')
                 self.assertEqual(len(w.fixture.calls),calls)
                 (mail/'receipts'/'bad.json').write_text('null')
                 line,exit_code=run_stages.stage_portal(args)
                 self.assertEqual(exit_code,1)
                 self.assertEqual(line['error_code'],'PORTAL_NOTICE_UNREADABLE')
                 self.assertEqual(len(w.fixture.calls),calls)
-            for code in ('PORTAL_DOWNLOAD_PENDING','PORTAL_LEDGER_PENDING',
+            for code in ('PORTAL_DOWNLOAD_PENDING','PORTAL_LEDGER_PENDING','PORTAL_PRESERVE_PENDING',
                          'PORTAL_FETCH_DRY_RUN_ONLY','PORTAL_HTTP_404','PORTAL_FETCH_BLOCKED'):
                 report={'mode':'test','stages':[{'name':'portal','status':'warn'}],
                         'needs_g':[{'stage':'portal','code':code,'count':1}]}
                 self.assertEqual(run_coverage.coverage_counts(report)['portal_held'],1)
-            self.assertEqual(w.canonical_counts(),(1,1,1,1,7))
+            self.assertEqual(w.canonical_counts(),(1,1,1,3,7))  # enrollment, refused attempt, successful retry
 
     def test_27_revocation_on_redirect_no_target_request(self):
         with world() as w:
@@ -988,7 +994,7 @@ class PortalTests(unittest.TestCase):
             persisted=dict(w.queue.db.execute('SELECT * FROM portal_versions').fetchone())
             self.assertEqual(persisted['sha256'],receipt['sha256'])
             self.assertEqual(persisted['byte_count'],receipt['bytes'])
-            self.assertEqual(w.canonical_counts(),(1,1,1,1,7))
+            self.assertEqual(w.canonical_counts(),(1,1,1,2,7))
 
     def test_40_negative_control_false_plan_gate(self):
         module=orchestrator()
