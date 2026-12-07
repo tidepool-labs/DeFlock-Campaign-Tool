@@ -232,6 +232,20 @@ class WP1PortalTests(unittest.TestCase):
         self.adapter.record_original(receipt,path)  # replay stays idempotent
         self.assertEqual(self.count('occurrences'),1)
 
+    def test_retry_drains_when_every_fetched_item_makes_a_new_version(self):
+        from campaign_tool.records.portal import Limits
+        def crash(stage):
+            if stage=='before_canonical_commit':raise RuntimeError('fixture crash')
+        self.adapter.fault=crash;self.fetch()
+        self.adapter.fault=None
+        self.assertEqual(self.queue.status()['ledger_pending'],1)
+        self.queue.inventory(HOST,'26-002','43',URL.replace('42','43'),SOURCE)
+        result=self.fetch(limits=Limits(max_items=1))
+        self.assertEqual(result['received'],1)
+        self.assertEqual(result['ledger_delivered'],2)
+        self.assertEqual(self.queue.status()['ledger_pending'],0)
+        self.assertEqual(self.count('occurrences'),2)
+
     def test_other_prior_declarations_still_conflict(self):
         for size,role,scope,storage in ((len(PDF)+1,'unresolved','unresolved',None),
                                         (len(PDF),'original','in_scope','/elsewhere/blobs/x'),

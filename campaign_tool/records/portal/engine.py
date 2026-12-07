@@ -21,6 +21,7 @@ from .policy import PortalError, url_parts
 from .store import check_hash, digest_bytes, identifier
 
 COLLECTION_REQUEST = "collection-page-v1"
+DELIVERY_DRAIN = 100  # ledger deliveries attempted per fetch run at minimum (Queue.deliver's own default)
 
 
 class ClockError(RuntimeError):
@@ -444,7 +445,9 @@ def fetch_queue(queue, *, apply=False, approval_loader=None, egress=None, transp
                 outcome['deferred_by_run_cap'] += len(items)-outcome['attempted']
                 break
         outcome['body_bytes_received']=budget['received']
-        delivery=queue.deliver(ledger,limits.max_items)
+        # Local outbox drain, not network work: bounded separately from the fetch count, so an older retry still
+        # drains when every fetched item produced a new version (new entries precede retries).
+        delivery=queue.deliver(ledger,max(limits.max_items,DELIVERY_DRAIN))
         outcome["ledger_delivery"]=delivery
         outcome["ledger_delivered"]=delivery["delivered"]
         outcome["ledger_pending"]=queue.status()["ledger_pending"]
