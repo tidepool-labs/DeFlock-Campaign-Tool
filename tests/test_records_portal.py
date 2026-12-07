@@ -159,6 +159,30 @@ class PortalTests(unittest.TestCase):
         self.run_fetch(FakeTransport(response(b"login","text/html")))
         self.assertEqual(self.reason(),"login_page")
 
+    def test_nextrequest_viewer_link_fetches_download_variant(self):
+        host="synthetic.nextrequest.com"
+        data=policy_data();data["portal_hosts"]=[host];data["path_prefixes"]={host:["/documents/"],OBJECT:["/production/"]}
+        auth=parse_approval(json.dumps(data),uid=0,mode=stat.S_IFREG|0o644,now=NOW)
+        viewer=f"https://{host}/documents/43?token=synthetic-only"
+        key=self.queue.inventory(host,"26-002","43",viewer,SOURCE)
+        self.queue.db.execute("UPDATE portal_items SET state='received' WHERE id=?",(self.key,));self.queue.db.commit()
+        t=FakeTransport(response())
+        result=fetch_queue(self.queue,apply=True,approval_loader=lambda:auth,transport=t,egress=lambda url:True,
+                           wall=lambda:NOW.timestamp())
+        self.assertEqual(result["received"],1)
+        self.assertEqual([url for url,_ in t.calls],[f"https://{host}/documents/43/download?token=synthetic-only"])
+        self.assertEqual(self.item(key)["last_url_private"],viewer)
+        self.assertEqual(self.item(key)["current_sha256"],hashlib.sha256(PDF).hexdigest())
+
+    def test_document_download_url_scope(self):
+        from campaign_tool.records.portal.engine import document_download_url as d
+        nr="https://synthetic.nextrequest.com"
+        self.assertEqual(d(nr+"/documents/7?token=t"),nr+"/documents/7/download?token=t")
+        for unchanged in (nr+"/documents/7/download?token=t",nr+"/requests/26-1",
+                          "https://portal.example.test/documents/7?token=t",
+                          "https://nextrequest.com.example.test/documents/7"):
+            self.assertEqual(d(unchanged),unchanged)
+
     def test_sniffed_login_split_and_utf16(self):
         for chunks in ([b"  <ht",b"ml><form>"],["<html><form>".encode("utf-16")],[b" ",b"<input type=password>"]):
             with self.subTest(chunks=chunks):
