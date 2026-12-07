@@ -199,5 +199,52 @@ class WP1PortalTests(unittest.TestCase):
         self.assertEqual(len(outcome['pending_card_inputs']),1)
         self.assertFalse(outcome['pipeline_complete'])
 
+    def declare(self,size,*,role='unresolved',scope='unresolved',storage=None):
+        """A prior declaration of the fixture document's SHA-256, like a legacy import row (no stored copy)."""
+        import hashlib
+        sha=hashlib.sha256(PDF).hexdigest();stamp='2026-09-22T00:00:00+00:00'
+        with self.store.ledger(self.database) as con:
+            con.execute("INSERT INTO runs(run_id,kind,started_at,ended_at,engine_version,image_digest,config_sha256,coverage_cutoff,status,summary) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                ('synthetic-legacy','legacy_import',stamp,stamp,'synthetic',None,None,None,'complete','{}'))
+            con.execute("INSERT INTO originals(sha256,bytes,mime_detected,first_seen_at,role,scope,storage_path,preservation_status,legacy_format,provenance_json) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (sha,size,None,stamp,role,scope,storage,'receipt_validation_pending',None,'{}'))
+            for stage in self.store.STAGES:
+                con.execute("INSERT INTO stage_state(original_sha256,stage,status,receipt_sha256,owner,updated_at,run_id,reason) VALUES(?,?,?,?,?,?,?,?)",
+                    (sha,stage,'pending',None,'synthetic',stamp,'synthetic-legacy','legacy'))
+            con.commit()
+        return sha
+
+    def test_unresolved_declaration_of_same_bytes_delivers_without_rebinding(self):
+        sha=self.declare(len(PDF))
+        with self.store.ledger(self.database,readonly=True) as con:
+            before=dict(con.execute('SELECT * FROM originals WHERE sha256=?',(sha,)).fetchone())
+        result=self.fetch()
+        self.assertEqual(result['ledger_delivered'],1)
+        self.assertEqual(self.queue.status()['ledger_pending'],0)
+        with self.store.ledger(self.database,readonly=True) as con:
+            self.assertEqual(dict(con.execute('SELECT * FROM originals WHERE sha256=?',(sha,)).fetchone()),before)
+            self.assertEqual(con.execute("SELECT count(*) FROM occurrences WHERE original_sha256=? AND kind='portal'",(sha,)).fetchone()[0],1)
+            self.assertEqual(con.execute('SELECT original_sha256 FROM portal_items').fetchone()[0],sha)
+        self.assertEqual(self.count('originals'),1)
+        self.assertEqual(self.count('stage_state'),7)
+        self.assertEqual((self.adapter.cas/sha).read_bytes(),PDF)
+        receipt,path=self.receipt()
+        self.adapter.record_original(receipt,path)  # replay stays idempotent
+        self.assertEqual(self.count('occurrences'),1)
+
+    def test_other_prior_declarations_still_conflict(self):
+        for size,role,scope,storage in ((len(PDF)+1,'unresolved','unresolved',None),
+                                        (len(PDF),'original','in_scope','/elsewhere/blobs/x'),
+                                        (len(PDF),'unresolved','unresolved','/elsewhere/blobs/x')):
+            with self.subTest(size=size,role=role,storage=storage):
+                self.tearDown();self.setUp()
+                self.declare(size,role=role,scope=scope,storage=storage)
+                result=self.fetch()
+                self.assertEqual(result['ledger_delivered'],0)
+                self.assertEqual(self.queue.status()['ledger_pending'],1)
+                reason=self.queue.db.execute('SELECT reason FROM portal_delivery_attempts').fetchone()[0]
+                self.assertEqual(reason,'canonical_original_binding_conflict')
+                self.assertEqual(self.count('occurrences'),0)
+
 
 if __name__=='__main__':unittest.main()

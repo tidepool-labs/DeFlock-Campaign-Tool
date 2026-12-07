@@ -149,7 +149,11 @@ class WP1LedgerAdapter:
                 if old_run and (old_run["summary"]!=summary or old_run["kind"]!="portal_enrollment" or old_run["status"]!="pending_stage_validation"):
                     raise PortalError("canonical_run_changed")
                 original=self.store.effective_original(con,sha)
-                if original and (original["bytes"]!=size or original["storage_path"]!=str(path)):
+                # An unresolved declaration of the same bytes (legacy import: no stored copy) is not a conflict.
+                # The portal adds its occurrence and keeps the verified copy in its CAS; the declaration row is
+                # left unchanged (no rebinding, no scope or stage change).
+                declared=bool(original) and original["role"]==original["scope"]=="unresolved" and original["storage_path"] is None
+                if original and (original["bytes"]!=size or (original["storage_path"]!=str(path) and not declared)):
                     raise PortalError("canonical_original_binding_conflict")
                 occurrence=con.execute("SELECT * FROM occurrences WHERE id=?",(occurrence_id,)).fetchone()
                 if occurrence and (occurrence["original_sha256"]!=sha or occurrence["kind"]!="portal" or occurrence["source_ref"]!=source_ref or occurrence["evidence"]!=evidence or occurrence["acquired_at"]!=stamp or occurrence["parent_occurrence_id"] is not None or occurrence["acquisition_method"]!=ADAPTER_VERSION):
