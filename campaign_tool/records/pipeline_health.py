@@ -393,7 +393,7 @@ def _console_export(export_root, latest, now, limits, *, pinned_run_id=None):
     return _check("console_export", "ok", "console_export_pending", finished)
 
 
-def _release_register(project, run_id):
+def _release_register(project, run_id, export_root=None):
     """The newest run's release-links.json, read without following links; ValueError when absent or unsafe."""
     fds = []
     try:
@@ -411,6 +411,13 @@ def _release_register(project, run_id):
             raise ValueError("register_file")
         with os.fdopen(os.dup(fd), "rb") as handle:
             raw = handle.read(RELEASE_LINKS_MAX_BYTES + 1)
+    except PermissionError:
+        if export_root is None:
+            raise ValueError("register_unreadable") from None
+        # A separate service owns the source. Use only the certified member of
+        # the ordinary export; do not relax its permissions or scan the ledger.
+        from .console_snapshot import sealed_release_register
+        raw = sealed_release_register(export_root, run_id, RELEASE_LINKS_MAX_BYTES)
     except OSError:
         raise ValueError("register_unreadable") from None
     finally:
@@ -447,7 +454,7 @@ def _release_row(link):
     return retrieval["state"], stated
 
 
-def _release_links(records_root, latest, now):
+def _release_links(records_root, latest, now, export_root=None):
     """Warn or stop on links whose records are not retrieved and whose stated expiry is near or just past.
 
     Reads only the newest run's register; any missing, unsafe, invalid or other-run evidence is unknown, never ok.
@@ -458,7 +465,7 @@ def _release_links(records_root, latest, now):
     root = Path(records_root)
     project = root.parent if root.name == "processing-v1" else root
     try:
-        rows = [_release_row(link) for link in _release_register(project, latest["run_id"])]
+        rows = [_release_row(link) for link in _release_register(project, latest["run_id"], export_root)]
     except (ValueError, TypeError, OSError):
         return unavailable
     today = now.astimezone(timezone.utc).date()
@@ -518,7 +525,7 @@ def assess(*, runtime_dir, target, records_root, mail_store=None, now=None, limi
     checks = [backlog, _mail_poll(mail_store, now, limits), last_run, _run_failures(target_dir, latest, limits, now),
               _outputs(target_dir, limits, now), _notify(target_dir, limits, now), _schedule(records_root, now, spec, schedule_snapshot_path, latest), _analysis(analysis_root, now, limits),
               _console_export(console_export_root, latest, now, limits, pinned_run_id=pinned_export_run_id),
-              _release_links(records_root, latest, now)]
+              _release_links(records_root, latest, now, console_export_root)]
     if check_disk:
         checks.append(_disk(runtime_dir, records_root, limits))
     states = {item["state"] for item in checks if item["reason_code"] not in NOT_CONFIGURED}

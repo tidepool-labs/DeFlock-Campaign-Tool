@@ -1,6 +1,7 @@
 """Silent-stop watch: every check, the status line, alerts and the CLI, on synthetic runtime dirs."""
 from datetime import datetime, timedelta, timezone
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -404,6 +405,44 @@ class CheckTests(Base):
         with self.subTest("no valid latest run"):
             (self.target_dir / "run-report.json").unlink()
             self.assertEqual(self.check(self.assess(), "release_links")["state"], "unknown")
+
+    def test_release_links_private_source_uses_only_sealed_same_run_bytes(self):
+        latest = json.loads((self.target_dir / "run-report.json").read_text())
+        run = latest["run_id"]
+        raw = self.write_links([self.link(-1)]).read_bytes()
+        export = self.base / "export"
+        name = "20261104T223000Z-" + run
+        rel = Path("run-outputs", run, "outcomes", "release-links.json")
+        top = export / "exports" / name
+        (top / rel).parent.mkdir(parents=True)
+        (top / rel).write_bytes(raw)
+        (top / rel).chmod(0o400)
+        manifest = dict(schema="records-console-export-v1", run_id=run, source_project_id="0" * 16,
+                        files={str(rel): hashlib.sha256(raw).hexdigest()})
+        seal = top / "EXPORT.json"
+        seal.write_text(json.dumps(manifest))
+        seal.chmod(0o400)
+        top.chmod(0o500)
+        self.addCleanup(top.chmod, 0o700)
+        (export / "current").symlink_to(Path("exports") / name)
+
+        # Simulate the separate service UID; independent of test runner privileges.
+        real_open = os.open
+        def separated(path, *args, **kwargs):
+            if path == self.root.name and "dir_fd" in kwargs:
+                raise PermissionError()
+            return real_open(path, *args, **kwargs)
+        with mock.patch.object(os, "open", side_effect=separated):
+            def check(report=latest):
+                return ph._release_links(self.root, report, NOW, export)
+            self.assertEqual(check()["reason_code"], "release_links_expired")
+            self.assertNotIn("CANARY", json.dumps(check()))
+            self.assertEqual(check(dict(latest, run_id="run_old"))["state"], "unknown")
+            (top / rel).chmod(0o600)
+            self.assertEqual(check()["state"], "unknown")
+            (top / rel).write_bytes(raw + b" ")
+            (top / rel).chmod(0o400)
+            self.assertEqual(check()["state"], "unknown")
 
     def test_release_links_rejects_symlinked_project_and_ancestor(self):
         latest = json.loads((self.target_dir / "run-report.json").read_text())
