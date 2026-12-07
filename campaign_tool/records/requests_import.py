@@ -12,8 +12,9 @@ from .outcomes.register import read_tracker
 from .run_stages import LedgerBusy, snapshot_ro
 
 
-def _input_rows(tracker):
-    rows, gaps = read_tracker(tracker, skip_blank=False)
+def _input_rows(tracker, *, canonical_agency_ids=False):
+    extra = {"canonical_agency_id": ("canonical agency id", "canonical_agency_id")} if canonical_agency_ids else None
+    rows, gaps = read_tracker(tracker, skip_blank=False, extra=extra)
     if gaps:
         raise ValueError(gaps[0])
     seen = set()
@@ -24,6 +25,10 @@ def _input_rows(tracker):
             raise ValueError(f"tracker_row_{number}:missing_agency_or_request_id")
         if not name.isprintable() or not ref.isprintable() or len(ref) > 200:
             raise ValueError(f"tracker_row_{number}:invalid_identity")
+        if canonical_agency_ids:
+            agency_id = row["canonical_agency_id"]
+            if len(agency_id) > 60 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", agency_id):
+                raise ValueError(f"tracker_row_{number}:invalid_agency_id")
         if ref.casefold() in seen:
             raise ValueError(f"tracker_row_{number}:duplicate_request_id")
         seen.add(ref.casefold())
@@ -44,12 +49,17 @@ def _plan(db, rows):
         number = row["source"]["row"]
         key = name.casefold()
         found = ids_by_name[key]
+        reviewed_id = row.get("canonical_agency_id")
         if len(found) > 1:
             raise ValueError(f"tracker_row_{number}:ambiguous_agency")
         if found:
             agency_id = found[0]
+            if reviewed_id is not None and reviewed_id != agency_id:
+                raise ValueError(f"tracker_row_{number}:agency_id_conflict")
         else:
-            agency_id = re.sub(r"[\W_]+", "-", key).strip("-")[:60].rstrip("-")
+            agency_id = reviewed_id
+            if agency_id is None:
+                agency_id = re.sub(r"[\W_]+", "-", key).strip("-")[:60].rstrip("-")
             if not agency_id or agency_id in names_by_id:
                 raise ValueError(f"tracker_row_{number}:agency_id_conflict")
             names_by_id[agency_id] = key
@@ -71,9 +81,9 @@ def _plan(db, rows):
     return agencies, requests
 
 
-def run(project, tracker, *, apply=False):
+def run(project, tracker, *, apply=False, canonical_agency_ids=False):
     """Plan or atomically insert; never update existing rows or create a ledger."""
-    rows = _input_rows(tracker)
+    rows = _input_rows(tracker, canonical_agency_ids=canonical_agency_ids)
     path = checked_path(Path(project) / "processing-v1" / "ledger.sqlite")
     if apply:
         with ledger(path) as db, db:
@@ -97,9 +107,11 @@ def main():
     parser.add_argument("--project", required=True, type=Path, help="existing records project")
     parser.add_argument("--tracker", required=True, type=Path, help="operator-reviewed tracker CSV")
     parser.add_argument("--apply", action="store_true", help="insert the planned rows (default: dry-run)")
+    parser.add_argument("--canonical-agency-ids", action="store_true",
+                        help="require the reviewed Canonical agency ID column instead of generating agency IDs")
     args = parser.parse_args()
     try:
-        result = run(args.project, args.tracker, apply=args.apply)
+        result = run(args.project, args.tracker, apply=args.apply, canonical_agency_ids=args.canonical_agency_ids)
     except LedgerBusy:
         result = {"error": "requests_import_ledger_busy"}
     except (ValueError, OSError, csv.Error, sqlite3.Error) as exc:

@@ -104,3 +104,38 @@ class RequestsImportTests(unittest.TestCase):
                 for flags in ((), ("--apply",)):
                     self.assertEqual(self.command(*flags), (1, {"error": "tracker_row_3:external_ref_conflict"}))
                     self.assertEqual(self.files(), before)
+
+    def test_reviewed_ids_keep_console_and_processing_identity_aligned(self):
+        self.tracker.write_text("Agency,Request ID,Canonical agency ID\n"
+                                "Juniper Agency,JA-777,county-juniper\n"
+                                "juniper agency,JA-778,county-juniper\n", encoding="utf-8")
+        before = self.files()
+        flag = "--canonical-agency-ids"
+        self.assertEqual(self.command(flag)[1]["agencies_to_add"], 1)
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.command(flag, "--apply")[1]["requests_written"], 2)
+        with store.ledger(self.db) as db:
+            self.assertEqual([tuple(row) for row in db.execute("SELECT DISTINCT agency_id FROM requests")],
+                             [("county-juniper",)])
+        self.assertEqual(self.command(flag, "--apply")[1]["requests_written"], 0)
+
+    def test_missing_or_conflicting_reviewed_ids_refuse_entire_import(self):
+        flag = "--canonical-agency-ids"
+        self.tracker.write_text("agency,request_id\nJuniper Agency,JA-777\n", encoding="utf-8")
+        self.assertEqual(self.command(flag), (1, {"error": "tracker_column_missing:canonical_agency_id"}))
+        with store.ledger(self.db) as db, db:
+            db.execute("INSERT INTO agencies(id,name) VALUES ('current', 'Current Agency')")
+        cases = (("Juniper Agency,JA-778,other", "agency_id_conflict"),
+                 ("Different Agency,JA-778,county-juniper", "agency_id_conflict"),
+                 ("Current Agency,JA-778,another-id", "agency_id_conflict"),
+                 ("Wrong Label,JA-778,current", "agency_id_conflict"),
+                 ("Current Agency,JA-778,", "invalid_agency_id"),
+                 ("Current Agency,JA-778,Not a slug", "invalid_agency_id"))
+        for row, reason in cases:
+            with self.subTest(row=row):
+                self.tracker.write_text("Agency,Request ID,Canonical agency ID\n"
+                                        f"Juniper Agency,JA-777,county-juniper\n{row}\n", encoding="utf-8")
+                before = self.files()
+                for flags in ((flag,), (flag, "--apply")):
+                    self.assertEqual(self.command(*flags), (1, {"error": f"tracker_row_3:{reason}"}))
+                    self.assertEqual(self.files(), before)
