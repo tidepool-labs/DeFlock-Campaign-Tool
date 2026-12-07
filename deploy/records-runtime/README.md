@@ -666,7 +666,7 @@ the records root holding `ledger.sqlite`; absolute, required, so a `VALUES.json`
 without it fails closed with `no value for ['RECORDS_ROOT']`). The day, time and
 zone flags come from the same `TIMER_*` values as the run timer, so the check
 judges the schedule the run timer actually uses. The unit also passes
-`--schedule-snapshot RUNTIME_DIR/SCHEDULED_TARGET/schedule-snapshot.json`, so
+`--schedule-snapshot RUNTIME_DIR/SCHEDULED_TARGET/schedule-snapshot-v2.json`, so
 the host does not need permission to traverse the container's records tree.
 `RECORDS_ROOT` remains required for compatibility; the snapshot-backed schedule
 check never opens it or falls back to it. Other health checks are unchanged.
@@ -699,14 +699,23 @@ depending on that separate Pipeline's ledger history.
 
 The snapshot has only a schema code, generation timestamp, up to 200 runs'
 start/end timestamps and fixed status codes (`ok` to completed, `warn` to gaps,
-`fail` to failed).
+`fail` to failed), and an opaque fingerprint per run.
 It contains no run identifiers, paths, record content or free-text summaries.
 The producer never opens the project or ledger. Failed/truncated exports preserve the previous
 snapshot and never change run exit status. Export shares the invocation deadline;
 if no time remains it is skipped. Re-render and install the wrapper as well as
 the health service at the next attended engine update. An engine update alone
-does not retrofit an old installed wrapper. No snapshot exists until the first
-subsequent run of the scheduled target has time to export it.
+does not retrofit an old installed wrapper. The new pair uses
+`schedule-snapshot-v2.json`; leave `schedule-snapshot.json` for the predecessor.
+Before switching readers, the attended operator can bootstrap v2 from the same
+target's existing ordinary reports using the candidate's `schedule_snapshot
+--reports` and `--out` commands exactly as in the rendered wrapper. Verify its
+latest fingerprint and timestamps against the ordinary report, then run the
+candidate health check on that file. Do not replay a records slot, edit a
+snapshot by hand, or interpret a scratch forecast as release admission.
+On rollback, restore the predecessor pair. If another slot ran after the switch,
+regenerate its snapshot with the predecessor commands from the current reports
+before resuming the old reader; do not restore stale slot history.
 
 The host recomputes calendar slots at its current clock, rather than trusting a
 saved health result. An old snapshot therefore detects the next missed slot
@@ -721,7 +730,7 @@ checkout, use the same non-secret `RUNTIME_DIR`, `SCHEDULED_TARGET`,
 for the attended render (set all calendar values explicitly):
 
 ```sh
-python3 -B -m campaign_tool.records pipeline-health --runtime-dir "$RUNTIME_DIR" --target "$SCHEDULED_TARGET" --root "$RECORDS_ROOT" --schedule-snapshot "$RUNTIME_DIR/$SCHEDULED_TARGET/schedule-snapshot.json" --days "$TIMER_DAYS" --times "$TIMER_TIMES" --timezone "$TIMER_TIMEZONE" --json
+python3 -B -m campaign_tool.records pipeline-health --runtime-dir "$RUNTIME_DIR" --target "$SCHEDULED_TARGET" --root "$RECORDS_ROOT" --schedule-snapshot "$RUNTIME_DIR/$SCHEDULED_TARGET/schedule-snapshot-v2.json" --days "$TIMER_DAYS" --times "$TIMER_TIMES" --timezone "$TIMER_TIMEZONE" --json
 ```
 
 Inspect the `checks` entry whose `check` is `schedule`: it must not be `unknown`
