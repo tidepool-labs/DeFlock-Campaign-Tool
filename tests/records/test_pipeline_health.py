@@ -422,8 +422,10 @@ class CheckTests(Base):
         seal = top / "EXPORT.json"
         seal.write_text(json.dumps(manifest))
         seal.chmod(0o400)
-        top.chmod(0o500)
-        self.addCleanup(top.chmod, 0o700)
+        parents = [top / parent for parent in rel.parents]
+        for parent in parents:
+            parent.chmod(0o500)
+            self.addCleanup(parent.chmod, 0o700)
         (export / "current").symlink_to(Path("exports") / name)
 
         # Simulate the separate service UID; independent of test runner privileges.
@@ -438,6 +440,13 @@ class CheckTests(Base):
             self.assertEqual(check()["reason_code"], "release_links_expired")
             self.assertNotIn("CANARY", json.dumps(check()))
             self.assertEqual(check(dict(latest, run_id="run_old"))["state"], "unknown")
+            for parent in parents:
+                with self.subTest(directory=parent.relative_to(top)):
+                    parent.chmod(0o700)
+                    try:
+                        self.assertEqual(check()["state"], "unknown")
+                    finally:
+                        parent.chmod(0o500)
             (top / rel).chmod(0o600)
             self.assertEqual(check()["state"], "unknown")
             (top / rel).write_bytes(raw + b" ")

@@ -86,22 +86,28 @@ def sealed_release_register(root, run_id, cap):
                 _need(len(raw) <= limit, "export_oversize")
                 return raw
 
+            def sealed_dir(fd):
+                info = os.fstat(fd)
+                _need(_private_dir(info) and stat.S_IMODE(info.st_mode) == 0o500, "export_unsafe")
+                return fd
+
             _need(os.path.isabs(root), "export_root_unsafe")
             base = keep(aq._open_chain(root))
             _need(_private_dir(os.fstat(base)), "export_root_unsafe")
             target = os.readlink("current", dir_fd=base)
             match = LINK.fullmatch(target)
             _need(match and match[1][17:] == run_id, "export_run_mismatch")
-            top = keep(ce._open_chain(base, target.split("/")))
-            info = os.fstat(top)
-            _need(_private_dir(info) and stat.S_IMODE(info.st_mode) == 0o500, "export_unsafe")
+            top = sealed_dir(keep(ce._open_chain(base, target.split("/"))))
             manifest = aq._strict_load(member(top, ce.MANIFEST, MAX_MANIFEST), "export_manifest_invalid")
             _need(manifest["schema"] == ce.SCHEMA and manifest["run_id"] == run_id and
                   PROJECT_ID.fullmatch(manifest["source_project_id"]), "export_manifest_invalid")
             dirs = ["run-outputs", run_id, "outcomes"]
             name = "release-links.json"
             digest = manifest["files"]["/".join([*dirs, name])]
-            data = member(keep(ce._open_chain(top, dirs)), name, cap)
+            parent = top
+            for part in dirs:
+                parent = sealed_dir(keep(ce._open_dir(parent, part)))
+            data = member(parent, name, cap)
             _need(hashlib.sha256(data).hexdigest() == digest and os.readlink("current", dir_fd=base) == target,
                   "export_changed")
             return data
