@@ -637,7 +637,7 @@ schedule_snapshot_step() {
   if PYTHONPATH="$ENGINE_DIR" "$TIMEOUT" -k "$KILL_AFTER" "$ss_secs" "$HOST_PYTHON" -B \
       -m campaign_tool.records.schedule_snapshot --reports "$TARGET_DIR/reports" </dev/null 9>&- |
       PYTHONPATH="$ENGINE_DIR" "$TIMEOUT" -k "$KILL_AFTER" "$ss_secs" "$HOST_PYTHON" -B \
-      -m campaign_tool.records.schedule_snapshot --out "$TARGET_DIR/schedule-snapshot.json" 9>&-; then
+      -m campaign_tool.records.schedule_snapshot --out "$TARGET_DIR/schedule-snapshot-v2.json" 9>&-; then
     log "schedule snapshot installed"
   else
     log "schedule snapshot FAILED; previous evidence kept; run status unchanged"

@@ -144,9 +144,15 @@ class SnapshotTests(Base):
 
 class SnapshotWrapperTests(rt.RuntimeHarness):
     def test_wrapper_installs_host_evidence_without_container_exec_and_preserves_it_on_failure(self):
+        self.target_dir.mkdir(parents=True, exist_ok=True)
+        legacy = self.target_dir / "schedule-snapshot.json"
+        legacy.write_text(json.dumps({"schema": ss.SCHEMA, "generated_at": NOW.isoformat(), "runs": []}))
+        preimage = legacy.read_bytes()
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
-        path = self.target_dir / "schedule-snapshot.json"
+        self.assertEqual(legacy.read_bytes(), preimage)
+        path = self.target_dir / "schedule-snapshot-v2.json"
+        self.assertEqual(json.loads(path.read_bytes())["schema"], ss.BOUND_SCHEMA)
         self.assertEqual(json.loads(path.read_text())["runs"], [])  # TEST runs cannot satisfy LIVE's calendar
         self.assertIn("schedule snapshot installed", self.log())
         self.assertFalse(any(call.startswith("exec ") for call in self.calls()))
