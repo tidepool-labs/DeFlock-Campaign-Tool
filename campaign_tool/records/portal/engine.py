@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Protocol
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
+from .notice import DOCUMENT_LINK
 from .policy import PortalError, url_parts
 from .store import check_hash, digest_bytes, identifier
 
@@ -118,11 +119,28 @@ def archive_check(path, limits):
         raise PortalError("archive_invalid") from None
 
 
+NEXTREQUEST_SUFFIX = ".nextrequest.com"
+
+
+def document_download_url(url):
+    """A NextRequest notice link /documents/<item>?token=... opens an HTML viewer page; the document bytes are
+    at /documents/<item>/download with the same query (it redirects to the provider's object host). Both paths
+    are the same queue item (DOCUMENT_LINK). Every other URL is fetched unchanged."""
+    parts = urlsplit(url)
+    match = DOCUMENT_LINK.fullmatch(parts.path)
+    if (match and (parts.hostname or "").endswith(NEXTREQUEST_SUFFIX)
+            and parts.path == f"/documents/{match.group(1)}"):
+        return urlunsplit(parts._replace(path=parts.path + "/download"))
+    return url
+
+
 def _download(queue, item, approval, egress, transport, limits, evidence, wall, mono,
               *, kind=PayloadKind.DOCUMENT, budget=None, approval_loader=None):
     if type(kind) is not PayloadKind or kind is PayloadKind.COLLECTION_PAGE and item["request_id"] != COLLECTION_REQUEST:
         raise PortalError("payload_kind_mismatch")
     url = item["last_url_private"]
+    if kind is PayloadKind.DOCUMENT:
+        url = document_download_url(url)
     if hasattr(transport,"for_origin"):
         transport=transport.for_origin(item["host"])
     # fetch_queue already sampled the item start for the shared run budget.
