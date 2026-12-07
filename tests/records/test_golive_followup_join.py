@@ -38,16 +38,21 @@ class Join(tcs.Panel):
                                              ("unplaced", "reminder-no-response", None),
                                              ("stale", "reminder-no-response", "placed")):
             self.ids[key] = self.add(kind, state)
+        for key, evidence in (("import_label", {"source": "terra-import", "followup_kind": "reminder-promised-date"}),
+                              ("import_plain", {"source": "terra-import"}),
+                              ("import_forged", {"source": "test", "followup_kind": "reminder-no-response"}),
+                              ("import_badlabel", {"source": "terra-import", "followup_kind": "reply-extension"})):
+            self.ids[key] = self.add("correspondence-draft", "placed", evidence)
         aq.edit(self.live, self.ids["stale"], "op", "edited after placement")  # revision 0 placed, queue now at 1
         path = self.live / "approvals" / mail_drafts.JOURNAL
         path.write_text("".join(json.dumps({"schema": mail_drafts.SCHEMA, "at": "2026-11-10T15:00:00Z", "message_id": MSGID,
                                             "folder": FOLDER, **row}) + "\n" for row in self.journal))
 
-    def add(self, kind, state):
+    def add(self, kind, state, evidence=None):
         self.n += 1
         row = aq.add_draft(self.live, item_id="%064x" % (100 + self.n), kind=kind, agency_id="caltrans",
-                           request_id="req-%d" % self.n, body="%s %d" % (BODY, self.n), evidence={"source": "test"},
-                           source_run_id=RUN)
+                           request_id="req-%d" % self.n, body="%s %d" % (BODY, self.n),
+                           evidence=evidence or {"source": "test"}, source_run_id=RUN)
         if state:
             self.journal.append({"queue_id": row["id"], "revision": row["revision"], "state": state})
         return row["id"]
@@ -87,6 +92,22 @@ class Pass(Join):
         code, text = self.run_cli(name, "reminder", 0)
         self.assertEqual(code, 0)
         self.assertTrue(text.startswith("PASS ") and self.manifest_digest(name) in text, text)
+
+    def test_labelled_imported_followup_passes_as_correspondence_draft(self):
+        # Bug: an operator-checked follow-up imported with its bound label is refused, or is reported as another kind.
+        name = self.make_export()
+        code, text = self.run_cli(name, "import_label", 0, "--json")
+        found = json.loads(text)
+        self.assertEqual((code, found["code"], found["kind"], found["state"]), (0, None, "correspondence-draft", "placed"))
+
+
+class ImportRefusals(Join):
+    def test_unlabelled_forged_or_wrongly_labelled_import_is_not_a_followup(self):
+        # Bug: any imported letter counts, a label outside the import evidence counts, or a reply label counts.
+        name = self.make_export()
+        for key in ("import_plain", "import_forged", "import_badlabel"):
+            with self.subTest(key):
+                self.assertIn("kind=correspondence-draft", self.refused(name, key, 0, "FOLLOWUP_NOT_FOLLOWUP_KIND"))
 
 
 class Refusals(Join):

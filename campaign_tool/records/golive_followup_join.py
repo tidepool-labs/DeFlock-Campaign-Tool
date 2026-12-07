@@ -6,7 +6,9 @@ prints their SHA-256 with every result, so a freshness check and a signoff cite 
 mail-draft bytes parsed for the join are hashed against that same manifest, so a file swapped only while being read is
 refused. A nonzero placement count is not provenance and a reply or first request is not a follow-up: the pair must be a
 queue row of a follow-up kind (reminder, formal notice or engine follow-up) AND have a mail-draft row in the Drafts
-mailbox (placed / found_existing) in that same export.
+mailbox (placed / found_existing) in that same export. An operator-checked imported correspondence draft counts as a
+follow-up kind only when its bound import evidence labels it one (``draft_import.FOLLOWUP_KINDS``); its kind is still
+reported as ``correspondence-draft``.
 
 Read-only on the export; it never opens the live project or the mailbox and prints no draft text, address or subject,
 only ids, kind, state and digests. A PASS is machine-valid evidence for a reviewer, not a semantic acceptance.
@@ -27,7 +29,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from . import approval_queue as aq, console_export as ce, console_snapshot as cs, draft_templates, followup_clock, golive_record, mail_drafts
+from . import approval_queue as aq, console_export as ce, console_snapshot as cs, draft_import, draft_templates, followup_clock, golive_record, mail_drafts
 
 STAGE = "14"
 ENGINE_FOLLOWUP = "followup-playbook"
@@ -137,7 +139,10 @@ def _decide(queue, drafts, queue_id, revision):
     if not exact:  # the id exists only at another revision: this one is superseded (or not reached)
         return "FOLLOWUP_REVISION_MISMATCH", None, None
     kind = exact[0].get("kind")
-    if kind not in FOLLOWUP_KINDS:  # first request, reply, non-mail decision, anything else
+    evidence = exact[0].get("evidence")
+    labelled = (kind == draft_import.KIND and type(evidence) is dict and evidence.get("source") == "terra-import"
+                and evidence.get("followup_kind") in draft_import.FOLLOWUP_KINDS)
+    if kind not in FOLLOWUP_KINDS and not labelled:  # first request, reply, non-mail decision, anything else
         return "FOLLOWUP_NOT_FOLLOWUP_KIND", kind, None
     mine = [d for d in drafts if d["queue_id"] == queue_id]
     placed = [d for d in mine if d["revision"] == revision]
