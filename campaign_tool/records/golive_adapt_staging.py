@@ -75,7 +75,7 @@ def _released(con, target, proposal_id, version):
 def _read(path):
     try:
         return publish._read(path, optional=True)
-    except publish.PublishError:
+    except (publish.PublishError, OSError):  # publish._read raises PermissionError and other OSErrors directly
         raise Refused(UNAVAILABLE) from None
 
 
@@ -116,7 +116,11 @@ def assess(root, staging, proposal_id, now):
     now = (now if now.tzinfo else now.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
     root = Path(os.path.abspath(root))
     target = Path(os.path.abspath(staging))  # publish journals str(abspath) of the staging target
-    if any((folder / SANDBOX_MARKER).exists() for base in (root, target) for folder in (base, *base.parents)):
+    try:
+        sandboxed = any((folder / SANDBOX_MARKER).exists() for base in (root, target) for folder in (base, *base.parents))
+    except OSError:
+        raise Refused(UNAVAILABLE) from None
+    if sandboxed:
         raise Refused(SANDBOX)
     if not isinstance(proposal_id, str) or not _PROPOSAL.fullmatch(proposal_id):
         raise Refused(UNAVAILABLE)

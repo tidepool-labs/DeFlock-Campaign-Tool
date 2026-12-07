@@ -131,6 +131,23 @@ class StagingAdapterTests(unittest.TestCase):
         self.assertEqual(row["stage"], "17")
         self.assertEqual(err.getvalue(), ga.NOT_PUBLISHED + "\n")
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads mode-000 files")
+    def test_main_refuses_an_os_read_error_without_a_traceback_or_path(self):
+        # Bug caught: an unreadable current.json or content file escaping as a traceback (exit 1) that prints the path.
+        self.stage_and_withdraw()
+        args = ["--root", str(self.root), "--staging", str(self.staging), "--proposal", self.proposal]
+        for unreadable in (self.staging / "current.json", self.staging / "content"):
+            mode = unreadable.stat().st_mode
+            os.chmod(unreadable, 0)
+            try:
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    self.assertEqual(ga.main(args), 2)
+            finally:
+                os.chmod(unreadable, mode)
+            self.assertEqual((out.getvalue(), err.getvalue()), ("", ga.UNAVAILABLE + "\n"))
+            self.assertNotIn(str(self.base), err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
