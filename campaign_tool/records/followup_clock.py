@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import approval_queue, draft_templates, followup_advisories
+from . import approval_queue, campaign_config, draft_templates, followup_advisories
 from .intake.folder import secure_open
 from .ledger.store import checked_path
 
@@ -424,13 +424,13 @@ def clock_table(register, settings, queue_rows, timeline=None, *, as_of):
     return sorted(out, key=order)
 
 
-def _render(candidate, register, run_id):
+def _render(candidate, register, run_id, signoff=draft_templates.SIGNOFF):
     row = candidate["row"]
     body = draft_templates.render_followup(
         candidate["kind"], agency=row["agency"], request_id=row["request_id"], asked=row.get("asked") or "",
         request_date=row.get("request_date"), clock_kind=candidate["clock_kind"], clock_date=candidate["clock_date"],
         deadline=row.get("deadline") or {}, limits=register.get("limits") or [], as_of=register["as_of"],
-        signature=candidate.get("signature"), reminder_date=candidate.get("reminder_date"))
+        signature=candidate.get("signature"), reminder_date=candidate.get("reminder_date"), signoff=signoff)
     evidence = {"source": "register", "run_id": run_id, "agency_key": candidate["agency_key"],
                 "request_id": candidate["request_id"], "clock_kind": candidate["clock_kind"],
                 "clock_date": candidate["clock_date"], "register_sources": row.get("sources", [])}
@@ -467,6 +467,7 @@ def queue_followups(project, run_id):
         return dict(summary, register_missing=True)
     settings = load_settings(project)
     summary["settings_invalid"] = settings["invalid"]
+    signoff = campaign_config.load(project).signoff  # invalid campaign.json refuses; it never defaults
     queue_rows = approval_queue.load_queue(project)
     waiting = tie_candidates(project)
     summary["tie_evidence_unavailable"] = waiting is None
@@ -474,7 +475,7 @@ def queue_followups(project, run_id):
     summary.update(counts)
     have = {r["id"]: r for r in queue_rows}
     for candidate in candidates:
-        body, evidence = _render(candidate, register, run_id)
+        body, evidence = _render(candidate, register, run_id, signoff)
         qid = approval_queue.draft_id(candidate["item_id"], candidate["kind"])
         old = have.get(qid)
         if old is None:  # Advice for a NEW draft only; the letter is never edited and old rows are never rescanned.

@@ -379,8 +379,8 @@ class EngineTests(Base):
         real = followup_drafter.draft
         plain = {}
 
-        def draft(*args):
-            out = real(*args)
+        def draft(*args, **kwargs):
+            out = real(*args, **kwargs)
             plain.setdefault("body", out["body"])
             return dict(out, body=out["body"] + "\n" + mixed)
         self.build_ledger()
@@ -396,7 +396,7 @@ class EngineTests(Base):
         self.assertEqual(row["status"], "pending")
         limits = row["evidence"]["limits"]
         self.assertTrue("(intent)" in limits[0] and "former_cpra_citation" in limits[-1], limits)
-        with mock.patch.object(fe.followup_drafter, "draft", lambda *a: dict(real(*a), body="Please send the logs.")):
+        with mock.patch.object(fe.followup_drafter, "draft", lambda *a, **k: dict(real(*a, **k), body="Please send the logs.")):
             again = fe.run(self.project, "r1", apply=True)
         self.assertEqual((again["queued"], again["duplicate"]), (0, 1))
         self.assertEqual(self.queued(), [row])

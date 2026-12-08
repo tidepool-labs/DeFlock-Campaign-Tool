@@ -99,7 +99,10 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(bad["status"], "needs edit")
         self.assertIn("banned phrase", bad["needs_edit"])
         missing = make(requester=None)
-        self.assertIn("unfilled placeholder", missing["needs_edit"])
+        # AGE-2087: no requester -> the letter is signed with the campaign sign-off, not a placeholder
+        self.assertNotIn("unfilled placeholder", missing["needs_edit"])
+        self.assertIn("\n\nDeFlockSLO\n", missing["body"])
+        self.assertNotIn("[EDIT ME: requester", missing["body"])
 
 
 class RefusalTests(unittest.TestCase):

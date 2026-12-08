@@ -134,7 +134,7 @@ def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=
     out += ["", "Please state, for each item, whether records are produced (naming the files), withheld (with the basis),"
             " not located (naming the systems searched) or not searched, and confirm the date range you produced.", ""]
     out += list(plan.get("closing", []))
-    out += ["", requester or EDIT.format("requester name and contact"), "", FOOTER]
+    out += ["", requester or draft_templates.SIGNOFF, "", FOOTER]
     body = "\n".join(out) + "\n"
 
     lint = pb.lint(book, body)

@@ -117,8 +117,11 @@ class GateTests(unittest.TestCase):
 
     def test_unresolved_recipient_contact_and_sender_mark_needs_edit(self):
         out = fd.draft(self.book, make())
-        for inner in ("recipient and contact; not taken from the record", "contact", "name"):
+        for inner in ("recipient and contact; not taken from the record", "contact"):
             self.assertIn(inner, out["unfilled"])
+        self.assertNotIn("name", out["unfilled"])  # AGE-2087: no sender -> signed with the campaign sign-off
+        self.assertIn("Thank you,\n\nDeFlockSLO\n", out["body"])
+        self.assertIn("Thank you,\n\nCedar Civic\n", fd.draft(self.book, make(), signoff="Cedar Civic")["body"])
         self.assertEqual(out["status"], "needs edit")
         ready = fd.draft(self.book, make(recipient="Records Unit", contact="Ms. A", sender="Project",
                                          slots={"policy_section": "Policy 1"}))

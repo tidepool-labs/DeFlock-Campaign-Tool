@@ -42,6 +42,7 @@ neutral defaults (display name "Records project", `us-ca`, no SLO text).
 | `public_base_url` | https, host only (no path, query, userinfo) | none |
 | `records_mailbox_label` | 1-80 printable chars, trimmed | none |
 | `timezone` | as above | `America/Los_Angeles` |
+| `signoff` | 1-80 printable chars, trimmed; the name every records letter draft is signed with | `DeFlockSLO` |
 
 `public_base_url` grammar (syntax only; nothing is resolved or fetched, and private or loopback hosts are not
 thereby authorized): `https://` plus a host with an optional `:port` and an optional single trailing `/`. The host is
