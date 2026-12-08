@@ -313,6 +313,25 @@ class UnmatchedTests(unittest.TestCase):
         self.assertNotIn("TEXT-SENTINEL", raw)
         self.assertEqual(self.cands(named), [])  # the ledger alone (no text) is unchanged
 
+    def test_document_text_never_overrides_portal_evidence(self):
+        # Portal evidence that gives no suggestion (two hosts, a current item without its receipt) is a veto, not a
+        # missing source: the text reference must not be offered on the ordinary collect path.
+        self.refs(req_a="REF-2041-001")
+        two_hosts, _ = self.document(["Re: REF-2041-001"], "caltrans", status="hinted")
+        self.portal_item(two_hosts, "a.example", item="item-a")
+        self.portal_item(two_hosts, "b.example", item="item-b")
+        bare, _ = self.document(["Re: REF-2041-001"], "caltrans", status="hinted")
+        with store.ledger(self.database) as con:
+            con.execute("INSERT INTO portal_items(id,portal_host,request_id,item_id,retrieval_status,original_sha256) "
+                        "VALUES('bare','a.example','opaque-request','item-c','received',?)", (bare,))
+            con.commit()
+        local, _ = self.document(["Re: REF-2041-001"], "caltrans", status="hinted")
+        self.assertEqual(self.run_outputs()[0], 0)
+        got = {e["message_sha256"]: e["candidates"]
+               for e in json.loads((self.outcomes() / "unmatched-messages.json").read_text())["messages"]}
+        self.assertEqual((got[two_hosts], got[bare]), ([], []))
+        self.assertEqual([c["request_id"] for c in got[local]], ["req-a"])
+
     def mail(self, mid, sha, subject, **over):
         data = {"schema": "verified-eml-headers-v1", "source_original_sha256": sha, "parser_defects": [],
                 "fields": [["From", "Clerk <a@mail.unknown.example.invalid>"], ["Subject", subject]]}

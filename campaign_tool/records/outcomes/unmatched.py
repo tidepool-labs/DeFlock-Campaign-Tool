@@ -325,6 +325,12 @@ def _document_text(db, processing, sha):
     return "\n".join(u["text"] for u in units) or None
 
 
+def _portal_evidence(db, sha):
+    """Any portal receipt or current portal item for this original, even one that yields no suggestion (a veto)."""
+    return db.execute("SELECT 1 FROM occurrences WHERE kind='portal' AND original_sha256=? UNION ALL "
+                      "SELECT 1 FROM portal_items WHERE original_sha256=? LIMIT 1", (sha, sha)).fetchone() is not None
+
+
 def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True, text=None):
     """Rank exact Subject references first, then registered requests of the one attributable agency.
 
@@ -363,7 +369,7 @@ def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True,
         if not agency_id and not mail:
             agency_id = _portal_source_agency(db, message_sha256)
             why = "downloaded from this agency's records portal"
-            if not agency_id and text:
+            if not agency_id and text and not _portal_evidence(db, message_sha256):
                 found = _references(db, text, "document text")
                 return list(found.values())[:MAX_CANDIDATES] if len({c["agency_id"] for c in found.values()}) == 1 else []
     if not agency_id:
