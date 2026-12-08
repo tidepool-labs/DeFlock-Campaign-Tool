@@ -48,8 +48,9 @@ counts stay in the receipt's native accounting. Formula-bearing workbooks remain
 The pinned helper (`COMPONENT_SHA256`) also accepts, in `xl/workbook.xml` and
 `xl/styles.xml` only, the exact non-cell bookkeeping tags current Excel writes
 (markup-compatibility `AlternateContent`/`Choice`, `x15ac:absPath`,
-`xr:revisionPtr`, `x14:slicerStyles`, `x15:timelineStyles`). Any other foreign
-tag still holds as `workbook_native_part_namespace_unqualified`.
+`xr:revisionPtr`, `x14:slicerStyles`, `x15:timelineStyles`). Such a tag may
+only wrap other tags from that list. Any other foreign tag, or SpreadsheetML
+inside one, still holds as `workbook_native_part_namespace_unqualified`.
 
 Hidden/veryHidden states and the complete structural accounting remain in the
 content envelope. Boolean false review flags mean no approval granted. Native

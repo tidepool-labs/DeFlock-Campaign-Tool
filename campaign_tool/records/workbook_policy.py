@@ -16,7 +16,7 @@ from . import extraction_ledger as enrollment
 from .intake import folder
 
 POLICY = "plain-native-workbook-accounted-v1"
-COMPONENT_SHA256 = "7bacb5dc50e21cb243a2b50dbf79dbd50928c288ee5d339b2fcadd85cf915e8c"  # pragma: allowlist secret - verified source-only component digest
+COMPONENT_SHA256 = "a94b14147b0e4cc7960c288712a693c5fc9994a8052721c68f74326ecc9a9b9b"  # pragma: allowlist secret - verified source-only component digest
 MAX_PART = 16 * 1024 * 1024
 MAX_TOTAL = 64 * 1024 * 1024
 MAX_SHEETS = 1024
