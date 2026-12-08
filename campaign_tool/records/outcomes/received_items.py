@@ -58,7 +58,11 @@ PHRASES = {
         r"\bwe (?:are|hereby) extending the (?:determination|response) period\b",
         r"\bwe (?:invoke|are invoking|hereby invoke) an extension\b",
         r"\bthe (?:time|period) (?:to|for) (?:respond|response|determination) (?:is|has been) extended\b",
-        r"\bis exercising its authority under government code section 7922\.535\b[^.]{0,40}\bextend the time\b")],
+        r"\bis exercising its authority under government code section 7922\.535\b[^.]{0,40}\bextend the time\b",
+        # Sheriff-style notice: "... requires an additional 14 calendar days to make its determination". Scanned
+        # letters often break the line before "additional", so the second form matches that line on its own.
+        r"\b(?:requires?|needs?) an additional (?:14|fourteen) (?:calendar )?days\b",
+        r"\badditional (?:14|fourteen) (?:calendar )?days to (?:make|render|issue) (?:its|our|a|the) determination\b")],
     "denial": [re.compile(p, _I) for p in (
         r"\byour (?:(?:public )?records |cpra )?request (?:is|has been) denied\b",
         r"\bwe (?:deny|are denying) your (?:(?:public )?records |cpra )?request\b")],

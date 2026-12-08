@@ -125,6 +125,29 @@ class ReceivedItemsTests(unittest.TestCase):
             item = self.item(report, sha)
             self.assertEqual((item["kind"], item["kind_basis"]), ("other", {"page": None, "quote": None}), name)
 
+    def test_additional_days_extension_notice_including_a_broken_line(self):
+        # Shape of a scanned county notice: the sentence breaks before "additional", and the date follows.
+        broken = ["Re: Public Records Act Request - Acknowledgment and Notice of Extension\n"
+                  "Pursuant to Government Code section 7922.535(b) and (c)(3), the Office requires an\n"
+                  "additional 14 calendar days to make its determination regarding your request.\n"
+                  "We anticipate providing our determination on or before October 30, 2026."]
+        whole = ["The Department requires an additional 14 calendar days to respond."]
+        noise = {"asking": "Please explain why you need an additional 14 calendar days to make its determination?",
+                 "negated": "The City does not need an additional 14 days.",
+                 "ours": "Please provide the determination required by Government Code section 7922.535.",
+                 "other_count": "The Office requires an additional 30 days of logs."}
+        b, w = self.document(broken, "other")[0], self.document(whole, "other")[0]
+        noisy = {k: self.document([v], "other")[0] for k, v in noise.items()}
+        report = self.collect()
+        item = self.item(report, b)
+        self.assertEqual((item["kind"], item["kind_basis"]["page"]), ("extension", 1))
+        self.assertEqual(item["kind_basis"]["quote"],
+                         "additional 14 calendar days to make its determination regarding your request.")
+        self.assertEqual([d["date"] for d in item["deadlines"]], ["2026-10-30"])
+        self.assertEqual(self.item(report, w)["kind"], "extension")
+        for name, sha in noisy.items():
+            self.assertEqual(self.item(report, sha)["kind"], "other", name)
+
     def test_mixed_specific_kinds_and_generic_ack_precedence(self):
         mixed = self.document(["We deny your request in part.\nWe deny your request.\nThe duplication fee is $5."], "other")[0]
         ack = self.document(["We have received your request.\nWe invoke an extension."], "other")[0]
