@@ -1,4 +1,7 @@
 import importlib.util
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -14,6 +17,26 @@ class RuffChangedTest(unittest.TestCase):
 
     def test_no_diff_against_head_lists_nothing(self):
         self.assertEqual(tool.changed_python("HEAD"), [])
+
+    @unittest.skipUnless(shutil.which("ruff"), "ruff not installed")
+    def test_shallow_clone_flags_changed_file_only(self):
+        g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        with tempfile.TemporaryDirectory() as d:
+            src, clone = Path(d) / "src", Path(d) / "clone"
+            src.mkdir()
+            run = lambda *a, cwd=src: subprocess.run(a, cwd=cwd, check=True, capture_output=True)
+            run(*g, "init", "-b", "main")
+            (src / "old.py").write_text("import os\n")
+            run(*g, "add", ".")
+            run(*g, "commit", "-m", "base")
+            run(*g, "checkout", "-b", "pr")
+            (src / "new.py").write_text("import sys\n")
+            run(*g, "add", ".")
+            run(*g, "commit", "-m", "pr")
+            run("git", "clone", "--depth=1", "--branch", "pr", f"file://{src}", str(clone), cwd=d)
+            run("git", "fetch", "--no-tags", "--depth=1", "origin", "+main:refs/remotes/origin/main", cwd=clone)
+            self.assertEqual(tool.changed_python("origin/main", clone), ["new.py"])
+            self.assertNotEqual(tool.main(["x", "origin/main"], clone), 0)
 
 
 if __name__ == "__main__":
