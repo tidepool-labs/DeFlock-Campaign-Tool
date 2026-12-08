@@ -133,7 +133,10 @@ class ReceivedItemsTests(unittest.TestCase):
                   "We anticipate providing our determination on or before October 30, 2026."]
         whole = ["The Department requires an additional 14 calendar days to respond."]
         noise = {"asking": "Please explain why you need an additional 14 calendar days to make its determination?",
-                 "negated": "The City does not need an additional 14 days.",
+                 "negated": "The City does not need an additional 14 days to respond.",
+                 "negated_broken": "The Office does not require an\n"
+                                   "additional 14 calendar days to make its determination regarding your request.",
+                 "same_count_unrelated": "The Office requires an additional 14 days of logs for the audit.",
                  "ours": "Please provide the determination required by Government Code section 7922.535.",
                  "other_count": "The Office requires an additional 30 days of logs."}
         b, w = self.document(broken, "other")[0], self.document(whole, "other")[0]
