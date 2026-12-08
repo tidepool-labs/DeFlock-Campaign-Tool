@@ -199,7 +199,7 @@ class FA34OcrPageUniqueTests(unittest.TestCase):
         blocked = evidence.page(6, "blocked", status="ocr_blocked")
         with evidence.installed(), self.assertRaises(enrollment.ExtractionBindingError) as caught:
             bind([single, blocked])
-        self.assertEqual(str(caught.exception), "ocr_page_not_accepted:ocr_blocked")
+        self.assertEqual(str(caught.exception), "ocr_page_not_accepted")
         # So is the receipt-set binding: entries must name exactly the enrolled receipt ids.
         evidence.reads.clear()
         self.refused(evidence, BINDING, [single], ocr_ids=sorted([single["receipt_id"], digest("other")]))

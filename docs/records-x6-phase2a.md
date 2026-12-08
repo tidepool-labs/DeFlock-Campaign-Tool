@@ -79,7 +79,7 @@ S13: mixed-document denominator/order, unchanged native provenance, selective
 replacement and AWAITING_OCR when OCR is disabled.
 
 S14: independent installed PDF reparse agreement and exact skipped-receipt
-consumer/validator refusal, including ocr_page_not_accepted:skipped_machine_text.
+consumer/validator refusal, including ocr_page_not_accepted (page status skipped_machine_text).
 
 S15: policy/probe-versioned isolated output identities and readers, native
 admission identity, route-budget agreement, new-policy reuse/restart/

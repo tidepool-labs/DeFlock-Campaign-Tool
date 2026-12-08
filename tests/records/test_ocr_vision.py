@@ -168,7 +168,7 @@ class VisionFallbackTests(unittest.TestCase):
         self.assertIn("ocr_pages_blocked", [issue["code"] for issue in result["issues"]])
         enrolled = self.enroll(source, receipt)
         self.h.install()
-        with self.assertRaisesRegex(enrollment.ExtractionBindingError, "ocr_page_not_accepted:blocked"):
+        with self.assertRaisesRegex(enrollment.ExtractionBindingError, "^ocr_page_not_accepted$"):
             self.h.validator.evidence(enrolled["import_id"])
 
     def test_vision_off_by_default(self):
