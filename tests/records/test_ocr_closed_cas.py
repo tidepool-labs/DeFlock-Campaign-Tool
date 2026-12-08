@@ -55,6 +55,19 @@ class ClosedOCRTests(unittest.TestCase):
         self.assertTrue(self.h.test_runner.promote(self.h.subject,'extract',packet)['reused'])
         self.assertEqual(self.h.stages.counts(self.h.database)['verified_seven_stage_complete'],0)
 
+    def test_acceptance_reads_aggregate_evidence_beyond_the_single_file_bound(self):
+        # Scanned PDFs carry about 1.3-1.7 MiB of OCR assets per page: live, a 75-page scan enrolled 123 MiB of artifacts.
+        # The aggregate budget is enrollment's (what enrolled can be accepted), not the 64 MiB single-file bound.
+        self.assertEqual(validation.MAX_ACCEPT_ARTIFACTS, enrollment.MAX_TOTAL)
+        self.assertGreater(validation.MAX_ACCEPT_ARTIFACTS, 123 * 1024 * 1024)
+        total = sum(len(raw) for raw in self.artifacts.values())
+        with patch.object(validation, 'MAX_ACCEPT_ARTIFACTS', total):
+            content, original, coverage = self.h.validator.evidence(self.h.enrolled['import_id'])
+        self.assertEqual(original['sha256'], self.h.subject)
+        with patch.object(validation, 'MAX_ACCEPT_ARTIFACTS', total - 1):
+            with self.assertRaisesRegex(ValueError, 'invalid_evidence_size'):
+                self.h.validator.evidence(self.h.enrolled['import_id'])
+
     def test_version_mismatch_is_held_without_rewriting_history(self):
         # A metadata revision cannot silently reuse an older import identity.
         with self.h.store.ledger(self.h.database, readonly=True) as con:

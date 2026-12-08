@@ -29,6 +29,9 @@ MAX_CONTENT = 4 * 1024 * 1024
 # intake, enrollment and OCR already handle them, so acceptance uses the same 64 MiB bound as its aggregate evidence.
 MAX_ACCEPT_SOURCE = 64 * 1024 * 1024
 MAX_ACCEPT_EVIDENCE = 64 * 1024 * 1024
+# All artifacts of one import are read into memory together. OCR page assets of a scanned PDF run about 1.3-1.7 MiB
+# per page, so a 75-page scan carries over 64 MiB. Acceptance uses enrollment's aggregate bound: what enrolled fits.
+MAX_ACCEPT_ARTIFACTS = enrollment.MAX_TOTAL
 MAX_ACCEPT_PAGES = 256
 TEXT_FORMS = frozenset(("txt", "md", "log", "rst"))
 REPARSE_FORMS = frozenset(("eml", "msg", "docx"))
@@ -438,7 +441,7 @@ class _InstalledExtractionValidator:
             require(all(name.split(":")[1] in vision_ids for name in artifact_refs if name.startswith("vision_asset:")),
                     "vision_closure_asset_set_mismatch")
             artifacts = {}
-            budget = MAX_ACCEPT_EVIDENCE
+            budget = MAX_ACCEPT_ARTIFACTS
             for name, ref in artifact_refs.items():
                 require(isinstance(ref, dict) and set(ref) == {"sha256", "path", "bytes"}, "artifact_shape")
                 digest = enrollment.checked_sha(ref["sha256"])
