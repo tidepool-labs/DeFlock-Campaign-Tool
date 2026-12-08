@@ -93,7 +93,7 @@ empty/unknown coverage, dropped/reordered/changed lines and parser-version drift
 are rejected.
 
 Text-bearing PDF: re-run the installed existing extraction route in a private
-scratch directory, with its subprocess resource limits and a fixed 20-second
+scratch directory, with its subprocess resource limits and a fixed 120-second
 bound. Independently compare all pages/units, exact parser/runtime identity, page
 hashes and count. Missing/blank/OCR/error pages, partial output, changed content
 and unknown runtime version are rejected. Text extraction does not establish
@@ -149,7 +149,7 @@ timeout, the refusal names the timeout instead of reporting an incomplete repars
 
 | Reparse | Fixed bound | Timeout refusal | Other (unchanged) refusal |
 | --- | --- | --- | --- |
-| PDF (native and OCR-backed) | 20 s | `installed_pdf_reparse_timeout` | `installed_pdf_reparse_incomplete` |
+| PDF (native and OCR-backed) | 120 s | `installed_pdf_reparse_timeout` | `installed_pdf_reparse_incomplete` |
 | `eml`, `msg`, `docx` | 60 s | `installed_reparse_timeout` | `installed_reparse_incomplete` |
 | Qualifying workbook | 60 s | `installed_workbook_reparse_timeout` | `installed_workbook_reparse_mismatch` |
 

@@ -728,7 +728,7 @@ class ReparseTimeoutTests(unittest.TestCase):
 
     def test_pdf_reparse_timeout_is_distinct_and_leaves_extract_unaccepted(self):
         self.actual(pdf=True); self.install(); self.runner()
-        self.reparse_error(self.TIMEOUT, "installed_pdf_reparse_timeout", "pdf", 20)
+        self.reparse_error(self.TIMEOUT, "installed_pdf_reparse_timeout", "pdf", 120)
         self.assert_unaccepted()
 
     def test_pdf_real_route_child_timeout_is_converted_without_waiting(self):
@@ -737,7 +737,7 @@ class ReparseTimeoutTests(unittest.TestCase):
         with patch.object(routes, "run_bounded", side_effect=subprocess.TimeoutExpired(["synthetic"], 20)) as child:
             with self.assertRaisesRegex(enrollment.ExtractionBindingError, "^installed_pdf_reparse_timeout$"):
                 self.validator.evidence(self.enrolled["import_id"])
-        self.assertEqual(child.call_args[0][1], 20)
+        self.assertEqual(child.call_args[0][1], 120)
         self.assert_unaccepted()
 
     def test_pdf_non_timeout_incomplete_keeps_previous_refusal(self):
@@ -745,12 +745,12 @@ class ReparseTimeoutTests(unittest.TestCase):
         decoder = {"status": "blocked", "issues": [{"code": "decoder_unavailable_or_failed", "owner": "runtime", "exit_code": 1}]}
         malformed = {"status": "blocked", "issues": [{"code": "invalid_or_bounded_parser_output", "owner": "runtime"}]}
         for replacement in (decoder, malformed):
-            self.reparse_error(replacement, "installed_pdf_reparse_incomplete", "pdf", 20)
+            self.reparse_error(replacement, "installed_pdf_reparse_incomplete", "pdf", 120)
         def lying(result):
             result = dict(result)
             result["issues"] = [{"code": "extraction_timeout", "owner": "runtime"}]
             return result
-        self.reparse_error(lying, "installed_pdf_reparse_incomplete", "pdf", 20)  # complete + timeout-looking issue
+        self.reparse_error(lying, "installed_pdf_reparse_incomplete", "pdf", 120)  # complete + timeout-looking issue
         self.assert_unaccepted()
 
     def test_receipt_claim_cannot_force_timeout_code(self):

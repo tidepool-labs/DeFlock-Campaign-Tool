@@ -145,8 +145,9 @@ not released (a reset would not free it) and is counted as `held_by_other_code`.
 `--max N` (1-25) takes the first N, so a second call releases the next ones.
 
 `--code EXTRACT_NOT_ACCEPTED` releases only refusals whose detail an engine fix to the OCR receipt or page
-check, or to the acceptance source bound or evidence total, can clear on a fresh parse (`RECHECKABLE`:
-`ocr_receipt_unverified`, `source_acceptance_limit`, `invalid_evidence_size`). Such a refusal holds whatever
+check, or to the acceptance source bound, evidence total or PDF reparse bound, can clear on a fresh parse (`RECHECKABLE`:
+`ocr_receipt_unverified`, `source_acceptance_limit`, `invalid_evidence_size`, `installed_pdf_reparse_timeout`). Such a
+refusal holds whatever
 its count, so a reset would free nothing: `release` sets that alert's `state` to `resolved` instead (only
 the state; count, `last_seen` and the key stay). The next run parses the document again; a new refusal
 reopens the same key with count + 1 and holds it again (no endless retry). Every other refusal detail is

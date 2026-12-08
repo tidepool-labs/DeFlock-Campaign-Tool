@@ -472,7 +472,7 @@ class Phase1ToOCRStageTests(stage_fixtures.ExtractStageCase):
         # The native parse child gets min(budget, 600) (extraction_routes keeps its 1..600 bound).
         self.assertEqual(set(parses), {600})
         # The validator re-parses with its own fixed bounds, independent of --document-timeout.
-        self.assertLessEqual(set(reparses), {20, 60})
+        self.assertLessEqual(set(reparses), {120, 60})
 
     def test_document_timeout_bounds_tesseract_only_ocr(self):
         """T6-timeout D6: Tesseract only: each page child gets --ocr-page-timeout, no vision call."""
@@ -483,7 +483,7 @@ class Phase1ToOCRStageTests(stage_fixtures.ExtractStageCase):
         self.assertEqual(runner.calls, ["pdftoppm", "tesseract"])
         self.assertEqual(runner.timeouts, [180, 180])
         self.assertEqual(set(parses), {600})
-        self.assertLessEqual(set(reparses), {20, 60})
+        self.assertLessEqual(set(reparses), {120, 60})
 
 
 class TimedRunner(Runner):
