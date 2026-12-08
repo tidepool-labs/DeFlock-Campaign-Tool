@@ -336,7 +336,7 @@ def _validate_receipt(receipt: dict, identity: dict, directory: Path) -> tuple[s
         if (not isinstance(evidence, dict) or not _exact_page(evidence.get('page'))
                 or evidence.get('source_sha256') != identity['source_sha256']
                 or evidence.get('page') != identity['page'] or evidence.get('policy') != pdf_eligibility.POLICY
-                or evidence.get('probe') != pdf_eligibility.PROBE
+                or evidence.get('probe') not in pdf_eligibility.ACCEPTED_PROBES
                 or (receipt['status'] == 'skipped_machine_text' and evidence.get('decision') != 'native_sufficient')):
             raise ValueError('ocr_eligibility_binding_mismatch')
     receipt_id = _hash(_json(identity))
