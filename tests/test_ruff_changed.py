@@ -16,7 +16,13 @@ class RuffChangedTest(unittest.TestCase):
         self.assertEqual(tool.RULES, "F401,F841,E9")
 
     def test_no_diff_against_head_lists_nothing(self):
-        self.assertEqual(tool.changed_python("HEAD"), [])
+        g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            (repo / "a.py").write_text("x = 1\n")
+            for a in (["init", "-b", "main"], ["add", "."], ["commit", "-m", "c"]):
+                subprocess.run([*g, *a], cwd=repo, check=True, capture_output=True)
+            self.assertEqual(tool.changed_python("HEAD", repo), [])
 
     @unittest.skipUnless(shutil.which("ruff"), "ruff not installed")
     def test_shallow_clone_flags_changed_file_only(self):
