@@ -78,9 +78,9 @@ class SocketRelease(unittest.TestCase):
                     def report(*args, **kwargs):
                         check("report")
                         return real_report(*args, **kwargs)
-                    def candidates(*args):
+                    def candidates(*args, **kwargs):
                         check("snapshot")
-                        return real_candidates(*args)
+                        return real_candidates(*args, **kwargs)
                     def fsync(*args):
                         check("receipt_fsync")
                         return real_fsync(*args)
