@@ -623,6 +623,24 @@ def _page_selectors(pages, fidelity_holds) -> tuple[tuple[int, ...] | None, froz
     return requested, frozenset(_page_selector(fidelity_holds, unique=False))
 
 
+def page_identity(page_dir: Path, identity: dict) -> dict:
+    """The receipt identity that serves this page: ``identity`` itself, or its OCR successor.
+
+    Receipts published before unresolved X6 pages were OCRed are blocked
+    ``page_eligibility_unresolved`` markers with no OCR output, and they are immutable. For such a
+    page the OCR receipt is published under a derived attempt id, and the newer receipt supersedes
+    the marker in ``current.json``. Reads only the receipt published under ``identity``.
+    """
+    try:
+        published = json.loads(_read(page_dir / _hash(_json(identity)) / "receipt.json", 1024 * 1024))
+    except FileNotFoundError:
+        return identity
+    if (not isinstance(published, dict) or published.get("status") != "blocked"
+            or published.get("blocked_reason") != "page_eligibility_unresolved"):
+        return identity
+    return {**identity, "attempt_id": "x6-ocr-" + _hash(_json(identity))[:24]}
+
+
 def extract_image_only_pages(
     intake_root: str | Path, source_sha256: str, output_root: str | Path, *,
     tool_signature: str, tools: dict | None = None, attempt_id: str = "initial",
@@ -687,10 +705,10 @@ def extract_image_only_pages(
         with _page_lock(page_dir):
             held = _hold(page_dir, source_sha256, number, number in holds)
             _reconcile_page(page_dir, source_sha256, number, output)
-            identity = {"source_sha256": source_sha256, "page": number, "version": VERSION,
-                        "tool_signature": tool_signature, "attempt_id": attempt_id,
-                        "language": language, "low_confidence": low_confidence,
-                        "fidelity_hold": held}
+            identity = page_identity(page_dir, {
+                "source_sha256": source_sha256, "page": number, "version": VERSION,
+                "tool_signature": tool_signature, "attempt_id": attempt_id,
+                "language": language, "low_confidence": low_confidence, "fidelity_hold": held})
             receipt_id = _hash(_json(identity))
             final = page_dir / receipt_id
             prior = _load_receipt(final, identity)
@@ -722,11 +740,11 @@ def extract_image_only_pages(
                 else:
                     eligibility = pdf_eligibility.probe(reader.pages[number - 1], source_sha256, number, machine_text)
                     receipt['eligibility'] = eligibility
-                    if eligibility['decision'] == 'unresolved':
-                        receipt['blocked_reason'] = 'page_eligibility_unresolved'
-                    elif eligibility['decision'] == 'native_sufficient':
+                    if eligibility['decision'] == 'native_sufficient':
                         receipt["status"] = "skipped_machine_text"
                     else:
+                        # 'ocr_required', or 'unresolved': no native-text exemption is proven, so the full page is
+                        # OCRed. Extraction admits page_eligibility_unresolved only for a page with accepted OCR text.
                         if _raster_pixels(reader.pages[number - 1]) > MAX_RASTER_PIXELS:
                             raise PageFailure("page_raster_bound")
                         page_pdf = temporary / "page.pdf"

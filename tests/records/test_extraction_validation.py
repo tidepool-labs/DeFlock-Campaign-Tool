@@ -590,21 +590,23 @@ class UnresolvedEligibilityOcrPageTests(unittest.TestCase):
                                  [(1, 1, "ok", None), (2, 1, "partial", "ocr_visual_review_required")])
                 self.assertEqual(set(stages.values()), {"pending"})
 
-    def test_unresolved_page_without_ocr_text_still_refuses(self):
-        # A fresh OCR root: the X6 per-page writer blocks the unresolved page, so no text exists
-        # and the original is refused before any import exists (unchanged by the issue gate).
+    def test_unresolved_page_on_a_fresh_ocr_root_is_ocred_and_admitted_with_hold(self):
+        # A fresh OCR root: no native-text exemption is proven, so the X6 per-page writer OCRs the unresolved page
+        # in full and the original enrolls with the visual-review hold instead of being refused.
         for index, cause in enumerate(UNRESOLVED_CAUSES):
             with self.subTest(cause=cause):
                 if index:
                     self.setUp()
                 receipt, result = self.bundle(cause, seed=False)
-                self.assertEqual(self.ocr_runner.calls, [], "an unresolved page is never rasterised")
-                self.assertEqual([(e["page"], e["status"]) for e in result["ocr_receipts"]], [(2, "blocked")])
-                with self.assertRaisesRegex(enrollment.ExtractionBindingError, "^ocr_receipt_unverified$"):
-                    self.enrolled(receipt)
+                self.assertEqual(self.ocr_runner.calls, ["pdftoppm", "tesseract"])
+                self.assertEqual([(e["page"], e["status"]) for e in result["ocr_receipts"]], [(2, "ocr_text_unreviewed")])
+                enrolled = self.enrolled(receipt)
+                self.assertIn("ocr_visual_review_required", enrolled["gaps"])
                 with self.store.ledger(self.database, readonly=True) as con:
-                    self.assertEqual(con.execute("SELECT count(*) FROM units WHERE original_sha256=?",
-                                                 (self.subject,)).fetchone()[0], 0)
+                    holds = con.execute("SELECT page_no,needs_visual_review,status,reason FROM page_state "
+                                        "WHERE original_sha256=? ORDER BY page_no", (self.subject,)).fetchall()
+                self.assertEqual([tuple(h) for h in holds],
+                                 [(1, 1, "ok", None), (2, 1, "partial", "ocr_visual_review_required")])
 
     def test_issue_gate_admits_unresolved_only_on_accepted_ocr_pages(self):
         pages = {2: {}}

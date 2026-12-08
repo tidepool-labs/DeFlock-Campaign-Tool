@@ -189,7 +189,8 @@ class Contract(unittest.TestCase):
         raw = fixture(before=b'0 0 m 10 10 l W n ')
         self.assertEqual(self.evaluate(raw)['decision'], 'unresolved')
         r, loaded, runner = self.direct(raw)
-        self.assertEqual((r['status'], r['blocked_reason'], runner.calls), ('blocked', 'page_eligibility_unresolved', []))
+        self.assertEqual((r['status'], r['eligibility']['decision']), ('ocr_text_unreviewed', 'unresolved'))
+        self.assertEqual([Path(c[0]).name for c in runner.calls], ['pdftoppm', 'tesseract'])
 
     def test_queue_skip_requires_positive_native_evidence(self):
         for raw, expected in ((fixture(), 'ocr_complete'), (fixture(image=FULL), 'ocr_failed'),

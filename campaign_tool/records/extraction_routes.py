@@ -349,13 +349,15 @@ def _ocr_receipt_published(ocr_root, pinned_sha, page, tool_signature, attempt_i
     """True when a Tesseract receipt for this page's exact identity is already published.
 
     Such a page loads from disk and runs no child. The identity mirrors ``extract.ocr``
-    (either fidelity-hold state). Should that identity ever change, this answers False and the
+    (either fidelity-hold state; ``page_identity`` maps a legacy unresolved marker to its OCR
+    successor). Should that identity ever change, this answers False and the
     page is charged its full allowance: conservative, never a shrunk timeout or an overrun.
     """
     page_dir=Path(ocr_root)/pinned_sha/f'page-{page:06d}'
     for held in (False,True):
         identity={'source_sha256':pinned_sha,'page':page,'version':page_ocr.VERSION,'tool_signature':tool_signature,
                   'attempt_id':attempt_id,'language':OCR_LANGUAGE,'low_confidence':OCR_LOW_CONFIDENCE,'fidelity_hold':held}
+        identity=page_ocr.page_identity(page_dir,identity)
         if (page_dir/page_ocr._hash(page_ocr._json(identity))/'receipt.json').is_file():return True
     return False
 

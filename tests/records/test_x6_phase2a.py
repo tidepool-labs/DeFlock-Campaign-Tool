@@ -134,6 +134,17 @@ class Phase2a(unittest.TestCase):
         self.assertEqual(runner.calls, [])
         return receipt
 
+    def unresolved(self, raw, runner=None, **options):
+        # An unresolved page proves no native-text exemption, so it is OCRed in full: never skipped, never left blocked.
+        receipt, loaded, runner = self.direct(raw, runner, **options)
+        self.assertEqual((receipt['eligibility']['decision'], receipt['eligibility']['reason']),
+                         ('unresolved', 'page_eligibility_unresolved'))
+        self.assertEqual(receipt['status'], 'ocr_text_unreviewed')
+        self.assertEqual(receipt['artifact_sha256'].keys(), set(ocr.ARTIFACTS))
+        self.assertEqual(loaded['sidecar'].decode(), first.BODY)
+        self.assertEqual([Path(c[0]).name for c in runner.calls], ['pdftoppm', 'tesseract'])
+        return receipt
+
     def test_S9_tiled_and_overlapping_union_not_bounding_rectangle(self):
         # Two partly overlapping tiles and one repeated placement: 200+200-50=350.
         placements = (b'q 20 0 0 10 0 0 cm /Im0 Do Q '
@@ -221,27 +232,54 @@ class Phase2a(unittest.TestCase):
             with self.subTest(sha=hashlib.sha256(raw).hexdigest()):
                 e = self.evaluate(raw)
                 self.assertEqual((e['decision'],e['probe_complete'],e['painted_image_present']), ('unresolved',False,None))
-                self.blocked(raw)
+                self.unresolved(raw)
                 result, runner = self.routed(raw, True)
-                self.assertNotEqual(result['pages'][0]['status'], 'ok')
-                self.assertEqual(result['pages'][0]['reason'], 'page_eligibility_unresolved')
-                self.assertEqual(runner.calls, [])
+                self.assertEqual(result['status'], 'partial')
+                self.assertEqual(result['pages'][0]['reason'], 'ocr_visual_review_required')
+                self.assertEqual(result['units'][0]['text'], first.BODY)
+                self.assertEqual([Path(c[0]).name for c in runner.calls], ['pdftoppm', 'tesseract'])
+
+    def test_legacy_unresolved_marker_is_superseded_by_an_ocr_receipt(self):
+        # Before unresolved pages were OCRed, the page got an immutable blocked marker under the default identity.
+        raw = first.fixture(before=b'0 0 m 10 10 l W n ')
+        with mock.patch.object(ocr, '_raster_pixels', side_effect=ocr.PageFailure('page_eligibility_unresolved')):
+            marker, _, _ = self.direct(raw)
+        intake, sha, output = self.last
+        self.assertEqual((marker['status'], marker['blocked_reason'], marker['identity']['attempt_id'], marker['artifact_sha256']),
+                         ('blocked', 'page_eligibility_unresolved', 'initial', {}))
+        page_dir = output / sha / 'page-000001'
+        marker_bytes = (page_dir / marker['receipt_id'] / 'receipt.json').read_bytes()
+        self.assertFalse(routes._ocr_receipt_published(output, sha, 1, 'stub 1', 'initial'))  # OCR is still owed
+        runner = repro.StubRunner(text=first.BODY)
+        receipt, = ocr.extract_image_only_pages(intake, sha, output, tool_signature='stub 1', tools=repro.TOOLS, runner=runner)
+        self.assertEqual(receipt['status'], 'ocr_text_unreviewed')
+        self.assertTrue(receipt['identity']['attempt_id'].startswith('x6-ocr-'))
+        self.assertEqual([Path(c[0]).name for c in runner.calls], ['pdftoppm', 'tesseract'])
+        self.assertEqual((page_dir / marker['receipt_id'] / 'receipt.json').read_bytes(), marker_bytes)
+        current = json.loads((page_dir / 'current.json').read_text())
+        self.assertEqual((current['receipt_id'], current['supersedes_receipt_ids']), (receipt['receipt_id'], [marker['receipt_id']]))
+        self.assertTrue(routes._ocr_receipt_published(output, sha, 1, 'stub 1', 'initial'))
+        again = repro.StubRunner(text=first.BODY)
+        repeated, = ocr.extract_image_only_pages(intake, sha, output, tool_signature='stub 1', tools=repro.TOOLS, runner=again)
+        self.assertEqual((repeated, again.calls), (receipt, []))
 
     def test_S10_missing_malformed_nonfinite_geometry_and_text_failure(self):
-        for fields in ({'/MediaBox':[0,0,0,20]}, {'/UserUnit':0}, {'/Rotate':45}):
-            self.blocked(generated(page_fields=fields))
+        for fields in ({'/UserUnit':0}, {'/Rotate':45}):
+            self.unresolved(generated(page_fields=fields))
+        # A zero-area page has no raster to OCR: it stays blocked before any child starts.
+        self.blocked(generated(page_fields={'/MediaBox':[0,0,0,20]}), reason='page_geometry_unavailable')
         for raw in (generated(forms=(b'',), form_box=(0,0,10)),
                     generated(forms=(b'',), form_box=(10,10,0,0)),
                     generated(state={'/ca':2})):
             e = self.evaluate(raw)
             self.assertEqual(e['decision'],'unresolved')
             self.assertIsNone(e['image_union_area'])
-            self.blocked(raw)
+            self.unresolved(raw)
         writer = PdfWriter()
         missing = writer.add_page(PdfReader(io.BytesIO(generated(forms=(b'',)))).pages[0])
         del missing['/Resources']['/XObject']['/Fm0']['/BBox']
         stream = io.BytesIO(); writer.write(stream)
-        self.blocked(stream.getvalue())
+        self.unresolved(stream.getvalue())
         page = PdfReader(io.BytesIO(generated())).pages[0]
         # Nonfinite numbers are invalid PDF lexical tokens, so model the parser's
         # exposed malformed numeric boundary directly, not as a pretend valid PDF.
@@ -278,7 +316,7 @@ class Phase2a(unittest.TestCase):
                 self.assertEqual(e['decision'], 'unresolved')
                 self.assertIn(reason,e['unavailable'])
                 self.assertIsNone(e['image_union_area'])
-                self.blocked(raw)
+                self.unresolved(raw)
         repeated = generated(b'/Fm0 Do /Fm0 Do ', forms=(b'q Q',), use_form=False)
         with mock.patch.object(policy, 'MAX_FORMS', 1):
             e = self.evaluate(repeated)
@@ -418,7 +456,7 @@ class Phase2a(unittest.TestCase):
                 e = self.evaluate(raw)
                 self.assertEqual((e['decision'], e['probe_complete']), ('unresolved', False))
                 self.assertIn(reason, e['unavailable'])
-                self.blocked(raw)
+                self.unresolved(raw)
 
     def test_probe2_receipts_stay_readable_and_unknown_probe_refuses(self):
         raw = generated()
