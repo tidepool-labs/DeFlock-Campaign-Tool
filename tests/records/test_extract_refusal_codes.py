@@ -6,7 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest import mock
-from campaign_tool.records import container_host, native_extract as ne, run_orchestrator
+from campaign_tool.records import container_host, holds, native_extract as ne, run_orchestrator
 from campaign_tool.records.extraction_ledger import ExtractionBindingError
 from campaign_tool.records.intake.mail_wire import MailWireError
 from campaign_tool.records.run import Pipeline
@@ -75,6 +75,23 @@ class ExtractOneBranchTests(unittest.TestCase):
         self.assertEqual((outcome, form, units, pages), (ne.NOT_ACCEPTED, 'pdf', 0, 0))
         self.assertDetail(detail, 'pdf_page_denominator_missing', None, 'binding_error')
         self.assertEqual(pipeline.alerts, [f'extract:{SUBJECT}:extraction_check_refused:pdf_page_denominator_missing'])
+
+    def test_a_blocked_ocr_page_refuses_with_a_fixed_code(self):
+        """A page whose OCR was blocked is a known reason (needs review), not ``unlisted``."""
+        from campaign_tool.records.extraction_failures import fixed_code
+        from tests.test_fa34_ocr_page_unique import SyntheticEvidence, bind
+        evidence = SyntheticEvidence()
+        entries = [evidence.page(1, 'p1'), evidence.page(2, 'p2', status='ocr_blocked')]
+        with evidence.installed(), self.assertRaises(ExtractionBindingError) as caught:
+            bind(entries)
+        pipeline = FakePipeline(error=caught.exception)
+        outcome, form, units, pages, detail = self.run_one(pipeline)
+        self.assertEqual((outcome, units, pages), (ne.NOT_ACCEPTED, 0, 0))
+        self.assertDetail(detail, 'ocr_page_not_accepted', None, 'binding_error')
+        self.assertEqual(pipeline.alerts, [f'extract:{SUBJECT}:extraction_check_refused:ocr_page_not_accepted'])
+        self.assertEqual(ne.held_refusal_detail(pipeline.alerts[0])['refusal_code'], 'ocr_page_not_accepted')
+        self.assertEqual(fixed_code('ocr_page_not_accepted'), 'ocr_page_not_accepted')
+        self.assertNotIn('ocr_page_not_accepted', holds.RECHECKABLE)
 
     def test_value_error_refusal_with_free_text_is_unlisted(self):
         pipeline = FakePipeline(error=ValueError('Damaged at /private/records/x.pdf offset 12'))

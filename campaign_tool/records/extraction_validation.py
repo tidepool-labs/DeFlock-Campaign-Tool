@@ -133,7 +133,8 @@ def _accepted_ocr_pages(receipt, ocr_ids, *, artifacts, scratch_root, vision_ids
             if summary["vision"]["status"] == routes.VISION_TEXT_STATE:
                 sidecar = seen.get("sidecar")
         if summary.get("vision", {}).get("status") != routes.VISION_TEXT_STATE:
-            require(entry["status"] in routes.OCR_TEXT_STATES, "ocr_page_not_accepted:" + str(entry["status"]))
+            # Fixed code: a ':<status>' suffix is not a code, so the hold would read ``unlisted``.
+            require(entry["status"] in routes.OCR_TEXT_STATES, "ocr_page_not_accepted")
         require(sidecar is not None, "ocr_sidecar_missing")
         try:
             text = sidecar.decode("utf-8")
