@@ -266,11 +266,30 @@ def _portal_agency(db, domain):
     return owners[0] if len(owners) == 1 else None
 
 
+def _portal_source_agency(db, sha):
+    """The one agency whose registered portal host served this original's bytes (a portal download, not mail).
+
+    The fetched host is the agency's own records portal (for example a NextRequest subdomain), so it is matched
+    exactly and the shared-platform veto for mail sender domains does not apply. Two portal hosts, or a host held by
+    no agency or by several, give no suggestion. It is only a candidate: the organizer still approves the tie."""
+    if not isinstance(sha, str) or not HEX64.fullmatch(sha):
+        return None
+    hosts = {h.strip().lower() for (h,) in db.execute("SELECT portal_host FROM portal_items WHERE original_sha256=?", (sha,))
+             if isinstance(h, str) and h.strip()}
+    if len(hosts) != 1:
+        return None
+    host = hosts.pop()
+    owners = [agency for agency, owned in db.execute("SELECT id,portal_host FROM agencies WHERE portal_host IS NOT NULL")
+              if isinstance(owned, str) and owned.strip().lower() == host]
+    return owners[0] if len(owners) == 1 else None
+
+
 def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True):
     """Rank exact Subject references first, then registered requests of the one attributable agency.
 
     A typed document agency and verified Subject references must agree. With neither, only a dedicated
-    portal domain can supply the legacy suggestions. No candidate is a confirmed tie.
+    portal domain, or for a portal download the agency whose portal host served it, can supply the legacy
+    suggestions. No candidate is a confirmed tie.
     """
     order = "ORDER BY (r.determination_at IS NOT NULL OR r.production_at IS NOT NULL), r.submitted_at DESC, r.id"
     found = {}
@@ -301,6 +320,9 @@ def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True)
     else:
         agency_id = _portal_agency(db, domain)
         why = "portal domain"
+        if not agency_id and not mail:
+            agency_id = _portal_source_agency(db, message_sha256)
+            why = "downloaded from this agency's records portal"
     if not agency_id:
         return []
     rows = db.execute("SELECT r.id,r.agency_id FROM requests r WHERE r.agency_id=? " + order + " LIMIT ?",

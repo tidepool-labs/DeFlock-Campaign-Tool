@@ -219,6 +219,45 @@ class UnmatchedTests(unittest.TestCase):
         with patch("campaign_tool.records.outcomes.release_links.PLATFORMS", platforms):
             self.assertEqual(self.cands(self.sha, None, "mail.vendor.example"), [])
 
+    def portal_item(self, sha, host, item="item-1"):
+        with store.ledger(self.database) as con:
+            if not con.execute("SELECT 1 FROM originals WHERE sha256=?", (sha,)).fetchone():
+                con.execute("INSERT INTO originals VALUES(?,?,?,?,?,?,?,?,?,?)",
+                            (sha, 1, None, None, "original", "in_scope", "/x", "pending", None, "{}"))
+            con.execute("INSERT INTO portal_items(id,portal_host,request_id,item_id,retrieval_status,original_sha256) "
+                        "VALUES(?,?,?,?,?,?)", (host + item, host, "opaque-request", item, "received", sha))
+            con.commit()
+
+    def test_portal_download_suggests_the_agency_whose_portal_served_it(self):
+        # Portal downloads have no mail sender, so before this they offered no request at all. The fetched host is the
+        # agency's own portal: an exact match only (no suffix), one host and one owner, and never for mail.
+        sha = "d" * 64
+        self.portal_item(sha, "records.other.example")
+        self.assertEqual(self.cands(sha), [])  # no agency holds the host yet
+        with store.ledger(self.database) as con:
+            con.execute("UPDATE agencies SET portal_host='Records.Other.Example' WHERE id='other'")
+            con.commit()
+        why = "downloaded from this agency's records portal"
+        self.assertEqual(self.cands(sha), [{"request_id": "req-x", "agency_id": "other", "why": why}])
+        self.portal_item(self.sha, "records.other.example", item="item-mail")  # mail keeps its mail-only evidence
+        self.assertEqual(self.cands(self.sha, None, "unknown.example"), [])
+        with store.ledger(self.database) as con:  # a shared-platform subdomain is still one agency's own portal
+            con.execute("UPDATE agencies SET portal_host='othercity.vendor.example' WHERE id='other'")
+            con.commit()
+        platforms = (("fixture", re.compile(r"(?:^|\.)vendor\.example$")),)
+        with patch("campaign_tool.records.outcomes.release_links.PLATFORMS", platforms):
+            self.portal_item("e" * 64, "othercity.vendor.example")
+            self.assertEqual(self.cands("e" * 64), [{"request_id": "req-x", "agency_id": "other", "why": why}])
+            self.portal_item("f" * 64, "x.othercity.vendor.example", item="item-4")
+            self.assertEqual(self.cands("f" * 64), [])  # suffix is not the agency's host
+            self.portal_item("e" * 64, "records.other.example", item="item-2")
+            self.assertEqual(self.cands("e" * 64), [])  # two hosts for one original
+            with store.ledger(self.database) as con:
+                con.execute("UPDATE agencies SET portal_host='othercity.vendor.example' WHERE id='caltrans'")
+                con.commit()
+            self.portal_item("a" * 64, "othercity.vendor.example", item="item-3")
+            self.assertEqual(self.cands("a" * 64), [])  # two owners
+
     def mail(self, mid, sha, subject, **over):
         data = {"schema": "verified-eml-headers-v1", "source_original_sha256": sha, "parser_defects": [],
                 "fields": [["From", "Clerk <a@mail.unknown.example.invalid>"], ["Subject", subject]]}
