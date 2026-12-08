@@ -116,6 +116,28 @@ class SnapshotTests(Base):
         report["stages"][0].update(status="warn", error_code="SYNTHETIC_GAP")
         self.assertEqual(state(report), "stop")
 
+    def test_blocked_portal_links_are_named_document_gaps_not_a_stop(self):
+        # run_stages portal counts a blocked (e.g. expired) document link on every run until resolved and continues.
+        spec = schedule.Schedule("daily", "07:00,13:00,20:30")
+        report = report_for(NOW - timedelta(minutes=10), "ok")
+        report["overall_status"] = "warn"
+        if not any(s["name"] == "portal" for s in report["stages"]):
+            report["stages"].append({"name": "portal", "status": "ok", "error_code": None})
+        portal = next(s for s in report["stages"] if s["name"] == "portal")
+        portal.update(status="warn", error_code="PORTAL_FETCH_BLOCKED")
+        (self.target_dir / "reports" / (report["run_id"] + ".json")).write_text(json.dumps(report))
+        path = self.snapshot()
+        def state(code, needs):
+            portal.update(status="warn", error_code=code)
+            report["needs_g"] = [{"code": c, "stage": "portal", "severity": "action", "count": 2} for c in needs]
+            return ph._schedule(self.root, NOW, spec, path, report)["state"]
+        self.assertEqual(state("PORTAL_FETCH_BLOCKED", ["PORTAL_FETCH_BLOCKED"]), "warn")
+        self.assertEqual(state("PORTAL_HTTP_404", ["PORTAL_HTTP_404", "PORTAL_FETCH_BLOCKED"]), "warn")
+        # Any other portal action still stops, even when a blocked link names the stage.
+        self.assertEqual(state("PORTAL_FETCH_BLOCKED", ["PORTAL_FETCH_BLOCKED", "PORTAL_HOST_NOT_ALLOWLISTED"]), "stop")
+        self.assertEqual(state("PORTAL_HOST_REFUSED", []), "stop")
+        self.assertEqual(state("PORTAL_INTAKE_FAILED", []), "stop")
+
     def test_export_and_atomic_import_cli_allow_only_metadata_and_reject_bad_input(self):
         exported = subprocess.run([sys.executable, "-B", "-m", "campaign_tool.records.schedule_snapshot", "--reports",
                                    str(self.target_dir / "reports")], cwd=REPO, capture_output=True, text=True)

@@ -58,6 +58,7 @@ LINE_MAX = 199
 WORD = {"ok": "ok", "warn": "WARNING", "unknown": "UNKNOWN", "stop": "STOPPED"}
 SCHEDULE_STATE = {"ok": "ok", "late": "ok", "degraded": "warn", "missed": "stop", "failed": "stop",
                   "stalled": "stop", "gaps": "warn", "held": "stop", "never": "unknown"}
+PORTAL_DOCUMENT_GAPS = ("PORTAL_FETCH_BLOCKED", "PORTAL_HTTP_404")
 
 
 class HealthError(Exception):
@@ -303,8 +304,14 @@ def _coded_document_gaps(result, report, *, snapshot):
     if run["run_id"] != expected:
         return False
     gaps = {(s["name"], s["status"], s["error_code"]) for s in report["stages"] if s["status"] != "ok"}
-    return bool(gaps) and gaps <= {("adoption", "warn", "ADOPTION_CODED_GAPS"),
-                                  ("extract", "warn", "EXTRACT_DOCUMENT_FAILURES")}
+    # A blocked (e.g. expired) or 404 portal document link is counted on every run until resolved and the run
+    # continues (run_stages portal): a named per-document hold like an extraction failure. Any other portal action
+    # still stops, even when a blocked link is the stage's headline code.
+    portal = {n.get("code") for n in report.get("needs_g") or ()
+              if isinstance(n, dict) and n.get("stage") == "portal" and n.get("severity") == "action"}
+    return bool(gaps) and portal <= set(PORTAL_DOCUMENT_GAPS) and gaps <= {
+        ("adoption", "warn", "ADOPTION_CODED_GAPS"), ("extract", "warn", "EXTRACT_DOCUMENT_FAILURES"),
+        *(("portal", "warn", code) for code in PORTAL_DOCUMENT_GAPS)}
 
 
 def _schedule(records_root, now, spec, snapshot=None, latest=None):
