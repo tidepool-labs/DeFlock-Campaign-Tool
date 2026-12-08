@@ -511,6 +511,33 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
                          (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
 
+    def test_a_refusal_with_no_reason_on_record_is_recheckable(self):
+        # A legacy refusal written before refusals carried a code, or one whose reason was not a fixed code, has
+        # no reason on record (unlisted): a fresh parse by the current engine either accepts it or holds it again
+        # under its real code. A refusal with a recorded reason (accept_status_rejected) still needs review.
+        legacy, unlisted = "extract:{}:extraction_check_refused", "extract:{}:extraction_check_refused:unlisted"
+        project = self.root / "unlisted"
+        processing = make_project(project, [(1, True, legacy, 2), (2, True, unlisted, 1), (3, True, REFUSED, 1)],
+                                  initialized=True)
+        (processing / "runs").mkdir()
+        (processing / "run.lock").touch()
+        (processing / "runs" / f"extract-{RUN}.json").write_text(json.dumps({
+            "schema": "records-extract-outcomes-v1", "run_id": RUN, "documents": []}))
+        dry = holds.release(project, "EXTRACT_NOT_ACCEPTED")
+        self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
+                         (2, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 2},
+                                 {"sha256_prefix": digest(2)[:12], "attempts": 1}]))
+        doc = holds.release(project, "EXTRACT_NOT_ACCEPTED", apply=True, limit=2, receipt=self.receipts,
+                            report=self.report, runtime_lock=self.lock, now=NOW)
+        self.assertEqual(doc["released"], 2)
+        pipeline = records_run.Pipeline.__new__(records_run.Pipeline)
+        pipeline.root = records_run.Root(processing)
+        self.assertIsNone(ne.held_outcome(pipeline, digest(1)))  # parsed again on the next run
+        self.assertEqual(ne.held_outcome(pipeline, digest(3)), ne.NOT_ACCEPTED)
+        ne._hold(pipeline, digest(1), ne.REFUSED_CODE + ":accept_status_rejected")  # refused again, now with a reason
+        self.assertEqual(ne.held_outcome(pipeline, digest(1)), ne.NOT_ACCEPTED)  # held under its real code
+        self.assertEqual(holds.release(project, "EXTRACT_NOT_ACCEPTED")["eligible"], 0)  # and not recheckable again
+
     def test_a_workbook_policy_hold_is_released_by_resolving_its_alert(self):
         # A workbook held while no native workbook policy qualified it holds at any count: once the stage plan loads
         # --workbook-policy, release resolves its alert so the next run parses it under the policy.

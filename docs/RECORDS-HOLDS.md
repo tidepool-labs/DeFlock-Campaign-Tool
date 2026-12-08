@@ -146,7 +146,9 @@ not released (a reset would not free it) and is counted as `held_by_other_code`.
 
 `--code EXTRACT_NOT_ACCEPTED` releases only refusals whose detail an engine fix to the OCR receipt or page
 check, or to the acceptance source bound, evidence total or PDF reparse bound, can clear on a fresh parse (`RECHECKABLE`:
-`ocr_receipt_unverified`, `source_acceptance_limit`, `invalid_evidence_size`, `installed_pdf_reparse_timeout`). Such a
+`ocr_receipt_unverified`, `source_acceptance_limit`, `invalid_evidence_size`, `installed_pdf_reparse_timeout`), and
+refusals with no reason on record (`unlisted`: a legacy key written before refusals carried a code, or a reason that
+was not a fixed code), which the current engine either accepts or holds again under its own code. Such a
 refusal holds whatever
 its count, so a reset would free nothing: `release` sets that alert's `state` to `resolved` instead (only
 the state; count, `last_seen` and the key stay). The next run parses the document again; a new refusal
