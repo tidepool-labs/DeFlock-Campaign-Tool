@@ -118,7 +118,7 @@ Add `--report <run-report.json visible in the container>` for the adoption count
 ## Releasing retryable holds (HOLD-RELEASE-1)
 
 ```
-python3 -B -m campaign_tool.records holds release --project PROJECT --code EXTRACT_ERROR|EXTRACT_TIMEOUT \
+python3 -B -m campaign_tool.records holds release --project PROJECT --code EXTRACT_ERROR|EXTRACT_TIMEOUT|EXTRACT_NOT_ACCEPTED \
   [--max N] [--json]                                                     # dry run: lists, changes nothing
 python3 -B -m campaign_tool.records holds release --project PROJECT --code EXTRACT_ERROR \
   --apply --max N --receipt DIR --report RUN-REPORT.json --runtime-lock RUNTIME_DIR/run-records.lock
@@ -144,12 +144,20 @@ OCR-runtime-only alert (`AWAITING_OCR`) counts as holding. A document that anoth
 not released (a reset would not free it) and is counted as `held_by_other_code`. Order is the extract stage's own order;
 `--max N` (1-25) takes the first N, so a second call releases the next ones.
 
+`--code EXTRACT_NOT_ACCEPTED` releases only refusals whose detail an engine fix to the OCR receipt or page
+check can clear on a fresh parse (`RECHECKABLE`: `ocr_receipt_unverified`). Such a refusal holds whatever
+its count, so a reset would free nothing: `release` sets that alert's `state` to `resolved` instead (only
+the state; count, `last_seen` and the key stay). The next run parses the document again; a new refusal
+reopens the same key with count + 1 and holds it again (no endless retry). Every other refusal detail is
+a different code here and still needs review. Use it only after the engine that fixes the check is
+installed. Its receipt lines add `"action": "alert_resolved"`.
+
 Refusals (stderr, exit status; nothing is changed):
 
 | code | exit | when |
 |---|---|---|
 | `CODE_CUSTODIAN` | 2 | `PRESERVE_PENDING`: the Flock coordinator preserves originals |
-| `CODE_NOT_RETRYABLE` | 2 | any other code (`EXTRACT_NOT_ACCEPTED`, `CORRUPT_DOCUMENT`, `EXTRACT_INCOMPLETE`, ...): not retryable by design |
+| `CODE_NOT_RETRYABLE` | 2 | any other code (`CORRUPT_DOCUMENT`, `EXTRACT_INCOMPLETE`, ...): not retryable by design |
 | `MAX_REQUIRED`, `RECEIPT_REQUIRED`, `REPORT_REQUIRED`, `RUNTIME_LOCK_REQUIRED` | 2 | `--apply` without them |
 | `MAX_OUT_OF_RANGE` | 2 | `--max` outside 1-25 |
 | `REPORT_UNREADABLE`, `REPORT_STALE`, `REPORT_NOT_LATEST` | 2 | the report is unreadable, its `run_id` is more than 24 h old (a release with no run after it retries nothing), or it is not the newest run with an extract outcome list |
