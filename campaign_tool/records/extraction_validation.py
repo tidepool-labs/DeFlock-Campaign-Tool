@@ -33,6 +33,9 @@ MAX_ACCEPT_EVIDENCE = 64 * 1024 * 1024
 # per page, so a 75-page scan carries over 64 MiB. Acceptance uses enrollment's aggregate bound: what enrolled fits.
 MAX_ACCEPT_ARTIFACTS = enrollment.MAX_TOTAL
 MAX_ACCEPT_PAGES = 256
+# Fixed bound of the independent installed PDF reparse during acceptance. A 155-page, 44 MiB agency scan took 28 s on
+# the serving host, so 20 s refused it as installed_pdf_reparse_timeout; 120 s covers the 256-page cap with margin.
+PDF_REPARSE_TIMEOUT = 120
 TEXT_FORMS = frozenset(("txt", "md", "log", "rst"))
 REPARSE_FORMS = frozenset(("eml", "msg", "docx"))
 
@@ -653,7 +656,7 @@ class _InstalledExtractionValidator:
             # Reuse installed resource/time-bounded PDF parser. No receipt path, executable,
             # callback, form, timeout, or output directory controls this invocation.
             with tempfile.TemporaryDirectory(prefix="extract-validate-", dir=self.evidence_root) as scratch:
-                checked = routes.extract(original_path, subject, Path(scratch), form="pdf", timeout=20)
+                checked = routes.extract(original_path, subject, Path(scratch), form="pdf", timeout=PDF_REPARSE_TIMEOUT)
             _require_no_reparse_timeout(checked, "installed_pdf_reparse_timeout")
             require(checked.get("parser") == parser and checked.get("parser_version") == version and
                     checked.get("parser_components", {}) == receipt.get("parser_components", {}),
