@@ -16,7 +16,7 @@ from . import extraction_ledger as enrollment
 from .intake import folder
 
 POLICY = "plain-native-workbook-accounted-v1"
-COMPONENT_SHA256 = "93b4b72dbd2868f9b6533ab20a5ae15b9eb801c2ea62db2ab2f5e9968b999723"  # pragma: allowlist secret - verified source-only component digest
+COMPONENT_SHA256 = "a94b14147b0e4cc7960c288712a693c5fc9994a8052721c68f74326ecc9a9b9b"  # pragma: allowlist secret - verified source-only component digest
 MAX_PART = 16 * 1024 * 1024
 MAX_TOTAL = 64 * 1024 * 1024
 MAX_SHEETS = 1024
@@ -98,13 +98,14 @@ class NativeWorkbookPolicy:
                     and sheet['name'] not in by_name and sheet.get('state') in ('visible','hidden','veryHidden')
                     and all(type(sheet.get(key)) is int and sheet[key] >= 0 for key in (
                         'serialized_rows','serialized_cells','formula_cells','explicit_blank_cells'))
-                    and sheet['formula_cells'] == sheet['explicit_blank_cells'] == 0,
+                    and sheet['formula_cells'] == 0 and sheet['explicit_blank_cells'] <= sheet['serialized_cells'],
                     "workbook_sheet_or_blank_disposition_hold")
             by_name[sheet['name']] = sheet
         require(sum(s['serialized_rows'] for s in sheets) == denominator['serialized_rows']
                 and sum(s['serialized_cells'] for s in sheets) == denominator['serialized_cells'],
                 "workbook_accounting_totals_mismatch")
         rows, cells, declared, positions = {n:0 for n in by_name}, {n:0 for n in by_name}, set(), set()
+        empty = {n:0 for n in by_name}
         for unit in units:
             require(type(unit) is dict and type(unit.get('locator')) is dict and type(unit.get('data')) is dict,
                     "workbook_unit_shape")
@@ -119,7 +120,7 @@ class NativeWorkbookPolicy:
                 row = unit['locator'].get('row'); values = unit['data'].get('cells')
                 require(unit.get('kind') == 'workbook_row' and type(row) is int and row > 0
                         and (name,row) not in positions and type(values) is list, "workbook_row_unit_mismatch")
-                positions.add((name,row)); rows[name] += 1; cells[name] += len(values)
+                positions.add((name,row)); rows[name] += 1; cells[name] += len(values); empty[name] += not values
                 require(unit.get('text') == folder.js(values), "workbook_row_text_mismatch")
                 seen = set()
                 for cell in values:
@@ -129,8 +130,9 @@ class NativeWorkbookPolicy:
                     match = re.fullmatch(r'([A-Z]{1,3})([1-9][0-9]{0,6})', cell['cell'])
                     require(match is not None and int(match[2]) == row, "workbook_cell_locator_unbound")
                     seen.add(cell['cell'])
-        require(declared == set(by_name) and all(rows[n] == by_name[n]['serialized_rows']
-                and cells[n] == by_name[n]['serialized_cells'] for n in by_name),
+        require(declared == set(by_name) and all(_rows_reconciled(by_name[n], rows[n], empty[n],
+                    {row for sheet, row in positions if sheet == n})
+                and cells[n] == by_name[n]['serialized_cells'] - by_name[n]['explicit_blank_cells'] for n in by_name),
                 "workbook_serialized_denominator_mismatch")
         return {"binding": binding, "native_accounting": accounted,
                 "visual_review_pending": True, "semantic_acceptance": False}
@@ -140,6 +142,21 @@ def require_component(path):
     info = path.lstat()
     require(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o400
             and info.st_nlink == 1, "workbook_component_not_readonly")
+
+
+def _rows_reconciled(sheet, rows, empty, numbers):
+    """Reader row units against the helper's serialized row elements.
+
+    Equal counts reconcile directly. The installed reader also emits one empty row unit for every row
+    number missing below the sheet's last serialized row; those placeholders reconcile only when the row
+    units are exactly rows 1..grid_row_extent and enough of them are empty to cover the missing rows.
+    Valued cells are still reconciled one for one by the caller.
+    """
+    serialized, extent = sheet['serialized_rows'], sheet.get('grid_row_extent')
+    if rows == serialized:
+        return True
+    return (type(extent) is int and serialized < rows == extent and numbers == set(range(1, extent + 1))
+            and empty >= rows - serialized)
 
 
 def load_native_workbook_policy(path):

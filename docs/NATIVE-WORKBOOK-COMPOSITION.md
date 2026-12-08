@@ -36,8 +36,21 @@ binding. Row text uses the existing intake.folder.js serializer, preserving cell
 list order, spacing and the literal '[]' representation for empty serialized
 rows. The coverage denominator is serialized native rows, not informative text
 or an expanded worksheet grid. Empty sheets remain explicit sheet units.
-Parser-created sparse placeholders and explicit blank cells without structured
-source dispositions are held. Formula-bearing workbooks remain held.
+Explicit blank cells (a `<c>` element with no value, inline string or formula,
+which Excel writes for formatted empty cells) are counted by the helper per
+sheet and reconcile as cells the reader does not emit: the reader's valued cells
+must equal the serialized cells minus the explicit blanks. A row the reader
+fills in for a row number missing below the last serialized row reconciles only
+when the row units are exactly rows 1..`grid_row_extent` and enough of them are
+empty to cover the missing rows. Any other sparse placeholder is held, and both
+counts stay in the receipt's native accounting. Formula-bearing workbooks remain held.
+
+The pinned helper (`COMPONENT_SHA256`) also accepts, in `xl/workbook.xml` and
+`xl/styles.xml` only, the exact non-cell bookkeeping tags current Excel writes
+(markup-compatibility `AlternateContent`/`Choice`, `x15ac:absPath`,
+`xr:revisionPtr`, `x14:slicerStyles`, `x15:timelineStyles`). Such a tag may
+only wrap other tags from that list. Any other foreign tag, or SpreadsheetML
+inside one, still holds as `workbook_native_part_namespace_unqualified`.
 
 Hidden/veryHidden states and the complete structural accounting remain in the
 content envelope. Boolean false review flags mean no approval granted. Native

@@ -257,6 +257,9 @@ RELEASABLE = (ne.ERROR, ne.TIMEOUT)  # native_extract.RETRYABLE: the only holds 
 # still needs review.
 RECHECKABLE = frozenset({"ocr_receipt_unverified", "source_acceptance_limit", "invalid_evidence_size",
                          "installed_pdf_reparse_timeout"})
+# A workbook held for want of a qualifying native workbook policy also holds whatever its count. Once the operator
+# stage plan loads the policy (--workbook-policy), resolving its alert lets the next run parse it under the policy.
+RESOLVABLE = (ne.NOT_ACCEPTED, ne.WORKBOOK_HELD)
 MAX_PER_CALL = 25
 REPORT_MAX_AGE, REPORT_SKEW = 24 * 3600, 600  # a release with no run after it retries nothing
 
@@ -371,9 +374,9 @@ def _commit(processing, selected, code, directory, report_sha, now, *, runtime_s
     """Receipt staged and fsynced before the single ledger transaction; published by rename after commit.
 
     A retryable hold gets its attempt counter reset; a recheckable refusal (``RECHECKABLE``) gets its alert
-    resolved, since ``EXTRACT_NOT_ACCEPTED`` holds whatever its count."""
+    resolved, since ``EXTRACT_NOT_ACCEPTED`` holds whatever its count; so does a ``WORKBOOK_POLICY_REQUIRED`` hold."""
     from .ledger import store
-    resolve = code == ne.NOT_ACCEPTED
+    resolve = code in RESOLVABLE
     lines = "".join(json.dumps({"schema": RELEASE_SCHEMA, "sha256_prefix": subject[:12], "code": code,
                                 "attempts_before": max(n for _, n in alerts), "released_at": now.isoformat(),
                                 "run_report_sha256": report_sha,
@@ -427,7 +430,7 @@ def release(project, code, *, apply=False, limit=None, receipt=None, report=None
         raise Refused(2, RUNTIME_SOCKET_UNSAFE)
     if code in (ne.PRESERVE_PENDING, "EXTRACT_PRESERVE_PENDING"):
         raise Refused(2, "CODE_CUSTODIAN")
-    if code not in RELEASABLE and code != ne.NOT_ACCEPTED:
+    if code not in RELEASABLE and code not in RESOLVABLE:
         raise Refused(2, "CODE_NOT_RETRYABLE")
     if limit is not None and not 1 <= limit <= MAX_PER_CALL:
         raise Refused(2, "MAX_OUT_OF_RANGE")
@@ -472,12 +475,14 @@ def release_main(argv):
     parser = argparse.ArgumentParser(prog="records holds release", description=(
         "Reset the attempt counter of held EXTRACT_ERROR or EXTRACT_TIMEOUT documents so the next run retries "
         "them, or resolve the alert of an EXTRACT_NOT_ACCEPTED document refused only as ocr_receipt_unverified, "
-        "source_acceptance_limit, invalid_evidence_size or installed_pdf_reparse_timeout. "
+        "source_acceptance_limit, invalid_evidence_size or installed_pdf_reparse_timeout, or of a "
+        "WORKBOOK_POLICY_REQUIRED workbook once the stage plan loads --workbook-policy. "
         "Dry run unless --apply. Never deletes, moves or re-extracts."))
     parser.add_argument("--project", required=True, help="records project (processing-v1/ledger.sqlite)")
     parser.add_argument("--code", required=True,
-                        help="EXTRACT_ERROR, EXTRACT_TIMEOUT or EXTRACT_NOT_ACCEPTED (ocr_receipt_unverified, "
-                             "source_acceptance_limit, invalid_evidence_size or installed_pdf_reparse_timeout only)")
+                        help="EXTRACT_ERROR, EXTRACT_TIMEOUT, WORKBOOK_POLICY_REQUIRED or EXTRACT_NOT_ACCEPTED "
+                             "(ocr_receipt_unverified, source_acceptance_limit, invalid_evidence_size or "
+                             "installed_pdf_reparse_timeout only)")
     parser.add_argument("--apply", action="store_true",
                         help="write; needs --max, --receipt, --report and one runtime source")
     parser.add_argument("--max", type=int, help=f"release at most N documents (1..{MAX_PER_CALL})")
