@@ -25,7 +25,9 @@ from .extract import vision as page_vision
 ADAPTER_ID = "records-extract-complete-v2"
 ENVELOPE_SCHEMA = "canonical-extraction-content-v1"
 MAX_CONTENT = 4 * 1024 * 1024
-MAX_ACCEPT_SOURCE = 8 * 1024 * 1024
+# The original is read once into memory for the byte check and reparse. Scanned agency PDFs commonly exceed 8 MiB;
+# intake, enrollment and OCR already handle them, so acceptance uses the same 64 MiB bound as its aggregate evidence.
+MAX_ACCEPT_SOURCE = 64 * 1024 * 1024
 MAX_ACCEPT_EVIDENCE = 64 * 1024 * 1024
 MAX_ACCEPT_PAGES = 256
 TEXT_FORMS = frozenset(("txt", "md", "log", "rst"))

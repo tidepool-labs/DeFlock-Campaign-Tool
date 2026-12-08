@@ -68,7 +68,7 @@ native package source files and native inventory/receipt sources, then independe
 reparses the immutable received original and compares every unit and physical child
 hash. Only the MSG parser family is added to the existing reparse allowlist;
 complete status, runtime identity, unit hashes and original preservation remain
-mandatory. Existing canonical acceptance bounds (including the 8 MiB source bound)
+mandatory. Existing canonical acceptance bounds (including the 64 MiB source bound)
 remain in force and may hold otherwise inventory-valid larger messages.
 
 Both EML and MSG callers intersect their configured expanded-byte allowance with

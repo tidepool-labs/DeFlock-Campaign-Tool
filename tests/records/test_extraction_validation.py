@@ -30,7 +30,7 @@ class ExtractionValidationTests(unittest.TestCase):
         patch.dict(self.stages._INSTALLED_PROFILES, {}, clear=True).start()
         self.config = enrollment.sha(b'synthetic trust configuration')
 
-    def actual(self, pdf=False):
+    def actual(self, pdf=False, pad=0):
         if pdf:
             from pypdf import PdfWriter
             from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
@@ -45,6 +45,11 @@ class ExtractionValidationTests(unittest.TestCase):
                 stream = DecodedStreamObject()
                 stream.set_data(('BT /F1 12 Tf 10 100 Td (' + text + ') Tj ET').encode())
                 page[NameObject('/Contents')] = writer._add_object(stream)
+            if pad:
+                # Document-level metadata bytes only: a large file (like a scan) with the same two text pages.
+                metadata = DecodedStreamObject()
+                metadata.set_data(b' ' * pad)
+                writer._root_object[NameObject('/Metadata')] = writer._add_object(metadata)
             output = io.BytesIO(); writer.write(output)
             self.source = self.root / 'original.pdf'
             self.write(self.source, output.getvalue())
@@ -169,6 +174,15 @@ class ExtractionValidationTests(unittest.TestCase):
             pages = con.execute('SELECT needs_visual_review FROM page_state WHERE original_sha256=?', (self.subject,)).fetchall()
             self.assertEqual([r[0] for r in pages], [1, 1])
         self.assertEqual(self.stages.counts(self.database)['verified_seven_stage_complete'], 0)
+
+    def test_pdf_original_larger_than_8_mib_passes_acceptance(self):
+        # Scanned agency PDFs are often 8-50 MiB; the source bound must not refuse them as source_acceptance_limit.
+        # (The test runner's preserve stage stores the original itself as content, so this stops at evidence.)
+        self.actual(pdf=True, pad=9 * 1024 * 1024); self.install()
+        self.assertGreater(self.source.stat().st_size, 9 * 1024 * 1024)
+        content, original, coverage = self.validator.evidence(self.enrolled['import_id'])
+        self.assertEqual((original['sha256'], original['bytes']), (self.subject, self.source.stat().st_size))
+        self.assertEqual(coverage['denominator'], {'kind': 'pages', 'total': 2})
 
     def test_enrollment_remains_pending_without_installed_opt_in(self):
         self.actual()

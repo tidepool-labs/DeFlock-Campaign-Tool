@@ -26,7 +26,7 @@ helper through an open read-only ZipFile. Both the legacy v3 qualifier and nativ
 accounting must have empty gaps. Scope labels and counts alone are insufficient.
 Formula/order/package qualification holds remain even when accounting has no
 gaps. Limits remain 16 MiB per part, 64 MiB expanded package, 1024 sheets, and the
-existing 8 MiB source / 10000-unit acceptance limits; this does not qualify a
+existing 64 MiB source / 10000-unit acceptance limits; this does not qualify a
 large campaign workbook from a reported row count.
 
 The adapter independently reruns the installed openpyxl reader on original CAS
