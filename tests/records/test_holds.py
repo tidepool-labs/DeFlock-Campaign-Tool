@@ -492,6 +492,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
                          (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
 
+    def test_an_invalid_evidence_size_refusal_is_recheckable(self):
+        # A scan whose OCR artifacts exceeded the old 64 MiB acceptance total (now the 128 MiB enrollment bound) is
+        # refused on every parse until released; once the larger total is installed a fresh parse can accept it.
+        size = "extract:{}:extraction_check_refused:invalid_evidence_size"
+        project = self.root / "evidence-size"
+        make_project(project, [(1, True, size, 1), (2, True, REFUSED, 1)], initialized=True)
+        dry = holds.release(project, "EXTRACT_NOT_ACCEPTED")
+        self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
+                         (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
+
 
 if __name__ == "__main__":
     unittest.main()

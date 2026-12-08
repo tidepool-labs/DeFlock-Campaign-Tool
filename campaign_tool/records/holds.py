@@ -252,9 +252,10 @@ def render(doc, now=None):
 RELEASE_SCHEMA = "records-holds-release-v1"
 RELEASABLE = (ne.ERROR, ne.TIMEOUT)  # native_extract.RETRYABLE: the only holds a later attempt can clear
 # EXTRACT_NOT_ACCEPTED holds whatever its count, so a reset frees nothing. Only these refusal details, which an
-# engine fix to the OCR receipt/page check or to the acceptance source bound can clear on a fresh parse, are
-# released, by resolving the alert; a repeat refusal reopens it with count + 1. Every other refusal still needs review.
-RECHECKABLE = frozenset({"ocr_receipt_unverified", "source_acceptance_limit"})
+# engine fix to the OCR receipt/page check, the acceptance source bound or the acceptance evidence total can clear on
+# a fresh parse, are released, by resolving the alert; a repeat refusal reopens it with count + 1. Every other refusal
+# still needs review.
+RECHECKABLE = frozenset({"ocr_receipt_unverified", "source_acceptance_limit", "invalid_evidence_size"})
 MAX_PER_CALL = 25
 REPORT_MAX_AGE, REPORT_SKEW = 24 * 3600, 600  # a release with no run after it retries nothing
 
@@ -469,13 +470,13 @@ def release(project, code, *, apply=False, limit=None, receipt=None, report=None
 def release_main(argv):
     parser = argparse.ArgumentParser(prog="records holds release", description=(
         "Reset the attempt counter of held EXTRACT_ERROR or EXTRACT_TIMEOUT documents so the next run retries "
-        "them, or resolve the alert of an EXTRACT_NOT_ACCEPTED document refused only as ocr_receipt_unverified or "
-        "source_acceptance_limit. "
+        "them, or resolve the alert of an EXTRACT_NOT_ACCEPTED document refused only as ocr_receipt_unverified, "
+        "source_acceptance_limit or invalid_evidence_size. "
         "Dry run unless --apply. Never deletes, moves or re-extracts."))
     parser.add_argument("--project", required=True, help="records project (processing-v1/ledger.sqlite)")
     parser.add_argument("--code", required=True,
-                        help="EXTRACT_ERROR, EXTRACT_TIMEOUT or EXTRACT_NOT_ACCEPTED (ocr_receipt_unverified or "
-                             "source_acceptance_limit only)")
+                        help="EXTRACT_ERROR, EXTRACT_TIMEOUT or EXTRACT_NOT_ACCEPTED (ocr_receipt_unverified, "
+                             "source_acceptance_limit or invalid_evidence_size only)")
     parser.add_argument("--apply", action="store_true",
                         help="write; needs --max, --receipt, --report and one runtime source")
     parser.add_argument("--max", type=int, help=f"release at most N documents (1..{MAX_PER_CALL})")
