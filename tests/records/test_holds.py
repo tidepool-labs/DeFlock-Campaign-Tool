@@ -482,6 +482,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(ne.held_outcome(pipeline, digest(1)), ne.NOT_ACCEPTED)  # held again: no loop
         self.assertEqual(alerts()["1:ocr_receipt_unverified"][:2], (2, "open"))
 
+    def test_a_source_acceptance_limit_refusal_is_recheckable(self):
+        # An original over the old 8 MiB acceptance bound (#2196 raised it to 64 MiB) is refused on every parse
+        # until released; once the larger bound is installed a fresh parse can accept it.
+        limit = "extract:{}:extraction_check_refused:source_acceptance_limit"
+        project = self.root / "source-limit"
+        make_project(project, [(1, True, limit, 1), (2, True, REFUSED, 1)], initialized=True)
+        dry = holds.release(project, "EXTRACT_NOT_ACCEPTED")
+        self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
+                         (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
+
 
 if __name__ == "__main__":
     unittest.main()
