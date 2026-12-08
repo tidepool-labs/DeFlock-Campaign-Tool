@@ -10,6 +10,7 @@ owner's decision stays outside the automated path.
 import argparse
 from contextlib import contextmanager
 from contextvars import ContextVar
+import csv
 from datetime import date, datetime, timezone
 import fcntl
 import hashlib
@@ -58,6 +59,39 @@ def encoded(value):
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+
+# Formats named from the bytes of an original that has no usable file name (a portal download is kept under its digest).
+UNNAMED_IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"),
+                       (b"II*\x00", "tif"), (b"MM\x00*", "tif"))
+
+
+def sniff_unnamed(head):
+    """'png', 'jpg', 'gif', 'tif', 'webp', 'csv', 'txt' or None from the first 16 KiB of a file with no usable name.
+
+    Text is UTF-8 without NUL bytes; it is 'csv' when it has at least two non-empty lines that all parse to the same
+    number (2 or more) of comma-separated fields. A 16 KiB head may end inside a character or a line; both are ignored."""
+    for magic, form in UNNAMED_IMAGE_MAGIC:
+        if head.startswith(magic):
+            return form
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    if not head.strip() or b"\x00" in head:
+        return None
+    cut = len(head) >= 16384
+    try:
+        text = head.decode("utf-8")
+    except UnicodeDecodeError as error:
+        if not cut or error.reason != "unexpected end of data":
+            return None
+        text = head[: error.start].decode("utf-8")
+    lines = text.splitlines()
+    lines = [line for line in (lines[:-1] if cut else lines) if line.strip()][:50]
+    try:
+        widths = {len(row) for row in csv.reader(lines, skipinitialspace=True)}
+    except csv.Error:
+        return "txt"
+    return "csv" if len(lines) >= 2 and len(widths) == 1 and min(widths) >= 2 else "txt"
 
 
 _LOCKED_ROOTS = ContextVar("records_locked_roots", default=())
@@ -501,7 +535,7 @@ class Pipeline:
         form = intake_folder.fmt(original["storage_path"], head)
         # No occurrence names this original (a portal download is stored under its digest): name images and text from
         # their bytes rather than 'unknown', which extraction can never decode.
-        return (intake_folder.sniff_unnamed(head) or form) if form == "unknown" else form
+        return (sniff_unnamed(head) or form) if form == "unknown" else form
 
     def _unit_view(self, subject):
         from .runner_coverage import unit_view
