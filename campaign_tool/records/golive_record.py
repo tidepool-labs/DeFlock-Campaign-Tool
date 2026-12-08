@@ -138,6 +138,10 @@ def live_row(stage, code, schema, digest, name, now):
 
 _MAX_LIVE_ROWS = 28  # one row per catalogue stage at most
 
+# A limitation code names what a passing check cannot prove; it is not a failure. Stage A3 (the loopback
+# console) passes only with CONSOLE_LOOPBACK_ONLY (golive_adapt_console): Access and phone login are A4's proof.
+PASS_LIMITATIONS = {"A3": frozenset({"CONSOLE_LOOPBACK_ONLY"})}
+
 
 def from_live(path, now):
     """Return the live rows of one adapter ``--json`` array, validated together.
@@ -163,7 +167,7 @@ def from_live(path, now):
             raise ValueError("live input row has a rehearsal actor")
         if datetime.fromisoformat(row["recorded_at"].replace("Z", "+00:00")) > rehearsal_receipt._utc(now):
             raise ValueError("live input row is future-dated")
-        if row["result"] == "pass" and row["codes"]:
+        if row["result"] == "pass" and set(row["codes"]) - PASS_LIMITATIONS.get(row["stage"], frozenset()):
             raise ValueError("live input pass row carries failure codes")
         if row["stage"] in stages:
             raise ValueError("live input names a stage twice")

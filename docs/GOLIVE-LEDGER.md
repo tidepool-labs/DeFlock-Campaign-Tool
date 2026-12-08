@@ -89,7 +89,8 @@ python3 -B -m campaign_tool.records.golive_adapt_ocr --ledger COPY/ledger.sqlite
 ```
 
 Every row must be valid `live` evidence that is not dated in the future, with
-no failure codes on a pass and each stage at most once; otherwise nothing is
+no failure codes on a pass (stage A3's limitation code `CONSOLE_LOOPBACK_ONLY` is
+not a failure) and each stage at most once; otherwise nothing is
 written. The rows are stored as the adapter wrote them (their SHA-256 links to
 the output file the adapter read). A recorded live row is observed proof only:
 the ledger can show `LIVE` with a gap under **Next**, which is not a go-live.
