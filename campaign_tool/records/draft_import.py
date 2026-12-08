@@ -163,7 +163,7 @@ def validate(doc):
     else:
         _validate_citations(doc["citations"])
         validate_envelope(doc["envelope"])
-        # AGE-2087: a letter is signed (campaign sign-off, DeFlockSLO by default); never a name placeholder
+        # AGE-2087: a letter is signed (with the campaign sign-off); never a name placeholder
         _need(NAME_SLOT.search(body) is None, "input_signoff")
     # Bind original body and run too: the queue compares evidence, not body, on re-import.
     evidence = {k: doc[k] for k in ("schema", "draft_key", "why", "source_run_id", "source_attachment_sha256",

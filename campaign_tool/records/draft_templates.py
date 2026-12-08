@@ -26,7 +26,9 @@ DRAFT_BANNER = "DRAFT — NOT SENT. Review before sending it yourself."
 FOOTER = ("---\nDraft only. Not legal advice. Review required; the law package is draft and every reference above "
           "is the supplied reference, not a conclusion that the agency violated anything.\n")
 EDIT = "[EDIT ME: {}]"
-SIGNOFF = "DeFlockSLO"  # AGE-2087: every agency letter is signed; campaign.json `signoff` overrides it per campaign
+# AGE-2087: every agency letter is signed with the campaign (campaign.json `signoff`, else `display_name`);
+# this neutral fallback equals campaign_config.DEFAULT_DISPLAY_NAME and carries no SLO text.
+SIGNOFF = "Records project"
 MAX_BODY_BYTES = 64 * 1024
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 _SHA = re.compile(r"[a-f0-9]{64}")

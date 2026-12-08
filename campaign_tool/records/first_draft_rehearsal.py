@@ -214,7 +214,7 @@ def run(source, run_id, agency, emit=print, *, thankyou_queue_only=False):
                 require(all(row.get(k) == v for k, v in expected.items()) and
                         all(row['evidence'].get(k) == candidate[k] for k in ('clock_kind', 'clock_date')),
                         'QUEUE_ORIGIN_MISMATCH')
-                # AGE-2087: a no-name reminder is signed with the campaign sign-off (DeFlockSLO by default)
+                # AGE-2087: a no-name reminder is signed with the campaign sign-off
                 signoff = campaign_config.load(project).signoff
                 ending_ok = (row['body'].rstrip().splitlines()[-3:] == ['Thank you,', '', signoff]
                              and not draft_residue.codes(row['body']))

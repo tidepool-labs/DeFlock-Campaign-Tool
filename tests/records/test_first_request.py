@@ -4,7 +4,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from campaign_tool.records import agency_policies, approval_queue, first_request as fr, playbook as pb
+from campaign_tool.records import agency_policies, approval_queue, draft_templates, first_request as fr, playbook as pb
 
 SLO_CSV = Path(__file__).resolve().parents[2] / "data" / "slo-pilot" / "agency-policies.csv"
 BASIS = "the California Public Records Act"
@@ -101,7 +101,7 @@ class DraftTests(unittest.TestCase):
         missing = make(requester=None)
         # AGE-2087: no requester -> the letter is signed with the campaign sign-off, not a placeholder
         self.assertNotIn("unfilled placeholder", missing["needs_edit"])
-        self.assertIn("\n\nDeFlockSLO\n", missing["body"])
+        self.assertIn("\n\n%s\n" % draft_templates.SIGNOFF, missing["body"])
         self.assertNotIn("[EDIT ME: requester", missing["body"])
 
 

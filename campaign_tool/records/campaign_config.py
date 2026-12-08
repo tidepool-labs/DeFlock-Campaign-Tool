@@ -8,7 +8,6 @@ import os
 import stat
 from zoneinfo import ZoneInfo
 
-from .draft_templates import SIGNOFF as DEFAULT_SIGNOFF
 from .outcomes import received_items
 
 DEFAULT_TIMEZONE = "America/Los_Angeles"
@@ -32,7 +31,7 @@ class CampaignConfig:
     public_base_url: "str | None" = None
     records_mailbox_label: "str | None" = None
     timezone: str = DEFAULT_TIMEZONE
-    signoff: str = DEFAULT_SIGNOFF
+    signoff: str = DEFAULT_DISPLAY_NAME  # AGE-2087: letters are signed with the campaign; no SLO text by default
 
 
 def _read(project, error):
@@ -141,6 +140,7 @@ def load(project) -> CampaignConfig:
             values["law_package"] = config["law_package"]
         if "public_base_url" in config:
             values["public_base_url"] = _base_url(config["public_base_url"], CONFIG_ERROR)
+        values.setdefault("signoff", values.get("display_name", DEFAULT_DISPLAY_NAME))
         return CampaignConfig(**values)
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         raise ValueError(CONFIG_ERROR) from None

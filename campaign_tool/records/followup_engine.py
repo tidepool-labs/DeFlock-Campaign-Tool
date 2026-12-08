@@ -98,7 +98,7 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
     if received.get("schema") != received_items.SCHEMA or received.get("run_id") != run_id:
         raise ValueError("followup_engine_received_stale")
     settings = followup_clock.load_settings(project)
-    signoff = campaign_config.load(project).signoff  # invalid campaign.json refuses; it never defaults
+    signoff = None  # read only when a letter is drafted; an invalid campaign.json then refuses, never defaults
     existing = {r["id"] for r in aq.load_queue(project)}
     summary = dict(queued=0, would_queue=0, autonomy_off=0, duplicate=0, no_open_asks=0,
                    provenance_unresolved=0, by_pattern=Counter(), by_handled_by=Counter(),
@@ -140,6 +140,7 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
                                and (d["agency_key"], d["request_id"]) == key), None)
         case = case_builder.build(route, requests[key], items, asks_rows=case_builder._asks(project, key[0]),
                                   finding=descriptor, vague=vague)
+        signoff = signoff or campaign_config.load(project).signoff
         draft = followup_drafter.draft(book, case, (), signoff=signoff)  # No policy section is selected implicitly.
         if not draft["open_asks"]:
             summary["no_open_asks"] += 1

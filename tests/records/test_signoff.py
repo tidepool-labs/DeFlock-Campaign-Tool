@@ -1,4 +1,5 @@
-"""AGE-2087: every agency letter is signed with the campaign sign-off (DeFlockSLO by default), never a name slot."""
+"""AGE-2087: every agency letter is signed with the campaign sign-off (campaign.json `signoff`, else `display_name`),
+never a name slot. The neutral default carries no SLO text; the SLO campaign sets `"signoff": "DeFlockSLO"`."""
 import json
 import re
 import tempfile
@@ -23,22 +24,22 @@ def letter(body):
 
 class RendererSignoff(unittest.TestCase):
     def test_every_reply_kind_is_signed_with_the_default_or_given_signoff(self):
-        self.assertEqual(dt.SIGNOFF, "DeFlockSLO")
+        self.assertEqual(dt.SIGNOFF, campaign_config.DEFAULT_DISPLAY_NAME)
         for kind, source in ITEMS.items():
             with self.subTest(kind=kind):
                 rendered = dt.render(source)
                 assert rendered is not None
                 got, body, _ = rendered
                 self.assertEqual(got, kind)
-                self.assertTrue(letter(body).rstrip("\n").endswith("Thank you,\n\nDeFlockSLO"), kind)
+                self.assertTrue(letter(body).rstrip("\n").endswith("Thank you,\n\n" + dt.SIGNOFF), kind)
                 self.assertIsNone(NAME_SLOT.search(body))
-                other = dt.render(source, signoff="Cedar Civic")
+                other = dt.render(source, signoff="DeFlockSLO")
                 assert other is not None
-                self.assertEqual(other[1], body.replace("\n\nDeFlockSLO\n", "\n\nCedar Civic\n"))
+                self.assertEqual(other[1], body.replace("\n\n%s\n" % dt.SIGNOFF, "\n\nDeFlockSLO\n"))
 
     def test_every_no_response_kind_is_signed(self):
         for kind in dt.FOLLOWUP_KINDS:
-            for signature, expected in ((None, "DeFlockSLO"), ("Cedar Civic", "Cedar Civic")):
+            for signature, expected in ((None, dt.SIGNOFF), ("Cedar Civic", "Cedar Civic")):
                 with self.subTest(kind=kind, signature=signature):
                     body = dt.render_followup(
                         kind, agency="Agency A", request_id="req-1", asked="", request_date="2030-01-01",
@@ -59,11 +60,13 @@ class CampaignSetting(unittest.TestCase):
         (self.root / "campaign.json").write_text(json.dumps({"schema_version": 1, **fields}), encoding="utf-8")
 
     def test_default_override_and_invalid(self):
-        self.assertEqual(campaign_config.load(self.root).signoff, "DeFlockSLO")
+        self.assertEqual(campaign_config.load(self.root).signoff, "Records project")  # no file: neutral, no SLO text
         self.config()
+        self.assertEqual(campaign_config.load(self.root).signoff, "Records project")
+        self.config(display_name="Cedar Civic Records")
+        self.assertEqual(campaign_config.load(self.root).signoff, "Cedar Civic Records")  # project-init writes this
+        self.config(display_name="Cedar Civic Records", signoff="DeFlockSLO")
         self.assertEqual(campaign_config.load(self.root).signoff, "DeFlockSLO")
-        self.config(signoff="Cedar Civic")
-        self.assertEqual(campaign_config.load(self.root).signoff, "Cedar Civic")
         for bad in ("", " Cedar", "a\nb", "x" * 81, 7, None):
             with self.subTest(signoff=bad):
                 self.config(signoff=bad)

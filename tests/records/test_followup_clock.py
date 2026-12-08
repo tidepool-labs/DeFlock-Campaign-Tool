@@ -266,8 +266,8 @@ class LetterText(Base):
                                "Gov. Code", "§", "Camera audit logs", "Clock:"):
                     self.assertNotIn(banned, body)
                 missing, _ = fc._render(dict(candidate, signature=None), doc(requests), "run-1")
-                # AGE-2087: no project signature -> the campaign sign-off (DeFlockSLO by default); never an edit slot
-                self.assertEqual(missing, body.removesuffix(self.signature + "\n") + "DeFlockSLO\n")
+                # AGE-2087: no project signature -> the campaign sign-off (neutral default here); never an edit slot
+                self.assertEqual(missing, body.removesuffix(self.signature + "\n") + draft_templates.SIGNOFF + "\n")
                 self.assertEqual(draft_residue.codes(missing), [])
                 self.assertNotIn("[EDIT ME", missing)
                 if candidate["kind"] == fc.NOTICE:
