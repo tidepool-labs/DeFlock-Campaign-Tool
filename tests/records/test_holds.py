@@ -538,6 +538,36 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(ne.held_outcome(pipeline, digest(1)), ne.NOT_ACCEPTED)  # held under its real code
         self.assertEqual(holds.release(project, "EXTRACT_NOT_ACCEPTED")["eligible"], 0)  # and not recheckable again
 
+    def test_with_ocr_enabled_an_ocr_only_alert_no_longer_holds(self):
+        # Live 1d7caf7c2ffe: a legacy refusal with no reason (recheckable) plus an October alert held only for the
+        # then-missing OCR runtime. Once the stage plan runs OCR, native_extract skips that alert (held_outcome
+        # ocr_enabled), so --ocr-enabled must not count it as another holding code; without it nothing changes.
+        legacy = "extract:{}:extraction_check_refused"
+        ocr_only = "extract:{}:ocr_needed_or_blank_page,ocr_runtime_unconfigured"
+        project = self.root / "ocr-on"
+        processing = make_project(project, [(1, True, legacy, 2), (2, True, REFUSED, 1)], initialized=True)
+        with closing(sqlite3.connect(processing / "ledger.sqlite")) as db:
+            db.execute("INSERT INTO alerts VALUES ('x',?,'t','t',1,'runtime','open')", (ocr_only.format(digest(1)),))
+            db.commit()
+        (processing / "runs").mkdir()
+        (processing / "run.lock").touch()
+        (processing / "runs" / f"extract-{RUN}.json").write_text(json.dumps({
+            "schema": "records-extract-outcomes-v1", "run_id": RUN, "documents": []}))
+        off = holds.release(project, "EXTRACT_NOT_ACCEPTED")
+        self.assertEqual((off["eligible"], off["held_by_other_code"]), (0, 1))
+        on = holds.release(project, "EXTRACT_NOT_ACCEPTED", ocr_enabled=True)
+        self.assertEqual((on["eligible"], on["held_by_other_code"], on["items"]),
+                         (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 2}]))
+        argv = ["release", "--project", str(project), "--code", "EXTRACT_NOT_ACCEPTED", "--json"]
+        self.assertEqual(json.loads(run_main([*argv, "--ocr-enabled"])[1])["eligible"], 1)
+        doc = holds.release(project, "EXTRACT_NOT_ACCEPTED", apply=True, limit=1, receipt=self.receipts,
+                            report=self.report, runtime_lock=self.lock, now=NOW, ocr_enabled=True)
+        self.assertEqual(doc["released"], 1)
+        pipeline = records_run.Pipeline.__new__(records_run.Pipeline)
+        pipeline.root = records_run.Root(processing)
+        self.assertIsNone(ne.held_outcome(pipeline, digest(1), ocr_enabled=True))  # parsed with OCR on the next run
+        self.assertEqual(ne.held_outcome(pipeline, digest(1)), ne.AWAITING_OCR)  # with OCR off it stays held
+
     def test_a_workbook_policy_hold_is_released_by_resolving_its_alert(self):
         # A workbook held while no native workbook policy qualified it holds at any count: once the stage plan loads
         # --workbook-policy, release resolves its alert so the next run parses it under the policy.
