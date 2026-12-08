@@ -99,7 +99,7 @@ hashes and count. Missing/blank/OCR/error pages, partial output, changed content
 and unknown runtime version are rejected. Text extraction does not establish
 render fidelity; `needs_visual_review` remains unchanged even after acceptance.
 
-Limits: 64 MiB original, 64 MiB aggregate accepted evidence, existing per-unit and
+Limits: 64 MiB original, 128 MiB aggregate accepted evidence (the enrollment bound), existing per-unit and
 10,000-unit bounds, maximum 256 declared PDF pages, 4 MiB canonical envelope,
 WP1's 64 KiB stage receipt cap. Sources outside this slice stay pending/blocked for
 a future validator rather than being falsely accepted. CSV, spreadsheets, images,
