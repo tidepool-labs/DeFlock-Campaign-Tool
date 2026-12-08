@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 
-from campaign_tool.records import golive_evidence, golive_ledger
+from campaign_tool.records import console_check, golive_adapt_console, golive_evidence, golive_ledger, golive_record
 
 
 PAST = "2026-01-05T20:30:00Z"
@@ -81,6 +81,32 @@ class GoLiveRecordLiveTests(unittest.TestCase):
         rows = golive_ledger.build([], golive_evidence.load(self.evidence), datetime.now(timezone.utc))
         stage9, = [r for r in rows if r["stage"] == "9"]
         self.assertEqual((stage9["state"], stage9["live"]["status"], stage9["next"]), ("LIVE", "evidence", "rehearsal"))
+
+    def test_a3_loopback_limitation_is_not_a_failure(self):
+        # The real A3 adapter's pass row always carries CONSOLE_LOOPBACK_ONLY; it records as A3 live proof.
+        now = datetime.now(timezone.utc)
+        labels = (*(f"GET {path}" for path in (*console_check.PAGES, "/send")), f"POST {console_check.POST_PATH}",
+                  "export")
+        raw = "".join(f"{label} PASS\n" for label in labels).encode()
+        a3 = golive_adapt_console.records(raw, now, now)
+        self.assertEqual((a3["result"], a3["codes"]), ("pass", [golive_adapt_console.LOOPBACK_ONLY]))
+        self.assertEqual(golive_record.PASS_LIMITATIONS["A3"], {golive_adapt_console.LOOPBACK_ONLY})
+        self.assertEqual(self.cli(self.save([a3]))[0], 0)
+        rows = golive_ledger.build([], golive_evidence.load(self.evidence), now)
+        a3_row, = [r for r in rows if r["stage"] == "A3"]
+        self.assertEqual((a3_row["state"], a3_row["live"]["status"]), ("LIVE", "evidence"))
+
+    def test_a_limitation_is_scoped_to_its_stage_and_code(self):
+        cases = {
+            "A3 with a real failure": [row("A3", codes=["CONSOLE_CHECK_NOT_PASS", "CONSOLE_LOOPBACK_ONLY"])],
+            "A3 with another code": [row("A3", codes=["SOMETHING_WRONG"])],
+            "another stage with the A3 code": [row("A1", codes=["CONSOLE_LOOPBACK_ONLY"])],
+        }
+        for label, rows in cases.items():
+            with self.subTest(label):
+                self.assertEqual(self.cli(self.save(rows)),
+                                 (2, [], "golive_record: live input pass row carries failure codes\n"))
+                self.assertEqual(list(self.evidence.iterdir()), [])
 
     def test_refusals_write_nothing(self):
         extra = dict(row("10"), note="x")

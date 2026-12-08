@@ -182,8 +182,7 @@ class RecorderFilterTests(unittest.TestCase):
         now = datetime.now(timezone.utc)
         raw = readback(observed_at=(now - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))
         a1_row = a1.records(raw, now, engine=ENGINE)
-        # An A3 pass row carries CONSOLE_LOOPBACK_ONLY, which `golive_record live` refuses outright;
-        # use an A3 fail row so the stage filter itself is what keeps it out of A1.
+        # Use an A3 fail row so the stage filter itself is what keeps it out of A1.
         stale = A3_PASS.replace(b"export PASS", b"export EXPORT_STALE")
         a3_row = golive_adapt_console.records(stale, now - timedelta(minutes=1), now)
         status, names, err = self.record([a3_row], "A1")
