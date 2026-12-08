@@ -72,8 +72,9 @@ class FirstDraft(Base):
         # A signature-assisted pass must never count as the no-name queue rehearsal.
         from campaign_tool.records import draft_templates, rehearse_anchor
         before = self.files()
-        for body, valid in [('Status?\n\nThank you.', True), ('Status?\nThank you.\nDesk', False),
-                            ('[EDIT ME: request]\nThank you.', False)]:
+        signed = 'Thank you,\n\n' + draft_templates.SIGNOFF  # the project has no campaign.json: neutral sign-off
+        for body, valid in [('Status?\n\n' + signed, True), ('Status?\n\nThank you.', False),
+                            ('Status?\nThank you.\nDesk', False), ('[EDIT ME: request]\n' + signed, False)]:
             with self.subTest(body=body), patch.object(draft_templates, 'render_followup', return_value=body) as render, \
                     patch.object(rehearse_anchor, 'make_signer', side_effect=AssertionError('signed')):
                 lines = []

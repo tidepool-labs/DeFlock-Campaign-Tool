@@ -26,6 +26,9 @@ DRAFT_BANNER = "DRAFT — NOT SENT. Review before sending it yourself."
 FOOTER = ("---\nDraft only. Not legal advice. Review required; the law package is draft and every reference above "
           "is the supplied reference, not a conclusion that the agency violated anything.\n")
 EDIT = "[EDIT ME: {}]"
+# AGE-2087: every agency letter is signed with the campaign (campaign.json `signoff`, else `display_name`);
+# this neutral fallback equals campaign_config.DEFAULT_DISPLAY_NAME and carries no SLO text.
+SIGNOFF = "Records project"
 MAX_BODY_BYTES = 64 * 1024
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 _SHA = re.compile(r"[a-f0-9]{64}")
@@ -168,7 +171,7 @@ def _references(findings):
     return out
 
 
-def render(item):
+def render(item, *, signoff=SIGNOFF):
     """Return (kind, body, evidence) for an eligible item, or None. Raises DraftSourceError if malformed."""
     validate_item(item)
     kind = select(item)
@@ -186,14 +189,14 @@ def render(item):
                 + "Thank you for your notice. We are not agreeing or objecting to anything by writing now; please tell us:\n"
                 "1. The date by which you expect to send your response, or the date a first rolling production will be sent.\n"
                 "2. Whether there is a written statement of the basis for the extension, and if so a copy of it.\n"
-                "3. Whether any records are ready to release now.\n\nThank you.\n")
+                f"3. Whether any records are ready to release now.\n\nThank you,\n\n{signoff}\n")
     elif kind == "fee-reply":
         # Approval metadata belongs on the queue row, not in the letter G signs.
         text = (f"Hello,\n\nI am writing about public records request {item['request_id']}.\n\n" + _quote_basis(item)
                 + "Thank you for your notice about fees. Nothing here authorizes any charge or payment. Please send:\n"
                 "1. An itemized estimate of the cost, with the legal basis for each charge you rely on.\n"
                 "2. Confirmation that the records can be provided as electronic copies.\n"
-                "3. Whether any waiver or reduction is available.\n\nThank you.\n")
+                f"3. Whether any waiver or reduction is available.\n\nThank you,\n\n{signoff}\n")
     elif kind == "appeal-denial":
         why = "the agency recorded a denial; this is a draft request for reconsideration, not a filed appeal."
         quoted = _block(item["kind_basis"]["quote"])
@@ -202,7 +205,7 @@ def render(item):
             sent_on=EDIT.format("date the request was sent"), channel=EDIT.format("channel"),
             denied_on=item.get("received_at") or EDIT.format("received date not recorded"), status="draft",
             stated=f"The agency wrote, as quoted from {_where(item['kind_basis'])}:\n{quoted}\n\n",
-            first_ask=kit_track.ASK_REST, former_note="", current_ask="", citations="")
+            first_ask=kit_track.ASK_REST, former_note="", current_ask="", citations="", signoff=signoff)
         refs = _references(findings)
         text = (_header(item, kind, why) + body
                 + ("\nReferences supplied with the item (review required):\n" + "\n".join(refs) + "\n" if refs else "")
@@ -217,7 +220,7 @@ def render(item):
                   "clarify whether it was withheld, not located, or outside the search performed:\n"
                 + "\n".join(lines) + "\n\n"
                   "If a record was withheld, please name the legal basis for each record or category.\n\n"
-                  f"Thank you,\n\n{EDIT.format('name')}\n\n")
+                  f"Thank you,\n\n{signoff}\n\n")
     if kind not in ("fee-reply", "reply-extension"):
         text += FOOTER
     _need(len(text.encode("utf-8")) <= MAX_BODY_BYTES, "body_bound")
@@ -250,8 +253,9 @@ def _clean(value, limit=500):
 
 
 def render_followup(kind, *, agency, request_id, asked, request_date, clock_kind, clock_date, deadline, limits,
-                    as_of, signature=None, reminder_date=None):
-    """Return only the letter; clock basis and limits remain outside the outgoing body."""
+                    as_of, signature=None, reminder_date=None, signoff=SIGNOFF):
+    """Return only the letter; clock basis and limits remain outside the outgoing body.
+    Signed with the project ``signature`` setting when set, otherwise with the campaign ``signoff``."""
     _need(kind in FOLLOWUP_KINDS and clock_kind in ("determination", "promised"), "followup_kind")
     _need(all(isinstance(v, str) and v for v in (agency, request_id, clock_date, as_of)), "followup_fields")
     request_id = _clean(request_id, 128)
@@ -267,9 +271,7 @@ def render_followup(kind, *, agency, request_id, asked, request_date, clock_kind
         reminder = _clean(reminder_date) if reminder_date else EDIT.format("date of our reminder")
         status += f" This follows our reminder of {reminder}."
         ask += " Please reply in writing."
-    closing = "Thank you."
-    if signature or kind == "formal-notice-no-response":
-        closing = f"Thank you,\n\n{signature or EDIT.format('signature')}"
+    closing = f"Thank you,\n\n{signature or signoff}"
     text = (f"Hello,\n\nI am writing about public records request {request_id}, sent on {sent}. {status}\n\n"
             f"{ask}\n\n{closing}\n")
     _need(len(text.encode("utf-8")) <= MAX_BODY_BYTES, "body_bound")

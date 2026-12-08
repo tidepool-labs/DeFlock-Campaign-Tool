@@ -208,13 +208,16 @@ def run(source, run_id, agency, emit=print, *, thankyou_queue_only=False):
             if row is None or row['status'] != 'pending' or (first['created'], first['existing']) != (1, 0):
                 raise Refused('QUEUE_CREATE_FAILED')
             if thankyou_queue_only:
-                from campaign_tool.records import draft_residue
+                from campaign_tool.records import campaign_config, draft_residue
                 expected = dict(revision=0, source_run_id=run_id, agency_id=agency, request_id=candidate['request_id'],
                                 item_id=candidate['item_id'], kind=candidate['kind'])
                 require(all(row.get(k) == v for k, v in expected.items()) and
                         all(row['evidence'].get(k) == candidate[k] for k in ('clock_kind', 'clock_date')),
                         'QUEUE_ORIGIN_MISMATCH')
-                ending_ok = row['body'].rstrip().splitlines()[-1:] == ['Thank you.'] and not draft_residue.codes(row['body'])
+                # AGE-2087: a no-name reminder is signed with the campaign sign-off
+                signoff = campaign_config.load(project).signoff
+                ending_ok = (row['body'].rstrip().splitlines()[-3:] == ['Thank you,', '', signoff]
+                             and not draft_residue.codes(row['body']))
             else:
                 ending_ok = signature in row['body'].splitlines()
             require(ending_ok

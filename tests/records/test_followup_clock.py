@@ -266,13 +266,14 @@ class LetterText(Base):
                                "Gov. Code", "§", "Camera audit logs", "Clock:"):
                     self.assertNotIn(banned, body)
                 missing, _ = fc._render(dict(candidate, signature=None), doc(requests), "run-1")
+                # AGE-2087: no project signature -> the campaign sign-off (neutral default here); never an edit slot
+                self.assertEqual(missing, body.removesuffix(self.signature + "\n") + draft_templates.SIGNOFF + "\n")
+                self.assertEqual(draft_residue.codes(missing), [])
+                self.assertNotIn("[EDIT ME", missing)
                 if candidate["kind"] == fc.NOTICE:
-                    self.assertIn("[EDIT ME: signature]", missing)
                     self.assertIn("This follows our reminder of 2030-01-20.", body)
-                else:
-                    # An optional printed name is not the approval signature. No invented signer or edit slot.
-                    self.assertEqual(missing, body.removesuffix("Thank you,\n\n" + self.signature + "\n") + "Thank you.\n")
-                    self.assertEqual(draft_residue.codes(missing), [])
+                self.assertEqual(fc._render(dict(candidate, signature=None), doc(requests), "run-1", "Cedar Civic")[0],
+                                 body.removesuffix(self.signature + "\n") + "Cedar Civic\n")
         fallback = fc_render(self, fc.NOTICE)
         self.assertEqual(fallback.count("[EDIT ME: date of our reminder]"), 1)
 
@@ -758,8 +759,8 @@ class Advisories(Base):
     MIXED = "The agency secretly shared data. Please respond under §6253."
 
     def render(self, text):
-        def render(candidate, register, run_id):
-            body, evidence = real(candidate, register, run_id)
+        def render(candidate, register, run_id, signoff=draft_templates.SIGNOFF):
+            body, evidence = real(candidate, register, run_id, signoff)
             return body + "\n" + text, evidence
         real = fc._render
         return mock.patch.object(fc, "_render", render)
@@ -825,8 +826,8 @@ class Advisories(Base):
             fc.queue_followups(self.root, "run-1")
         real = fc._render
 
-        def changed(candidate, register, run_id):
-            body, evidence = real(candidate, register, run_id)
+        def changed(candidate, register, run_id, signoff=draft_templates.SIGNOFF):
+            body, evidence = real(candidate, register, run_id, signoff)
             return body, dict(evidence, clock_date="2030-01-13")
         self.put_register([row()], run="run-2")
         with mock.patch.object(fc, "_render", changed), self.assertRaises(aq.ApprovalQueueError):
