@@ -58,7 +58,11 @@ PHRASES = {
         r"\bwe (?:are|hereby) extending the (?:determination|response) period\b",
         r"\bwe (?:invoke|are invoking|hereby invoke) an extension\b",
         r"\bthe (?:time|period) (?:to|for) (?:respond|response|determination) (?:is|has been) extended\b",
-        r"\bis exercising its authority under government code section 7922\.535\b[^.]{0,40}\bextend the time\b")],
+        r"\bis exercising its authority under government code section 7922\.535\b[^.]{0,40}\bextend the time\b",
+        # Sheriff-style notice: "... requires an additional 14 calendar days to make its determination". Scanned
+        # letters often break this sentence across lines; _candidates matches it across one line break.
+        r"\b(?:requires?|needs?) an additional (?:14|fourteen) (?:calendar )?days to "
+        r"(?:respond\b|(?:make|render|issue) (?:its|our|a|the) determination\b)")],
     "denial": [re.compile(p, _I) for p in (
         r"\byour (?:(?:public )?records |cpra )?request (?:is|has been) denied\b",
         r"\bwe (?:deny|are denying) your (?:(?:public )?records |cpra )?request\b")],
@@ -160,21 +164,29 @@ def _candidates(units):
     found = []
     skip_rest = False  # a reply/forward block runs to the end of the message, across units
     for page, ordinal, unit_id, text in units:
+        prev = ""  # previous line of this unit while its sentence is still open (a scan may wrap a phrase)
         for number, raw in enumerate(text.splitlines()):
             line = raw.strip()
             if not line or len(line) > MAX_LINE:
+                prev = ""
                 continue
             if HISTORY.match(line):
                 skip_rest = True
             if skip_rest or line.startswith(">") or "?" in line:
+                prev = ""
                 continue
+            # A sentence left open on the previous line (a scan may wrap a phrase or its negation) is read with this
+            # line: phrases may cross the break, and the negation check always reads the whole sentence prefix.
+            context = prev + " " + line if prev else line
+            offset = len(context) - len(line)
             for kind, patterns in PHRASES.items():
                 for pattern in patterns:
-                    hit = pattern.search(line)
-                    if hit and not _quoted(line, hit.start()):
+                    hit = next((h for h in pattern.finditer(context) if h.end() > offset), None)
+                    if hit and not _quoted(context, hit.start()):
                         found.append({"kind": kind, "page": page, "quote": line, "unit_id": unit_id,
-                                      "_order": (page or 0, ordinal, number, hit.start())})
+                                      "_order": (page or 0, ordinal, number, max(hit.start() - offset, 0))})
                         break
+            prev = "" if line.endswith((".", "!", ";", ":")) else line
             if page == 1 and number == 0 and len(line) <= 80 and not line.endswith(".") and TITLE.match(line):
                 found.append({"kind": "records", "page": page, "quote": line, "unit_id": unit_id,
                               "basis": "opening_title", "_order": (page, ordinal, number, 0)})
