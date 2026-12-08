@@ -17,7 +17,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import agency_policies, draft_templates, playbook as pb
+from . import agency_policies, campaign_config, draft_templates, playbook as pb
 
 KIND = "first-request"
 EDIT = draft_templates.EDIT
@@ -111,8 +111,10 @@ def _item_lines(number, item, book, window, row, used, omitted):
     return lines
 
 
-def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=None, all_items=False):
-    """Build the first-request draft. Returns a dict; raises FirstRequestError on bad input."""
+def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=None, all_items=False,
+          signoff=draft_templates.SIGNOFF):
+    """Build the first-request draft, signed by ``requester`` when given, else the campaign ``signoff``.
+    Returns a dict; raises FirstRequestError on bad input."""
     pb.validate(book)
     _need(isinstance(agency, str) and _SLUG.match(agency), "agency_invalid")
     name, basis = _text(agency_name, "agency_name"), _text(basis, "basis")
@@ -134,7 +136,7 @@ def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=
     out += ["", "Please state, for each item, whether records are produced (naming the files), withheld (with the basis),"
             " not located (naming the systems searched) or not searched, and confirm the date range you produced.", ""]
     out += list(plan.get("closing", []))
-    out += ["", requester or draft_templates.SIGNOFF, "", FOOTER]
+    out += ["", requester or signoff, "", FOOTER]
     body = "\n".join(out) + "\n"
 
     lint = pb.lint(book, body)
@@ -191,8 +193,15 @@ def main(argv=None):
         book = pb.load(args.playbook)
         rows, problems = agency_policies.load(args.policies)
         _need(not problems, "policies_invalid", f"{len(problems)} problems")
+        signoff = draft_templates.SIGNOFF
+        if args.queue:  # AGE-2087: a queued letter is signed with that project's campaign; invalid config refuses
+            try:
+                signoff = campaign_config.load(args.queue).signoff
+            except ValueError:
+                raise FirstRequestError(campaign_config.CONFIG_ERROR) from None
         result = draft(book, rows, agency=args.agency, agency_name=args.agency_name, start=args.window_start,
-                       end=args.window_end, basis=args.basis, requester=args.requester, all_items=args.all_items)
+                       end=args.window_end, basis=args.basis, requester=args.requester, all_items=args.all_items,
+                       signoff=signoff)
         if args.queue:
             queue(args.queue, result, agency=args.agency, run_id=args.run_id,
                   request_id=args.request_id or "first-" + args.window_start)
