@@ -389,6 +389,58 @@ class Phase2a(unittest.TestCase):
                 self.assertEqual(self.evaluate(raw)['decision'],'ocr_required')
         self.assertEqual(self.evaluate(raw),good)
 
+    def test_probe3_text_pdf_constructs_stay_native_but_images_still_win(self):
+        # Shapes seen on real refused text PDFs (portal exports, tagged Word output):
+        # /SA+/SM rendering hints, numeric colour components, structure marked
+        # content and Link annotations without an appearance stream.
+        link = {'/Type': '/Annot', '/Subtype': '/Link', '/Rect': [0, 0, 10, 10], '/Border': [0, 0, 0]}
+        cases = ((b'', {'/Type': '/ExtGState', '/OP': False, '/op': False, '/OPM': 1, '/SA': True, '/SM': 0.02}, None),
+                 (b'0 0 0 scn 0 SCN 0.5 sc 1 SC ', None, None),
+                 (b'/Span << /MCID 0 >> BDC EMC /P /MC1 BDC EMC ', None, None),
+                 (b'', None, {'/Annots': [link]}))
+        for content, state, fields in cases:
+            with self.subTest(content=content, state=state, fields=fields):
+                e = self.evaluate(generated(content, state=state, page_fields=fields))
+                self.assertEqual(e['probe'], 'pypdf-painted-rects-3')
+                self.sufficient(generated(content, state=state, page_fields=fields))
+                self.required(generated(content + first.FULL, state=state, page_fields=fields))
+
+    def test_probe3_pattern_optional_content_and_painted_annotations_fail_closed(self):
+        link = {'/Type': '/Annot', '/Subtype': '/Link', '/Rect': [0, 0, 10, 10]}
+        cases = ((b'/P0 scn ', None, 'pattern_colour'),
+                 (b'0.2 /P0 SCN ', None, 'pattern_colour'),
+                 (b'/OC /MC0 BDC EMC ', None, 'optional_content'),
+                 (b'', {'/Annots': [dict(link, **{'/AP': {'/N': '/Missing'}})]}, 'annotations'),
+                 (b'', {'/Annots': [dict(link, **{'/Subtype': '/Widget'})]}, 'annotations'))
+        for content, fields, reason in cases:
+            with self.subTest(content=content, fields=fields):
+                raw = generated(content, page_fields=fields)
+                e = self.evaluate(raw)
+                self.assertEqual((e['decision'], e['probe_complete']), ('unresolved', False))
+                self.assertIn(reason, e['unavailable'])
+                self.blocked(raw)
+
+    def test_probe2_receipts_stay_readable_and_unknown_probe_refuses(self):
+        raw = generated()
+        for label, readable in (('pypdf-painted-rects-2', True), ('pypdf-painted-rects-9', False)):
+            with self.subTest(label=label):
+                self.serial += 1
+                intake, output = self.root / f'compat-{self.serial}', self.root / f'compat-ocr-{self.serial}'
+                (intake / 'blobs').mkdir(parents=True)
+                sha = hashlib.sha256(raw).hexdigest()
+                (intake / 'blobs' / sha).write_bytes(raw)
+                with mock.patch.object(policy, 'PROBE', label), \
+                        mock.patch.object(policy, 'ACCEPTED_PROBES', frozenset({label})):
+                    receipt, = ocr.extract_image_only_pages(intake, sha, output, tool_signature='stub 1',
+                                                            tools=repro.TOOLS, runner=repro.StubRunner(text=first.BODY))
+                self.assertEqual((receipt['status'], receipt['eligibility']['probe']), ('skipped_machine_text', label))
+                if readable:
+                    loaded = ocr.load_page_receipt(output, sha, 1, receipt['receipt_id'])
+                    self.assertEqual(loaded['receipt'], receipt)
+                else:
+                    with self.assertRaisesRegex(ValueError, '^ocr_eligibility_binding_mismatch$'):
+                        ocr.load_page_receipt(output, sha, 1, receipt['receipt_id'])
+
 
 if __name__ == '__main__':
     unittest.main()

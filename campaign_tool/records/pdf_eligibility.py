@@ -15,7 +15,10 @@ import unicodedata
 from fractions import Fraction
 
 POLICY = 'x6-eligibility-v1'
-PROBE = 'pypdf-painted-rects-2'
+PROBE = 'pypdf-painted-rects-3'
+# -3 only adds the bounded text-PDF constructs below; it never changes a
+# decision -2 reached on a complete traversal, so -2 receipts stay readable.
+ACCEPTED_PROBES = frozenset({'pypdf-painted-rects-2', PROBE})
 MAX_OPERATIONS = 100000
 MAX_STREAM_BYTES = 16 * 1024 * 1024
 MAX_IMAGES = 512
@@ -94,6 +97,36 @@ _SAFE = set(b'BT ET Tm Td TD T* Tj TJ \' " Tc Tw Tz TL Ts '
             b'w J j M d ri i G g RG rg K k CS cs '
             b'S s f F f* B B* b b* MP DP BMC EMC BX EX sh'.split())
 _PATH_END = {b'n', b'S', b's', b'f', b'F', b'f*', b'B', b'B*', b'b', b'b*'}
+# Colour components only. A Pattern colour (which can paint a raster) needs a
+# name operand, so any non-numeric operand stays unknown.
+_COLOUR = {b'sc', b'SC', b'scn', b'SCN'}
+
+
+def _colour(operands):
+    from pypdf.generic import FloatObject, NumberObject
+    if not operands or not all(isinstance(v, (NumberObject, FloatObject)) for v in operands):
+        raise UnknownGeometry('pattern_colour')
+
+
+def _marked_content(operands):
+    # Tagged-PDF structure (/P, /Span, /Figure ...) cannot paint; optional
+    # content (/OC) can hide marks, so it stays unknown.
+    if len(operands) != 2:
+        raise UnknownGeometry('operand_count')
+    if operands[0] == '/OC':
+        raise UnknownGeometry('optional_content')
+
+
+def _annotations(page):
+    """Only Link annotations without an appearance stream (no raster) are supported."""
+    annotations = _object(page.get('/Annots'))
+    if not annotations:
+        return
+    for annotation in annotations:
+        annotation = _object(annotation)
+        if (not isinstance(annotation, dict) or annotation.get('/Subtype') != '/Link'
+                or '/AP' in annotation):
+            raise UnknownGeometry('annotations')
 
 
 def _object(value):
@@ -118,8 +151,9 @@ def _graphics_state(resources, operands):
         raise UnknownGeometry('operand_count')
     states = _object(resources.get('/ExtGState', {}))
     state = _object(states[operands[0]])
+    # /SA (stroke adjustment) and /SM (smoothness) are device rendering hints.
     neutral = {'/Type', '/LW', '/LC', '/LJ', '/ML', '/D', '/RI', '/OP', '/op',
-               '/OPM', '/CA', '/ca', '/AIS', '/TK', '/BM', '/SMask'}
+               '/OPM', '/CA', '/ca', '/AIS', '/TK', '/BM', '/SMask', '/SA', '/SM'}
     if (not isinstance(state, dict) or set(state) - neutral
             or state.get('/SMask') not in (None, '/None')
             or state.get('/BM') not in (None, '/Normal', '/Compatible')):
@@ -185,6 +219,10 @@ class _Traversal:
                     raise UnknownGeometry('unsupported_font_painting')
             elif operator == b'gs':
                 _graphics_state(resources, operands)
+            elif operator in _COLOUR:
+                _colour(operands)
+            elif operator == b'BDC':
+                _marked_content(operands)
             elif operator in {b'Do', b'INLINE IMAGE'}:
                 if pending_clip:
                     raise UnknownGeometry('unapplied_clip')
@@ -266,8 +304,7 @@ def probe(page, source_sha256, number, text):
         if not math.isfinite(unit) or unit <= 0 or rotation != raw_rotation or rotation % 90:
             raise UnknownGeometry('page_transform')
         evidence.update(domain=[float(v) for v in domain], rotation=rotation, user_unit=unit)
-        if page.get('/Annots'):
-            raise UnknownGeometry('annotations')
+        _annotations(page)
         _group(page)
         traversal.walk(page.get_contents(), page.get('/Resources', {}), (1,0,0,1,0,0), domain)
         evidence['probe_complete'] = True
