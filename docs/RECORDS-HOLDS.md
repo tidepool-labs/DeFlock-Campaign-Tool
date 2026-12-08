@@ -118,7 +118,7 @@ Add `--report <run-report.json visible in the container>` for the adoption count
 ## Releasing retryable holds (HOLD-RELEASE-1)
 
 ```
-python3 -B -m campaign_tool.records holds release --project PROJECT --code EXTRACT_ERROR|EXTRACT_TIMEOUT|EXTRACT_NOT_ACCEPTED \
+python3 -B -m campaign_tool.records holds release --project PROJECT --code EXTRACT_ERROR|EXTRACT_TIMEOUT|EXTRACT_NOT_ACCEPTED|WORKBOOK_POLICY_REQUIRED \
   [--max N] [--json]                                                     # dry run: lists, changes nothing
 python3 -B -m campaign_tool.records holds release --project PROJECT --code EXTRACT_ERROR \
   --apply --max N --receipt DIR --report RUN-REPORT.json --runtime-lock RUNTIME_DIR/run-records.lock
@@ -153,6 +153,11 @@ the state; count, `last_seen` and the key stay). The next run parses the documen
 reopens the same key with count + 1 and holds it again (no endless retry). Every other refusal detail is
 a different code here and still needs review. Use it only after the engine that fixes the check is
 installed. Its receipt lines add `"action": "alert_resolved"`.
+
+`--code WORKBOOK_POLICY_REQUIRED` resolves the same way the alert of a workbook held because no native
+workbook policy qualified it. Use it only once the operator stage plan's extract stage passes
+`--workbook-policy` (docs/NATIVE-WORKBOOK-COMPOSITION.md): the next run parses the workbook again under
+the policy, and a workbook the policy still refuses is held again with count + 1.
 
 Refusals (stderr, exit status; nothing is changed):
 

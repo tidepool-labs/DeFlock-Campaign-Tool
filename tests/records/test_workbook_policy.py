@@ -80,10 +80,54 @@ class WorkbookPolicyTests(unittest.TestCase):
             self.binding._module.ACCOUNTING[key]=False
 
     def test_sparse_parser_placeholders_and_explicit_blanks_refuse(self):
+        # Without the helper's grid extent a parser placeholder row still refuses.
         self.load();extra=copy.deepcopy(self.units);extra.append({'kind':'workbook_row','locator':{'sheet':'Synthetic','row':2},'text':'[]','data':{'cells':[]}})
         with self.assertRaisesRegex(ValueError,'denominator_mismatch'):self.binding.qualify(self.raw(),extra)
-        self.binding._module.ACCOUNTING['sheets'][0]['explicit_blank_cells']=1
+        # More explicit blanks than serialized cells is not a disposition.
+        self.binding._module.ACCOUNTING['sheets'][0]['explicit_blank_cells']=2
         with self.assertRaisesRegex(ValueError,'blank_disposition_hold'):self.binding.qualify(self.raw(),self.units)
+
+    def test_explicit_blank_cells_are_counted_not_read(self):
+        # Excel writes styled empty cells (<c r="B1" s="1"/>): the helper counts them, the reader emits no value.
+        for key in ('denominator','sheets'):
+            target=self.accounting[key] if key=='denominator' else self.accounting[key][0]
+            target['serialized_cells']=3
+        self.accounting['sheets'][0]['explicit_blank_cells']=2
+        result=self.load().qualify(self.raw(),self.units)
+        self.assertEqual(result['native_accounting']['sheets'][0]['explicit_blank_cells'],2)
+        # A reader value for a counted blank, or a missing valued cell, still mismatches.
+        more=copy.deepcopy(self.units);values=more[1]['data']['cells']+[{'cell':'B1','value':'Fictional','type':'s'}]
+        more[1].update(text=folder.js(values),data={'cells':values})
+        with self.assertRaisesRegex(ValueError,'denominator_mismatch'):self.binding.qualify(self.raw(),more)
+        self.binding._module.ACCOUNTING['sheets'][0]['explicit_blank_cells']=1
+        with self.assertRaisesRegex(ValueError,'denominator_mismatch'):self.binding.qualify(self.raw(),self.units)
+
+    def test_reader_placeholder_rows_reconcile_only_inside_a_contiguous_grid(self):
+        # Fictional title in row 2, nothing serialized for row 1: the reader emits rows 1..2, row 1 empty.
+        values=[{'cell':'A2','value':'Fictional title','type':'s'}]
+        units=[self.units[0],{'kind':'workbook_row','locator':{'sheet':'Synthetic','row':1},'text':'[]','data':{'cells':[]}},
+               {'kind':'workbook_row','locator':{'sheet':'Synthetic','row':2},'text':folder.js(values),'data':{'cells':values}}]
+        self.accounting['sheets'][0]['grid_row_extent']=2
+        self.assertEqual(self.load().qualify(self.raw(),units)['native_accounting']['denominator']['serialized_rows'],1)
+        sheet=self.binding._module.ACCOUNTING['sheets'][0]
+        # A row past the last serialized row, a gap in the row numbers, or a valued placeholder refuses.
+        beyond=copy.deepcopy(units)+[{'kind':'workbook_row','locator':{'sheet':'Synthetic','row':3},'text':'[]','data':{'cells':[]}}]
+        with self.assertRaisesRegex(ValueError,'denominator_mismatch'):self.binding.qualify(self.raw(),beyond)
+        sheet['grid_row_extent']=3
+        gap=copy.deepcopy(units);gap[2]['locator']['row']=3;gap[2]['data']['cells'][0]['cell']='A3'
+        gap[2]['text']=folder.js(gap[2]['data']['cells'])
+        with self.assertRaisesRegex(ValueError,'denominator_mismatch'):self.binding.qualify(self.raw(),gap)
+        sheet['grid_row_extent']=2
+        valued=copy.deepcopy(units);extra=[{'cell':'A1','value':'Fictional','type':'s'}]
+        valued[1].update(text=folder.js(extra),data={'cells':extra})
+        with self.assertRaisesRegex(ValueError,'denominator_mismatch'):self.binding.qualify(self.raw(),valued)
+        sheet['grid_row_extent']='2'
+        with self.assertRaisesRegex(ValueError,'denominator_mismatch'):self.binding.qualify(self.raw(),units)
+
+    def test_formula_cells_still_hold_with_blank_dispositions(self):
+        self.accounting['sheets'][0].update(formula_cells=1,explicit_blank_cells=0)
+        self.load()
+        with self.assertRaisesRegex(ValueError,'blank_disposition_hold|formula_hold'):self.binding.qualify(self.raw(),self.units)
 
     def test_zip_preflight_precedes_unbounded_helper_reads(self):
         self.load()

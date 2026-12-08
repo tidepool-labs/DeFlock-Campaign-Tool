@@ -511,6 +511,31 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
                          (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
 
+    def test_a_workbook_policy_hold_is_released_by_resolving_its_alert(self):
+        # A workbook held while no native workbook policy qualified it holds at any count: once the stage plan loads
+        # --workbook-policy, release resolves its alert so the next run parses it under the policy.
+        held = "workbook_cached_values_and_objects_not_reviewed"
+        project = self.root / "workbook"
+        processing = make_project(project, [(1, True, held, 1), (2, True, REFUSED, 1)], initialized=True)
+        (processing / "runs").mkdir()
+        (processing / "run.lock").touch()
+        (processing / "runs" / f"extract-{RUN}.json").write_text(json.dumps({
+            "schema": "records-extract-outcomes-v1", "run_id": RUN, "documents": []}))
+        dry = holds.release(project, "WORKBOOK_POLICY_REQUIRED")
+        self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
+                         (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
+        doc = holds.release(project, "WORKBOOK_POLICY_REQUIRED", apply=True, limit=1, receipt=self.receipts,
+                            report=self.report, runtime_lock=self.lock, now=NOW)
+        self.assertEqual(doc["released"], 1)
+        row, = [json.loads(line) for line in (self.receipts / doc["receipt_file"]).read_text().splitlines()]
+        self.assertEqual((row["code"], row["action"]), ("WORKBOOK_POLICY_REQUIRED", "alert_resolved"))
+        pipeline = records_run.Pipeline.__new__(records_run.Pipeline)
+        pipeline.root = records_run.Root(processing)
+        self.assertIsNone(ne.held_outcome(pipeline, digest(1)))  # parsed again on the next run
+        self.assertEqual(ne.held_outcome(pipeline, digest(2)), ne.NOT_ACCEPTED)
+        ne._hold(pipeline, digest(1), ne.WORKBOOK_REFUSED_CODE)  # ... and a policy refusal holds it again
+        self.assertEqual(ne.held_outcome(pipeline, digest(1)), ne.WORKBOOK_HELD)
+
 
 if __name__ == "__main__":
     unittest.main()
