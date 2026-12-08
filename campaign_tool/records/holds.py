@@ -270,16 +270,20 @@ class Refused(Exception):
     """``(exit status, fixed code)``; raised before the ledger is changed, except RECEIPT_NOT_PUBLISHED."""
 
 
-def candidates(snapshot, code):
+def candidates(snapshot, code, *, ocr_enabled=False):
     """``(chosen, other)``: ``[(subject, [(alert key, count)])]`` for held documents whose every holding
     alert (native_extract's rule, as ``_alert_hold``) classifies as ``code``; ``other`` counts documents
     a different code holds as well (resetting would not release them). For ``EXTRACT_NOT_ACCEPTED`` only alerts
-    whose refusal detail is in ``RECHECKABLE`` are this code; any other refusal is a different code."""
+    whose refusal detail is in ``RECHECKABLE`` are this code; any other refusal is a different code. With
+    ``ocr_enabled`` (the stage plan runs OCR) an alert held only for the missing OCR runtime does not hold, exactly
+    as ``native_extract.held_outcome(..., ocr_enabled=True)``."""
     chosen, other = [], 0
     for subject, preserved in ne.pending_subjects(snapshot):
         holding = []
         for row in ne.open_alerts(snapshot, subject) if preserved else ():
             codes = ne.alert_codes(row["key"])
+            if ocr_enabled and ne.ocr_released(codes):
+                continue
             outcome = ne.classify_codes(codes)
             if outcome not in ne.RETRYABLE or row["count"] >= ne.MAX_ATTEMPTS:  # OCR off: an OCR-only alert holds
                 holding.append((outcome, row["key"], int(row["count"])))
@@ -425,7 +429,7 @@ def _runtime(socket_path):
 
 
 def release(project, code, *, apply=False, limit=None, receipt=None, report=None, runtime_lock=None,
-            runtime_socket=None, now=None):
+            runtime_socket=None, now=None, ocr_enabled=False):
     """The ``records-holds-release-v1`` document. Never deletes, moves or re-extracts anything."""
     from .run_stages import LedgerBusy, snapshot_ro
     if runtime_socket is not None and runtime_lock is not None:
@@ -458,7 +462,7 @@ def release(project, code, *, apply=False, limit=None, receipt=None, report=None
             try:
                 with snapshot_ro(processing / "ledger.sqlite") as db:
                     db.row_factory = sqlite3.Row
-                    chosen, other = candidates(_Snapshot(db), code)
+                    chosen, other = candidates(_Snapshot(db), code, ocr_enabled=ocr_enabled)
             except LedgerBusy:
                 raise Refused(3, "LEDGER_BUSY") from None
             except (sqlite3.Error, OSError, ValueError, KeyError, TypeError) as error:
@@ -496,10 +500,13 @@ def release_main(argv):
     source.add_argument("--runtime-lock", help="the wrapper's RUNTIME_DIR/run-records.lock (path source; "
                         "held from the report check to the receipt)")
     parser.add_argument("--json", action="store_true", help="print one records-holds-release-v1 document")
+    parser.add_argument("--ocr-enabled", action="store_true",
+                        help="the stage plan runs OCR: an alert held only for the missing OCR runtime no longer holds")
     args = parser.parse_args(argv)
     try:
         doc = release(args.project, args.code, apply=args.apply, limit=args.max, receipt=args.receipt,
-                      report=args.report, runtime_lock=args.runtime_lock, runtime_socket=args.runtime_socket)
+                      report=args.report, runtime_lock=args.runtime_lock, runtime_socket=args.runtime_socket,
+                      ocr_enabled=args.ocr_enabled)
     except Refused as error:
         print(error.args[1], file=sys.stderr)
         return error.args[0]
