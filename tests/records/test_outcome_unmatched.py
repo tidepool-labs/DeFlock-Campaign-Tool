@@ -226,7 +226,44 @@ class UnmatchedTests(unittest.TestCase):
                             (sha, 1, None, None, "original", "in_scope", "/x", "pending", None, "{}"))
             con.execute("INSERT INTO portal_items(id,portal_host,request_id,item_id,retrieval_status,original_sha256) "
                         "VALUES(?,?,?,?,?,?)", (host + item, host, "opaque-request", item, "received", sha))
+            self.portal_receipt(con, sha, host + item)
             con.commit()
+
+    def portal_receipt(self, con, sha, portal_id):
+        # The adapter keeps one portal occurrence per received version; portal_items holds only the latest one.
+        con.execute("INSERT INTO occurrences VALUES(?,?,?,?,?,?,?,?)", ("portal:%s:%s" % (portal_id, sha), sha, "portal",
+                    "portal-item:" + portal_id, None, None, "fixture", "{}"))
+
+    def test_portal_host_comes_from_every_retained_receipt_not_the_current_version(self):
+        # Same bytes from hosts A and B; A later serves newer bytes. The old original still came from two hosts,
+        # so it must not be suggested as B's (current portal_items alone would show only B).
+        why = "downloaded from this agency's records portal"
+        with store.ledger(self.database) as con:
+            con.execute("UPDATE agencies SET portal_host='records.other.example' WHERE id='other'")
+            con.commit()
+        old, new = "b" * 64, "c" * 64
+        self.portal_item(old, "records.other.example")
+        self.assertEqual(self.cands(old), [{"request_id": "req-x", "agency_id": "other", "why": why}])
+        self.portal_item(old, "a.example", item="item-a")
+        self.assertEqual(self.cands(old), [])
+        with store.ledger(self.database) as con:
+            con.execute("INSERT INTO originals VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (new, 1, None, None, "original", "in_scope", "/x", "pending", None, "{}"))
+            con.execute("UPDATE portal_items SET original_sha256=? WHERE id='a.exampleitem-a'", (new,))
+            self.portal_receipt(con, new, "a.exampleitem-a")
+            con.commit()
+        self.assertEqual(self.cands(old), [])  # replaced on host A, still two hosts in its history
+        orphan, bare = "9" * 64, "8" * 64
+        self.portal_item(orphan, "records.other.example", item="item-o")
+        with store.ledger(self.database) as con:  # a receipt whose portal item is gone: history incomplete
+            self.portal_receipt(con, orphan, "missing-item")
+            con.execute("INSERT INTO originals VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (bare, 1, None, None, "original", "in_scope", "/x", "pending", None, "{}"))
+            con.execute("INSERT INTO portal_items(id,portal_host,request_id,item_id,retrieval_status,original_sha256) "
+                        "VALUES('bare','records.other.example','opaque-request','item-b','received',?)", (bare,))
+            con.commit()
+        self.assertEqual(self.cands(orphan), [])
+        self.assertEqual(self.cands(bare), [])  # a current row without its receipt
 
     def test_portal_download_suggests_the_agency_whose_portal_served_it(self):
         # Portal downloads have no mail sender, so before this they offered no request at all. The fetched host is the

@@ -271,11 +271,24 @@ def _portal_source_agency(db, sha):
 
     The fetched host is the agency's own records portal (for example a NextRequest subdomain), so it is matched
     exactly and the shared-platform veto for mail sender domains does not apply. Two portal hosts, or a host held by
-    no agency or by several, give no suggestion. It is only a candidate: the organizer still approves the tie."""
+    no agency or by several, give no suggestion. It is only a candidate: the organizer still approves the tie.
+
+    The hosts come from the retained portal receipts (occurrences), not the current portal_items version: a newer
+    download replaces portal_items.original_sha256 but keeps the old receipt. A receipt whose portal item is missing,
+    or a current row with no receipt, means the history is incomplete, so nothing is suggested."""
     if not isinstance(sha, str) or not HEX64.fullmatch(sha):
         return None
-    hosts = {h.strip().lower() for (h,) in db.execute("SELECT portal_host FROM portal_items WHERE original_sha256=?", (sha,))
-             if isinstance(h, str) and h.strip()}
+    hosts, items = set(), set()
+    for (ref,) in db.execute("SELECT source_ref FROM occurrences WHERE kind='portal' AND original_sha256=?", (sha,)):
+        row = (db.execute("SELECT portal_host FROM portal_items WHERE id=?", (ref[len("portal-item:"):],)).fetchone()
+               if isinstance(ref, str) and ref.startswith("portal-item:") else None)
+        if not row or not isinstance(row[0], str) or not row[0].strip():
+            return None
+        items.add(ref[len("portal-item:"):])
+        hosts.add(row[0].strip().lower())
+    current = {i for (i,) in db.execute("SELECT id FROM portal_items WHERE original_sha256=?", (sha,))}
+    if not current <= items:
+        return None
     if len(hosts) != 1:
         return None
     host = hosts.pop()
