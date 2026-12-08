@@ -38,6 +38,36 @@ class RuffChangedTest(unittest.TestCase):
             self.assertEqual(tool.changed_python("origin/main", clone), ["new.py"])
             self.assertNotEqual(tool.main(["x", "origin/main"], clone), 0)
 
+    @unittest.skipUnless(shutil.which("ruff"), "ruff not installed")
+    def test_base_advancing_after_merge_snapshot_is_excluded(self):
+        g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        with tempfile.TemporaryDirectory() as d:
+            src, clone = Path(d) / "src", Path(d) / "clone"
+            src.mkdir()
+            run = lambda *a, cwd=src: subprocess.run(a, cwd=cwd, check=True, capture_output=True)
+            run(*g, "init", "-b", "main")
+            (src / "old.py").write_text("import os\n")
+            run(*g, "add", ".")
+            run(*g, "commit", "-m", "base")
+            run(*g, "checkout", "-b", "pr")
+            (src / "new.py").write_text("x = 1\n")
+            run(*g, "add", ".")
+            run(*g, "commit", "-m", "pr")
+            run(*g, "checkout", "-b", "merge", "main")
+            (src / "mid.py").write_text("x = 2\n")
+            run(*g, "add", ".")
+            run(*g, "commit", "-m", "main moves")
+            run(*g, "merge", "--no-ff", "-m", "merge", "pr")
+            run(*g, "checkout", "main")
+            (src / "mid.py").write_text("x = 2\n")
+            (src / "debt.py").write_text("import json\n")
+            run(*g, "add", ".")
+            run(*g, "commit", "-m", "main advances after snapshot")
+            run("git", "clone", "--depth=2", "--branch", "merge", f"file://{src}", str(clone), cwd=d)
+            run("git", "fetch", "--no-tags", "--depth=1", "origin", "+main:refs/remotes/origin/main", cwd=clone)
+            self.assertEqual(tool.changed_python("origin/main", clone), ["new.py"])
+            self.assertEqual(tool.main(["x", "origin/main"], clone), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
