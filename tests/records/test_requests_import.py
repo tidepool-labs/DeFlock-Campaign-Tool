@@ -139,3 +139,47 @@ class RequestsImportTests(unittest.TestCase):
                 for flags in ((flag,), (flag, "--apply")):
                     self.assertEqual(self.command(*flags), (1, {"error": f"tracker_row_3:{reason}"}))
                     self.assertEqual(self.files(), before)
+
+    def test_portal_hosts_are_set_on_new_agencies_only(self):
+        # The host lets a portal download suggest its agency's request; it must never rewrite a reviewed agency.
+        with store.ledger(self.db) as db, db:
+            db.execute("INSERT INTO agencies VALUES ('established', 'Fable Bay Records', NULL, 'fable.example')")
+        self.tracker.write_text("Agency,Request ID,Portal host\n"
+                                "Fable Bay Records,FB-1,FABLE.example\n"
+                                "Juniper Agency,JA-1,\n"
+                                "juniper agency,JA-2,Portal.Juniper.Example\n"
+                                "Oak Office,OO-1,\n", encoding="utf-8")
+        before = self.files()
+        self.assertEqual(self.command()[1]["agencies_to_add"], 2)  # without the flag the column is ignored
+        self.assertEqual(self.command("--portal-hosts")[1]["agencies_to_add"], 2)
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.command("--portal-hosts", "--apply")[1]["agencies_written"], 2)
+        with store.ledger(self.db) as db:
+            self.assertEqual([tuple(row) for row in db.execute("SELECT id, portal_host FROM agencies ORDER BY id")],
+                             [("established", "fable.example"), ("juniper-agency", "portal.juniper.example"),
+                              ("oak-office", None)])
+        self.assertEqual(self.command("--portal-hosts", "--apply")[1]["agencies_written"], 0)
+
+    def test_conflicting_or_invalid_portal_hosts_refuse_entire_import(self):
+        flag = "--portal-hosts"
+        self.tracker.write_text("agency,request_id\nJuniper Agency,JA-777\n", encoding="utf-8")
+        self.assertEqual(self.command(flag), (1, {"error": "tracker_column_missing:portal_host"}))
+        with store.ledger(self.db) as db, db:
+            db.execute("INSERT INTO agencies VALUES ('established', 'Fable Bay Records', NULL, 'fable.example')")
+            db.execute("INSERT INTO agencies(id,name) VALUES ('hostless', 'Hostless Agency')")
+        cases = (("Fable Bay Records,FB-2,other.example", "portal_host_conflict"),  # existing agency keeps its host
+                 ("Hostless Agency,HA-1,hostless.example", "portal_host_conflict"),  # and gains none
+                 ("Oak Office,OO-1,fable.example", "portal_host_conflict"),  # held by another agency
+                 ("Oak Office,OO-1,juniper.example", "portal_host_conflict"),  # same host, two new agencies
+                 ("juniper agency,JA-778,other.example", "portal_host_conflict"),  # one new agency, two hosts
+                 ("Oak Office,OO-1,https://oak.example", "invalid_portal_host"),
+                 ("Oak Office,OO-1,oak example", "invalid_portal_host"),
+                 ("Oak Office,OO-1,localhost", "invalid_portal_host"))
+        for row, reason in cases:
+            with self.subTest(row=row):
+                self.tracker.write_text("Agency,Request ID,Portal host\n"
+                                        f"Juniper Agency,JA-777,juniper.example\n{row}\n", encoding="utf-8")
+                before = self.files()
+                for flags in ((flag,), (flag, "--apply")):
+                    self.assertEqual(self.command(*flags), (1, {"error": f"tracker_row_3:{reason}"}))
+                    self.assertEqual(self.files(), before)

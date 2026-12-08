@@ -161,6 +161,13 @@ the importer does not guess aliases or rename agencies. Preview first. The
 ledger custodian should back up the stopped ledger before apply and restore that
 backup if the readback fails, before resuming the runner.
 
+Add `--portal-hosts` with a `Portal host` column (blank allowed) to record each new
+agency's own records-portal host, for example its NextRequest subdomain. A portal
+download from exactly that host then offers that agency's requests as link
+candidates. The host is set only on agencies the import creates; one that differs
+from an existing agency's host, or that another agency holds, refuses the file
+(`tracker_row_N:portal_host_conflict`).
+
 ## Planned, not yet implemented
 
 The current list of planned work, and of what is live, offline-only or frozen,

@@ -12,9 +12,16 @@ from .outcomes.register import read_tracker
 from .run_stages import LedgerBusy, snapshot_ro
 
 
-def _input_rows(tracker, *, canonical_agency_ids=False):
-    extra = {"canonical_agency_id": ("canonical agency id", "canonical_agency_id")} if canonical_agency_ids else None
-    rows, gaps = read_tracker(tracker, skip_blank=False, extra=extra)
+HOST = re.compile(r"(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
+
+
+def _input_rows(tracker, *, canonical_agency_ids=False, portal_hosts=False):
+    extra = {}
+    if canonical_agency_ids:
+        extra["canonical_agency_id"] = ("canonical agency id", "canonical_agency_id")
+    if portal_hosts:
+        extra["portal_host"] = ("portal host", "portal_host")
+    rows, gaps = read_tracker(tracker, skip_blank=False, extra=extra or None)
     if gaps:
         raise ValueError(gaps[0])
     seen = set()
@@ -29,6 +36,10 @@ def _input_rows(tracker, *, canonical_agency_ids=False):
             agency_id = row["canonical_agency_id"]
             if len(agency_id) > 60 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", agency_id):
                 raise ValueError(f"tracker_row_{number}:invalid_agency_id")
+        if portal_hosts:
+            row["portal_host"] = row["portal_host"].lower()
+            if row["portal_host"] and not HOST.fullmatch(row["portal_host"]):
+                raise ValueError(f"tracker_row_{number}:invalid_portal_host")
         if ref.casefold() in seen:
             raise ValueError(f"tracker_row_{number}:duplicate_request_id")
         seen.add(ref.casefold())
@@ -42,6 +53,8 @@ def _plan(db, rows):
         key = name.strip().casefold()
         ids_by_name[key].append(agency_id)
         names_by_id[agency_id] = key
+    # A portal host names one agency's own records portal; it is set only on a new agency, never changed.
+    host_of = {agency_id: (host or "").strip().lower() for agency_id, host in db.execute("SELECT id, portal_host FROM agencies")}
     held_refs = {ref.casefold() for (ref,) in db.execute("SELECT external_ref FROM requests WHERE external_ref IS NOT NULL")}
     agencies, requests = [], []
     for row in rows:
@@ -64,7 +77,14 @@ def _plan(db, rows):
                 raise ValueError(f"tracker_row_{number}:agency_id_conflict")
             names_by_id[agency_id] = key
             found.append(agency_id)
+            host_of[agency_id] = ""
             agencies.append((agency_id, name))
+        host = row.get("portal_host") or ""
+        if host and host_of[agency_id] != host:
+            new = any(agency_id == added for added, _ in agencies)
+            if not new or host_of[agency_id] or host in host_of.values():
+                raise ValueError(f"tracker_row_{number}:portal_host_conflict")
+            host_of[agency_id] = host
 
         existing = db.execute("SELECT agency_id, external_ref FROM requests WHERE id=?", (ref,)).fetchone()
         if existing is not None:
@@ -78,18 +98,18 @@ def _plan(db, rows):
         if ref.casefold() in held_refs:
             raise ValueError(f"tracker_row_{number}:external_ref_conflict")
         requests.append((ref, agency_id, ref, row.get("submitted_at") or None, row.get("status") or "unknown"))
-    return agencies, requests
+    return [(agency_id, name, host_of[agency_id] or None) for agency_id, name in agencies], requests
 
 
-def run(project, tracker, *, apply=False, canonical_agency_ids=False):
+def run(project, tracker, *, apply=False, canonical_agency_ids=False, portal_hosts=False):
     """Plan or atomically insert; never update existing rows or create a ledger."""
-    rows = _input_rows(tracker, canonical_agency_ids=canonical_agency_ids)
+    rows = _input_rows(tracker, canonical_agency_ids=canonical_agency_ids, portal_hosts=portal_hosts)
     path = checked_path(Path(project) / "processing-v1" / "ledger.sqlite")
     if apply:
         with ledger(path) as db, db:
             db.execute("BEGIN IMMEDIATE")
             agencies, requests = _plan(db, rows)
-            db.executemany("INSERT INTO agencies(id, name) VALUES(?, ?)", agencies)
+            db.executemany("INSERT INTO agencies(id, name, portal_host) VALUES(?, ?, ?)", agencies)
             db.executemany("INSERT INTO requests(id, agency_id, external_ref, submitted_at, status) VALUES(?, ?, ?, ?, ?)",
                            requests)
     else:
@@ -109,9 +129,13 @@ def main():
     parser.add_argument("--apply", action="store_true", help="insert the planned rows (default: dry-run)")
     parser.add_argument("--canonical-agency-ids", action="store_true",
                         help="require the reviewed Canonical agency ID column instead of generating agency IDs")
+    parser.add_argument("--portal-hosts", action="store_true",
+                        help="require a Portal host column (may be blank): the agency's own records-portal host, "
+                             "set on new agencies only")
     args = parser.parse_args()
     try:
-        result = run(args.project, args.tracker, apply=args.apply, canonical_agency_ids=args.canonical_agency_ids)
+        result = run(args.project, args.tracker, apply=args.apply, canonical_agency_ids=args.canonical_agency_ids,
+                     portal_hosts=args.portal_hosts)
     except LedgerBusy:
         result = {"error": "requests_import_ledger_busy"}
     except (ValueError, OSError, csv.Error, sqlite3.Error) as exc:
