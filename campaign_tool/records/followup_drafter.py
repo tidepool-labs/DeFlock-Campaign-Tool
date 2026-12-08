@@ -23,6 +23,7 @@ from pathlib import Path
 from . import agency_policies as _pol
 from . import item_tiers as _it
 from . import playbook as _pb
+from .draft_templates import SIGNOFF
 
 SCHEMA = "records-followup-case-v1"
 SCHEMA_OUT = "records-followup-draft-v1"
@@ -209,8 +210,9 @@ def _citations(book, entry):
     return out
 
 
-def draft(book, case, policy_rows=()):
-    """Build one follow-up draft. Returns a dict; ``body`` is the text. Raises PlaybookError on a bad case."""
+def draft(book, case, policy_rows=(), *, signoff=SIGNOFF):
+    """Build one follow-up draft. Returns a dict; ``body`` is the text. Raises PlaybookError on a bad case.
+    The letter is signed with ``case["sender"]`` when given, otherwise with the campaign ``signoff``."""
     _validate(case)
     kind = RESPONSE_TYPES.get(_norm(case["response_type"]).replace(" ", "_"))
     if kind is None:
@@ -294,7 +296,7 @@ def draft(book, case, policy_rows=()):
     if shown:
         lines += ["For reference: " + "; ".join(f"{c['ref']} ({c['gives']})" if c["gives"] else c["ref"] for c in shown) + ".", ""]
     lines += list(book["first_request"].get("closing", [])) + ["", "Thank you,", "",
-                                                               _clean(case["sender"], 160) if case.get("sender") else EDIT.format("name"), ""]
+                                                               _clean(case["sender"], 160) if case.get("sender") else signoff, ""]
     letter = "\n".join(lines)
     for inner in _EDIT_SLOT.findall(letter):  # every placeholder left in the letter, not only _fill() ones
         if inner not in unfilled:

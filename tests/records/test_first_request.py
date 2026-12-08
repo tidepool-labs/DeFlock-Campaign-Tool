@@ -4,7 +4,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from campaign_tool.records import agency_policies, approval_queue, first_request as fr, playbook as pb
+from campaign_tool.records import agency_policies, approval_queue, draft_templates, first_request as fr, playbook as pb
 
 SLO_CSV = Path(__file__).resolve().parents[2] / "data" / "slo-pilot" / "agency-policies.csv"
 BASIS = "the California Public Records Act"
@@ -99,7 +99,14 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(bad["status"], "needs edit")
         self.assertIn("banned phrase", bad["needs_edit"])
         missing = make(requester=None)
-        self.assertIn("unfilled placeholder", missing["needs_edit"])
+        # AGE-2087: no requester -> the letter is signed with the campaign sign-off, not a placeholder
+        self.assertNotIn("unfilled placeholder", missing["needs_edit"])
+        self.assertIn("\n\n%s\n" % draft_templates.SIGNOFF, missing["body"])
+        self.assertNotIn("[EDIT ME: requester", missing["body"])
+
+    def test_signoff_signs_when_no_requester_and_requester_wins(self):
+        self.assertIn("\n\nCedar Civic\n\n", make(requester=None, signoff="Cedar Civic")["body"])
+        self.assertNotIn("Cedar Civic", make(signoff="Cedar Civic")["body"])  # A. Requester signs
 
 
 class RefusalTests(unittest.TestCase):
@@ -154,6 +161,58 @@ class QueueAndCliTests(unittest.TestCase):
             code = fr.main(argv[:8] + ["--window-end", "2026-06-30"] + argv[10:])
         self.assertEqual(code, 2)
         self.assertIn("window_invalid", err.getvalue())
+
+    def queue_cli(self, *extra):
+        """AGE-2087: run `first-request --queue PROJECT` without --requester unless given; return (code, out, err)."""
+        argv = ["--agency", "slo-county-sheriff", "--agency-name", "Example Sheriff", "--policies", str(SLO_CSV),
+                "--window-start", "2026-07-01", "--window-end", "2026-09-30", "--basis", BASIS,
+                "--queue", str(self.root), *extra]
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = fr.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def write_campaign(self, text):
+        (self.root / "campaign.json").write_text(text, encoding="utf-8")
+        (self.root / "campaign.json").chmod(0o600)
+
+    def queued_bodies(self):
+        return [row["body"] for row in approval_queue.load_queue(self.root)]
+
+    def test_queue_cli_signs_with_the_project_signoff(self):
+        self.write_campaign('{"schema_version": 1, "signoff": "Cedar Civic"}\n')
+        code, out, _ = self.queue_cli()
+        self.assertEqual(code, 0)
+        self.assertIn("\n\nCedar Civic\n\n", out)
+        self.assertNotIn(draft_templates.SIGNOFF, out)
+        self.assertEqual(self.queued_bodies(), [out])
+
+    def test_queue_cli_falls_back_to_display_name_then_neutral_default(self):
+        self.write_campaign('{"schema_version": 1, "display_name": "Cedar County Records"}\n')
+        code, out, _ = self.queue_cli("--request-id", "first-a")
+        self.assertEqual(code, 0)
+        self.assertIn("\n\nCedar County Records\n\n", out)
+        (self.root / "campaign.json").unlink()
+        code, out, _ = self.queue_cli("--request-id", "first-b")
+        self.assertEqual(code, 0)
+        self.assertIn("\n\n%s\n\n" % draft_templates.SIGNOFF, out)
+
+    def test_queue_cli_requester_overrides_the_project_signoff(self):
+        self.write_campaign('{"schema_version": 1, "signoff": "Cedar Civic"}\n')
+        code, out, _ = self.queue_cli("--requester", "A. R.")
+        self.assertEqual(code, 0)
+        self.assertIn("\n\nA. R.\n\n", out)
+        self.assertNotIn("Cedar Civic", out)
+
+    def test_queue_cli_refuses_an_invalid_campaign_config_and_queues_nothing(self):
+        for text in ('{"schema_version": 1, "signoff": ""}\n', '{"schema_version": 1, "unknown": 1}\n', "not json"):
+            self.write_campaign(text)
+            for extra in ((), ("--requester", "A. R.")):
+                code, out, err = self.queue_cli(*extra)
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertIn("refused campaign_config_invalid", err)
+                self.assertEqual(self.queued_bodies(), [])
 
 
 if __name__ == "__main__":

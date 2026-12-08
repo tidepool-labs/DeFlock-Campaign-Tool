@@ -1472,7 +1472,7 @@ as a denial. We asked for: [EDIT ME: what you asked for]
 {current_ask}{citations}
 Thank you,
 
-[name]
+{signoff}
 
 ---
 Draft only. Not legal advice.
@@ -1532,7 +1532,7 @@ def denial_reply(root, agency_id, rules=(), *, replace=False, law_base=None):
         first_ask=ASK_REST if quoted else ASK_ALL,
         former_note=FORMER_CPRA_NOTE + "\n\n" if former else "",
         current_ask="4. " + CURRENT_CPRA_ASK + "\n" if former else "",
-        citations=f"\nRules we noted for this reply:\n{citations}" if rules else ""))
+        citations=f"\nRules we noted for this reply:\n{citations}" if rules else "", signoff="[name]"))
     return {"written": f"kit/followups/{target.name}", "rules": rules, "law_package_status": status}
 
 

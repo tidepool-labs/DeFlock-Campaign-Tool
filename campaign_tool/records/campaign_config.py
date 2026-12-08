@@ -20,7 +20,7 @@ _ID = re.compile(r"[a-z0-9-]{2,40}")
 _LAW = re.compile(r"[a-z]{2}-[a-z]{2}")
 _LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 _KEYS = {"schema_version", "campaign_id", "display_name", "law_package", "public_base_url",
-         "records_mailbox_label", "timezone"}
+         "records_mailbox_label", "timezone", "signoff"}
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,7 @@ class CampaignConfig:
     public_base_url: "str | None" = None
     records_mailbox_label: "str | None" = None
     timezone: str = DEFAULT_TIMEZONE
+    signoff: str = DEFAULT_DISPLAY_NAME  # AGE-2087: letters are signed with the campaign; no SLO text by default
 
 
 def _read(project, error):
@@ -130,7 +131,7 @@ def load(project) -> CampaignConfig:
             if not isinstance(config["campaign_id"], str) or not _ID.fullmatch(config["campaign_id"]):
                 raise ValueError(CONFIG_ERROR)
             values["campaign_id"] = config["campaign_id"]
-        for key in ("display_name", "records_mailbox_label"):
+        for key in ("display_name", "records_mailbox_label", "signoff"):
             if key in config:
                 values[key] = _text(config, key, CONFIG_ERROR)
         if "law_package" in config:
@@ -139,6 +140,7 @@ def load(project) -> CampaignConfig:
             values["law_package"] = config["law_package"]
         if "public_base_url" in config:
             values["public_base_url"] = _base_url(config["public_base_url"], CONFIG_ERROR)
+        values.setdefault("signoff", values.get("display_name", DEFAULT_DISPLAY_NAME))
         return CampaignConfig(**values)
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         raise ValueError(CONFIG_ERROR) from None

@@ -21,7 +21,7 @@ import time
 from datetime import datetime, timezone
 
 from .. import approval, phone_approval
-from . import draft_templates
+from . import campaign_config, draft_templates
 from .outcomes import unmatched
 
 SCHEMA = "records-approval-event-v1"
@@ -755,8 +755,8 @@ def queue_message_relink(root, run_id, draft):
     return ident, True
 
 
-def plan_received_items(doc, run_id, rows):
-    """Return (new snapshots by ID, existing count, skipped count) without I/O."""
+def plan_received_items(doc, run_id, rows, *, signoff=draft_templates.SIGNOFF):
+    """Return (new snapshots by ID, existing count, skipped count) without I/O. ``signoff`` signs every new letter."""
     _need(isinstance(doc, dict) and doc.get("schema") == "records-received-item-v1"
           and isinstance(run_id, str) and bool(run_id) and doc.get("run_id") == run_id
           and isinstance(doc.get("items"), list), "source_invalid")
@@ -764,7 +764,7 @@ def plan_received_items(doc, run_id, rows):
     for item in doc["items"]:
         try:
             draft_templates.validate_item(item)
-            rendered = draft_templates.render(item)
+            rendered = draft_templates.render(item, signoff=signoff)
         except draft_templates.DraftSourceError as error:
             raise ApprovalQueueError("source_invalid") from error
         identity = _canon(item)
@@ -804,7 +804,11 @@ def _read_received_doc(path):
 def _received_summary(root, doc, run_id, *, write):
     # Validate the entire source before opening a writer store: an invalid source
     # must not even create the approvals directory. Compare against rows under the lock.
-    wanted, _, skipped = plan_received_items(doc, run_id, {})
+    try:
+        signoff = campaign_config.load(root).signoff
+    except ValueError as error:
+        raise ApprovalQueueError(campaign_config.CONFIG_ERROR) from error
+    wanted, _, skipped = plan_received_items(doc, run_id, {}, signoff=signoff)
     with _Store(root, write) as store:
         # No approvals directory is an empty snapshot. If the directory exists
         # without a lock, a first writer may be about to append. Don't read it

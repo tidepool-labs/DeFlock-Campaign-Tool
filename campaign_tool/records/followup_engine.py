@@ -7,7 +7,7 @@ import json
 import re
 import sys
 
-from . import approval_queue as aq, case_builder, followup_advisories, followup_clock, followup_drafter
+from . import approval_queue as aq, campaign_config, case_builder, followup_advisories, followup_clock, followup_drafter
 from . import followup_findings
 from . import followup_route, followup_state as fs, mail_drafts, playbook
 from .outcomes import received_items
@@ -98,6 +98,7 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
     if received.get("schema") != received_items.SCHEMA or received.get("run_id") != run_id:
         raise ValueError("followup_engine_received_stale")
     settings = followup_clock.load_settings(project)
+    signoff = None  # read only when a letter is drafted; an invalid campaign.json then refuses, never defaults
     existing = {r["id"] for r in aq.load_queue(project)}
     summary = dict(queued=0, would_queue=0, autonomy_off=0, duplicate=0, no_open_asks=0,
                    provenance_unresolved=0, by_pattern=Counter(), by_handled_by=Counter(),
@@ -139,7 +140,8 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
                                and (d["agency_key"], d["request_id"]) == key), None)
         case = case_builder.build(route, requests[key], items, asks_rows=case_builder._asks(project, key[0]),
                                   finding=descriptor, vague=vague)
-        draft = followup_drafter.draft(book, case, ())  # No policy section is selected implicitly.
+        signoff = signoff or campaign_config.load(project).signoff
+        draft = followup_drafter.draft(book, case, (), signoff=signoff)  # No policy section is selected implicitly.
         if not draft["open_asks"]:
             summary["no_open_asks"] += 1
             continue

@@ -22,6 +22,8 @@ FIELDS = {"schema", "draft_key", "kind", "agency_id", "request_id", "body", "why
 SHA = re.compile(r"[a-f0-9]{64}")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")
+NAME_SLOT = re.compile(r"\[(?:your name|name|signature|sign-off|"
+                       r"EDIT ME: (?:name|signature|sign-off|requester name and contact))\]", re.IGNORECASE)
 
 
 def _need(condition, code):
@@ -161,6 +163,8 @@ def validate(doc):
     else:
         _validate_citations(doc["citations"])
         validate_envelope(doc["envelope"])
+        # AGE-2087: a letter is signed (with the campaign sign-off); never a name placeholder
+        _need(NAME_SLOT.search(body) is None, "input_signoff")
     # Bind original body and run too: the queue compares evidence, not body, on re-import.
     evidence = {k: doc[k] for k in ("schema", "draft_key", "why", "source_run_id", "source_attachment_sha256",
                                    "source_section", "citations")}
