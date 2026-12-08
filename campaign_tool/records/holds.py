@@ -5,7 +5,8 @@ original, unit text, mail or path is read or printed (12-hex hash prefixes and f
 reconciled with the newest run outcome list, or with a run report's needs_g under ``--report``
 (``COUNT_MISMATCH`` is a finding). Exit 0 on a readable ledger, 2 with ``LEDGER_UNREADABLE <reason>``.
 ``records holds release`` (HOLD-RELEASE-1) is the one writer: it resets the attempt counter of retryable
-holds, dry run unless ``--apply``. Contract: docs/RECORDS-HOLDS.md.
+holds, or resolves the alert of a refusal an engine fix can clear (``RECHECKABLE``), dry run unless ``--apply``.
+Contract: docs/RECORDS-HOLDS.md.
 """
 import argparse
 from collections import Counter
@@ -250,6 +251,10 @@ def render(doc, now=None):
 
 RELEASE_SCHEMA = "records-holds-release-v1"
 RELEASABLE = (ne.ERROR, ne.TIMEOUT)  # native_extract.RETRYABLE: the only holds a later attempt can clear
+# EXTRACT_NOT_ACCEPTED holds whatever its count, so a reset frees nothing. Only these refusal details, which an
+# engine fix to the OCR receipt/page check can clear on a fresh parse, are released, by resolving the alert;
+# a repeat refusal reopens it with count + 1. Every other refusal still needs review.
+RECHECKABLE = frozenset({"ocr_receipt_unverified"})
 MAX_PER_CALL = 25
 REPORT_MAX_AGE, REPORT_SKEW = 24 * 3600, 600  # a release with no run after it retries nothing
 
@@ -261,7 +266,8 @@ class Refused(Exception):
 def candidates(snapshot, code):
     """``(chosen, other)``: ``[(subject, [(alert key, count)])]`` for held documents whose every holding
     alert (native_extract's rule, as ``_alert_hold``) classifies as ``code``; ``other`` counts documents
-    a different code holds as well (resetting would not release them)."""
+    a different code holds as well (resetting would not release them). For ``EXTRACT_NOT_ACCEPTED`` only alerts
+    whose refusal detail is in ``RECHECKABLE`` are this code; any other refusal is a different code."""
     chosen, other = [], 0
     for subject, preserved in ne.pending_subjects(snapshot):
         holding = []
@@ -270,7 +276,8 @@ def candidates(snapshot, code):
             outcome = ne.classify_codes(codes)
             if outcome not in ne.RETRYABLE or row["count"] >= ne.MAX_ATTEMPTS:  # OCR off: an OCR-only alert holds
                 holding.append((outcome, row["key"], int(row["count"])))
-        mine = [(key, count) for outcome, key, count in holding if outcome == code]
+        mine = [(key, count) for outcome, key, count in holding if outcome == code
+                and (code != ne.NOT_ACCEPTED or ne.held_refusal_detail(key)["refusal_code"] in RECHECKABLE)]
         other += bool(mine) and len(mine) < len(holding)
         chosen += [(subject, mine)] if mine and len(mine) == len(holding) else []
     return chosen, other
@@ -359,11 +366,16 @@ def _write_receipt(path, text):
 
 
 def _commit(processing, selected, code, directory, report_sha, now, *, runtime_source=None):
-    """Receipt staged and fsynced before the single ledger transaction; published by rename after commit."""
+    """Receipt staged and fsynced before the single ledger transaction; published by rename after commit.
+
+    A retryable hold gets its attempt counter reset; a recheckable refusal (``RECHECKABLE``) gets its alert
+    resolved, since ``EXTRACT_NOT_ACCEPTED`` holds whatever its count."""
     from .ledger import store
+    resolve = code == ne.NOT_ACCEPTED
     lines = "".join(json.dumps({"schema": RELEASE_SCHEMA, "sha256_prefix": subject[:12], "code": code,
                                 "attempts_before": max(n for _, n in alerts), "released_at": now.isoformat(),
                                 "run_report_sha256": report_sha,
+                                **({"action": "alert_resolved"} if resolve else {}),
                                 **({"runtime_source": runtime_source} if runtime_source else {})}, sort_keys=True) + "\n"
                     for subject, alerts in selected)
     name = f"holds-release-{now:%Y%m%dT%H%M%SZ}-{os.urandom(4).hex()}.jsonl"
@@ -376,9 +388,11 @@ def _commit(processing, selected, code, directory, report_sha, now, *, runtime_s
         with store.ledger(processing / "ledger.sqlite") as con:
             con.execute("BEGIN IMMEDIATE")
             for key, count in (alert for _, alerts in selected for alert in alerts):
-                # Only the attempt counter: the alert stays open under its key, so a new failure counts again.
-                if con.execute("UPDATE alerts SET count=0 WHERE key=? AND state='open' AND count=?",
-                               (key, count)).rowcount != 1:
+                # Retryable: only the attempt counter; the alert stays open under its key, so a new failure counts
+                # again. Recheckable refusal: the alert is resolved; a new refusal reopens it with count + 1.
+                sql = ("UPDATE alerts SET state='resolved' WHERE key=? AND state='open' AND count=?"
+                       if resolve else "UPDATE alerts SET count=0 WHERE key=? AND state='open' AND count=?")
+                if con.execute(sql, (key, count)).rowcount != 1:
                     raise Refused(3, "LEDGER_CHANGED")
             con.commit()
     except BaseException as error:
@@ -411,7 +425,7 @@ def release(project, code, *, apply=False, limit=None, receipt=None, report=None
         raise Refused(2, RUNTIME_SOCKET_UNSAFE)
     if code in (ne.PRESERVE_PENDING, "EXTRACT_PRESERVE_PENDING"):
         raise Refused(2, "CODE_CUSTODIAN")
-    if code not in RELEASABLE:
+    if code not in RELEASABLE and code != ne.NOT_ACCEPTED:
         raise Refused(2, "CODE_NOT_RETRYABLE")
     if limit is not None and not 1 <= limit <= MAX_PER_CALL:
         raise Refused(2, "MAX_OUT_OF_RANGE")
@@ -455,9 +469,11 @@ def release(project, code, *, apply=False, limit=None, receipt=None, report=None
 def release_main(argv):
     parser = argparse.ArgumentParser(prog="records holds release", description=(
         "Reset the attempt counter of held EXTRACT_ERROR or EXTRACT_TIMEOUT documents so the next run retries "
-        "them. Dry run unless --apply. Never deletes, moves or re-extracts."))
+        "them, or resolve the alert of an EXTRACT_NOT_ACCEPTED document refused only as ocr_receipt_unverified. "
+        "Dry run unless --apply. Never deletes, moves or re-extracts."))
     parser.add_argument("--project", required=True, help="records project (processing-v1/ledger.sqlite)")
-    parser.add_argument("--code", required=True, help="EXTRACT_ERROR or EXTRACT_TIMEOUT")
+    parser.add_argument("--code", required=True,
+                        help="EXTRACT_ERROR, EXTRACT_TIMEOUT or EXTRACT_NOT_ACCEPTED (ocr_receipt_unverified only)")
     parser.add_argument("--apply", action="store_true",
                         help="write; needs --max, --receipt, --report and one runtime source")
     parser.add_argument("--max", type=int, help=f"release at most N documents (1..{MAX_PER_CALL})")

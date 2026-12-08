@@ -337,7 +337,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((self.apply(2)["released"], len(list(self.receipts.iterdir()))), (0, 2))
 
     def test_refusals_change_nothing(self):
-        for argv, code in ((["--code", "EXTRACT_NOT_ACCEPTED"], "CODE_NOT_RETRYABLE"),
+        for argv, code in ((["--code", "CORRUPT_DOCUMENT"], "CODE_NOT_RETRYABLE"),
                            (["--code", "EXTRACT_INCOMPLETE"], "CODE_NOT_RETRYABLE"),
                            (["--code", "PRESERVE_PENDING"], "CODE_CUSTODIAN"),
                            (["--code", "EXTRACT_ERROR", "--apply"], "MAX_REQUIRED"),
@@ -436,6 +436,51 @@ class ReleaseTests(unittest.TestCase):
             ne._hold(pipeline, subject, ne.ERROR_CODE)  # ... and failed again
         self.assertEqual(ne.held_outcome(pipeline, subject), ne.ERROR)  # held after MAX_ATTEMPTS: no loop
         self.assertEqual(holds.release(self.project, "EXTRACT_ERROR")["eligible"], 3)
+
+    def test_only_a_recheckable_refusal_is_released_by_resolving_its_alert(self):
+        # EXTRACT_NOT_ACCEPTED holds at any count, so a reset frees nothing: the alert is resolved instead, and only
+        # for a refusal an engine fix to the OCR receipt check can clear. Other refusals still need review.
+        recheck = "extract:{}:extraction_check_refused:ocr_receipt_unverified"
+        self.assertEqual(holds.release(self.project, "EXTRACT_NOT_ACCEPTED")["eligible"], 0)  # 4: accept_status
+        project = self.root / "recheck"
+        processing = make_project(project, [(1, True, recheck, 1), (2, True, REFUSED, 1), (3, True, recheck, 1)],
+                                  initialized=True)
+        with closing(sqlite3.connect(processing / "ledger.sqlite")) as db:
+            db.execute("INSERT INTO alerts VALUES ('x',?,'t','t',3,'runtime','open')",
+                       (f"extract:{digest(3)}:extraction_stage_error",))
+            db.commit()
+        (processing / "runs").mkdir()
+        (processing / "run.lock").touch()
+        (processing / "runs" / f"extract-{RUN}.json").write_text(json.dumps({
+            "schema": "records-extract-outcomes-v1", "run_id": RUN, "documents": []}))
+
+        def alerts():
+            with closing(sqlite3.connect(processing / "ledger.sqlite")) as db:
+                return {key.split(":")[1][:1] + ":" + key.rsplit(":", 1)[1]: (count, state, last)
+                        for key, count, state, last in db.execute("SELECT key,count,state,last_seen FROM alerts")}
+
+        before = alerts()
+        dry = holds.release(project, "EXTRACT_NOT_ACCEPTED")
+        self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
+                         (1, 1, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
+        doc = holds.release(project, "EXTRACT_NOT_ACCEPTED", apply=True, limit=2, receipt=self.receipts,
+                            report=self.report, runtime_lock=self.lock, now=NOW)
+        self.assertEqual((doc["released"], doc["runtime_lock"]), (1, "held"))
+        after = alerts()
+        self.assertEqual(after.pop("1:ocr_receipt_unverified"), (1, "resolved", before.pop("1:ocr_receipt_unverified")[2]))
+        self.assertEqual(after, before)  # the other refusal and the doubly held document are untouched
+        row, = [json.loads(line) for line in (self.receipts / doc["receipt_file"]).read_text().splitlines()]
+        self.assertEqual(row, {"schema": holds.RELEASE_SCHEMA, "sha256_prefix": digest(1)[:12],
+                               "code": "EXTRACT_NOT_ACCEPTED", "attempts_before": 1, "released_at": NOW.isoformat(),
+                               "run_report_sha256": hashlib.sha256(self.report.read_bytes()).hexdigest(),
+                               "action": "alert_resolved"})
+        pipeline = records_run.Pipeline.__new__(records_run.Pipeline)
+        pipeline.root = records_run.Root(processing)
+        self.assertIsNone(ne.held_outcome(pipeline, digest(1)))  # parsed again on the next run
+        self.assertEqual(ne.held_outcome(pipeline, digest(2)), ne.NOT_ACCEPTED)
+        ne._hold(pipeline, digest(1), ne.REFUSED_CODE + ":ocr_receipt_unverified")  # ... and refused again
+        self.assertEqual(ne.held_outcome(pipeline, digest(1)), ne.NOT_ACCEPTED)  # held again: no loop
+        self.assertEqual(alerts()["1:ocr_receipt_unverified"][:2], (2, "open"))
 
 
 if __name__ == "__main__":
