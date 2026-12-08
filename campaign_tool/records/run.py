@@ -498,7 +498,10 @@ class Pipeline:
                     return forms[subject]
         with intake_folder.secure_open(original["storage_path"]) as source:
             head = source.read(16384)
-        return intake_folder.fmt(original["storage_path"], head)
+        form = intake_folder.fmt(original["storage_path"], head)
+        # No occurrence names this original (a portal download is stored under its digest): name images and text from
+        # their bytes rather than 'unknown', which extraction can never decode.
+        return (intake_folder.sniff_unnamed(head) or form) if form == "unknown" else form
 
     def _unit_view(self, subject):
         from .runner_coverage import unit_view
