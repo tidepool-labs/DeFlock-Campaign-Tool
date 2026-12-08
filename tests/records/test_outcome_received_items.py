@@ -136,6 +136,8 @@ class ReceivedItemsTests(unittest.TestCase):
                  "negated": "The City does not need an additional 14 days to respond.",
                  "negated_broken": "The Office does not require an\n"
                                    "additional 14 calendar days to make its determination regarding your request.",
+                 "negated_before_break": "The Office does not\n"
+                                         "require an additional 14 calendar days to respond.",
                  "same_count_unrelated": "The Office requires an additional 14 days of logs for the audit.",
                  "ours": "Please provide the determination required by Government Code section 7922.535.",
                  "other_count": "The Office requires an additional 30 days of logs."}

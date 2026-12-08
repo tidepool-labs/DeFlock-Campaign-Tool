@@ -175,16 +175,16 @@ def _candidates(units):
             if skip_rest or line.startswith(">") or "?" in line:
                 prev = ""
                 continue
+            # A sentence left open on the previous line (a scan may wrap a phrase or its negation) is read with this
+            # line: phrases may cross the break, and the negation check always reads the whole sentence prefix.
+            context = prev + " " + line if prev else line
+            offset = len(context) - len(line)
             for kind, patterns in PHRASES.items():
                 for pattern in patterns:
-                    context, hit = line, pattern.search(line)
-                    if hit is None and prev:
-                        # A phrase wrapped from the previous line: the negation check reads the whole sentence prefix.
-                        context = prev + " " + line
-                        hit = next((h for h in pattern.finditer(context) if h.start() < len(prev) < h.end()), None)
+                    hit = next((h for h in pattern.finditer(context) if h.end() > offset), None)
                     if hit and not _quoted(context, hit.start()):
                         found.append({"kind": kind, "page": page, "quote": line, "unit_id": unit_id,
-                                      "_order": (page or 0, ordinal, number, hit.start() if context is line else 0)})
+                                      "_order": (page or 0, ordinal, number, max(hit.start() - offset, 0))})
                         break
             prev = "" if line.endswith((".", "!", ";", ":")) else line
             if page == 1 and number == 0 and len(line) <= 80 and not line.endswith(".") and TITLE.match(line):
