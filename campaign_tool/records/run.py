@@ -10,7 +10,6 @@ owner's decision stays outside the automated path.
 import argparse
 from contextlib import contextmanager
 from contextvars import ContextVar
-import csv
 from datetime import date, datetime, timezone
 import fcntl
 import hashlib
@@ -67,10 +66,11 @@ UNNAMED_IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), 
 
 
 def sniff_unnamed(head):
-    """'png', 'jpg', 'gif', 'tif', 'webp', 'csv', 'txt' or None from the first 16 KiB of a file with no usable name.
+    """'png', 'jpg', 'gif', 'tif', 'webp', 'txt' or None from the first 16 KiB of a file with no usable name.
 
-    Text is UTF-8 without NUL bytes; it is 'csv' when it has at least two non-empty lines that all parse to the same
-    number (2 or more) of comma-separated fields. A 16 KiB head may end inside a character or a line; both are ignored."""
+    Text is UTF-8 without NUL bytes and is always 'txt' (extracted line by line), never 'csv': the strict CSV
+    extraction maps every row to the header, which a guess from the first 16 KiB cannot vouch for. A 16 KiB head may
+    end inside a character; that is ignored."""
     for magic, form in UNNAMED_IMAGE_MAGIC:
         if head.startswith(magic):
             return form
@@ -78,20 +78,12 @@ def sniff_unnamed(head):
         return "webp"
     if not head.strip() or b"\x00" in head:
         return None
-    cut = len(head) >= 16384
     try:
-        text = head.decode("utf-8")
+        head.decode("utf-8")
     except UnicodeDecodeError as error:
-        if not cut or error.reason != "unexpected end of data":
+        if len(head) < 16384 or error.reason != "unexpected end of data":
             return None
-        text = head[: error.start].decode("utf-8")
-    lines = text.splitlines()
-    lines = [line for line in (lines[:-1] if cut else lines) if line.strip()][:50]
-    try:
-        widths = {len(row) for row in csv.reader(lines, skipinitialspace=True)}
-    except csv.Error:
-        return "txt"
-    return "csv" if len(lines) >= 2 and len(widths) == 1 and min(widths) >= 2 else "txt"
+    return "txt"
 
 
 _LOCKED_ROOTS = ContextVar("records_locked_roots", default=())
