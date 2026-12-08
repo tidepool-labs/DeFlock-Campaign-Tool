@@ -295,6 +295,24 @@ class UnmatchedTests(unittest.TestCase):
             self.portal_item("a" * 64, "othercity.vendor.example", item="item-3")
             self.assertEqual(self.cands("a" * 64), [])  # two owners
 
+    def test_local_document_names_its_request_in_its_own_text(self):
+        # A locally imported agency notice has no mail and no portal receipt, so before this it offered no request and
+        # could never be tied. Its extracted text names the docket: offered only when every named request is one agency's.
+        self.refs(req_a="REF-2041-001", req_x="REF-BETA")
+        named, _ = self.document(["Notice of extension\nRe: request ref-2041-001 TEXT-SENTINEL"], "caltrans", status="hinted")
+        crossed, _ = self.document(["REF-2041-001 and REF-BETA"], "caltrans", status="hinted")
+        plain, _ = self.document(["Notice of extension, no reference"], "caltrans", status="hinted")
+        mailed, _ = self.document(["Re: REF-2041-001"], "caltrans", status="hinted")
+        self.mail("mtext", mailed, "No reference in this subject")
+        self.assertEqual(self.run_outputs()[0], 0)
+        raw = (self.outcomes() / "unmatched-messages.json").read_text()
+        got = {e["message_sha256"]: e["candidates"] for e in json.loads(raw)["messages"]}
+        self.assertEqual(got[named], [{"request_id": "req-a", "agency_id": "caltrans",
+                                       "why": "reference REF-2041-001 in the document text"}])
+        self.assertEqual((got[crossed], got[plain], got[mailed]), ([], [], []))  # two agencies; no reference; mail evidence only
+        self.assertNotIn("TEXT-SENTINEL", raw)
+        self.assertEqual(self.cands(named), [])  # the ledger alone (no text) is unchanged
+
     def mail(self, mid, sha, subject, **over):
         data = {"schema": "verified-eml-headers-v1", "source_original_sha256": sha, "parser_defects": [],
                 "fields": [["From", "Clerk <a@mail.unknown.example.invalid>"], ["Subject", subject]]}

@@ -297,14 +297,44 @@ def _portal_source_agency(db, sha):
     return owners[0] if len(owners) == 1 else None
 
 
-def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True):
+ORDER = "ORDER BY (r.determination_at IS NOT NULL OR r.production_at IS NOT NULL), r.submitted_at DESC, r.id"
+
+
+def _references(db, text, where):
+    """Registered requests whose external reference appears in ``text`` as a whole token, keyed by request id."""
+    found = {}
+    for rid, agency, ref in db.execute("SELECT r.id,r.agency_id,r.external_ref FROM requests r " + ORDER).fetchall():
+        if (isinstance(ref, str) and 3 <= len(ref) <= 40
+                and re.search(r"(?<!\w)" + re.escape(ref) + r"(?!\w)", text, re.IGNORECASE)):
+            found.setdefault(rid, {"request_id": rid, "agency_id": agency, "why": "reference %s in the %s" % (ref, where)})
+    return found
+
+
+def _document_text(db, processing, sha):
+    """The current extracted text of one original (hash-bound, as received_items reads it), or None if unreadable."""
+    from .received_items import _current_units
+
+    factory = db.row_factory
+    db.row_factory = sqlite3.Row
+    try:
+        units, _, _ = _current_units(db, processing, sha, paged=False)
+    except (ValueError, OSError):
+        return None
+    finally:
+        db.row_factory = factory
+    return "\n".join(u["text"] for u in units) or None
+
+
+def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True, text=None):
     """Rank exact Subject references first, then registered requests of the one attributable agency.
 
     A typed document agency and verified Subject references must agree. With neither, only a dedicated
     portal domain, or for a portal download the agency whose portal host served it, can supply the legacy
-    suggestions. No candidate is a confirmed tie.
+    suggestions. A document with no mail and no portal receipt (a local import) can still name its request:
+    references in its own extracted ``text`` are offered when they all belong to one agency. No candidate is a
+    confirmed tie.
     """
-    order = "ORDER BY (r.determination_at IS NOT NULL OR r.production_at IS NOT NULL), r.submitted_at DESC, r.id"
+    order = ORDER
     found = {}
     mail = _mail_header_rows(db, message_sha256)
     if len(mail) > 1:
@@ -316,10 +346,7 @@ def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True)
         subject = _subject(*mail[0], multipart_projection=True)
         exact_only = bool(subject)
     if subject:
-        for rid, agency, ref in db.execute("SELECT r.id,r.agency_id,r.external_ref FROM requests r " + order).fetchall():
-            if (isinstance(ref, str) and 3 <= len(ref) <= 40
-                    and re.search(r"(?<!\w)" + re.escape(ref) + r"(?!\w)", subject, re.IGNORECASE)):
-                found.setdefault(rid, {"request_id": rid, "agency_id": agency, "why": "reference %s in the subject" % ref})
+        found = _references(db, subject, "subject")
     owners = {c["agency_id"] for c in found.values()}
     if agency_id:
         owners.add(agency_id)
@@ -336,6 +363,9 @@ def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True)
         if not agency_id and not mail:
             agency_id = _portal_source_agency(db, message_sha256)
             why = "downloaded from this agency's records portal"
+            if not agency_id and text:
+                found = _references(db, text, "document text")
+                return list(found.values())[:MAX_CANDIDATES] if len({c["agency_id"] for c in found.values()}) == 1 else []
     if not agency_id:
         return []
     rows = db.execute("SELECT r.id,r.agency_id FROM requests r WHERE r.agency_id=? " + order + " LIMIT ?",
@@ -350,8 +380,10 @@ def _choice_lines(options):
             for n, c in enumerate(options, 1)]
 
 
-def collect(db, received, *, run_id):
-    """Pure read of the ledger + this run's received items -> records-unmatched-v1 report."""
+def collect(db, received, *, run_id, processing=None):
+    """Pure read of the ledger + this run's received items -> records-unmatched-v1 report. With ``processing``, a
+    document that has no mail, no portal receipt and no other candidate is also searched for request references in
+    its current extracted text (read-only; only the matching request ids are reported)."""
     entries = []
     seen = set()
     for item in received["items"]:
@@ -364,9 +396,13 @@ def collect(db, received, *, run_id):
         domain = _sender_domain(db, sha)
         mixed_identity = {"ambiguous_agency_attribution", "typed_join_request_mismatch"}.intersection(
             item.get("diagnostics", ()))
+        candidates = [] if mixed_identity else _candidates(db, item.get("agency_id"), domain, sha)
+        if not candidates and not mixed_identity and processing is not None and not _mail_header_rows(db, sha):
+            text = _document_text(db, processing, sha)
+            if text:
+                candidates = _candidates(db, item.get("agency_id"), domain, sha, text=text)
         entry = {"message_sha256": sha, "received_date": (item.get("received_at") or "")[:10] or None,
-                 "sender_domain": domain, "attachment_count": attachments,
-                 "candidates": [] if mixed_identity else _candidates(db, item.get("agency_id"), domain, sha),
+                 "sender_domain": domain, "attachment_count": attachments, "candidates": candidates,
                  "agency_id": item.get("agency_id")}
         key = _canon(entry)
         if key not in seen:
@@ -456,7 +492,7 @@ def write_run_unmatched(project, run_id, include_created=False):
     _need(isinstance(received, dict) and received.get("run_id") == run_id and isinstance(received.get("items"), list),
           "unmatched_received_items")
     with snapshot_ro(project / "processing-v1" / "ledger.sqlite") as db:
-        report = collect(db, received, run_id=run_id)
+        report = collect(db, received, run_id=run_id, processing=project / "processing-v1")
     outcome = queue_message_links(project, run_id, [_draft(e) for e in report["messages"]])
     created, recandidated = outcome["created"], outcome.get("recandidated", 0)
     for entry in report["messages"]:
