@@ -60,6 +60,32 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+# Formats named from the bytes of an original that has no usable file name (a portal download is kept under its digest).
+UNNAMED_IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"),
+                       (b"II*\x00", "tif"), (b"MM\x00*", "tif"))
+
+
+def sniff_unnamed(head):
+    """'png', 'jpg', 'gif', 'tif', 'webp', 'txt' or None from the first 16 KiB of a file with no usable name.
+
+    Text is UTF-8 without NUL bytes and is always 'txt' (extracted line by line), never 'csv': the strict CSV
+    extraction maps every row to the header, which a guess from the first 16 KiB cannot vouch for. A 16 KiB head may
+    end inside a character; that is ignored."""
+    for magic, form in UNNAMED_IMAGE_MAGIC:
+        if head.startswith(magic):
+            return form
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    if not head.strip() or b"\x00" in head:
+        return None
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError as error:
+        if len(head) < 16384 or error.reason != "unexpected end of data":
+            return None
+    return "txt"
+
+
 _LOCKED_ROOTS = ContextVar("records_locked_roots", default=())
 
 def require_root_lock(root):
@@ -498,7 +524,10 @@ class Pipeline:
                     return forms[subject]
         with intake_folder.secure_open(original["storage_path"]) as source:
             head = source.read(16384)
-        return intake_folder.fmt(original["storage_path"], head)
+        form = intake_folder.fmt(original["storage_path"], head)
+        # No occurrence names this original (a portal download is stored under its digest): name images and text from
+        # their bytes rather than 'unknown', which extraction can never decode.
+        return (sniff_unnamed(head) or form) if form == "unknown" else form
 
     def _unit_view(self, subject):
         from .runner_coverage import unit_view
