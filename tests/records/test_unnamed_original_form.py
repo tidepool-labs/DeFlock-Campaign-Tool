@@ -1,4 +1,5 @@
 """Originals stored without a file name (portal downloads, kept under their digest) get a format from their bytes."""
+import csv
 import hashlib
 import importlib.util
 import json
@@ -30,7 +31,11 @@ def extract(raw, form):
         (out / "blobs").mkdir(parents=True, mode=0o700)
         out.chmod(0o700)
         with mock.patch("resource.setrlimit"):
-            folder.worker(source, hashlib.sha256(raw).hexdigest(), form, dest, out, folder.LIMITS, 0)
+            limit = csv.field_size_limit()  # the csv route raises this process-wide limit; restore the default
+            try:
+                folder.worker(source, hashlib.sha256(raw).hexdigest(), form, dest, out, folder.LIMITS, 0)
+            finally:
+                csv.field_size_limit(limit)
         return json.loads((dest / "digest.json").read_bytes()), (dest / "text.txt").read_bytes().decode().splitlines()
 
 
