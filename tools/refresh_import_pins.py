@@ -43,7 +43,13 @@ def refresh_manifest(root, rel, fix):
             stale.append(f"{rel}: engine_sha256 for {match.group(2)}")
         return match.group(1) + new + match.group(4)
 
-    new_text = ENTRY.sub(sub, text)
+    new_text, count = ENTRY.subn(sub, text)
+    entries = json.loads(text)["files"]
+    if count != len(entries):
+        raise SystemExit(
+            f"{rel}: updated {count} of {len(entries)} manifest entries; "
+            "expected engine_path then engine_sha256 on adjacent keys"
+        )
     json.loads(new_text)
     if fix and new_text != text:
         path.write_bytes(new_text.encode("utf-8"))

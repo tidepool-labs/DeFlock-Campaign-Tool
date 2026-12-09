@@ -42,6 +42,23 @@ class RefreshImportPinsTest(unittest.TestCase):
             self.assertEqual(tool.run(root, False), [])
             self.assertEqual(tool.main([], root), 0)
 
+    def test_unparseable_entry_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy_tree(root)
+            path = root / tool.MANIFESTS[1]
+            data = json.loads(path.read_text())
+            entry = data["files"][0]
+            data["files"][0] = {
+                "engine_sha256": "0" * 64,
+                "engine_path": entry["engine_path"],
+            }
+            path.write_text(json.dumps(data, indent=2))
+            before = path.read_bytes()
+            with self.assertRaises(SystemExit):
+                tool.main(["--fix"], root)
+            self.assertEqual(path.read_bytes(), before)
+
 
 if __name__ == "__main__":
     unittest.main()
