@@ -331,15 +331,52 @@ class WP1PortalTests(unittest.TestCase):
         self.assertEqual(self.queue.status()['ledger_pending'],0)
         self.assertEqual(self.count('occurrences'),2)
 
+    def stored_elsewhere(self,data):
+        """A 0400 copy kept by another preservation route (e.g. a retained legacy CAS), outside the portal CAS."""
+        retained=self.root/'retained-cas'
+        retained.mkdir(mode=0o700,exist_ok=True)
+        path=retained/hashlib.sha256(PDF).hexdigest()
+        path.write_bytes(data);path.chmod(0o400)
+        return str(path)
+
+    def test_same_bytes_stored_elsewhere_adds_only_the_portal_occurrence(self):
+        sha=self.declare(len(PDF),role='original',scope='in_scope',storage=self.stored_elsewhere(PDF))
+        with self.store.ledger(self.database,readonly=True) as con:
+            before=dict(con.execute('SELECT * FROM originals WHERE sha256=?',(sha,)).fetchone())
+            stages_before=con.execute('SELECT stage,status,owner,receipt_sha256 FROM stage_state ORDER BY stage').fetchall()
+        outcome=self.download()
+        self.assertEqual((outcome['ledger_delivered'],outcome['preserve_pending']),(1,0))
+        self.assertEqual(self.queue.status()['ledger_pending'],0)
+        with self.store.ledger(self.database,readonly=True) as con:
+            self.assertEqual(dict(con.execute('SELECT * FROM originals WHERE sha256=?',(sha,)).fetchone()),before)
+            self.assertEqual(self.store.effective_original(con,sha)['storage_path'],before['storage_path'])
+            self.assertEqual(con.execute('SELECT stage,status,owner,receipt_sha256 FROM stage_state ORDER BY stage').fetchall(),
+                             stages_before)  # its own preserve route keeps the stage; the portal owner never claims it
+            self.assertEqual(con.execute("SELECT count(*) FROM occurrences WHERE original_sha256=? AND kind='portal'",(sha,)).fetchone()[0],1)
+            self.assertEqual(con.execute('SELECT original_sha256 FROM portal_items').fetchone()[0],sha)
+        self.assertEqual((self.count('originals'),self.count('stage_state')),(1,7))
+        receipt,path=self.receipt()
+        counts={table:self.count(table) for table in ('runs','occurrences','portal_items','stage_events')}
+        self.adapter.record_original(receipt,path)  # replay stays idempotent
+        self.assertEqual(self.download()['ledger_delivered'],0)
+        self.assertEqual({table:self.count(table) for table in counts},counts)
+
     def test_other_prior_declarations_still_conflict(self):
         for size,role,scope,storage in ((len(PDF)+1,'unresolved','unresolved',None),
                                         (len(PDF),'original','in_scope','/elsewhere/blobs/x'),
+                                        (len(PDF),'original','in_scope','elsewhere-other-bytes'),
+                                        (len(PDF)+1,'original','in_scope','elsewhere-same-bytes'),
+                                        (len(PDF),'unresolved','unresolved','elsewhere-same-bytes'),
                                         (len(PDF),'unresolved','unresolved','/elsewhere/blobs/x'),
                                         (len(PDF),'unresolved','unresolved','canonical-cas')):
             with self.subTest(size=size,role=role,storage=storage):
                 self.tearDown();self.setUp()
                 if storage=='canonical-cas':
                     storage=str(self.adapter.cas/hashlib.sha256(PDF).hexdigest())
+                elif storage=='elsewhere-other-bytes':
+                    storage=self.stored_elsewhere(b'!'*len(PDF))
+                elif storage=='elsewhere-same-bytes':
+                    storage=self.stored_elsewhere(PDF)
                 self.declare(size,role=role,scope=scope,storage=storage)
                 result=self.fetch()
                 self.assertEqual(result['ledger_delivered'],0)

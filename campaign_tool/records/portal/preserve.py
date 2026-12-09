@@ -79,6 +79,16 @@ def _preserve(adapter, runner, subject):
     runner.promote(subject, 'preserve', store.canonical(packet).encode(), claim_id=claim['claim_id'])
 
 
+def _stored_elsewhere(con, adapter, subject):
+    """An original whose own copy lives outside the portal CAS keeps its own preserve route; the portal
+    only added an occurrence (ledger_adapter._stored_elsewhere), so this owner never claims it."""
+    try:
+        original = store.effective_original(con, subject)
+    except ValueError:
+        return False
+    return bool(original) and original['storage_path'] not in (None, str(adapter.cas / subject))
+
+
 def preserve_pending(adapter):
     """Advance only preserve; leave deliveries committed even when validation fails."""
     database = adapter.database
@@ -89,6 +99,7 @@ def preserve_pending(adapter):
             "(EXISTS (SELECT 1 FROM occurrences o WHERE o.original_sha256=s.original_sha256 AND o.kind='portal') "
             "OR EXISTS (SELECT 1 FROM portal_items p WHERE p.original_sha256=s.original_sha256)) "
             "ORDER BY s.original_sha256", (OWNER,))]
+        subjects = [subject for subject in subjects if not _stored_elsewhere(con, adapter, subject)]
     if not subjects:
         return 0
     # This owner only uses the processing lock. A previous interrupted attempt

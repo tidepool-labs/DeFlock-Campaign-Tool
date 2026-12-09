@@ -149,6 +149,17 @@ class WP1LedgerAdapter:
         finally:
             Path(name).unlink(missing_ok=True)
 
+    @staticmethod
+    def _stored_elsewhere(original, unresolved, sha, size):
+        """True only for a resolved original of the same length whose own stored copy verifies to these bytes."""
+        if unresolved or original['bytes']!=size or not original['storage_path']:
+            return False
+        try:
+            verify_cas(original['storage_path'],sha,size)
+        except (PortalError,OSError):
+            return False
+        return True
+
     def record_original(self, receipt, object_path):
         item,attempt=self._bound(receipt,object_path)
         sha=receipt["sha256"];size=receipt["byte_count"]
@@ -175,7 +186,10 @@ class WP1LedgerAdapter:
                 declared=unresolved and original['storage_path'] is None
                 if original and (original['bytes']!=size or (not declared and
                                  (unresolved or original['storage_path']!=str(path)))):
-                    raise PortalError("canonical_original_binding_conflict")
+                    # The same bytes already preserved by another route (e.g. a legacy local capture):
+                    # the portal adds only its occurrence; the original row and its copy stay unchanged.
+                    if not self._stored_elsewhere(original,unresolved,sha,size):
+                        raise PortalError("canonical_original_binding_conflict")
                 occurrence=con.execute("SELECT * FROM occurrences WHERE id=?",(occurrence_id,)).fetchone()
                 if occurrence and (occurrence["original_sha256"]!=sha or occurrence["kind"]!="portal" or occurrence["source_ref"]!=source_ref or occurrence["evidence"]!=evidence or occurrence["acquired_at"]!=stamp or occurrence["parent_occurrence_id"] is not None or occurrence["acquisition_method"]!=ADAPTER_VERSION):
                     raise PortalError("canonical_occurrence_changed")
