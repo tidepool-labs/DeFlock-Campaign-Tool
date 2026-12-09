@@ -223,6 +223,50 @@ class RecoveryV2(unittest.TestCase):
         self.q = replace(self.q, roots=self.profile.roots)
         return policy, Path(stores[2].source)
 
+    def portal_resolution_profile(self):
+        """A real portal download (#2189) appends an original_resolution_portal_v1 row; its only file is the blob."""
+        from campaign_tool.records.ledger import original_resolution as resolution
+        from tests import test_records_portal_wp1 as portal_fixtures
+        portal_fixtures.WP1PortalTests.setUpClass()
+        case = portal_fixtures.WP1PortalTests("test_new_portal_download_preserves_only_original")
+        case.setUp()
+        self.addCleanup(case.tearDown)
+        case.declare(len(portal_fixtures.PDF))  # an earlier unresolved declaration, as on the live ledger
+        self.assertEqual(case.download()["ledger_delivered"], 1)
+        path = self.source / "resolution.sqlite"
+        v1.snapshot_ledger(case.database, path)
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as con:
+            self.assertTrue(resolution.installed(con))
+            schema = schema_hash(con)
+            tables = tuple(row[0] for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"))
+            (subject, raw), = con.execute("SELECT original_sha256,payload_json FROM original_resolutions")
+            self.assertEqual(json.loads(raw)["schema"], resolution.PORTAL_SCHEMA)
+        blobs = case.adapter.cas
+        stores = (v2.Store("resolution-ledger", str(path), ("canonical_ledger",), "sqlite", required_tables=tables,
+                           schema_sha256=schema, reference_sql=("SELECT 'receipt','unused','unused' WHERE 0",)),
+                  v2.Store("resolution-blob", str(blobs / subject), ("original_blob",), expected_sha256=subject))
+        self.profile = replace(self.profile, roots=self.profile.roots + (str(blobs),),
+                               stores=self.profile.stores + stores)
+        self.q = replace(self.q, roots=self.profile.roots)
+        return subject
+
+    def test_portal_resolution_closes_its_blob_and_roundtrips(self):
+        subject = self.portal_resolution_profile()
+        source, pin = self.ready()
+        result = v2.restore_v2(str(source), str(self.base / "restored"), manifest_sha256=pin)
+        self.assertTrue(result["declared_scope_closed"])
+        self.assertEqual(hashlib.sha256((self.base / "restored/payload/resolution-blob").read_bytes()).hexdigest(),
+                         subject)
+        # The fixed reader still binds the blob: relabelling it leaves the portal row unclosed.
+        with self.assertRaisesRegex(v1.RecoveryError, "database_reference_not_closed"):
+            self.backup(profile=self.changed("resolution-blob", roles=("configuration",)), name="relabelled")
+        # A portal row whose policy is not this engine's adapter hash is refused, as the ledger reader refuses it.
+        with patch("campaign_tool.records.ledger.original_resolution._portal_policy", return_value="0" * 64):
+            with self.assertRaisesRegex(v1.RecoveryError, "resolution_backup_payload_invalid"):
+                self.backup(name="foreign-policy")
+        self.assertFalse((self.base / "foreign-policy/manifest.json").exists())
+
     def rewrite_manifest(self, source, mutate):
         value = json.loads((source / "manifest.json").read_bytes())
         mutate(value)

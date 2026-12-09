@@ -120,6 +120,37 @@ class RecordsBackupCli(unittest.TestCase):
         self.assertEqual((code, line["code"]), (1, "PROFILE_INCOMPLETE"))
         self.assertFalse((self.work / "sets").exists())
 
+    def test_catalog_cards_are_classified_by_exact_name_only(self):
+        # The live profile went incomplete on the cataloger's cards (run.py, catalog_stage.preserve_card).
+        artifacts = self.project / "processing-v1" / "artifacts"
+        made = []
+
+        def add(rel):
+            path = artifacts / rel
+            created = not path.parent.exists()
+            path.parent.mkdir(mode=0o700, exist_ok=True)
+            path.write_bytes(b"{}")
+            path.chmod(0o400)
+            made.append((path, created))
+
+        saved = {p: p.stat() for p in (artifacts,)}
+
+        def restore():
+            for path, created in reversed(made):
+                path.unlink()
+                if created:
+                    path.parent.rmdir()
+            for p, info in saved.items():
+                os.utime(p, ns=(info.st_atime_ns, info.st_mtime_ns))
+        self.addCleanup(restore)
+        add("a" * 64 + "-card.json")
+        add("catalog-card-artifacts/" + "b" * 64 + ".json")
+        code, line = self.run_cli("backup", "--check-profile", "--project", str(self.project))
+        self.assertEqual((code, line["code"], line["unclassified"]), (0, "OK", 0))
+        add("catalog-card-artifacts/not-a-digest.json")
+        code, line = self.run_cli("backup", "--check-profile", "--project", str(self.project))
+        self.assertEqual((code, line["code"], line["unclassified"]), (1, "PROFILE_INCOMPLETE", 1))
+
     def test_decisions_applied_journal_is_backed_up_and_bound(self):
         # console_apply's receipt journal (approvals/decisions-applied.jsonl) made the live profile incomplete.
         parent = self.project / "approvals"

@@ -105,7 +105,7 @@ by another user, mode 0750; the four declared roots are the caller's, 0700.
 | `approvals/queue.jsonl`, `public-packets.jsonl` | review_bundle |
 | `public-packets.json`, `site-changes/**`, `processing-v1/proposals/**` | publication_store |
 | `processing-v1/awaiting-ocr.jsonl`, `processing-v1/outbox/**` | queue_store |
-| `processing-v1/mail/**`, `ocr/**` (page receipts, `current.json`, `indexes/`), `artifacts/evidence/*`, `context-v1/**`, `captured-inputs/<sha>.sqlite` | derived_resume |
+| `processing-v1/mail/**`, `ocr/**` (page receipts, `current.json`, `indexes/`), `artifacts/evidence/*`, `context-v1/**`, `captured-inputs/<sha>.sqlite`, catalog cards `artifacts/<sha>-card.json` and `artifacts/catalog-card-artifacts/<sha>.json` | derived_resume |
 | `processing-v1/.activation-intent-v1.json`, `.bound-trial-v1.json`, `portal-queue-v1/.canonical-binding-v1.json` | derived_resume (no writer in this package; kept by the include-unless-provably-not-needed rule) |
 | `processing-v1/.adoption-disabled-v1.json`, `.adoption-config-live-v1.json` | configuration (mail adoption controls) |
 | `processing-v1/backups/<run>/{ledger,intake}.sqlite[-wal,-shm,-journal]`, `manifest.json` | excluded: prior_backup (older per-run copies of the two included databases, written by `run_stages.backup_adoption_dbs`) |
@@ -132,15 +132,19 @@ unreadable database is refused with the fixed reason `database_unreadable`.
 ## Limits (library constants; no flag lifts one)
 
 Sized in BACKUP-FIT-1 so the live project (2026-11-13: 3,275 in-scope files and 733 directories in P plus 100 files in
-the declared roots, 430 MB included, largest member 46 MB) fits with at least 5x headroom on every axis:
+the declared roots, 430 MB included, largest member 46 MB) fits with at least 5x headroom on every axis. Re-sized
+2026-12-09 (AGE-2373) from a read-only `--check-profile` of the live project: 21,456 stored entries (21,342 files, of
+which 12,737 are extraction evidence; 122 out-of-scope entries), 2,314 directories, 1.32 GB included; the 2026-12-01
+set's manifest was 1.27 MB for 2,332 files (about 490 bytes per entry, so about 10.5 MB now and 59 MB at the new entry
+bound). The library's reference closure (originals, receipts, journals, resolutions) stays well under its bound.
 
 | Bound | Value | Refusal |
 | --- | --- | --- |
-| stored entries (files plus excluded files plus out-of-scope entries) | 20,000 (was 1,000) | `LIMIT_ENTRIES` |
-| directory entries scanned | 80,000 (was 4,000) | `LIMIT_ENTRIES` (`scope_entry_bound` in the library) |
-| total included bytes | 8 GiB (was 1 GiB) | `LIMIT_BYTES` (`total_size_bound`) |
+| stored entries (files plus excluded files plus out-of-scope entries) | 120,000 (was 20,000) | `LIMIT_ENTRIES` |
+| directory entries scanned | 480,000 (was 80,000; 4x the entry bound) | `LIMIT_ENTRIES` (`scope_entry_bound` in the library) |
+| total included bytes | 8 GiB (unchanged) | `LIMIT_BYTES` (`total_size_bound`) |
 | one member | 256 MiB (unchanged; the live maximum is under half of it) | `LIMIT_BYTES` (`file_size_bound`) |
-| manifest | 16 MiB (was 1 MiB) | `manifest_size_bound` |
+| manifest | 64 MiB (was 16 MiB) | `manifest_size_bound` |
 | operation budget | 600 s (was 60 s) | `operation_timeout` |
 | references per database | 10,000 (unchanged) | `reference_count_bound` |
 

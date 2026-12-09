@@ -356,8 +356,12 @@ def _resolution_refs(con, tables):
         payload = decode(raw)
         require(type(payload) is dict, "resolution_backup_payload_invalid")
         mail = payload.get("schema") == resolution.MAIL_SCHEMA
+        # A portal resolution (#2189) keeps its capture receipt inside the ledger occurrence and its policy is the
+        # code-constant adapter hash, so the only file it depends on is the preserved blob.
+        portal = payload.get("schema") == resolution.PORTAL_SCHEMA
+        require(not portal or policy == resolution._portal_policy(), "resolution_backup_payload_invalid")
         require(set(payload) == (resolution.MAIL_FIELDS if mail else resolution.FIELDS) and
-                payload["schema"] in (resolution.MAIL_SCHEMA, "original_resolution_v1") and
+                payload["schema"] in (resolution.MAIL_SCHEMA, "original_resolution_v1", resolution.PORTAL_SCHEMA) and
                 raw == resolution.store.canonical(payload) and resolution.digest(payload) == binding and
                 payload["original_sha256"] == subject and payload["declaration_sha256"] == declaration and
                 payload["policy_sha256"] == policy and
@@ -368,6 +372,9 @@ def _resolution_refs(con, tables):
         storage = _absolute(payload["storage_path"])
         require(storage.name == subject and storage.parent.name == "blobs", "resolution_backup_storage_invalid")
         output = storage.parent.parent
+        if portal:
+            refs.append(("original_blob", str(storage), subject))
+            continue
         refs.extend((("original_blob", str(storage), subject),
                      ("resolution_policy", str(output / "resolution-policies" / policy), policy),
                      ("receipt", str(output / ("verification-receipts" if mail else "local-capture-receipts") / receipt), receipt)))

@@ -236,20 +236,34 @@ class RaisedBounds(unittest.TestCase):
 
     def test_documented_values(self):
         self.assertEqual((b.MAX_ENTRIES, rp.SCAN_LIMIT, b.MAX_TOTAL, b.MAX_FILE, b.MAX_MANIFEST, v2.OPERATION_SECONDS),
-                         (20000, 80000, 8 * 1024 ** 3, 256 * 1024 ** 2, 16 * 1024 ** 2, 600))
+                         (120000, 480000, 8 * 1024 ** 3, 256 * 1024 ** 2, 64 * 1024 ** 2, 600))
+        # The library walk and manifest checks use the same constants the profile reports.
+        self.assertEqual((v2.MAX_ENTRIES, v2.MAX_MANIFEST), (b.MAX_ENTRIES, b.MAX_MANIFEST))
 
     def check(self):
         return run_check(self.root)[1]
 
+    def small_bounds(self, entries):
+        """The real bounds need 120,000 files / 480,000 directories; prove the same comparisons at a small bound."""
+        for target, value in ((rp, "MAX_ENTRIES"), (rp, "SCAN_LIMIT"), (v2, "MAX_ENTRIES")):
+            patcher = mock.patch.object(target, value, entries * 4 if value == "SCAN_LIMIT" else entries)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def test_one_stored_entry_over_is_limit_entries(self):
+        self.small_bounds(200)
         directory = self.root / "processing-v1" / "ocr"
         directory.mkdir(mode=0o700)
-        for index in range(b.MAX_ENTRIES + 1 - 2):
+        for index in range(rp.MAX_ENTRIES - 2):
             (directory / ("%05d.json" % index)).write_bytes(b"")
         line = self.check()
-        self.assertEqual((line["code"], line["files"]), ("LIMIT_ENTRIES", b.MAX_ENTRIES + 1))
+        self.assertEqual((line["code"], line["files"]), ("PROFILE_INCOMPLETE", rp.MAX_ENTRIES))  # at the bound
+        (directory / "one-more.json").write_bytes(b"")
+        line = self.check()
+        self.assertEqual((line["code"], line["files"]), ("LIMIT_ENTRIES", rp.MAX_ENTRIES + 1))
 
     def test_one_scanned_entry_over_is_limit_entries(self):
+        self.small_bounds(200)
         directory = self.root / "processing-v1" / "ocr"
         directory.mkdir(mode=0o700)
         dirs = rp.SCAN_LIMIT + 1 - 2 - 3  # two stores, three parent directories already present

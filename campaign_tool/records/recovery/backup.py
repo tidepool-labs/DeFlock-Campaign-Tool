@@ -12,10 +12,12 @@ import time
 CATEGORIES = frozenset(("originals", "ledger", "rules", "receipts"))
 CHUNK = 1024 * 1024
 # Bounds sized for the live records project with at least 5x headroom (BACKUP-FIT-1); constants, never caller-set.
+# 2026-12-09 (AGE-2373): the live project reached 21,456 entries (12,737 extraction evidence files), so entries and the
+# manifest bound were re-sized from that measurement.
 MAX_FILE = 256 * 1024 * 1024
 MAX_TOTAL = 8 * 1024 * 1024 * 1024
-MAX_ENTRIES = 20000
-MAX_MANIFEST = 16 * 1024 * 1024
+MAX_ENTRIES = 120000
+MAX_MANIFEST = 64 * 1024 * 1024
 
 
 class RecoveryError(ValueError):
