@@ -39,6 +39,14 @@ TIE_BATCH = "delegated_tie_batch"  # the journal action: one entry carries the w
 DELEGATION_REF = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+#[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")  # G's approving comment
 HEX64 = re.compile(r"[0-9a-f]{64}")
 MAX_BATCH = 1000
+# AGE-2432: the exact tie batches G approved, pinned by an independently reviewed change (never added at run time, never
+# removed): G's approving message -> sha256 of the batch's canonical JSON (queue ids, message shas, revisions, choices),
+# established from the proposal G approved against the console export before filing. Any other item, choice or revision
+# is another digest: refused before anything is written.
+APPROVED_TIE_BATCHES = {
+    # G 12-09 08:50 "approval all" to reconcile-1208/TIES-1208.md (140 ties), export 20261209T171237Z
+    "AGE-2095#a6f2839a-57c6-4d9a-986f-6dc0953d00f3": "585370220df370bf54b1bec44ab20b3daed803758ec772a941f5479ca8813e08",
+}
 
 
 class ApprovalQueueError(Exception):
@@ -344,14 +352,13 @@ def _public(row):
 
 def _delegated_proof(root, row, ap):
     """The evidence of a first message tie filed on G's batch approval (AGE-2432, ``delegate_ties``), or None (never
-    approved): a tie row that is not a replacement, an empty signature, a well-formed reference and batch digest, and a
-    choice that is one of the row's own choices."""
+    approved): a tie row that is not a replacement, an empty signature, a pinned approved batch (APPROVED_TIE_BATCHES),
+    and a choice that is one of the row's own choices."""
     grant = ap.get(DELEGATION)
     if not (row["kind"] == draft_templates.MESSAGE_LINK and link_supersedes(row) is None and ap["signature"] == ""
             and PHONE_FIELD not in ap and isinstance(ap.get("choice"), str) and isinstance(grant, dict)
             and set(grant) == {"reference", "batch_sha256"} and isinstance(grant["reference"], str)
-            and DELEGATION_REF.fullmatch(grant["reference"]) and isinstance(grant["batch_sha256"], str)
-            and HEX64.fullmatch(grant["batch_sha256"])):
+            and APPROVED_TIE_BATCHES.get(grant["reference"]) == grant["batch_sha256"]):
         return None
     try:
         message_link_choice_line(row, ap["choice"])
@@ -742,20 +749,18 @@ def delegate_ties(root, digest, value, actor):
 
     All or nothing: every item must still be a pending, never-approved first tie (not a replacement) at its batch revision,
     for the same message, the batch's choice must be one of the row's own choices and no other request may be linked to
-    the message; otherwise nothing is written. One reference names one batch only (``delegation_reused``). Per item the
-    link is appended first, then an ``approve`` event whose proof names the reference and the batch digest (an older
-    reader sees an unverified approval, never an unreadable queue). An exact replay files nothing. Drafts, letters,
-    packets, lines and sends keep G's signature. Returns the number of ties filed now."""
+    the message; otherwise nothing is written. The batch must be exactly the one pinned for its reference in
+    APPROVED_TIE_BATCHES (``delegation_unapproved``): one reference names one batch, so no other item, choice or revision
+    is filed, not even on the first attempt. Per item the link is appended first, then an ``approve`` event whose proof
+    names the reference and the batch digest (an older reader sees an unverified approval, never an unreadable queue).
+    An exact replay files nothing. Drafts, letters, packets, lines and sends keep G's signature. Returns the number of
+    ties filed now."""
     label = _label(actor)
     batch = tie_batch(value, digest)
     reference = batch["reference"]
+    _need(APPROVED_TIE_BATCHES.get(reference) == digest, "delegation_unapproved")
     with _Store(root, True) as store:
-        raw = store.raw()
-        rows = _fold(root, raw)
-        for line in raw.split(b"\n")[:-1]:
-            grant = (_strict_load(line, "queue_invalid").get("approval") or {}).get(DELEGATION)
-            _need(not isinstance(grant, dict) or grant.get("reference") != reference or grant.get("batch_sha256") == digest,
-                  "delegation_reused")
+        rows = _fold(root, store.raw())
         links, planned, todo = unmatched.current_link_rows(root)[0], {}, []
         for item in batch["items"]:
             row = rows.get(item["id"])
