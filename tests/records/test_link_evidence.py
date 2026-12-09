@@ -319,7 +319,7 @@ class LinkEvidenceTests(unittest.TestCase):
         self.assertEqual(json.loads(written)["schema"], "records-link-evidence-v1")
         self.assertNotIn("SECRET-SUBJECT", written)  # the Subject text is never copied
         self.assertEqual(self.tree(), before)  # ledger, queue, run reports and links untouched
-        self.assertFalse((self.project / "message-links.jsonl").exists())
+        self.assertFalse(unmatched.links_path(self.project).exists())
         code, _out, err = self.run_cli("--out", str(target))
         self.assertEqual((code, err.strip()), (2, "records link-evidence: refused out_exists"))
         self.assertEqual(target.read_text(), written)

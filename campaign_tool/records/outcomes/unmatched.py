@@ -3,7 +3,8 @@
 `write_run_unmatched` lists every received item whose request is unknown in
 run-outputs/RUN/outcomes/unmatched-messages.json (metadata only: message hash, received date,
 sender domain, attachment count, up to 3 candidate requests from the ledger register) and queues one
-`message_link` decision per message. An approved choice is appended to project/message-links.jsonl,
+`message_link` decision per message. An approved choice is appended to the link ledger (``links_path``:
+project/approvals/message-links.jsonl),
 which `received_items` reads on the next run. Nothing is sent, matched by a model or published.
 """
 from __future__ import annotations
@@ -77,9 +78,22 @@ def _link_rows(raw):
     return rows, invalid
 
 
+def links_path(project):
+    """The one message-link ledger: ``<project>/approvals/message-links.jsonl``, beside the approval queue in the directory
+    the records user owns. The live project root is root-owned and read-only to that user, so a first tie could never
+    create the file there (AGE-2432: the approved tie batch stayed DEFERRED as queue_io). A project that already holds the
+    original ``<project>/message-links.jsonl``, or has no approvals directory, keeps the root file; both at once is
+    refused, so there is never a second ledger."""
+    root = Path(os.path.abspath(project))
+    legacy, current = root / LINKS_NAME, root / "approvals" / LINKS_NAME
+    _need(not (os.path.lexists(legacy) and os.path.lexists(current)), "message_links_file")
+    approvals = root / "approvals"
+    return current if approvals.is_dir() and not approvals.is_symlink() and not os.path.lexists(legacy) else legacy
+
+
 def current_link_rows(project):
     """Read-only current rows (including no-tie sentinels) and invalid-line count; no file means an empty state."""
-    path = Path(os.path.abspath(project)) / LINKS_NAME
+    path = links_path(project)
     if _regular(path) is None:
         return {}, 0
     return _link_rows(path.read_bytes())
@@ -144,7 +158,7 @@ def append_link(project, message_sha256, agency_id, request_id, actor, *, supers
     _need(HEX64.fullmatch(message_sha256 or "") and ID.fullmatch(agency_id or "") and ID.fullmatch(request_id or ""),
           "message_link_invalid")
     _need(supersedes is None or (isinstance(supersedes, str) and HEX64.fullmatch(supersedes)), "message_link_invalid")
-    path = Path(os.path.abspath(project)) / LINKS_NAME
+    path = links_path(project)
     try:  # a replacement never creates the file: with no current line there is nothing to replace
         fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK | (0 if supersedes else os.O_CREAT), 0o600)
     except FileNotFoundError:

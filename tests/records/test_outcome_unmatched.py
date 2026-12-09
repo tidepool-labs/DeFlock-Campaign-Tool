@@ -131,7 +131,7 @@ class UnmatchedTests(unittest.TestCase):
         self.assertNotIn('id="approval-payload"', page)
         sig = self.signer.sign(aq.approval_payload(self.project, ident, choice="req-b"))
         self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-b"), 303)
-        links = self.project / "message-links.jsonl"
+        links = unmatched.links_path(self.project)
         self.assertEqual(stat.S_IMODE(links.stat().st_mode), 0o600)
         (line,) = links.read_text().splitlines()
         link = json.loads(line)
@@ -158,7 +158,7 @@ class UnmatchedTests(unittest.TestCase):
         with patch.object(unmatched, "append_link", side_effect=OSError("synthetic write failure")):
             self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-b"), 503)
         self.assertEqual(self.row()["status"], "approved")
-        links = self.project / "message-links.jsonl"
+        links = unmatched.links_path(self.project)
         self.assertFalse(links.exists())
         self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-b"), 303)
         (line,) = links.read_text().splitlines()
@@ -174,7 +174,7 @@ class UnmatchedTests(unittest.TestCase):
         for fields in ({"choice": "req-x"}, {"choice": "nope"}, {}):
             self.assertEqual(self.post(http, server, "approve", ident, signature=sig, **fields), 400)
         self.assertEqual(self.post(http, server, "reject", ident, reason="no", choice="req-a"), 400)
-        self.assertFalse((self.project / "message-links.jsonl").exists())
+        self.assertFalse(unmatched.links_path(self.project).exists())
         self.assertEqual(self.row()["status"], "pending")
 
     def test_reject_records_not_a_response_and_links_nothing(self):
@@ -183,7 +183,7 @@ class UnmatchedTests(unittest.TestCase):
         ident = self.row()["id"]
         self.assertEqual(self.post(http, server, "reject", ident, reason="not a response"), 303)
         self.assertEqual(self.row()["status"], "rejected")
-        self.assertFalse((self.project / "message-links.jsonl").exists())
+        self.assertFalse(unmatched.links_path(self.project).exists())
 
     def test_link_to_a_vanished_request_is_ignored_and_counted(self):
         unmatched.append_link(self.project, self.sha, "caltrans", "req-gone", "tester")
@@ -372,7 +372,7 @@ class UnmatchedTests(unittest.TestCase):
         row = self.row()
         self.assertIn("1. request req-a (agency caltrans) \u2014 reference REF-2041-001 in the subject", row["body"])
         self.assertNotIn("PRIVATE-SUBJECT-SENTINEL", json.dumps(row))
-        self.assertFalse((self.project / unmatched.LINKS_NAME).exists())
+        self.assertFalse(unmatched.links_path(self.project).exists())
 
     def test_mixed_identity_does_not_offer_requests(self):
         self.refs(req_a="REF-ALPHA", req_x="REF-BETA")
