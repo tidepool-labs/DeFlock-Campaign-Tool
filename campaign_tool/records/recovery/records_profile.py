@@ -58,6 +58,7 @@ PRIOR_BACKUP = re.compile(r"processing-v1/backups/[^/]+/((ledger|intake)\.sqlite
 # into artifacts/evidence, and a blocked one is redone by the next extract stage in a new work dir from the original
 # blob and the OCR page receipts (both included).
 EXTRACT_WORK = re.compile(r"processing-v1/extract/extract-[^/]+/.+")
+CATALOG_CARD = re.compile(r"processing-v1/artifacts/([0-9a-f]{64}-card|catalog-card-artifacts/[0-9a-f]{64})\.json")
 # Declared off-project store roots, relative to the caller's home directory (from the password database, never from
 # the environment or a ledger value). Fixed and reviewed: a new location is a profile change, not a run-time choice.
 EXTRA_ROOTS = ("deflock-private-artifacts/records-project-retained-v1/cas",
@@ -127,6 +128,10 @@ def _rule(rel):
         if rel.startswith(prefix):
             return True, (role,), ""
     if re.fullmatch(r"processing-v1/captured-inputs/[0-9a-f]{64}\.sqlite", rel):  # ledger.store.import_legacy input
+        return True, ("derived_resume",), ""
+    # Catalog cards: run.py writes artifacts/<subject>-card.json and catalog_stage.preserve_card keeps the exact bytes
+    # its stage receipt binds in artifacts/catalog-card-artifacts/<card sha>.json. Exact names only.
+    if CATALOG_CARD.fullmatch(rel):
         return True, ("derived_resume",), ""
     if rel in ("processing-v1/.adoption-disabled-v1.json", ".adoption-config-live-v1.json"):  # mail_adoption controls
         return True, ("configuration",), ""
