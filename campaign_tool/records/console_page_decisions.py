@@ -38,7 +38,7 @@ ACTIONS = {
     "retract": ("Retract public update", "Public update", "/public-updates"),
     console_journal.LINE_APPROVAL_ACTION: ("Approve public update", "Public update", "/public-updates"),
     "message_link_relink": ("Relink message", "Message link", "/board"),
-    aq.DELEGATED_TIE: ("Tie message (G batch approval)", "Message link", "/review"),
+    aq.TIE_BATCH: ("Tie messages (G batch approval)", "Message links", "/board"),
     "ocr_confirm": ("Confirm OCR page", "OCR page", "/ocr-review"),
     "ocr_reject": ("Reject OCR page", "OCR page", "/ocr-review"),
     console_journal.REDACTION_ACTION: ("Sign off on redaction", "Redaction", "/redactions"),
