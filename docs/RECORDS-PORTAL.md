@@ -152,7 +152,11 @@ Changed content creates a versioned original/occurrence; older receipt replay
 cannot roll back the current portal item. Same bytes for two requests retain
 separate occurrences and one original. History examination is capped at 10,000
 versions per item. Unsupported/conflicting existing storage bindings are explicit
-errors; immutable prior originals are never silently patched.
+errors; immutable prior originals are never silently patched. One exception adds
+no binding: a resolved original of the same length whose own stored copy (another
+route, e.g. a retained legacy capture) verifies to the same SHA-256 gets only the
+portal occurrence and portal item; its row, copy and stage owners stay unchanged,
+and the portal preserver does not claim it.
 
 `pending_card_inputs()` exposes enrolled originals awaiting catalog. It does not
 claim to have generated catalog summaries or board cards. `preserve`, `extract`,
