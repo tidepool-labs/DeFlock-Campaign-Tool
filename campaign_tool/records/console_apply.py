@@ -3,7 +3,8 @@
 ``records decisions-apply --project P --from-journal FILE|-`` runs in the container under the run's lock. Each journal entry
 (DFGL-16B) goes through the one existing function the same organizer action calls on the live console: the approval queue,
 the packet writer or the public-updates oversight writer. Those functions still verify G's signature, enforce transitions and
-revisions on the live project. Every final outcome is receipted in ``P/approvals/decisions-applied.jsonl`` (0600, append-only);
+revisions on the live project; a first message tie may instead name G's batch approval (``delegated_tie``, AGE-2432), which
+files the link only and approves nothing outbound. Every final outcome is receipted in ``P/approvals/decisions-applied.jsonl`` (0600, append-only);
 a refused entry is never retried. An unreadable store is not a refusal: its entries are deferred (unreceipted) and tried again.
 No key, verifier, switch or send is added here, and nothing is placed in a mailbox.
 """
@@ -22,7 +23,7 @@ from .outcomes import unmatched
 
 FILE = "decisions-applied.jsonl"
 INTENT = "INTENT"  # write-ahead receipt line (never an outcome): recorded before an entry's live mutation, see ``settle``
-QUEUE_ACTIONS = ("approve", "reject", "edit", "phone_approve")
+QUEUE_ACTIONS = ("approve", "reject", "edit", "phone_approve", aq.DELEGATED_TIE)
 PHONE_APPROVE = "phone_approve"  # A6: value is the canonical JSON tap (campaign_tool.phone_approval.TAP_FIELDS)
 OCR_ACTIONS = {"ocr_confirm": "confirmed", "ocr_reject": "rejected"}  # OCR-REVIEW-ROUTE-1: the existing ocr_review.mark
 TRANSIENT = {"approval_unavailable", "queue_busy", "queue_io", "journal_busy", "ocr_ledger_busy", "message_link_ledger_busy"}  # not final: the entry stays unreceipted and is tried at the next run
@@ -174,6 +175,10 @@ def _apply(project, entry):
             _append_link(project, ident, link)
     elif action == "message_link_relink":
         _queue_relink(project, entry)
+    elif action == aq.DELEGATED_TIE:  # AGE-2432: value names G's batch approval; files a first tie, never outbound
+        link = _link_choice(project, ident, entry)
+        aq.delegate_tie(project, ident, actor, value, choice=entry.get("choice"), expected_revision=revision)
+        _append_link(project, ident, link)
     elif action == "reject":
         aq.reject(project, ident, actor, value)
     elif action == "edit":
@@ -238,6 +243,10 @@ def _landed(project, entry, base):
                 return ev.get("event") == "approve" and ours and ap.get("choice") == entry.get("choice")
             if action == "reject":
                 return ev.get("event") == "reject" and ev.get("reason") == value and ev.get("actor") == actor
+            if action == aq.DELEGATED_TIE:
+                grant = ev.get("delegation") or {}
+                return (ev.get("event") == aq.DELEGATED_TIE and ev.get("actor") == actor and grant.get("reference") == value
+                        and grant.get("choice") == entry.get("choice"))
             return ev.get("event") == "edited" and ev.get("body") == value and ev.get("actor") == actor
         return False
     who = _journal_actor(actor)
@@ -276,7 +285,7 @@ def settle(project, entry, intents, trust_deferred=None):
     write = True
     try:
         if known and _landed(project, entry, intents[ident]):
-            if entry["action"] in ("approve", PHONE_APPROVE):  # the message-link step after the approve is idempotent
+            if entry["action"] in ("approve", PHONE_APPROVE, aq.DELEGATED_TIE):  # the message-link step after it is idempotent
                 link = _link_choice(project, entry["target_id"], entry)
                 if link:  # reverified against the signed revision and this choice before any append (same API as a fresh apply)
                     if entry["action"] == "approve":  # a phone nonce approves once; its stored proof is re-verified by the fold

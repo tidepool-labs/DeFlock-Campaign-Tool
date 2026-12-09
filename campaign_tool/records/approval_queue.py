@@ -15,6 +15,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import time
@@ -33,6 +34,8 @@ MAX_SOURCE = 64 * 1024 * 1024
 LOCK_SECONDS = 5.0
 PIPELINE_ACTOR = "records-pipeline"
 PHONE_FIELD = "phone_envelope"  # an approve proof made by a phone tap (A6) keeps the exact envelope the phone signed
+DELEGATED_TIE = "delegated_tie"  # AGE-2432: a first message tie filed on G's batch approval (event and journal action)
+DELEGATION_REF = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+#[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")  # G's approving comment
 
 
 class ApprovalQueueError(Exception):
@@ -414,6 +417,23 @@ def _fold(root, raw, verify=True):
                                               "signature_sha256": hashlib.sha256(ap["signature"].encode()).hexdigest()})
                 if tie:
                     row["approved_choice"] = bound
+        elif kind == DELEGATED_TIE:  # AGE-2432: a first tie filed on G's batch approval; links only, never outbound
+            grant = ev.get("delegation")
+            _need(row["kind"] == draft_templates.MESSAGE_LINK and row["status"] == "pending"
+                  and not row.get("approval_recorded") and link_supersedes(row) is None and isinstance(grant, dict)
+                  and set(grant) == {"reference", "project", "revision", "choice"} and grant["revision"] == row["revision"]
+                  and type(grant["revision"]) is int and grant["project"] == _project_id(root)
+                  and isinstance(grant["reference"], str) and DELEGATION_REF.fullmatch(grant["reference"])
+                  and isinstance(grant["choice"], str), "queue_invalid")
+            row["approval_recorded"] = True
+            try:
+                message_link_choice_line(row, grant["choice"])
+            except ApprovalQueueError:  # not one of this row's choices: recorded, never materialized as a tie
+                row["approval_unverified"] = "untrusted"
+            else:
+                row.update(status="approved", actor=ev["actor"], approved_by=ev["actor"], approved_choice=grant["choice"],
+                           approval_evidence={"revision": grant["revision"], "project": grant["project"],
+                                              "delegation": grant["reference"]})
         else:
             raise ApprovalQueueError("queue_invalid")
         row["revision"] = ev["revision"]
@@ -642,7 +662,7 @@ def approve(root, id, actor, *, choice=None, expected_revision=None, expected_bo
         _need(tie or choice is None, "invalid_choice")
         if phone:
             return _approve_phone(root, store, row, actor["tap"], choice)
-        if row["status"] == "approved" and row["approval_evidence"]["signature_sha256"] == \
+        if row["status"] == "approved" and row["approval_evidence"].get("signature_sha256") == \
                 hashlib.sha256(actor["signature"].encode()).hexdigest():
             # a replay only counts for the very choice the stored (verified) approval is bound to
             _need(not tie or (isinstance(choice, str) and row.get("approved_choice") == choice), "approval_required")
@@ -686,6 +706,31 @@ def edit(root, id, actor, new_body, *, expected_revision=None):
         row = _row(root, store, id)
         _need(expected_revision is None or row["revision"] == expected_revision, "stale_revision")
         store.append([_event("edited", id, row["revision"] + 1, label, body=new_body)])
+        return _public(_row(root, store, id))
+
+
+def delegate_tie(root, id, actor, reference, *, choice, expected_revision):
+    """File ONE first message tie on G's batch approval, without a per-item signature (AGE-2432, G 12-09).
+
+    A tie only links a received message to one of our requests; nothing is sent. Only a pending, never-approved first tie
+    (not a replacement of a current link), at exactly ``expected_revision``, to one of the row's own choices. The event
+    names G's approving message (``reference``: ``ISSUE-n#<comment uuid>``) and the delegated actor. Drafts, letters and
+    every outbound approval keep G's signature. An exact replay returns the row unchanged."""
+    label = _label(actor)
+    _need(isinstance(reference, str) and DELEGATION_REF.fullmatch(reference), "delegation_invalid")
+    _need(type(expected_revision) is int and expected_revision >= 0, "invalid_draft")
+    with _Store(root, True) as store:
+        row = _row(root, store, id)
+        _need(row["kind"] == draft_templates.MESSAGE_LINK and link_supersedes(row) is None, "invalid_transition")
+        proof = row.get("approval_evidence") or {}
+        if row["status"] == "approved" and proof.get("delegation") == reference and row.get("approved_choice") == choice:
+            return _public(row)
+        _need(row["revision"] == expected_revision, "stale_revision")
+        _guard_recorded(row)
+        _need(row["status"] == "pending", "invalid_transition")
+        message_link_choice_line(row, choice)  # one of the row's own choices, else message_link_choice
+        grant = {"reference": reference, "project": _project_id(root), "revision": row["revision"], "choice": choice}
+        store.append([_event(DELEGATED_TIE, id, row["revision"] + 1, label, delegation=grant)])
         return _public(_row(root, store, id))
 
 
