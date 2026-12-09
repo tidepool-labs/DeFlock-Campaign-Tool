@@ -278,6 +278,8 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
     if message:
         out.append('<p role="alert" class="diag">%s. Nothing was saved or decided.</p>' % esc(message.rstrip(".")))
     candidates = row["evidence"].get("candidates", []) if pending else []
+    open_choices = (row["evidence"].get("any_request") or [] if pending and not candidates and not isinstance(replaces, dict)
+                    else [])
     if pending:
         out.append(render_tie_evidence(row, evidence))
         out.append("<h2>Approve</h2>")
@@ -285,9 +287,13 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
             if withheld:
                 out.append('<p role="alert" class="diag">%s</p>' % esc(
                     "This export has no signing text for that request. Refresh the export before approving a tie."))
+            if open_choices:
+                out.append('<p id="open-choice">Nothing links this item to a request. Choose one only if you know it from '
+                           "the item itself; otherwise press Not a response.</p>")
             out.append("<p>Choose the request this message answers. The text to sign is shown for one request at a time.</p><ul>")
             out.extend('<li><a class="request-choice" href="%s">%s (agency %s)</a></li>' % (
-                esc(candidate_url(row["id"], c["request_id"])), esc(c["request_id"]), esc(c["agency_id"])) for c in candidates)
+                esc(candidate_url(row["id"], c["request_id"])), esc(c["request_id"]), esc(c["agency_id"]))
+                for c in candidates or open_choices if isinstance(c, dict) and "request_id" in c and "agency_id" in c)
             out.append("</ul>")
         else:
             out.append('<p>Selected request: <strong id="selected-choice">%s</strong> '

@@ -80,6 +80,14 @@ listed candidates (the `choice` form field; any other value is a 400 and changes
 `<project>/message-links.jsonl` (0600, append-only: sha256, request id, agency id, actor, time); rejecting records
 "not a response". `received_items` reads that file before its join: a linked sha256 takes the linked ids from the
 next run on; a link whose request no longer exists is ignored and counted as `message_link_request_missing`.
+An item with no evidence at all (no typed agency; no Subject or document-text reference; no sender domain registered
+to any agency; no portal receipt; one mail identity at most) gets no candidate but an open choice: its decision (never
+the report) also stores `evidence.any_request`, every ledger request (`request_id`, `agency_id`; none when the ledger
+holds more than 32). The person may approve exactly one of those, and only when the decision lists no candidate and
+replaces no tie; the signed `choice:` line names that request, as for a candidate. Open choices are not candidates:
+they never hold a no-response reminder. A pending decision whose open choices change gets the same pipeline
+`recandidate` revision as a changed candidate set. The console export carries their signing text within a 3 MiB
+budget per export (all of a decision's open choices or none).
 If the writer fails the stage warns `OUTPUTS_UNMATCHED_UNAVAILABLE` and every earlier output stays. Nothing is
 sent and no model matches messages.
 
