@@ -3,7 +3,9 @@
 ``records decisions-apply --project P --from-journal FILE|-`` runs in the container under the run's lock. Each journal entry
 (DFGL-16B) goes through the one existing function the same organizer action calls on the live console: the approval queue,
 the packet writer or the public-updates oversight writer. Those functions still verify G's signature, enforce transitions and
-revisions on the live project. Every final outcome is receipted in ``P/approvals/decisions-applied.jsonl`` (0600, append-only);
+revisions on the live project; one ``delegated_tie_batch`` entry instead files the first message ties of one batch G approved
+in one message (AGE-2432, ``approval_queue.delegate_ties``), never anything outbound. Every final outcome is receipted in
+``P/approvals/decisions-applied.jsonl`` (0600, append-only);
 a refused entry is never retried. An unreadable store is not a refusal: its entries are deferred (unreceipted) and tried again.
 No key, verifier, switch or send is added here, and nothing is placed in a mailbox.
 """
@@ -174,6 +176,8 @@ def _apply(project, entry):
             _append_link(project, ident, link)
     elif action == "message_link_relink":
         _queue_relink(project, entry)
+    elif action == aq.TIE_BATCH:  # AGE-2432: target = the batch digest, value = the batch; idempotent, so no write-ahead base
+        aq.delegate_ties(project, ident, value, actor)
     elif action == "reject":
         aq.reject(project, ident, actor, value)
     elif action == "edit":

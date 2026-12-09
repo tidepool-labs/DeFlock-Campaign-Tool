@@ -369,10 +369,15 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                    "revision, and requires a fresh review and signature. Save, wait for a fresh export, then approve again.</p>")
     if export is not None and row["status"] == "approved":
         proof = row.get("approval_evidence") or {}
-        out.append("<p>Approved by %s: signature verified on the live project (%s) at export %s (signed revision %s, "
-                   "signature sha256 %s).</p>" % (esc(row.get("approved_by")), esc(export.source_project_id),
-                                                  esc(export.exported_at), esc(proof.get("signed_revision")),
-                                                  esc(str(proof.get("signature_sha256"))[:12])))
+        if proof.get("delegation"):  # AGE-2432: a message tie filed on G's batch approval, not a per-item signature
+            out.append("<p>Tied by %s on G's batch approval %s (no per-item signature) on the live project (%s) at export %s "
+                       "(revision %s).</p>" % (esc(row.get("approved_by")), esc(proof["delegation"]),
+                                               esc(export.source_project_id), esc(export.exported_at), esc(proof.get("revision"))))
+        else:
+            out.append("<p>Approved by %s: signature verified on the live project (%s) at export %s (signed revision %s, "
+                       "signature sha256 %s).</p>" % (esc(row.get("approved_by")), esc(export.source_project_id),
+                                                      esc(export.exported_at), esc(proof.get("signed_revision")),
+                                                      esc(str(proof.get("signature_sha256"))[:12])))
     from .console_page_approve import MAIL_KINDS, send_yourself
     # The journal can know about a revision before the served export does.
     manual_handoff = (row["status"] == "approved" and not unverified and unsent and row["kind"] in MAIL_KINDS

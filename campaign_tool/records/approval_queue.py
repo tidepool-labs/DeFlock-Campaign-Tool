@@ -15,6 +15,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import time
@@ -33,6 +34,25 @@ MAX_SOURCE = 64 * 1024 * 1024
 LOCK_SECONDS = 5.0
 PIPELINE_ACTOR = "records-pipeline"
 PHONE_FIELD = "phone_envelope"  # an approve proof made by a phone tap (A6) keeps the exact envelope the phone signed
+DELEGATION = "delegation"  # AGE-2432: an approve proof for a first message tie made on G's batch approval (no signature)
+TIE_BATCH = "delegated_tie_batch"  # the journal action: one entry carries the whole approved batch
+DELEGATION_REF = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+#[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")  # G's approving comment
+HEX64 = re.compile(r"[0-9a-f]{64}")
+MAX_BATCH = 1000
+# AGE-2432: the exact tie batches G approved, pinned by an independently reviewed change (never added at run time, never
+# removed): G's approving message -> sha256 of the batch's canonical JSON (queue ids, message shas, revisions, choices),
+# established from the proposal G approved against the console export before filing. Any other item, choice or revision
+# is another digest: refused before anything is written.
+APPROVED_TIE_BATCHES = {
+    # G 12-09 08:50 "approval all" to reconcile-1208/TIES-1208.md (140 ties), export 20261209T171237Z; a batch digest,
+    # not a credential
+    "AGE-2095#a6f2839a-57c6-4d9a-986f-6dc0953d00f3": (
+        "585370220df370bf"  # pragma: allowlist secret
+        "54b1bec44ab20b3d"  # pragma: allowlist secret
+        "aed803758ec772a9"  # pragma: allowlist secret
+        "41f5479ca8813e08"  # pragma: allowlist secret
+    ),
+}
 
 
 class ApprovalQueueError(Exception):
@@ -336,6 +356,24 @@ def _public(row):
     return out
 
 
+def _delegated_proof(root, row, ap):
+    """The evidence of a first message tie filed on G's batch approval (AGE-2432, ``delegate_ties``), or None (never
+    approved): a tie row that is not a replacement, an empty signature, a pinned approved batch (APPROVED_TIE_BATCHES),
+    and a choice that is one of the row's own choices."""
+    grant = ap.get(DELEGATION)
+    if not (row["kind"] == draft_templates.MESSAGE_LINK and link_supersedes(row) is None and ap["signature"] == ""
+            and PHONE_FIELD not in ap and isinstance(ap.get("choice"), str) and isinstance(grant, dict)
+            and set(grant) == {"reference", "batch_sha256"} and isinstance(grant["reference"], str)
+            and APPROVED_TIE_BATCHES.get(grant["reference"]) == grant["batch_sha256"]):
+        return None
+    try:
+        message_link_choice_line(row, ap["choice"])
+    except ApprovalQueueError:
+        return None
+    return {"revision": ap["signed_revision"], "project": ap["project"], "delegation": grant["reference"],
+            "batch_sha256": grant["batch_sha256"]}
+
+
 def _fold(root, raw, verify=True):
     rows = {}
     if not raw:
@@ -394,7 +432,11 @@ def _fold(root, raw, verify=True):
             valid = False
             tie = row["kind"] == draft_templates.MESSAGE_LINK
             bound = ap.get("choice")  # a tie approval is valid only for the choice it recorded; a legacy one has none
-            if verify and (isinstance(bound, str) if tie else "choice" not in ap):
+            proof = None
+            if verify and DELEGATION in ap:  # AGE-2432: G's batch approval, no signature (an older reader: unverified)
+                proof = _delegated_proof(root, row, ap)
+                valid = proof is not None
+            elif verify and (isinstance(bound, str) if tie else "choice" not in ap):
                 try:
                     payload = _payload(root, row, row["revision"], bound if tie else None)
                     if PHONE_FIELD in ap:  # a phone tap: its signed envelope must bind this id and these exact bytes
@@ -410,8 +452,8 @@ def _fold(root, raw, verify=True):
                 row.pop("approval_unverified", None)
             if valid:  # a forged or unverifiable approval never materializes as approved
                 row.update(status="approved", actor=ap["principal"], approved_by=ap["principal"],
-                           approval_evidence={"signed_revision": ap["signed_revision"], "project": ap["project"],
-                                              "signature_sha256": hashlib.sha256(ap["signature"].encode()).hexdigest()})
+                           approval_evidence=proof or {"signed_revision": ap["signed_revision"], "project": ap["project"],
+                                                       "signature_sha256": hashlib.sha256(ap["signature"].encode()).hexdigest()})
                 if tie:
                     row["approved_choice"] = bound
         else:
@@ -642,7 +684,7 @@ def approve(root, id, actor, *, choice=None, expected_revision=None, expected_bo
         _need(tie or choice is None, "invalid_choice")
         if phone:
             return _approve_phone(root, store, row, actor["tap"], choice)
-        if row["status"] == "approved" and row["approval_evidence"]["signature_sha256"] == \
+        if row["status"] == "approved" and row["approval_evidence"].get("signature_sha256") == \
                 hashlib.sha256(actor["signature"].encode()).hexdigest():
             # a replay only counts for the very choice the stored (verified) approval is bound to
             _need(not tie or (isinstance(choice, str) and row.get("approved_choice") == choice), "approval_required")
@@ -687,6 +729,69 @@ def edit(root, id, actor, new_body, *, expected_revision=None):
         _need(expected_revision is None or row["revision"] == expected_revision, "stale_revision")
         store.append([_event("edited", id, row["revision"] + 1, label, body=new_body)])
         return _public(_row(root, store, id))
+
+
+def tie_batch(value, digest):
+    """-> {reference, items} of ONE journaled tie batch (AGE-2432): canonical JSON whose sha256 is ``digest``, naming G's
+    approving message and every item exactly (queue id, message sha, revision, chosen request); else delegation_invalid."""
+    _need(isinstance(value, str) and isinstance(digest, str)
+          and hashlib.sha256(value.encode("utf-8")).hexdigest() == digest, "delegation_invalid")
+    batch = _strict_load(value.encode("utf-8"), "delegation_invalid")
+    _need(isinstance(batch, dict) and set(batch) == {"reference", "items"} and _canon(batch) == value
+          and isinstance(batch["reference"], str) and DELEGATION_REF.fullmatch(batch["reference"])
+          and isinstance(batch["items"], list) and 0 < len(batch["items"]) <= MAX_BATCH, "delegation_invalid")
+    for item in batch["items"]:
+        _need(isinstance(item, dict) and set(item) == {"id", "item_id", "revision", "choice"}
+              and all(isinstance(item[k], str) and HEX64.fullmatch(item[k]) for k in ("id", "item_id"))
+              and type(item["revision"]) is int and item["revision"] >= 0 and isinstance(item["choice"], str),
+              "delegation_invalid")
+    _need(len({item["id"] for item in batch["items"]}) == len(batch["items"]), "delegation_invalid")
+    return batch
+
+
+def delegate_ties(root, digest, value, actor):
+    """File the first message ties of ONE batch G approved in one message, without a per-item signature (AGE-2432, G 12-09:
+    "filing matches doesn't need my signature"). A tie only links a received message to one of our requests; nothing is sent.
+
+    All or nothing: every item must still be a pending, never-approved first tie (not a replacement) at its batch revision,
+    for the same message, the batch's choice must be one of the row's own choices and no other request may be linked to
+    the message; otherwise nothing is written. The batch must be exactly the one pinned for its reference in
+    APPROVED_TIE_BATCHES (``delegation_unapproved``): one reference names one batch, so no other item, choice or revision
+    is filed, not even on the first attempt. Per item the link is appended first, then an ``approve`` event whose proof
+    names the reference and the batch digest (an older reader sees an unverified approval, never an unreadable queue).
+    An exact replay files nothing. Drafts, letters, packets, lines and sends keep G's signature. Returns the number of
+    ties filed now."""
+    label = _label(actor)
+    batch = tie_batch(value, digest)
+    reference = batch["reference"]
+    _need(APPROVED_TIE_BATCHES.get(reference) == digest, "delegation_unapproved")
+    with _Store(root, True) as store:
+        rows = _fold(root, store.raw())
+        links, planned, todo = unmatched.current_link_rows(root)[0], {}, []
+        for item in batch["items"]:
+            row = rows.get(item["id"])
+            _need(row is not None and row["kind"] == draft_templates.MESSAGE_LINK and link_supersedes(row) is None,
+                  "invalid_transition")
+            _need(row["item_id"] == item["item_id"], "stale_revision")
+            try:
+                target = unmatched.choose(row, item["choice"])
+            except ValueError as error:
+                raise ApprovalQueueError("message_link_choice") from error
+            _need(planned.setdefault(row["item_id"], target) == target, "message_link_conflict")
+            if row["status"] == "approved" and (row.get("approval_evidence") or {}).get("batch_sha256") == digest:
+                continue  # filed by this batch already
+            _need(row["revision"] == item["revision"], "stale_revision")
+            _guard_recorded(row)
+            _need(row["status"] == "pending", "invalid_transition")
+            current = links.get(row["item_id"])
+            _need(current is None or (current["agency_id"], current["request_id"]) == target, "message_link_conflict")
+            todo.append((row, item, target))
+        for row, item, target in todo:
+            unmatched.append_link(root, row["item_id"], target[0], target[1], label)  # first: a refused link approves nothing
+            proof = {"signed_revision": row["revision"], "project": _project_id(root), "principal": label, "signature": "",
+                     "choice": item["choice"], DELEGATION: {"reference": reference, "batch_sha256": digest}}
+            store.append([_event("approve", row["id"], row["revision"] + 1, label, approval=proof)])
+        return len(todo)
 
 
 def _read_input(path, cap):
