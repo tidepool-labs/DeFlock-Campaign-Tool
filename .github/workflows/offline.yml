@@ -20,6 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -31,6 +33,13 @@ jobs:
           if [ -f requirements-records-test.txt ]; then
             python3 -m pip install -r requirements-records-test.txt
           fi
+      # Blocking ruff F401/F841/E9 on files this PR changes only (AGE-2156).
+      - name: Ruff on changed Python files
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 -m pip install ruff==0.8.6
+          python3 tools/ruff_changed.py
+          python3 -m unittest -v tests.test_ruff_changed
       # All Python modules have a single source-test owner in ci_affected.py.
       - run: node --test tests/*.test.mjs
       # Example reproducibility belongs to campaign-install.yml.
