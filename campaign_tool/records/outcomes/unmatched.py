@@ -380,7 +380,8 @@ def _rank(db, agency_id, domain, message_sha256=None, *, use_subject=True, text=
     if len(owners) > 1:
         return [], False
     if exact_only:
-        return (list(found.values()) if len(found) == 1 else []), not found and not owners
+        vetoed = bool(found or owners or _portal_owners(db, domain) or _portal_evidence(db, message_sha256))
+        return (list(found.values()) if len(found) == 1 else []), not vetoed
     if owners:
         agency_id = next(iter(owners))
         why = "same agency"
@@ -398,7 +399,7 @@ def _rank(db, agency_id, domain, message_sha256=None, *, use_subject=True, text=
     if not agency_id:
         if _portal_owners(db, domain):  # a sender domain registered to several agencies is a veto, not no evidence
             return [], False
-        return [], bool(mail) or not _portal_evidence(db, message_sha256)
+        return [], not _portal_evidence(db, message_sha256)  # a portal receipt is evidence, with or without mail
     rows = db.execute("SELECT r.id,r.agency_id FROM requests r WHERE r.agency_id=? " + order + " LIMIT ?",
                       (agency_id, MAX_CANDIDATES + len(found)))
     for rid, agency in rows:

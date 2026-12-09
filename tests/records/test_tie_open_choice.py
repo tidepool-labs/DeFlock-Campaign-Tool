@@ -78,6 +78,37 @@ class OpenChoice(_um.UnmatchedTests):
         self.assertEqual(entry["candidates"], [])
         self.assertNotIn("any_request", entry)  # mixed identity offers nothing at all
 
+    def open_choices(self, sha):
+        received = {"items": [{"original_sha256": sha, "received_at": "2041-02-03T10:00:00Z", "agency_id": None,
+                               "diagnostics": []}]}
+        with store.ledger(self.database) as con:
+            (entry,) = unmatched.collect(con, received, run_id="test-run")["messages"]
+        self.assertEqual(entry["candidates"], [])
+        return entry.get("any_request")
+
+    def test_a_shared_sender_domain_or_a_portal_receipt_vetoes_on_every_rank_path(self):
+        # Terra RETURN at 2063cbc6: the multipart-header path skipped the sender-domain and portal checks, and the
+        # mail path ignored a portal receipt for the same original. Both are evidence: no open choice for either.
+        multipart = {"parser_defects": ["MultipartInvariantViolationDefect"],
+                     "fields": [["From", "Clerk <a@mail.shared.example>"], ["Subject", "No reference here"],
+                                ["Content-Type", 'multipart/mixed; boundary="x"']]}
+        bare, shared, receipt = "6" * 64, "7" * 64, "8" * 64
+        self.mail("mbare", bare, "", **dict(multipart, fields=[["From", "a@mail.unknown.example.invalid"]]
+                                             + multipart["fields"][1:]))
+        self.mail("mshared", shared, "", **multipart)
+        self.mail("mreceipt", receipt, "No reference here")  # ordinary headers, unknown sender domain
+        self.assertEqual(len(self.open_choices(bare)), 3)  # nothing at all attributes it: the open choice stays
+        self.assertEqual(len(self.open_choices(shared)), 3)
+        self.assertEqual(len(self.open_choices(receipt)), 3)
+        with store.ledger(self.database) as con:
+            con.execute("UPDATE agencies SET portal_host='shared.example' WHERE id IN ('caltrans', 'other')")
+            con.commit()
+        self.assertIsNone(self.open_choices(shared))  # multipart path: a domain registered to two agencies
+        self.portal_item(receipt, "a.example")
+        self.portal_item(bare, "b.example")
+        self.assertIsNone(self.open_choices(receipt))  # mail path: the same original also has a portal receipt
+        self.assertIsNone(self.open_choices(bare))  # multipart path: likewise
+
     def test_open_choices_apply_only_without_candidates_and_never_to_a_replacement(self):
         sha = "a" * 64
         open_choice = [{"request_id": "req-x", "agency_id": "other"}]
