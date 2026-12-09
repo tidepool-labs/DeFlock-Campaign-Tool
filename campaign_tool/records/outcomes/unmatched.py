@@ -25,6 +25,7 @@ LINK_SCHEMA = "records-message-link-v1"
 LINKS_NAME = "message-links.jsonl"
 NO_TIE = frozenset({"unmatched", "not_a_response"})
 MAX_CANDIDATES = 3
+MAX_ANY_REQUEST = 32  # a ledger with more requests offers no open choice (bounds the exported signing payloads)
 MAX_FILE = 8 * 1024 * 1024
 HEX64 = re.compile(r"[a-f0-9]{64}")
 ID = re.compile(r"[^\x00-\x1f\x7f]{1,200}")
@@ -177,9 +178,15 @@ def append_link(project, message_sha256, agency_id, request_id, actor, *, supers
 
 
 def choose(row, choice):
-    """-> (agency_id, request_id) when `choice` is one of the row's candidate request ids, else ValueError."""
-    candidates = (row.get("evidence") or {}).get("candidates")
+    """-> (agency_id, request_id) when `choice` is one of the row's candidate request ids, else ValueError. Only when the
+    row has no candidate at all and is not a replacement, the choice may instead be one entry of its ``any_request``
+    list (an item the engine has no evidence for; the person's signature on the named request is the only trust)."""
+    evidence = row.get("evidence") or {}
+    candidates = evidence.get("candidates")
     _need(isinstance(candidates, list) and isinstance(choice, str), "message_link_choice")
+    if not candidates and evidence.get("supersedes") is None and "any_request" in evidence:
+        candidates = evidence["any_request"]
+        _need(isinstance(candidates, list), "message_link_choice")
     match = [c for c in candidates if isinstance(c, dict) and c.get("request_id") == choice]
     _need(len(match) == 1 and HEX64.fullmatch(str(row.get("item_id"))), "message_link_choice")
     return match[0]["agency_id"], match[0]["request_id"]
@@ -254,16 +261,22 @@ def _subject(eml, headers, *, multipart_projection=False):
 
 def _portal_agency(db, domain):
     """Keep the dedicated portal-domain suggestion, never infer identity from a shared portal."""
+    owners = _portal_owners(db, domain)
+    return owners[0] if len(owners) == 1 else None
+
+
+def _portal_owners(db, domain):
+    """The agencies whose registered portal host is this sender domain (none for a shared platform domain)."""
     from .release_links import PLATFORMS
 
     if not domain or any(pattern.search(domain) for _, pattern in PLATFORMS):
-        return None
+        return []
     owners = []
     for agency, host in db.execute("SELECT id,portal_host FROM agencies WHERE portal_host IS NOT NULL"):
         host = host.strip().lower() if isinstance(host, str) else ""
         if host and (domain == host or domain.endswith("." + host)):
             owners.append(agency)
-    return owners[0] if len(owners) == 1 else None
+    return owners
 
 
 def _portal_source_agency(db, sha):
@@ -340,11 +353,19 @@ def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True,
     references in its own extracted ``text`` are offered when they all belong to one agency. No candidate is a
     confirmed tie.
     """
+    return _rank(db, agency_id, domain, message_sha256, use_subject=use_subject, text=text)[0]
+
+
+def _rank(db, agency_id, domain, message_sha256=None, *, use_subject=True, text=None):
+    """-> (candidates exactly as `_candidates`, no_evidence). ``no_evidence`` is True only when nothing attributes the
+    item at all: no typed agency, no Subject or text reference, no dedicated portal domain and no portal receipt. Every
+    veto (competing mail rows or agencies, an ambiguous exact reference, an unattributable portal receipt) is evidence,
+    so it is never no_evidence."""
     order = ORDER
     found = {}
     mail = _mail_header_rows(db, message_sha256)
     if len(mail) > 1:
-        return []  # competing parents or headers are a veto, not missing evidence for fallback
+        return [], False  # competing parents or headers are a veto, not missing evidence for fallback
     subject = _subject(*mail[0]) if mail and use_subject else None
     exact_only = False
     if not subject and mail and use_subject and mail[0][0] == message_sha256:
@@ -357,9 +378,9 @@ def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True,
     if agency_id:
         owners.add(agency_id)
     if len(owners) > 1:
-        return []
+        return [], False
     if exact_only:
-        return list(found.values()) if len(found) == 1 else []
+        return (list(found.values()) if len(found) == 1 else []), not found and not owners
     if owners:
         agency_id = next(iter(owners))
         why = "same agency"
@@ -371,14 +392,27 @@ def _candidates(db, agency_id, domain, message_sha256=None, *, use_subject=True,
             why = "downloaded from this agency's records portal"
             if not agency_id and text and not _portal_evidence(db, message_sha256):
                 found = _references(db, text, "document text")
-                return list(found.values())[:MAX_CANDIDATES] if len({c["agency_id"] for c in found.values()}) == 1 else []
+                if len({c["agency_id"] for c in found.values()}) == 1:
+                    return list(found.values())[:MAX_CANDIDATES], False
+                return [], not found
     if not agency_id:
-        return []
+        if _portal_owners(db, domain):  # a sender domain registered to several agencies is a veto, not no evidence
+            return [], False
+        return [], bool(mail) or not _portal_evidence(db, message_sha256)
     rows = db.execute("SELECT r.id,r.agency_id FROM requests r WHERE r.agency_id=? " + order + " LIMIT ?",
                       (agency_id, MAX_CANDIDATES + len(found)))
     for rid, agency in rows:
         found.setdefault(rid, {"request_id": rid, "agency_id": agency, "why": why})
-    return list(found.values())[:MAX_CANDIDATES]
+    return list(found.values())[:MAX_CANDIDATES], False
+
+
+def _any_request(db):
+    """Every ledger request as an open choice ({request_id, agency_id}), or [] when the ledger has none, more than
+    MAX_ANY_REQUEST, or an id that is not a printable identifier."""
+    rows = db.execute("SELECT id,agency_id FROM requests ORDER BY agency_id,id LIMIT ?", (MAX_ANY_REQUEST + 1,)).fetchall()
+    if len(rows) > MAX_ANY_REQUEST or not all(isinstance(v, str) and ID.fullmatch(v) for row in rows for v in row):
+        return []
+    return [{"request_id": rid, "agency_id": agency} for rid, agency in rows]
 
 
 def _choice_lines(options):
@@ -389,9 +423,12 @@ def _choice_lines(options):
 def collect(db, received, *, run_id, processing=None):
     """Pure read of the ledger + this run's received items -> records-unmatched-v1 report. With ``processing``, a
     document that has no mail, no portal receipt and no other candidate is also searched for request references in
-    its current extracted text (read-only; only the matching request ids are reported)."""
+    its current extracted text (read-only; only the matching request ids are reported). An item with no evidence at all
+    (see `_rank`) and no typed agency also carries ``any_request``: every ledger request as an open choice for the
+    organizer, kept out of ``candidates`` so no-response reminders are not held for it."""
     entries = []
     seen = set()
+    any_request = None
     for item in received["items"]:
         if item.get("request_id") is not None:
             continue
@@ -402,14 +439,23 @@ def collect(db, received, *, run_id, processing=None):
         domain = _sender_domain(db, sha)
         mixed_identity = {"ambiguous_agency_attribution", "typed_join_request_mismatch"}.intersection(
             item.get("diagnostics", ()))
-        candidates = [] if mixed_identity else _candidates(db, item.get("agency_id"), domain, sha)
+        open_choice = False
+        if not mixed_identity:
+            candidates, open_choice = _rank(db, item.get("agency_id"), domain, sha)
+        else:
+            candidates = []
         if not candidates and not mixed_identity and processing is not None and not _mail_header_rows(db, sha):
             text = _document_text(db, processing, sha)
             if text:
-                candidates = _candidates(db, item.get("agency_id"), domain, sha, text=text)
+                candidates, open_choice = _rank(db, item.get("agency_id"), domain, sha, text=text)
         entry = {"message_sha256": sha, "received_date": (item.get("received_at") or "")[:10] or None,
                  "sender_domain": domain, "attachment_count": attachments, "candidates": candidates,
                  "agency_id": item.get("agency_id")}
+        if open_choice and not candidates and not item.get("agency_id"):
+            if any_request is None:
+                any_request = _any_request(db)
+            if any_request:
+                entry["any_request"] = any_request
         key = _canon(entry)
         if key not in seen:
             seen.add(key)
@@ -420,17 +466,23 @@ def collect(db, received, *, run_id, processing=None):
 
 def _draft(entry):
     options = entry["candidates"]
+    open_options = [] if options else entry.get("any_request") or []
     lines = ["Which request is this message a response to?",
              "Message %s received %s from %s with %d attachment(s). It could not be tied to a request."
              % (entry["message_sha256"][:12], entry["received_date"] or "on an unknown date",
                 entry["sender_domain"] or "an unknown sender", entry["attachment_count"])]
     lines += _choice_lines(options)
-    if not options:
+    if open_options:
+        lines.append("Nothing links it to a request. Choose a request only if you know it from the item itself; "
+                     "otherwise mark it as not a response.")
+    elif not options:
         lines.append("No candidate request was found; you can only mark it as not a response.")
+    evidence = {"source": "unmatched", "why": "Message not tied to any request", "candidates": options,
+                "limits": ["Your choice becomes a link used from the next run on; nothing is sent."]}
+    if open_options:
+        evidence["any_request"] = open_options
     return {"item_id": entry["message_sha256"], "agency_id": entry["agency_id"] or "unmatched", "request_id": "unmatched",
-            "body": "\n".join(lines),
-            "evidence": {"source": "unmatched", "why": "Message not tied to any request", "candidates": options,
-                         "limits": ["Your choice becomes a link used from the next run on; nothing is sent."]}}
+            "body": "\n".join(lines), "evidence": evidence}
 
 
 def _relink_draft(current, supersedes, entry):
@@ -503,6 +555,7 @@ def write_run_unmatched(project, run_id, include_created=False):
     created, recandidated = outcome["created"], outcome.get("recandidated", 0)
     for entry in report["messages"]:
         del entry["agency_id"]
+        entry.pop("any_request", None)  # the report schema is unchanged: open choices live only on the decision
     target, temporary = outcomes / "unmatched-messages.json", outcomes / ".unmatched-messages.json.tmp"
     _need(not target.is_symlink(), "unmatched_unsafe_path")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)

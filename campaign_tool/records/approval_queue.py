@@ -376,8 +376,13 @@ def _fold(root, raw, verify=True):
             _need(row["kind"] == draft_templates.MESSAGE_LINK and row["status"] == "pending"
                   and not row.get("approval_recorded") and link_supersedes(row) is None
                   and ev["actor"] == PIPELINE_ACTOR and isinstance(ev.get("body"), str)
-                  and isinstance(ev.get("candidates"), list) and isinstance(row.get("evidence"), dict), "queue_invalid")
-            row.update(body=ev["body"], evidence={**row["evidence"], "candidates": ev["candidates"]}, actor=ev["actor"])
+                  and isinstance(ev.get("candidates"), list) and isinstance(row.get("evidence"), dict)
+                  and isinstance(ev.get("any_request", []), list), "queue_invalid")
+            evidence = {k: v for k, v in row["evidence"].items() if k != "any_request"}
+            evidence["candidates"] = ev["candidates"]
+            if ev.get("any_request"):  # the open choices of an item with no evidence (unmatched.collect)
+                evidence["any_request"] = ev["any_request"]
+            row.update(body=ev["body"], evidence=evidence, actor=ev["actor"])
         elif kind == "approve":
             ap = ev.get("approval")
             _need(isinstance(ap, dict) and row["status"] == "pending" and ap.get("signed_revision") == row["revision"]
@@ -730,10 +735,14 @@ def queue_message_links(root, run_id, drafts):
                     or link_supersedes(row) is not None):
                 continue
             fresh = draft["evidence"].get("candidates") or []
-            if _canon(fresh) == _canon((row.get("evidence") or {}).get("candidates") or []):
+            fresh_open = draft["evidence"].get("any_request") or []
+            stored = row.get("evidence") or {}
+            if (_canon(fresh), _canon(fresh_open)) == (_canon(stored.get("candidates") or []),
+                                                       _canon(stored.get("any_request") or [])):
                 continue
+            extra = {"any_request": fresh_open} if fresh_open else {}
             refreshed.append(_event("recandidate", ident, row["revision"] + 1, PIPELINE_ACTOR, body=draft["body"],
-                                    candidates=fresh, source_run_id=run_id))
+                                    candidates=fresh, source_run_id=run_id, **extra))
         if new or refreshed:
             store.append(new + refreshed)
     return {"created": len(new), "existing": len(wanted) - len(new), "recandidated": len(refreshed)}

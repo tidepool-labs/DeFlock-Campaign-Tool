@@ -242,15 +242,29 @@ def _iso(now):
     return datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _link_payloads(project, row):
-    """{request_id: exact signable payload} for each unambiguous candidate of a pending tie (a refused candidate is omitted)."""
+OPEN_CHOICE_BUDGET = 3 * 1024 * 1024  # signing text for open choices (an item with no evidence) per export; beyond it, withheld
+
+
+def _link_payloads(project, row, budget=None):
+    """{request_id: exact signable payload} for each unambiguous candidate of a pending tie (a refused candidate is omitted).
+    A tie with no candidate but open choices (``evidence.any_request``) gets the payloads of all its open choices, or none
+    when they would exceed what is left of ``budget`` (a one-item list of bytes, shared by the export), so queue.json
+    stays far below the console's read limit; such a tie then shows no signing text until a later export."""
     found = {}
-    for candidate in (row["evidence"].get("candidates") or []):
+    evidence = row["evidence"]
+    candidates = evidence.get("candidates") or []
+    open_choices = not candidates and evidence.get("supersedes") is None and evidence.get("any_request") or []
+    for candidate in candidates or open_choices:
         try:
             choice = candidate["request_id"]
             found[choice] = approval_queue.approval_payload(project, row["id"], choice=choice).decode("utf-8")
         except (approval_queue.ApprovalQueueError, KeyError, TypeError):
             continue
+    if open_choices:
+        size = sum(len(v.encode("utf-8")) for v in found.values())
+        if budget is None or size > budget[0]:
+            return {}
+        budget[0] -= size
     return found
 
 
@@ -278,11 +292,13 @@ def _model_queue(project, now):
     rows = approval_queue.load_queue(project)
     pending = [r for r in rows if r["status"] == "pending"]
     from . import mail_preview
+    budget = [OPEN_CHOICE_BUDGET]
     model = {"rows": rows,
              "review_context": {r["id"]: mail_preview.review_context(project, r) for r in rows},
              "payloads": {r["id"]: approval_queue.approval_payload(project, r["id"]).decode("utf-8")
                           for r in pending if r["kind"] != draft_templates.MESSAGE_LINK},
-             "link_payloads": {r["id"]: _link_payloads(project, r) for r in pending if r["kind"] == draft_templates.MESSAGE_LINK},
+             "link_payloads": {r["id"]: _link_payloads(project, r, budget)
+                               for r in pending if r["kind"] == draft_templates.MESSAGE_LINK},
              "history": {r["id"]: approval_queue.history(project, r["id"]) for r in rows}}
     links = _message_links(project)
     if links is not None:

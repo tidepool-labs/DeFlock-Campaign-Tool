@@ -214,6 +214,20 @@ class QueueTieHold(Base):
         out = fc.queue_followups(self.root, RUN)
         self.assertEqual((out["created"], out["skipped_tie_pending"]), (2, 0))
 
+    def test_open_choices_on_a_tie_with_no_evidence_hold_no_reminder(self):
+        # AGE-2095: an item with no evidence offers every ledger request as an open choice (evidence.any_request).
+        # Those are not candidates: listing them must not put every request on TIE_PENDING.
+        self.ledger(sender="Desk <nobody@unrelated.example>")  # sender/date evidence: NONE
+        entry = {"message_sha256": sha("reply"), "received_date": "2030-01-20", "sender_domain": None,
+                 "attachment_count": 0, "candidates": [], "agency_id": None,
+                 "any_request": [{"agency_id": "ag1", "request_id": "r1"}, {"agency_id": "ag2", "request_id": "r2"}]}
+        aq.queue_message_links(self.root, RUN, [unmatched._draft(entry)])
+        tie, = aq.load_queue(self.root)
+        self.assertEqual((tie["evidence"]["candidates"], len(tie["evidence"]["any_request"])), ([], 2))
+        self.assertEqual(fc.tie_candidates(self.root), frozenset())
+        out = fc.queue_followups(self.root, RUN)
+        self.assertEqual((out["created"], out["skipped_tie_pending"]), (2, 0))
+
     def test_malformed_choices_never_reach_the_evidence_recomputation(self):
         self.ledger()
         self.queue_tie()
