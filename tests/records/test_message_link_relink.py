@@ -49,7 +49,7 @@ class Relink(unittest.TestCase):
 
     @property
     def links(self):
-        return self.project / "message-links.jsonl"
+        return unmatched.links_path(self.project)
 
     def tie(self):
         self.run_outputs()
@@ -222,7 +222,7 @@ class Relink(unittest.TestCase):
         for choice, signature in (("req-b", "junk"), ("req-b", ""), ("req-b", "-----BEGIN SSH SIGNATURE-----\nnot a signature"),
                                   ("req-c", good), ("req-b", self.sign(row["id"], "req-c"))):
             console_journal.append(str(journal), pin, "operator", "/approvals/approve", "approve", row["id"], 0, signature, choice)
-        before, tree = self.links.read_bytes(), self.tree()
+        before = self.links.read_bytes()
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(io.StringIO()):
             self.assertEqual(console_apply.main(["--project", str(self.project), "--from-journal", str(journal / console_journal.FILE)]), 0)
@@ -510,9 +510,9 @@ class JournalRelink(Apply):
                          ("message_link_relink", self.message, self.h1, None, RUN, self.pid, "/message-links/relink"))
         self.assertNotIn("choice", entry_)
         self.assertEqual(tree_state(self.live), live_before)  # the journal alone moved nothing
-        links = (self.live / "message-links.jsonl").read_bytes()
+        links = unmatched.links_path(self.live).read_bytes()
         self.assertEqual(self.apply(), ["APPLIED"])
-        self.assertEqual((self.live / "message-links.jsonl").read_bytes(), links)
+        self.assertEqual(unmatched.links_path(self.live).read_bytes(), links)
         row = self.row(aq.draft_id(self.message, "message_link", supersedes=self.h1))
         self.assertEqual((row["status"], row["evidence"]["replaces"]["request_id"]), ("pending", "req-a"))
         self.assertEqual(self.apply(), ["ALREADY"])
@@ -602,7 +602,7 @@ class Timeline(unittest.TestCase):
         self.assertEqual(body.count("This tie is wrong"), 2)
         self.assertIn('name="csrf_token" value="%s"' % server.csrf_token, body)
         self.assertNotIn(self.m3, body)
-        path = self.project / unmatched.LINKS_NAME
+        path = unmatched.links_path(self.project)
         path.chmod(0o600)
         os.link(path, self.project / "second-name")  # a file with two names is not a safe tie source
         status, body = get()

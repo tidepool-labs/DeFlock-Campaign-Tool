@@ -236,7 +236,7 @@ class PhoneTap(Apply):
         (entry,) = self.lines()
         self.assertEqual((entry["action"], entry["choice"]), ("phone_approve", "req-a"))
         self.assertEqual(self.apply(), ["APPLIED"])
-        (line,) = (self.live / "message-links.jsonl").read_text().splitlines()
+        (line,) = unmatched.links_path(self.live).read_text().splitlines()
         self.assertEqual(json.loads(line)["request_id"], "req-a")
 
 

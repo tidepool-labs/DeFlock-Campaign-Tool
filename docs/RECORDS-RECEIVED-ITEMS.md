@@ -77,7 +77,9 @@ portal`; a request found twice keeps the strongest) that the decision text
 shows. The stored reference may appear; no subject, body or address is written. Each message also queues one
 `message_link` decision ("Tie this message to a request") in the approval queue. Approving it with one of the
 listed candidates (the `choice` form field; any other value is a 400 and changes nothing) appends one line to
-`<project>/message-links.jsonl` (0600, append-only: sha256, request id, agency id, actor, time); rejecting records
+`<project>/approvals/message-links.jsonl` (0600, append-only: sha256, request id, agency id, actor, time; beside the
+approval queue, because the live project root is read-only to the records user; a project that already has
+`<project>/message-links.jsonl` keeps it, and both at once is refused); rejecting records
 "not a response". `received_items` reads that file before its join: a linked sha256 takes the linked ids from the
 next run on; a link whose request no longer exists is ignored and counted as `message_link_request_missing`.
 An item with no evidence at all (no typed agency; no Subject or document-text reference; no sender domain registered

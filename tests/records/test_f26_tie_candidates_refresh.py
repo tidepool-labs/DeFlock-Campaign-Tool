@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from campaign_tool.records import approval_queue as aq, console_export, run_stages
 from campaign_tool.records.ledger import store
+from campaign_tool.records.outcomes import unmatched
 from tests.records import test_outcome_unmatched as _um
 
 
@@ -127,7 +128,7 @@ class TieCandidatesRefresh(_um.UnmatchedTests):
             aq.approval_payload(self.project, ident, choice="req-x")
         received = json.loads((self.outcomes("evidenced") / "received-items.json").read_text())
         self.assertIsNone(self.item(received, self.sha)["request_id"])
-        self.assertFalse((self.project / "message-links.jsonl").exists())
+        self.assertFalse(unmatched.links_path(self.project).exists())
         self.assertEqual(durable_tree(), before)
 
     def test_header_only_multipart_message_offers_only_an_exact_reference(self):
@@ -150,7 +151,7 @@ class TieCandidatesRefresh(_um.UnmatchedTests):
         row = self.row()
         self.assertEqual(row['status'], 'pending')
         self.assertEqual(set(self.sealed_queue('test-run')['link_payloads'][row['id']]), {'req-a'})
-        self.assertFalse((self.project / 'message-links.jsonl').exists())
+        self.assertFalse(unmatched.links_path(self.project).exists())
 
         from campaign_tool.records.outcomes.unmatched import _candidates
         with store.ledger(self.database) as con:
@@ -201,7 +202,7 @@ class TieCandidatesRefresh(_um.UnmatchedTests):
         for rid in ("req-a", "req-b", "req-x"):
             with self.assertRaisesRegex(aq.ApprovalQueueError, "message_link_choice"):
                 aq.approval_payload(self.project, ident, choice=rid)
-        self.assertFalse((self.project / "message-links.jsonl").exists())
+        self.assertFalse(unmatched.links_path(self.project).exists())
 
     def test_seeded_replay_does_not_recandidate_rejected_tie(self):
         # A queue-level rejection leaves a candidate producer able to replay the item;

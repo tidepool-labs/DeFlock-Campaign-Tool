@@ -51,7 +51,7 @@ class Binding(unittest.TestCase):
 
     @property
     def links(self):
-        return self.project / "message-links.jsonl"
+        return unmatched.links_path(self.project)
 
     def test_the_payload_carries_one_choice_line_after_request(self):
         ident = self.tie()
@@ -271,9 +271,9 @@ class ExportBinding(Apply):
         (a, b) = [e for e in self.lines() if e["action"] == "approve"]
         self.assertEqual((a["choice"], b["choice"]), ("req-a", "req-b"))
         self.assertEqual(console_apply.outcome(self.live, b), "SIGNATURE_REFUSED")
-        self.assertFalse((self.live / "message-links.jsonl").exists())
+        self.assertFalse(unmatched.links_path(self.live).exists())
         self.assertEqual(console_apply.outcome(self.live, a), "APPLIED")
-        (line,) = (self.live / "message-links.jsonl").read_text().splitlines()
+        (line,) = unmatched.links_path(self.live).read_text().splitlines()
         self.assertEqual(json.loads(line)["request_id"], "req-a")
 
     def test_decisions_apply_refuses_the_substituted_choice(self):
@@ -283,7 +283,7 @@ class ExportBinding(Apply):
         sig = self.sign(aq.approval_payload(self.live, ident, choice="req-a").decode())
         self.assertEqual(self.decide("/approvals/approve", id=ident, signature=sig, choice="req-b", **{"return": "review"})[0], 303)
         self.assertEqual(self.apply(), ["SIGNATURE_REFUSED"])
-        self.assertFalse((self.live / "message-links.jsonl").exists())
+        self.assertFalse(unmatched.links_path(self.live).exists())
         self.assertEqual(next(r for r in aq.load_queue(self.live) if r["id"] == ident)["status"], "pending")
 
     def test_old_snapshot_without_link_payloads_withholds_tie_approval_only(self):

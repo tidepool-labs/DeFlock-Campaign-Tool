@@ -169,6 +169,25 @@ class DelegatedTies(unittest.TestCase):
             self.assertEqual((rows[row["id"]]["status"], rows[row["id"]]["approval_unverified"]), ("pending", "untrusted"))
         self.assertFalse(self.links.exists())
 
+    def test_files_when_the_project_root_is_read_only(self):
+        # the live project root is root-owned and read-only to the records user; only approvals/ is its own (AGE-2432:
+        # the approved batch stayed DEFERRED as queue_io because the first link could not create a root-level file)
+        a, _ = self.two_ties()
+        entry = batch([item(a, "req-a")])
+        mode = self.project.stat().st_mode
+        self.project.chmod(0o550)
+        self.addCleanup(self.project.chmod, mode)
+        with pinned(entry):
+            self.assertEqual(console_apply.outcome(self.project, entry), "APPLIED")
+            self.assertEqual((self.linked(), self.rows()[a["id"]]["status"]), ({a["item_id"]: "req-a"}, "approved"))
+        path = unmatched.links_path(self.project)
+        self.assertEqual((path.parent.name, oct(path.stat().st_mode & 0o777)), ("approvals", "0o600"))
+        self.project.chmod(mode)
+        (self.project / unmatched.LINKS_NAME).write_bytes(b"")  # a second ledger beside it is refused, never merged
+        with self.assertRaises(ValueError) as caught:
+            unmatched.current_link_rows(self.project)
+        self.assertEqual(str(caught.exception), "message_links_file")
+
     def test_the_pin_is_well_formed(self):
         for reference, digest in aq.APPROVED_TIE_BATCHES.items():
             self.assertTrue(aq.DELEGATION_REF.fullmatch(reference) and aq.HEX64.fullmatch(digest), reference)
