@@ -3,7 +3,6 @@ referenced paths outside the set, the raised bounds). Synthetic files only; no r
 import hashlib
 import io
 import json
-import os
 import shutil
 import sqlite3
 import tempfile

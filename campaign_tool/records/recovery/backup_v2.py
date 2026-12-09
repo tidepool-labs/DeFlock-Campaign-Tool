@@ -675,7 +675,7 @@ def restore_v2(source, destination, *, manifest_sha256):
         source = _absolute(source)
         # Prevent restoring into an ancestor/descendant of the recovery set.
         target = _separate(destination, (source,))
-        report = verify_v2(str(source), manifest_sha256=manifest_sha256)
+        verify_v2(str(source), manifest_sha256=manifest_sha256)
         _deadline(deadline)
         m = _manifest(source, manifest_sha256)
         target = _separate(destination, (source, *(_absolute(r) for r in m["roots"])))
