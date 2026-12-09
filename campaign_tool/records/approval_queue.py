@@ -44,8 +44,14 @@ MAX_BATCH = 1000
 # established from the proposal G approved against the console export before filing. Any other item, choice or revision
 # is another digest: refused before anything is written.
 APPROVED_TIE_BATCHES = {
-    # G 12-09 08:50 "approval all" to reconcile-1208/TIES-1208.md (140 ties), export 20261209T171237Z
-    "AGE-2095#a6f2839a-57c6-4d9a-986f-6dc0953d00f3": "585370220df370bf54b1bec44ab20b3daed803758ec772a941f5479ca8813e08",
+    # G 12-09 08:50 "approval all" to reconcile-1208/TIES-1208.md (140 ties), export 20261209T171237Z; a batch digest,
+    # not a credential
+    "AGE-2095#a6f2839a-57c6-4d9a-986f-6dc0953d00f3": (
+        "585370220df370bf"  # pragma: allowlist secret
+        "54b1bec44ab20b3d"  # pragma: allowlist secret
+        "aed803758ec772a9"  # pragma: allowlist secret
+        "41f5479ca8813e08"  # pragma: allowlist secret
+    ),
 }
 
 
