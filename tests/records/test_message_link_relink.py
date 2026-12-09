@@ -222,7 +222,7 @@ class Relink(unittest.TestCase):
         for choice, signature in (("req-b", "junk"), ("req-b", ""), ("req-b", "-----BEGIN SSH SIGNATURE-----\nnot a signature"),
                                   ("req-c", good), ("req-b", self.sign(row["id"], "req-c"))):
             console_journal.append(str(journal), pin, "operator", "/approvals/approve", "approve", row["id"], 0, signature, choice)
-        before, tree = self.links.read_bytes(), self.tree()
+        before = self.links.read_bytes()
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(io.StringIO()):
             self.assertEqual(console_apply.main(["--project", str(self.project), "--from-journal", str(journal / console_journal.FILE)]), 0)
