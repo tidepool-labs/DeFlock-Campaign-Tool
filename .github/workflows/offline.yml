@@ -39,6 +39,7 @@ jobs:
         run: |
           python3 -m pip install ruff==0.8.6
           python3 tools/ruff_changed.py
+          python3 -m unittest -v tests.test_ruff_changed
       # All Python modules have a single source-test owner in ci_affected.py.
       - run: node --test tests/*.test.mjs
       # Example reproducibility belongs to campaign-install.yml.
