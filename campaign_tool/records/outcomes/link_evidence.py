@@ -157,12 +157,15 @@ def pending_ties(project):
             and isinstance(r.get("item_id"), str) and unmatched.HEX64.fullmatch(r["item_id"])]
 
 
-def received_day(db, sha):
+def received_day(db, sha, mail_times=None):
     """The message's receipt day from the ledger (read-only), in the received-items register's order: the earliest
     valid incoming mail time, else a unique parent message's mail time, else the earliest occurrence time. None when
-    the ledger has no valid time (the date is then unknown and no request is left out by date)."""
+    the ledger has no valid time (the date is then unknown and no request is left out by date). ``mail_times`` is
+    received_items.mail_received_times (AGE-894: with the project, a verified receipt's declared time counts too);
+    without it only the canonical mail rows are read."""
     utc = received_items._utc
-    times = [t for (v,) in db.execute("SELECT received_at FROM mail_messages WHERE eml_sha256=?", (sha,)) if (t := utc(v))]
+    mail = received_items.mail_received_times(db) if mail_times is None else mail_times
+    times = list(mail.get(sha, []))
     if not times:
         occurrences = db.execute("SELECT parent_occurrence_id, acquired_at FROM occurrences WHERE original_sha256=?",
                                  (sha,)).fetchall()
@@ -170,25 +173,26 @@ def received_day(db, sha):
             "SELECT DISTINCT p.original_sha256 FROM occurrences o JOIN occurrences p ON p.id=o.parent_occurrence_id "
             "WHERE o.original_sha256=?", (sha,))}
         if len(parents) == 1:
-            times = [t for (v,) in db.execute("SELECT received_at FROM mail_messages WHERE eml_sha256=?",
-                                              (next(iter(parents)),)) if (t := utc(v))]
+            times = list(mail.get(next(iter(parents)), []))
         if not times:
             times = [t for _parent, v in occurrences if (t := utc(v))]
     return min(times).date().isoformat() if times else None
 
 
-def collect(db, ties, own_domains=(), platforms=None, tracker_rows=(), tracker_state="not_read"):
+def collect(db, ties, own_domains=(), platforms=None, tracker_rows=(), tracker_state="not_read", processing=None):
     """Read-only: ledger connection + pending tie rows (+ the request tracker's rows for the agency contact domains) ->
-    records-link-evidence-v1 report."""
+    records-link-evidence-v1 report. ``processing`` (the project's processing-v1) lets a mail's receipt day come from
+    its verified export receipt when the canonical row has none (AGE-894)."""
     agency_rows = db.execute("SELECT id, name, portal_host FROM agencies").fetchall()
     hosts = {a: h.strip().lower() for a, _name, h in agency_rows if isinstance(h, str) and h.strip()}
     contacts = contact_domains(tracker_rows, {a: name for a, name, _h in agency_rows})
     requests = db.execute("SELECT id, agency_id, submitted_at FROM requests ORDER BY id").fetchall()
+    mail_times = received_items.mail_received_times(db, processing) if ties else {}
     rows = []
     for tie in ties:
         sha = tie["item_id"]
         replaces = (tie.get("evidence") or {}).get("replaces")
-        entry = {"message_sha256": sha, "received_date": received_day(db, sha),
+        entry = {"message_sha256": sha, "received_date": received_day(db, sha, mail_times),
                  "sender_domain": unmatched._sender_domain(db, sha), "sender_mailbox": unmatched._sender_mailbox(db, sha)}
         row = message_evidence(entry, requests, hosts, own_domains, platforms,
                                exclude=replaces.get("request_id") if isinstance(replaces, dict) else None,
@@ -228,7 +232,8 @@ def load(project, own_domains=(), platforms=None):
     tracker_rows, tracker_state = read_contacts(project)
     try:
         with snapshot_ro(project / "processing-v1" / "ledger.sqlite") as db:
-            return collect(db, ties, own_domains, platforms, tracker_rows, tracker_state)
+            return collect(db, ties, own_domains, platforms, tracker_rows, tracker_state,
+                           processing=project / "processing-v1")
     except LedgerBusy:
         raise ValueError("link_evidence_ledger_busy") from None
     except sqlite3.Error:
