@@ -378,19 +378,11 @@ class _Journal:
     def append(self, rows):
         data = b"".join((approval_queue._canon(r) + "\n").encode("utf-8") for r in rows)
         try:
-            fd = approval_queue._open_file(self.dir_fd, JOURNAL, os.O_WRONLY | os.O_APPEND)
-            if fd is None:
-                fd = approval_queue._open_file(self.dir_fd, JOURNAL, os.O_WRONLY | os.O_APPEND, create=True)
+            approval_queue._append_atomic(self.dir_fd, JOURNAL, data, MAX_JOURNAL)  # whole or nothing, as the queue
         except approval_queue.ApprovalQueueError as error:
             raise _mapped(error) from None
-        try:
-            size = os.fstat(fd).st_size
-            _need(size + len(data) <= MAX_JOURNAL, "journal_invalid")
-            approval_queue._write_all(fd, data, size)  # all or nothing, as the approval journal
         except OSError:
             raise MailDraftError("journal_io") from None
-        finally:
-            os.close(fd)
 
 
 def _latest(rows):

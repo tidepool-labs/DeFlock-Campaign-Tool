@@ -99,15 +99,16 @@ class DelegatedDraftTests(Base):
             self.assertEqual(self.status(), {a["id"]: ("pending", 0), b["id"]: ("pending", 0)})
             self.assertEqual(self.place()["placed"], 0)
 
-    def test_a_partial_write_or_failed_sync_leaves_no_partial_batch(self):
-        """#2232 RETURN: a short write followed by ENOSPC, or a failed fsync, must not keep the first approval or a torn
-        line; the journal is truncated back to its last committed size."""
-        real_write, real_fsync = aq.os.write, aq.os.fsync
+    def test_a_failed_write_sync_rename_or_cleanup_leaves_the_journal_whole(self):
+        """#2232 RETURN x2: the journal is never written in place. A short write then ENOSPC, a failed sync, a failed
+        rename, or a failed rename whose temp-file cleanup also fails leaves the exact old journal (nothing to roll
+        back); the retry then commits the whole batch."""
+        real_write, real_fsync, real_unlink = aq.os.write, aq.os.fsync, aq.os.unlink
 
         def short_then_full(fd, data):
             if not calls:
                 calls.append("short")
-                return real_write(fd, bytes(data[:len(data) // 2 + 7]))  # past the first line, inside the second
+                return real_write(fd, bytes(data[:len(data) // 2 + 7]))
             raise OSError(errno.ENOSPC, "No space left on device")
 
         def sync_fails_once(fd):
@@ -116,19 +117,66 @@ class DelegatedDraftTests(Base):
                 raise OSError(errno.EIO, "I/O error")
             return real_fsync(fd)
 
+        def rename_fails(*args, **kwargs):
+            calls.append("rename")
+            raise OSError(errno.EIO, "I/O error")
+
+        def cleanup_fails(*args, **kwargs):
+            if calls:  # the stale-temp unlink before writing works; the cleanup after the failed rename does not
+                calls.append("unlink")
+                raise OSError(errno.EROFS, "Read-only file system")
+            return real_unlink(*args, **kwargs)
+
         a, b = self.two()
-        for fault in ({"write": short_then_full}, {"fsync": sync_fails_once}):
+        faults = ({"write": short_then_full}, {"fsync": sync_fails_once}, {"rename": rename_fails},
+                  {"rename": rename_fails, "unlink": cleanup_fails})
+        for fault in faults:
             calls = []
             before = self.queue_bytes()
             with self.pin([a, b]), mock.patch.multiple(aq.os, **fault):
                 with self.assertRaises(aq.ApprovalQueueError) as caught:
                     aq.delegate_drafts(self.project, REF, ACTOR)
             self.assertEqual(caught.exception.code, "queue_io")
-            self.assertTrue(calls, fault)
-            self.assertEqual(self.queue_bytes(), before)  # readable, nothing approved, no torn line
+            self.assertEqual(len(calls), len(fault), fault)
+            self.assertEqual(self.queue_bytes(), before)  # the exact old journal: nothing approved, no torn line
             self.assertEqual(self.status(), {a["id"]: ("pending", 0), b["id"]: ("pending", 0)})
+        self.assertTrue((self.project / "approvals" / ".queue.jsonl.tmp").exists())  # the failed cleanup's leftover
         with self.pin([a, b]):
-            self.assertEqual(aq.delegate_drafts(self.project, REF, ACTOR), 2)  # the retry then commits the batch
+            self.assertEqual(aq.delegate_drafts(self.project, REF, ACTOR), 2)  # the retry commits the whole batch
+            self.assertEqual(self.status(), {a["id"]: ("approved", 1), b["id"]: ("approved", 1)})
+        self.assertFalse((self.project / "approvals" / ".queue.jsonl.tmp").exists())
+
+    def test_a_crash_mid_append_leaves_the_old_journal_and_the_next_append_recovers(self):
+        """#2232 RETURN x2: a process killed mid-append (no handler runs) leaves at most a torn temp file beside the
+        untouched journal. Readers never read it; the next append replaces it and commits."""
+        a, b = self.two()
+        before = self.queue_bytes()
+        approvals = self.project / "approvals"
+        torn = approvals / ".queue.jsonl.tmp"
+        torn.write_bytes(before + b'{"type":"approve","id":"' + a["id"].encode() + b'","rev')  # killed mid-write
+        torn.chmod(0o600)
+        self.assertEqual(self.status(), {a["id"]: ("pending", 0), b["id"]: ("pending", 0)})
+        self.assertEqual(self.queue_bytes(), before)
+        with self.pin([a, b]):
+            self.assertEqual(aq.delegate_drafts(self.project, REF, ACTOR), 2)
+            self.assertEqual(self.status(), {a["id"]: ("approved", 1), b["id"]: ("approved", 1)})
+        self.assertFalse(torn.exists())
+        self.assertTrue(self.queue_bytes().startswith(before))
+        self.assertEqual(oct(((approvals / "queue.jsonl").stat().st_mode) & 0o777), "0o600")
+
+    def test_the_placement_journal_appends_whole_or_not_at_all(self):
+        row = {"schema": md.SCHEMA, "queue_id": "q1", "revision": 1, "state": "failed", "at": "2026-12-10T00:00:00Z"}
+        with md._Journal(self.project, True) as journal:
+            journal.append([row])
+        path = self.project / "approvals" / md.JOURNAL
+        before = path.read_bytes()
+        with md._Journal(self.project, True) as journal, mock.patch.object(md.os, "rename",
+                                                                             side_effect=OSError(errno.EIO, "I/O")):
+            with self.assertRaises(md.MailDraftError) as caught:
+                journal.append([dict(row, queue_id="q2"), dict(row, queue_id="q3")])
+        self.assertEqual(caught.exception.code, "journal_io")
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual([r["queue_id"] for r in md.placements(self.project)], ["q1"])
 
     def test_unpinned_reference_or_kind_is_refused_and_outbound_keeps_the_signature(self):
         a, _ = self.two()

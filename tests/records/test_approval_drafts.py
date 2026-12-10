@@ -439,7 +439,8 @@ class QueueTests(Base):
         creating, rdonly = (lambda f: bool(f & os.O_CREAT)), (lambda f: f & os.O_ACCMODE == os.O_RDONLY)
         cases = (("empty", "approvals", "mkdir", None), ("full", "approvals", "open", None),
                  ("dir", ".lock", "open", creating), ("full", ".lock", "open", lambda f: not f & os.O_CREAT),
-                 ("full", "queue.jsonl", "open", rdonly), ("full", "queue.jsonl", "open", lambda f: f & os.O_WRONLY))
+                 ("full", "queue.jsonl", "open", rdonly),
+                 ("full", ".queue.jsonl.tmp", "open", creating))  # the writer's one write open (atomic append's temp file)
         for n, (state, name, call, when) in enumerate(cases):
             for number, code in ((errno.EACCES, "queue_unwritable"), (errno.EPERM, "queue_unwritable"),
                                  (errno.EROFS, "queue_unwritable"), (errno.EIO, "queue_io")):

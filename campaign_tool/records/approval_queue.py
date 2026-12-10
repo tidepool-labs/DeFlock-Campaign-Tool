@@ -271,19 +271,44 @@ def _check_append_capacity(journal_size, data):
     _need(journal_size + len(data) <= MAX_JOURNAL, "queue_invalid")
 
 
-def _write_all(fd, data, size):
-    """Append ``data`` to the journal open on ``fd`` (``size`` bytes long, exclusive lock held) and sync it, all or
-    nothing: a short write, a later write error or a failed sync truncates the journal back to ``size`` (its last
-    committed state; nobody else appends under the lock), so no partial batch or torn line remains. Re-raises."""
+def _append_atomic(dir_fd, name, data, cap):
+    """Append ``data`` to the journal ``name`` in ``dir_fd`` (exclusive lock held) in one atomic step, never writing the
+    journal in place: its bytes plus ``data`` go to a fresh private temp file, which is synced and renamed over it, then
+    the directory is synced. A failed write, sync or rename, a failed cleanup or a crash at any point leaves the old
+    journal or the new one whole, never a partial batch or torn line, with nothing to roll back; a leftover temp file
+    is never read and the next append replaces it. Past ``cap``: queue_invalid, nothing written. Raises OSError."""
+    tmp = "." + name + ".tmp"
+    fd = _open_file(dir_fd, name, os.O_RDONLY, write=True)
+    old = b""
+    if fd is not None:
+        try:
+            old = _read_capped(fd, cap)
+        finally:
+            os.close(fd)
+    _need(len(old) + len(data) <= cap, "queue_invalid")
     try:
-        view = memoryview(data)
-        while view:
-            view = view[os.write(fd, view):]
-        os.fsync(fd)
-    except OSError:
-        os.ftruncate(fd, size)
-        os.fsync(fd)
+        os.unlink(tmp, dir_fd=dir_fd)  # left by an interrupted append; never read
+    except FileNotFoundError:
+        pass
+    fd = _open_file(dir_fd, tmp, os.O_WRONLY, create=True, write=True)
+    if fd is None:
+        raise ApprovalQueueError("queue_io")  # the directory vanished under the lock
+    try:
+        try:
+            view = memoryview(old + data)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=dir_fd)
+        except OSError:
+            pass  # harmless: never read, replaced by the next append
         raise
+    os.fsync(dir_fd)  # the rename is durable (if this fails the journal is still whole, old or new)
 
 
 class _Store:
@@ -336,19 +361,10 @@ class _Store:
 
     def append(self, events):
         data = _batch_append_bytes(events)
-        fd = _open_file(self.dir_fd, "queue.jsonl", os.O_WRONLY | os.O_APPEND, write=True)
-        if fd is None:
-            fd = _open_file(self.dir_fd, "queue.jsonl", os.O_WRONLY | os.O_APPEND, create=True, write=True)
-            if fd is None:
-                raise ApprovalQueueError("queue_io")  # the journal vanished under the lock
         try:
-            size = os.fstat(fd).st_size
-            _check_append_capacity(size, data)
-            _write_all(fd, data, size)
+            _append_atomic(self.dir_fd, "queue.jsonl", data, MAX_JOURNAL)  # the whole batch or nothing
         except OSError as error:
             raise ApprovalQueueError("queue_io") from error
-        finally:
-            os.close(fd)
 
 
 # ---- event fold ----------------------------------------------------------------------------
