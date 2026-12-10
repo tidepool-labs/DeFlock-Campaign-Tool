@@ -6,8 +6,27 @@ the page is held until a human confirms it. Rejection disallows use at any
 confidence. G chooses the reviewer and sample size; software does not.
 
 Only **G or a person G names** may record a real review decision. No model,
-builder or automated reviewer may mark real pages. A role label is not proof
-of authorization, and machine-valid output is not semantic acceptance.
+builder or automated reviewer may mark real pages, except the pages G pinned
+for a model check below. A role label is not proof of authorization, and
+machine-valid output is not semantic acceptance.
+
+**Model-checked pages (AGE-2698, G 12-10: "let a model check the pages; it
+confirms only clear matches and sends me any doubtful page").** Only the pages
+pinned in `ocr_review.MODEL_CHECK_SCOPES` by a reviewed change (scope
+`AGE-2698`: 15 pages of the two SLO County ENC20250333 permit PDFs) may be
+model-checked; any other OCR queue needs G's separate OK and its own pin.
+`python3 -m campaign_tool.records.ocr_model_check prepare` renders each page
+(`pdftoppm`, 150 dpi) and writes its exported OCR text and `checks.json` with
+image and text hashes. A vision model compares image and text and records
+`MATCH` only when every legible word and number in the text agrees with the
+image (coordinates, case numbers and addresses exact; only whitespace,
+punctuation style and stray marks from lines or graphics may differ) and a
+blank or photo page has empty or noise-only text; anything else is `DOUBT`
+with a one-line reason, and G gets that page's image and text side by side.
+`record --apply` journals `ocr_confirm` for MATCH pages only, as actor
+`model:<model>/AGE-2698` (refused if the page, its text or its image changed);
+`decisions-apply` marks them `confirmed` with the label `model-checked-g1210`,
+never a person's label, and refuses a model reject or any page outside the pin.
 
 ## Commands (authorized private project only)
 

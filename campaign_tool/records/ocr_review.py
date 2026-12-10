@@ -16,6 +16,16 @@ BINDING = ('original_sha256', 'page_no', 'confidence', 'derivative_sha256')
 FIELDS = set(BINDING) | {'schema', 'decision', 'reviewer_label', 'reviewed_at', 'prev_line_sha256'}
 LABEL = re.compile(r'^[a-z][a-z0-9_-]{0,31}$')
 SHA = re.compile(r'^[0-9a-f]{64}$')
+# AGE-2698: pages G let a model check (G 12-10 card A: "let a model check the pages; it confirms only clear matches and sends
+# me any doubtful page"). Pinned by a reviewed change, never added at run time: scope -> the exact (original, page) pairs. A
+# model may only confirm these; its mark carries MODEL_LABEL, never a person's role label.
+MODEL_LABEL = 'model-checked-g1210'
+_ISSUED = '15306c7d93411cbb29227cff07b76952beaf62bf4d576dd623492b7d39da4b4f'  # SLO County PW ENC20250333_ISSUED.pdf
+_AMENDED = '5663c66eb3a705461f2192737c2307aa51d25f59786bc51dc8c18f593b79b050'  # its amended copy
+MODEL_CHECK_SCOPES = {
+    'AGE-2698': frozenset([(_ISSUED, p) for p in (1, 10, 27, 31, 32, 34, 36)]
+                          + [(_AMENDED, p) for p in (1, 2, 9, 26, 31, 32, 34, 36)]),
+}
 
 
 class ChainBroken(ValueError):
