@@ -410,6 +410,29 @@ class PromisedDateTests(unittest.TestCase):
         self.assertIn("; promised 2030-01-11 (passed)", register.markdown(report(promised_at="2030-01-11")))
         self.assertNotIn("promised 20", register.markdown(report()))
 
+    def test_determination_date_header_is_the_recorded_determination(self):
+        # A tracker that names the column `determination_date` (the SLO pilot's own header) records the agency's
+        # determination; it must stop the provisional reminder instead of being dropped as an unmapped column.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.csv"
+            path.write_text("request_id,agency,scope,submitted,determination_date,status\r\n"
+                            "FB-09,Fable Bay Police,Audit logs,2030-01-01,2030-01-05,Approved\r\n"
+                            "FB-10,Fable Bay Police,Audit logs,2030-01-01,see note,Open\r\n")
+            rows, gaps = register.read_tracker(path)
+        self.assertEqual(gaps, [])
+        self.assertEqual([r.get("determination_at") for r in rows], ["2030-01-05", "see note"])
+        report = {r["request_id"]: r for r in register.build_register(data(), rows, as_of=TODAY)["requests"]}
+        self.assertEqual(report["FB-09"]["deadline"]["state"], "determined")
+        self.assertEqual(report["FB-09"]["deadline"]["determination_at"], "2030-01-05")
+        # Free text is not a date: the reminder keeps running and the row says why.
+        self.assertEqual(report["FB-10"]["deadline"]["state"], "past_due_reminder")
+        self.assertIn("invalid_date:determination_at", report["FB-10"]["issues"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.csv"
+            path.write_text("Agency,Request ID,Determination Date,determination_date\nA,B,2030-01-05,2030-01-05\n")
+            with self.assertRaisesRegex(ValueError, "tracker_column_ambiguous:determination_at"):
+                register.read_tracker(path)
+
     def test_invalid_date_is_a_register_issue(self):
         row = self.promised(promised_at="soon")
         self.assertEqual(row["promised"], {"state": "invalid", "date": None})
