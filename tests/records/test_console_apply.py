@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import types
@@ -304,6 +305,28 @@ class Interrupted(Apply):
         self.assertEqual(self.apply(), ["APPLIED"])  # not INVALID_TRANSITION
         self.assertEqual(console_apply.receipts(self.live), {ident: "APPLIED"})
         self.assertEqual(self.row(self.pending_id)["revision"], 2)  # applied once
+
+    def test_an_unsynced_decision_is_deferred_not_refused_and_the_retry_finds_it_landed(self):
+        """#2232 RETURN x4: the reject is committed but its directory sync failed (queue_unsynced). The entry is not
+        receipted as a refusal; the next run sees the landed mutation and records APPLIED without a second reject."""
+        self.make_export()
+        self.up()
+        self.decide("/approvals/reject", id=self.pending_id, reason="no")
+        real_reject, real_fsync = aq.reject, os.fsync
+
+        def dir_sync_fails(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(errno.EIO, "I/O error")
+            return real_fsync(fd)
+
+        def unsynced_reject(*args, **kwargs):
+            with mock.patch.object(aq.os, "fsync", dir_sync_fails):
+                return real_reject(*args, **kwargs)
+        with mock.patch.object(aq, "reject", unsynced_reject):
+            self.assertEqual(self.apply(), ["DEFERRED"])
+        self.assertEqual((self.row(self.pending_id)["status"], self.row(self.pending_id)["revision"]), ("rejected", 1))
+        self.assertEqual(self.apply(), ["APPLIED"])
+        self.assertEqual(self.row(self.pending_id)["revision"], 1)  # applied once
 
     def test_an_intent_is_not_an_outcome_and_a_damaged_intent_is_refused(self):
         self.make_export()

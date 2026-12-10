@@ -274,7 +274,8 @@ def find_thread(project, item_id, *, strict=False):
 # ---- private journal -----------------------------------------------------------------------
 
 def _mapped(error):
-    code = {"queue_busy": "journal_busy", "queue_io": "journal_io"}.get(error.code, "journal_invalid")
+    code = {"queue_busy": "journal_busy", "queue_io": "journal_io",
+            approval_queue.UNSYNCED: "journal_unsynced"}.get(error.code, "journal_invalid")
     return MailDraftError(code)
 
 

@@ -147,28 +147,76 @@ class DelegatedDraftTests(Base):
             self.assertEqual(self.status(), {a["id"]: ("approved", 1), b["id"]: ("approved", 1)})
         self.assertFalse((self.project / "approvals" / ".queue.jsonl.tmp").exists())
 
-    def test_a_failed_directory_sync_after_the_rename_returns_the_committed_batch(self):
-        """#2232 RETURN x3: once the rename has replaced the journal, a failed directory fsync must not be reported as
-        a no-write refusal: the call returns the committed batch, and the approvals and the placements are visible."""
+    def dir_sync_fails(self, calls):
+        """Fail only directory fsyncs (the step after the rename commits the journal)."""
         real_fsync = aq.os.fsync
 
-        def directory_sync_fails(fd):
+        def fsync(fd):
             if stat.S_ISDIR(aq.os.fstat(fd).st_mode):
                 calls.append("dir")
                 raise OSError(errno.EIO, "I/O error")
             return real_fsync(fd)
+        return mock.patch.object(aq.os, "fsync", fsync)
 
+    def test_a_failed_directory_sync_after_the_rename_is_committed_but_unsynced(self):
+        """#2232 RETURN x3 + x4: after the rename the batch is committed and visible, so a failed directory fsync is
+        neither a no-write refusal (queue_io) nor ordinary success: the shared writer and every caller report
+        queue_unsynced / journal_unsynced, and a dependent action (the next Drafts placement) does not run."""
         calls = []
         a, b = self.two()
-        with self.pin([a, b]), mock.patch.object(aq.os, "fsync", directory_sync_fails):
-            self.assertEqual(aq.delegate_drafts(self.project, REF, ACTOR), 2)  # committed, not queue_io
-            self.assertEqual(calls, ["dir"])
-            self.assertEqual(self.status(), {a["id"]: ("approved", 1), b["id"]: ("approved", 1)})
+        before = self.queue_bytes()
+        approvals = aq._open_chain(str(self.project / "approvals"))
+        try:  # the shared writer itself
+            with self.dir_sync_fails(calls), self.assertRaises(aq.ApprovalQueueError) as caught:
+                aq._append_atomic(approvals, "probe.jsonl", b"x\n", aq.MAX_JOURNAL)
+        finally:
+            aq.os.close(approvals)
+        self.assertEqual((caught.exception.code, calls), (aq.UNSYNCED, ["dir"]))
+        self.assertEqual((self.project / "approvals" / "probe.jsonl").read_bytes(), b"x\n")  # committed, visible
+        self.assertEqual(self.queue_bytes(), before)
+        calls.clear()
+        with self.pin([a, b]):
+            with self.dir_sync_fails(calls), self.assertRaises(aq.ApprovalQueueError) as caught:
+                aq.delegate_drafts(self.project, REF, ACTOR)
+            self.assertEqual((caught.exception.code, calls), (aq.UNSYNCED, ["dir"]))  # not queue_io, not a count
+            self.assertEqual(self.status(), {a["id"]: ("approved", 1), b["id"]: ("approved", 1)})  # the visible state
             self.assertFalse((self.project / "approvals" / ".queue.jsonl.tmp").exists())
-            self.assertEqual(self.place()["placed"], 2)  # the placement journal commits the same way
-        self.assertGreater(len(calls), 1)
+            self.assertEqual(aq.delegate_drafts(self.project, REF, ACTOR), 0)  # a replay: committed already
+            calls.clear()
+            with self.dir_sync_fails(calls), self.assertRaises(md.MailDraftError) as caught:
+                self.place()  # the first Drafts APPEND is journaled unsynced: placement stops there
+            self.assertEqual((caught.exception.code, calls), ("journal_unsynced", ["dir"]))
+            self.assertEqual(len(self.fake.messages), 1)  # the second letter was not placed
+            self.assertEqual([p["state"] for p in md.placements(self.project)], ["placed"])  # committed, visible
+            self.assertEqual(self.place()["placed"], 1)  # the next ordinary run places the other one only
         self.assertEqual(len(self.fake.messages), 2)
         self.assertEqual({p["state"] for p in md.placements(self.project)}, {"placed"})
+
+    def test_an_edit_of_an_approved_letter_with_a_failed_directory_sync_is_unsynced_and_never_placed(self):
+        """#2232 RETURN x4: an edit of an approved letter whose directory sync fails is not acknowledged as success;
+        the edit is committed (the row is pending at the new revision), so the old approved text is never placed."""
+        calls = []
+        a, b = self.two()
+        with self.pin([a, b]):
+            aq.delegate_drafts(self.project, REF, ACTOR)
+            with self.dir_sync_fails(calls), self.assertRaises(aq.ApprovalQueueError) as caught:
+                aq.edit(self.project, a["id"], "operator", "Corrected letter\n", expected_revision=1)
+            self.assertEqual((caught.exception.code, calls), (aq.UNSYNCED, ["dir"]))
+            row = next(r for r in aq.load_queue(self.project) if r["id"] == a["id"])
+            self.assertEqual((row["status"], row["revision"], row["body"]), ("pending", 2, "Corrected letter\n"))
+            self.assertEqual(self.place()["placed"], 1)  # only b: the edited letter needs a fresh approval
+        self.assertEqual(len(self.fake.messages), 1)
+        self.assertEqual({p["queue_id"] for p in md.placements(self.project)}, {b["id"]})
+
+    def test_cli_reports_unsynced_distinctly(self):
+        a, b = self.two()
+        err, calls = io.StringIO(), []
+        argv = ["records approvals", "delegate-drafts", "--project", str(self.project), "--reference", REF,
+                "--actor", ACTOR]
+        with self.pin([a, b]), mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(err), \
+                self.dir_sync_fails(calls):
+            self.assertEqual(aq.main(), 1)
+        self.assertEqual(err.getvalue().strip(), aq.UNSYNCED)
 
     def test_a_crash_mid_append_leaves_the_old_journal_and_the_next_append_recovers(self):
         """#2232 RETURN x2: a process killed mid-append (no handler runs) leaves at most a torn temp file beside the

@@ -73,6 +73,8 @@ DETAIL = {  # one plain sentence per refusal: what happened and what to do (S2-0
     "export_unavailable": "The data this console reads is not available right now. " + NOTHING + " Try again in a few minutes.",
     "journal_unavailable": "The place that records decisions is not available. " + NOTHING + " Ask the operator to check it.",
 }
+UNSYNCED_DETAIL = ("Your change was saved, but the disk did not confirm it, so it could still be lost in a crash. Nothing "
+                   "else was done (no Drafts placement). Reload the draft to see where it stands before acting on it.")
 STYLE = console_layout.STYLE
 
 
@@ -786,6 +788,8 @@ def _place_after_approve(project, config_path, ident):
         mail_drafts.place(project, mail_drafts.load_config(config_path), only_id=ident)
     except Exception as error:  # nothing here may break the approval that already happened
         code = error.code if isinstance(error, mail_drafts.MailDraftError) else "placement_failed"
+        if code == "journal_unsynced":  # the placement row is committed (not yet durable); a failure row would mislabel it
+            return
         try:
             mail_drafts.record_failure(project, ident, code)
         except Exception:
@@ -1178,6 +1182,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._approve_refused(error.code)
             if error.code == "stale_revision":
                 return self._stale(ident)
+            if error.code == approval_queue.UNSYNCED:  # committed but not confirmed on disk: never "nothing was saved"
+                return self._fail(503, "Saved, not yet confirmed", detail=UNSYNCED_DETAIL)
             return self._fail(ACTION_STATUS.get(error.code, 503))
         except OSError:
             return self._fail(503)

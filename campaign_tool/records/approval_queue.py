@@ -86,6 +86,11 @@ APPROVED_DRAFTS = {
 }
 
 
+# Committed and visible, but the directory sync after the commit failed (durability uncertain): not a no-write refusal
+# and not ordinary success. Callers report it and stop dependent actions; a later read shows what survived.
+UNSYNCED = "queue_unsynced"
+
+
 class ApprovalQueueError(Exception):
     def __init__(self, code):
         super().__init__(code)
@@ -277,7 +282,9 @@ def _append_atomic(dir_fd, name, data, cap):
     the directory is synced. A failed write, sync or rename, a failed cleanup or a crash at any point leaves the old
     journal or the new one whole, never a partial batch or torn line, with nothing to roll back; a leftover temp file
     is never read and the next append replaces it. Past ``cap``: queue_invalid, nothing written. Raises OSError only
-    before the rename (nothing written); once renamed the batch is committed and the call returns normally."""
+    before the rename (nothing written). After the rename the batch is committed and visible; if the directory sync
+    then fails it raises ``queue_unsynced``: committed, but a crash could still bring back the old journal, so the
+    caller reports that outcome and takes no dependent action (never ordinary success, never a no-write refusal)."""
     tmp = "." + name + ".tmp"
     fd = _open_file(dir_fd, name, os.O_RDONLY, write=True)
     old = b""
@@ -310,13 +317,12 @@ def _append_atomic(dir_fd, name, data, cap):
             pass  # harmless: never read, replaced by the next append
         raise
     # The rename is the commit point: from here every reader sees the whole new batch, so nothing below may report a
-    # no-write refusal. The directory sync only hardens the commit against a crash; if it fails, the batch stays
-    # committed and is returned as committed (as SQLite ignores a failed directory fsync). A crash before the directory
-    # entry reaches the disk can only bring back the whole old journal, never a partial batch.
+    # no-write refusal. The directory sync hardens the commit against a crash. If it fails, the batch is committed but
+    # not durable (a crash can bring back the whole old journal, never a partial batch): a distinct outcome.
     try:
         os.fsync(dir_fd)
-    except OSError:
-        pass
+    except OSError as error:
+        raise ApprovalQueueError(UNSYNCED) from error
 
 
 class _Store:
@@ -894,7 +900,8 @@ def delegate_drafts(root, reference, actor):
     this reference; otherwise (an edit, a rejection, a missing or duplicate row) nothing is written. Each approval is an
     ``approve`` event with an empty signature and a proof naming the reference and the payload digest, which the fold
     re-derives from the row (an older reader sees an unverified approval). Nothing is sent: mail_send still needs G's
-    outbox signature. An exact replay approves nothing. Returns the number approved now."""
+    outbox signature. An exact replay approves nothing. Returns the number approved now; a failed directory sync after
+    the batch is committed raises ``queue_unsynced`` (approved and visible, not yet durable: place nothing yet)."""
     label = _label(actor)
     pinned = APPROVED_DRAFTS.get(reference) if isinstance(reference, str) else None
     _need(pinned is not None, "delegation_unapproved")

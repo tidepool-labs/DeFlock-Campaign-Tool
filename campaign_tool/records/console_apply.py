@@ -29,7 +29,7 @@ QUEUE_ACTIONS = ("approve", "reject", "edit", "phone_approve")
 PHONE_APPROVE = "phone_approve"  # A6: value is the canonical JSON tap (campaign_tool.phone_approval.TAP_FIELDS)
 OCR_ACTIONS = {"ocr_confirm": "confirmed", "ocr_reject": "rejected"}  # OCR-REVIEW-ROUTE-1: the existing ocr_review.mark
 OCR_CORRECT = "ocr_correct"  # AGE-2758: a verified model correction, through ocr_review.correct
-TRANSIENT = {"approval_unavailable", "queue_busy", "queue_io", "journal_busy", "ocr_ledger_busy", "message_link_ledger_busy"}  # not final: the entry stays unreceipted and is tried at the next run
+TRANSIENT = {"approval_unavailable", "queue_busy", "queue_io", "queue_unsynced", "journal_busy", "ocr_ledger_busy", "message_link_ledger_busy"}  # not final: the entry stays unreceipted and is tried at the next run (queue_unsynced: committed, not durable; the retry finds it landed)
 # A store that cannot be read at all (a moved or restored project whose approvals name another path, a damaged journal) says
 # nothing about the decision itself: the entry is deferred like a transient fault, never receipted as a final refusal.
 STORE_FAULTS = {"queue_invalid", "queue_unwritable", "journal_invalid", "packets_unavailable", "switch_unavailable", "file_invalid",
