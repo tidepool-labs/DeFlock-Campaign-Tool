@@ -20,8 +20,9 @@ SHA = re.compile(r'^[0-9a-f]{64}$')
 # me any doubtful page"). Pinned by a reviewed change, never added at run time: scope -> the exact (original, page) pairs. A
 # model may only confirm these; its mark carries MODEL_LABEL, never a person's role label.
 MODEL_LABEL = 'model-checked-g1210'
-_ISSUED = '15306c7d93411cbb29227cff07b76952beaf62bf4d576dd623492b7d39da4b4f'  # SLO County PW ENC20250333_ISSUED.pdf
-_AMENDED = '5663c66eb3a705461f2192737c2307aa51d25f59786bc51dc8c18f593b79b050'  # its amended copy
+# Originals by sha256 (document hashes, not credentials): SLO County PW ENC20250333_ISSUED.pdf and its amended copy.
+_ISSUED = '15306c7d93411cbb29227cff07b76952beaf62bf4d576dd623492b7d39da4b4f'  # pragma: allowlist secret
+_AMENDED = '5663c66eb3a705461f2192737c2307aa51d25f59786bc51dc8c18f593b79b050'  # pragma: allowlist secret
 MODEL_CHECK_SCOPES = {
     'AGE-2698': frozenset([(_ISSUED, p) for p in (1, 10, 27, 31, 32, 34, 36)]
                           + [(_AMENDED, p) for p in (1, 2, 9, 26, 31, 32, 34, 36)]),
