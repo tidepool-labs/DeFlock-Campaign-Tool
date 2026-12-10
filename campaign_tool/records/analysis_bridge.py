@@ -30,6 +30,9 @@ from . import public_packets as pp
 MEMBER = ae.RUN.pattern + r"/(analysis-ready\.json|EXPORT\.json|TEXTS\.csv|texts/[0-9a-f]{64}\.txt)"
 MAX = 64 << 20
 FINAL = frozenset({"SYNCED", "UNCHANGED", "NO_AGENCIES", "ANALYSIS_READY_MISSING"})
+# Not final and not a failure: the agency has records but no analysis profile yet (not enrolled). The pair retries every call
+# and `--pending` lists it, but it does not fail the replay (TEXT_CONFLICT and CONFIG_INVALID still do).
+UNENROLLED = "PROFILE_MISSING"
 SOURCES = ("source_id", "request_id", "original_sha256", "pages", "text_sha256", "run_id", "received_at", "received_at_source")
 
 
@@ -270,8 +273,8 @@ def _pairs(root):
 
 
 def sync(root, dry):
-    """Process every pending pair in run-id order. -> number of pairs still pending."""
-    loaded, still = {}, 0
+    """Process every pending pair in run-id order. -> number of pairs still pending, not counting UNENROLLED ones."""
+    loaded, still, unenrolled = {}, 0, 0
     for run, agency, last in _pairs(root):
         if last in FINAL:
             continue
@@ -279,9 +282,10 @@ def sync(root, dry):
         outcome, slug, fresh, config = _place(root, run, agency, files, _rows(files.get("TEXTS.csv")), dry)
         if not dry and (outcome in FINAL or outcome != last):
             _log(root, kind="sync", run_id=run, agency_id=agency, slug=slug, outcome=outcome, new_texts=fresh, config=config)
-        still += outcome not in FINAL
+        unenrolled += outcome == UNENROLLED
+        still += outcome not in FINAL and outcome != UNENROLLED
         print("SYNC %s %s %s new_texts=%d" % (run, agency or "-", outcome, fresh))
-    print("SYNC_DONE pending=%d" % still)
+    print("SYNC_DONE pending=%d" % still + (" profile_missing=%d" % unenrolled if unenrolled else ""))
     return still
 
 

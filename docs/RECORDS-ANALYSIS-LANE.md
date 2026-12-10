@@ -120,7 +120,11 @@ records analysis-sync --root R --last-received | --pending
 - **Ledger** `.analysis/analysis-ledger.jsonl` (0600, append-only): `receive` lines (`RECEIVED`, `RECEIVED_UNCHANGED`,
   `EXPORT_INVALID`, `EXPORT_CONFLICT`) and `sync` lines (`run_id`, `agency_id`, `slug`, `outcome`, `new_texts`, `config`, `at`).
 - **Output and limits.** stdout carries ids, codes and counts only. `--dry-run` writes nothing (`WOULD_SYNC` for placeable pairs).
-  Exit 0 when nothing is pending and no receipt was refused, 1 otherwise. A root inside the repository or shaped like a flock
+  Exit 0 when nothing is pending and no receipt was refused, 1 otherwise. A `PROFILE_MISSING` pair (an agency with records in
+  analysis-ready but no analysis profile: not enrolled yet) does not count as pending for the exit code: it still retries every
+  call, `--pending` lists it, and `SYNC_DONE pending=N profile_missing=M` counts it apart. Released documents filed under a
+  request (`release_acquired`) bring agencies into analysis-ready that may have no profile, and they must not fail every cycle.
+  A root inside the repository or shaped like a flock
   store is `ROOT_REFUSED`. The command never writes a fact and never calls `flock_facts` or a model.
 
 ## Tick and model handoff (DFGL-07f, host side)

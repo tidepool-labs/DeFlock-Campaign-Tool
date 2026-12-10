@@ -144,11 +144,11 @@ class AnalysisCycleTests(unittest.TestCase):
         self.b.record(tb.R2, tb.AGY, "rqy")
         self.profile(tb.AGY)
         self.lane_on()
-        code, out = self.cycle()  # A/X has no profile
-        self.assertEqual(code, 21, out)
+        code, out = self.cycle()  # A/X has no profile: not enrolled yet, so the cycle does not fail on it
+        self.assertEqual(code, 0, out)
         self.assertEqual((self.b.outcomes(tb.R1, tb.AGX), self.b.outcomes(tb.R2, tb.AGY)), (["PROFILE_MISSING"], ["SYNCED"]))
         self.assertEqual({e["agency"] for e in self.needs()}, {tb.SLUG[tb.AGY]})
-        self.assertEqual(self.cycle()[0], 21)
+        self.assertEqual(self.cycle()[0], 0)
         self.assertIn("--after %s" % tb.R2, self.calls("analysis-export")[-1])
         self.assertEqual(self.b.sync("--pending")[1].split(), [tb.R1, tb.AGX, "PROFILE_MISSING"])
         self.profile(tb.AGX)
