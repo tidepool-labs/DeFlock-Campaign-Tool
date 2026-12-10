@@ -6,8 +6,38 @@ the page is held until a human confirms it. Rejection disallows use at any
 confidence. G chooses the reviewer and sample size; software does not.
 
 Only **G or a person G names** may record a real review decision. No model,
-builder or automated reviewer may mark real pages. A role label is not proof
-of authorization, and machine-valid output is not semantic acceptance.
+builder or automated reviewer may mark real pages, except the pages G pinned
+for a model check below. A role label is not proof of authorization, and
+machine-valid output is not semantic acceptance.
+
+**Model-checked pages (AGE-2698, G 12-10: "let a model check the pages; it
+confirms only clear matches and sends me any doubtful page").** Only the pages
+pinned in `ocr_review.MODEL_CHECK_SCOPES` by a reviewed change (scope
+`AGE-2698`: 15 pages of the two SLO County ENC20250333 permit PDFs; scope
+`AGE-2698-PASO`: the 73 Paso Robles PD 26-310 pages, G 12-10: "Yes: the same
+model check for the 73 Paso Robles pages too") may be model-checked; any other
+OCR queue needs G's separate OK and its own pin.
+`python3 -m campaign_tool.records.ocr_model_check prepare` renders each waiting
+page (`pdftoppm`, 150 dpi) and writes its exported OCR text and `checks.json`
+with image and text hashes (a pinned page already decided, or not yet in the
+export's capped list, is listed as skipped). A vision model compares image and
+text in both directions and records `MATCH` only when (1) every legible word
+and number on the page appears in the text, so no legible line, word or number
+is left out, and (2) every word and number in the text agrees with the image
+letter for letter and digit for digit (coordinates, case numbers, dates,
+statute citations and addresses exact). Only whitespace, line breaks, the
+order of running headers and footers, punctuation or quote style, lettering
+inside logos, maps or graphics, and stray marks from table or drawing lines
+may differ. A blank or photo page needs empty or noise-only text. OCR that
+leaves out a legible word, number or line is `DOUBT` even when everything it
+does contain agrees; anything else is `DOUBT` too, with a one-line reason,
+and G gets that page's image and text side by side.
+`record --apply` journals `ocr_confirm` for MATCH pages only, as actor
+`model:<model>/<scope>` (refused if the page, its text, the text file or
+image the model was shown changed; malformed checks are refused whole before
+any journal line);
+`decisions-apply` marks them `confirmed` with the label `model-checked-g1210`,
+never a person's label, and refuses a model reject or any page outside the pin.
 
 ## Commands (authorized private project only)
 
