@@ -139,19 +139,19 @@ class AnalysisBridgeTests(unittest.TestCase):
         self.assertEqual([e["outcome"] for e in self.ledger("receive")], ["RECEIVED"])
         self.assertEqual(list(self.root.rglob("FACTS*")), [])
 
-    def replay_scenario(self, code, break_x, repair_x):
-        dx, dy = self.record(R1, AGX, "rqx"), self.record(R2, AGY, "rqy")
+    def replay_scenario(self, code, break_x, repair_x, rc_pending=1):
+        dx, _ = self.record(R1, AGX, "rqx"), self.record(R2, AGY, "rqy")
         self.profile(AGY)
         break_x(dx)
         self.assertEqual(self.receive()[0], 0)
         self.assertEqual(self.sync("--last-received")[1].strip(), R2)
         rc, out, _ = self.sync()
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, rc_pending)
         self.assertIn("SYNC %s %s %s" % (R1, AGX, code), out)
         self.assertIn("SYNC %s %s SYNCED" % (R2, AGY), out)
         tree_y, lines = digest_tree(self.root / "agencies" / SLUG[AGY]), self.ledger()
         rc, out, _ = self.sync()  # a second call retries A/X but logs nothing new and never touches B/Y
-        self.assertEqual((rc, self.ledger()), (1, lines))
+        self.assertEqual((rc, self.ledger()), (rc_pending, lines))
         self.assertNotIn(R2, out)
         self.assertEqual(self.sync("--pending")[1].split(), [R1, AGX, code])
         repair_x(dx)
@@ -166,7 +166,54 @@ class AnalysisBridgeTests(unittest.TestCase):
         self.flock_check(AGX)
 
     def test_failed_run_is_replayed_when_the_profile_is_added(self):
-        self.replay_scenario("PROFILE_MISSING", lambda d: None, lambda d: self.profile(AGX))
+        # An agency without a profile is not enrolled yet: retried every call and listed by --pending, but not a failure.
+        self.replay_scenario("PROFILE_MISSING", lambda d: None, lambda d: self.profile(AGX), rc_pending=0)
+
+    def test_unenrolled_agency_is_counted_apart_and_a_real_failure_still_exits_1(self):
+        _, dy = self.record(R1, AGX, "rqx"), self.record(R2, AGY, "rqy")
+        self.assertEqual(self.receive()[0], 0)
+        rc, out, _ = self.sync()  # neither agency has a profile
+        self.assertEqual(rc, 0)
+        self.assertTrue(out.endswith("SYNC_DONE pending=0 profile_missing=2\n"), out)
+        self.assertEqual(self.outcomes(R1, AGX), ["PROFILE_MISSING"])
+        self.profile(AGY)
+        (self.inputs(AGY) / "records").mkdir(parents=True)
+        (self.inputs(AGY) / "records" / (dy + ".txt")).write_text("different bytes\n")
+        rc, out, _ = self.sync()
+        self.assertEqual(rc, 1)
+        self.assertTrue(out.endswith("SYNC_DONE pending=1 profile_missing=1\n"), out)
+        self.assertEqual(self.sync("--pending")[1].split(), [R1, AGX, "PROFILE_MISSING", R2, AGY, "TEXT_CONFLICT"])
+
+    def test_a_damaged_profile_is_not_unenrolled_and_still_exits_1(self):
+        # Only a genuinely absent enrolment exits 0: a matching profile with a bad slug/file name, or a profile file that is
+        # unreadable or lacks a valid records_agency_id (it could be the agency's), fails the replay so a broken enrolment
+        # is never reported as success.
+        self.record(R1, AGX, "rqx")
+        self.assertEqual(self.receive()[0], 0)
+        profiles = self.root / "profiles"
+        self.profile(AGX)
+        path = profiles / (SLUG[AGX] + ".json")
+        good = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(good, slug="other-slug")))
+        damaged = {"no-agency-id": {k: v for k, v in good.items() if k != "records_agency_id"},
+                   "bad-agency-id": dict(good, records_agency_id=7), "blank-agency-id": dict(good, records_agency_id="")}
+        for broken in ("slug", "unreadable") + tuple(damaged):
+            if broken == "unreadable":
+                path.unlink()
+                (profiles / "broken.json").write_text("{not json")
+            elif broken in damaged:
+                (profiles / "broken.json").write_text(json.dumps(damaged[broken]))
+            rc, out, _ = self.sync()
+            self.assertEqual(rc, 1, broken)
+            self.assertIn("SYNC %s %s PROFILE_INVALID" % (R1, AGX), out)
+            self.assertTrue(out.endswith("SYNC_DONE pending=1\n"), out)
+        (profiles / "broken.json").unlink()
+        rc, out, _ = self.sync()
+        self.assertEqual(rc, 0)
+        self.assertTrue(out.endswith("SYNC_DONE pending=0 profile_missing=1\n"), out)
+        self.profile(AGX)
+        self.assertEqual(self.sync()[0], 0)
+        self.assertEqual(self.outcomes(R1, AGX), ["PROFILE_INVALID", "PROFILE_MISSING", "SYNCED"])
 
     def test_failed_run_is_replayed_when_a_text_conflict_is_removed(self):
         def conflict(digest):

@@ -30,6 +30,9 @@ from . import public_packets as pp
 MEMBER = ae.RUN.pattern + r"/(analysis-ready\.json|EXPORT\.json|TEXTS\.csv|texts/[0-9a-f]{64}\.txt)"
 MAX = 64 << 20
 FINAL = frozenset({"SYNCED", "UNCHANGED", "NO_AGENCIES", "ANALYSIS_READY_MISSING"})
+# Not final and not a failure: the agency has records but no analysis profile yet (not enrolled). The pair retries every call
+# and `--pending` lists it, but it does not fail the replay (PROFILE_INVALID, TEXT_CONFLICT and CONFIG_INVALID still do).
+UNENROLLED = "PROFILE_MISSING"
 SOURCES = ("source_id", "request_id", "original_sha256", "pages", "text_sha256", "run_id", "received_at", "received_at_source")
 
 
@@ -192,16 +195,25 @@ def receive(root, found):
 
 
 def _slug(root, agency):
-    """The slug of the profile whose records_agency_id is agency; None when no usable profile file exists."""
+    """-> (slug, None) for the profile whose records_agency_id is agency; (None, UNENROLLED) only when every profile file
+    reads as an object with a valid records_agency_id and none names agency; (None, "PROFILE_INVALID") when the matching
+    profile has a bad slug or file name, or some profile file is unreadable or lacks a valid records_agency_id (it could be
+    this agency's), so a damaged enrolment still fails the replay."""
+    unreadable = False
     for path in sorted((root / "profiles").glob("*.json")) if (root / "profiles").is_dir() else []:
         try:
             profile = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            profile = None
+        owner = profile.get("records_agency_id") if isinstance(profile, dict) else None
+        if not (isinstance(owner, str) and ac.AGENCY_ID.fullmatch(owner)):
+            unreadable = True
             continue
-        if isinstance(profile, dict) and profile.get("records_agency_id") == agency:
+        if owner == agency:
             slug = profile.get("slug")
-            return slug if isinstance(slug, str) and ac.SLUG.fullmatch(slug) and path.name == slug + ".json" else None
-    return None
+            ok = isinstance(slug, str) and ac.SLUG.fullmatch(slug) and path.name == slug + ".json"
+            return (slug, None) if ok else (None, "PROFILE_INVALID")
+    return None, ("PROFILE_INVALID" if unreadable else UNENROLLED)
 
 
 def _merge_csv(path, header, rows, key):
@@ -228,9 +240,9 @@ def _place(root, run, agency, files, rows, dry):
     if not agency:
         missing = json.loads(files["EXPORT.json"])["analysis_ready"] == "missing"
         return ("ANALYSIS_READY_MISSING" if missing else "NO_AGENCIES"), "", 0, ""
-    slug = _slug(root, agency)
-    if slug is None:
-        return "PROFILE_MISSING", "", 0, ""
+    slug, problem = _slug(root, agency)
+    if problem:
+        return problem, "", 0, ""
     mine = [r for r in rows if r["agency_id"] == agency and r["state"] == "exported"]
     inputs = root / "agencies" / slug / "review" / "inputs"
     texts = {r["original_sha256"]: files["texts/%s.txt" % r["original_sha256"]] for r in mine}
@@ -270,8 +282,8 @@ def _pairs(root):
 
 
 def sync(root, dry):
-    """Process every pending pair in run-id order. -> number of pairs still pending."""
-    loaded, still = {}, 0
+    """Process every pending pair in run-id order. -> number of pairs still pending, not counting UNENROLLED ones."""
+    loaded, still, unenrolled = {}, 0, 0
     for run, agency, last in _pairs(root):
         if last in FINAL:
             continue
@@ -279,9 +291,10 @@ def sync(root, dry):
         outcome, slug, fresh, config = _place(root, run, agency, files, _rows(files.get("TEXTS.csv")), dry)
         if not dry and (outcome in FINAL or outcome != last):
             _log(root, kind="sync", run_id=run, agency_id=agency, slug=slug, outcome=outcome, new_texts=fresh, config=config)
-        still += outcome not in FINAL
+        unenrolled += outcome == UNENROLLED
+        still += outcome not in FINAL and outcome != UNENROLLED
         print("SYNC %s %s %s new_texts=%d" % (run, agency or "-", outcome, fresh))
-    print("SYNC_DONE pending=%d" % still)
+    print("SYNC_DONE pending=%d" % still + (" profile_missing=%d" % unenrolled if unenrolled else ""))
     return still
 
 
