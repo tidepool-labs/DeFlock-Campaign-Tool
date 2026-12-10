@@ -43,6 +43,11 @@ POLICY_FIELDS = frozenset({"usage_policy_published", "authorized_purposes", "aut
                            "retention", "sharing_limits", "audit_process", "custodian",
                            "accuracy_correction", "safeguards"})
 ADMITTED_ROLES = frozenset({"agency_original", "container_child", "original"})
+# AGE-743: a document the agency released through its records portal, or one the organizer saved from such a release into
+# a verified document drop. No mail or attachment occurrence may exist: a mail body or attachment keeps its mail rules.
+RELEASE_OCCURRENCE_KINDS = frozenset({"portal"})
+RELEASE_ACQUISITION_METHODS = frozenset({"verified_local_document_drop"})
+MAIL_OCCURRENCE_KINDS = frozenset({"mail", "attachment"})
 # REC-MAIL-CITE-1: unpaginated mail text the extraction records with a MIME locator ({mime, part} from the records
 # extraction, {mime, source_part} from mail intake). Its citation is that part, never an invented page.
 MAIL_TEXT_KINDS = frozenset({"email_body", "mime_part"})
@@ -378,6 +383,15 @@ def _load_comparison(path, run_id):
     return report, hashlib.sha256(raw).hexdigest()
 
 
+def release_acquired(occurrences):
+    """True when an original arrived as an agency release: at least one portal download or verified document-drop
+    occurrence and no mail or attachment occurrence (AGE-743). Provenance only: it is not a kind, never read from text."""
+    kinds = {o["kind"] for o in occurrences}
+    released = any(o["kind"] in RELEASE_OCCURRENCE_KINDS or o["acquisition_method"] in RELEASE_ACQUISITION_METHODS
+                   for o in occurrences)
+    return released and not kinds & MAIL_OCCURRENCE_KINDS
+
+
 def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None, links=None):
     """Pure read-only inventory + projection. `comparison_report` is the parsed
     same-run comparison.json (or None when it is unavailable). `links` maps a message sha256 to the
@@ -397,7 +411,8 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
         if when is not None and row["eml_sha256"]:
             mail_times.setdefault(row["eml_sha256"], []).append(when)
     occurrences = {}
-    for row in _rows(db, "SELECT id,original_sha256,parent_occurrence_id,acquired_at FROM occurrences ORDER BY id"):
+    for row in _rows(db, "SELECT id,original_sha256,parent_occurrence_id,acquired_at,kind,acquisition_method "
+                         "FROM occurrences ORDER BY id"):
         occurrences.setdefault(row["original_sha256"], []).append(row)
     owner = {r["id"]: r["original_sha256"] for rows in occurrences.values() for r in rows}
     joins = {}
@@ -475,6 +490,7 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
                 "agency_id": agency_id, "request_id": request_id,
                 "received_at": received_at.isoformat().replace("+00:00", "Z") if received_at else None,
                 "received_at_source": source, "kind": kind, "kind_basis": basis,
+                "release_acquired": release_acquired(occurrences.get(subject, [])),
                 "kit_equivalent": KIT_CROSSWALK[kind], "candidates": candidates,
                 "deadlines": deadlines(triples, received_at, parts), "decision_source": "rules",
                 "model_decisions": [], "extraction_status": extraction_status,

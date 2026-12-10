@@ -90,6 +90,27 @@ class AnalysisReadyTests(unittest.TestCase):
         self.assertEqual(ar.write_run_analysis_ready(self.project, "r1")["agencies"], [])
         self.assertEqual(json.loads((directory / "analysis-ready.json").read_text())["agencies"], [])
 
+    def test_released_unclassified_item_filed_under_a_request_is_an_analysis_input(self):
+        # AGE-743: a permit PDF saved from an agency release has no cover-letter phrase, so it stays kind `other`;
+        # with release provenance and a named request it is analysed like a records item. Nothing else moves.
+        released = dict(self.item(1, kind="other"), release_acquired=True)
+        cases = (
+            ([released], [h(1)]),
+            ([dict(released, request_id=None)], []),            # not filed under a request
+            ([dict(released, request_id="")], []),
+            ([dict(released, release_acquired=False)], []),     # mail, attachment or legacy capture
+            ([dict(self.item(1, kind="other"))], []),           # older received-items without the field
+            ([dict(released, release_acquired="true")], []),    # only the boolean counts
+            ([dict(released, kind="denial")], []),              # a letter keeps its own kind
+            ([dict(released, agency_id=None)], []),
+        )
+        for items, want in cases:
+            with self.subTest(items=items):
+                self.fixture_run("r1", items)
+                report = ar.write_run_analysis_ready(self.project, "r1")
+                got = [r["sha256"] for e in report["agencies"] for r in e["records"]]
+                self.assertEqual(got, want)
+
     def test_rerun_is_byte_identical_and_stale_input_refused(self):
         directory = self.fixture_run("r1", [self.item(1)])
         ar.write_run_analysis_ready(self.project, "r1")
