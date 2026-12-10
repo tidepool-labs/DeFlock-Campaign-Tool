@@ -123,7 +123,8 @@ def _flagged_pages(db, processing, digest, strict):
 
     Every current review-required OCR page goes through ocr_review.page_use_allowed against the read-only snapshot and the
     exact review bindings. A rejected page, a broken review chain or an unreadable review file denies the record, and so does
-    a page whose earlier decision or model correction no longer binds (changed confidence or derivative). A page that was
+    a page whose earlier decision or model correction no longer binds (changed confidence or derivative); a stale model
+    correction denies it even when the new confidence is 80 or more (AGE-2758). A page that was
     never reviewed and is under 80 or has no confidence denies it when the manifest claims `ocr_flagged` (strict); a
     `text_reviewed` manifest from the same outputs run keeps its own claim for such a page, as before this policy was wired.
     """
@@ -132,14 +133,16 @@ def _flagged_pages(db, processing, digest, strict):
     reviews = processing.parent / "ocr-review-v1" / "reviews.jsonl"
     flagged = set()
     try:
-        decided = {(r["original_sha256"], r["page_no"])
-                   for r in ocr_review.read_reviews(reviews) + ocr_review.read_corrections(reviews)}  # AGE-2758
+        corrected = {(r["original_sha256"], r["page_no"]) for r in ocr_review.read_corrections(reviews)}  # AGE-2758
+        decided = corrected | {(r["original_sha256"], r["page_no"]) for r in ocr_review.read_reviews(reviews)}
         for page in ocr_review.pages(db):
             if page["original_sha256"] != digest:
                 continue
             allowed, reason = ocr_review.page_use_allowed(page, reviews)
             if allowed:
                 if reason == "read_with_flag":
+                    if (digest, page["page_no"]) in corrected:
+                        return None  # a correction that no longer binds: never fall back to the new OCR text
                     flagged.add(page["page_no"])
             elif reason == "review_rejected" or strict or (digest, page["page_no"]) in decided:
                 return None

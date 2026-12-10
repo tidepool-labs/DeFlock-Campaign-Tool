@@ -143,10 +143,13 @@ class ModelCorrect(base.ModelCheckBase):
         self.assertEqual(self.record_corrections("--apply")[0], 0)
         self.assertEqual(self.apply_journal(), ["APPLIED"])
 
-    def set_confidence(self, value):
+    def set_page(self, column, value):
         with store.ledger(self.database) as con:
-            con.execute("UPDATE page_state SET confidence=? WHERE original_sha256=?", (value, self.sha_b))
+            con.execute("UPDATE page_state SET %s=? WHERE original_sha256=?" % column, (value, self.sha_b))
             con.commit()
+
+    def set_confidence(self, value):
+        self.set_page("confidence", value)
 
     def cite_b(self):
         """Same-run citations of page 1 of B, on producer-shaped received items (each with its deadlines list)."""
@@ -158,15 +161,20 @@ class ModelCorrect(base.ModelCheckBase):
 
     def test_a_correction_that_no_longer_binds_never_exports_text_even_for_a_ready_manifest(self):
         # protects: a `text_reviewed` manifest made while the correction bound must not export the OCR (or the old
-        # corrected) text once the page's confidence changed: the correction that no longer binds counts as a decision.
+        # corrected) text once the page's confidence or derivative changed: the correction that no longer binds counts as a
+        # decision, also when the new confidence (80 or more) would let an unreviewed page be read with a flag.
         self.applied()
         self.assertEqual(self.analysis(self.sha_b, "run_20261110T160001Z_bbbbbbbb")[0::2], ("text_reviewed", None))
-        self.set_confidence(50.0)
-        with run_stages.ledger_ro(self.processing) as db:
-            db.row_factory = sqlite3.Row
-            for state in ("text_reviewed", "ocr_flagged"):
-                self.assertEqual(ae._text(db, self.processing, self.sha_b, state), (None, None, "TEXT_NOT_READY"), state)
-        self.set_confidence(None)
+        derivative = self.model_row(self.id_b)["derivative_sha256"]
+        for column, value in (("confidence", 50.0), ("confidence", 80.0), ("confidence", 97.5),
+                              ("derivative_sha256", "f" * 64)):
+            self.set_page(column, value)
+            with run_stages.ledger_ro(self.processing) as db:
+                db.row_factory = sqlite3.Row
+                for state in ("text_reviewed", "ocr_flagged"):
+                    self.assertEqual(ae._text(db, self.processing, self.sha_b, state), (None, None, "TEXT_NOT_READY"),
+                                     (column, value, state))
+            self.set_page(column, derivative if column == "derivative_sha256" else None)
         with run_stages.ledger_ro(self.processing) as db:  # bound again: the corrected text is exported once more
             db.row_factory = sqlite3.Row
             self.assertEqual(ae._text(db, self.processing, self.sha_b, "text_reviewed"),
