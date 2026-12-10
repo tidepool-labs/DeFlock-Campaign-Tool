@@ -6,8 +6,69 @@ the page is held until a human confirms it. Rejection disallows use at any
 confidence. G chooses the reviewer and sample size; software does not.
 
 Only **G or a person G names** may record a real review decision. No model,
-builder or automated reviewer may mark real pages. A role label is not proof
-of authorization, and machine-valid output is not semantic acceptance.
+builder or automated reviewer may mark real pages, except the pages G pinned
+for a model check below. A role label is not proof of authorization, and
+machine-valid output is not semantic acceptance.
+
+**Model-checked pages (AGE-2698, G 12-10: "let a model check the pages; it
+confirms only clear matches and sends me any doubtful page").** Only the pages
+pinned in `ocr_review.MODEL_CHECK_SCOPES` by a reviewed change (scope
+`AGE-2698`: 15 pages of the two SLO County ENC20250333 permit PDFs; scope
+`AGE-2698-PASO`: the 73 Paso Robles PD 26-310 pages, G 12-10: "Yes: the same
+model check for the 73 Paso Robles pages too") may be model-checked; any other
+OCR queue needs G's separate OK and its own pin.
+`python3 -m campaign_tool.records.ocr_model_check prepare` renders each waiting
+page (`pdftoppm`, 150 dpi) and writes its exported OCR text and `checks.json`
+with image and text hashes (a pinned page already decided, or not yet in the
+export's capped list, is listed as skipped). A vision model compares image and
+text in both directions and records `MATCH` only when (1) every legible word
+and number on the page appears in the text, so no legible line, word or number
+is left out, and (2) every word and number in the text agrees with the image
+letter for letter and digit for digit (coordinates, case numbers, dates,
+statute citations and addresses exact). Only whitespace, line breaks, the
+order of running headers and footers, punctuation or quote style, lettering
+inside logos, maps or graphics, and stray marks from table or drawing lines
+may differ. A blank or photo page needs empty or noise-only text. OCR that
+leaves out a legible word, number or line is `DOUBT` even when everything it
+does contain agrees; anything else is `DOUBT` too, with a one-line reason,
+and G gets that page's image and text side by side.
+`record --apply` journals `ocr_confirm` for MATCH pages only, as actor
+`model:<model>/<scope>` (refused if the page, its text, the text file or
+image the model was shown changed; malformed checks are refused whole before
+any journal line);
+`decisions-apply` marks them `confirmed` with the label `model-checked-g1210`,
+never a person's label, and refuses a model reject or any page outside the pin.
+
+**Model-corrected pages (AGE-2758, G 12-10: "Let the model correct the scanned
+text from the page image; a second model double-checks; recorded as
+model-corrected with your OK").** Same pinned pages, same 150 dpi images. For
+each `DOUBT` page, model A writes `<stem>.corrected.txt` next to its image: every
+legible word and number on the page, tables as rows, nothing added.
+`ocr_model_check correct --checks DIR/checks.json --model A --session S1` binds
+those files into `DIR/corrections.json`. A different model in a different session
+compares each corrected text with the image under the MATCH rule above, and
+`verify --corrections DIR/corrections.json --verdicts V.json --model B
+--session S2` binds its verdicts. A verifier with the corrector's model or
+session is refused here, again at `record-corrections`, and at apply.
+`record-corrections` (a dry run unless `--apply`) journals `ocr_correct` only
+for verified `MATCH` pages, as actor `model:<A>/<scope>`. It refuses a page whose
+image, OCR text, text file or corrected file changed. A `DOUBT` after correction
+is listed with its image and corrected file, for G to see alone.
+`decisions-apply` writes one line to `ocr-review-v1/corrections.jsonl`, its own
+hash-chained file, bound to the page like a review. The OCR text, the ledger
+and `reviews.jsonl` are never changed. The page then counts as usable
+(`model_corrected`), and the analysis export reads the corrected text for that
+page instead of its OCR. The console page shows "Model-corrected (G-authorized
+12-10)", the corrected text, both models, and the original OCR text, kept
+unchanged. A damaged corrections file fails closed like a broken review chain.
+The cited-page view (`/page`) and the document page show the same page as
+model-corrected, with the corrected text and hash the analysis reads. A
+correction that no longer binds (the page's confidence or derivative changed)
+counts as a decision: the page reverts to its OCR text and state, and the
+analysis export refuses the record (`TEXT_NOT_READY`) even when an older manifest
+says `text_reviewed`, and even when the new confidence is 80 or more (it never
+falls back to the new OCR text with a flag).
+An engine without this code ignores the file, so the page stays held.
 
 ## Commands (authorized private project only)
 

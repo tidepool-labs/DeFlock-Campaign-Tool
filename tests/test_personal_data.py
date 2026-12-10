@@ -954,7 +954,7 @@ _MODULES = {
         records.intake.mail_wire records.intake.repair_intake records.intake.scope_quarantine
         records.ledger.reconcile records.ledger.store records.ledger_catalog records.ledger_catalog_acceptance
         records.legacy_adoption records.mail_adoption records.mail_arrival records.mail_poll records.mail_send records.mail_resolution_census records.mail_resolution_proposal records.model_advice
-        records.native_extract records.ocr_closure records.ocr_review records.ocr_stage
+        records.native_extract records.ocr_closure records.ocr_model_check records.ocr_review records.ocr_stage
         records.analysis_export records.outcomes.analysis_ready records.outcomes.comparison records.outcomes.received_items records.outcomes.release_links records.outcomes.response_items records.outcomes.factsheets records.outcomes.gap_proposals records.outcomes.reading records.outcomes.register records.outcomes.timeline
         records.outcomes.textstate records.outcomes.unmatched records.pipeline_health records.project_init records.portal.download records.portal.engine records.portal.ledger_adapter
         records.portal.store records.console_apply records.console_journal records.console_manual_events records.console_phone records.public_packets records.packet_changes records.public_updates records.publish records.queue_runtime records.recovery.backup
@@ -1168,7 +1168,8 @@ MODULE_FUNCTIONS = {
     'records.native_extract': ('_write_private', 'run', 'write_awaiting_ocr', 'write_failure_manifest', 'write_private_list',),
     'records.catalog_new': ('run',),  # stage-8 opt-in: catalog stage via the existing runner + one counts-only 0600 runs/catalog-new-<run>.json
     'records.ocr_closure': ('load_cas_page', 'load_cas_vision',),
-    'records.ocr_review': ('export', 'mark',),
+    'records.ocr_model_check': ('_write_new', 'correct', 'prepare', 'verify',),  # AGE-2698: page PNGs, exported OCR text and checks.json into one new 0700 operator dir outside the project; AGE-2758: corrections.json in that same dir
+    'records.ocr_review': ('_append', 'export',),  # AGE-2758: mark and correct append through _append (reviews.jsonl, corrections.jsonl)
     'records.ocr_stage': (
         'OcrStage._publish', 'OcrStage.locked', 'OcrStage.process', '_copy_verified', '_publish_noreplace',
         '_write_private', 'main', 'transcribe_png_main'

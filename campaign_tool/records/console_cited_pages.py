@@ -23,7 +23,7 @@ NAME, SCHEMA = ce.CITED, ce.CITED_SCHEMA
 MAX_PAGES, MAX_PAGE_BYTES, MAX_TOTAL_BYTES = 2000, 64 * 1024, 32 * 1024 * 1024
 REASONS = ("page_bytes", "page_count", "total_bytes")
 ROUTES, BANDS = ("native", "ocr"), ("below_80", "at_least_80", "not_recorded", "not_applicable")
-REVIEWS, KINDS = ("pending", "confirmed", "rejected", "not_applicable"), ("fact", "gap", "deadline")
+REVIEWS, KINDS = ("pending", "confirmed", "rejected", "model_corrected", "not_applicable"), ("fact", "gap", "deadline")
 KEYS = {"schema", "source_project_id", "state", "run_id", "pages", "not_exported"}
 ROW = {"original_sha256", "page", "agency", "received_at", "route", "confidence_band", "review_state", "text", "text_sha256",
        "citations"}
@@ -122,13 +122,16 @@ def _cited(root, run_id):
     return cited, {item["original_sha256"]: item for item in items.values()}
 
 
+def _band(confidence):
+    return "not_recorded" if type(confidence) not in (int, float) else "at_least_80" if confidence >= 80 else "below_80"
+
+
 def _ocr_state(row, sha, page, decisions):
     """-> (route, confidence band, review state) of one checked manifest page row; confidence never implies a review."""
     if row.get("method") not in (OCR_METHOD, VISION_METHOD) or row.get("reason") == "ocr_skipped_machine_text":
         return "native", "not_applicable", "not_applicable"  # an OCR skip carries the machine text
     confidence = row.get("confidence")
-    band = "not_recorded" if type(confidence) not in (int, float) else "at_least_80" if confidence >= 80 else "below_80"
-    return "ocr", band, decisions().get((sha, page, confidence, row.get("derivative_sha256")), "pending")
+    return "ocr", _band(confidence), decisions().get((sha, page, confidence, row.get("derivative_sha256")), "pending")
 
 
 def _build(project, run_id, root):
@@ -153,6 +156,9 @@ def _build(project, run_id, root):
         _need(not (processing / "ledger.sqlite").is_symlink(), "cited_pages_ledger_path")
         with snapshot_ro(processing / "ledger.sqlite") as db:
             db.row_factory = sqlite3.Row
+            # AGE-2758: a cited page the analysis reads as model-corrected shows that bound corrected text and its hash
+            # (never the OCR unit); a broken review or correction chain refuses the whole model.
+            fixes = ocr_review.bound_corrections(db, Path(project) / "ocr-review-v1" / "reviews.jsonl", set(keys))
             for sha in sorted({s for s, _ in keys}):
                 units, found, _ = ri._current_units(db, processing, sha, page_rows=True)
                 _need("current_extraction_unavailable" not in found, "cited_pages_extraction")
@@ -160,14 +166,20 @@ def _build(project, run_id, root):
                     page, here = key[1], [u for u in units if u["page"] == key[1]]
                     _need(len(here) == 1, "cited_pages_unit")  # none or several current units: never pick one
                     rest -= len(encode(omit(sha, page, REASONS[-1])))
-                    text = here[0]["text"].encode("utf-8")
-                    route, band, review = _ocr_state(here[0]["page_row"], sha, page, decisions)
+                    shown, shown_sha = here[0]["text"], here[0]["text_sha256"]
+                    fixed = fixes.get(key)
+                    if fixed is None:
+                        route, band, review = _ocr_state(here[0]["page_row"], sha, page, decisions)
+                    else:
+                        route, band, review = "ocr", _band(fixed["confidence"]), "model_corrected"
+                        shown, shown_sha = fixed["corrected_text"], fixed["corrected_sha256"]
+                    text = shown.encode("utf-8")
                     item = owners.get(sha) or {}
                     when, agency = item.get("received_at"), item.get("agency_id")
                     row = {"original_sha256": sha, "page": page, "agency": agency if type(agency) is str and agency else cited[key]["agency"],
                            "received_at": when if ri._utc(when) is not None else None, "route": route,
-                           "confidence_band": band, "review_state": review, "text": here[0]["text"],
-                           "text_sha256": here[0]["text_sha256"],
+                           "confidence_band": band, "review_state": review, "text": shown,
+                           "text_sha256": shown_sha,
                            "citations": [dict(zip(("kind", "id", "label"), c)) for c in sorted(cited[key]["cites"])]}
                     size = len(encode(row)) - (0 if pages else 1) if len(text) <= MAX_PAGE_BYTES else 0  # encode() ends in "\n"; the item adds a comma after the first
                     reason = ("page_bytes" if len(text) > MAX_PAGE_BYTES else "page_count" if len(pages) >= MAX_PAGES
