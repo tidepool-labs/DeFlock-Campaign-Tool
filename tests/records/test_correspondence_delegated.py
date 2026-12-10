@@ -1,6 +1,7 @@
 """AGE-746: correspondence drafts G approved in one chat message are approved for Drafts placement without a per-item
 signature, only when their exact approval payload is pinned (APPROVED_DRAFTS). Placement still never sends."""
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -97,6 +98,37 @@ class DelegatedDraftTests(Base):
             self.assertEqual(self.queue_bytes(), before)
             self.assertEqual(self.status(), {a["id"]: ("pending", 0), b["id"]: ("pending", 0)})
             self.assertEqual(self.place()["placed"], 0)
+
+    def test_a_partial_write_or_failed_sync_leaves_no_partial_batch(self):
+        """#2232 RETURN: a short write followed by ENOSPC, or a failed fsync, must not keep the first approval or a torn
+        line; the journal is truncated back to its last committed size."""
+        real_write, real_fsync = aq.os.write, aq.os.fsync
+
+        def short_then_full(fd, data):
+            if not calls:
+                calls.append("short")
+                return real_write(fd, bytes(data[:len(data) // 2 + 7]))  # past the first line, inside the second
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def sync_fails_once(fd):
+            if not calls:
+                calls.append("sync")
+                raise OSError(errno.EIO, "I/O error")
+            return real_fsync(fd)
+
+        a, b = self.two()
+        for fault in ({"write": short_then_full}, {"fsync": sync_fails_once}):
+            calls = []
+            before = self.queue_bytes()
+            with self.pin([a, b]), mock.patch.multiple(aq.os, **fault):
+                with self.assertRaises(aq.ApprovalQueueError) as caught:
+                    aq.delegate_drafts(self.project, REF, ACTOR)
+            self.assertEqual(caught.exception.code, "queue_io")
+            self.assertTrue(calls, fault)
+            self.assertEqual(self.queue_bytes(), before)  # readable, nothing approved, no torn line
+            self.assertEqual(self.status(), {a["id"]: ("pending", 0), b["id"]: ("pending", 0)})
+        with self.pin([a, b]):
+            self.assertEqual(aq.delegate_drafts(self.project, REF, ACTOR), 2)  # the retry then commits the batch
 
     def test_unpinned_reference_or_kind_is_refused_and_outbound_keeps_the_signature(self):
         a, _ = self.two()
