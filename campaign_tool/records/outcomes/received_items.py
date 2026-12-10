@@ -159,22 +159,43 @@ def _receipt_internaldate(processing, evidence):
     return when
 
 
+def _mail_key(source_ref):
+    """The mailbox occurrence (account, folder, uidvalidity, uid) a verified mail occurrence's source_ref names, or
+    None. canonical_mail writes the same four values into the occurrence and its mail_messages row."""
+    try:
+        ref = json.loads(source_ref)
+        key = (ref["account"], ref["folder"], ref["uidvalidity"], ref["uid"])
+    except (TypeError, ValueError, KeyError, RecursionError):
+        return None
+    return key if all(isinstance(v, (str, int)) and not isinstance(v, bool) for v in key) else None
+
+
 def mail_received_times(db, processing=None):
     """{eml sha256: [utc instants]}: each canonical mail row's received_at; for a row without one (AGE-894), the time
-    its verified export receipt declares. Without `processing` only the canonical rows count (the earlier behavior)."""
-    times, undated = {}, set()
-    for row in _rows(db, "SELECT eml_sha256,received_at FROM mail_messages ORDER BY id"):
+    its own verified export receipt declares, matched to that row's mailbox occurrence (account, folder, uidvalidity,
+    uid), so the same message bytes in another dated occurrence never hide an earlier undated one. Without
+    `processing` only the canonical rows count (the earlier behavior)."""
+    if processing is None:
+        times = {}
+        for row in _rows(db, "SELECT eml_sha256,received_at FROM mail_messages ORDER BY id"):
+            when = _utc(row[1])
+            if row[0] and when is not None:
+                times.setdefault(row[0], []).append(when)
+        return times
+    times, undated = {}, {}
+    for row in _rows(db, "SELECT eml_sha256,received_at,account,folder,uidvalidity,uid FROM mail_messages ORDER BY id"):
         subject, when = row[0], _utc(row[1])
         if subject and when is not None:
             times.setdefault(subject, []).append(when)
         elif subject:
-            undated.add(subject)
-    for subject in sorted(undated - set(times)) if processing is not None else ():
-        found = [t for (evidence,) in _rows(db, "SELECT evidence FROM occurrences WHERE original_sha256=? AND kind='mail' "
-                                                "AND acquisition_method='verified_mail_export' ORDER BY id", (subject,))
-                 if (t := _receipt_internaldate(processing, evidence)) is not None]
-        if found:
-            times[subject] = found
+            undated.setdefault(subject, set()).add(tuple(row[2:6]))
+    for subject in sorted(undated):
+        for source_ref, evidence in _rows(db, "SELECT source_ref,evidence FROM occurrences WHERE original_sha256=? AND "
+                                              "kind='mail' AND acquisition_method='verified_mail_export' ORDER BY id",
+                                          (subject,)):
+            mailbox = _mail_key(source_ref)
+            if mailbox in undated[subject] and (t := _receipt_internaldate(processing, evidence)) is not None:
+                times.setdefault(subject, []).append(t)
     return times
 
 

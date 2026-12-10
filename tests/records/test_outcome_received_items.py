@@ -243,8 +243,10 @@ class ReceivedItemsTests(unittest.TestCase):
             con.execute("INSERT INTO occurrences VALUES(?,?,?,?,?,?,?,?)", (oid, subject, kind, "synthetic", None, None, method, "{}"))
             con.commit()
 
-    def verified_mail(self, subject, internaldate, *, parent=None, tamper=False, elsewhere=False):
-        """A canonical mail row with NULL received_at plus its verified occurrence and receipt copy (AGE-894)."""
+    def verified_mail(self, subject, internaldate, *, parent=None, tamper=False, elsewhere=False, folder="INBOX",
+                      received_at=None):
+        """A canonical mail row (received_at NULL unless given) plus its verified occurrence and receipt copy, with the
+        occurrence's source_ref naming the row's mailbox the way canonical_mail writes it (AGE-894)."""
         root = self.processing / "intake" / "verification-receipts"
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         raw = json.dumps({"internaldate": internaldate, "uid": self.serial}).encode()
@@ -253,14 +255,16 @@ class ReceivedItemsTests(unittest.TestCase):
         path.write_bytes(raw + (b" " if tamper else b""))
         os.chmod(path, 0o400)
         evidence = {"receipt_sha256": digest, "verification_receipt_path": str(path) + ("x" if elsewhere else "")}
-        oid = "m-" + subject[:8]
+        oid = "m-" + subject[:8] + ("" if folder == "INBOX" else "-" + folder)
         with store.ledger(self.database) as con:
             if parent is None:
                 self.serial += 1
+                source = json.dumps({"account": "acct", "folder": folder, "uidvalidity": 1, "uid": self.serial,
+                                     "mime_path": None}, sort_keys=True, separators=(",", ":"))
                 con.execute("INSERT INTO mail_messages VALUES(?,?,?,?,?,?,?,?,?,?)",
-                            (oid, "acct", "INBOX", 1, self.serial, None, subject, "{}", None, "verified"))
+                            (oid, "acct", folder, 1, self.serial, None, subject, "{}", received_at, "verified"))
                 con.execute("INSERT INTO occurrences VALUES(?,?,?,?,?,?,?,?)",
-                            (oid, subject, "mail", "synthetic", None, "2026-12-08T20:00:00+00:00", "verified_mail_export",
+                            (oid, subject, "mail", source, None, "2026-12-08T20:00:00+00:00", "verified_mail_export",
                              json.dumps(evidence)))
             else:
                 con.execute("INSERT INTO occurrences VALUES(?,?,?,?,?,?,?,?)",
@@ -302,6 +306,24 @@ class ReceivedItemsTests(unittest.TestCase):
             self.assertEqual(link_evidence.received_day(con, child, times), "2026-11-02")
             self.assertEqual(link_evidence.received_day(con, child), "2026-12-08")
             self.assertEqual(ri.mail_received_times(con), {})
+
+    def test_an_undated_occurrence_keeps_its_own_receipt_time_beside_a_dated_one(self):
+        # AGE-894 review: the same message bytes in two mailbox occurrences. The later one has an ISO canonical time,
+        # the earlier one only its IMAP receipt; the earlier verified time still counts, and earliest wins. The dated
+        # row's own receipt (another time) is never read in place of its canonical time.
+        cal, _ = self.document(CALTRANS, "caltrans")
+        self.verified_mail(cal, "04-Nov-2026 09:00:00 +0000", folder="Archive", received_at="2026-11-05T09:00:00Z")
+        self.verified_mail(cal, "01-Nov-2026 10:00:00 -0700")
+        report = self.collect()
+        self.assertEqual((self.item(report, cal)["received_at"], self.item(report, cal)["received_at_source"]),
+                         ("2026-11-01T17:00:00Z", "mail_received_at"))
+        from campaign_tool.records.outcomes import link_evidence
+        with run_stages.snapshot_ro(self.database) as con:
+            times = ri.mail_received_times(con, self.processing)
+            self.assertEqual(sorted(t.isoformat() for t in times[cal]),
+                             ["2026-11-01T17:00:00+00:00", "2026-11-05T09:00:00+00:00"])
+            self.assertEqual(link_evidence.received_day(con, cal, times), "2026-11-01")
+            self.assertEqual([t.isoformat() for t in ri.mail_received_times(con)[cal]], ["2026-11-05T09:00:00+00:00"])
 
     def test_release_provenance_from_portal_or_document_drop_never_mail(self):
         # AGE-743: provenance only, from occurrence rows; the classification and every other field are unchanged.
