@@ -327,7 +327,11 @@ The input is exactly one UTF-8 JSON object (not an array or JSONL), schema
 
 To/Subject must be **operator-checked custodian facts or source-header facts**,
 not editable `To:`/`Subject:` body lines or guessed tracker labels. Use one bare
-email address, not a display name or recipient list. All envelope values reject
+email address, not a display name or recipient list. Only a new letter (no
+thread, `custodian` basis) may instead give `"to"` as a JSON list of 2 to 3
+distinct bare addresses; it is placed as one `To:` header (`a@x, b@y`, no Cc),
+and the console send path still refuses it (`recipient_ambiguous`), so G sends
+it from the Drafts folder. All envelope values reject
 CR/LF and control characters; subject is at most 998 UTF-8 bytes. The basis has
 exactly those four keys, requires actual `true`, and source ID/locator are nonblank,
 control-free, at most 1024 UTF-8 bytes. With no thread, basis must be `custodian`;

@@ -83,6 +83,11 @@ APPROVED_DRAFTS = {
         # Cal Poly 80387fb0
         "129763c2e7ed1c35" "a551d8c522887a00" "ca3d55af8a585edc" "ccf0787438afab76",  # pragma: allowlist secret
     )),
+    # G 12-10 09:2x "yes keep mail both those email then pleasew" (the Pismo letter of the same approval, To both
+    # cityclerk@ and ekirkwood@): the both-recipient import ec85cbd6 at revision 0, text unchanged, replacing 987ba8f4.
+    "AGE-2095#f3331f21-9093-4334-a0b0-ddb0f72cec1e": frozenset((
+        "d9d502d8e3365cf2" "6fbec1c2b390a302" "e77d0d16f4d552f8" "6d9dfc1c2f901920",  # pragma: allowlist secret
+    )),
 }
 
 

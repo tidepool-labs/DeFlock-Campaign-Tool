@@ -284,6 +284,34 @@ class ImportTests(Base):
             self.assertIsNone(msg["In-Reply-To"])
             self.assertEqual(msg.get_content().replace("\r\n", "\n"), self.doc["body"])
 
+    def test_new_letter_to_two_custodian_addresses(self):
+        """AGE-746: a new letter may go To two (up to MAX_TO) distinct literal addresses; one To header, no Cc."""
+        both = ["clerk@agency.example", "records@agency.example"]
+        self.doc["envelope"]["to"] = both
+        row = self.imported()
+        self.assertEqual(row["evidence"]["envelope"]["to"], both)  # the approved bytes keep the list itself
+        self.assertEqual(mail_preview.preview(self.project, row)["to"], "clerk@agency.example, records@agency.example")
+        self.approve(row["id"])
+        self.assertEqual(self.place()["placed"], 1)
+        msg = email.message_from_bytes(self.fake.messages[0]["raw"], policy=policy.default)
+        self.assertEqual(msg.get_all("To"), ["clerk@agency.example, records@agency.example"])
+        self.assertIsNone(msg["Cc"])
+        self.assertEqual([a.addr_spec for a in msg["To"].addresses], both)
+        before = tree(self.project)
+        for bad in ([both[0]], both + ["x@agency.example", "y@agency.example"], [both[0], both[0].upper()],
+                    [both[0], "a@b.example\r\nBcc: x@y.example"], [both[0], "Name <a@b.example>"], [both[0], 1],
+                    [both[0], "a@b.example,b@c.example"], []):
+            doc = copy.deepcopy(self.doc)
+            doc["draft_key"], doc["envelope"]["to"] = "other-letter", bad
+            self.assertEqual(self.cli(doc, apply=True)[0], 2, bad)
+            self.assertEqual(tree(self.project), before)
+        self.build_ledger()
+        self.thread_envelope()  # a reply in an agency thread keeps the one address of that thread
+        self.doc["envelope"]["to"] = [self.doc["envelope"]["to"], both[0]]
+        before = tree(self.project)
+        self.assertEqual(self.cli(apply=True)[0], 2)
+        self.assertEqual(tree(self.project), before)
+
     def test_thread_proof_round_trip_and_stale_source_refusal(self):
         self.build_ledger()
         self.thread_envelope()
