@@ -37,7 +37,7 @@ COLUMNS = {
     "asked": ("what was asked", "request scope", "scope", "records requested", "request description"),
     "submitted_at": ("submitted_at", "submitted", "date sent", "sent date", "request date", "date submitted"),
     "received_at": ("request received date", "agency received date"),
-    "determination_at": ("determination_at", "determination date"),
+    "determination_at": ("determination_at", "determination date", "determination_date"),
     "determination_due_at": ("determination_due_at", "determination due", "response due", "deadline"),
     "production_at": ("production_at", "production date", "date received"),
     "arrived": ("what arrived", "records received", "production received"),
