@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, mail_drafts, mail_send, run_report, schedule, site_prs
@@ -27,7 +27,7 @@ from . import console_access, console_export, console_journal, console_layout, c
 from . import console_data_age, console_pages, console_phone, console_phone_enrol
 from .ledger import store
 from .outcomes import unmatched
-from .outcomes.reading import BANNER, esc
+from .outcomes.reading import esc
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 DRAFT_ID = re.compile(r"[0-9a-f]{64}")
