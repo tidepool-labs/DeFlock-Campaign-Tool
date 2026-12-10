@@ -28,6 +28,7 @@ COMMANDS = {
     "version": "release_manifest",
     "scan-public": "public_scan",
     "run": ("run", "main"),
+    "document-import": ("document_import", "main"),
     "status": ("run", "status_main"),
     "arrival": ("arrival", "main"),
     "adopt-mail": ("mail_adoption", "main"),

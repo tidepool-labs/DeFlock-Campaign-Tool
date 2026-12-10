@@ -1,0 +1,142 @@
+"""DOC-IMPORT-1: intake-only document drop on a root whose persistent unattended-safety state holds."""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from campaign_tool.records import cli, document_import, unattended
+from campaign_tool.records.intake import document_drop as drop
+from campaign_tool.records.ledger import store
+from campaign_tool.records.run import Pipeline
+from campaign_tool.records.run_safety import STATE_KEY, RunSafety, RunSafetyPolicy
+from campaign_tool.records.runner.canonical_documents import CanonicalDocumentsBackend
+from tests.records.private_fixture import private_fixture_parent
+
+
+def xlsx_bytes(label):
+    from openpyxl import Workbook
+    book = Workbook()
+    book.active.title = "Synthetic"
+    book.active.append(["Item", "Count"])
+    book.active.append([label, 3])
+    stream = io.BytesIO()
+    book.save(stream)
+    return stream.getvalue()
+
+
+class DocumentImportTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="records-document-import-", dir=private_fixture_parent())
+        self.addCleanup(self.temporary.cleanup)
+        self.base = Path(self.temporary.name)
+        self.input = self.base / "documents"
+        self.input.mkdir(mode=0o700)
+        self.root = self.base / "records"
+        self.shas = []
+        for n in range(3):
+            path = self.input / f"synthetic-{n}.xlsx"
+            path.write_bytes(xlsx_bytes(f"Example {n}"))
+            path.chmod(0o600)
+            self.shas.append(hashlib.sha256(path.read_bytes()).hexdigest())
+        self.manifest = drop.snapshot(str(self.input))["sha256"]
+        Pipeline(str(self.root))  # an existing root with its ledger
+        # The live project's state: the unattended safety holds after an unexpected run fault.
+        RunSafety(self.root / "ledger.sqlite", RunSafetyPolicy()).stop("unexpected_run_fault")
+        self.hold_before = self.meta(STATE_KEY)
+
+    def readonly(self):
+        return patch.object(drop.os, "fstatvfs", return_value=SimpleNamespace(f_flag=os.ST_RDONLY))
+
+    def meta(self, key):
+        with store.ledger(self.root / "ledger.sqlite", readonly=True) as con:
+            row = con.execute("SELECT value FROM ledger_meta WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def stage(self, subject, name):
+        with store.ledger(self.root / "ledger.sqlite", readonly=True) as con:
+            row = con.execute("SELECT status FROM stage_state WHERE original_sha256=? AND stage=?",
+                              (subject, name)).fetchone()
+        return row[0] if row else None
+
+    def originals(self):
+        with store.ledger(self.root / "ledger.sqlite", readonly=True) as con:
+            return {r[0] for r in con.execute("SELECT sha256 FROM originals")}
+
+    def test_documented_unattended_route_preserves_nothing_while_held(self):
+        # Why the new command exists: the documented route defers every entry on a held root.
+        pipeline = unattended.UnattendedPipeline(str(self.root))
+        with self.readonly():
+            report = pipeline.run(documents=str(self.input), document_manifest_sha256=self.manifest)
+        self.assertNotEqual(report["status"], "completed")
+        self.assertEqual(self.originals(), set())
+
+    def test_imports_every_entry_without_touching_the_hold_or_advancing(self):
+        with self.readonly():
+            report = document_import.run_import(str(self.root), str(self.input), self.manifest)
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual(sorted(x["original_sha256"] for x in report["preserved"]), sorted(self.shas))
+        self.assertEqual((report["failures"], report["deferred"], report["safety_hold"]), ([], 0, None))
+        self.assertEqual(self.originals(), set(self.shas))
+        for subject in self.shas:
+            self.assertEqual(self.stage(subject, "preserve"), "done")
+            self.assertEqual(self.stage(subject, "extract"), "pending")  # left for the scheduled pipeline
+        self.assertEqual(self.meta(STATE_KEY), self.hold_before)
+        # A second import of the same drop replays; nothing new, still complete.
+        with self.readonly():
+            again = document_import.run_import(str(self.root), str(self.input), self.manifest)
+        self.assertEqual((again["status"], len(again["replayed"]), again["preserved"]), ("completed", 3, []))
+
+    def test_first_fault_stops_and_persists_nothing(self):
+        real = CanonicalDocumentsBackend.preserve_document
+        calls = []
+
+        def flaky(backend, path, manifest, entry):
+            calls.append(entry["sha256"])
+            if len(calls) == 1:
+                raise ValueError("synthetic_fault")
+            return real(backend, path, manifest, entry)
+
+        with self.readonly(), patch.object(CanonicalDocumentsBackend, "preserve_document", flaky):
+            report = document_import.run_import(str(self.root), str(self.input), self.manifest)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual((len(calls), len(report["failures"]), report["deferred"]), (1, 1, 2))
+        self.assertIsNotNone(report["safety_hold"])
+        self.assertEqual(self.originals(), set())
+        self.assertEqual(self.meta(STATE_KEY), self.hold_before)
+
+    def test_manifest_mismatch_and_writable_input_refused(self):
+        out = io.StringIO()
+        with self.readonly(), patch("sys.stdout", out):
+            code = document_import.main(["--root", str(self.root), "--documents", str(self.input),
+                                         "--document-manifest-sha256", "0" * 64, "--json"])
+        self.assertEqual((code, json.loads(out.getvalue())["status"]), (2, "refused"))
+        with patch("sys.stdout", io.StringIO()):
+            code = document_import.main(["--root", str(self.root), "--documents", str(self.input),
+                                         "--document-manifest-sha256", self.manifest])
+        self.assertEqual(code, 2)  # not on a read-only filesystem
+        self.assertEqual(self.originals(), set())
+
+    def test_missing_root_is_never_created(self):
+        missing = self.base / "no-such-root"
+        with self.readonly(), patch("sys.stdout", io.StringIO()):
+            code = document_import.main(["--root", str(missing), "--documents", str(self.input),
+                                         "--document-manifest-sha256", self.manifest])
+        self.assertEqual(code, 2)
+        self.assertFalse(missing.exists())
+
+    def test_cli_exit_codes_and_registration(self):
+        self.assertEqual(cli.COMMANDS["document-import"], ("document_import", "main"))
+        out = io.StringIO()
+        with self.readonly(), patch("sys.stdout", out):
+            code = document_import.main(["--root", str(self.root), "--documents", str(self.input),
+                                         "--document-manifest-sha256", self.manifest, "--json"])
+        self.assertEqual((code, json.loads(out.getvalue())["status"]), (0, "completed"))
+
+
+if __name__ == "__main__":
+    unittest.main()
