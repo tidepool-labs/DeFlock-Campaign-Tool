@@ -1,4 +1,4 @@
-"""Stage 17 live evidence only for a proposal really staged and withdrawn again on the named staging target.
+"""Stage 17 live evidence only for a proposal really published (and, if withdrawn, really withdrawn) on the named target.
 
 Synthetic throughout: the preaccepted publication fixture of test_publish and the real publish.approve/publish/rollback API in a
 temporary directory. Each test names the believable bug it catches.
@@ -76,10 +76,29 @@ class StagingAdapterTests(unittest.TestCase):
         receipt.write_text(json.dumps([row]))
         self.assertEqual(golive_record.from_live(receipt, NOW), [row])
 
-    def test_b_published_but_not_withdrawn_is_refused(self):
-        # Bug caught: counting a packet that is still on staging as a tested stage-and-withdraw.
+    def test_b_a_first_publish_still_served_counts_without_a_withdrawal_drill(self):
+        # Bug caught: requiring a publish-then-withdraw drill on top of the first real staging publish (G's LEAN PROOF).
+        published = publish.publish(self.root, self.proposal, staging=self.staging)
+        row, counts = ga.assess(self.root, self.staging, self.proposal, NOW)
+        self.assertEqual((row["stage"], row["kind"], row["result"], row["codes"]), ("17", "live", "pass", []))
+        self.assertEqual(counts, {"proposal_id": self.proposal, "publish_version": published["version"],
+                                  "rollback_version": None, "content_sha256": published["content_sha256"]})
+        self.assertNotIn("retained for 90 days", json.dumps([row, counts]))
+        receipt = self.base / "live.json"
+        receipt.write_text(json.dumps([row]))
+        self.assertEqual(golive_record.from_live(receipt, NOW), [row])
+
+    def test_b_served_bytes_that_differ_from_the_publish_are_refused(self):
+        # Bug caught: counting a served packet whose staging content no longer is the approved, journaled bytes.
         publish.publish(self.root, self.proposal, staging=self.staging)
-        self.refused(ga.WITHDRAWAL_UNTESTED)
+        served = self.staging / "content" / (self.proposal + ".md")
+        original = served.read_bytes()
+        served.write_bytes(original + b"\nEdited on staging.\n")
+        self.refused(ga.RELEASE_CHANGED)
+        served.unlink()
+        self.refused(ga.RELEASE_CHANGED)
+        served.write_bytes(original)
+        ga.assess(self.root, self.staging, self.proposal, NOW)
 
     def test_c_nothing_published_is_refused(self):
         # Bug caught: an empty journal or a different target treated as published.
