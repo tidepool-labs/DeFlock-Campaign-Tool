@@ -61,6 +61,29 @@ APPROVED_TIE_BATCHES = {
         "614d878a513c4848"  # pragma: allowlist secret
     ),
 }
+CORRESPONDENCE = "correspondence-draft"  # draft_import.KIND (draft_import imports this module)
+# AGE-746: the exact correspondence drafts G approved in one chat message to be placed as UNSENT Drafts, pinned by an
+# independently reviewed change (never added at run time, never removed): G's approving message -> the sha256 of each
+# draft's approval payload, the very bytes his signature would sign (project, queue id, revision, agency, request,
+# item, kind, body and evidence with the envelope). Any edit is another digest. Placement only: a send still needs his
+# outbox signature (mail_send); G sends from the Drafts folder himself.
+APPROVED_DRAFTS = {
+    # G 12-10 08:18 PST "1. Approve all. You can create drafts in the outboumd folder and ill send when ready" to the
+    # six letters of AGE-2095#1ee26e03; these five at revision 0 (Pismo 987ba8f4 follows separately: G asked for a
+    # second recipient and a mail check first). Payload digests, not credentials.
+    "AGE-2095#315ae184-fe5b-4b06-a294-6fbfb749b5d1": frozenset((
+        # State Parks 26-618 120a1214
+        "b74454a8e54a9589" "4c56caf53217cbbd" "2071876303b4dbc5" "d67a3dd171d8ee38",  # pragma: allowlist secret
+        # Sheriff 26-467 bc25bf0d
+        "200385b955a20f0a" "554a9102249a8d70" "454e0fb2e6e16778" "8d7724b71c695368",  # pragma: allowlist secret
+        # County Planning 26-467 69671301
+        "fc73d1338bc8581d" "47bbf7ad0e0ccc83" "845de8dfafb3bf3d" "cce7579c6ec46396",  # pragma: allowlist secret
+        # Sheriff 26-348 352909f4
+        "2d51992266c02c26" "1d9ee60d72798ca5" "da26e23cb34cacd6" "ddfd5c571037bc16",  # pragma: allowlist secret
+        # Cal Poly 80387fb0
+        "129763c2e7ed1c35" "a551d8c522887a00" "ca3d55af8a585edc" "ccf0787438afab76",  # pragma: allowlist secret
+    )),
+}
 
 
 class ApprovalQueueError(Exception):
@@ -382,6 +405,29 @@ def _delegated_proof(root, row, ap):
             "batch_sha256": grant["batch_sha256"]}
 
 
+def _draft_digest(root, row):
+    """sha256 of the approval payload of ``row`` at its current revision (what G's signature would sign), or None."""
+    try:
+        return hashlib.sha256(_payload(root, row, row["revision"])).hexdigest()
+    except (ApprovalQueueError, approval.ApprovalError):
+        return None
+
+
+def _delegated_draft_proof(root, row, ap):
+    """The evidence of a correspondence draft approved for Drafts placement on G's chat approval (AGE-746,
+    ``delegate_drafts``), or None (never approved): an empty signature, no phone or choice, and a payload digest of this
+    very row at the approved revision that is pinned for the named reference (APPROVED_DRAFTS)."""
+    grant = ap.get(DELEGATION)
+    if not (row["kind"] == CORRESPONDENCE and ap["signature"] == "" and PHONE_FIELD not in ap and "choice" not in ap
+            and isinstance(grant, dict) and set(grant) == {"reference", "payload_sha256"}
+            and isinstance(grant["reference"], str) and isinstance(grant["payload_sha256"], str)
+            and grant["payload_sha256"] in APPROVED_DRAFTS.get(grant["reference"], ())
+            and _draft_digest(root, row) == grant["payload_sha256"]):
+        return None
+    return {"signed_revision": ap["signed_revision"], "project": ap["project"], "delegation": grant["reference"],
+            "payload_sha256": grant["payload_sha256"]}
+
+
 def _fold(root, raw, verify=True):
     rows = {}
     if not raw:
@@ -441,8 +487,8 @@ def _fold(root, raw, verify=True):
             tie = row["kind"] == draft_templates.MESSAGE_LINK
             bound = ap.get("choice")  # a tie approval is valid only for the choice it recorded; a legacy one has none
             proof = None
-            if verify and DELEGATION in ap:  # AGE-2432: G's batch approval, no signature (an older reader: unverified)
-                proof = _delegated_proof(root, row, ap)
+            if verify and DELEGATION in ap:  # AGE-2432 ties / AGE-746 drafts: G's chat approval, no signature
+                proof = _delegated_proof(root, row, ap) or _delegated_draft_proof(root, row, ap)
                 valid = proof is not None
             elif verify and (isinstance(bound, str) if tie else "choice" not in ap):
                 try:
@@ -802,6 +848,45 @@ def delegate_ties(root, digest, value, actor):
         return len(todo)
 
 
+def delegate_drafts(root, reference, actor):
+    """Approve, for placement as UNSENT Drafts only, the correspondence drafts G approved in one chat message (AGE-746,
+    G 12-10: "Approve all. You can create drafts in the outbound folder and I'll send when ready").
+
+    All or nothing: each payload digest pinned for ``reference`` in APPROVED_DRAFTS must belong to exactly one
+    correspondence draft at its current revision that is either still pending and never approved, or already approved by
+    this reference; otherwise (an edit, a rejection, a missing or duplicate row) nothing is written. Each approval is an
+    ``approve`` event with an empty signature and a proof naming the reference and the payload digest, which the fold
+    re-derives from the row (an older reader sees an unverified approval). Nothing is sent: mail_send still needs G's
+    outbox signature. An exact replay approves nothing. Returns the number approved now."""
+    label = _label(actor)
+    pinned = APPROVED_DRAFTS.get(reference) if isinstance(reference, str) else None
+    _need(pinned is not None, "delegation_unapproved")
+    with _Store(root, True) as store:
+        rows = _fold(root, store.raw())
+        seen, todo = {}, []
+        for row in rows.values():
+            if row["kind"] != CORRESPONDENCE:
+                continue
+            proof = row.get("approval_evidence") or {}
+            done = row["status"] == "approved" and proof.get("delegation") == reference
+            digest = proof.get("payload_sha256") if done else _draft_digest(root, row)
+            if digest not in pinned:
+                continue
+            _need(digest not in seen, "delegation_invalid")
+            seen[digest] = row
+            if done:
+                continue  # approved by this reference already (its revision has moved on by one)
+            _guard_recorded(row)
+            _need(row["status"] == "pending", "invalid_transition")
+            todo.append((row, digest))
+        _need(set(seen) == set(pinned), "stale_revision")
+        for row, digest in todo:
+            proof = {"signed_revision": row["revision"], "project": _project_id(root), "principal": label, "signature": "",
+                     DELEGATION: {"reference": reference, "payload_sha256": digest}}
+            store.append([_event("approve", row["id"], row["revision"] + 1, label, approval=proof)])
+        return len(todo)
+
+
 def _read_input(path, cap):
     """Bounded nonblocking read of one regular input file (source, body or signature): cap + 1 bytes at most."""
     try:
@@ -1006,9 +1091,16 @@ def main():
             p.add_argument("--reason", required=True)
         if name == "edit":
             p.add_argument("--body-file", required=True)
+    p = sub.add_parser("delegate-drafts", help="approve, for Drafts placement only, the correspondence drafts pinned "
+                                               "for one G chat approval (APPROVED_DRAFTS); sends nothing")
+    p.add_argument("--project", required=True)
+    p.add_argument("--reference", required=True, help="G's approving message, ISSUE-n#comment-uuid")
+    p.add_argument("--actor", required=True)
     args = parser.parse_args()
     try:
-        if args.action == "list":
+        if args.action == "delegate-drafts":
+            print(json.dumps({"approved": delegate_drafts(args.project, args.reference, args.actor)}))
+        elif args.action == "list":
             rows = load_queue(args.project)
             print(json.dumps([r for r in rows if not args.status or r["status"] == args.status], indent=1,
                              ensure_ascii=False))
