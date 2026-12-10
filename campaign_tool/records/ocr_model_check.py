@@ -1,17 +1,19 @@
 """Model-checked OCR pages (AGE-2698; G 12-10 card A: "let a model check the pages; it confirms only clear matches and sends
 me any doubtful page").
 
-``prepare`` renders each page of one pinned scope (``ocr_review.MODEL_CHECK_SCOPES``) from its original PDF with ``pdftoppm``
-at 150 dpi and writes, into a new private directory, the page image, the exact OCR text the console export holds for it and
-``checks.json``: page id, derivative hash, confidence, image and text hashes, and an empty verdict. A vision model then
+``prepare`` renders each waiting page of one pinned scope (``ocr_review.MODEL_CHECK_SCOPES``) from its original PDF with
+``pdftoppm`` at 150 dpi and writes, into a new private directory, the page image, the exact OCR text the console export
+holds for it and ``checks.json``: page id, derivative hash, confidence, image and text hashes, and an empty verdict; a pinned
+page that is already decided or not in the export's capped list is listed as skipped. A vision model then
 compares each image with its text and fills ``verdict`` (``MATCH`` or ``DOUBT``) and a one-line ``reason``, and the
 top-level ``model`` name; this module calls no model.
 
 ``record`` (a dry run unless ``--apply``) journals ``ocr_confirm`` for every MATCH page as actor ``model:<model>/<scope>``,
-exactly like the console's Confirm button, and lists each DOUBT page for G. It refuses a page outside the scope, one that
-is no longer waiting in the pinned export, one whose derivative, confidence or text changed since ``prepare``, and one whose
-image file changed. The next ``records decisions-apply`` marks the page with ``ocr_review.MODEL_LABEL``, never a person's
-label. Nothing is rejected by a model, sent or published.
+exactly like the console's Confirm button, and lists each DOUBT page for G. It checks every page before writing any
+journal line: malformed checks are refused whole, and it refuses a page outside the scope, one that is no longer waiting
+in the pinned export, one whose derivative, confidence or text changed since ``prepare``, and one whose image or text
+file (what the model was shown) changed. The next ``records decisions-apply`` marks the page with
+``ocr_review.MODEL_LABEL``, never a person's label. Nothing is rejected by a model, sent or published.
 """
 import argparse
 import hashlib
@@ -26,6 +28,7 @@ from . import console_journal as cj, console_ocr, console_snapshot as snap, ocr_
 SCHEMA = "ocr-model-check-v1"
 VERDICTS = ("MATCH", "DOUBT")
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}")
+SHA = re.compile(r"[0-9a-f]{64}")
 ROUTE = "ocr-model-check"
 DPI = "150"
 DESCRIPTION = "Model-checked OCR pages (AGE-2698): prepare page images and text, then journal the model's clear matches."
@@ -56,12 +59,13 @@ def prepare(export_root, scope, pdfs, out):
         raise ValueError("original_missing: " + ",".join(sorted(s[:12] for s in missing)))
     pin, rows = _rows(export_root)
     out.mkdir(mode=0o700)
-    checks = []
+    checks, skipped = [], []
     for sha, page in sorted(pages):
         ident = console_ocr.page_id(sha, page)
         row = rows.get(ident)
         if row is None or not _open(row) or not console_ocr.complete_text(row):
-            raise ValueError("page_not_waiting_with_full_text: " + ident)
+            skipped.append(ident)  # decided already, or not (yet) in the export's capped list: nothing to check now
+            continue
         stem = "%s-p%d" % (sha[:12], page)
         subprocess.run(["pdftoppm", "-r", DPI, "-png", "-singlefile", "-f", str(page), "-l", str(page),
                         str(originals[sha]), str(out / stem)], check=True, stdin=subprocess.DEVNULL)
@@ -70,7 +74,9 @@ def prepare(export_root, scope, pdfs, out):
         checks.append({"id": ident, "derivative_sha256": row["derivative_sha256"], "confidence": row["confidence"],
                        "image": stem + ".png", "image_sha256": _sha((out / (stem + ".png")).read_bytes()),
                        "text_sha256": _sha(text), "verdict": None, "reason": None})
-    doc = {"schema": SCHEMA, "scope": scope, "export_name": pin.name, "model": None, "pages": checks}
+    if not checks:
+        raise ValueError("no_page_waiting_with_full_text")
+    doc = {"schema": SCHEMA, "scope": scope, "export_name": pin.name, "model": None, "pages": checks, "skipped": skipped}
     (out / "checks.json").write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
     return doc
 
@@ -85,26 +91,39 @@ def _refusal(check, row, scope, folder):
         return "page_changed"
     if not console_ocr.complete_text(row) or _sha(row["text"].encode("utf-8")) != check["text_sha256"]:
         return "text_changed"
+    # The text file the model was given must still be the exported text, byte for byte.
+    text = folder / (Path(check["image"]).name[:-len(".png")] + ".txt")
+    if not text.is_file() or _sha(text.read_bytes()) != check["text_sha256"]:
+        return "text_file_changed"
     image = folder / Path(check["image"]).name
     if not image.is_file() or _sha(image.read_bytes()) != check["image_sha256"]:
         return "image_changed"
     return None
 
 
+def _valid(check):
+    """Every field ``record`` reads, checked for every page before anything is journaled."""
+    return (isinstance(check, dict) and check.get("verdict") in VERDICTS and isinstance(check.get("reason"), str)
+            and bool(check["reason"].strip()) and console_ocr.PAGE_ID.fullmatch(str(check.get("id"))) is not None
+            and all(isinstance(check.get(k), str) and SHA.fullmatch(check[k])
+                    for k in ("derivative_sha256", "image_sha256", "text_sha256"))
+            and "confidence" in check and (check["confidence"] is None or type(check["confidence"]) in (int, float))
+            and isinstance(check.get("image"), str) and check["image"].endswith(".png"))
+
+
 def record(checks_path, export_root, decisions_dir, apply=False):
-    """-> list of (outcome, page id, detail). Outcomes: JOURNALED / WOULD_JOURNAL / DOUBT / REFUSED."""
+    """-> list of (outcome, page id, detail). Outcomes: JOURNALED / WOULD_JOURNAL / DOUBT / REFUSED. Every page is decided
+    before the first journal line is written."""
     doc = json.loads(Path(checks_path).read_text())
     scope, model = doc.get("scope"), doc.get("model")
     if (doc.get("schema") != SCHEMA or scope not in ocr_review.MODEL_CHECK_SCOPES or not isinstance(model, str)
             or not MODEL.fullmatch(model) or not isinstance(doc.get("pages"), list)):
         raise ValueError("checks_invalid")
-    for check in doc["pages"]:
-        if (not isinstance(check, dict) or check.get("verdict") not in VERDICTS or not isinstance(check.get("reason"), str)
-                or not check["reason"].strip() or not console_ocr.PAGE_ID.fullmatch(str(check.get("id")))):
-            raise ValueError("checks_invalid")
+    if not all(_valid(check) for check in doc["pages"]):
+        raise ValueError("checks_invalid")
     pin, rows = _rows(export_root, decisions_dir)
     actor = "model:%s/%s" % (model, scope)
-    results = []
+    results, confirm = [], []
     for check in doc["pages"]:
         if check["verdict"] == "DOUBT":
             results.append(("DOUBT", check["id"], check["reason"]))
@@ -114,6 +133,8 @@ def record(checks_path, export_root, decisions_dir, apply=False):
         if row is None or code:
             results.append(("REFUSED", check["id"], code))
             continue
+        confirm.append((check, row))
+    for check, row in confirm:
         if apply:
             value = cj._canon({"confidence": row["confidence"], "derivative_sha256": row["derivative_sha256"]})
             cj.append(str(decisions_dir), pin, actor, ROUTE, "ocr_confirm", check["id"], None, value)
@@ -139,6 +160,8 @@ def main(argv=None):
         if args.command == "prepare":
             doc = prepare(args.export_root, args.scope, args.pdf, args.out)
             print("PREPARED %d pages from %s in %s" % (len(doc["pages"]), doc["export_name"], args.out))
+            for ident in doc["skipped"]:
+                print("SKIPPED %s not_waiting_with_full_text" % ident)
             return 0
         results = record(args.checks, args.export_root, args.decisions_dir, args.apply)
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, snap.SnapshotError,

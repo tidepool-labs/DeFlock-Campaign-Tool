@@ -88,6 +88,40 @@ class ModelCheck(base.OcrBase):
         self.assertIn("REFUSED %s image_changed" % self.id_b, out)
         self.assertEqual(self.lines(), [])
 
+    def test_the_text_file_the_model_was_shown_must_still_be_the_exported_text(self):
+        self.prepared({self.id_a: ("MATCH", "ok"), self.id_b: ("MATCH", "ok")})
+        text_a = self.out / ("%s-p1.txt" % self.sha_a[:12])
+        text_a.write_text("Alpha scan text: 13 cameras")  # the model would have matched other text
+        (self.out / ("%s-p1.txt" % self.sha_b[:12])).unlink()
+        code, out, _ = self.record("--apply")
+        self.assertEqual(code, 1)
+        self.assertIn("REFUSED %s text_file_changed" % self.id_a, out)
+        self.assertIn("REFUSED %s text_file_changed" % self.id_b, out)
+        self.assertEqual(self.lines(), [])
+
+    def test_a_malformed_later_page_refuses_the_whole_file_before_any_journal_line(self):
+        doc = self.prepared({self.id_a: ("MATCH", "ok"), self.id_b: ("MATCH", "ok")})
+        for field in ("derivative_sha256", "confidence", "text_sha256", "image", "image_sha256"):
+            pages = [dict(p) for p in doc["pages"]]
+            del pages[-1][field]  # the first page is a valid MATCH
+            (self.out / "checks.json").write_text(json.dumps({**doc, "pages": pages}))
+            code, _, err = self.record("--apply")
+            self.assertEqual((code, err.strip()), (1, "ocr_model_check_refused: checks_invalid"), field)
+            self.assertEqual(self.lines(), [], field)
+
+    def test_prepare_skips_a_pinned_page_the_export_does_not_list(self):
+        ocr_review.MODEL_CHECK_SCOPES[SCOPE] = ocr_review.MODEL_CHECK_SCOPES[SCOPE] | {(self.sha_a, 9)}
+        doc = self.prepared({self.id_a: ("MATCH", "ok"), self.id_b: ("DOUBT", "unsure")})
+        self.assertEqual(doc["skipped"], [self.sha_a + "-9"])
+        self.assertEqual(sorted(p["id"] for p in doc["pages"]), sorted([self.id_a, self.id_b]))
+        self.assertEqual(self.record("--apply")[0], 0)
+        self.assertEqual([e["target_id"] for e in self.lines()], [self.id_a])
+
+    def test_the_paso_robles_pin_is_the_73_pages_g_approved(self):
+        paso = ocr_review.MODEL_CHECK_SCOPES["AGE-2698-PASO"]
+        self.assertEqual((len(paso), len({sha for sha, _ in paso})), (73, 25))
+        self.assertFalse(paso & ocr_review.MODEL_CHECK_SCOPES["AGE-2698"])
+
     def test_a_page_outside_the_pinned_scope_is_refused_by_the_writer_and_by_apply(self):
         self.prepared({self.id_a: ("MATCH", "ok"), self.id_b: ("MATCH", "ok")})
         ocr_review.MODEL_CHECK_SCOPES[SCOPE] = frozenset({(self.sha_a, 1)})

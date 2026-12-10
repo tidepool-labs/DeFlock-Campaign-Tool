@@ -23,9 +23,40 @@ MODEL_LABEL = 'model-checked-g1210'
 # Originals by sha256 (document hashes, not credentials): SLO County PW ENC20250333_ISSUED.pdf and its amended copy.
 _ISSUED = '15306c7d93411cbb29227cff07b76952beaf62bf4d576dd623492b7d39da4b4f'  # pragma: allowlist secret
 _AMENDED = '5663c66eb3a705461f2192737c2307aa51d25f59786bc51dc8c18f593b79b050'  # pragma: allowlist secret
+# Originals by sha256 (document hashes, not credentials) -> pages: the Paso Robles PD 26-310 production.
+_PASO_26_310 = {
+    '04cd493ae4b83b5ee362107f3656870899a3d39292d75fccc3e095012aa8c2ed': (1, 2, 3),  # pragma: allowlist secret
+    '05f7ade2ef8f7c97e399dc910789a074a106d175a4bdca2b4f4bb4533ae6313f': (1, 2, 3),  # pragma: allowlist secret
+    '0f0717c484be30fb8f35c49f68c7297cc646ae3721cf7b14362dcbc996de9602': (1, 2, 3),  # pragma: allowlist secret
+    '1660f7103ae465af37502743ce29370f4445e11b219cf594f41557cb15e5728b': (1, 2, 3),  # pragma: allowlist secret
+    '1e9c355411617df05dcde09e1a18fb187bfa60a238a474309a651de356305dc2': (1, 2, 3),  # pragma: allowlist secret
+    '29331b600e8952b3ab5e168091339bb0212f79f5135142de45e5c72e70dfe348': (1, 2, 3),  # pragma: allowlist secret
+    '3e175908d18dfb7272b01c2e83583980d75b113bef6d76f317c3a9f33e484a6d': (1, 2, 3),  # pragma: allowlist secret
+    '415fbda8589bf23018d2fe9bc456e848e28297048fca7ec10b0bd392d5c508ed': (1, 2, 3),  # pragma: allowlist secret
+    '43a8ff001642eeaa205615dd6955bb360ff1e2985df2927cd882198c63c8c84d': (1, 2, 3),  # pragma: allowlist secret
+    '62bd9ff95a8a2d78915f1dbd9e8849233bf899ce521c1794a8e7a8f1c7fda5bd': (1, 2, 3),  # pragma: allowlist secret
+    '681ff89de4615393c6a777a5cd8e3a414c7870f017e1145b90e31b73071edb92': (1, 2, 3),  # pragma: allowlist secret
+    '68f8e6b489f53430759aabea0003f54d7a66a4f3af6f8bfaa24b75c5ae8c9a1f': (1, 2, 3),  # pragma: allowlist secret
+    '743023c111016315b52bb32204ce524bdc0b33a92158d4db5581073ba7c67267': (1, 2, 3),  # pragma: allowlist secret
+    '82ad55dde54e3169d54a356e19f0f8c1e8db9ef2c3915d4eee016cfe6c795873': (1, 2, 3),  # pragma: allowlist secret
+    '8980833da1ea0fef28b225489e3c5a4685e119905b7c4d11378a188c65a3c460': (1, 2, 3),  # pragma: allowlist secret
+    '8c8382a15c3ae38e6b9ade624be72defe7d7542f1d6dcf068ea28d01614e3372': (1, 2, 3),  # pragma: allowlist secret
+    'a879b1ce7718d3636911cdc114d99d088edc398f3e20d9b2a4737870ad3434f2': (1, 2, 3),  # pragma: allowlist secret
+    'af4fd3542fd83feec371587c567c7e0b5b52d76de68a997a8ceb9810e1029f23': (1, 2, 3),  # pragma: allowlist secret
+    'b77d7d6c9e54067d6e1878f4eff9dfebbc46fe0a3059f2e8c292f0f02708f87f': (1, 2, 3),  # pragma: allowlist secret
+    'd70f753081355a070bb328bb505cc125ea5687a96d2cdd3225afaee080cfb074': (1,),  # pragma: allowlist secret
+    'd7eca1a10d85b0d3e9128ecae67e2cdf14f95b717fbb82f6307930df503e9b78': (1, 2, 3),  # pragma: allowlist secret
+    'e61fa88f88391b1c3e217d5c0d051a73172d468f3e137c76eed61359c7566751': (1, 2, 3),  # pragma: allowlist secret
+    'ec6036476aa8ef83ea93392915fe2d08149fb6eee6fd12972fa438796e8dd7c3': (1, 2, 3),  # pragma: allowlist secret
+    'ed4c96e57a72febcfe294e2f8c3cfc9e985b59432da156a02b2280b757f56717': (1, 2, 3),  # pragma: allowlist secret
+    'f5ba1c64ab01f59f9720aec8d70bc8b14e815897e1318822363c0ae81793e964': (1, 2, 3),  # pragma: allowlist secret
+}
 MODEL_CHECK_SCOPES = {
     'AGE-2698': frozenset([(_ISSUED, p) for p in (1, 10, 27, 31, 32, 34, 36)]
                           + [(_AMENDED, p) for p in (1, 2, 9, 26, 31, 32, 34, 36)]),
+    # G 12-10 08:1x (AGE-2698): "Yes: the same model check for the 73 Paso Robles pages too" - the Paso Robles PD 26-310
+    # production pages listed for G in reports/pilot/deflock/G-OCR-PASO-26-310.md.
+    'AGE-2698-PASO': frozenset((sha, p) for sha, pages in _PASO_26_310.items() for p in pages),
 }
 
 
