@@ -129,6 +129,55 @@ def _utc(value):
     return parsed.astimezone(timezone.utc)
 
 
+IMAP_INTERNALDATE = "%d-%b-%Y %H:%M:%S %z"  # RFC 3501 date-time, e.g. "02-Nov-2026 10:00:00 -0800"
+MAX_MAIL_RECEIPT_BYTES = 1024 * 1024  # the canonical mail verification receipt bound
+
+
+def _receipt_internaldate(processing, evidence):
+    """AGE-894: the exporter-declared mailbox time of one verified mail occurrence, or None.
+
+    The live mail exporter declares `internaldate` in IMAP form, which the canonical mail row keeps as NULL (it
+    accepts ISO only), so every mail item fell back to its acquisition time. Read the same declaration from the
+    occurrence's content-addressed verification receipt copy (hash-pinned, inside this project's intake); a receipt
+    that is missing, elsewhere, changed or undated gives None. The canonical row is never rewritten.
+    """
+    try:
+        evidence = decode(evidence)
+        digest = evidence.get("receipt_sha256")
+        path = Path(processing) / "intake" / "verification-receipts" / str(digest)
+        if not is_hash(digest) or evidence.get("verification_receipt_path") != str(path):
+            return None
+        value = decode(read_pinned(path, digest, MAX_MAIL_RECEIPT_BYTES)).get("internaldate")
+    except (OSError, ValueError, TypeError, AttributeError, UnicodeError, RecursionError):
+        return None
+    when = _utc(value)
+    if when is None and isinstance(value, str) and len(value) <= 64:
+        try:
+            when = datetime.strptime(value, IMAP_INTERNALDATE).astimezone(timezone.utc)
+        except ValueError:
+            return None
+    return when
+
+
+def mail_received_times(db, processing=None):
+    """{eml sha256: [utc instants]}: each canonical mail row's received_at; for a row without one (AGE-894), the time
+    its verified export receipt declares. Without `processing` only the canonical rows count (the earlier behavior)."""
+    times, undated = {}, set()
+    for row in _rows(db, "SELECT eml_sha256,received_at FROM mail_messages ORDER BY id"):
+        subject, when = row[0], _utc(row[1])
+        if subject and when is not None:
+            times.setdefault(subject, []).append(when)
+        elif subject:
+            undated.add(subject)
+    for subject in sorted(undated - set(times)) if processing is not None else ():
+        found = [t for (evidence,) in _rows(db, "SELECT evidence FROM occurrences WHERE original_sha256=? AND kind='mail' "
+                                                "AND acquisition_method='verified_mail_export' ORDER BY id", (subject,))
+                 if (t := _receipt_internaldate(processing, evidence)) is not None]
+        if found:
+            times[subject] = found
+    return times
+
+
 def _date_from_text(text, anchor):
     match = re.fullmatch(r"([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?", text.strip())
     if match is None:
@@ -405,11 +454,7 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
     if not needed <= tables:
         report["diagnostics"].append("inventory_tables_unavailable")
         return report
-    mail_times = {}
-    for row in _rows(db, "SELECT eml_sha256,received_at FROM mail_messages ORDER BY id"):
-        when = _utc(row["received_at"])
-        if when is not None and row["eml_sha256"]:
-            mail_times.setdefault(row["eml_sha256"], []).append(when)
+    mail_times = mail_received_times(db, processing)
     occurrences = {}
     for row in _rows(db, "SELECT id,original_sha256,parent_occurrence_id,acquired_at,kind,acquisition_method "
                          "FROM occurrences ORDER BY id"):

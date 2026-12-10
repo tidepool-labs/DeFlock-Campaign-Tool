@@ -1,5 +1,6 @@
 """Received-item classification and cited comparison projection (synthetic only)."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -241,6 +242,66 @@ class ReceivedItemsTests(unittest.TestCase):
         with store.ledger(self.database) as con:
             con.execute("INSERT INTO occurrences VALUES(?,?,?,?,?,?,?,?)", (oid, subject, kind, "synthetic", None, None, method, "{}"))
             con.commit()
+
+    def verified_mail(self, subject, internaldate, *, parent=None, tamper=False, elsewhere=False):
+        """A canonical mail row with NULL received_at plus its verified occurrence and receipt copy (AGE-894)."""
+        root = self.processing / "intake" / "verification-receipts"
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        raw = json.dumps({"internaldate": internaldate, "uid": self.serial}).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        path = root / digest
+        path.write_bytes(raw + (b" " if tamper else b""))
+        os.chmod(path, 0o400)
+        evidence = {"receipt_sha256": digest, "verification_receipt_path": str(path) + ("x" if elsewhere else "")}
+        oid = "m-" + subject[:8]
+        with store.ledger(self.database) as con:
+            if parent is None:
+                self.serial += 1
+                con.execute("INSERT INTO mail_messages VALUES(?,?,?,?,?,?,?,?,?,?)",
+                            (oid, "acct", "INBOX", 1, self.serial, None, subject, "{}", None, "verified"))
+                con.execute("INSERT INTO occurrences VALUES(?,?,?,?,?,?,?,?)",
+                            (oid, subject, "mail", "synthetic", None, "2026-12-08T20:00:00+00:00", "verified_mail_export",
+                             json.dumps(evidence)))
+            else:
+                con.execute("INSERT INTO occurrences VALUES(?,?,?,?,?,?,?,?)",
+                            ("a-" + subject[:8], subject, "attachment", "synthetic", "m-" + parent[:8],
+                             "2026-12-08T20:00:00+00:00", "verified_mail_export", json.dumps(evidence)))
+            con.commit()
+
+    def test_imap_internaldate_from_the_verified_receipt_not_the_acquisition_time(self):
+        # AGE-894: the live exporter writes IMAP INTERNALDATE, so every canonical mail row has received_at NULL.
+        cal, _ = self.document(CALTRANS, "caltrans")
+        self.verified_mail(cal, "02-Nov-2026 10:00:00 -0800")
+        child, _ = self.document(["Encroachment permit, nothing actionable."], "caltrans")
+        self.verified_mail(child, "02-Nov-2026 10:00:00 -0800", parent=cal)
+        iso, _ = self.document(["Encroachment permit, page one."], "caltrans")
+        self.verified_mail(iso, "2026-11-03T09:30:00Z")
+        changed, _ = self.document(["Encroachment permit, changed receipt."], "caltrans")
+        self.verified_mail(changed, "02-Nov-2026 10:00:00 -0800", tamper=True)
+        moved, _ = self.document(["Encroachment permit, receipt elsewhere."], "caltrans")
+        self.verified_mail(moved, "02-Nov-2026 10:00:00 -0800", elsewhere=True)
+        undated, _ = self.document(["Encroachment permit, no declared time."], "caltrans")
+        self.verified_mail(undated, None)
+        report = self.collect()
+        got = {s: (self.item(report, s)["received_at"], self.item(report, s)["received_at_source"])
+               for s in (cal, child, iso, changed, moved, undated)}
+        self.assertEqual(got[cal], ("2026-11-02T18:00:00Z", "mail_received_at"))
+        self.assertEqual(got[child], ("2026-11-02T18:00:00Z", "parent_mail_received_at"))
+        self.assertEqual(got[iso], ("2026-11-03T09:30:00Z", "mail_received_at"))
+        for s in (changed, moved, undated):  # unverifiable or undated: the acquisition time, never a guess
+            self.assertEqual(got[s], ("2026-12-08T20:00:00Z", "occurrence_acquired_at"))
+        # The stated deadline's year is inferred from the agency's mail time, as for a dated canonical row.
+        self.assertEqual([d["date"] for d in self.item(report, cal)["deadlines"]], ["2026-11-30"])
+        with store.ledger(self.database) as con:  # the canonical rows are never rewritten
+            self.assertEqual({r[0] for r in con.execute("SELECT received_at FROM mail_messages")}, {None})
+        # The tie evidence reads the same day (link_evidence.received_day); without the project only canonical rows count.
+        from campaign_tool.records.outcomes import link_evidence
+        with run_stages.snapshot_ro(self.database) as con:
+            times = ri.mail_received_times(con, self.processing)
+            self.assertEqual(set(times), {cal, iso})
+            self.assertEqual(link_evidence.received_day(con, child, times), "2026-11-02")
+            self.assertEqual(link_evidence.received_day(con, child), "2026-12-08")
+            self.assertEqual(ri.mail_received_times(con), {})
 
     def test_release_provenance_from_portal_or_document_drop_never_mail(self):
         # AGE-743: provenance only, from occurrence rows; the classification and every other field are unchanged.
