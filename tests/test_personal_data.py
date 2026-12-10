@@ -1137,7 +1137,7 @@ MODULE_FUNCTIONS = {
     'records.intake.mail_delta': ('import_receipt', 'stage_source',),
     'records.intake.mail_wire': ('store',),
     'records.admin_panel': ('_Handler._send', '_load_system', 'main', 'write_snapshot',),  # loopback panel: snapshot file + response bytes, owner-only; sends nothing
-    'records.approval_queue': ('_Store.append', '_open_file', 'main',),  # approvals/queue.jsonl drafts; sends nothing
+    'records.approval_queue': ('_Store.append', '_open_file', '_write_all', 'main',),  # approvals/queue.jsonl drafts (+ mail-drafts.jsonl via _write_all, all or nothing); sends nothing
     'records.model_advice': ('_write', 'main', 'write_run_model_advice',),  # private shadow advice files; no item text
     'records.intake.repair_intake': ('run',),
     'records.intake.scope_quarantine': ('quarantine',),
