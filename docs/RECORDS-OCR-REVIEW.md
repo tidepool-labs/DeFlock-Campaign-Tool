@@ -61,6 +61,12 @@ and `reviews.jsonl` are never changed. The page then counts as usable
 page instead of its OCR. The console page shows "Model-corrected (G-authorized
 12-10)", the corrected text, both models, and the original OCR text, kept
 unchanged. A damaged corrections file fails closed like a broken review chain.
+The cited-page view (`/page`) and the document page show the same page as
+model-corrected, with the corrected text and hash the analysis reads. A
+correction that no longer binds (the page's confidence or derivative changed)
+counts as a decision: the page reverts to its OCR text and state, and the
+analysis export refuses the record (`TEXT_NOT_READY`) even when an older manifest
+says `text_reviewed`.
 An engine without this code ignores the file, so the page stays held.
 
 ## Commands (authorized private project only)

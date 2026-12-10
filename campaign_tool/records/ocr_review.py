@@ -141,6 +141,21 @@ def corrected_text(row, reviews):
     return next((r['corrected_text'] for r in read_corrections(reviews) if binding(r) == binding(row)), None)
 
 
+def bound_corrections(db, reviews, keys):
+    """{(original_sha256, page_no): correction row} for the waiting pages among ``keys`` that page_use_allowed reads as
+    model_corrected: a verified correction binds the current page and no person's review does. The review and
+    correction files are read only when a key is a waiting page; a broken chain raises."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_state'").fetchone():
+        return {}  # an older ledger without page rows has nothing waiting
+    waiting = [p for p in pages(db) if (p['original_sha256'], p['page_no']) in keys]
+    if not waiting:
+        return {}
+    reviewed = {binding(r) for r in read_reviews(reviews)}
+    fixes = {binding(r): r for r in read_corrections(reviews)}
+    return {(p['original_sha256'], p['page_no']): fixes[binding(p)] for p in waiting
+            if binding(p) in fixes and binding(p) not in reviewed}
+
+
 def canonical(value):
     return (json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()
 

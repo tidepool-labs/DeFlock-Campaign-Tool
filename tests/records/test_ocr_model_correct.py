@@ -5,11 +5,15 @@ Protects: only a correction a different model verified is journaled and applied;
 for that page while the OCR text and reviews.jsonl stay as they were; a DOUBT after correction is never journaled; a
 same-model (or same-session) verifier is refused at every step; a page outside G's pin is refused at apply.
 """
+import hashlib
 import json
 import sqlite3
 
 from campaign_tool.records import analysis_export as ae
-from campaign_tool.records import console_journal, console_ocr, ocr_model_check as omc, ocr_review, run_stages
+from campaign_tool.records import console_cited_pages, console_journal, console_ocr, ocr_model_check as omc, ocr_review
+from campaign_tool.records import console_page_document as cpd, run_stages
+from campaign_tool.records.extraction_routes import OCR_METHOD
+from campaign_tool.records.ledger import store
 from tests.records import test_ocr_model_check as base
 
 CORRECTED_B = "Bravo scan text: retention 30 days\nPage 1 of 1"
@@ -130,6 +134,77 @@ class ModelCorrect(base.ModelCheckBase):
             with self.assertRaises(ocr_review.ChainBroken):
                 ocr_review.pending(db, self.reviews)
         self.assertEqual(console_ocr.model(self.live)["code"], "ocr_review_chain_broken")
+        self.cite_b()  # the cited-page view refuses too, never shows the OCR text as pending
+        self.assertEqual(console_cited_pages.read(self.live, base.base.RUN2),
+                         {"state": "unavailable", "code": "ocr_review_chain_broken"})
+
+    def applied(self):
+        self.assertEqual(self.corrected(("MATCH", "ok"))[0], 0)
+        self.assertEqual(self.record_corrections("--apply")[0], 0)
+        self.assertEqual(self.apply_journal(), ["APPLIED"])
+
+    def set_confidence(self, value):
+        with store.ledger(self.database) as con:
+            con.execute("UPDATE page_state SET confidence=? WHERE original_sha256=?", (value, self.sha_b))
+            con.commit()
+
+    def cite_b(self):
+        """Same-run citations of page 1 of B, on producer-shaped received items (each with its deadlines list)."""
+        path = self.live / "run-outputs" / base.base.RUN2 / "outcomes" / "received-items.json"
+        doc = json.loads(path.read_text())
+        doc["items"] = [dict(item, deadlines=[]) for item in doc["items"]]
+        path.write_text(json.dumps(doc))
+        self.write_citations(base.base.RUN2, self.sha_b)
+
+    def test_a_correction_that_no_longer_binds_never_exports_text_even_for_a_ready_manifest(self):
+        # protects: a `text_reviewed` manifest made while the correction bound must not export the OCR (or the old
+        # corrected) text once the page's confidence changed: the correction that no longer binds counts as a decision.
+        self.applied()
+        self.assertEqual(self.analysis(self.sha_b, "run_20261110T160001Z_bbbbbbbb")[0::2], ("text_reviewed", None))
+        self.set_confidence(50.0)
+        with run_stages.ledger_ro(self.processing) as db:
+            db.row_factory = sqlite3.Row
+            for state in ("text_reviewed", "ocr_flagged"):
+                self.assertEqual(ae._text(db, self.processing, self.sha_b, state), (None, None, "TEXT_NOT_READY"), state)
+        self.set_confidence(None)
+        with run_stages.ledger_ro(self.processing) as db:  # bound again: the corrected text is exported once more
+            db.row_factory = sqlite3.Row
+            self.assertEqual(ae._text(db, self.processing, self.sha_b, "text_reviewed"),
+                             (("[[PAGE 1]]\n%s\n" % CORRECTED_B).encode(), 1, None))
+
+    def test_the_cited_page_view_shows_the_corrected_text_the_analysis_reads_live_and_exported(self):
+        # protects: /page shows a cited corrected page as model-corrected with the same bound text and hash the analysis
+        # export uses, never the OCR unit marked pending; the live projection and the pinned export agree.
+        self.cite_b()
+        ocr_b = ("not_applicable", "Bravo scan text: retention 30 days")  # this fixture's page manifest names no OCR method
+        (row,) = console_cited_pages.read(self.live, base.base.RUN2)["pages"]
+        self.assertEqual((row["review_state"], row["text"]), ocr_b)
+        self.applied()
+        live = console_cited_pages.read(self.live, base.base.RUN2)
+        (row,) = live["pages"]
+        digest = hashlib.sha256(CORRECTED_B.encode()).hexdigest()
+        self.assertEqual((row["review_state"], row["text"], row["text_sha256"], row["route"]),
+                         ("model_corrected", CORRECTED_B, digest, "ocr"))
+        self.assertIs(console_cited_pages.validate(live, base.base.RUN2), live)
+        _, body, _ = self.analysis(self.sha_b, "run_20261110T160001Z_bbbbbbbb")
+        self.assertEqual(body, "[[PAGE 1]]\n%s\n" % row["text"])  # the same text the analysis reads
+        self.make_export(base.base.RUN2)
+        pinned = json.loads((self.root / "current" / "console-model" / "cited-pages.json").read_text())
+        self.assertEqual(pinned, live)
+        page = self.get("/page?doc=%s&p=1" % self.sha_b[:12])
+        for text in ("Model-corrected (G-authorized 12-10)", "Page 1 of 1"):
+            self.assertIn(text, page)
+        self.assertNotIn("Awaiting review", page)
+        with run_stages.ledger_ro(self.processing) as db:  # the document page's OCR list (live and exported) names it too
+            (waiting,) = [p for p in ocr_review.pages(db) if p["original_sha256"] == self.sha_b]
+        listed = cpd._live_ocr_rows(self.live, self.sha_b, [(1, OCR_METHOD, "partial", None, 1, waiting["confidence"],
+                                                             waiting["derivative_sha256"])])
+        self.assertEqual([r["state"] for r in listed["rows"]], ["corrected"])
+        self.assertEqual((self.model_row(self.id_b)["state"], cpd.OCR_REVIEW["corrected"]),
+                         ("corrected", "Model-corrected (G-authorized 12-10)"))
+        self.set_confidence(50.0)  # no longer bound: the current OCR text again
+        (row,) = console_cited_pages.read(self.live, base.base.RUN2)["pages"]
+        self.assertEqual((row["review_state"], row["text"]), ocr_b)
 
 
 if __name__ == "__main__":

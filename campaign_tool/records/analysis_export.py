@@ -123,16 +123,17 @@ def _flagged_pages(db, processing, digest, strict):
 
     Every current review-required OCR page goes through ocr_review.page_use_allowed against the read-only snapshot and the
     exact review bindings. A rejected page, a broken review chain or an unreadable review file denies the record, and so does
-    a page whose earlier decision no longer binds (changed confidence or derivative). A page that was never reviewed and is
-    under 80 or has no confidence denies it when the manifest claims `ocr_flagged` (strict); a `text_reviewed` manifest from
-    the same outputs run keeps its own claim for such a page, as before this policy was wired.
+    a page whose earlier decision or model correction no longer binds (changed confidence or derivative). A page that was
+    never reviewed and is under 80 or has no confidence denies it when the manifest claims `ocr_flagged` (strict); a
+    `text_reviewed` manifest from the same outputs run keeps its own claim for such a page, as before this policy was wired.
     """
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_state'").fetchone():
         return set()  # an older ledger without page rows has nothing to review
     reviews = processing.parent / "ocr-review-v1" / "reviews.jsonl"
     flagged = set()
     try:
-        decided = {(r["original_sha256"], r["page_no"]) for r in ocr_review.read_reviews(reviews)}
+        decided = {(r["original_sha256"], r["page_no"])
+                   for r in ocr_review.read_reviews(reviews) + ocr_review.read_corrections(reviews)}  # AGE-2758
         for page in ocr_review.pages(db):
             if page["original_sha256"] != digest:
                 continue
