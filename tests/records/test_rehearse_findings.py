@@ -247,8 +247,13 @@ class C1Steps(Base):
             self.failed("analysis_sync", "FINDINGS_RECEIVE_REFUSED")
 
     def test_c1_a_pending_pair_fails_analysis_sync(self):
-        """C1: a run x agency pair left pending (no matching profile) fails analysis_sync with FINDINGS_SYNC_PENDING."""
-        with mock.patch.object(analysis_bridge, "_slug", return_value=None):
+        """C1: a run x agency pair not synced (agency has no profile yet) fails analysis_sync with FINDINGS_SYNC_PENDING."""
+        with mock.patch.object(analysis_bridge, "_slug", return_value=(None, analysis_bridge.UNENROLLED)):
+            self.failed("analysis_sync", "FINDINGS_SYNC_PENDING")
+
+    def test_c1_an_invalid_profile_fails_analysis_sync(self):
+        """C1: a pair whose profile is damaged (PROFILE_INVALID) also fails analysis_sync with FINDINGS_SYNC_PENDING."""
+        with mock.patch.object(analysis_bridge, "_slug", return_value=(None, "PROFILE_INVALID")):
             self.failed("analysis_sync", "FINDINGS_SYNC_PENDING")
 
     def test_c1_a_refused_import_proposes_nothing(self):
