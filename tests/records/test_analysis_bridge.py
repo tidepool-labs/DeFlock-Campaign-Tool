@@ -185,18 +185,24 @@ class AnalysisBridgeTests(unittest.TestCase):
         self.assertEqual(self.sync("--pending")[1].split(), [R1, AGX, "PROFILE_MISSING", R2, AGY, "TEXT_CONFLICT"])
 
     def test_a_damaged_profile_is_not_unenrolled_and_still_exits_1(self):
-        # Only a genuinely absent enrolment exits 0: a matching profile with a bad slug/file name, or an unreadable profile
-        # file that could be the agency's, fails the replay so a broken enrolment is never reported as success.
+        # Only a genuinely absent enrolment exits 0: a matching profile with a bad slug/file name, or a profile file that is
+        # unreadable or lacks a valid records_agency_id (it could be the agency's), fails the replay so a broken enrolment
+        # is never reported as success.
         self.record(R1, AGX, "rqx")
         self.assertEqual(self.receive()[0], 0)
         profiles = self.root / "profiles"
         self.profile(AGX)
         path = profiles / (SLUG[AGX] + ".json")
-        path.write_text(json.dumps(dict(json.loads(path.read_text()), slug="other-slug")))
-        for broken in ("slug", "unreadable"):
+        good = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(good, slug="other-slug")))
+        damaged = {"no-agency-id": {k: v for k, v in good.items() if k != "records_agency_id"},
+                   "bad-agency-id": dict(good, records_agency_id=7), "blank-agency-id": dict(good, records_agency_id="")}
+        for broken in ("slug", "unreadable") + tuple(damaged):
             if broken == "unreadable":
                 path.unlink()
                 (profiles / "broken.json").write_text("{not json")
+            elif broken in damaged:
+                (profiles / "broken.json").write_text(json.dumps(damaged[broken]))
             rc, out, _ = self.sync()
             self.assertEqual(rc, 1, broken)
             self.assertIn("SYNC %s %s PROFILE_INVALID" % (R1, AGX), out)

@@ -196,18 +196,20 @@ def receive(root, found):
 
 def _slug(root, agency):
     """-> (slug, None) for the profile whose records_agency_id is agency; (None, UNENROLLED) only when every profile file
-    reads as an object and none names agency; (None, "PROFILE_INVALID") when the matching profile has a bad slug or file
-    name, or some profile file is unreadable (it could be this agency's), so a damaged enrolment still fails the replay."""
+    reads as an object with a valid records_agency_id and none names agency; (None, "PROFILE_INVALID") when the matching
+    profile has a bad slug or file name, or some profile file is unreadable or lacks a valid records_agency_id (it could be
+    this agency's), so a damaged enrolment still fails the replay."""
     unreadable = False
     for path in sorted((root / "profiles").glob("*.json")) if (root / "profiles").is_dir() else []:
         try:
             profile = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             profile = None
-        if not isinstance(profile, dict):
+        owner = profile.get("records_agency_id") if isinstance(profile, dict) else None
+        if not (isinstance(owner, str) and ac.AGENCY_ID.fullmatch(owner)):
             unreadable = True
             continue
-        if profile.get("records_agency_id") == agency:
+        if owner == agency:
             slug = profile.get("slug")
             ok = isinstance(slug, str) and ac.SLUG.fullmatch(slug) and path.name == slug + ".json"
             return (slug, None) if ok else (None, "PROFILE_INVALID")
