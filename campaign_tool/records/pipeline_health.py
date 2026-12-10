@@ -294,9 +294,10 @@ def _notify(target_dir, limits, now):
 
 
 def _coded_document_gaps(result, report, *, snapshot):
-    # A partial run also maps to 'gaps'. Never downgrade it, or use an unrelated report.
+    # A partial run also maps to 'gaps'. Never downgrade it, or use an unrelated report. An arrival-triggered run in
+    # the slot's window is the slot's newest run (schedule.classify_slot), so its own report decides like a scheduled one.
     run = result["last_run"]
-    if (not report or report["mode"] != "scheduled" or report["overall_status"] != "warn"
+    if (not report or report["mode"] not in ("scheduled", "arrival") or report["overall_status"] != "warn"
             or run["status"] != "completed_with_gaps" or result["slots"][0]["run_id"] != run["run_id"]
             or (run["started_at"], run["ended_at"]) != (report["started_at"], report["finished_at"])):
         return False
