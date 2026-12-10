@@ -140,7 +140,7 @@ class AnalysisBridgeTests(unittest.TestCase):
         self.assertEqual(list(self.root.rglob("FACTS*")), [])
 
     def replay_scenario(self, code, break_x, repair_x, rc_pending=1):
-        dx, dy = self.record(R1, AGX, "rqx"), self.record(R2, AGY, "rqy")
+        dx, _ = self.record(R1, AGX, "rqx"), self.record(R2, AGY, "rqy")
         self.profile(AGY)
         break_x(dx)
         self.assertEqual(self.receive()[0], 0)
@@ -170,7 +170,7 @@ class AnalysisBridgeTests(unittest.TestCase):
         self.replay_scenario("PROFILE_MISSING", lambda d: None, lambda d: self.profile(AGX), rc_pending=0)
 
     def test_unenrolled_agency_is_counted_apart_and_a_real_failure_still_exits_1(self):
-        dx, dy = self.record(R1, AGX, "rqx"), self.record(R2, AGY, "rqy")
+        _, dy = self.record(R1, AGX, "rqx"), self.record(R2, AGY, "rqy")
         self.assertEqual(self.receive()[0], 0)
         rc, out, _ = self.sync()  # neither agency has a profile
         self.assertEqual(rc, 0)
