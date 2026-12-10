@@ -14,7 +14,8 @@ from tests.records import test_console_ocr_review as base
 SCOPE = "AGE-1"
 
 
-class ModelCheck(base.OcrBase):
+class ModelCheckBase(base.OcrBase):
+    """The fixture and helpers only (shared with the correction pass tests, AGE-2758)."""
     def setUp(self):
         super().setUp()
         scopes = {**ocr_review.MODEL_CHECK_SCOPES, SCOPE: frozenset({(self.sha_a, 1), (self.sha_b, 1)})}
@@ -51,6 +52,11 @@ class ModelCheck(base.OcrBase):
         return self.run_cli("record", "--checks", str(self.out / "checks.json"), "--export-root", str(self.root),
                             "--decisions-dir", str(self.j), *extra)
 
+    def model_row(self, ident):
+        return next(r for r in self.model()["rows"] if r["id"] == ident)
+
+
+class ModelCheck(ModelCheckBase):
     def test_a_match_is_journaled_applied_with_the_model_label_and_a_doubt_is_left_for_g(self):
         doc = self.prepared({self.id_a: ("MATCH", "every word and number agrees"), self.id_b: ("DOUBT", "word 3 differs")})
         page_a = next(p for p in doc["pages"] if p["id"] == self.id_a)
@@ -147,9 +153,6 @@ class ModelCheck(base.OcrBase):
         (self.out / "checks.json").write_text(json.dumps(doc))
         self.assertEqual(self.record("--apply")[0], 1)
         self.assertEqual(self.lines(), [])
-
-    def model_row(self, ident):
-        return next(r for r in self.model()["rows"] if r["id"] == ident)
 
 
 if __name__ == "__main__":

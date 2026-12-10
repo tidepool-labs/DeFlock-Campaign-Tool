@@ -76,22 +76,27 @@ def _collect(db, processing, reviews):
         return {"rows": [], "counts": dict(pending=0, confirmed=0, rejected=0), "truncated": False}
     flagged = ocr_review.pages(db)
     decisions = {ocr_review.binding(r): r["decision"] for r in ocr_review.read_reviews(reviews)} if flagged else {}
+    corrections = {ocr_review.binding(r): r for r in ocr_review.read_corrections(reviews)} if flagged else {}
     counts, rows, truncated, total = dict(pending=0, confirmed=0, rejected=0), [], False, 0
     waiting = 0  # waiting rows listed so far: the cap counts these only, never the pages already decided
     texts = {}
     for page in flagged:
         decision = decisions.get(ocr_review.binding(page))
-        state = {"confirmed": "confirmed", "rejected": "rejected"}.get(decision, "pending")
-        counts[state] += 1
+        correction = None if decision else corrections.get(ocr_review.binding(page))
+        state = {"confirmed": "confirmed", "rejected": "rejected"}.get(decision, "corrected" if correction else "pending")
+        counts["confirmed" if state == "corrected" else state] += 1  # a verified correction makes the page usable
         row = {"id": page_id(page["original_sha256"], page["page_no"]), "original_sha256": page["original_sha256"],
                "page_no": page["page_no"], "confidence": page["confidence"], "derivative_sha256": page["derivative_sha256"],
                "bucket": ocr_review.bucket(page["confidence"]), "state": state, "text": None, "text_code": None,
                "text_truncated": False}
-        if state == "pending":
-            if waiting >= MAX_ROWS or total >= MAX_TOTAL_TEXT:
+        if correction:  # AGE-2758: the corrected text next to the original OCR text, which is kept as it was
+            row.update(corrected_text=correction["corrected_text"][:MAX_PAGE_TEXT],
+                       corrector_model=correction["corrector_model"], verifier_model=correction["verifier_model"])
+        if state in ("pending", "corrected"):
+            if state == "pending" and (waiting >= MAX_ROWS or total >= MAX_TOTAL_TEXT):
                 truncated = True
                 continue
-            waiting += 1
+            waiting += state == "pending"
             if page["original_sha256"] not in texts:
                 wanted = {p["page_no"] for p in flagged if p["original_sha256"] == page["original_sha256"]}
                 texts[page["original_sha256"]] = _page_text(db, processing, page["original_sha256"], wanted)
@@ -281,6 +286,8 @@ def status_words(row):
         return "Confirmed"
     if row["state"] == "rejected":
         return "Rejected (stays not ready)"
+    if row["state"] == "corrected":
+        return "Model-corrected (G-authorized 12-10)"
     if note.startswith("pending apply: ocr_confirm"):
         return "Confirm recorded; applies at the next records run"
     if note.startswith("pending apply: ocr_reject"):
@@ -315,6 +322,9 @@ def render_list(doc, items, form_ok, error=None, cites=None):
     counts = doc["counts"]
     out.append('<p role="status">%d awaiting confirmation, %d confirmed, %d rejected.</p>' % (
         counts["pending"], counts["confirmed"], counts["rejected"]))
+    corrected = sum(1 for row in doc["rows"] if row.get("state") == "corrected")
+    if corrected:
+        out.append("<p>%d of the confirmed pages are %s.</p>" % (corrected, esc(ocr_review.CORRECTED_LABEL)))
     out.append("<p>%s</p>" % esc(NOTE))
     if not form_ok:
         out.append('<p class="diag" role="status">Read-only: a page can be decided only from the exported console with a '
@@ -348,7 +358,15 @@ def render_page(row, items, token, cites=None):
                         ("Confidence", _confidence(row)), ("Queue", BUCKET_WORDS[row["bucket"]])):
         if value is not None:
             out.append("<dt>%s</dt><dd>%s</dd>" % (esc(name), esc(value)))
-    out.append("</dl><h2>OCR text</h2>")
+    out.append("</dl>")
+    if row["state"] == "corrected":
+        out.append("<h2>Corrected text</h2><p>%s</p><pre>%s</pre>" % (esc(
+            "%s: transcribed from the page image by %s and checked against the image by a different model, %s. The "
+            "analysis reads this text for the page." % (ocr_review.CORRECTED_LABEL, row.get("corrector_model"),
+                                                        row.get("verifier_model"))), esc(row.get("corrected_text") or "")))
+        out.append("<h2>Original OCR text (kept unchanged)</h2>")
+    else:
+        out.append("<h2>OCR text</h2>")
     if row["text"] is not None:
         out.append("<pre>%s</pre>" % esc(row["text"]))
         if row["text_truncated"]:

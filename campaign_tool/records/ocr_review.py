@@ -60,9 +60,100 @@ MODEL_CHECK_SCOPES = {
 }
 
 
+# AGE-2758: G 12-10 09:5x card A: "Let the model correct the scanned text from the page image; a second model double-checks;
+# recorded as model-corrected with your OK" - for the same pinned pages (MODEL_CHECK_SCOPES). A correction never edits the
+# OCR text or reviews.jsonl: it is one line of its own chain next to it, bound to the page like a review, and the analysis
+# reads the corrected text for that page instead. An engine without this code ignores the file, so the page stays held.
+CORRECTIONS = 'corrections.jsonl'
+CORRECTED_LABEL = 'model-corrected (G-authorized 12-10)'
+CORRECTION_FIELDS = set(BINDING) | {'schema', 'scope', 'corrected_text', 'corrected_sha256', 'corrector_model',
+                                    'verifier_model', 'recorded_at', 'prev_line_sha256'}
+MODEL_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$')
+PAGE_MARK = re.compile(r'^\s*\[\[PAGE\b', re.M)  # the analysis text's page separator may never come from a model
+MAX_CORRECTED = 20000
+
+
 class ChainBroken(ValueError):
     def __init__(self):
         super().__init__('ocr_review_chain_broken')
+
+
+def text_refusal(text):
+    """None when a corrected page text may be recorded, else the refusal code."""
+    if (not isinstance(text, str) or not text.strip() or len(text) > MAX_CORRECTED or PAGE_MARK.search(text)
+            or '\x00' in text):
+        return 'ocr_correction_text_invalid'
+    return None
+
+
+def correction_refusal(text, corrector, verifier):
+    """None when a corrected text and its two models may be recorded, else the refusal code."""
+    if text_refusal(text):
+        return text_refusal(text)
+    if not all(isinstance(m, str) and MODEL_NAME.fullmatch(m) for m in (corrector, verifier)):
+        return 'ocr_correction_model_invalid'
+    if corrector.lower() == verifier.lower():
+        return 'ocr_correction_same_model'
+    return None
+
+
+def decode_corrections(raw):
+    records, previous = [], None
+    try:
+        for line in raw.splitlines(keepends=True):
+            row = json.loads(line)
+            if (set(row) != CORRECTION_FIELDS or canonical(row) != line or row['schema'] != 'ocr-correction-v1'
+                    or row['prev_line_sha256'] != previous or not SHA.fullmatch(row['original_sha256'])
+                    or type(row['page_no']) is not int or row['page_no'] < 1
+                    or (row['original_sha256'], row['page_no']) not in MODEL_CHECK_SCOPES.get(row['scope'], ())
+                    or correction_refusal(row['corrected_text'], row['corrector_model'], row['verifier_model'])
+                    or row['corrected_sha256'] != hashlib.sha256(row['corrected_text'].encode()).hexdigest()
+                    or (row['confidence'] is not None and type(row['confidence']) not in (int, float))
+                    or (row['derivative_sha256'] is not None and not SHA.fullmatch(row['derivative_sha256']))
+                    or not row['recorded_at'].endswith('Z')):
+                raise ChainBroken()
+            datetime.fromisoformat(row['recorded_at'])
+            if any(binding(r) == binding(row) for r in records):
+                raise ChainBroken()
+            records.append(row)
+            previous = hashlib.sha256(line).hexdigest()
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise ChainBroken() from None
+    return records, previous
+
+
+def read_corrections(reviews):
+    """The verified model corrections next to ``reviews`` (``ocr-review-v1/corrections.jsonl``); none when absent."""
+    path = Path(reviews).parent / CORRECTIONS
+    if path.parent.is_symlink():
+        raise ChainBroken()
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return []
+    with os.fdopen(fd, 'rb') as stream:
+        fcntl.flock(stream, fcntl.LOCK_SH)
+        return decode_corrections(stream.read())[0]
+
+
+def corrected_text(row, reviews):
+    """The model-corrected text bound to this page (same binding as a review), else None."""
+    return next((r['corrected_text'] for r in read_corrections(reviews) if binding(r) == binding(row)), None)
+
+
+def bound_corrections(db, reviews, keys):
+    """{(original_sha256, page_no): correction row} for the waiting pages among ``keys`` that page_use_allowed reads as
+    model_corrected: a verified correction binds the current page and no person's review does. The review and
+    correction files are read only when a key is a waiting page; a broken chain raises."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_state'").fetchone():
+        return {}  # an older ledger without page rows has nothing waiting
+    waiting = [p for p in pages(db) if (p['original_sha256'], p['page_no']) in keys]
+    if not waiting:
+        return {}
+    reviewed = {binding(r) for r in read_reviews(reviews)}
+    fixes = {binding(r): r for r in read_corrections(reviews)}
+    return {(p['original_sha256'], p['page_no']): fixes[binding(p)] for p in waiting
+            if binding(p) in fixes and binding(p) not in reviewed}
 
 
 def canonical(value):
@@ -121,7 +212,7 @@ def pages(db):
 
 
 def pending(db, reviews):
-    reviewed = {binding(r) for r in read_reviews(reviews)}
+    reviewed = {binding(r) for r in read_reviews(reviews)} | {binding(r) for r in read_corrections(reviews)}
     return [r for r in pages(db) if binding(r) not in reviewed]
 
 
@@ -129,6 +220,8 @@ def page_use_allowed(row, reviews):
     matched = next((r for r in read_reviews(reviews) if binding(r) == binding(row)), None)
     if matched:
         return (False, 'review_rejected') if matched['decision'] == 'rejected' else (True, 'review_confirmed')
+    if corrected_text(row, reviews) is not None:
+        return True, 'model_corrected'
     if bucket(row['confidence']) == 'spot_check':
         return True, 'read_with_flag'
     return False, 'review_required_lt80'
@@ -136,6 +229,7 @@ def page_use_allowed(row, reviews):
 
 def export(db, reviews, out):
     reviewed = {binding(r): r['decision'] for r in read_reviews(reviews)}
+    reviewed.update({binding(r): 'confirmed' for r in read_corrections(reviews) if binding(r) not in reviewed})
     counts = dict(pending_spot_check=0, pending_hold=0, reviewed_confirmed=0, reviewed_rejected=0)
     rows = []
     for row in pages(db):
@@ -151,19 +245,15 @@ def export(db, reviews, out):
         os.fsync(stream.fileno())
 
 
-def mark(db, reviews, sha, page, decision, label):
-    if not SHA.fullmatch(sha) or page < 1 or decision not in ('confirmed', 'rejected') or not LABEL.fullmatch(label):
-        raise ValueError('ocr_review_invalid_mark')
-    # Refuse invalid/nonpending marks before creating any review file.
-    candidates = [r for r in pending(db, reviews) if (r['original_sha256'], r['page_no']) == (sha, page)]
-    if not candidates:
-        raise ValueError('ocr_review_not_pending')
-    reviews.parent.mkdir(mode=0o700, exist_ok=True)
-    directory = os.open(reviews.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def _append(path, decoder, make_row):
+    """Append one canonical chained line to a 0600 file in a 0700 directory, under its lock; ``make_row(records,
+    previous)`` builds it from the current chain (it raises to refuse)."""
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         if stat.S_IMODE(os.fstat(directory).st_mode) != 0o700:
             raise ValueError('ocr_review_unsafe_directory')
-        fd = os.open(reviews.name, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        fd = os.open(path.name, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=directory)
     finally:
         os.close(directory)
     with os.fdopen(fd, 'r+b') as stream:
@@ -171,15 +261,54 @@ def mark(db, reviews, sha, page, decision, label):
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
             raise ValueError('ocr_review_unsafe_file')
-        records, previous = decode(stream.read())
-        if any(binding(r) == binding(candidates[0]) for r in records):
-            raise ValueError('ocr_review_not_pending')
-        row = dict(candidates[0], schema='ocr-review-v1', decision=decision, reviewer_label=label,
-                   reviewed_at=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
-                   prev_line_sha256=previous)
-        stream.write(canonical(row))
+        records, previous = decoder(stream.read())
+        stream.write(canonical(make_row(records, previous)))
         stream.flush()
         os.fsync(stream.fileno())
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+
+
+def mark(db, reviews, sha, page, decision, label):
+    if not SHA.fullmatch(sha) or page < 1 or decision not in ('confirmed', 'rejected') or not LABEL.fullmatch(label):
+        raise ValueError('ocr_review_invalid_mark')
+    # Refuse invalid/nonpending marks before creating any review file.
+    candidates = [r for r in pending(db, reviews) if (r['original_sha256'], r['page_no']) == (sha, page)]
+    if not candidates:
+        raise ValueError('ocr_review_not_pending')
+
+    def row(records, previous):
+        if any(binding(r) == binding(candidates[0]) for r in records):
+            raise ValueError('ocr_review_not_pending')
+        return dict(candidates[0], schema='ocr-review-v1', decision=decision, reviewer_label=label, reviewed_at=_now(),
+                    prev_line_sha256=previous)
+    _append(reviews, decode, row)
+
+
+def correct(db, reviews, sha, page, seen, text, corrector, verifier, scope):
+    """Record one verified model correction (AGE-2758) for a waiting page G pinned in ``MODEL_CHECK_SCOPES[scope]``. ``seen``
+    is the (confidence, derivative_sha256) the corrector was shown; the page must still be exactly that one. The OCR text,
+    the ledger and reviews.jsonl are not touched."""
+    code = correction_refusal(text, corrector, verifier)
+    if code:
+        raise ValueError(code)
+    if not SHA.fullmatch(sha) or page < 1 or (sha, page) not in MODEL_CHECK_SCOPES.get(scope, ()):
+        raise ValueError('ocr_model_unauthorized')
+    candidates = [r for r in pending(db, reviews) if (r['original_sha256'], r['page_no']) == (sha, page)]
+    if not candidates:
+        raise ValueError('ocr_review_not_pending')
+    if (candidates[0]['confidence'], candidates[0]['derivative_sha256']) != tuple(seen):
+        raise ValueError('ocr_page_changed')
+
+    def row(records, previous):
+        if any(binding(r) == binding(candidates[0]) for r in records):
+            raise ValueError('ocr_review_not_pending')
+        return dict(candidates[0], schema='ocr-correction-v1', scope=scope, corrected_text=text,
+                    corrected_sha256=hashlib.sha256(text.encode()).hexdigest(), corrector_model=corrector,
+                    verifier_model=verifier, recorded_at=_now(), prev_line_sha256=previous)
+    _append(Path(reviews).parent / CORRECTIONS, decode_corrections, row)
 
 
 def main(argv=None):
