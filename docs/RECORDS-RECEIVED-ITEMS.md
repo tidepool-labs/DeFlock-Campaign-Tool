@@ -34,6 +34,11 @@ the us-ca law package is draft and each finding says so.
   citation as no page, as before; reply drafts quote it as "message part P". Only originals whose admission resolves (`effective_original`) are read;
   an unresolved binding omits the original unread. `kit_equivalent` is a read-only crosswalk to
   `kit_track` kinds (extension, denied, fee_estimate, produced; response maps to acknowledged or determination).
+- `release_acquired` (AGE-743): `true` when the original has at least one portal-download occurrence (`kind`
+  `portal`) or verified document-drop occurrence (`acquisition_method` `verified_local_document_drop`) and no
+  `mail` or `attachment` occurrence; otherwise `false`. Provenance only: it never changes `kind`. The DFGL-05
+  analysis-ready manifest reads an `other` item with `release_acquired: true` and a named `request_id` as a record
+  (an agency's released permit or log has no cover-letter phrase); letters keep their kinds and stay out.
 - `deadlines`: dates the item states for a response, extension or production ("by November 30"),
   with page and quote. A date without a year takes the year of `received_at` (`year_inferred: true`).
   These are quoted statements, not computed legal deadlines.

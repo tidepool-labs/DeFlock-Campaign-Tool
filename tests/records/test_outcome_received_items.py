@@ -237,6 +237,27 @@ class ReceivedItemsTests(unittest.TestCase):
             self.assertNotEqual(i["comparison_status"], "mapped")
         self.assertIn("policy_source_unestablished", report["diagnostics"])
 
+    def occurrence(self, subject, oid, kind, method):
+        with store.ledger(self.database) as con:
+            con.execute("INSERT INTO occurrences VALUES(?,?,?,?,?,?,?,?)", (oid, subject, kind, "synthetic", None, None, method, "{}"))
+            con.commit()
+
+    def test_release_provenance_from_portal_or_document_drop_never_mail(self):
+        # AGE-743: provenance only, from occurrence rows; the classification and every other field are unchanged.
+        legacy, _ = self.document(["Encroachment permit, nothing actionable."], "caltrans")
+        portal, _ = self.document(["Encroachment permit, nothing actionable.", "Second page."], "caltrans")
+        self.occurrence(portal, "p-" + portal[:8], "portal", "portal-wp1-pending-1")
+        dropped, _ = self.document(["Encroachment permit, nothing actionable.", "Page two.", "Page three."], "caltrans")
+        self.occurrence(dropped, "d-" + dropped[:8], "local", "verified_local_document_drop")
+        mailed, _ = self.document(["Encroachment permit, nothing actionable.", "Two.", "Three.", "Four."], "caltrans")
+        self.occurrence(mailed, "d-" + mailed[:8], "local", "verified_local_document_drop")
+        self.occurrence(mailed, "a-" + mailed[:8], "attachment", "verified_mail_export")
+        report = self.collect()
+        got = {sha: self.item(report, sha)["release_acquired"] for sha in (legacy, portal, dropped, mailed)}
+        self.assertEqual(got, {legacy: False, portal: True, dropped: True, mailed: False})
+        self.assertEqual({self.item(report, sha)["kind"] for sha in got}, {"other"})
+        self.assertFalse(ri.release_acquired([]))
+
     def test_inventory_identity_exclusion_and_ambiguous_joins(self):
         kept, _ = self.document(["We deny your request."], "caltrans")
         excluded, _ = self.document(["We deny your request."], "caltrans", scope="out_of_scope")

@@ -2,7 +2,8 @@
 
 Reads only this run's outcome files (received-items.json, gap-proposals.json,
 text-state.json) and writes run-outputs/<run>/outcomes/analysis-ready.json: per
-agency and request with at least one received item of kind "records", the record
+agency and request with at least one received item of kind "records" (or, AGE-743, an unclassified item released
+through a portal or verified document drop and filed under a named request), the record
 sha256s, text state, comparison finding ids and ratings, gap-proposal ids and the
 law package id/status. Ids, hashes and fixed words only: no text, quotes or names.
 Nothing reads it unattended yet; it starts nothing. Review-required.
@@ -81,11 +82,20 @@ def _law_package():
             "revision": package.get("revision")}
 
 
+def _analysis_input(item):
+    """A records item, or (AGE-743) an unclassified `other` item that arrived as an agency release (portal download or
+    verified document drop, never mail) and is filed under a named request. Letters keep their own kinds and stay out."""
+    if item.get("kind") == "records":
+        return True
+    return (item.get("kind") == "other" and item.get("release_acquired") is True
+            and isinstance(item.get("request_id"), str) and bool(item["request_id"]))
+
+
 def build(run_id, received, proposals, states, inputs):
     entries = {}
     for item in (received or {}).get("items", []):
         digest = item.get("original_sha256")
-        if item.get("kind") != "records" or item.get("agency_id") is None or not (
+        if not _analysis_input(item) or item.get("agency_id") is None or not (
                 isinstance(digest, str) and HASH.fullmatch(digest)):
             continue
         entry = entries.setdefault((item["agency_id"], item.get("request_id")), {
