@@ -384,11 +384,9 @@ class _Journal:
         except approval_queue.ApprovalQueueError as error:
             raise _mapped(error) from None
         try:
-            _need(os.fstat(fd).st_size + len(data) <= MAX_JOURNAL, "journal_invalid")
-            view = memoryview(data)
-            while view:
-                view = view[os.write(fd, view):]
-            os.fsync(fd)
+            size = os.fstat(fd).st_size
+            _need(size + len(data) <= MAX_JOURNAL, "journal_invalid")
+            approval_queue._write_all(fd, data, size)  # all or nothing, as the approval journal
         except OSError:
             raise MailDraftError("journal_io") from None
         finally:

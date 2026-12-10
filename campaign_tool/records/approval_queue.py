@@ -276,6 +276,21 @@ def _check_append_capacity(journal_size, data):
     _need(journal_size + len(data) <= MAX_JOURNAL, "queue_invalid")
 
 
+def _write_all(fd, data, size):
+    """Append ``data`` to the journal open on ``fd`` (``size`` bytes long, exclusive lock held) and sync it, all or
+    nothing: a short write, a later write error or a failed sync truncates the journal back to ``size`` (its last
+    committed state; nobody else appends under the lock), so no partial batch or torn line remains. Re-raises."""
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    except OSError:
+        os.ftruncate(fd, size)
+        os.fsync(fd)
+        raise
+
+
 class _Store:
     """Context manager: root dir + approvals dir + lock held; read() folds, append() adds events."""
 
@@ -332,11 +347,9 @@ class _Store:
             if fd is None:
                 raise ApprovalQueueError("queue_io")  # the journal vanished under the lock
         try:
-            _check_append_capacity(os.fstat(fd).st_size, data)
-            view = memoryview(data)
-            while view:
-                view = view[os.write(fd, view):]
-            os.fsync(fd)
+            size = os.fstat(fd).st_size
+            _check_append_capacity(size, data)
+            _write_all(fd, data, size)
         except OSError as error:
             raise ApprovalQueueError("queue_io") from error
         finally:
