@@ -10,6 +10,7 @@ a refused entry is never retried. An unreadable store is not a refusal: its entr
 No key, verifier, switch or send is added here, and nothing is placed in a mailbox.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -27,6 +28,7 @@ INTENT = "INTENT"  # write-ahead receipt line (never an outcome): recorded befor
 QUEUE_ACTIONS = ("approve", "reject", "edit", "phone_approve")
 PHONE_APPROVE = "phone_approve"  # A6: value is the canonical JSON tap (campaign_tool.phone_approval.TAP_FIELDS)
 OCR_ACTIONS = {"ocr_confirm": "confirmed", "ocr_reject": "rejected"}  # OCR-REVIEW-ROUTE-1: the existing ocr_review.mark
+OCR_CORRECT = "ocr_correct"  # AGE-2758: a verified model correction, through ocr_review.correct
 TRANSIENT = {"approval_unavailable", "queue_busy", "queue_io", "journal_busy", "ocr_ledger_busy", "message_link_ledger_busy"}  # not final: the entry stays unreceipted and is tried at the next run
 # A store that cannot be read at all (a moved or restored project whose approvals name another path, a damaged journal) says
 # nothing about the decision itself: the entry is deferred like a transient fault, never receipted as a final refusal.
@@ -160,6 +162,48 @@ def _apply_ocr(project, entry):
         raise ValueError("ocr_ledger_unreadable") from None
 
 
+CORRECT_VALUE = {"confidence", "derivative_sha256", "corrected_text", "corrected_sha256", "verifier_model"}
+
+
+def _apply_ocr_correct(project, entry):
+    """One verified model correction (AGE-2758, G 12-10 card A), through ``ocr_review.correct``. The actor is the corrector
+    (``model:<model>/<scope>``); the value names a different verifier model and the page the corrector saw. Only a page G
+    pinned in ``ocr_review.MODEL_CHECK_SCOPES`` is taken; the same correction again is a replay, any other is refused."""
+    sha, _, number = entry["target_id"].rpartition("-")
+    actor = str(entry["actor"])
+    try:
+        value = json.loads(entry["value"])
+        page = int(number)
+    except (TypeError, ValueError):
+        raise ValueError("ocr_entry_invalid") from None
+    if not (isinstance(value, dict) and set(value) == CORRECT_VALUE and entry["value"] == cj._canon(value)
+            and console_ocr.SHA.fullmatch(sha) and page > 0 and actor.startswith("model:")
+            and isinstance(value["corrected_text"], str)
+            and value["corrected_sha256"] == hashlib.sha256(value["corrected_text"].encode()).hexdigest()):
+        raise ValueError("ocr_entry_invalid")
+    corrector, _, scope = actor[len("model:"):].rpartition("/")
+    if (sha, page) not in ocr_review.MODEL_CHECK_SCOPES.get(scope, frozenset()):
+        raise ValueError("ocr_model_unauthorized")
+    reviews = Path(project) / "ocr-review-v1" / "reviews.jsonl"
+    try:
+        with ledger_ro(Path(project) / "processing-v1") as db:
+            row = next((r for r in ocr_review.pages(db) if (r["original_sha256"], r["page_no"]) == (sha, page)), None)
+            if row is None:
+                raise ValueError("ocr_page_unknown")
+            if (row["confidence"], row["derivative_sha256"]) != (value["confidence"], value["derivative_sha256"]):
+                raise ValueError("ocr_page_changed")
+            done = next((r for r in ocr_review.read_corrections(reviews) if ocr_review.binding(r) == ocr_review.binding(row)), None)
+            if done is not None and (done["corrected_sha256"], done["corrector_model"], done["verifier_model"], done["scope"]) == (
+                    value["corrected_sha256"], corrector, value["verifier_model"], scope):
+                return
+            ocr_review.correct(db, reviews, sha, page, (value["confidence"], value["derivative_sha256"]),
+                               value["corrected_text"], corrector, value["verifier_model"], scope)
+    except LedgerBusy:
+        raise ValueError("ocr_ledger_busy") from None
+    except sqlite3.Error:
+        raise ValueError("ocr_ledger_unreadable") from None
+
+
 def _evidence(entry):
     """The approve evidence an approve entry carries: the typed SSH signature, or a phone tap (strict JSON object)."""
     if entry["action"] == "approve":
@@ -201,6 +245,8 @@ def _apply(project, entry):
         (pu.turn_off if action == "off" else pu.kill)(project, _journal_actor(actor))
     elif action in OCR_ACTIONS:
         _apply_ocr(project, entry)
+    elif action == OCR_CORRECT:
+        _apply_ocr_correct(project, entry)
     else:
         raise ValueError("unknown_action")
 

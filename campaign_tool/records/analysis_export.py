@@ -147,8 +147,25 @@ def _flagged_pages(db, processing, digest, strict):
     return flagged
 
 
+def _corrected_pages(db, processing, digest):
+    """-> {page: model-corrected text} for this record's pages with a verified correction bound to the current page
+    (AGE-2758), or None when the corrections cannot be read (the record is then not exported)."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='page_state'").fetchone():
+        return {}
+    reviews = processing.parent / "ocr-review-v1" / "reviews.jsonl"
+    try:
+        found = {}
+        for page in ocr_review.pages(db):
+            if page["original_sha256"] == digest and ocr_review.page_use_allowed(page, reviews) == (True, "model_corrected"):
+                found[page["page_no"]] = ocr_review.corrected_text(page, reviews)
+        return found
+    except (ValueError, OSError, sqlite3.Error):
+        return None
+
+
 def _prepare(db, processing, digest, state):
-    """-> (bytes, pages, flagged page numbers, None) or (None, None, None, not-ready code). Never partial text."""
+    """-> (bytes, pages, flagged page numbers, None) or (None, None, None, not-ready code). Never partial text. A page with a
+    verified model correction is exported as the corrected text, never as its OCR text (AGE-2758)."""
     if state not in READY_STATES:
         return None, None, None, "TEXT_NOT_READY"
     try:
@@ -158,11 +175,13 @@ def _prepare(db, processing, digest, state):
     if diagnostics or not units:
         return None, None, None, "EXTRACTION_UNAVAILABLE"
     flagged = _flagged_pages(db, processing, digest, state == "ocr_flagged")
-    if flagged is None:
+    corrected = _corrected_pages(db, processing, digest) if flagged is not None else None
+    if corrected is None:
         return None, None, None, "TEXT_NOT_READY"
     pages = {}
     for unit in sorted(units, key=lambda u: (u["page"], u["ordinal"])):
         pages.setdefault(unit["page"], []).append(unit["text"])
+    pages.update({n: [text] for n, text in corrected.items()})
     marks = sorted(n for n in pages if n in flagged)
     body = "".join("[[PAGE %d%s]]\n%s\n" % (n, " FLAGGED" if n in marks else "", "\n".join(texts))
                    for n, texts in sorted(pages.items()))

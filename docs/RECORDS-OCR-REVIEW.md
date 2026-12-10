@@ -39,6 +39,30 @@ any journal line);
 `decisions-apply` marks them `confirmed` with the label `model-checked-g1210`,
 never a person's label, and refuses a model reject or any page outside the pin.
 
+**Model-corrected pages (AGE-2758, G 12-10: "Let the model correct the scanned
+text from the page image; a second model double-checks; recorded as
+model-corrected with your OK").** Same pinned pages, same 150 dpi images. For
+each `DOUBT` page, model A writes `<stem>.corrected.txt` next to its image: every
+legible word and number on the page, tables as rows, nothing added.
+`ocr_model_check correct --checks DIR/checks.json --model A --session S1` binds
+those files into `DIR/corrections.json`. A different model in a different session
+compares each corrected text with the image under the MATCH rule above, and
+`verify --corrections DIR/corrections.json --verdicts V.json --model B
+--session S2` binds its verdicts. A verifier with the corrector's model or
+session is refused here, again at `record-corrections`, and at apply.
+`record-corrections` (a dry run unless `--apply`) journals `ocr_correct` only
+for verified `MATCH` pages, as actor `model:<A>/<scope>`. It refuses a page whose
+image, OCR text, text file or corrected file changed. A `DOUBT` after correction
+is listed with its image and corrected file, for G to see alone.
+`decisions-apply` writes one line to `ocr-review-v1/corrections.jsonl`, its own
+hash-chained file, bound to the page like a review. The OCR text, the ledger
+and `reviews.jsonl` are never changed. The page then counts as usable
+(`model_corrected`), and the analysis export reads the corrected text for that
+page instead of its OCR. The console page shows "Model-corrected (G-authorized
+12-10)", the corrected text, both models, and the original OCR text, kept
+unchanged. A damaged corrections file fails closed like a broken review chain.
+An engine without this code ignores the file, so the page stays held.
+
 ## Commands (authorized private project only)
 
 ```sh

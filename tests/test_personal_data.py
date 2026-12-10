@@ -1169,8 +1169,8 @@ MODULE_FUNCTIONS = {
     'records.native_extract': ('_write_private', 'run', 'write_awaiting_ocr', 'write_failure_manifest', 'write_private_list',),
     'records.catalog_new': ('run',),  # stage-8 opt-in: catalog stage via the existing runner + one counts-only 0600 runs/catalog-new-<run>.json
     'records.ocr_closure': ('load_cas_page', 'load_cas_vision',),
-    'records.ocr_model_check': ('prepare',),  # AGE-2698: page PNGs, exported OCR text and checks.json into one new 0700 operator dir outside the project
-    'records.ocr_review': ('export', 'mark',),
+    'records.ocr_model_check': ('_write_new', 'correct', 'prepare', 'verify',),  # AGE-2698: page PNGs, exported OCR text and checks.json into one new 0700 operator dir outside the project; AGE-2758: corrections.json in that same dir
+    'records.ocr_review': ('_append', 'export',),  # AGE-2758: mark and correct append through _append (reviews.jsonl, corrections.jsonl)
     'records.ocr_stage': (
         'OcrStage._publish', 'OcrStage.locked', 'OcrStage.process', '_copy_verified', '_publish_noreplace',
         '_write_private', 'main', 'transcribe_png_main'
