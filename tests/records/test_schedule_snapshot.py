@@ -138,6 +138,32 @@ class SnapshotTests(Base):
         self.assertEqual(state("PORTAL_HOST_REFUSED", []), "stop")
         self.assertEqual(state("PORTAL_INTAKE_FAILED", []), "stop")
 
+    def test_arrival_run_in_the_slot_window_keeps_coded_gaps_a_warning(self):
+        # An arrival-triggered run inside a slot's window becomes that slot's newest run. With only the same named
+        # per-document gaps it is a warning like the scheduled run; a manual run, a new gap or a stale snapshot stops.
+        spec = schedule.Schedule("daily", "07:00,13:00,20:30")
+        reports = self.target_dir / "reports"
+        path = self.target_dir / "schedule-snapshot.json"
+        def state(mode, seq, code="EXTRACT_DOCUMENT_FAILURES", refresh=True):
+            report = report_for(NOW - timedelta(minutes=30 - seq), "ok", seq)
+            report.update(mode=mode, overall_status="warn")
+            for name, error in (("adoption", "ADOPTION_CODED_GAPS"), ("extract", code)):
+                next(s for s in report["stages"] if s["name"] == name).update(status="warn", error_code=error)
+            if mode == "arrival":
+                report["trigger"] = "arrival"
+            for target in (reports / (report["run_id"] + ".json"), self.target_dir / "run-report.json"):
+                target.write_text(json.dumps(report))
+            if refresh:
+                path.write_text(json.dumps(ss.export(reports, NOW)))
+            item = self.check(self.assess(schedule_snapshot_path=path, spec=spec), "schedule")
+            (reports / (report["run_id"] + ".json")).unlink()
+            return item["state"], item["reason_code"]
+        self.assertEqual(state("scheduled", 0), ("warn", "schedule_gaps"))
+        self.assertEqual(state("arrival", 1), ("warn", "schedule_gaps"))
+        self.assertEqual(state("arrival", 2, "SYNTHETIC_GAP"), ("stop", "schedule_gaps"))
+        self.assertEqual(state("manual", 3), ("stop", "schedule_gaps"))
+        self.assertEqual(state("arrival", 4, refresh=False), ("stop", "schedule_gaps"))  # snapshot names another run
+
     def test_export_and_atomic_import_cli_allow_only_metadata_and_reject_bad_input(self):
         exported = subprocess.run([sys.executable, "-B", "-m", "campaign_tool.records.schedule_snapshot", "--reports",
                                    str(self.target_dir / "reports")], cwd=REPO, capture_output=True, text=True)
