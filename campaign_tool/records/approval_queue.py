@@ -276,7 +276,8 @@ def _append_atomic(dir_fd, name, data, cap):
     journal in place: its bytes plus ``data`` go to a fresh private temp file, which is synced and renamed over it, then
     the directory is synced. A failed write, sync or rename, a failed cleanup or a crash at any point leaves the old
     journal or the new one whole, never a partial batch or torn line, with nothing to roll back; a leftover temp file
-    is never read and the next append replaces it. Past ``cap``: queue_invalid, nothing written. Raises OSError."""
+    is never read and the next append replaces it. Past ``cap``: queue_invalid, nothing written. Raises OSError only
+    before the rename (nothing written); once renamed the batch is committed and the call returns normally."""
     tmp = "." + name + ".tmp"
     fd = _open_file(dir_fd, name, os.O_RDONLY, write=True)
     old = b""
@@ -308,7 +309,14 @@ def _append_atomic(dir_fd, name, data, cap):
         except OSError:
             pass  # harmless: never read, replaced by the next append
         raise
-    os.fsync(dir_fd)  # the rename is durable (if this fails the journal is still whole, old or new)
+    # The rename is the commit point: from here every reader sees the whole new batch, so nothing below may report a
+    # no-write refusal. The directory sync only hardens the commit against a crash; if it fails, the batch stays
+    # committed and is returned as committed (as SQLite ignores a failed directory fsync). A crash before the directory
+    # entry reaches the disk can only bring back the whole old journal, never a partial batch.
+    try:
+        os.fsync(dir_fd)
+    except OSError:
+        pass
 
 
 class _Store:

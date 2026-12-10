@@ -5,6 +5,7 @@ import errno
 import hashlib
 import io
 import json
+import stat
 import sys
 from unittest import mock
 
@@ -145,6 +146,29 @@ class DelegatedDraftTests(Base):
             self.assertEqual(aq.delegate_drafts(self.project, REF, ACTOR), 2)  # the retry commits the whole batch
             self.assertEqual(self.status(), {a["id"]: ("approved", 1), b["id"]: ("approved", 1)})
         self.assertFalse((self.project / "approvals" / ".queue.jsonl.tmp").exists())
+
+    def test_a_failed_directory_sync_after_the_rename_returns_the_committed_batch(self):
+        """#2232 RETURN x3: once the rename has replaced the journal, a failed directory fsync must not be reported as
+        a no-write refusal: the call returns the committed batch, and the approvals and the placements are visible."""
+        real_fsync = aq.os.fsync
+
+        def directory_sync_fails(fd):
+            if stat.S_ISDIR(aq.os.fstat(fd).st_mode):
+                calls.append("dir")
+                raise OSError(errno.EIO, "I/O error")
+            return real_fsync(fd)
+
+        calls = []
+        a, b = self.two()
+        with self.pin([a, b]), mock.patch.object(aq.os, "fsync", directory_sync_fails):
+            self.assertEqual(aq.delegate_drafts(self.project, REF, ACTOR), 2)  # committed, not queue_io
+            self.assertEqual(calls, ["dir"])
+            self.assertEqual(self.status(), {a["id"]: ("approved", 1), b["id"]: ("approved", 1)})
+            self.assertFalse((self.project / "approvals" / ".queue.jsonl.tmp").exists())
+            self.assertEqual(self.place()["placed"], 2)  # the placement journal commits the same way
+        self.assertGreater(len(calls), 1)
+        self.assertEqual(len(self.fake.messages), 2)
+        self.assertEqual({p["state"] for p in md.placements(self.project)}, {"placed"})
 
     def test_a_crash_mid_append_leaves_the_old_journal_and_the_next_append_recovers(self):
         """#2232 RETURN x2: a process killed mid-append (no handler runs) leaves at most a torn temp file beside the
