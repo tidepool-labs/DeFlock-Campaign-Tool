@@ -880,10 +880,12 @@ def delegate_drafts(root, reference, actor):
             _need(row["status"] == "pending", "invalid_transition")
             todo.append((row, digest))
         _need(set(seen) == set(pinned), "stale_revision")
-        for row, digest in todo:
-            proof = {"signed_revision": row["revision"], "project": _project_id(root), "principal": label, "signature": "",
-                     DELEGATION: {"reference": reference, "payload_sha256": digest}}
-            store.append([_event("approve", row["id"], row["revision"] + 1, label, approval=proof)])
+        events = [_event("approve", row["id"], row["revision"] + 1, label,
+                         approval={"signed_revision": row["revision"], "project": _project_id(root), "principal": label,
+                                   "signature": "", DELEGATION: {"reference": reference, "payload_sha256": digest}})
+                  for row, digest in todo]
+        if events:
+            store.append(events)  # one capacity check and one write for the whole batch: a refusal writes nothing
         return len(todo)
 
 

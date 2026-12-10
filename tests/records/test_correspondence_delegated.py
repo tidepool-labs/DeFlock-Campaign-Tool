@@ -84,6 +84,20 @@ class DelegatedDraftTests(Base):
                 aq.delegate_drafts(self.project, REF, ACTOR)
         self.assertEqual(self.status()[a["id"]], ("pending", 0))
 
+    def test_a_batch_refused_for_capacity_leaves_the_queue_unchanged(self):
+        a, b = self.two()
+        before = self.queue_bytes()
+        one = aq._batch_append_bytes([aq._event("approve", a["id"], 1, ACTOR, approval={
+            "signed_revision": 0, "project": aq._project_id(self.project), "principal": ACTOR, "signature": "",
+            aq.DELEGATION: {"reference": REF, "payload_sha256": digest(self.project, a)}})])
+        with self.pin([a, b]), mock.patch.object(aq, "MAX_JOURNAL", len(before) + len(one) + 16):  # room for one, not two
+            with self.assertRaises(aq.ApprovalQueueError) as caught:
+                aq.delegate_drafts(self.project, REF, ACTOR)
+            self.assertEqual(caught.exception.code, "queue_invalid")
+            self.assertEqual(self.queue_bytes(), before)
+            self.assertEqual(self.status(), {a["id"]: ("pending", 0), b["id"]: ("pending", 0)})
+            self.assertEqual(self.place()["placed"], 0)
+
     def test_unpinned_reference_or_kind_is_refused_and_outbound_keeps_the_signature(self):
         a, _ = self.two()
         for pinned in ({}, {OTHER_REF: frozenset((digest(self.project, a),))}):
