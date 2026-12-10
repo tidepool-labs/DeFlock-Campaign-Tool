@@ -52,6 +52,14 @@ APPROVED_TIE_BATCHES = {
         "aed803758ec772a9"  # pragma: allowlist secret
         "41f5479ca8813e08"  # pragma: allowlist secret
     ),
+    # G 12-09 20:43 PST "Approve drop" to reconcile-1208/TIES-DROP-1209.md (49 ties of the records G downloaded and
+    # dropped 12-09), export 20261210T044255Z; a batch digest, not a credential
+    "AGE-2095#d206dce2-af48-48ab-9336-d901d4443bc8": (
+        "7486eb6c3ee6be3a"  # pragma: allowlist secret
+        "668f0f3da0b59dc2"  # pragma: allowlist secret
+        "b3484b6bdf4123e8"  # pragma: allowlist secret
+        "614d878a513c4848"  # pragma: allowlist secret
+    ),
 }
 
 
