@@ -109,12 +109,15 @@ records analysis-sync --root R --last-received | --pending
 - **Retained run store.** `.analysis/runs/` is append-only (dirs 0700, files 0600, temporary folder then rename, never overwritten,
   never pruned by code). Its `analysis-ready.json` is the copy DFGL-10 reads for `law_package` and per-record metadata.
 - **Replay.** Every call walks the retained runs in id order; each run x agency pair without a final ledger outcome is placed:
-  the agency profile is found by `records_agency_id` (`PROFILE_MISSING`), `texts/<sha>.txt` goes to
+  the agency profile is found by `records_agency_id` (`PROFILE_MISSING` when no profile names it; `PROFILE_INVALID` when the
+  matching profile's `slug` is bad or differs from its file name, or any profile file is not a readable JSON object),
+  `texts/<sha>.txt` goes to
   `agencies/<slug>/review/inputs/records/<sha>.txt` (different existing bytes are `TEXT_CONFLICT`, never overwritten, except that a
   difference only in the `FLAGGED` token of whole `[[PAGE n]]` header lines is an annotation: the existing input keeps its
   export-time marker and the newer `SOURCES.csv` row syncs), `MANIFEST.csv`
   gets one `(file, orig_sha256)` row per sha, `inputs/SOURCES.csv` one row per `(sha, run_id)` carrying `received_at` and
-  `received_at_source` verbatim, then `analysis-config` rebuilds the CONFIG (`CONFIG_INVALID`). `PROFILE_MISSING`, `TEXT_CONFLICT`
+  `received_at_source` verbatim, then `analysis-config` rebuilds the CONFIG (`CONFIG_INVALID`). `PROFILE_MISSING`,
+  `PROFILE_INVALID`, `TEXT_CONFLICT`
   and `CONFIG_INVALID` stay pending and retry every call (a new ledger line only when the code changes); `SYNCED`, `UNCHANGED`,
   `NO_AGENCIES` and `ANALYSIS_READY_MISSING` are final and never processed again.
 - **Ledger** `.analysis/analysis-ledger.jsonl` (0600, append-only): `receive` lines (`RECEIVED`, `RECEIVED_UNCHANGED`,
@@ -124,6 +127,7 @@ records analysis-sync --root R --last-received | --pending
   analysis-ready but no analysis profile: not enrolled yet) does not count as pending for the exit code: it still retries every
   call, `--pending` lists it, and `SYNC_DONE pending=N profile_missing=M` counts it apart. Released documents filed under a
   request (`release_acquired`) bring agencies into analysis-ready that may have no profile, and they must not fail every cycle.
+  A `PROFILE_INVALID` pair (a damaged enrolment) counts as pending and fails the exit code.
   A root inside the repository or shaped like a flock
   store is `ROOT_REFUSED`. The command never writes a fact and never calls `flock_facts` or a model.
 

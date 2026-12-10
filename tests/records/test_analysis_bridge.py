@@ -184,6 +184,31 @@ class AnalysisBridgeTests(unittest.TestCase):
         self.assertTrue(out.endswith("SYNC_DONE pending=1 profile_missing=1\n"), out)
         self.assertEqual(self.sync("--pending")[1].split(), [R1, AGX, "PROFILE_MISSING", R2, AGY, "TEXT_CONFLICT"])
 
+    def test_a_damaged_profile_is_not_unenrolled_and_still_exits_1(self):
+        # Only a genuinely absent enrolment exits 0: a matching profile with a bad slug/file name, or an unreadable profile
+        # file that could be the agency's, fails the replay so a broken enrolment is never reported as success.
+        self.record(R1, AGX, "rqx")
+        self.assertEqual(self.receive()[0], 0)
+        profiles = self.root / "profiles"
+        self.profile(AGX)
+        path = profiles / (SLUG[AGX] + ".json")
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), slug="other-slug")))
+        for broken in ("slug", "unreadable"):
+            if broken == "unreadable":
+                path.unlink()
+                (profiles / "broken.json").write_text("{not json")
+            rc, out, _ = self.sync()
+            self.assertEqual(rc, 1, broken)
+            self.assertIn("SYNC %s %s PROFILE_INVALID" % (R1, AGX), out)
+            self.assertTrue(out.endswith("SYNC_DONE pending=1\n"), out)
+        (profiles / "broken.json").unlink()
+        rc, out, _ = self.sync()
+        self.assertEqual(rc, 0)
+        self.assertTrue(out.endswith("SYNC_DONE pending=0 profile_missing=1\n"), out)
+        self.profile(AGX)
+        self.assertEqual(self.sync()[0], 0)
+        self.assertEqual(self.outcomes(R1, AGX), ["PROFILE_INVALID", "PROFILE_MISSING", "SYNCED"])
+
     def test_failed_run_is_replayed_when_a_text_conflict_is_removed(self):
         def conflict(digest):
             self.profile(AGX)

@@ -31,7 +31,7 @@ MEMBER = ae.RUN.pattern + r"/(analysis-ready\.json|EXPORT\.json|TEXTS\.csv|texts
 MAX = 64 << 20
 FINAL = frozenset({"SYNCED", "UNCHANGED", "NO_AGENCIES", "ANALYSIS_READY_MISSING"})
 # Not final and not a failure: the agency has records but no analysis profile yet (not enrolled). The pair retries every call
-# and `--pending` lists it, but it does not fail the replay (TEXT_CONFLICT and CONFIG_INVALID still do).
+# and `--pending` lists it, but it does not fail the replay (PROFILE_INVALID, TEXT_CONFLICT and CONFIG_INVALID still do).
 UNENROLLED = "PROFILE_MISSING"
 SOURCES = ("source_id", "request_id", "original_sha256", "pages", "text_sha256", "run_id", "received_at", "received_at_source")
 
@@ -195,16 +195,23 @@ def receive(root, found):
 
 
 def _slug(root, agency):
-    """The slug of the profile whose records_agency_id is agency; None when no usable profile file exists."""
+    """-> (slug, None) for the profile whose records_agency_id is agency; (None, UNENROLLED) only when every profile file
+    reads as an object and none names agency; (None, "PROFILE_INVALID") when the matching profile has a bad slug or file
+    name, or some profile file is unreadable (it could be this agency's), so a damaged enrolment still fails the replay."""
+    unreadable = False
     for path in sorted((root / "profiles").glob("*.json")) if (root / "profiles").is_dir() else []:
         try:
             profile = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            profile = None
+        if not isinstance(profile, dict):
+            unreadable = True
             continue
-        if isinstance(profile, dict) and profile.get("records_agency_id") == agency:
+        if profile.get("records_agency_id") == agency:
             slug = profile.get("slug")
-            return slug if isinstance(slug, str) and ac.SLUG.fullmatch(slug) and path.name == slug + ".json" else None
-    return None
+            ok = isinstance(slug, str) and ac.SLUG.fullmatch(slug) and path.name == slug + ".json"
+            return (slug, None) if ok else (None, "PROFILE_INVALID")
+    return None, ("PROFILE_INVALID" if unreadable else UNENROLLED)
 
 
 def _merge_csv(path, header, rows, key):
@@ -231,9 +238,9 @@ def _place(root, run, agency, files, rows, dry):
     if not agency:
         missing = json.loads(files["EXPORT.json"])["analysis_ready"] == "missing"
         return ("ANALYSIS_READY_MISSING" if missing else "NO_AGENCIES"), "", 0, ""
-    slug = _slug(root, agency)
-    if slug is None:
-        return "PROFILE_MISSING", "", 0, ""
+    slug, problem = _slug(root, agency)
+    if problem:
+        return problem, "", 0, ""
     mine = [r for r in rows if r["agency_id"] == agency and r["state"] == "exported"]
     inputs = root / "agencies" / slug / "review" / "inputs"
     texts = {r["original_sha256"]: files["texts/%s.txt" % r["original_sha256"]] for r in mine}
