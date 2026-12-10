@@ -21,7 +21,7 @@ from campaign_tool.records import draft_templates as dt
 from campaign_tool.records import followup_engine, run_stages
 from campaign_tool import kit_track
 from tests.approval_signing import Signer
-from tests.test_records_run_stages import StageTestCase, synthetic_ledger, run_main
+from tests.test_records_run_stages import StageTestCase, synthetic_ledger
 
 SHA = "a" * 64
 
