@@ -302,6 +302,22 @@ class Decisions(Journal):
         self.assertFalse(console_journal.pending_edit(self.server, self.pending_id))
         self.assertIn('id="approval-payload"', self.get("/review?id=" + self.pending_id))
 
+    def test_scheduled_edit_remains_pending_until_applied_or_refused(self):
+        self.make_export()
+        self.up()
+        pin = console_snapshot.Pinner(str(self.root)).pin()
+        console_journal.append(str(self.j), pin, "operator", "/review/schedule", "draft_schedule",
+                               self.pending_id, 0, "synthetic")
+        entry = self.lines()[0]["entry_id"]
+        self.assertTrue(console_journal.pending_edit(self.server, self.pending_id))
+        self.assertFalse(console_journal.pending_edit(self.server, self.approved_id))
+        self.make_export(RUN2, set_manifest(apply_outcomes={entry: {"outcome": "DEFERRED"}}))
+        self.assertTrue(console_journal.pending_edit(self.server, self.pending_id))
+        self.make_export(RUN3, set_manifest(applied_journal_ids=[entry]))
+        self.assertFalse(console_journal.pending_edit(self.server, self.pending_id))
+        self.make_export(RUN4, set_manifest(apply_outcomes={entry: {"outcome": "STALE_REVISION", "refusal": "STALE_REVISION"}}))
+        self.assertFalse(console_journal.pending_edit(self.server, self.pending_id))
+
     def test_an_unreadable_journal_fails_closed(self):
         self.make_export()
         self.up()

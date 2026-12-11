@@ -188,7 +188,7 @@ def parse(raw):
 
 
 def pending_edit(server, ident, *, pin=None):
-    """Inspect every same-project edit, not the lossy latest-action overlay.
+    """Inspect every same-project edit or scheduled edit, not the lossy latest-action overlay.
 
     Only an applied receipt or a final refusal in a fresh live-derived export resolves
     an entry. Missing outcomes (including deferred applies) remain waiting.
@@ -210,7 +210,7 @@ def pending_edit_ids(journal, pin):
     pending = set()
     for entry in read(journal):
         if (entry["source_project_id"] != pin.source_project_id or
-                entry["action"] not in ("edit", "edit_click_approve") or entry.get("kind") or entry["entry_id"] in applied):
+                entry["action"] not in ("edit", "edit_click_approve", "draft_schedule") or entry.get("kind") or entry["entry_id"] in applied):
             continue
         outcome = outcomes.get(entry["entry_id"], {})
         if not outcome.get("refusal") or outcome.get("outcome") == "DEFERRED":
