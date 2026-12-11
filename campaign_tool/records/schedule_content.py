@@ -13,6 +13,30 @@ from email.message import EmailMessage
 from . import approval_queue, scheduled_recipients
 
 
+def displayed_recipients(to, cc):
+    """Parse the visible headers without a mailbox or configuration lookup."""
+    if not isinstance(to, str) or not isinstance(cc, str):
+        raise ValueError('recipient_invalid')
+    groups = []
+    for name, text in (('To', to), ('Cc', cc)):
+        if not text:
+            groups.append(())
+            continue
+        if '\r' in text or '\n' in text or text.rstrip().endswith(','):
+            raise ValueError('recipient_invalid')
+        try:
+            message = EmailMessage()
+            message[name] = text
+            header = message[name]
+            if header.defects or any(group.display_name is not None for group in header.groups):
+                raise ValueError('recipient_invalid')
+            groups.append(tuple(address.addr_spec for address in header.addresses))
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError('recipient_invalid') from None
+    scheduled_recipients.binding(*groups)
+    return tuple(groups)
+
+
 def digest(draft_id, revision, to, cc, subject, body):
     """Hash a versioned, unambiguously encoded tuple of click-visible fields."""
     if (not isinstance(draft_id, str) or not draft_id or type(revision) is not int or revision < 0

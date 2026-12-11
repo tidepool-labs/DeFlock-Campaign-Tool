@@ -27,6 +27,17 @@ class ContentDigestTests(TestCase):
         second = schedule_content.digest('x', 0, ('b@example.invalid',), ('a@example.invalid',), 's', 'b')
         self.assertNotEqual(first, second)
 
+    def test_displayed_headers_bind_the_placed_address_lists(self):
+        to, cc = schedule_content.displayed_recipients('A <a@example.invalid>, b@example.invalid',
+                                                        'c@example.invalid')
+        self.assertEqual(to, ('a@example.invalid', 'b@example.invalid'))
+        self.assertEqual(cc, ('c@example.invalid',))
+        for bad_to, bad_cc in (('', ''), ('a@example.invalid\nBcc: x@example.invalid', ''),
+                               ('a@example.invalid', 'a@example.invalid'),
+                               ('a@example.invalid,', ''), ('undisclosed:;', '')):
+            with self.subTest(to=bad_to, cc=bad_cc), self.assertRaises(ValueError):
+                schedule_content.displayed_recipients(bad_to, bad_cc)
+
     def test_missing_or_ambiguous_values_refuse(self):
         for index, value in ((0, ''), (1, True), (1, -1), (2, ()), (2, 'a@example.invalid'),
                              (3, None), (4, ''), (5, ''), (2, ('bad address',))):
