@@ -22,10 +22,10 @@ APPROVED_MANIFESTS = {
         '77bd2b7e0718a032'  # pragma: allowlist secret
     ),
     'docs/records-intake-import.json': (
-        'f718a9c5ccc8f8ec'  # pragma: allowlist secret
-        'fdf6831a0e7cbe54'  # pragma: allowlist secret
-        'ddfeb1747d23c10c'  # pragma: allowlist secret
-        '9e119e7be2b57869'  # pragma: allowlist secret
+        '53fcba80b76af55d'  # pragma: allowlist secret
+        'ab9ac6787c744314'  # pragma: allowlist secret
+        'd52d3aa68aa802a0'  # pragma: allowlist secret
+        'b30bf48109308a79'  # pragma: allowlist secret
     ),
 }
 
