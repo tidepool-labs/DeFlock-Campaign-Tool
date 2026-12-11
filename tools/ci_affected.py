@@ -168,9 +168,16 @@ def slowest(seconds, limit=10):
     return [[module, round(value, 1)] for module, value in ranked]
 
 
+def case_runner(stream=None, resultclass=None):
+    # Main also runs on Python 3.11, before native case durations were available.
+    if sys.version_info >= (3, 12):
+        return unittest.TextTestRunner(stream=stream, verbosity=2, resultclass=resultclass, durations=20)
+    return unittest.TextTestRunner(stream=stream, verbosity=2, resultclass=resultclass)
+
+
 def run_timed(suite, shard, stream=None):
     start = time.perf_counter()
-    result = unittest.TextTestRunner(stream=stream, verbosity=2, resultclass=TimedResult).run(suite)
+    result = case_runner(stream, TimedResult).run(suite)
     print(json.dumps({'shard': shard, 'total_seconds': round(time.perf_counter() - start, 1),
                       'slowest': slowest(result.seconds)}, sort_keys=True), flush=True)
     return 0 if result.wasSuccessful() else 1
@@ -259,8 +266,7 @@ def run_modules(names, record_path):
     block-buffered flush); the record file is written once here and nothing else opens it.
     """
     sys.path.insert(0, str(ROOT))
-    result = unittest.TextTestRunner(verbosity=2, resultclass=TimedResult).run(
-        ModuleSuite(names, load_modules(names)))
+    result = case_runner(resultclass=TimedResult).run(ModuleSuite(names, load_modules(names)))
     ok = result.wasSuccessful() and result.testsRun > 0
     bad = [test.id() for test, _ in result.failures + result.errors] + [t.id() for t in result.unexpectedSuccesses]
     line = RESULT + json.dumps({'ran': result.testsRun, 'failures': len(result.failures), 'errors': len(result.errors),
@@ -343,7 +349,7 @@ def run_parallel(names, files, jobs, weights, expected, shard, loaded):
                 verdicts_by_chunk[k] = chunk_verdict(done.result(), written, text)
         verdicts = [verdicts_by_chunk[k] for k in range(len(chunks))]
     if serial:
-        result = unittest.TextTestRunner(verbosity=2).run(ModuleSuite(serial, loaded))
+        result = case_runner().run(ModuleSuite(serial, loaded))
         verdicts.append((result.testsRun, None if result.wasSuccessful() else 'SERIAL modules failed'))
     code, ran = aggregate(verdicts, expected)
     print(json.dumps({'shard': shard, 'jobs': jobs, 'cpu_count': os.cpu_count(), 'expected': expected,
