@@ -93,10 +93,22 @@ def latest_refusal(entries, pin, queue_id):
 
 
 def refused_revision(entries, pin, row):
-    """Only a terminal refusal of the immediately preceding approved revision permits a new intent."""
+    """Allow the refused revision past cancelled, unclaimed replacement intents."""
     if row.get('status') != 'approved' or type(row.get('revision')) is not int:
         return False
-    refusal = latest_refusal(entries, pin, row['id'])
+    candidates = [entry for entry in entries if entry.get('source_project_id') == pin.source_project_id
+                  and entry.get('action') == SCHEDULE and entry.get('target_id') == row['id']]
+    while candidates and _has(entries, CANCEL, candidates[-1]['entry_id']):
+        if _has(entries, CLAIM, candidates[-1]['entry_id']):
+            raise journal.JournalError('schedule_invalid')
+        candidates.pop()
+    if not candidates:
+        return False
+    ident = candidates[-1]['entry_id']
+    relevant = [entry for entry in entries if entry.get('action') != SCHEDULE
+                or entry.get('source_project_id') != pin.source_project_id
+                or entry.get('target_id') != row['id'] or entry['entry_id'] == ident]
+    refusal = latest_refusal(relevant, pin, row['id'])
     previous = _schedule(entries, refusal['schedule_id'], pin) if refusal else None
     return bool(previous and previous['target_id'] == row['id']
                 and previous['revision_seen'] + 2 == row['revision'])

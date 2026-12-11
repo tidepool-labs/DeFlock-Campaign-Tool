@@ -183,6 +183,11 @@ class HostedClickTests(HostedDecisions):
         replay = send_receipts.consume(self.live, self.lines(), pin, fake_send, clock=lambda: due)
         self.assertEqual(replay[entry['entry_id']]['state'], 'refused')
         fake_send.assert_not_called()
+        self.assertEqual(self.public('POST', '/cancel-send', token,
+                                    schedule_id=schedules[1]['entry_id'])[0], 303)
+        _, _, page = self.public('GET', '/review?id=' + ident, token)
+        self.assertIn('action="/review/schedule"', page)
+        self.assertEqual(self.public('POST', '/review/schedule', token, **revised)[0], 303)
 
     def test_authenticated_click_journals_and_applies_once(self):
         path = self.tmp / 'synthetic-click.json'
