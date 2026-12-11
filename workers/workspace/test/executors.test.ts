@@ -9,7 +9,7 @@ import type { Env } from "../src/env.ts";
 import { buildExecutors, type MailSender, type OutboundMessage } from "../src/executors/index.ts";
 import { findingSlug } from "../src/manifest.ts";
 import { issueCorrection, proposePublication, submitReview, withdrawFinding, WorkflowError } from "../src/publication.ts";
-import { seedCampaign } from "./helpers.ts";
+import { seedCampaign, stageIndex } from "./helpers.ts";
 import { dashboard, settings } from "../src/views/screens.ts";
 
 const AUTHOR: AccessIdentity = { email: "author@example.invalid", sub: "a", issued_at: 0, expires_at: 0 };
@@ -162,7 +162,10 @@ describe("publish_finding executor", () => {
     let dep = await executeAction(repo, env as Env, deploy!.action_id, ORG, buildExecutors());
     expect(dep.error).toMatch(/^build_not_done: /);
     await repo.leaseJob(60);
-    await repo.db.prepare("UPDATE job SET state = 'done', leased_until = NULL WHERE job_id = ?").bind(build!.job_id).run();
+    const digest = await stageIndex(repo, receipt.site_version);
+    await repo.db.prepare("UPDATE job SET state = 'done', leased_until = NULL, outputs_json = ? WHERE job_id = ?")
+      .bind(JSON.stringify({ version: receipt.site_version, build_job_id: build!.job_id, manifest_sha256: digest,
+        input_manifest_sha256: JSON.parse(build!.inputs_json).manifest.manifest_sha256 }), build!.job_id).run();
     const { row: deploy2 } = await repo.propose("deploy_site", null, { site_version: receipt.site_version, build_job_id: build!.job_id }, "deploy-retry-" + f.finding_id, ORG.email);
     await approveAction(repo, deploy2.action_id, ORG);
     dep = await executeAction(repo, env as Env, deploy2.action_id, ORG, buildExecutors());

@@ -10,7 +10,7 @@ import { signDownload } from "../src/signing.ts";
 import { MAX_INBOUND_BYTES, emailHandler } from "../src/mail.ts";
 import type { Env } from "../src/env.ts";
 import type { AccessIdentity } from "../src/auth.ts";
-import { call, makeSigner, organizerRequest, seedCampaign } from "./helpers.ts";
+import { call, makeSigner, organizerRequest, seedCampaign, stageIndex } from "./helpers.ts";
 
 const ORG: AccessIdentity = { email: "organizer@example.invalid", sub: "sub-organizer", issued_at: 0, expires_at: 0 };
 const HTML = '<p>Update</p><p><a href="{{ unsubscribe }}">Unsubscribe</a></p>';
@@ -134,7 +134,9 @@ describe("deploy_site stamping", () => {
   it("stamps only publications carried by the deployed build's manifest", async () => {
     const repo = await seedCampaign();
     const stale = await repo.enqueueJob("build_site", "audit-build-1", { site_version: "v-stale", manifest: { findings: [{ id: "fnd_in_version" }] } });
-    await repo.db.prepare("UPDATE job SET state = 'done' WHERE job_id = ?").bind(stale.row.job_id).run();
+    const digest = await stageIndex(repo, "v-stale");
+    await repo.db.prepare("UPDATE job SET state = 'done', outputs_json = ? WHERE job_id = ?")
+      .bind(JSON.stringify({ version: "v-stale", build_job_id: stale.row.job_id, manifest_sha256: digest }), stale.row.job_id).run();
     await repo.createFinding({ finding_id: "fnd_in_version", author: ORG.email, classification: "documented_fact", confidence: "verified", summary: "in", finding_json: "{}", content_sha256: "a".repeat(64), state: "published" });
     await repo.createFinding({ finding_id: "fnd_later", author: ORG.email, classification: "documented_fact", confidence: "verified", summary: "later", finding_json: "{}", content_sha256: "b".repeat(64), state: "published" });
     const inVersion = await repo.createPublication({ publication_id: "pub_audit_in_version", finding_id: "fnd_in_version", path: "/findings/in.html", content_sha256: "a".repeat(64), published_at: "2026-09-01T00:00:00Z", published_by: ORG.email, deploy_receipt: null });

@@ -226,6 +226,42 @@ describe("runner API: followups, classification patch, site staging", () => {
     }
   });
 
+  it("keeps a site's original bytes and media type, including on concurrent attempts", async () => {
+    const repo = await seedCampaign();
+    const selected = await repo.setting("site_version");
+    async function stage(body: string, type = "text/html") {
+      return call(new Request(`${BASE}/site/release/index.html`, {
+        method: "PUT", headers: await siteHeaders(body, type), body,
+      }));
+    }
+    const drafts = ["first edition", "second edition"];
+    const results = await Promise.all(drafts.map((body) => stage(body)));
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    const accepted = drafts[results.findIndex((r) => r.status === 201)]!;
+    const key = "sites/release/index.html";
+    const before = (await env.PUBLIC_BUCKET.head(key))!;
+    expect((await stage(accepted)).status).toBe(201);
+    expect((await stage(accepted, "text/plain")).status).toBe(409);
+    expect((await stage("replacement")).status).toBe(409);
+    const preserved = (await env.PUBLIC_BUCKET.get(key))!;
+    expect(preserved.version).toBe(before.version);
+    expect(await preserved.text()).toBe(accepted);
+    expect(await repo.setting("site_version")).toEqual(selected);
+  });
+
+  it("does not add files to a previously selected legacy version", async () => {
+    const repo = await seedCampaign();
+    await repo.putSetting("site_version", "old");
+    await repo.putSetting("site_version_previous", "older");
+    for (const v of ["old", "older"]) {
+      const res = await call(new Request(`${BASE}/site/${v}/new.html`, {
+        method: "PUT", headers: await siteHeaders("new"), body: "new",
+      }));
+      expect(res.status).toBe(409);
+      expect(await env.PUBLIC_BUCKET.head(`sites/${v}/new.html`)).toBeNull();
+    }
+  });
+
   it("site staging writes to the public bucket under sites/<version>/ after hash, path and size checks", async () => {
     await seedCampaign();
     const html = new TextEncoder().encode("<!doctype html><title>synthetic</title>");

@@ -20,6 +20,7 @@ import { assembleManifest, type BrevoSettings } from "./manifest.ts";
 import { issueCorrection, proposePublication, submitReview, withdrawFinding, WorkflowError } from "./publication.ts";
 import { recomputeState } from "./review_state.ts";
 import { runnerApi } from "./runner.ts";
+import { stagedDigest } from "./site_artifacts.ts";
 import { subscribeWebhook } from "./routes/subscribe_webhook.ts";
 import { downloadsConfigured, signDownload, verifyDownload } from "./signing.ts";
 import { notFoundBody, page } from "./views/layout.ts";
@@ -360,7 +361,10 @@ app.post("/publish/propose", async (c) => {
   const form = c.req.header("content-type")?.includes("json") ? ((await c.req.json()) as Record<string, unknown>) : await c.req.parseBody();
   const version = String(form.site_version ?? "");
   if (!/^[a-z0-9._-]{1,64}$/.test(version)) return c.text("site_version invalid", 400);
-  const { row } = await c.var.repo.propose("deploy_site", null, { site_version: version }, await sha256Hex("deploy_site:" + version), c.var.identity.email);
+  const digest = await stagedDigest(c.env.PUBLIC_BUCKET, version);
+  if (!digest) return c.text("stage a site with index.html before proposing it", 409);
+  const { row } = await c.var.repo.propose("deploy_site", null, { site_version: version, manifest_sha256: digest },
+    await sha256Hex("deploy_site:" + version + ":" + digest), c.var.identity.email);
   return wantsJson(c) ? c.json(row, 201) : c.redirect("/approvals");
 });
 

@@ -172,6 +172,21 @@ result transaction. The runner guards subsequent operations after claim loss; op
 in flight are not canceled or made transactional by this contract. Runner never receives mail,
 MuckRock or Brevo credentials; sends require the workspace outbox's organizer approval.
 
+Site staging reserves each path with its digest, length and media type before creating
+the object. An identical retry returns 201 without rewriting the file. A conflicting
+file or a new path under a sealed, active or previous version returns 409. The
+workspace maintains a conditional manifest under `site-manifests/`, outside the
+served tree. The public Worker continues to read the selected `sites/` prefix.
+
+For a new selection, stage `index.html` and all other files first. The manual
+proposal captures the staged file digest. A build-backed proposal uses the finished
+job's version, job identity, input digest and output file digest. Before changing
+the selected version, the executor checks every staged object against the file
+list and seals that generation. An unfinished upload or a changed list requires
+another check. Existing selected sites stay available. For legacy unsealed files
+or a card without the required digest, stage a fresh version and obtain approval
+again. Keep the seal when retiring a version so rollback uses the same files.
+
 ## Approval card
 
 Every proposed external effect is a row in `external_action` with `state = proposed`. The workspace UI
