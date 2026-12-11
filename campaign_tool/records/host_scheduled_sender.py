@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from .. import outbox
-from . import approval_queue, console_journal, host_send_claim, mail_poll, mail_send, scheduled_recipients, send_receipts
+from . import approval_queue, console_journal, host_send_claim, mail_poll, mail_send, schedule_content, scheduled_recipients, send_receipts
 
 
 class PreflightError(Exception):
@@ -56,7 +56,8 @@ def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail
         value = host_send_claim.schedule_value(entry)
         schedule_id, queue_id = entry['entry_id'], entry['target_id']
         revision = entry['revision_seen'] + 2
-        actor, fingerprint = entry['actor'], value['fingerprint']
+        content_bound = 'content_sha256' in value
+        actor, fingerprint = entry['actor'], value.get('fingerprint')
 
         def context():
             now = clock()
@@ -75,9 +76,20 @@ def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail
                                          form_to='', imap_factory=imap_factory, scheduled=True)
                 if (ctx['row']['revision'] != revision
                         or ctx['row'].get('approved_by', '').casefold() != actor.casefold()
-                        or ctx['row']['body'] != value['body']
-                        or ctx['fingerprint'] != fingerprint
-                        or scheduled_recipients.binding(*ctx['scheduled_recipients']) != value['recipients_sha256']):
+                        or ctx['row']['body'] != value['body']):
+                    raise PreflightError('changed_since_approval' if content_bound else 'draft_changed')
+                if content_bound:
+                    try:
+                        schedule_content.verify_message(
+                            ctx['scheduled_message'], queue_id, entry['revision_seen'], value['body'],
+                            value['content_sha256'], config['agency_addresses'], live=config['live'],
+                            test_recipient=config['test_recipient'])
+                    except scheduled_recipients.RecipientError as exc:
+                        raise PreflightError(str(exc), address=exc.address) from None
+                    except ValueError:
+                        raise PreflightError('changed_since_approval') from None
+                elif (ctx['fingerprint'] != fingerprint
+                      or scheduled_recipients.binding(*ctx['scheduled_recipients']) != value['recipients_sha256']):
                     raise PreflightError('draft_changed')
                 return ctx
             except mail_send.MailSendError as exc:
@@ -89,7 +101,8 @@ def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail
             except (mail_send.approval_queue.ApprovalQueueError, KeyError, TypeError, ValueError) as exc:
                 raise PreflightError('draft_unavailable') from exc
 
-        context()  # fail before the sending receipt, never touch SMTP
+        prepared = context()  # fail before the sending receipt, never touch SMTP
+        fingerprint = prepared['fingerprint']  # bind subsequent reads to the placed copy
 
         def attest(row, evidence):
             if (not isinstance(evidence, dict) or evidence != {'kind': 'gateway', 'schedule_id': schedule_id}

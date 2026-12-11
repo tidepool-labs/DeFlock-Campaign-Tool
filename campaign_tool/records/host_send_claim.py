@@ -10,7 +10,7 @@ import os
 import sys
 from datetime import datetime, timedelta, timezone
 
-from . import approval_queue as aq, console_journal as journal, send_schedule
+from . import approval_queue as aq, console_journal as journal, schedule_content, send_schedule
 
 SCHEDULE = 'draft_schedule'
 CANCEL = 'draft_schedule_cancel'
@@ -51,13 +51,14 @@ def schedule_value(entry):
     """Decode and revalidate a schedule at both claim and replay boundaries."""
     try:
         value = aq._strict_load(entry['value'].encode('utf-8'), 'schedule_invalid')
-        if (not isinstance(value, dict) or set(value) != {'body', 'clicked_at', 'due_at', 'fingerprint',
-                                                               'recipients_sha256', 'provenance'}
+        common = {'body', 'clicked_at', 'due_at', 'provenance'}
+        legacy = {'fingerprint', 'recipients_sha256'}
+        content = {'content_sha256'}
+        if (not isinstance(value, dict) or set(value) not in (common | legacy, common | content)
                 or not isinstance(value['body'], str) or not value['body'].strip()
                 or len(value['body'].encode('utf-8')) > aq.MAX_BODY
-                or not isinstance(value['fingerprint'], str) or not send_schedule.HEX.fullmatch(value['fingerprint'])
-                or not isinstance(value['recipients_sha256'], str)
-                or not send_schedule.HEX.fullmatch(value['recipients_sha256'])
+                or any(not isinstance(value[key], str) or not send_schedule.HEX.fullmatch(value[key])
+                       for key in (legacy if 'fingerprint' in value else content))
                 or not send_schedule._provenance(value['provenance'], entry['actor'])
                 or _instant(value['due_at']) != _instant(value['clicked_at']) + timedelta(minutes=30)
                 or type(entry['revision_seen']) is not int or entry['revision_seen'] < 0
@@ -74,7 +75,7 @@ class _AlreadyCancelled(Exception):
 
 
 def schedule(directory, pin, row, actor, body, fingerprint, recipients_sha256, provenance,
-             clicked_at, now, *, applied_ids=()):
+             clicked_at, now, *, applied_ids=(), content_sha256=None):
     """Append one Access-authenticated edit/approve/schedule intent.
 
     The caller must verify the JWT, compare actor to the configured console
@@ -87,8 +88,11 @@ def schedule(directory, pin, row, actor, body, fingerprint, recipients_sha256, p
             or row.get('status') != 'pending' or row.get('approval_unverified')
             or type(row.get('revision')) is not int or row['revision'] < 0
             or not isinstance(body, str) or not body.strip() or len(body.encode('utf-8')) > aq.MAX_BODY
-            or not isinstance(fingerprint, str) or not send_schedule.HEX.fullmatch(fingerprint)
-            or not isinstance(recipients_sha256, str) or not send_schedule.HEX.fullmatch(recipients_sha256)
+            or not ((content_sha256 is None and isinstance(fingerprint, str)
+                     and send_schedule.HEX.fullmatch(fingerprint) and isinstance(recipients_sha256, str)
+                     and send_schedule.HEX.fullmatch(recipients_sha256))
+                    or (fingerprint is None and recipients_sha256 is None and isinstance(content_sha256, str)
+                        and send_schedule.HEX.fullmatch(content_sha256)))
             or not send_schedule._text(actor) or not send_schedule._provenance(provenance, actor)):
         raise journal.JournalError('schedule_invalid')
     try:
@@ -100,10 +104,11 @@ def schedule(directory, pin, row, actor, body, fingerprint, recipients_sha256, p
         raise journal.JournalError('schedule_time_invalid')
     if not isinstance(applied_ids, (list, tuple, set, frozenset)) or not all(isinstance(i, str) for i in applied_ids):
         raise journal.JournalError('schedule_invalid')
+    binding = ({'fingerprint': fingerprint, 'recipients_sha256': recipients_sha256}
+               if content_sha256 is None else {'content_sha256': content_sha256})
     value = journal._canon({'body': body, 'clicked_at': send_schedule._stamp(clicked),
                             'due_at': send_schedule._stamp(clicked + timedelta(minutes=30)),
-                            'fingerprint': fingerprint, 'recipients_sha256': recipients_sha256,
-                            'provenance': dict(provenance)})
+                            **binding, 'provenance': dict(provenance)})
     applied = set(applied_ids)
 
     def guard(entries):
@@ -123,6 +128,17 @@ def schedule(directory, pin, row, actor, body, fingerprint, recipients_sha256, p
                 raise journal.JournalError('schedule_decision_pending')
     return journal.append(directory, pin, actor, '/review/schedule', SCHEDULE, row['id'], row['revision'],
                           value, guard=guard)
+
+
+def schedule_displayed_content(directory, pin, row, actor, body, to, cc, subject, provenance,
+                               clicked_at, now, *, applied_ids=()):
+    """Bind only displayed content; placement and recipient checks happen later."""
+    try:
+        digest = schedule_content.digest(row['id'], row['revision'], to, cc, subject, body)
+    except (KeyError, TypeError, ValueError):
+        raise journal.JournalError('schedule_invalid') from None
+    return schedule(directory, pin, row, actor, body, None, None, provenance, clicked_at, now,
+                    applied_ids=applied_ids, content_sha256=digest)
 
 
 def cancel(directory, pin, schedule_id, actor):

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from campaign_tool.records import console_apply, console_journal as journal, host_send_claim as host
+from campaign_tool.records import console_apply, console_journal as journal, host_send_claim as host, schedule_content
 
 class HostClaimTests(unittest.TestCase):
     def setUp(self):
@@ -56,6 +56,29 @@ class HostClaimTests(unittest.TestCase):
         self.assertEqual(value['provenance']['email'], row['actor'])
         with self.assertRaisesRegex(journal.JournalError, 'schedule_already_active'):
             self.add_schedule('draft', self.now)
+
+    def test_content_only_click_journal_and_claim(self):
+        row = {'id': 'other', 'status': 'pending', 'revision': 4}
+        proof = {'sub': 'synthetic', 'email': 'G', 'iat': 1, 'token_sha256': 'c' * 64}
+        ident = host.schedule_displayed_content(
+            self.path, self.pin, row, 'G', 'edited body', ('to@example.invalid',),
+            ('cc@example.invalid',), 'Subject', proof, self.now, self.now)
+        entry = journal.read(self.path)[-1]
+        value = host.schedule_value(entry)
+        self.assertEqual(value['content_sha256'], schedule_content.digest(
+            'other', 4, ('to@example.invalid',), ('cc@example.invalid',), 'Subject', 'edited body'))
+        self.assertNotIn('fingerprint', value)
+        self.assertNotIn('recipients_sha256', value)
+        host.claim(self.path, self.pin, ident, self.now + timedelta(minutes=30))
+        self.assertEqual(host.claimed_schedules(journal.read(self.path), self.pin)[0]['entry_id'], ident)
+
+    def test_invalid_content_click_does_not_write_a_schedule(self):
+        row = {'id': 'other', 'status': 'pending', 'revision': 1}
+        proof = {'sub': 'synthetic', 'email': 'G', 'iat': 1, 'token_sha256': 'c' * 64}
+        with self.assertRaises(journal.JournalError):
+            host.schedule_displayed_content(self.path, self.pin, row, 'G', 'body',
+                                            ('bad address',), (), 'subject', proof, self.now, self.now)
+        self.assertEqual(len(journal.read(self.path)), 1)
 
     def test_journal_append_syncs_file_and_directory_before_returning(self):
         # A first schedule or claim may create decisions.jsonl. Syncing only the
