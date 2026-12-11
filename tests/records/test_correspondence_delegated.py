@@ -17,6 +17,7 @@ from tests.records.test_mail_drafts import Base
 
 REF = "AGE-2095#315ae184-fe5b-4b06-a294-6fbfb749b5d1"
 PISMO_REF = "AGE-2095#f3331f21-9093-4334-a0b0-ddb0f72cec1e"
+PARKS_REF = "AGE-746#c13deb44-e67c-4885-ae5d-6eef707181e5"
 OTHER_REF = "AGE-2095#892c8261-8bb0-459d-9b62-e5f6fcd2f3da"
 ACTOR = "model opus-5.5 DeFlock owner on G delegation"
 
@@ -366,6 +367,9 @@ class DelegatedDraftTests(Base):
         self.assertEqual(len(aq.APPROVED_DRAFTS[REF]), 5)
         self.assertEqual(len(aq.APPROVED_DRAFTS[PISMO_REF]), 1)  # the both-recipient Pismo letter (G 12-10 09:2x)
         self.assertFalse(aq.APPROVED_DRAFTS[REF] & aq.APPROVED_DRAFTS[PISMO_REF])
+        # the re-addressed State Parks letter (G 12-11 card 33): one digest, in no other pin
+        self.assertEqual(len(aq.APPROVED_DRAFTS[PARKS_REF]), 1)
+        self.assertFalse(aq.APPROVED_DRAFTS[PARKS_REF] & (aq.APPROVED_DRAFTS[REF] | aq.APPROVED_DRAFTS[PISMO_REF]))
         self.assertFalse(set(aq.APPROVED_DRAFTS[REF]) & set(aq.APPROVED_TIE_BATCHES.values()))
 
     def test_a_pinned_two_recipient_letter_is_placed_unsent_to_both(self):

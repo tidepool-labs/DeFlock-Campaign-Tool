@@ -142,7 +142,7 @@ def build_inventory(root, mail_root, config_path=None):
             stack.enter_context(adoption._snapshot_db(intake_path, "intake"))
         installed = resolution.installed(con)
         for item in receipts:
-            code = adoption.mime_precheck(item, mail_root, root / "intake")
+            code = adoption.mime_precheck(item, mail_root, root / "intake", receipts)
             grouped = {}
             for oid, subject, kind, size in receipt_occurrences(item, mail_root, root / "intake"):
                 grouped.setdefault(subject, []).append((oid, kind, size))

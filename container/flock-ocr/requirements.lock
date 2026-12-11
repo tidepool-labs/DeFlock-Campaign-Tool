@@ -1,8 +1,8 @@
 # Hash-locked parser bundle for container/flock-ocr/Dockerfile (pip --require-hashes).
 # Versions must match requirements-runner.txt / requirements-records-test.txt;
 # tests/test_flock_ocr_container.py enforces that. Hashes are PyPI wheel sha256.
-pypdf==6.10.0 \
-    --hash=sha256:90005e959e1596c6e6c84c8b0ad383285b3e17011751cedd17f2ce8fcdfc86de
+pypdf==6.21.4 \
+    --hash=sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c
 openpyxl==3.1.5 \
     --hash=sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2
 et_xmlfile==2.0.0 \
