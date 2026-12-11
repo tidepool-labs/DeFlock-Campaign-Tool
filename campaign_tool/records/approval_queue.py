@@ -88,6 +88,12 @@ APPROVED_DRAFTS = {
     "AGE-2095#f3331f21-9093-4334-a0b0-ddb0f72cec1e": frozenset((
         "d9d502d8e3365cf2" "6fbec1c2b390a302" "e77d0d16f4d552f8" "6d9dfc1c2f901920",  # pragma: allowlist secret
     )),
+    # G 12-11 12:55 PST card 33 "Parks yes": the State Parks 26-618 letter (120a1214) bounced 12-11 (550 5.1.10, the
+    # Aug 12 sender's address no longer exists); the same reviewed text and subject, To only the DPR Legal Office PRA
+    # address in the department's published PRA guidelines: import fd35f518 at revision 0.
+    "AGE-746#c13deb44-e67c-4885-ae5d-6eef707181e5": frozenset((
+        "3df49ee0a786e548" "086117480f5d5336" "bda699c0b9bbe5f3" "890d2477e7d7dce6",  # pragma: allowlist secret
+    )),
 }
 
 
