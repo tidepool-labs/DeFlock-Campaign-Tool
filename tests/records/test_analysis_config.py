@@ -1,5 +1,6 @@
 """DFGL-06B: records analysis-config builds a complete, stable flock_review CONFIG from an operator profile."""
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -56,10 +57,23 @@ class AnalysisConfigTest(unittest.TestCase):
         facts = cfg["facts_intake"]
         self.assertEqual(facts["extra_sources"], [
             {"id": "REC-" + sha[:12], "title": "record " + sha[:12], "path": str(path), "kind": "record_text",
-             "page_marker_regex": r"^\[\[PAGE (\d+)\]\]\s*$"} for sha, path in zip(SHA, paths)])
+             "page_marker_regex": r"^\[\[PAGE (\d+)(?: FLAGGED)?\]\]\s*$"} for sha, path in zip(SHA, paths)])
         self.assertEqual(facts["source_manifest"], str(paths[0].parent / "MANIFEST.csv"))
         self.assertEqual(cfg["review"]["run_date"], "2026-11-11")
         self.assertEqual(self.config_path(self.root).stat().st_mode & 0o777, 0o600)
+
+    def test_page_marker_keeps_flagged_pages_of_an_exported_text_apart(self):
+        # analysis_export writes "[[PAGE n FLAGGED]]" for a read_with_flag page; the facts inventory splits each record text
+        # with the configured regex (re.split, re.M; numbers = parts[1::2], pages = parts[2::2]). A flagged page must stay its
+        # own page with its own number, never be merged into the page before it.
+        path = self.add_text(self.root, SHA[0])
+        path.write_text("[[PAGE 1]]\none\n[[PAGE 2 FLAGGED]]\ntwo\n[[PAGE 3]]\nthree\n[[PAGE 4 FLAGGED]]\nfour\n")
+        analysis_config.write_config(self.root, SLUG, created_date="2026-11-11")
+        cfg = json.loads(self.config_path(self.root).read_text())
+        marker = cfg["facts_intake"]["extra_sources"][0]["page_marker_regex"]
+        parts = re.split(marker, path.read_text(), flags=re.M)
+        self.assertEqual(parts[1::2], ["1", "2", "3", "4"])
+        self.assertEqual([p.strip() for p in parts[2::2]], ["one", "two", "three", "four"])
 
     def test_rerun_is_unchanged_and_byte_identical_with_a_stable_run_date(self):
         self.add_text(self.root, SHA[0])

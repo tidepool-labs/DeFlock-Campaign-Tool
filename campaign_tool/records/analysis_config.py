@@ -12,7 +12,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCHEMA = "records-review-profile-v1"
-PAGE_RE = r"^\[\[PAGE (\d+)\]\]\s*$"
+# Matches every page header the analysis export writes, including "[[PAGE n FLAGGED]]" (a read_with_flag page).
+PAGE_RE = r"^\[\[PAGE (\d+)(?: FLAGGED)?\]\]\s*$"
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 # block -> (required keys, optional keys); an unknown key anywhere is PROFILE_INVALID
 SHAPE = {
