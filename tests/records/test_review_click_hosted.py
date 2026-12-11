@@ -10,6 +10,22 @@ from tests.records.test_console_model import RUN
 
 
 class HostedClickTests(HostedDecisions):
+    def test_cc_is_visible_on_hosted_review_before_click(self):
+        doc = document()
+        doc['envelope']['cc'] = ['copy@agency.example']
+        path = self.tmp / 'synthetic-cc.json'
+        path.write_text(json.dumps(doc), encoding='utf-8')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(draft_import.main(['--project', str(self.live), '--file', str(path), '--apply']), 0)
+        ident = json.loads(output.getvalue())['id']
+        self.make_export()
+        self.up()
+        status, _, page = self.public('GET', '/review?id=' + ident, self.key.token())
+        self.assertEqual(status, 200)
+        self.assertIn('Cc: copy@agency.example', page)
+        self.assertIn('Save edit and approve', page)
+
     def test_authenticated_click_journals_and_applies_once(self):
         path = self.tmp / 'synthetic-click.json'
         path.write_text(json.dumps(document()), encoding='utf-8')

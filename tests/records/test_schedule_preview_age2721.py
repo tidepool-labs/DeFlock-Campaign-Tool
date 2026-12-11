@@ -61,6 +61,35 @@ class ProspectivePreviewTests(TestCase):
         self.assertEqual(preview['to'], ('agency@example.invalid', 'second@example.invalid'))
         self.assertEqual(preview['fingerprint'], mail_drafts.fingerprint(raw))
 
+    def test_imported_cc_is_placed_and_bound_to_independent_recipient_check(self):
+        row = {**self.row, 'kind': 'correspondence-draft', 'evidence': {'envelope': {
+            'to': 'agency@example.invalid', 'cc': ['copy@example.invalid'],
+            'subject': 'Synthetic request', 'thread_item_id': None,
+            'recipient_basis': {'source_type': 'custodian', 'source_id': 'synthetic',
+                                'locator': 'synthetic', 'checked': True}}}}
+        with self.assertRaisesRegex(schedule_preview.PreviewError, '^recipient_unknown$'):
+            schedule_preview.prospective(row, None, self.sender, 'Edited draft', self.now,
+                                         known_addresses={'agency@example.invalid'})
+        preview = schedule_preview.prospective(row, None, self.sender, 'Edited draft', self.now,
+                                               known_addresses={'agency@example.invalid', 'copy@example.invalid'})
+        final = {**row, 'body': 'Edited draft', 'status': 'approved', 'revision': 6,
+                 'updated_at': '2026-12-10T12:00:00Z'}
+        raw = mail_drafts.build_message(final, None, self.sender, now=mail_drafts._stable_date(final, self.now))
+        self.assertEqual(preview['cc'], ('copy@example.invalid',))
+        self.assertEqual(preview['fingerprint'], mail_drafts.fingerprint(raw))
+
+    def test_imported_cc_rejects_duplicates_and_threaded_claims(self):
+        row = {**self.row, 'kind': 'correspondence-draft', 'evidence': {'envelope': {
+            'to': 'agency@example.invalid', 'cc': ['AGENCY@example.invalid'],
+            'subject': 'Synthetic request', 'thread_item_id': None,
+            'recipient_basis': {'source_type': 'custodian', 'source_id': 'synthetic',
+                                'locator': 'synthetic', 'checked': True}}}}
+        with self.assertRaises(mail_drafts.MailDraftError):
+            mail_drafts.build_message(row, None, self.sender, now=self.now)
+        row['evidence']['envelope'].update(cc=['copy@example.invalid'], thread_item_id='b' * 64)
+        with self.assertRaises(mail_drafts.MailDraftError):
+            mail_drafts.build_message(row, self.thread, self.sender, now=self.now)
+
     def test_draft_residue_is_refused_before_a_schedule_is_created(self):
         for body in ('Letter\n[EDIT ME: name]', '# Draft (synthetic)\nLetter', 'Letter\nBEFORE SENDING'):
             with self.subTest(body=body), self.assertRaisesRegex(

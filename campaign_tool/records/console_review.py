@@ -448,8 +448,9 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     if simple:
         out.append('<p>%s</p>' % esc(correspondence_subtitle(row, review_model, today, agency)))
         out.append(correspondence_calendar(messages, today))
-        out.append('<p>To: %s<br>Subject: %s</p>' % (esc(preview.get('to') or 'Unknown'),
-                                                       esc(preview.get('subject') or 'Unknown')))
+        cc = '<br>Cc: %s' % esc(preview['cc']) if preview.get('cc') else ''
+        out.append('<p>To: %s%s<br>Subject: %s</p>' % (esc(preview.get('to') or 'Unknown'), cc,
+                                                         esc(preview.get('subject') or 'Unknown')))
         visible_warnings = [RESIDUE[code] for code in preview['residue']]
         if preview['body_header_lines']:
             visible_warnings.append('The body contains header lines; check the actual headers shown above.')
@@ -531,7 +532,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         out.append(navigation(row, pending_rows))
     out.append("<dl>")
     copy = row["kind"] in draft_templates.REVIEW_COPY_KINDS
-    for label, value in [] if copy or (export is not None and context is None) else (("To", preview["to"] or "Unknown"), ("To note", preview["to_note"]),
+    for label, value in [] if copy or (export is not None and context is None) else (("To", preview["to"] or "Unknown"), ("Cc", preview.get("cc") or "None"), ("To note", preview["to_note"]),
                          ("From", preview["from"] or "Unknown"), ("From note", preview["from_note"]),
                          ("Subject", preview["subject"]),
                          ("Reply in the agency's thread", "yes" if preview["threaded"] else "no"),
