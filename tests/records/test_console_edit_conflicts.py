@@ -3,6 +3,7 @@ from unittest import mock
 
 from campaign_tool.records import admin_panel as ap, approval_queue as aq
 from tests.records.test_admin_panel import ServerCase, journal, sha
+from tests.records.test_correspondence_delegated import dir_sync_fails_after_rename
 
 STALE_MARK = "STALE-TAB-SENTINEL"
 FIELD = 'name="expected_revision"'
@@ -81,6 +82,38 @@ class EditConflictTests(ServerCase):
         place.assert_not_called()
         send.assert_not_called()
         self.assertEqual((self.row()["status"], self.row()["revision"]), ("pending", 2))
+
+    def test_an_unsynced_edit_of_an_approved_draft_is_not_success_and_runs_no_hook(self):
+        """#2232 RETURN x4: the edit is committed (pending at the new revision) but its directory sync failed, so the
+        page says it was saved but not confirmed (never "Nothing was saved", never a 303) and no hook runs."""
+        ident = self.draft_row["id"]
+        aq.approve(self.project, ident, {"kind": "ssh", "signature": self.signer.sign(aq.approval_payload(self.project, ident))})
+        revision = self.form_revision(path=self.review())
+        calls = []
+        with mock.patch.object(ap, "_place_after_approve") as place, mock.patch.object(ap.mail_send, "send_one") as send, \
+                dir_sync_fails_after_rename(calls):
+            status, headers, page = self.save(revision, "Corrected approved letter")
+        self.assertEqual(calls, ["dir"])
+        self.assertEqual(status, 503)
+        self.assertNotIn("location", headers)
+        self.assertIn("Saved, not yet confirmed", page)
+        self.assertNotIn(ap.NOTHING, page)
+        place.assert_not_called()
+        send.assert_not_called()
+        self.assertEqual((self.row()["status"], self.row()["revision"], self.row()["body"]),
+                         ("pending", 2, "Corrected approved letter"))
+
+    def test_placement_after_approve_does_not_relabel_an_unsynced_placement_as_failed(self):
+        with mock.patch.object(ap.mail_drafts, "load_config", return_value={}), \
+                mock.patch.object(ap.mail_drafts, "place", side_effect=ap.mail_drafts.MailDraftError("journal_unsynced")), \
+                mock.patch.object(ap.mail_drafts, "record_failure") as record:
+            ap._place_after_approve(self.project, "config", self.draft_row["id"])
+        record.assert_not_called()
+        with mock.patch.object(ap.mail_drafts, "load_config", return_value={}), \
+                mock.patch.object(ap.mail_drafts, "place", side_effect=ap.mail_drafts.MailDraftError("journal_io")), \
+                mock.patch.object(ap.mail_drafts, "record_failure") as record:
+            ap._place_after_approve(self.project, "config", self.draft_row["id"])
+        record.assert_called_once_with(self.project, self.draft_row["id"], "journal_io")
 
     def test_revision_zero_and_fresh_reload_save(self):
         first = self.form_revision(path=self.review())

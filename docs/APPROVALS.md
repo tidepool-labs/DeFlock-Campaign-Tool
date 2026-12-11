@@ -132,7 +132,9 @@ listing cited `gap` findings. Drafts quote the agency's words with their page nu
 the target agency, the request, why, the deadline the agency itself stated (quoted, never
 calculated) and `State: pending-approval`. Nothing is sent.
 
-- Store: `<project>/approvals/queue.jsonl` (directory 0700, file 0600), append-only. Duplicate
+- Store: `<project>/approvals/queue.jsonl` (directory 0700, file 0600), append-only. Each append is
+  atomic (old bytes plus the batch to a private temp file, sync, rename over the journal, sync the
+  directory): a failure or crash leaves the old or the new journal whole, never a partial batch. Duplicate
   runs never overwrite an edit or reopen a rejection; changed evidence for the same item is refused.
 - `python -m campaign_tool.records approvals list|payload|approve|reject|edit --project DIR`.
   `approve` takes a detached SSH signature file over `payload` (same trust file as the outbox);

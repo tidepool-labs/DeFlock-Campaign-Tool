@@ -61,6 +61,34 @@ APPROVED_TIE_BATCHES = {
         "614d878a513c4848"  # pragma: allowlist secret
     ),
 }
+CORRESPONDENCE = "correspondence-draft"  # draft_import.KIND (draft_import imports this module)
+# AGE-746: the exact correspondence drafts G approved in one chat message to be placed as UNSENT Drafts, pinned by an
+# independently reviewed change (never added at run time, never removed): G's approving message -> the sha256 of each
+# draft's approval payload, the very bytes his signature would sign (project, queue id, revision, agency, request,
+# item, kind, body and evidence with the envelope). Any edit is another digest. Placement only: a send still needs his
+# outbox signature (mail_send); G sends from the Drafts folder himself.
+APPROVED_DRAFTS = {
+    # G 12-10 08:18 PST "1. Approve all. You can create drafts in the outboumd folder and ill send when ready" to the
+    # six letters of AGE-2095#1ee26e03; these five at revision 0 (Pismo 987ba8f4 follows separately: G asked for a
+    # second recipient and a mail check first). Payload digests, not credentials.
+    "AGE-2095#315ae184-fe5b-4b06-a294-6fbfb749b5d1": frozenset((
+        # State Parks 26-618 120a1214
+        "b74454a8e54a9589" "4c56caf53217cbbd" "2071876303b4dbc5" "d67a3dd171d8ee38",  # pragma: allowlist secret
+        # Sheriff 26-467 bc25bf0d
+        "200385b955a20f0a" "554a9102249a8d70" "454e0fb2e6e16778" "8d7724b71c695368",  # pragma: allowlist secret
+        # County Planning 26-467 69671301
+        "fc73d1338bc8581d" "47bbf7ad0e0ccc83" "845de8dfafb3bf3d" "cce7579c6ec46396",  # pragma: allowlist secret
+        # Sheriff 26-348 352909f4
+        "2d51992266c02c26" "1d9ee60d72798ca5" "da26e23cb34cacd6" "ddfd5c571037bc16",  # pragma: allowlist secret
+        # Cal Poly 80387fb0
+        "129763c2e7ed1c35" "a551d8c522887a00" "ca3d55af8a585edc" "ccf0787438afab76",  # pragma: allowlist secret
+    )),
+}
+
+
+# Committed and visible, but the directory sync after the commit failed (durability uncertain): not a no-write refusal
+# and not ordinary success. Callers report it and stop dependent actions; a later read shows what survived.
+UNSYNCED = "queue_unsynced"
 
 
 class ApprovalQueueError(Exception):
@@ -248,6 +276,67 @@ def _check_append_capacity(journal_size, data):
     _need(journal_size + len(data) <= MAX_JOURNAL, "queue_invalid")
 
 
+def _append_atomic(dir_fd, name, data, cap):
+    """Append ``data`` to the journal ``name`` in ``dir_fd`` (exclusive lock held) in one atomic step, never writing the
+    journal in place: its bytes plus ``data`` go to a fresh private temp file, which is synced and renamed over it, then
+    the directory is synced. A failed write, sync or rename, a failed cleanup or a crash at any point leaves the old
+    journal or the new one whole, never a partial batch or torn line, with nothing to roll back; a leftover temp file
+    is never read and the next append replaces it. Past ``cap``: queue_invalid, nothing written. Raises OSError only
+    before the rename (nothing written). After the rename the batch is committed and visible; if the directory sync
+    then fails it raises ``queue_unsynced``: committed, but a crash could still bring back the old journal, so the
+    caller reports that outcome and takes no dependent action (never ordinary success, never a no-write refusal).
+    Later sessions, in any process, act on it only after their own directory sync succeeds (``_confirm_durable``)."""
+    tmp = "." + name + ".tmp"
+    fd = _open_file(dir_fd, name, os.O_RDONLY, write=True)
+    old = b""
+    if fd is not None:
+        try:
+            old = _read_capped(fd, cap)
+        finally:
+            os.close(fd)
+    _need(len(old) + len(data) <= cap, "queue_invalid")
+    try:
+        os.unlink(tmp, dir_fd=dir_fd)  # left by an interrupted append; never read
+    except FileNotFoundError:
+        pass
+    fd = _open_file(dir_fd, tmp, os.O_WRONLY, create=True, write=True)
+    if fd is None:
+        raise ApprovalQueueError("queue_io")  # the directory vanished under the lock
+    try:
+        try:
+            view = memoryview(old + data)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=dir_fd)
+        except OSError:
+            pass  # harmless: never read, replaced by the next append
+        raise
+    # The rename is the commit point: from here every reader sees the whole new batch, so nothing below may report a
+    # no-write refusal. The directory sync hardens the commit against a crash. If it fails, the batch is committed but
+    # not durable (a crash can bring back the whole old journal, never a partial batch): a distinct outcome.
+    try:
+        os.fsync(dir_fd)
+    except OSError as error:
+        raise ApprovalQueueError(UNSYNCED) from error
+
+
+def _confirm_durable(dir_fd):
+    """Durability barrier, run by every session on the approvals directory once its lock is held, before it reads.
+    A batch an earlier append committed but could not sync (queue_unsynced) is visible yet may not survive a crash;
+    a successful directory sync makes everything visible durable, so nothing (an approval, a placement, a send) acts
+    on unconfirmed state, in this process or a later one. A failed sync is ``queue_io``: this session wrote nothing."""
+    try:
+        os.fsync(dir_fd)
+    except OSError as error:
+        raise ApprovalQueueError("queue_io") from error
+
+
 class _Store:
     """Context manager: root dir + approvals dir + lock held; read() folds, append() adds events."""
 
@@ -266,6 +355,7 @@ class _Store:
             self.lock_fd = _lock(self.dir_fd, self.write)
             if self.lock_fd is not None:
                 self.fds.append(self.lock_fd)
+            _confirm_durable(self.dir_fd)
             return self
         except BaseException:
             self.__exit__()
@@ -298,21 +388,10 @@ class _Store:
 
     def append(self, events):
         data = _batch_append_bytes(events)
-        fd = _open_file(self.dir_fd, "queue.jsonl", os.O_WRONLY | os.O_APPEND, write=True)
-        if fd is None:
-            fd = _open_file(self.dir_fd, "queue.jsonl", os.O_WRONLY | os.O_APPEND, create=True, write=True)
-            if fd is None:
-                raise ApprovalQueueError("queue_io")  # the journal vanished under the lock
         try:
-            _check_append_capacity(os.fstat(fd).st_size, data)
-            view = memoryview(data)
-            while view:
-                view = view[os.write(fd, view):]
-            os.fsync(fd)
+            _append_atomic(self.dir_fd, "queue.jsonl", data, MAX_JOURNAL)  # the whole batch or nothing
         except OSError as error:
             raise ApprovalQueueError("queue_io") from error
-        finally:
-            os.close(fd)
 
 
 # ---- event fold ----------------------------------------------------------------------------
@@ -382,6 +461,29 @@ def _delegated_proof(root, row, ap):
             "batch_sha256": grant["batch_sha256"]}
 
 
+def _draft_digest(root, row):
+    """sha256 of the approval payload of ``row`` at its current revision (what G's signature would sign), or None."""
+    try:
+        return hashlib.sha256(_payload(root, row, row["revision"])).hexdigest()
+    except (ApprovalQueueError, approval.ApprovalError):
+        return None
+
+
+def _delegated_draft_proof(root, row, ap):
+    """The evidence of a correspondence draft approved for Drafts placement on G's chat approval (AGE-746,
+    ``delegate_drafts``), or None (never approved): an empty signature, no phone or choice, and a payload digest of this
+    very row at the approved revision that is pinned for the named reference (APPROVED_DRAFTS)."""
+    grant = ap.get(DELEGATION)
+    if not (row["kind"] == CORRESPONDENCE and ap["signature"] == "" and PHONE_FIELD not in ap and "choice" not in ap
+            and isinstance(grant, dict) and set(grant) == {"reference", "payload_sha256"}
+            and isinstance(grant["reference"], str) and isinstance(grant["payload_sha256"], str)
+            and grant["payload_sha256"] in APPROVED_DRAFTS.get(grant["reference"], ())
+            and _draft_digest(root, row) == grant["payload_sha256"]):
+        return None
+    return {"signed_revision": ap["signed_revision"], "project": ap["project"], "delegation": grant["reference"],
+            "payload_sha256": grant["payload_sha256"]}
+
+
 def _fold(root, raw, verify=True):
     rows = {}
     if not raw:
@@ -441,8 +543,8 @@ def _fold(root, raw, verify=True):
             tie = row["kind"] == draft_templates.MESSAGE_LINK
             bound = ap.get("choice")  # a tie approval is valid only for the choice it recorded; a legacy one has none
             proof = None
-            if verify and DELEGATION in ap:  # AGE-2432: G's batch approval, no signature (an older reader: unverified)
-                proof = _delegated_proof(root, row, ap)
+            if verify and DELEGATION in ap:  # AGE-2432 ties / AGE-746 drafts: G's chat approval, no signature
+                proof = _delegated_proof(root, row, ap) or _delegated_draft_proof(root, row, ap)
                 valid = proof is not None
             elif verify and (isinstance(bound, str) if tie else "choice" not in ap):
                 try:
@@ -802,6 +904,48 @@ def delegate_ties(root, digest, value, actor):
         return len(todo)
 
 
+def delegate_drafts(root, reference, actor):
+    """Approve, for placement as UNSENT Drafts only, the correspondence drafts G approved in one chat message (AGE-746,
+    G 12-10: "Approve all. You can create drafts in the outbound folder and I'll send when ready").
+
+    All or nothing: each payload digest pinned for ``reference`` in APPROVED_DRAFTS must belong to exactly one
+    correspondence draft at its current revision that is either still pending and never approved, or already approved by
+    this reference; otherwise (an edit, a rejection, a missing or duplicate row) nothing is written. Each approval is an
+    ``approve`` event with an empty signature and a proof naming the reference and the payload digest, which the fold
+    re-derives from the row (an older reader sees an unverified approval). Nothing is sent: mail_send still needs G's
+    outbox signature. An exact replay approves nothing. Returns the number approved now; a failed directory sync after
+    the batch is committed raises ``queue_unsynced`` (approved and visible, not yet durable: place nothing yet)."""
+    label = _label(actor)
+    pinned = APPROVED_DRAFTS.get(reference) if isinstance(reference, str) else None
+    _need(pinned is not None, "delegation_unapproved")
+    with _Store(root, True) as store:
+        rows = _fold(root, store.raw())
+        seen, todo = {}, []
+        for row in rows.values():
+            if row["kind"] != CORRESPONDENCE:
+                continue
+            proof = row.get("approval_evidence") or {}
+            done = row["status"] == "approved" and proof.get("delegation") == reference
+            digest = proof.get("payload_sha256") if done else _draft_digest(root, row)
+            if digest not in pinned:
+                continue
+            _need(digest not in seen, "delegation_invalid")
+            seen[digest] = row
+            if done:
+                continue  # approved by this reference already (its revision has moved on by one)
+            _guard_recorded(row)
+            _need(row["status"] == "pending", "invalid_transition")
+            todo.append((row, digest))
+        _need(set(seen) == set(pinned), "stale_revision")
+        events = [_event("approve", row["id"], row["revision"] + 1, label,
+                         approval={"signed_revision": row["revision"], "project": _project_id(root), "principal": label,
+                                   "signature": "", DELEGATION: {"reference": reference, "payload_sha256": digest}})
+                  for row, digest in todo]
+        if events:
+            store.append(events)  # one capacity check and one write for the whole batch: a refusal writes nothing
+        return len(todo)
+
+
 def _read_input(path, cap):
     """Bounded nonblocking read of one regular input file (source, body or signature): cap + 1 bytes at most."""
     try:
@@ -1006,9 +1150,16 @@ def main():
             p.add_argument("--reason", required=True)
         if name == "edit":
             p.add_argument("--body-file", required=True)
+    p = sub.add_parser("delegate-drafts", help="approve, for Drafts placement only, the correspondence drafts pinned "
+                                               "for one G chat approval (APPROVED_DRAFTS); sends nothing")
+    p.add_argument("--project", required=True)
+    p.add_argument("--reference", required=True, help="G's approving message, ISSUE-n#comment-uuid")
+    p.add_argument("--actor", required=True)
     args = parser.parse_args()
     try:
-        if args.action == "list":
+        if args.action == "delegate-drafts":
+            print(json.dumps({"approved": delegate_drafts(args.project, args.reference, args.actor)}))
+        elif args.action == "list":
             rows = load_queue(args.project)
             print(json.dumps([r for r in rows if not args.status or r["status"] == args.status], indent=1,
                              ensure_ascii=False))

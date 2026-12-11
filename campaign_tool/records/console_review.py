@@ -369,7 +369,12 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                    "revision, and requires a fresh review and signature. Save, wait for a fresh export, then approve again.</p>")
     if export is not None and row["status"] == "approved":
         proof = row.get("approval_evidence") or {}
-        if proof.get("delegation"):  # AGE-2432: a message tie filed on G's batch approval, not a per-item signature
+        if proof.get("payload_sha256"):  # AGE-746: a letter approved for Drafts on G's chat approval
+            out.append("<p>Approved for the Drafts folder by %s on G's chat approval %s (no per-item signature; nothing is "
+                       "sent: G sends it from the Drafts folder) on the live project (%s) at export %s (revision %s).</p>"
+                       % (esc(row.get("approved_by")), esc(proof["delegation"]), esc(export.source_project_id),
+                          esc(export.exported_at), esc(proof.get("signed_revision"))))
+        elif proof.get("delegation"):  # AGE-2432: a message tie filed on G's batch approval, not a per-item signature
             out.append("<p>Tied by %s on G's batch approval %s (no per-item signature) on the live project (%s) at export %s "
                        "(revision %s).</p>" % (esc(row.get("approved_by")), esc(proof["delegation"]),
                                                esc(export.source_project_id), esc(export.exported_at), esc(proof.get("revision"))))

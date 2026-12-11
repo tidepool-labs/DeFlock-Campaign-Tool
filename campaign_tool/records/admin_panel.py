@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, mail_drafts, mail_send, run_report, schedule, site_prs
@@ -27,7 +27,7 @@ from . import console_access, console_export, console_journal, console_layout, c
 from . import console_data_age, console_pages, console_phone, console_phone_enrol
 from .ledger import store
 from .outcomes import unmatched
-from .outcomes.reading import BANNER, esc
+from .outcomes.reading import esc
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 DRAFT_ID = re.compile(r"[0-9a-f]{64}")
@@ -73,6 +73,12 @@ DETAIL = {  # one plain sentence per refusal: what happened and what to do (S2-0
     "export_unavailable": "The data this console reads is not available right now. " + NOTHING + " Try again in a few minutes.",
     "journal_unavailable": "The place that records decisions is not available. " + NOTHING + " Ask the operator to check it.",
 }
+UNSYNCED_DETAIL = ("Your change was saved, but the disk did not confirm it, so it could still be lost in a crash. Nothing "
+                   "else was done (no Drafts placement). Reload the draft to see where it stands before acting on it.")
+PLACED_UNSYNCED_DETAIL = ("Your approval was saved. The Drafts placement ran, but the disk did not confirm its record, so "
+                          "that record could still be lost in a crash. Nothing was sent. Reload the draft to see whether "
+                          "it is in Drafts; a later placement finds a letter already in Drafts by its Message-ID and does "
+                          "not add it twice.")
 STYLE = console_layout.STYLE
 
 
@@ -781,15 +787,19 @@ SECURITY = (("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")
 
 
 def _place_after_approve(project, config_path, ident):
-    """Draft-only placement of the one approved row. A failure is journaled and shown; it never undoes the approval."""
+    """Draft-only placement of the one approved row. A failure is journaled and shown; it never undoes the approval.
+    Returns True when placement journaled its result but the disk did not confirm it (journal_unsynced)."""
     try:
         mail_drafts.place(project, mail_drafts.load_config(config_path), only_id=ident)
     except Exception as error:  # nothing here may break the approval that already happened
         code = error.code if isinstance(error, mail_drafts.MailDraftError) else "placement_failed"
+        if code == "journal_unsynced":  # the placement row is committed (not yet durable); a failure row would mislabel it
+            return True
         try:
             mail_drafts.record_failure(project, ident, code)
         except Exception:
             pass
+    return False
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -1178,6 +1188,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._approve_refused(error.code)
             if error.code == "stale_revision":
                 return self._stale(ident)
+            if error.code == approval_queue.UNSYNCED:  # committed but not confirmed on disk: never "nothing was saved"
+                return self._fail(503, "Saved, not yet confirmed", detail=UNSYNCED_DETAIL)
             return self._fail(ACTION_STATUS.get(error.code, 503))
         except OSError:
             return self._fail(503)
@@ -1194,7 +1206,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             except OSError:
                 return self._fail(503)
         if hook and self.server.mail_drafts_config and rows[ident].get("kind") not in draft_templates.NON_MAIL_KINDS:
-            _place_after_approve(project, self.server.mail_drafts_config, ident)
+            if _place_after_approve(project, self.server.mail_drafts_config, ident):  # never a plain success redirect
+                return self._fail(503, "Approved, Drafts placement not yet confirmed", detail=PLACED_UNSYNCED_DETAIL)
         self._send(303, "", location="/review?id=" + urllib.parse.quote(ident) if back == "review" else back)
 
 
