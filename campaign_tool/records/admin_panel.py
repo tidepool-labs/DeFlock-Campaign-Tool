@@ -1167,6 +1167,36 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._fail(503, "journal_unavailable")
         self._send(303, "", location="/review?id=" + urllib.parse.quote(ident))
 
+    def _post_cancel_send(self):
+        if self.server.decisions_dir is None or self.server.access_keys is None or self.pin is None:
+            return self._fail(403, ACCESS_REFUSED)
+        try:
+            claims = console_access.click_provenance(self.headers, self.server.access_cfg,
+                                                      self.server.access_keys, self.server.access_clock())
+        except ValueError:
+            return self._fail(503, "Access keys unavailable: nothing was cancelled")
+        if claims is None or self.actor != access_actor(claims["email"]):
+            return self._fail(403, ACCESS_REFUSED)
+        fields = self._body()
+        if isinstance(fields, int):
+            return self._fail(fields)
+        if set(fields) != {"csrf_token", "schedule_id"} or not DRAFT_ID.fullmatch(fields["schedule_id"]):
+            return self._fail(400)
+        if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):
+            return self._fail(403)
+        try:
+            entry = host_send_claim._schedule(console_journal.read(self.server.decisions_dir), fields["schedule_id"], self.pin)
+            if not DRAFT_ID.fullmatch(entry["target_id"]):
+                return self._fail(503, "journal_unavailable")
+            host_send_claim.cancel(self.server.decisions_dir, self.pin, fields["schedule_id"], self.actor)
+        except console_journal.JournalError as error:
+            if str(error) in ("send_already_claimed", "schedule_actor_mismatch", "schedule_not_found"):
+                return self._fail(409, "Send already started or cancellation unavailable")
+            return self._fail(503, "journal_unavailable")
+        except (OSError, ValueError, KeyError, TypeError):
+            return self._fail(503, "journal_unavailable")
+        self._send(303, "", location="/review?id=" + urllib.parse.quote(entry["target_id"]))
+
     def do_POST(self):
         if not console_origin.request_ok(self, post=True):
             return self._fail(403)
@@ -1185,6 +1215,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._post_edit_click()
         if self.path == "/review/schedule":
             return self._post_schedule()
+        if self.path == "/cancel-send":
+            return self._post_cancel_send()
         if console_phone.post(self):  # one phone tap (A6): journaled only, verified at decisions-apply
             return
         if console_packets.post(self):

@@ -40,6 +40,9 @@ class HostedClickTests(HostedDecisions):
         self.assertEqual(len(self.lines()), 1)
         self.assertEqual(self.apply(), ['APPLIED'])
         self.assertEqual((self.row(ident)['status'], self.row(ident)['body']), ('approved', fields['body']))
+        self.assertEqual(self.public('POST', '/cancel-send', None, schedule_id=entry['entry_id'])[0], 403)
+        self.assertEqual(self.public('POST', '/cancel-send', token, schedule_id=entry['entry_id'])[0], 303)
+        self.assertEqual(self.lines()[-1]['action'], host_send_claim.CANCEL)
 
     def test_terminal_schedule_refusal_is_visible_on_review_page(self):
         path = self.tmp / 'synthetic-refusal.json'
