@@ -96,6 +96,11 @@ def append(journal, pin, actor, route, action, target_id, revision_seen, value, 
                     raise JournalError("journal_unfinished")
                 guard(parse(raw))
             if guard_queue:
+                from . import host_send_claim
+                raw = snap._read_file(directory, FILE, MAX_JOURNAL) or b""
+                if raw and not raw.endswith(b"\n"):
+                    raise JournalError("journal_unfinished")
+                host_send_claim.guard_queue(parse(raw), pin, target_id)
                 note = overlay(journal, pin).get(target_id, "")
                 if target_id in pending_edit_ids(journal, pin) or note.startswith("pending apply:"):
                     raise JournalError("stale_revision")
@@ -261,11 +266,14 @@ class JournalSource(snap.SnapshotSource):
                                                  "pending_apply": self.notes.get("switch")}
 
 
-def _record(handler, action, target, revision, value, choice=None, kind=None):
+def _record(handler, action, target, revision, value, choice=None, kind=None, guard=None):
     try:
         entry_id = append(handler.server.decisions_dir, handler.pin, handler.actor or handler.server.actor, handler.path, action,
-                          target, revision, value, choice, kind)
-    except (OSError, JournalError):
+                          target, revision, value, choice, kind, guard=guard)
+    except JournalError as error:
+        handler._fail(409 if str(error) == 'schedule_already_active' else 503)
+        return False
+    except OSError:
         handler._fail(503)
         return False
     if kind is not None:  # read the exact appended entry back before anything claims it was recorded
@@ -305,7 +313,9 @@ def queue(handler, action, ident, value, row, expected, choice):
                 return handler._approve_refused("approve_edit_pending") or False
         except (OSError, ValueError, KeyError, TypeError, JournalError, aq.ApprovalQueueError):
             return handler._fail(503, "journal_unavailable") or False
-    return _record(handler, action, ident, row["revision"], value, choice)
+    from . import host_send_claim
+    return _record(handler, action, ident, row["revision"], value, choice,
+                   guard=lambda entries: host_send_claim.guard_queue(entries, handler.pin, ident))
 
 
 def relink(handler, message_sha256, supersedes):

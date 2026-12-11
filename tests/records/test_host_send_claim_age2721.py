@@ -1,0 +1,287 @@
+"""Host decision lock serializes cancellation with a due claim, never SMTP."""
+import concurrent.futures
+import io
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from campaign_tool.records import console_journal as journal, host_send_claim as host
+
+SCRATCH = Path('/home/user/agent-work/scratch/age-2721')
+
+
+class HostClaimTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory(dir=SCRATCH)
+        self.addCleanup(self.temp.cleanup)
+        self.path = self.temp.name
+        self.pin = SimpleNamespace(source_project_id='synthetic', run_id='r', name='n')
+        self.now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+        self.schedule = self.add_schedule('draft', self.now)
+
+    def add_schedule(self, ident, clicked):
+        return host.schedule(self.path, self.pin, {'id': ident, 'status': 'pending', 'revision': 1},
+                             'G', 'synthetic draft', 'a' * 64, 'b' * 64,
+                             {'sub': 'synthetic', 'email': 'G', 'iat': 1, 'token_sha256': 'c' * 64},
+                             clicked, clicked)
+
+    def cancel(self):
+        return host.cancel(self.path, self.pin, self.schedule, 'G')
+
+    def claim(self):
+        return host.claim(self.path, self.pin, self.schedule, self.now)
+
+    def test_click_binds_deadline_actor_body_and_recipient_digest(self):
+        row = journal.read(self.path)[0]
+        value = host.schedule_value(row)
+        self.assertEqual(value['body'], 'synthetic draft')
+        self.assertEqual(value['due_at'], '2026-12-10T00:30:00.000000Z')
+        self.assertEqual(value['recipients_sha256'], 'b' * 64)
+        self.assertEqual(value['provenance']['email'], row['actor'])
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_already_active'):
+            self.add_schedule('draft', self.now)
+
+    def test_journal_append_syncs_file_and_directory_before_returning(self):
+        # A first schedule or claim may create decisions.jsonl. Syncing only the
+        # file does not make its directory entry durable after a host crash.
+        import os
+        import stat
+        synced = []
+        real_fsync = os.fsync
+
+        def fsync(fd):
+            synced.append(stat.S_ISDIR(os.fstat(fd).st_mode))
+            real_fsync(fd)
+
+        with mock.patch.object(journal.os, 'fsync', side_effect=fsync):
+            self.add_schedule('other', self.now)
+        self.assertEqual(synced, [False, True])
+
+    def test_bad_provenance_or_click_window_records_nothing(self):
+        row = {'id': 'other', 'status': 'pending', 'revision': 1}
+        proof = {'sub': 'synthetic', 'email': 'G', 'iat': 1, 'token_sha256': 'c' * 64}
+        for actor, token_proof, clicked, current in (
+                ('not-G', proof, self.now, self.now),
+                ('G', {**proof, 'token_sha256': 'not-a-digest'}, self.now, self.now),
+                ('G', proof, self.now + timedelta(seconds=1), self.now),
+                ('G', proof, self.now, self.now + timedelta(minutes=30))):
+            with self.assertRaises(journal.JournalError):
+                host.schedule(self.path, self.pin, row, actor, 'body', 'a' * 64, 'b' * 64,
+                              token_proof, clicked, current)
+        self.assertEqual(len(journal.read(self.path)), 1)
+
+    def test_pending_edit_blocks_click_until_in_export_applied_ids(self):
+        edit = journal.append(self.path, self.pin, 'G', '/approvals/edit', 'edit', 'other', 1, 'prior edit')
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_decision_pending'):
+            self.add_schedule('other', self.now)
+        ident = host.schedule(self.path, self.pin, {'id': 'other', 'status': 'pending', 'revision': 2},
+                              'G', 'new draft', 'a' * 64, 'b' * 64,
+                              {'sub': 'synthetic', 'email': 'G', 'iat': 1, 'token_sha256': 'c' * 64},
+                              self.now, self.now, applied_ids=[edit])
+        self.assertEqual(host.schedule_value(journal.read(self.path)[-1])['body'], 'new draft')
+        self.assertTrue(ident)
+
+    def test_concurrent_duplicate_clicks_create_only_one_schedule(self):
+        def attempt():
+            try:
+                return self.add_schedule('other', self.now)
+            except journal.JournalError:
+                return None
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: attempt(), range(2)))
+        self.assertEqual(sum(value is not None for value in results), 1)
+
+    def test_active_schedule_blocks_other_queue_decisions_until_cancel(self):
+        errors = []
+        handler = SimpleNamespace(server=SimpleNamespace(decisions_dir=self.path, actor='G'), pin=self.pin,
+                                  actor='G', path='/approvals/edit', _fail=errors.append)
+        row = {'id': 'draft', 'revision': 1, 'status': 'pending'}
+        self.assertFalse(journal.queue(handler, 'edit', 'draft', 'other text', row, '1', None))
+        self.assertEqual(errors, [409])
+        self.cancel()
+        self.assertTrue(journal.queue(handler, 'edit', 'draft', 'other text', row, '1', None))
+
+    def test_active_schedule_blocks_drafts_only_click_too(self):
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_already_active'):
+            journal.append(self.path, self.pin, 'G', '/review/approve', 'edit_approve',
+                           'draft', 1, 'synthetic', guard_queue=True)
+        self.assertEqual(len(journal.read(self.path)), 1)
+
+    def test_concurrent_edit_and_schedule_cannot_both_be_recorded(self):
+        handler = SimpleNamespace(server=SimpleNamespace(decisions_dir=self.path, actor='G'), pin=self.pin,
+                                  actor='G', path='/approvals/edit', _fail=lambda _status: None)
+        row = {'id': 'other', 'revision': 1, 'status': 'pending'}
+        def schedule():
+            try:
+                self.add_schedule('other', self.now)
+                return True
+            except journal.JournalError:
+                return False
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(schedule)
+            second = pool.submit(journal.queue, handler, 'edit', 'other', 'edit', row, '1', None)
+            self.assertNotEqual(first.result(), second.result())
+
+    def test_modified_delay_is_refused_before_claim(self):
+        entry = journal.read(self.path)[0]
+        value = host.schedule_value(entry)
+        value['due_at'] = '2026-12-10T00:01:00Z'
+        entry['value'] = journal._canon(value)
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_invalid'):
+            host.schedule_value(entry)
+
+    def test_cancel_wins_after_due_before_claim(self):
+        self.now += timedelta(minutes=31)
+        self.cancel()
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_cancelled'):
+            self.claim()
+
+    def test_claim_wins_and_repeated_tick_cannot_claim(self):
+        self.now += timedelta(minutes=30)
+        self.claim()
+        with self.assertRaisesRegex(journal.JournalError, 'send_already_claimed'):
+            self.cancel()
+        with self.assertRaisesRegex(journal.JournalError, 'send_already_claimed'):
+            self.claim()
+
+    def test_repeated_cancel_is_idempotent(self):
+        first = self.cancel()
+        self.assertEqual(first, self.cancel())
+        self.assertEqual(len(journal.read(self.path)), 2)
+        self.assertEqual(host.claimed_schedules(journal.read(self.path), self.pin), [])
+
+    def test_cancel_then_identical_click_cannot_duplicate_schedule_id(self):
+        self.cancel()
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_duplicate'):
+            self.add_schedule('draft', self.now)
+        self.assertEqual(host.claimed_schedules(journal.read(self.path), self.pin), [])
+
+    def test_fresh_click_after_cancel_can_schedule_again(self):
+        self.cancel()
+        self.now += timedelta(microseconds=1)
+        fresh = self.add_schedule('draft', self.now)
+        self.assertNotEqual(fresh, self.schedule)
+        self.now += timedelta(minutes=30)
+        host.claim(self.path, self.pin, fresh, self.now)
+        self.assertEqual([entry['entry_id'] for entry in host.claimed_schedules(journal.read(self.path), self.pin)],
+                         [fresh])
+
+    def test_tick_claims_only_due_and_replays_after_crash(self):
+        later = self.add_schedule('later', self.now + timedelta(hours=1))
+        self.now += timedelta(minutes=30)
+        self.assertEqual(len(host.claim_due(self.path, self.pin, self.now)), 1)
+        self.assertEqual(host.claim_due(self.path, self.pin, self.now), [])
+        self.assertEqual([r['entry_id'] for r in host.claimed_schedules(journal.read(self.path), self.pin)],
+                         [self.schedule])
+        self.now += timedelta(hours=1)
+        self.assertEqual(len(host.claim_due(self.path, self.pin, self.now)), 1)
+        self.assertEqual([r['entry_id'] for r in host.claimed_schedules(journal.read(self.path), self.pin)],
+                         [self.schedule, later])
+
+    def test_tick_snapshot_contains_durable_claim_and_replays_it(self):
+        self.now += timedelta(minutes=30)
+        first = host.claim_and_snapshot(self.path, self.pin, self.now)
+        entries = journal.parse(first)
+        self.assertEqual([e['entry_id'] for e in host.claimed_schedules(entries, self.pin)], [self.schedule])
+        self.assertEqual(host.claim_and_snapshot(self.path, self.pin, self.now), first)
+
+    def test_tick_snapshot_refuses_unfinished_tail(self):
+        with (Path(self.path) / journal.FILE).open('ab') as stream:
+            stream.write(b'{"partial":')
+        with self.assertRaisesRegex(journal.JournalError, 'journal_unfinished'):
+            host.claim_and_snapshot(self.path, self.pin, self.now)
+
+    def test_host_command_pins_and_validates_directory_before_streaming(self):
+        self.now += timedelta(minutes=30)
+        output = io.BytesIO()
+        with mock.patch.object(host.sys, 'stdout', SimpleNamespace(buffer=output)), \
+             mock.patch.object(host.journal, 'check_dir') as check, \
+             mock.patch.object(host.journal.snap, 'Pinner') as pinner, \
+             mock.patch.object(host, '_now', return_value=self.now):
+            pinner.return_value.pin.return_value = self.pin
+            self.assertEqual(host.main(['--decisions-dir', self.path, '--export-root', '/synthetic']), 0)
+        check.assert_called_once_with(self.path, '/synthetic')
+        self.assertEqual([e['entry_id'] for e in host.claimed_schedules(journal.parse(output.getvalue()), self.pin)],
+                         [self.schedule])
+
+    def test_host_command_refuses_bad_directory_without_claim(self):
+        output = io.BytesIO()
+        errors = io.StringIO()
+        with mock.patch.object(host.sys, 'stdout', SimpleNamespace(buffer=output)), \
+             mock.patch.object(host.sys, 'stderr', errors), \
+             mock.patch.object(host.journal, 'check_dir', side_effect=ValueError('private detail')):
+            self.assertEqual(host.main(['--decisions-dir', self.path, '--export-root', '/synthetic']), 1)
+        self.assertEqual(output.getvalue(), b'')
+        self.assertNotIn('private detail', errors.getvalue())
+        self.assertEqual(len(journal.read(self.path)), 1)
+
+    def test_before_due_and_wrong_actor_refused(self):
+        with self.assertRaisesRegex(journal.JournalError, 'not_due'):
+            self.claim()
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_actor_mismatch'):
+            host.cancel(self.path, self.pin, self.schedule, 'not-G')
+        self.assertEqual(len(journal.read(self.path)), 1)
+
+    def test_concurrent_claim_cancel_exactly_one_wins(self):
+        self.now += timedelta(minutes=30)
+        def attempt(fn):
+            try:
+                fn()
+                return True
+            except journal.JournalError:
+                return False
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            cancel = pool.submit(attempt, self.cancel)
+            claim = pool.submit(attempt, self.claim)
+            self.assertNotEqual(cancel.result(), claim.result())
+        self.assertEqual(len(journal.read(self.path)), 2)
+
+    def test_partial_journal_refuses_claim_and_cancel(self):
+        self.now += timedelta(minutes=30)
+        with (Path(self.path) / journal.FILE).open('ab') as stream:
+            stream.write(b'{"unfinished":')
+        with self.assertRaisesRegex(journal.JournalError, 'journal_unfinished'):
+            self.cancel()
+        with self.assertRaisesRegex(journal.JournalError, 'journal_unfinished'):
+            self.claim()
+
+    def test_crash_after_claim_replays_and_cancelled_schedule_is_excluded(self):
+        cancelled = self.add_schedule('other', self.now)
+        host.cancel(self.path, self.pin, cancelled, 'G')
+        self.now += timedelta(minutes=30)
+        self.claim()
+        entries = journal.read(self.path)
+        self.assertEqual([r['entry_id'] for r in host.claimed_schedules(entries, self.pin)], [self.schedule])
+        self.assertEqual([r['entry_id'] for r in host.claimed_schedules(entries, self.pin)], [self.schedule])
+
+    def test_replay_refuses_claim_after_cancel_or_unknown_schedule(self):
+        self.cancel()
+        entries = journal.read(self.path)
+        claim = {'source_project_id': 'synthetic', 'action': host.CLAIM, 'target_id': self.schedule}
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_transition_invalid'):
+            host.claimed_schedules(entries + [claim], self.pin)
+        claim['target_id'] = 'unknown'
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_transition_invalid'):
+            host.claimed_schedules(entries + [claim], self.pin)
+
+    def test_replay_refuses_early_or_non_timer_claim(self):
+        entries = journal.read(self.path)
+        claim = {'source_project_id': 'synthetic', 'action': host.CLAIM, 'target_id': self.schedule,
+                 'actor': 'due-sender', 'route': 'timer', 'value': '2026-12-10T00:29:59Z'}
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_claim_invalid'):
+            host.claimed_schedules(entries + [claim], self.pin)
+        claim['value'] = '2026-12-10T00:30:00Z'
+        claim['actor'] = 'other'
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_claim_invalid'):
+            host.claimed_schedules(entries + [claim], self.pin)
+        claim['actor'] = 'due-sender'
+        claim['route'] = '/review'
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_claim_invalid'):
+            host.claimed_schedules(entries + [claim], self.pin)
+
+
+if __name__ == '__main__':
+    unittest.main()
