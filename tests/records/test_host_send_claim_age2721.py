@@ -31,6 +31,29 @@ class HostClaimTests(unittest.TestCase):
     def claim(self):
         return host.claim(self.path, self.pin, self.schedule, self.now)
 
+    def test_activation_prefix_excludes_old_claimed_and_unclaimed_schedules(self):
+        old_claimed = self.add_schedule('old-claimed', self.now)
+        host.claim(self.path, self.pin, old_claimed, self.now + timedelta(minutes=30))
+        before = journal.read(self.path)
+        boundary = host.activation_boundary(before, self.pin)
+        # Claiming an older intent after the boundary must not make it new.
+        host.claim(self.path, self.pin, self.schedule, self.now + timedelta(minutes=31))
+        new = self.add_schedule('new', self.now + timedelta(minutes=31))
+        after = journal.read(self.path)
+        self.assertEqual(host.post_activation_ids(after, self.pin, boundary), {new})
+        self.assertNotIn(self.schedule, host.post_activation_ids(after, self.pin, boundary))
+        self.assertNotIn(old_claimed, host.post_activation_ids(after, self.pin, boundary))
+        with self.assertRaisesRegex(journal.JournalError, 'activation_invalid'):
+            host.post_activation_ids(after[1:], self.pin, boundary)
+        changed = [dict(row) for row in after]
+        changed[0]['value'] = 'tampered'
+        with self.assertRaisesRegex(journal.JournalError, 'activation_invalid'):
+            host.post_activation_ids(changed, self.pin, boundary)
+        with self.assertRaisesRegex(journal.JournalError, 'activation_invalid'):
+            host.post_activation_ids(after, SimpleNamespace(source_project_id='other'), boundary)
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_duplicate'):
+            host.post_activation_ids(after + [after[0]], self.pin, boundary)
+
     def test_control_rows_are_not_applied_as_queue_decisions(self):
         self.cancel()
         other = self.add_schedule('other', self.now)

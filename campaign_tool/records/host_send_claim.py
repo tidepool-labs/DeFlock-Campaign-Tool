@@ -6,6 +6,7 @@ journal lock, not a container-local lock.
 """
 import argparse
 import fcntl
+import hashlib
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,44 @@ SCHEDULE = 'draft_schedule'
 CANCEL = 'draft_schedule_cancel'
 CLAIM = 'send_claim'
 REFUSAL = 'send_refusal'
+
+
+def activation_boundary(entries, pin):
+    """Capture a journal prefix for a separately attended activation.
+
+    This is only a value-building primitive: the caller must capture the
+    entries while holding the decisions lock and durably store the boundary.
+    A journal hash is not proof of who wrote any journal entry.
+    """
+    if not isinstance(entries, list) or not isinstance(pin.source_project_id, str) or not pin.source_project_id:
+        raise journal.JournalError('activation_invalid')
+    try:
+        prefix = journal._canon(entries).encode('utf-8')
+    except (TypeError, ValueError):
+        raise journal.JournalError('activation_invalid') from None
+    return {'project': pin.source_project_id, 'count': len(entries),
+            'prefix_sha256': hashlib.sha256(prefix).hexdigest()}
+
+
+def post_activation_ids(entries, pin, boundary):
+    """Select new schedules only when the captured prefix still matches.
+
+    This alone neither authorizes activation nor filters the sender; callers
+    must enforce it at both claim and replay and handle old queue guards.
+    """
+    if (not isinstance(boundary, dict) or set(boundary) != {'project', 'count', 'prefix_sha256'}
+            or boundary['project'] != pin.source_project_id or type(boundary['count']) is not int
+            or boundary['count'] < 0 or not isinstance(entries, list) or boundary['count'] > len(entries)):
+        raise journal.JournalError('activation_invalid')
+    expected = activation_boundary(entries[:boundary['count']], pin)
+    if boundary != expected:
+        raise journal.JournalError('activation_invalid')
+    ids = [entry['entry_id'] for entry in entries if entry.get('action') == SCHEDULE
+           and entry.get('source_project_id') == pin.source_project_id]
+    if len(ids) != len(set(ids)):
+        raise journal.JournalError('schedule_duplicate')
+    return {entry['entry_id'] for entry in entries[boundary['count']:]
+            if entry.get('action') == SCHEDULE and entry.get('source_project_id') == pin.source_project_id}
 
 
 def _instant(text):
