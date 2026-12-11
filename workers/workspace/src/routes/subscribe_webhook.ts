@@ -16,8 +16,9 @@ export const TIMESTAMP_HEADER = "x-subscribe-timestamp";
 export const WINDOW_SECONDS = 300;
 export const MAX_BODY_BYTES = 16 * 1024;
 
+type EarlyReason = "not_configured" | "missing_signature" | "bad_signature" | "stale_timestamp" | "too_large";
 export type RejectReason =
-  | "not_configured" | "missing_signature" | "bad_signature" | "stale_timestamp" | "too_large"
+  | EarlyReason
   | "malformed_body" | "unknown_event" | "missing_event_id" | "malformed_address" | "address_too_long"
   | "replay" | "not_pending";
 
@@ -39,10 +40,52 @@ export async function signatureHeaders(secret: string, body: string, timestamp =
   return { [TIMESTAMP_HEADER]: ts, [SIGNATURE_HEADER]: await sign(secret, ts, body), "content-type": "application/json" };
 }
 
-async function reject(repo: Repo, reason: RejectReason, eventIdHash: string | null): Promise<Response> {
+// Best-effort counters belong to this isolate. Retain only configured campaign IDs and
+// reason enums. Capacity limits or an isolate restart can drop counts. They are
+// diagnostics, independent of the durable audit for verified deliveries.
+const pending = new Map<string, Map<EarlyReason, number>>();
+const MAX_CAMPAIGNS = 32;
+const MAX_COUNT = 65_535;
+
+function remember(campaign: string, reason: EarlyReason, count = 1): void {
+  let counts = pending.get(campaign);
+  if (!counts) {
+    if (pending.size >= MAX_CAMPAIGNS) return;
+    counts = new Map();
+    pending.set(campaign, counts);
+  }
+  counts.set(reason, Math.min(MAX_COUNT, (counts.get(reason) ?? 0) + count));
+}
+
+async function flushRejections(repo: Repo): Promise<void> {
+  const batch = pending.get(repo.campaignId);
+  if (!batch) return;
+  // Detach before awaiting so concurrent deliveries cannot write the same batch twice.
+  pending.delete(repo.campaignId);
+  for (const [reason, count] of batch) {
+    try {
+      await repo.raiseIncident("subscribe_webhook:" + reason, "warning",
+        "subscribe webhook delivery rejected: " + reason, count);
+    } catch {
+      // A failed diagnostic must not block processing a verified event.
+      remember(repo.campaignId, reason, count);
+    }
+  }
+}
+
+function rejectEarly(repo: Repo, reason: EarlyReason): Response {
+  remember(repo.campaignId, reason);
+  return rejectionResponse(reason);
+}
+
+async function reject(repo: Repo, reason: Exclude<RejectReason, EarlyReason>, eventIdHash: string | null): Promise<Response> {
   // One deduplicated incident per reason; the message holds the enum and an id hash only.
   await repo.raiseIncident("subscribe_webhook:" + reason, "warning",
     "subscribe webhook delivery rejected: " + reason + (eventIdHash ? " (event " + eventIdHash.slice(0, 16) + ")" : ""));
+  return rejectionResponse(reason);
+}
+
+function rejectionResponse(reason: RejectReason): Response {
   return new Response(JSON.stringify({ error: reason }), {
     status: STATUS[reason],
     headers: { "content-type": "application/json", "cache-control": "no-store" },
@@ -54,18 +97,19 @@ export const subscribeWebhook = new Hono<{ Bindings: Env }>();
 subscribeWebhook.post("/", async (c) => {
   const repo = new Repo(c.env.DB, c.env.CAMPAIGN_ID);
   const secret = c.env.SUBSCRIBE_WEBHOOK_SECRET;
-  if (!secret) return reject(repo, "not_configured", null);
+  if (!secret) return rejectEarly(repo, "not_configured");
   const sig = c.req.header(SIGNATURE_HEADER) ?? "";
   const ts = c.req.header(TIMESTAMP_HEADER) ?? "";
-  if (!/^[0-9a-f]{64}$/.test(sig) || !/^[0-9]{1,12}$/.test(ts)) return reject(repo, "missing_signature", null);
+  if (!/^[0-9a-f]{64}$/.test(sig) || !/^[0-9]{1,12}$/.test(ts)) return rejectEarly(repo, "missing_signature");
   const declared = Number(c.req.header("content-length") ?? "0");
-  if (declared > MAX_BODY_BYTES) return reject(repo, "too_large", null);
+  if (declared > MAX_BODY_BYTES) return rejectEarly(repo, "too_large");
   const body = await c.req.text();
-  if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) return reject(repo, "too_large", null);
-  if (!timingSafeEqual(sig, await sign(secret, ts, body))) return reject(repo, "bad_signature", null);
-  if (Math.abs(Date.now() / 1000 - Number(ts)) > WINDOW_SECONDS) return reject(repo, "stale_timestamp", null);
+  if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) return rejectEarly(repo, "too_large");
+  if (!timingSafeEqual(sig, await sign(secret, ts, body))) return rejectEarly(repo, "bad_signature");
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > WINDOW_SECONDS) return rejectEarly(repo, "stale_timestamp");
 
   // Verified from here on; still nothing from the body is logged or echoed.
+  await flushRejections(repo);
   let payload: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(body);

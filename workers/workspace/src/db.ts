@@ -1144,15 +1144,16 @@ export class Repo {
     );
   }
 
-  async raiseIncident(fingerprint: string, severity: IncidentRow["severity"], message: string): Promise<void> {
+  async raiseIncident(fingerprint: string, severity: IncidentRow["severity"], message: string, count = 1): Promise<void> {
+    if (!Number.isSafeInteger(count) || count < 1) throw new RangeError("invalid incident count");
     const now = nowIso();
     await this.db
       .prepare(
         "INSERT INTO incident (incident_id, campaign_id, fingerprint, severity, message, first_seen, last_seen, count, resolved_at, created_at, updated_at) " +
-          "VALUES (?,?,?,?,?,?,?,1,NULL,?,?) ON CONFLICT(campaign_id, fingerprint) DO UPDATE SET last_seen = excluded.last_seen, " +
-          "count = incident.count + 1, message = excluded.message, resolved_at = NULL, updated_at = excluded.updated_at",
+          "VALUES (?,?,?,?,?,?,?,?,NULL,?,?) ON CONFLICT(campaign_id, fingerprint) DO UPDATE SET last_seen = excluded.last_seen, " +
+          "count = incident.count + excluded.count, message = excluded.message, resolved_at = NULL, updated_at = excluded.updated_at",
       )
-      .bind(newIncidentId(), this.campaignId, fingerprint, severity, message, now, now, now, now)
+      .bind(newIncidentId(), this.campaignId, fingerprint, severity, message, now, now, count, now, now)
       .run();
   }
 
