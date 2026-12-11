@@ -2,9 +2,8 @@
 // the `list_count` event the Subscribers screen reads. No Access identity: every delivery is
 // verified first (HMAC-SHA256 with the SUBSCRIBE_WEBHOOK_SECRET Worker secret over
 // "<timestamp>.<raw body>", a timestamp window and a replay guard on the provider event id).
-// There is no unauthenticated write path, no send path and no export path here. A rejected
-// delivery is answered with its reason enum only; its body, headers and any address are
-// never logged, echoed or stored: only the reason, the event id hash and an incident count.
+// Only a verified delivery can change a subscription. Early failures record a bounded
+// incident with the reason and count only. No request contents, send or export path.
 import { Hono } from "hono";
 import { bytesToHex, nowIso, sha256Hex, timingSafeEqual } from "@deflock/shared/ids";
 import { Repo } from "../db.ts";
@@ -40,41 +39,68 @@ export async function signatureHeaders(secret: string, body: string, timestamp =
   return { [TIMESTAMP_HEADER]: ts, [SIGNATURE_HEADER]: await sign(secret, ts, body), "content-type": "application/json" };
 }
 
-// Best-effort counters belong to this isolate. Retain only configured campaign IDs and
-// reason enums. Capacity limits or an isolate restart can drop counts. They are
-// diagnostics, independent of the durable audit for verified deliveries.
-const pending = new Map<string, Map<EarlyReason, number>>();
+// A rejection alone must surface an incident. Throttle unverified attempts per
+// configured campaign and reason on this isolate. Only repeat counts are volatile.
+type Counter = { queued: number; nextReport: number };
+const pending = new Map<string, Map<EarlyReason, Counter>>();
+const REPORT_MS = 60_000;
 const MAX_CAMPAIGNS = 32;
 const MAX_COUNT = 65_535;
 
-function remember(campaign: string, reason: EarlyReason, count = 1): void {
+function counterFor(campaign: string, reason: EarlyReason, now: number): Counter | undefined {
   let counts = pending.get(campaign);
   if (!counts) {
-    if (pending.size >= MAX_CAMPAIGNS) return;
+    if (pending.size >= MAX_CAMPAIGNS) {
+      // Never evict a live throttle. Reclaim an idle campaign at capacity.
+      for (const [id, entries] of pending) {
+        if ([...entries.values()].every(c => c.nextReport <= now)) {
+          pending.delete(id);
+          break;
+        }
+      }
+      if (pending.size >= MAX_CAMPAIGNS) return;
+    }
     counts = new Map();
     pending.set(campaign, counts);
   }
-  counts.set(reason, Math.min(MAX_COUNT, (counts.get(reason) ?? 0) + count));
+  let counter = counts.get(reason);
+  if (!counter) {
+    counter = { queued: 0, nextReport: 0 };
+    counts.set(reason, counter);
+  }
+  return counter;
+}
+
+async function report(repo: Repo, reason: EarlyReason, counter: Counter): Promise<void> {
+  const count = counter.queued;
+  if (!count) return;
+  counter.queued = 0; // Detach before awaiting so concurrent deliveries never drain this count twice.
+  try {
+    await repo.raiseIncident("subscribe_webhook:" + reason, "warning",
+      "subscribe webhook delivery rejected: " + reason, count);
+  } catch {
+    // Retain a failed batch for a later window or verified delivery.
+    counter.queued = Math.min(MAX_COUNT, counter.queued + count);
+  }
 }
 
 async function flushRejections(repo: Repo): Promise<void> {
   const batch = pending.get(repo.campaignId);
-  if (!batch) return;
-  // Detach before awaiting so concurrent deliveries cannot write the same batch twice.
-  pending.delete(repo.campaignId);
-  for (const [reason, count] of batch) {
-    try {
-      await repo.raiseIncident("subscribe_webhook:" + reason, "warning",
-        "subscribe webhook delivery rejected: " + reason, count);
-    } catch {
-      // A failed diagnostic must not block processing a verified event.
-      remember(repo.campaignId, reason, count);
-    }
+  if (batch) {
+    for (const [reason, counter] of batch) await report(repo, reason, counter);
   }
 }
 
-function rejectEarly(repo: Repo, reason: EarlyReason): Response {
-  remember(repo.campaignId, reason);
+async function rejectEarly(repo: Repo, reason: EarlyReason): Promise<Response> {
+  const now = Date.now();
+  const counter = counterFor(repo.campaignId, reason, now);
+  if (counter) {
+    counter.queued = Math.min(MAX_COUNT, counter.queued + 1);
+    if (now >= counter.nextReport) {
+      counter.nextReport = now + REPORT_MS;
+      await report(repo, reason, counter);
+    }
+  }
   return rejectionResponse(reason);
 }
 
