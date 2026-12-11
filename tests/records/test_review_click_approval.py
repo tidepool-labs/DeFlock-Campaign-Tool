@@ -77,9 +77,10 @@ class ClickApprovalTests(DelegatedDraftTests):
                                  preview['recipients_sha256'],
                                  claims, click, click)
         entry = console_journal.read(str(host))[0]
-        self.assertEqual(console_apply.outcome(self.project, entry), 'APPLIED')
-        self.assertTrue(console_apply._landed(self.project, entry, 0))
-        self.assertEqual(console_apply.outcome(self.project, entry), 'APPLIED')
+        host_send_claim.claim(str(host), pin, entry['entry_id'], click + timedelta(minutes=30))
+        claimed = host_send_claim.claimed_schedules(console_journal.read(str(host)), pin)[0]
+        host_scheduled_sender.apply_claimed_edit(self.project, claimed)
+        host_scheduled_sender.apply_claimed_edit(self.project, claimed)
         result = next(r for r in aq.load_queue(self.project) if r['id'] == row['id'])
         self.assertEqual(result['approval_evidence']['placement_date'], '2026-12-10T12:00:00Z')
         self.assertEqual(result['body'], 'New letter')

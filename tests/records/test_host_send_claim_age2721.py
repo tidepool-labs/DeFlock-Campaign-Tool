@@ -45,9 +45,9 @@ class HostClaimTests(unittest.TestCase):
              mock.patch.object(console_apply.sys, 'stdout', output):
             self.assertEqual(console_apply.main(['--project', self.path, '--from-journal',
                                                   str(Path(self.path) / journal.FILE)]), 0)
-        self.assertEqual(settle.call_count, 2)
-        self.assertEqual(receipt.call_count, 2)
-        self.assertEqual(output.getvalue().count('SCHEDULE_CONTROL'), 3)
+        settle.assert_not_called()
+        receipt.assert_not_called()
+        self.assertEqual(output.getvalue().count('SCHEDULE_CONTROL'), 5)
 
     def test_click_binds_deadline_actor_body_and_recipient_digest(self):
         row = journal.read(self.path)[0]

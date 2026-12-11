@@ -10,7 +10,7 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
-from campaign_tool.records import approval_queue as aq, console_journal as journal
+from campaign_tool.records import approval_queue as aq, console_apply, console_journal as journal
 from campaign_tool.records import host_send_claim as host, host_scheduled_sender as sender
 from campaign_tool.records import draft_import, mail_drafts, scheduled_recipients
 from campaign_tool.records.outcomes import received_items
@@ -94,7 +94,16 @@ class HostSenderTransportTests(SendBase):
     def test_cancel_pending_schedule_never_places_or_sends_after_reopen(self):
         row, _ = self.prepare_pending_schedule()
         placements_before = len(mail_drafts.placements(self.project))
+        def ordinary_tick():
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(console_apply.main(['--project', str(self.project), '--from-journal',
+                                                     str(self.host / journal.FILE)]), 0)
+            current = next(r for r in aq.load_queue(self.project) if r['id'] == row['id'])
+            self.assertEqual((current['status'], current['revision'], current['body']),
+                             (row['status'], row['revision'], row['body']))
+        ordinary_tick()  # unclaimed intents must not approve or place a draft
         host.cancel(str(self.host), self.pin, self.schedule_id, self.signer.principal)
+        ordinary_tick()  # cancellation must not be undone by the ordinary reader
         self.clock += timedelta(minutes=30)
         for _ in range(2):
             raw = host.claim_and_snapshot(str(self.host), self.pin, self.clock)

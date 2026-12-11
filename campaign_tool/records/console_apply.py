@@ -25,7 +25,7 @@ from .outcomes import unmatched
 
 FILE = "decisions-applied.jsonl"
 INTENT = "INTENT"  # write-ahead receipt line (never an outcome): recorded before an entry's live mutation, see ``settle``
-QUEUE_ACTIONS = ("approve", "reject", "edit", "phone_approve", "edit_click_approve", host_send_claim.SCHEDULE)
+QUEUE_ACTIONS = ("approve", "reject", "edit", "phone_approve", "edit_click_approve")
 PHONE_APPROVE = "phone_approve"  # A6: value is the canonical JSON tap (campaign_tool.phone_approval.TAP_FIELDS)
 OCR_ACTIONS = {"ocr_confirm": "confirmed", "ocr_reject": "rejected"}  # OCR-REVIEW-ROUTE-1: the existing ocr_review.mark
 OCR_CORRECT = "ocr_correct"  # AGE-2758: a verified model correction, through ocr_review.correct
@@ -238,14 +238,6 @@ def _apply(project, entry):
         if not isinstance(data, dict) or set(data) != {"body", "claims"}:
             raise ValueError("click_entry_invalid")
         aq.edit_and_click_approve(project, ident, actor, data["body"], data["claims"], expected_revision=revision)
-    elif action == host_send_claim.SCHEDULE:
-        try:
-            data = host_send_claim.schedule_value(entry)
-        except cj.JournalError:
-            raise ValueError("schedule_invalid") from None
-        date = host_send_claim._instant(data["clicked_at"]).strftime("%Y-%m-%dT%H:%M:%SZ")
-        aq.edit_and_click_approve(project, ident, actor, data["body"], data["provenance"],
-                                  expected_revision=revision, placement_date=date)
     elif action == "packet_approve":
         pp.approve(project, ident, value, revision=revision)
     elif action == "packet_reject":
@@ -294,17 +286,9 @@ def _landed(project, entry, base):
     actor = entry["actor"]
     if base is None:
         return False
-    if action in ("edit_click_approve", host_send_claim.SCHEDULE):
-        if action == host_send_claim.SCHEDULE:
-            try:
-                schedule = host_send_claim.schedule_value(entry)
-                date = host_send_claim._instant(schedule["clicked_at"]).strftime("%Y-%m-%dT%H:%M:%SZ")
-            except cj.JournalError:
-                return False
-            data = {"body": schedule["body"], "claims": schedule["provenance"]}
-        else:
-            date = None
-            data = aq._strict_load(value.encode(), "click_entry_invalid")
+    if action == "edit_click_approve":
+        date = None
+        data = aq._strict_load(value.encode(), "click_entry_invalid")
         if not isinstance(data, dict) or set(data) != {"body", "claims"} or revision != base:
             return False
         row = next((r for r in aq.load_queue(project) if r["id"] == ident), None)
@@ -435,7 +419,7 @@ def main(argv=None):
                 result = "ANALYSIS_TICK_REQUIRED"  # DF2007-06: left for `records analysis-tick --from-journal`; never receipted here
             elif entry.get("kind") == cj.MODEL_LINK_KIND:
                 result = "MODEL_LINK_DEFERRED"  # compatibility reader only; do not write an intent or final receipt
-            elif entry.get("action") in (host_send_claim.CANCEL, host_send_claim.CLAIM, host_send_claim.REFUSAL):
+            elif entry.get("action") in (host_send_claim.SCHEDULE, host_send_claim.CANCEL, host_send_claim.CLAIM, host_send_claim.REFUSAL):
                 result = "SCHEDULE_CONTROL"  # host journal owns these transitions; they are not queue decisions
             elif entry.get("action") == cj.REDACTION_ACTION:
                 result = "SIGNOFF_APPLY_REQUIRED"  # DF2007-08: left for `tools/flock_redact.py signoff-apply`; never receipted here
