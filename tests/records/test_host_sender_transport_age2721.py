@@ -1,0 +1,128 @@
+"""Host schedule to existing sender with synthetic Drafts and fake SMTP."""
+from datetime import timedelta
+from email import policy
+from email.parser import BytesParser
+from email.utils import getaddresses
+from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
+
+from campaign_tool.records import approval_queue as aq, console_journal as journal
+from campaign_tool.records import host_send_claim as host, host_scheduled_sender as sender
+from campaign_tool.records import mail_drafts, scheduled_recipients
+from tests.records.test_mail_drafts import NOW
+from tests.records.test_mail_send import SendBase
+
+
+class HostSenderTransportTests(SendBase):
+    def prepare_schedule(self):
+        # The existing signed fixture gets a second revision pair to model the
+        # future atomic edit-and-approve applier; that applier is not tested here.
+        aq.edit(self.project, self.draft_row['id'], self.signer.principal, 'Synthetic edited body.\n', expected_revision=1)
+        approved = self.approve(self.draft_row['id'])
+        self.place()
+        placement = next(r for r in mail_drafts.placements(self.project) if r['revision'] == approved['revision'])
+        message = BytesParser(policy=policy.default).parsebytes(self.fake.messages[-1]['raw'])
+        address = getaddresses([str(message['To'])])[0][1]
+        self.on(live=False, test_recipient=address, agency_addresses=[address])
+        self.host = Path(self.root) / 'host-journal'
+        self.host.mkdir(mode=0o700)
+        self.pin = SimpleNamespace(source_project_id=aq._project_id(self.project), run_id='r', name='n')
+        self.clock = NOW
+        self.schedule_id = host.schedule(str(self.host), self.pin,
+            {'id': approved['id'], 'status': 'pending', 'revision': approved['revision'] - 2},
+            self.signer.principal, approved['body'], placement['fingerprint'],
+            scheduled_recipients.binding((address,), ()),
+            {'sub': 'synthetic', 'email': self.signer.principal, 'iat': 1, 'token_sha256': 'c' * 64},
+            self.clock, self.clock)
+
+    def bridge(self):
+        return sender.consume(self.project, self.send_path, journal.read(str(self.host)), self.pin,
+                              clock=lambda: self.clock, imap_factory=self.imap(), smtp_factory=self.smtp)
+
+    def test_claimed_schedule_delivers_once_through_fake_transport(self):
+        self.prepare_schedule()
+        self.assertEqual(self.bridge(), {})
+        self.assertEqual(self.smtp.connections, 0)
+        self.clock += timedelta(minutes=30)
+        host.claim(str(self.host), self.pin, self.schedule_id, self.clock)
+        first = self.bridge()
+        self.assertEqual(first[self.schedule_id]['state'], 'sent')
+        self.assertTrue(first[self.schedule_id]['message_id'])
+        self.assertEqual(self.bridge()[self.schedule_id]['state'], 'sent')
+        self.assertEqual(len(self.smtp.messages), 1)
+
+    def test_snapshot_stream_replays_a_claim_only_once(self):
+        self.prepare_schedule()
+        self.clock += timedelta(minutes=30)
+        raw = host.claim_and_snapshot(str(self.host), self.pin, self.clock)
+        def run(stream):
+            return sender.consume_stream(self.project, self.send_path, stream,
+                clock=lambda: self.clock, imap_factory=self.imap(), smtp_factory=self.smtp)
+        self.assertEqual(run(BytesIO(raw))[self.schedule_id]['state'], 'sent')
+        self.assertEqual(run(BytesIO(raw))[self.schedule_id]['state'], 'sent')
+        self.assertEqual(len(self.smtp.messages), 1)
+
+    def test_incomplete_snapshot_is_refused_before_mailbox_or_receipt(self):
+        self.prepare_schedule()
+        self.clock += timedelta(minutes=30)
+        raw = host.claim_and_snapshot(str(self.host), self.pin, self.clock)
+        before = list(self.fake.calls)
+        with self.assertRaisesRegex(sender.PreflightError, 'journal_invalid'):
+            sender.consume_stream(self.project, self.send_path, BytesIO(raw[:-1]),
+                clock=lambda: self.clock, imap_factory=self.imap(), smtp_factory=self.smtp)
+        self.assertEqual(self.fake.calls, before)
+        self.assertEqual(self.smtp.connections, 0)
+        self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())
+
+    def test_cancelled_snapshot_never_opens_smtp(self):
+        self.prepare_schedule()
+        host.cancel(str(self.host), self.pin, self.schedule_id, self.signer.principal)
+        self.clock += timedelta(minutes=30)
+        raw = host.claim_and_snapshot(str(self.host), self.pin, self.clock)
+        self.assertEqual(sender.consume_stream(self.project, self.send_path, BytesIO(raw),
+            clock=lambda: self.clock, imap_factory=self.imap(), smtp_factory=self.smtp), {})
+        self.assertEqual(self.smtp.connections, 0)
+
+    def test_changed_mailbox_refused_before_sending_receipt(self):
+        self.prepare_schedule()
+        self.clock += timedelta(minutes=30)
+        host.claim(str(self.host), self.pin, self.schedule_id, self.clock)
+        self.fake.messages[-1]['raw'] += b' altered'
+        with self.assertRaisesRegex(sender.PreflightError, 'draft_unavailable'):
+            self.bridge()
+        self.assertEqual(self.smtp.connections, 0)
+        self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())
+
+    def test_ambiguous_fake_smtp_is_not_retried(self):
+        self.prepare_schedule()
+        self.clock += timedelta(minutes=30)
+        host.claim(str(self.host), self.pin, self.schedule_id, self.clock)
+        self.smtp.drop = True
+        self.assertEqual(self.bridge()[self.schedule_id]['state'], 'sending')
+        self.assertEqual(self.bridge()[self.schedule_id]['state'], 'sending')
+        self.assertEqual(len(self.smtp.messages), 1)
+
+    def test_kill_switch_stops_before_receipt_or_mailbox_read(self):
+        self.prepare_schedule()
+        self.clock += timedelta(minutes=30)
+        host.claim(str(self.host), self.pin, self.schedule_id, self.clock)
+        (self.project / 'approvals' / 'SEND-STOP').write_text('')
+        before = list(self.fake.calls)
+        with self.assertRaisesRegex(sender.PreflightError, '^not_configured$'):
+            self.bridge()
+        self.assertEqual(self.fake.calls, before)
+        self.assertEqual(self.smtp.connections, 0)
+        self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())
+
+    def test_clock_rollback_after_claim_refuses_before_mailbox_read(self):
+        self.prepare_schedule()
+        self.clock += timedelta(minutes=30)
+        host.claim(str(self.host), self.pin, self.schedule_id, self.clock)
+        self.clock -= timedelta(seconds=1)
+        before = list(self.fake.calls)
+        with self.assertRaisesRegex(sender.PreflightError, 'not_due'):
+            self.bridge()
+        self.assertEqual(self.fake.calls, before)
+        self.assertEqual(self.smtp.connections, 0)
+        self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())

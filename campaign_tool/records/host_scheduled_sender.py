@@ -1,0 +1,122 @@
+"""Consume host-claimed schedules through the existing outbox sender.
+
+The caller supplies the validated host journal stream and project pin. Nothing
+here claims a host schedule, starts a timer, or supplies production settings.
+"""
+import argparse
+import sys
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from .. import outbox
+from . import approval_queue, console_journal, host_send_claim, mail_poll, mail_send, scheduled_recipients, send_receipts
+
+
+class PreflightError(Exception):
+    pass
+
+
+def consume_stream(project, config_path, stream, *, clock=None, imap_factory=mail_poll.default_connect,
+                   smtp_factory=None):
+    """Consume a complete snapshot supplied by the trusted host runner on stdin.
+
+    The caller must restrict this stream to the owner-only host journal; hashes
+    in a journal are integrity checks, not authentication. Bind its schedules to
+    the container's actual project rather than accepting a project id from stdin.
+    """
+    try:
+        raw = stream.read(console_journal.MAX_JOURNAL + 1)
+        if (not isinstance(raw, bytes) or len(raw) > console_journal.MAX_JOURNAL
+                or (raw and not raw.endswith(b'\n'))):
+            raise ValueError()
+        entries = console_journal.parse(raw)
+        pin = SimpleNamespace(source_project_id=approval_queue._project_id(project))
+    except (OSError, TypeError, ValueError, console_journal.JournalError,
+            approval_queue.ApprovalQueueError):
+        raise PreflightError('journal_invalid') from None
+    return consume(project, config_path, entries, pin, clock=clock, imap_factory=imap_factory,
+                   smtp_factory=smtp_factory)
+
+
+def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail_poll.default_connect,
+            smtp_factory=None):
+    """Preflight and consume only host-claimed entries, at most once per entry.
+
+    The in-project receipt lock covers both the preflight and the send. The
+    existing sender repeats its own switches and mailbox checks. The attestor
+    independently re-reads the verified Drafts copy at outbox approval time.
+    """
+    if getattr(pin, 'source_project_id', None) != approval_queue._project_id(project):
+        raise PreflightError('project_mismatch')
+    clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def prepare(entry):
+        value = host_send_claim.schedule_value(entry)
+        schedule_id, queue_id = entry['entry_id'], entry['target_id']
+        revision = entry['revision_seen'] + 2
+        actor, fingerprint = entry['actor'], value['fingerprint']
+
+        def context():
+            now = clock()
+            if (not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None
+                    or now.astimezone(timezone.utc) < host_send_claim._instant(value['due_at'])):
+                raise PreflightError('not_due')
+            switch = mail_send.switch_state(project, config_path, now=now)
+            if not switch['can_send']:
+                reason = switch['reason']
+                if reason in ('send_config_unavailable', 'send_disabled', 'kill_switch'):
+                    reason = 'not_configured'
+                raise PreflightError(reason)
+            try:
+                config = mail_send.load_config(config_path)
+                ctx = mail_send._context(project, config, queue_id, page_fingerprint=fingerprint,
+                                         form_to='', imap_factory=imap_factory, scheduled=True)
+                if (ctx['row']['revision'] != revision
+                        or ctx['row'].get('approved_by', '').casefold() != actor.casefold()
+                        or ctx['row']['body'] != value['body']
+                        or ctx['fingerprint'] != fingerprint
+                        or scheduled_recipients.binding(*ctx['scheduled_recipients']) != value['recipients_sha256']):
+                    raise PreflightError('draft_changed')
+                return ctx
+            except (mail_send.MailSendError, mail_send.approval_queue.ApprovalQueueError,
+                    KeyError, TypeError, ValueError) as exc:
+                raise PreflightError('draft_unavailable') from exc
+
+        context()  # fail before the sending receipt, never touch SMTP
+
+        def attest(row, evidence):
+            if (not isinstance(evidence, dict) or evidence != {'kind': 'gateway', 'schedule_id': schedule_id}
+                    or not isinstance(row, dict) or row.get('state') not in ('proposed', 'approved')):
+                raise outbox.OutboxError('schedule evidence refused')
+            try:
+                current = context()
+                if row.get('draft_json') != current['draft'].to_json():
+                    raise PreflightError('draft_changed')
+            except PreflightError:
+                raise outbox.OutboxError('schedule evidence refused') from None
+            return actor
+
+        def send():
+            return mail_send.send_one(project, config_path, queue_id, actor=actor,
+                                      page_fingerprint=fingerprint, signature='',
+                                      evidence={'kind': 'gateway', 'schedule_id': schedule_id},
+                                      attestor=attest, imap_factory=imap_factory,
+                                      smtp_factory=smtp_factory, now=clock())
+        return send
+
+    return send_receipts.consume(project, entries, pin, None, clock=clock, prepare=prepare,
+                                 deferred_errors=(PreflightError,))
+
+
+def main(argv=None):
+    """Read the trusted host snapshot from stdin; never print journal contents."""
+    parser = argparse.ArgumentParser(prog='records scheduled-send')
+    parser.add_argument('--project', required=True)
+    parser.add_argument('--config', required=True)
+    args = parser.parse_args(argv)
+    try:
+        consume_stream(args.project, args.config, sys.stdin.buffer)
+    except Exception:  # fail closed without leaking journal, addresses or transport details
+        print('scheduled-send: refused or incomplete; inspect owner receipts', file=sys.stderr)
+        return 1
+    return 0

@@ -1,0 +1,123 @@
+"""Host-claim sender integration, with fake clock, context and mailer only."""
+from unittest import mock
+from types import SimpleNamespace
+import io
+
+from campaign_tool.records import approval_queue as aq, console_journal as journal, host_send_claim as host, host_scheduled_sender as sender, scheduled_recipients
+from tests.records import test_send_receipts_age2721 as fixtures
+
+
+class HostScheduledSenderTests(fixtures.ClaimedSendReceiptsTests):
+    def setUp(self):
+        super().setUp()
+        self.host = self.root / 'project-bound-host'
+        self.host.mkdir(mode=0o700)
+        self.pin = SimpleNamespace(source_project_id=aq._project_id(self.project), run_id='r', name='n')
+        self.ident = host.schedule(str(self.host), self.pin, {'id': 'q1', 'status': 'pending', 'revision': 1},
+                                   'owner@example.invalid', 'synthetic draft', 'a' * 64, 'b' * 64,
+                                   {'sub': 'synthetic', 'email': 'owner@example.invalid',
+                                    'iat': 1, 'token_sha256': 'c' * 64}, self.now, self.now)
+        # Bind the real scheduled recipients digest to the synthetic schedule.
+        # The fixture's default digest is deliberately different and tests refusal.
+        self.context = {'row': {'revision': 3, 'approved_by': 'owner@example.invalid', 'body': 'synthetic draft'},
+                        'fingerprint': 'a' * 64,
+                        'scheduled_recipients': (('to@example.invalid',), ()),
+                        'draft': mock.Mock()}
+        self.context['draft'].to_json.return_value = 'synthetic payload'
+
+    def run_bridge(self, fake_send):
+        with mock.patch.object(sender.mail_send, 'switch_state', return_value={'can_send': True}), \
+             mock.patch.object(sender.mail_send, 'load_config', return_value={}), \
+             mock.patch.object(sender.mail_send, '_context', return_value=self.context), \
+             mock.patch.object(sender.mail_send, 'send_one', side_effect=fake_send):
+            return sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
+                                  clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+
+    def test_changed_recipients_fail_before_send_receipt(self):
+        self.claim()
+        fake_send = mock.Mock()
+        with self.assertRaisesRegex(sender.PreflightError, 'draft_changed'):
+            self.run_bridge(fake_send)
+        fake_send.assert_not_called()
+        self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())
+
+    def test_foreign_project_pin_refused_before_receipt(self):
+        self.claim()
+        foreign = SimpleNamespace(source_project_id='wrong-project')
+        with self.assertRaisesRegex(sender.PreflightError, 'project_mismatch'):
+            sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), foreign,
+                           clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+        self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())
+
+    def test_host_claim_replay_sends_once_with_attested_payload(self):
+        digest = scheduled_recipients.binding(*self.context['scheduled_recipients'])
+        host.cancel(str(self.host), self.pin, self.ident, 'owner@example.invalid')
+        self.ident = host.schedule(str(self.host), self.pin, {'id': 'q1', 'status': 'pending', 'revision': 1},
+                                   'owner@example.invalid', 'synthetic draft', 'a' * 64, digest,
+                                   {'sub': 'synthetic', 'email': 'owner@example.invalid',
+                                    'iat': 1, 'token_sha256': 'c' * 64}, self.now, self.now)
+        self.claim()
+        calls = []
+        def fake_send(_project, _config, _id, **kwargs):
+            attestor = kwargs['attestor']
+            self.assertEqual(attestor({'state': 'proposed', 'draft_json': 'synthetic payload'}, kwargs['evidence']),
+                             'owner@example.invalid')
+            with self.assertRaises(sender.outbox.OutboxError):
+                attestor({'state': 'proposed', 'draft_json': 'other payload'}, kwargs['evidence'])
+            calls.append(kwargs['evidence']['schedule_id'])
+            return {'state': 'sent', 'message_id': '<synthetic@example.invalid>'}
+        first = self.run_bridge(fake_send)
+        second = self.run_bridge(fake_send)
+        self.assertEqual(first[self.ident]['state'], 'sent')
+        self.assertEqual(second[self.ident]['state'], 'sent')
+        self.assertEqual(calls, [self.ident])
+
+    def test_disabled_switch_fails_without_mailbox_or_receipt(self):
+        self.claim()
+        for reason in ('send_config_unavailable', 'send_disabled', 'kill_switch'):
+            with self.subTest(reason=reason), \
+                 mock.patch.object(sender.mail_send, 'switch_state',
+                                   return_value={'can_send': False, 'reason': reason}), \
+                 mock.patch.object(sender.mail_send, '_context') as context, \
+                 mock.patch.object(sender.mail_send, 'send_one') as send:
+                with self.assertRaisesRegex(sender.PreflightError, '^not_configured$'):
+                    sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
+                                   clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+            context.assert_not_called()
+            send.assert_not_called()
+            self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())
+
+    def test_stale_claim_does_not_starve_another_due_send(self):
+        digest = scheduled_recipients.binding(*self.context['scheduled_recipients'])
+        other = host.schedule(str(self.host), self.pin, {'id': 'q2', 'status': 'pending', 'revision': 1},
+                              'owner@example.invalid', 'synthetic draft', 'a' * 64, digest,
+                              {'sub': 'synthetic', 'email': 'owner@example.invalid',
+                               'iat': 1, 'token_sha256': 'c' * 64}, self.now, self.now)
+        self.claim()
+        host.claim(str(self.host), self.pin, other, self.now)
+        fake_send = mock.Mock(return_value={'state': 'sent', 'message_id': '<synthetic@example.invalid>'})
+        with self.assertRaisesRegex(sender.PreflightError, 'draft_changed'):
+            self.run_bridge(fake_send)
+        self.assertEqual(fake_send.call_count, 1)
+        self.assertEqual(fake_send.call_args.args[2], 'q2')
+        fake_send.reset_mock()
+        with self.assertRaisesRegex(sender.PreflightError, 'draft_changed'):
+            self.run_bridge(fake_send)
+        fake_send.assert_not_called()
+
+
+class SenderCommandTests(fixtures.ClaimedSendReceiptsTests):
+    def test_command_uses_only_stdin_and_explicit_project_and_config(self):
+        stream = io.BytesIO(b'synthetic journal\n')
+        with mock.patch.object(sender.sys, 'stdin', SimpleNamespace(buffer=stream)), \
+             mock.patch.object(sender, 'consume_stream', return_value={}) as consume:
+            self.assertEqual(sender.main(['--project', str(self.project), '--config', 'synthetic-config']), 0)
+        consume.assert_called_once_with(str(self.project), 'synthetic-config', stream)
+
+    def test_command_reports_refusal_without_echoing_private_error(self):
+        output = io.StringIO()
+        with mock.patch.object(sender.sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(b''))), \
+             mock.patch.object(sender.sys, 'stderr', output), \
+             mock.patch.object(sender, 'consume_stream', side_effect=sender.PreflightError('private detail')):
+            self.assertEqual(sender.main(['--project', str(self.project), '--config', 'synthetic-config']), 1)
+        self.assertNotIn('private detail', output.getvalue())
