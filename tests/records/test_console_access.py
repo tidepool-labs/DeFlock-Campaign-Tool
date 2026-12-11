@@ -57,6 +57,18 @@ def raw_request(port, method, path, host, origin, tokens=(), fields=None, extra=
     return int(head.split()[1]), text.decode("utf-8", "replace")
 
 
+def signed_fixture(directory):
+    # Reuse the hosted console's throwaway fixture. That module imports the claims helpers above.
+    from tests.records.test_console_hosted_decisions import TestKey, write_keys
+
+    key = TestKey(1)
+
+    def positive(**claims):
+        return key.token(iat=NOW - 10, exp=NOW + 3600, **claims)
+
+    return str(write_keys(directory, key.jwk())), positive
+
+
 class AccessTests(ServerCase):
     def setUp(self):
         super().setUp()
@@ -64,9 +76,11 @@ class AccessTests(ServerCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = tmp.name
         self.cfg = write_config(self.tmp)
-        self.server = self.start(public_origin=PUBLIC, access_config=self.cfg, access_clock=lambda: NOW)
+        keys, self.positive = signed_fixture(self.tmp)
+        self.server = self.start(public_origin=PUBLIC, access_config=self.cfg, access_keys=keys,
+                                 access_clock=lambda: NOW)
         self.port = self.http.port
-        self.good = make_token()
+        self.good = self.positive()
 
     def req(self, method, path="/board", tokens=None, host=HOST, origin=PUBLIC, csrf=None, extra=()):
         fields = {"csrf_token": csrf or self.tok, "id": self.draft_row["id"], "reason": "not needed"} if method == "POST" else None
@@ -88,7 +102,8 @@ class AccessTests(ServerCase):
         self.assertEqual(self.row()["status"], "rejected")
 
     def test_good_variants(self):
-        for token in (make_token(aud=[AUD, "x"]), make_token(email=EMAIL.upper()), make_token(email=EMAIL.lower())):
+        for token in (self.positive(aud=[AUD, "x"]), self.positive(email=EMAIL.upper()),
+                      self.positive(email=EMAIL.lower())):
             self.assertEqual(self.req("GET", tokens=[token])[0], 200)
 
     def test_each_bad_token_refused(self):
@@ -142,6 +157,19 @@ class StartupTests(ServerCase):
         args += ["--access-config", str(config)] if config else []
         with mock.patch.object(ap, "build_server") as build, contextlib.redirect_stderr(io.StringIO()) as err:
             return ap.main(args), err.getvalue(), build
+
+    def test_public_startup_requires_keys_before_build_or_listen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = write_config(tmp)
+            with contextlib.redirect_stdout(io.StringIO()):
+                result, err, build = self.run_main(PUBLIC, config)
+            self.assertEqual((result, err), (2, "access_keys_required\n"))
+            build.assert_not_called()
+            with mock.patch.object(ap.http.server, "HTTPServer") as listener:
+                with self.assertRaises(ap.PanelError) as caught:
+                    ap.build_server(self.project, RUN, actor="op", public_origin=PUBLIC, access_config=config)
+                self.assertEqual(caught.exception.code, "access_keys_required")
+                listener.assert_not_called()
 
     def test_startup_refusals_build_nothing(self):
         tmp = tempfile.TemporaryDirectory()

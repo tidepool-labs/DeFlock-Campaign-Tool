@@ -391,10 +391,10 @@ class HostedReads(Panel):
                         self.assertNotIn(RUN, page)  # nothing from the export is shown
         self.assertEqual(self.public("GET", "/board", self.key.token(), host="other.example.test")[0], 403)
 
-    def test_without_keys_public_reads_keep_the_claims_tripwire_only(self):
-        self.up(keys=False)
-        self.assertEqual(self.public("GET", "/board", None)[0], 403)
-        self.assertEqual(self.public("GET", "/board", make_token(now=NOW))[0], self.loopback("/board"))  # edge-only, as before
+    def test_a_public_read_only_export_requires_keys(self):
+        with self.assertRaises(ap.PanelError) as caught:
+            self.up(keys=False)
+        self.assertEqual(caught.exception.code, "access_keys_required")
 
     def test_unusable_keys_refuse_public_reads_and_a_rotation_needs_no_restart(self):
         self.up()

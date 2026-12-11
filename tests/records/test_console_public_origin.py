@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 
 from campaign_tool.records import admin_panel as ap
 from tests.records.test_admin_panel import ServerCase, RUN, journal
-from tests.records.test_console_access import HDR, NOW, make_token, write_config
+from tests.records.test_console_access import HDR, NOW, signed_fixture, write_config
 
 PUBLIC = "https://admin.example.test"
 HOST = "admin.example.test"
@@ -20,9 +20,11 @@ class PublicOriginTests(ServerCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.cfg = write_config(tmp.name)
+        self.keys, self.positive = signed_fixture(tmp.name)
 
     def public_server(self):
-        self.server = self.start(public_origin=PUBLIC, access_config=self.cfg, access_clock=lambda: NOW)
+        self.server = self.start(public_origin=PUBLIC, access_config=self.cfg, access_keys=self.keys,
+                                 access_clock=lambda: NOW)
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
 
     def request(self, method="GET", path="/board", hosts=None, origins=None, fields=None, extra_headers=None, token=True):
@@ -30,7 +32,7 @@ class PublicOriginTests(ServerCase):
         origins = [PUBLIC] if origins is None else origins
         body = urlencode(fields or {}).encode()
         headers = [("Host", h) for h in hosts] + [("Origin", o) for o in origins]
-        headers += list((extra_headers or {}).items()) + ([(HDR, make_token())] if token else [])
+        headers += list((extra_headers or {}).items()) + ([(HDR, self.positive())] if token else [])
         headers += [("Content-Type", "application/x-www-form-urlencoded"), ("Content-Length", str(len(body)))]
         raw = (f"{method} {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in headers) + "\r\n").encode() + body
         return self.http.send(method, path, raw=raw)
@@ -134,7 +136,7 @@ class PublicOriginTests(ServerCase):
         args = ["--project", str(self.project), "--run-id", RUN, "--no-system", "--access-config", str(self.cfg), "--public-origin", PUBLIC]
         with mock.patch.object(ap, "build_server", return_value=server), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(ap.main(args + ["--actor", "op"]), 0)
+            self.assertEqual(ap.main(args + ["--actor", "op", "--access-keys", self.keys]), 0)
         self.assertIn(PUBLIC, out.getvalue())
         self.assertIn("127.0.0.1", out.getvalue())
         server.server_close.assert_called_once()
