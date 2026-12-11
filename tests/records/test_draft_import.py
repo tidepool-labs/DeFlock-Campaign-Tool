@@ -13,7 +13,7 @@ from email import policy
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, draft_import as di, draft_templates
-from campaign_tool.records import mail_drafts as md, mail_preview, mail_send as ms
+from campaign_tool.records import mail_preview, mail_send as ms
 from campaign_tool.records.outcomes import received_items
 from tests.records.test_mail_drafts import Base, DOC, EML, AGENCY_MID, REPO
 from tests.records.test_mail_send import SendBase
