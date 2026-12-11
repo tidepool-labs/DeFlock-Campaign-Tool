@@ -47,13 +47,13 @@ def correspondence_calendar(messages, today):
     """Render dated, request-scoped correspondence and the today marker."""
     from .console_page_timeline import _day
 
-    events, undated = [], 0
+    events, undated = [], []
     for event in messages or ():
         if event.get('type') not in ('sent', 'received'):
             continue
         day = _day(event.get('date'))
         if day is None:
-            undated += 1
+            undated.append(event['type'])
             continue
         events.append((day, event['type'], False))
     entries = sorted(events + [(today, 'Today', True)], key=lambda item: (item[0], item[2]))
@@ -64,12 +64,14 @@ def correspondence_calendar(messages, today):
     elif not events and not undated:
         out.append('<p>No dated correspondence recorded.</p>')
     if undated:
-        out.append('<p>%d message(s) have an unknown date.</p>' % undated)
+        out.append('<p>%d message(s) have an unknown date.</p>' % len(undated))
     out.append('<ol>')
     for day, kind, is_today in entries:
         label = 'Today' if is_today else ('Sent' if kind == 'sent' else 'Received')
         out.append('<li%s><span>%s</span><br><time datetime="%s">%s</time></li>' % (
             ' class="today"' if is_today else '', label, day.isoformat(), day.isoformat()))
+    for kind in undated:
+        out.append('<li><span>%s</span><br>Unknown date</li>' % ('Sent' if kind == 'sent' else 'Received'))
     return ''.join(out) + '</ol></section>'
 
 
@@ -99,7 +101,10 @@ def correspondence_context(model, row):
         else:
             direction = None
         if direction:
-            messages.append({'date': event.get('date'), 'type': direction})
+            # Old timeline exports discarded the instant, so their date cannot
+            # safely be presented as the Pacific day of a received/sent message.
+            day = event.get('correspondence_date') if source in ('received_item', 'outbox_receipt') else event.get('date')
+            messages.append({'date': day, 'type': direction})
     return request.get('agency') or row['agency_id'], messages
 
 

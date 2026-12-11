@@ -24,6 +24,6 @@ class ClickSendBoundaryTests(SendBase):
         self.on()
         info = self.prepared(ident)
         result = self.click(ident, sign=False, signature='', fingerprint=info['fingerprint'])
-        self.assertEqual(result['state'], 'refused')
+        self.assertEqual((result['state'], result['code']), ('refused', 'signature_required'))
         self.assertEqual(self.smtp.connections, 0)
         self.assertIn(ident, [p['queue_id'] for p in md.placements(self.project)])
