@@ -366,6 +366,27 @@ class FlockReviewTest(unittest.TestCase):
         self.assertIn("\n9 rules-build run stale (scripts changed)\n10 rules-diff run pending (needs rules-build)\n", out)
         self.assertIn("\n11 rules-selftest run pending (needs rules-build)\n", out)
 
+    def test_same_bytes_engine_move_keeps_every_stage(self):  # AGE-743: an engine switch (new slot path, same tool bytes) reruns nothing
+        engines = [self.tmp / "engine-a", self.tmp / "engine-b"]
+        shutil.copytree(ROOT / "tools", engines[0] / "tools")
+        (engines[0] / "campaign_tool").symlink_to(ROOT / "campaign_tool", target_is_directory=True)
+        golden = engines[0] / "tests/fixtures/flock/morrobay-golden.csv"
+        golden.parent.mkdir(parents=True)
+        shutil.copyfile(FIX / golden.name, golden)
+        shutil.copytree(engines[0], engines[1], symlinks=True)
+        with patch(__name__ + ".TOOL", engines[0] / "tools/flock_review.py"):
+            config, p = make_review(self.tmp / "review")
+            self.assertEqual(self.drive(config, p)[0], 0)
+        state_path, before_calls = p["out"] / "REVIEW-STATE.json", calls(p)
+        state = state_path.read_bytes()
+        with patch(__name__ + ".TOOL", engines[1] / "tools/flock_review.py"):
+            code, out = tool("run", config)
+            self.assertEqual((code, out.count(" cached\n"), out.count("rc=")), (0, 14, 0), out)
+            self.assertEqual((calls(p), state_path.read_bytes()), (before_calls, state))
+            facts = engines[1] / "tools/flock_facts.py"  # an engine tool passed as an argument (facts-build) still counts by its bytes
+            facts.write_bytes(facts.read_bytes() + b"\n# F1-only revision\n")
+            self.assertIn("\n6 facts-build run stale (scripts changed)\n", self.status(config))
+
     def test_status_reason_command_upstream_inputs_config(self):
         config, p = make_review(self.tmp)
         self.assertEqual(self.drive(config, p)[0], 0)

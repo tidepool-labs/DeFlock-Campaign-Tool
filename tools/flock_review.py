@@ -180,6 +180,9 @@ def external(c, sid):
         paths = [e.get("path") if isinstance(e, dict) else e for e in items] + [fi.get("portal_manifest"), fi.get("source_manifest")]
         return [listing(P(p)) for p in paths if S(p)]
     return fhash(c["xlsx"]) if sid in ("joins", "verify-recount") and c["tj"] is not None else fhash(REPO / c["golden"]) if sid == "f3-check" and c["golden"] else None
+def engine_rel(arg):  # an engine-slot path is named relative to the engine: a switch to a new slot with the same bytes keeps every fingerprint
+    s = str(arg)
+    return "<engine>" + s[len(str(REPO)):] if s == str(REPO) or s.startswith(str(REPO) + os.sep) else s
 def fingerprint_parts(c, i, dig, state):  # stage, argv, script hashes, config blocks, external inputs and the dep OUTPUT digests
     sid, kind, deps = STAGES[i]
     body = {"stage": sid, "deps": [dig[d] for d in deps], "external": external(c, sid),
@@ -187,8 +190,9 @@ def fingerprint_parts(c, i, dig, state):  # stage, argv, script hashes, config b
     if sid == "report": body["review"] = [fhash(c["facts"]), fhash(c["facts"].with_name("FACT-REVIEWS.csv"))]  # a review re-renders the report only
     if kind == "run":
         steps, capture = plan(c, sid, state)
-        body.update(capture=str(capture), steps=[s[1] if s[0] == "run" else [s[0]] + [str(x) for x in s[1:]] for s in steps],
-                    scripts=[fhash(s[1][2]) for s in steps if s[0] == "run"])
+        runs = [s[1] for s in steps if s[0] == "run"]
+        body.update(capture=str(capture), steps=[list(map(engine_rel, s[1] if s[0] == "run" else [s[0], *s[1:]])) for s in steps],
+                    scripts=[fhash(argv[2]) for argv in runs] + [fhash(a) for argv in runs for a in argv[3:] if engine_rel(a) != str(a)])
         if sid == "rules-build": body["scripts"].append(fhash(TOOLS / "flock_law_policy.py"))
     return body
 def fingerprint(c, i, dig, state): return digest(fingerprint_parts(c, i, dig, state))
