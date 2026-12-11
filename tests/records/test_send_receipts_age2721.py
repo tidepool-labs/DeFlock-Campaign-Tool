@@ -66,6 +66,26 @@ class ClaimedSendReceiptsTests(unittest.TestCase):
             self.assertEqual(result[self.ident]['state'], 'sent')
         self.assertEqual(self.sent, [self.ident])
 
+    def test_activation_boundary_excludes_old_claim_on_receipt_replay(self):
+        self.claim()
+        boundary = host.activation_boundary(journal.read(str(self.host)), self.pin)
+        new = host.schedule(str(self.host), self.pin, {'id': 'q2', 'status': 'pending', 'revision': 1},
+                            'owner@example.invalid', 'new synthetic draft', 'a' * 64, 'b' * 64,
+                            {'sub': 'synthetic', 'email': 'owner@example.invalid',
+                             'iat': 1, 'token_sha256': 'c' * 64}, self.now, self.now)
+        self.now += timedelta(minutes=30)
+        host.claim(str(self.host), self.pin, new, self.now, boundary=boundary)
+        entries = journal.read(str(self.host))
+        with self.assertRaisesRegex(journal.JournalError, 'activation_invalid'):
+            send_receipts.consume(self.project, entries, self.pin, self.mailer,
+                                  boundary=dict(boundary, count=999), clock=lambda: self.now)
+        for _ in range(2):
+            result = send_receipts.consume(self.project, entries, self.pin, self.mailer,
+                                           boundary=boundary, clock=lambda: self.now)
+        self.assertEqual(self.sent, [new])
+        self.assertNotIn(self.ident, result)
+        self.assertEqual(result[new]['state'], 'sent')
+
     def test_crash_after_sending_receipt_is_never_retried(self):
         self.claim()
         def crash(_schedule):

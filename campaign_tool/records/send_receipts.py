@@ -162,7 +162,8 @@ def main(argv=None):
         return 1
 
 
-def consume(project, entries, pin, callback, *, clock=None, prepare=None, deferred_errors=(), terminal_refusal=None):
+def consume(project, entries, pin, callback, *, clock=None, prepare=None, deferred_errors=(), terminal_refusal=None,
+            boundary=None):
     """Consume claimed schedules once; return receipt states, not mail content.
 
     If supplied, prepare(schedule) runs under the same lock before the sending
@@ -182,7 +183,7 @@ def consume(project, entries, pin, callback, *, clock=None, prepare=None, deferr
     ambiguous state for manual reconciliation. Exceptions likewise never retry.
     """
     clock = clock or (lambda: datetime.now(timezone.utc))
-    schedules = host_send_claim.claimed_schedules(entries, pin)
+    schedules = host_send_claim.claimed_schedules(entries, pin, boundary=boundary)
     root = directory = lock = None
     try:
         root = aq._open_chain(project)
