@@ -56,7 +56,7 @@ class ClaimedPlacementTests(DraftsBase):
 
 
 class HostSenderTransportTests(SendBase):
-    def test_pending_content_schedule_places_and_delivers_once_without_records_tick(self):
+    def prepare_pending_schedule(self):
         doc = document()
         item = received_items.item_id(DOC)
         doc['envelope'] = {'to': 'records-desk@agency.example', 'subject': 'Re: Your request 4471',
@@ -76,6 +76,10 @@ class HostSenderTransportTests(SendBase):
         claims = {'sub': 'synthetic', 'email': self.signer.principal, 'iat': 1, 'token_sha256': 'c' * 64}
         self.schedule_id = host.schedule_displayed_content(str(self.host), self.pin, row, self.signer.principal,
             'Reviewed synthetic letter.\n', (address,), (), 'Re: Your request 4471', claims, self.clock, self.clock)
+        return row, address
+
+    def test_pending_content_schedule_places_and_delivers_once_without_records_tick(self):
+        row, address = self.prepare_pending_schedule()
         self.assertEqual(self.bridge(), {})
         self.assertEqual(self.smtp.connections, 0)
         self.clock += timedelta(minutes=30)
@@ -86,6 +90,33 @@ class HostSenderTransportTests(SendBase):
         message = self.smtp.messages[0]
         self.assertEqual(getaddresses([str(message['To'])])[0][1], address)
         self.assertEqual(message.get_content().replace('\r\n', '\n'), 'Reviewed synthetic letter.\n')
+
+    def test_cancel_pending_schedule_never_places_or_sends_after_reopen(self):
+        row, _ = self.prepare_pending_schedule()
+        placements_before = len(mail_drafts.placements(self.project))
+        host.cancel(str(self.host), self.pin, self.schedule_id, self.signer.principal)
+        self.clock += timedelta(minutes=30)
+        for _ in range(2):
+            raw = host.claim_and_snapshot(str(self.host), self.pin, self.clock)
+            self.assertEqual(sender.consume_stream(self.project, self.send_path, BytesIO(raw),
+                clock=lambda: self.clock, imap_factory=self.imap(), smtp_factory=self.smtp), {})
+        self.assertEqual(len(mail_drafts.placements(self.project)), placements_before)
+        self.assertEqual(next(r for r in aq.load_queue(self.project) if r['id'] == row['id'])['status'], 'pending')
+        self.assertEqual(self.smtp.connections, 0)
+
+    def test_pending_interrupted_send_is_not_retried_after_reopen(self):
+        self.prepare_pending_schedule()
+        self.clock += timedelta(minutes=30)
+        raw = host.claim_and_snapshot(str(self.host), self.pin, self.clock)
+        self.smtp.drop = True
+        def consume(snapshot):
+            return sender.consume_stream(self.project, self.send_path, BytesIO(snapshot),
+                clock=lambda: self.clock, imap_factory=self.imap(), smtp_factory=self.smtp)
+        self.assertEqual(consume(raw)[self.schedule_id]['state'], 'sending')
+        self.smtp.drop = False
+        reopened = host.claim_and_snapshot(str(self.host), self.pin, self.clock)
+        self.assertEqual(consume(reopened)[self.schedule_id]['state'], 'sending')
+        self.assertEqual(len(self.smtp.messages), 1)
 
     def test_scheduled_context_exposes_verified_drafts_message_for_content_check(self):
         self.prepare_schedule()
