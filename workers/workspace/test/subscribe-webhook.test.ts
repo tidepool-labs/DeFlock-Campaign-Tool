@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { approveAction, executeAction } from "../src/approvals.ts";
 import type { AccessIdentity } from "../src/auth.ts";
 import { EXPORT_TABLES } from "../src/db.ts";
+import { exportResponse } from "../src/export.ts";
 import type { Env } from "../src/env.ts";
 import { defaultExecutors } from "../src/executors/index.ts";
 import { signatureHeaders, WINDOW_SECONDS } from "../src/routes/subscribe_webhook.ts";
@@ -265,6 +266,50 @@ describe("addresses", () => {
 });
 
 describe("the address stays in the subscriber area", () => {
+  it("persists the event kind without a subscriber identifier and still rejects duplicates", async () => {
+    const delivery = event("subscribed", ADDR);
+    expect((await deliver(delivery)).status).toBe(200);
+    const row = await env.DB.prepare("SELECT payload_json FROM subscriber_event WHERE kind = 'webhook'").first<{ payload_json: string }>();
+    expect(JSON.parse(row!.payload_json)).toEqual({ event: "subscribed" });
+    expect((await deliver(delivery)).status).toBe(409);
+  });
+
+  it("projects legacy webhook payloads for backup without rewriting the audit log", async () => {
+    const repo = await seedCampaign();
+    const legacy = JSON.stringify({ event: "confirmed", address_hash: "old-address", event_id_hash: "old-event", extra: "other" });
+    const receipt = await repo.createSubscriberEvent({
+      provider: "brevo", kind: "webhook", payload_json: legacy, occurred_at: "2026-01-01T00:00:00Z",
+    });
+    const counts = JSON.stringify({ count: 8, source: "confirmed_rows" });
+    await repo.createSubscriberEvent({
+      provider: "brevo", kind: "list_count", payload_json: counts, occurred_at: "2026-01-01T00:00:01Z",
+    });
+    const backup = await exportResponse(repo, env.CAMPAIGN_ID).json<{
+      rows: { subscriber_event: { event_id: string; kind: string; payload_json: string }[] };
+    }>();
+    const rows = backup.rows.subscriber_event;
+    expect(rows).toHaveLength(2);
+    const eventRow = rows.find((row) => row.kind === "webhook")!;
+    expect(eventRow.event_id).toBe(receipt.event_id);
+    expect(JSON.parse(eventRow.payload_json)).toEqual({ event: "confirmed" });
+    expect(rows.find((row) => row.kind === "list_count")?.payload_json).toBe(counts);
+    expect((await repo.latestSubscriberEvent("webhook"))?.payload_json).toBe(legacy);
+  });
+
+  it("does not export unexpected or unreadable webhook content", async () => {
+    const repo = await seedCampaign();
+    const payloads = ["incomplete", "null", '{"event":"private-example"}', '{"event":{"id":4}}'];
+    for (const payload_json of payloads) {
+      await repo.createSubscriberEvent({
+        provider: "brevo", kind: "webhook", payload_json, occurred_at: "2026-01-01T00:00:00Z",
+      });
+    }
+    const backup = await exportResponse(repo, env.CAMPAIGN_ID).json<{
+      rows: { subscriber_event: { payload_json: string }[] };
+    }>();
+    expect(backup.rows.subscriber_event.map((r) => r.payload_json)).toEqual(payloads.map(() => "{}"));
+  });
+
   it("after a full run the synthetic address appears only in the subscriber table", async () => {
     await deliver(event("subscribed", ADDR));
     await deliver(event("confirmed", ADDR));
@@ -287,6 +332,8 @@ describe("the address stays in the subscriber area", () => {
     const exported = await (await call(new Request("https://workspace.example.invalid/api/runner/export.json", { headers: runnerHeaders() }))).text();
     expect(exported).not.toContain(ADDR);
     expect(exported).not.toContain(ADDR2);
+    expect(exported).not.toContain("address_hash");
+    expect(exported).not.toContain("event_id_hash");
     const repo = await seedCampaign();
     const page = V.subscribers(await repo.subscriberEvents(), [], [], null, null).toString().toLowerCase();
     expect(page).not.toContain(ADDR);
