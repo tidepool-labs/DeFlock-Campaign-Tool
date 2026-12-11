@@ -138,7 +138,7 @@ subscribeWebhook.post("/", async (c) => {
     "INSERT OR IGNORE INTO subscriber_event (event_id, campaign_id, provider, kind, payload_json, occurred_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
   )
     .bind("whk_" + eventIdHash.slice(0, 32), c.env.CAMPAIGN_ID, "brevo", "webhook",
-      JSON.stringify({ event: kind, address_hash: hash, event_id_hash: eventIdHash }), now, now, now)
+      JSON.stringify({ event: kind }), now, now, now)
     .run();
   if (!guard.meta.changes) return reject(repo, "replay", eventIdHash);
 

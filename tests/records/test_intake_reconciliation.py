@@ -29,6 +29,27 @@ class ReconciliationTests(unittest.TestCase):
         }
         self.write_config()
 
+    def test_worker_only_receives_document_inputs_and_exclusions(self):
+        self.write_config(excluded_path_fragments=["skip-me"])
+        data = b"synthetic worker input"
+        (self.root / "one.txt").write_bytes(data)
+        sha = hashlib.sha256(data).hexdigest()
+        self.cli("inventory")
+        with patch.object(folder.subprocess, "run", wraps=subprocess.run) as start:
+            folder.extract(self.db(), self.out, folder.LIMITS, config=self.settings)
+        self.assertEqual(start.call_count, 1)
+        command = start.call_args.args[0]
+        options = start.call_args.kwargs
+        dest = self.out / "derived" / sha
+        self.assertEqual(options["cwd"], dest)
+        self.assertIn("-I", command[:command.index("_worker")])
+        self.assertTrue(options.get("env") == {"TMPDIR": str(dest)})
+        self.assertEqual(options["stdin"], subprocess.DEVNULL)
+        self.assertTrue(options["close_fds"])
+        snapshot = json.loads(command[command.index("--worker-config") + 1])
+        self.assertEqual(snapshot, {"excluded_path_fragments": ["skip-me"]})
+        self.assertEqual(json.loads((dest / "digest.json").read_text())["stage"], "complete")
+
     def write_config(self, **changes):
         self.settings.update(changes)
         self.config_path.write_text(json.dumps(self.settings))

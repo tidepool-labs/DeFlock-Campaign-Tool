@@ -140,9 +140,13 @@ Python API: `backup.diff(archive, root, expected_manifest_sha256=None, gnupg_hom
 
 ## Hosted campaigns
 
-- `GET /api/export.json` (Access-protected) streams every D1 table for the campaign, table
-  by table, as one JSON document (`schema_version`, `campaign_id`, `exported_at`, `tables`,
-  `rows`). Originals are not included; they are fetched by hash.
+- `GET /api/export.json` (Access-protected) streams the campaign's exportable tables
+  as one JSON document (`schema_version`, `campaign_id`, `exported_at`, `tables`,
+  `rows`). Fetch originals separately by hash. The subscriber table stays private.
+  Subscriber webhook rows retain their replay key, time and recognized event kind.
+  The exporter omits legacy address and provider-event hashes from the payload,
+  using an empty object for unknown or unreadable payloads. This leaves stored
+  audit rows and earlier backups unchanged. Other event types keep their payloads.
 - `GET /api/runner/export.json` is the same document for the runner (bearer token), which
   makes the runner token a whole-database credential (see WORKERS.md).
 - `POST /api/backup` (Settings > Queue backup job) enqueues one `backup` job per organizer
