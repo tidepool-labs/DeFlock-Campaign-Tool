@@ -22,6 +22,42 @@ def digest(project, row):
     return hashlib.sha256(aq.approval_payload(project, row["id"])).hexdigest()
 
 
+@contextlib.contextmanager
+def dir_sync_fails_after_rename(calls, names=None):
+    """Fail the one directory fsync that follows each journal rename (the commit point), for the journals in ``names``
+    (default: any). Every other fsync, including each session's durability barrier before it reads, is real."""
+    real_fsync, real_rename, armed = aq.os.fsync, aq.os.rename, []
+
+    def rename(src, dst, *args, **kwargs):
+        result = real_rename(src, dst, *args, **kwargs)
+        if names is None or dst in names:
+            armed.append(dst)
+        return result
+
+    def fsync(fd):
+        if armed and stat.S_ISDIR(aq.os.fstat(fd).st_mode):
+            armed.clear()
+            calls.append("dir")
+            raise OSError(errno.EIO, "I/O error")
+        return real_fsync(fd)
+    with mock.patch.object(aq.os, "rename", rename), mock.patch.object(aq.os, "fsync", fsync):
+        yield
+
+
+@contextlib.contextmanager
+def every_dir_sync_fails(calls):
+    """A persistent fault: every directory fsync fails (the barrier included)."""
+    real_fsync = aq.os.fsync
+
+    def fsync(fd):
+        if stat.S_ISDIR(aq.os.fstat(fd).st_mode):
+            calls.append("dir")
+            raise OSError(errno.EIO, "I/O error")
+        return real_fsync(fd)
+    with mock.patch.object(aq.os, "fsync", fsync):
+        yield
+
+
 class DelegatedDraftTests(Base):
     def imported(self, key):
         doc = document()
@@ -148,15 +184,8 @@ class DelegatedDraftTests(Base):
         self.assertFalse((self.project / "approvals" / ".queue.jsonl.tmp").exists())
 
     def dir_sync_fails(self, calls):
-        """Fail only directory fsyncs (the step after the rename commits the journal)."""
-        real_fsync = aq.os.fsync
-
-        def fsync(fd):
-            if stat.S_ISDIR(aq.os.fstat(fd).st_mode):
-                calls.append("dir")
-                raise OSError(errno.EIO, "I/O error")
-            return real_fsync(fd)
-        return mock.patch.object(aq.os, "fsync", fsync)
+        """Fail only the directory fsync after a rename (the step after the rename commits the journal)."""
+        return dir_sync_fails_after_rename(calls)
 
     def test_a_failed_directory_sync_after_the_rename_is_committed_but_unsynced(self):
         """#2232 RETURN x3 + x4: after the rename the batch is committed and visible, so a failed directory fsync is
@@ -191,6 +220,39 @@ class DelegatedDraftTests(Base):
             self.assertEqual(self.place()["placed"], 1)  # the next ordinary run places the other one only
         self.assertEqual(len(self.fake.messages), 2)
         self.assertEqual({p["state"] for p in md.placements(self.project)}, {"placed"})
+
+    def test_after_an_unsynced_commit_no_session_acts_until_the_directory_sync_succeeds(self):
+        """#2232 RETURN x5 (1): a batch committed but not confirmed on disk (queue_unsynced) is visible, so every
+        later session, in any process, first syncs the approvals directory under its lock (the durability barrier).
+        While that sync keeps failing, a retry, an edit or a Drafts placement refuses (queue_io / journal_io) and
+        writes, approves and places nothing; once a sync succeeds the committed state is durable and work resumes."""
+        calls = []
+        a, b = self.two()
+        with self.pin([a, b]):
+            with self.dir_sync_fails(calls), self.assertRaises(aq.ApprovalQueueError) as caught:
+                aq.delegate_drafts(self.project, REF, ACTOR)
+            self.assertEqual(caught.exception.code, aq.UNSYNCED)
+            before = self.queue_bytes()
+            with every_dir_sync_fails(calls):
+                with self.assertRaises(aq.ApprovalQueueError) as caught:
+                    aq.delegate_drafts(self.project, REF, ACTOR)  # the retry: not a "0, already done" success
+                self.assertEqual(caught.exception.code, "queue_io")
+                with self.assertRaises(aq.ApprovalQueueError) as caught:
+                    aq.edit(self.project, a["id"], "operator", "Corrected letter\n", expected_revision=1)
+                self.assertEqual(caught.exception.code, "queue_io")
+                with self.assertRaises((aq.ApprovalQueueError, md.MailDraftError)) as caught:
+                    self.place()
+                self.assertIn(caught.exception.code, ("queue_io", "journal_io"))
+                with self.assertRaises(md.MailDraftError) as caught:
+                    with md._Journal(self.project, True):
+                        pass
+                self.assertEqual(caught.exception.code, "journal_io")
+            self.assertEqual(self.queue_bytes(), before)  # nothing written while unconfirmed
+            self.assertEqual(self.fake.messages, [])  # nothing placed
+            self.assertFalse((self.project / "approvals" / md.JOURNAL).exists())
+            self.assertEqual(aq.delegate_drafts(self.project, REF, ACTOR), 0)  # the sync succeeds: durable, a replay
+            self.assertEqual(self.place()["placed"], 2)
+        self.assertEqual(len(self.fake.messages), 2)
 
     def test_an_edit_of_an_approved_letter_with_a_failed_directory_sync_is_unsynced_and_never_placed(self):
         """#2232 RETURN x4: an edit of an approved letter whose directory sync fails is not acknowledged as success;

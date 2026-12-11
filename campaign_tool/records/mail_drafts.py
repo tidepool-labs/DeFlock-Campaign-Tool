@@ -296,6 +296,7 @@ class _Journal:
                 lock = self._lock()
                 if lock is not None:
                     self.fds.append(lock)
+                approval_queue._confirm_durable(self.dir_fd)  # never place on a queue or journal not yet on disk
             return self
         except approval_queue.ApprovalQueueError as error:
             self.__exit__()

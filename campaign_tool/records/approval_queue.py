@@ -284,7 +284,8 @@ def _append_atomic(dir_fd, name, data, cap):
     is never read and the next append replaces it. Past ``cap``: queue_invalid, nothing written. Raises OSError only
     before the rename (nothing written). After the rename the batch is committed and visible; if the directory sync
     then fails it raises ``queue_unsynced``: committed, but a crash could still bring back the old journal, so the
-    caller reports that outcome and takes no dependent action (never ordinary success, never a no-write refusal)."""
+    caller reports that outcome and takes no dependent action (never ordinary success, never a no-write refusal).
+    Later sessions, in any process, act on it only after their own directory sync succeeds (``_confirm_durable``)."""
     tmp = "." + name + ".tmp"
     fd = _open_file(dir_fd, name, os.O_RDONLY, write=True)
     old = b""
@@ -325,6 +326,17 @@ def _append_atomic(dir_fd, name, data, cap):
         raise ApprovalQueueError(UNSYNCED) from error
 
 
+def _confirm_durable(dir_fd):
+    """Durability barrier, run by every session on the approvals directory once its lock is held, before it reads.
+    A batch an earlier append committed but could not sync (queue_unsynced) is visible yet may not survive a crash;
+    a successful directory sync makes everything visible durable, so nothing (an approval, a placement, a send) acts
+    on unconfirmed state, in this process or a later one. A failed sync is ``queue_io``: this session wrote nothing."""
+    try:
+        os.fsync(dir_fd)
+    except OSError as error:
+        raise ApprovalQueueError("queue_io") from error
+
+
 class _Store:
     """Context manager: root dir + approvals dir + lock held; read() folds, append() adds events."""
 
@@ -343,6 +355,7 @@ class _Store:
             self.lock_fd = _lock(self.dir_fd, self.write)
             if self.lock_fd is not None:
                 self.fds.append(self.lock_fd)
+            _confirm_durable(self.dir_fd)
             return self
         except BaseException:
             self.__exit__()

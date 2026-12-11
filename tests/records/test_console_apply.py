@@ -5,7 +5,6 @@ import io
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import types
@@ -21,6 +20,7 @@ from tests.records.test_console_export import tree_state
 from tests.records.test_console_journal import Journal
 from tests.records.test_console_model import RUN
 from tests.records.test_console_oversight import candidate
+from tests.records.test_correspondence_delegated import dir_sync_fails_after_rename
 
 ROOT = Path(__file__).resolve().parents[2]
 FOREIGN = "0" * 16
@@ -312,15 +312,10 @@ class Interrupted(Apply):
         self.make_export()
         self.up()
         self.decide("/approvals/reject", id=self.pending_id, reason="no")
-        real_reject, real_fsync = aq.reject, os.fsync
-
-        def dir_sync_fails(fd):
-            if stat.S_ISDIR(os.fstat(fd).st_mode):
-                raise OSError(errno.EIO, "I/O error")
-            return real_fsync(fd)
+        real_reject = aq.reject
 
         def unsynced_reject(*args, **kwargs):
-            with mock.patch.object(aq.os, "fsync", dir_sync_fails):
+            with dir_sync_fails_after_rename([]):  # the barrier syncs; only the sync after the commit fails
                 return real_reject(*args, **kwargs)
         with mock.patch.object(aq, "reject", unsynced_reject):
             self.assertEqual(self.apply(), ["DEFERRED"])

@@ -1,10 +1,9 @@
 """A console edit saved from an older page is refused (409) under the writer lock; nothing is overwritten or reopened."""
-import errno
-import stat
 from unittest import mock
 
 from campaign_tool.records import admin_panel as ap, approval_queue as aq
 from tests.records.test_admin_panel import ServerCase, journal, sha
+from tests.records.test_correspondence_delegated import dir_sync_fails_after_rename
 
 STALE_MARK = "STALE-TAB-SENTINEL"
 FIELD = 'name="expected_revision"'
@@ -90,15 +89,11 @@ class EditConflictTests(ServerCase):
         ident = self.draft_row["id"]
         aq.approve(self.project, ident, {"kind": "ssh", "signature": self.signer.sign(aq.approval_payload(self.project, ident))})
         revision = self.form_revision(path=self.review())
-        real_fsync = aq.os.fsync
-
-        def dir_sync_fails(fd):
-            if stat.S_ISDIR(aq.os.fstat(fd).st_mode):
-                raise OSError(errno.EIO, "I/O error")
-            return real_fsync(fd)
+        calls = []
         with mock.patch.object(ap, "_place_after_approve") as place, mock.patch.object(ap.mail_send, "send_one") as send, \
-                mock.patch.object(aq.os, "fsync", dir_sync_fails):
+                dir_sync_fails_after_rename(calls):
             status, headers, page = self.save(revision, "Corrected approved letter")
+        self.assertEqual(calls, ["dir"])
         self.assertEqual(status, 503)
         self.assertNotIn("location", headers)
         self.assertIn("Saved, not yet confirmed", page)
