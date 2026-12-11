@@ -27,10 +27,6 @@ def _source(v):
     return v.get("source") if isinstance(v.get("source"), dict) else {}
 
 
-def _scope_key(v):
-    return (v.get("family_id"), v.get("agency_id"), v.get("jurisdiction"))
-
-
 def validate_versions(versions):
     """Validate a collection, reporting malformed data, overlaps, and gaps."""
     issues, gaps = [], []
