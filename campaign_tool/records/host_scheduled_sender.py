@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from .. import outbox
-from . import approval_queue, console_journal, host_send_claim, mail_poll, mail_send, schedule_content, scheduled_recipients, send_receipts
+from . import approval_queue, console_journal, host_send_claim, mail_drafts, mail_poll, mail_send, schedule_content, scheduled_recipients, send_receipts
 
 
 class PreflightError(Exception):
@@ -29,6 +29,17 @@ def apply_claimed_edit(project, entry):
     return approval_queue.edit_and_click_approve(
         project, entry['target_id'], entry['actor'], value['body'], value['provenance'],
         expected_revision=entry['revision_seen'], placement_date=date)
+
+
+def place_claimed_draft(project, entry, config, *, factory=mail_poll.default_connect, now=None):
+    """Apply a selected claim, then place only its exact approved revision.
+
+    The existing Drafts placer derives the sender and thread from its own
+    config and records the full fingerprint. This does not authorize a send.
+    """
+    row = apply_claimed_edit(project, entry)
+    return mail_drafts.place(project, config, factory=factory, now=now,
+                             only_id=entry['target_id'], only_revision=row['revision'])
 
 
 def consume_stream(project, config_path, stream, *, clock=None, imap_factory=mail_poll.default_connect,

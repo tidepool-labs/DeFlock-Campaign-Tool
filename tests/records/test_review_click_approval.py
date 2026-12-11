@@ -2,6 +2,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, console_apply, console_journal, host_send_claim, host_scheduled_sender, mail_drafts, schedule_preview
 from tests.records.test_correspondence_delegated import DelegatedDraftTests
@@ -20,14 +21,20 @@ class ClickApprovalTests(DelegatedDraftTests):
         entry = console_journal.read(str(host))[0]
         host_send_claim.claim(str(host), pin, ident, click + timedelta(minutes=30))
         self.assertEqual(host_send_claim.claimed_schedules(console_journal.read(str(host)), pin), [entry])
-        host_scheduled_sender.apply_claimed_edit(self.project, entry)
-        host_scheduled_sender.apply_claimed_edit(self.project, entry)
+        config, factory = object(), mock.Mock()
+        with mock.patch.object(mail_drafts, 'place', return_value={'placed': 1}) as place:
+            host_scheduled_sender.place_claimed_draft(self.project, entry, config, factory=factory, now=click)
+            host_scheduled_sender.place_claimed_draft(self.project, entry, config, factory=factory, now=click)
+        self.assertEqual(place.call_count, 2)
+        place.assert_called_with(self.project, config, factory=factory, now=click,
+                                 only_id=row['id'], only_revision=2)
         result = next(r for r in aq.load_queue(self.project) if r['id'] == row['id'])
         self.assertEqual((result['status'], result['revision'], result['body']), ('approved', 2, 'New letter'))
         aq.edit(self.project, row['id'], claims['email'], 'Later change', expected_revision=2)
         before = self.queue_bytes()
-        with self.assertRaises(aq.ApprovalQueueError):
-            host_scheduled_sender.apply_claimed_edit(self.project, entry)
+        with mock.patch.object(mail_drafts, 'place') as place, self.assertRaises(aq.ApprovalQueueError):
+            host_scheduled_sender.place_claimed_draft(self.project, entry, config, factory=factory, now=click)
+        place.assert_not_called()
         self.assertEqual(self.queue_bytes(), before)
 
     def test_schedule_apply_and_crash_replay_bind_click_date(self):

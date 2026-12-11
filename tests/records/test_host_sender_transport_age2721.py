@@ -1,4 +1,7 @@
 """Host schedule to existing sender with synthetic Drafts and fake SMTP."""
+import contextlib
+import io
+import json
 from datetime import timedelta
 from email import policy
 from email.parser import BytesParser
@@ -9,9 +12,47 @@ from types import SimpleNamespace
 
 from campaign_tool.records import approval_queue as aq, console_journal as journal
 from campaign_tool.records import host_send_claim as host, host_scheduled_sender as sender
-from campaign_tool.records import mail_drafts, scheduled_recipients
-from tests.records.test_mail_drafts import NOW
+from campaign_tool.records import draft_import, mail_drafts, scheduled_recipients
+from campaign_tool.records.outcomes import received_items
+from tests.records.test_draft_import import document
+from tests.records.test_mail_drafts import AGENCY_MID, DOC, NOW, Base as DraftsBase
 from tests.records.test_mail_send import SendBase
+
+
+class ClaimedPlacementTests(DraftsBase):
+    def test_claimed_edit_places_exact_revision_once_with_fake_mailbox(self):
+        self.build_ledger()
+        doc = document()
+        item = received_items.item_id(DOC)
+        doc['envelope'] = {'to': 'records-desk@agency.example', 'subject': 'Re: Your request 4471',
+                           'thread_item_id': item, 'recipient_basis': {'source_type': 'source-header',
+                           'source_id': item, 'locator': 'Reply-To', 'checked': True}}
+        path = self.root / 'synthetic-draft.json'
+        path.write_text(json.dumps(doc))
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(draft_import.main(['--project', str(self.project), '--file', str(path), '--apply']), 0)
+        row = next(r for r in aq.load_queue(self.project) if r['id'] == json.loads(output.getvalue())['id'])
+        host_dir = self.root / 'claim-host'
+        host_dir.mkdir(mode=0o700)
+        pin = SimpleNamespace(source_project_id=aq._project_id(self.project), run_id='r', name='n')
+        claims = {'sub': 'synthetic', 'email': 'owner@example.invalid', 'iat': 1, 'token_sha256': 'c' * 64}
+        ident = host.schedule_displayed_content(str(host_dir), pin, row, claims['email'], 'Edited letter.\n',
+                                                ('records-desk@agency.example',), (), 'Re: Your request 4471',
+                                                claims, NOW, NOW)
+        host.claim(str(host_dir), pin, ident, NOW + timedelta(minutes=30))
+        entry = host.claimed_schedules(journal.read(str(host_dir)), pin)[0]
+        for _ in range(2):
+            result = sender.place_claimed_draft(self.project, entry, self.config,
+                                                factory=self.fake.factory, now=NOW + timedelta(minutes=30))
+            self.assertEqual(result['failed'], 0)
+        self.assertEqual(len(self.fake.messages), 1)
+        message = BytesParser(policy=policy.default).parsebytes(self.fake.messages[0]['raw'])
+        self.assertEqual(str(message['In-Reply-To']), AGENCY_MID)
+        self.assertEqual(str(message['From']), self.config['user'])
+        self.assertEqual(message.get_content().replace('\r\n', '\n'), 'Edited letter.\n')
+        placement = mail_drafts.placements(self.project)[-1]
+        self.assertEqual(placement['revision'], row['revision'] + 2)
+        self.assertEqual(placement['fingerprint'], mail_drafts.fingerprint(self.fake.messages[0]['raw']))
 
 
 class HostSenderTransportTests(SendBase):
