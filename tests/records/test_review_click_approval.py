@@ -1,13 +1,35 @@
 """Click decisions bind the edited revision and can only approve Drafts placement."""
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from campaign_tool.records import approval_queue as aq, console_apply, console_journal, host_send_claim, mail_drafts, schedule_preview
+from campaign_tool.records import approval_queue as aq, console_apply, console_journal, host_send_claim, host_scheduled_sender, mail_drafts, schedule_preview
 from tests.records.test_correspondence_delegated import DelegatedDraftTests
 
 
 class ClickApprovalTests(DelegatedDraftTests):
+    def test_claimed_schedule_replays_exact_edit_and_refuses_stale(self):
+        row = self.imported('claimed-replay')
+        host = self.root / 'claimed-host'
+        host.mkdir(mode=0o700)
+        pin = SimpleNamespace(source_project_id=aq._project_id(self.project), run_id='synthetic', name='synthetic')
+        click = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        claims = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123, 'token_sha256': 'a' * 64}
+        ident = host_send_claim.schedule_displayed_content(str(host), pin, row, claims['email'], 'New letter',
+            ('custodian@agency.example',), (), 'Synthetic subject', claims, click, click)
+        entry = console_journal.read(str(host))[0]
+        host_send_claim.claim(str(host), pin, ident, click + timedelta(minutes=30))
+        self.assertEqual(host_send_claim.claimed_schedules(console_journal.read(str(host)), pin), [entry])
+        host_scheduled_sender.apply_claimed_edit(self.project, entry)
+        host_scheduled_sender.apply_claimed_edit(self.project, entry)
+        result = next(r for r in aq.load_queue(self.project) if r['id'] == row['id'])
+        self.assertEqual((result['status'], result['revision'], result['body']), ('approved', 2, 'New letter'))
+        aq.edit(self.project, row['id'], claims['email'], 'Later change', expected_revision=2)
+        before = self.queue_bytes()
+        with self.assertRaises(aq.ApprovalQueueError):
+            host_scheduled_sender.apply_claimed_edit(self.project, entry)
+        self.assertEqual(self.queue_bytes(), before)
+
     def test_schedule_apply_and_crash_replay_bind_click_date(self):
         row = self.imported('scheduled-apply')
         host = self.root / 'host-decisions'

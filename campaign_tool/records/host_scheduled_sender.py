@@ -18,6 +18,19 @@ class PreflightError(Exception):
         self.address = address
 
 
+def apply_claimed_edit(project, entry):
+    """Replay one already-selected claim using the queue's atomic, idempotent operation.
+
+    The caller must first select a valid host claim; this helper alone does not
+    establish that a claim exists or authorize placement or sending.
+    """
+    value = host_send_claim.schedule_value(entry)
+    date = host_send_claim._instant(value['clicked_at']).strftime('%Y-%m-%dT%H:%M:%SZ')
+    return approval_queue.edit_and_click_approve(
+        project, entry['target_id'], entry['actor'], value['body'], value['provenance'],
+        expected_revision=entry['revision_seen'], placement_date=date)
+
+
 def consume_stream(project, config_path, stream, *, clock=None, imap_factory=mail_poll.default_connect,
                    smtp_factory=None):
     """Consume a complete snapshot supplied by the trusted host runner on stdin.
