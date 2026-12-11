@@ -260,7 +260,12 @@ REVIEWED_DELIVERY_REPORTS = frozenset({
     # 2026-12-11 17:38Z Office 365 non-delivery report (550 5.1.10) of our PRA 26-618 letter. Read
     # by the DeFlock owner (AGE-3213): Microsoft's notice and fix-it text, the hop table and our
     # letter's original headers; the HTML leaf adds no words beyond "dsn" and the agency domain.
-    "e504c34c8afa29b778541c9fecb163462ae38b2e588e6b33191e749ccbde281a",
+    (
+        "e504c34c8afa29b7"  # pragma: allowlist secret
+        "78541c9fecb16346"  # pragma: allowlist secret
+        "2ae38b2e588e6b33"  # pragma: allowlist secret
+        "191e749ccbde281a"  # pragma: allowlist secret
+    ),
 })
 
 
