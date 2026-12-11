@@ -421,7 +421,8 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
 
 def render(project, row, history, preview, token, payload, send_config=None, *, run_id=None, refusal=None, source=None,
            export=None, journal=False, context=None, pending_rows=(), phone="", queue_header=None,
-           review_model=None, today=None, click_available=False, schedule_refusal=None, schedule_state=None):
+           review_model=None, today=None, click_available=False, schedule_refusal=None, schedule_state=None,
+           schedule_authorized=False, refused_revision=False):
     from . import admin_panel as ap
 
     title = "Review: %s for %s / %s" % (row["kind"].replace("-", " "), row["agency_id"], row["request_id"])
@@ -478,20 +479,26 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
             visible_warnings.append('The body contains header lines; check the actual headers shown above.')
         if visible_warnings:
             out.append('<p role="alert">%s</p>' % esc('; '.join(visible_warnings)))
-        if (decisions and live and click_available and not row.get("edit_pending")
+        if ((decisions or (schedule_authorized and refused_revision and unsent and not unverified))
+                and live and click_available and not row.get("edit_pending")
                 and (not schedule_state or schedule_state['state'] in ('cancelled', 'refused'))):
-            out.append('<form class="correspondence-editor" method="post" action="/review/schedule">'
+            action = '/review/schedule' if schedule_authorized else '/approvals/edit-click-approve'
+            extras = ('<input type="hidden" name="to" value="%s">'
+                      '<input type="hidden" name="cc" value="%s">'
+                      '<input type="hidden" name="subject" value="%s">' %
+                      (esc(preview.get('to') or ''), esc(preview.get('cc') or ''), esc(preview.get('subject') or ''))
+                      if schedule_authorized else '')
+            note = ('This schedules sending in 30 minutes. You can cancel until sending starts.' if schedule_authorized
+                    else 'This approves for Drafts placement only; nothing is sent.')
+            out.append('<form class="correspondence-editor" method="post" action="%s">'
                        '<input type="hidden" name="csrf_token" value="%s">'
-                       '<input type="hidden" name="id" value="%s">%s'
-                       '<input type="hidden" name="to" value="%s">'
-                       '<input type="hidden" name="cc" value="%s">'
-                       '<input type="hidden" name="subject" value="%s">'
+                       '<input type="hidden" name="id" value="%s">%s%s'
                        '<label for="quick-body">Draft text</label>'
                        '<textarea id="quick-body" name="body" rows="18" required>\n%s</textarea>'
                        '<button type="submit">Save edit and approve</button>'
-                       '<p>This schedules sending in 30 minutes. You can cancel until sending starts.</p></form>' %
-                       (esc(token), esc(row["id"]), ap.revision_field(row), esc(preview.get('to') or ''),
-                        esc(preview.get('cc') or ''), esc(preview.get('subject') or ''), esc(row["body"])))
+                       '<p>%s</p></form>' %
+                       (esc(action), esc(token), esc(row["id"]), ap.revision_field(row), extras,
+                        esc(row["body"]), esc(note)))
         elif decisions and not click_available:
             out.append('<p>Access sign-in is required to save and approve with one click.</p>')
         out.append('<details><summary>Review notes and other actions</summary>')
@@ -819,7 +826,8 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
                       journal=journal, context=context, pending_rows=rows.values(), phone=phone, queue_header=queue_header,
                       review_model=review_model, today=today,
                       click_available=journal and handler.server.access_keys is not None, schedule_refusal=schedule_refusal,
-                      schedule_state=schedule_state)
+                      schedule_state=schedule_state, schedule_authorized=handler.server.schedule_authorized,
+                      refused_revision=host_send_claim.refused_revision(entries, pin, row) if journal and pin is not None else False)
     except (approval_queue.ApprovalQueueError, mail_send.MailSendError, mail_drafts.MailDraftError,
             console_journal.JournalError, OSError, ValueError, KeyError, TypeError):
         handler._fail(503)

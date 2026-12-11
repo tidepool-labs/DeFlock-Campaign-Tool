@@ -1115,6 +1115,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         """Record a content-bound intent only from an Access-verified review."""
         if self.server.decisions_dir is None or self.server.access_keys is None or self.pin is None:
             return self._fail(403, ACCESS_REFUSED)
+        if not self.server.schedule_authorized:
+            return self._fail(403, "Scheduled sending is not authorized")
         try:
             claims = console_access.click_provenance(self.headers, self.server.access_cfg,
                                                       self.server.access_keys, self.server.access_clock())
@@ -1138,7 +1140,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             row = next((r for r in source.queue_rows() if r["id"] == ident), None)
             if row is None:
                 return self._fail(404)
-            if row["revision"] != int(revision) or row["status"] != "pending" or row.get("approval_unverified") or row.get("edit_pending"):
+            reapprove = (row["status"] == "approved" and
+                         host_send_claim.refused_revision(console_journal.read(self.server.decisions_dir), self.pin, row)
+                         and console_review.delivery_context(source, row)[0])
+            if row["revision"] != int(revision) or (row["status"] != "pending" and not reapprove) or row.get("approval_unverified") or row.get("edit_pending"):
                 return self._stale(ident)
             if row["kind"] != approval_queue.CORRESPONDENCE:
                 return self._fail(400)
@@ -1396,7 +1401,7 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
                  timers=DEFAULT_TIMERS, system=True, mail_drafts_config=None, send_config=None, public_origin=None,
                  access_config=None, access_clock=None, manual_events_dir=None, meetings_dir=None, export_root=None,
                  decisions_dir=None, access_keys=None, analysis_root=None, flock_store=None, backup_alerts_dir=None,
-                 stale_hours=console_data_age.DEFAULT_STALE_HOURS, phone_enrol_dir=None):
+                 stale_hours=console_data_age.DEFAULT_STALE_HOURS, phone_enrol_dir=None, schedule_authorized=False):
     """Unstarted loopback-only server; the caller serves and closes it.
 
     export_root (DFGL-16A) with run_id "auto" serves the one real export DIR/current points at, pinned per request.
@@ -1409,6 +1414,8 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
     check_actor(actor)
     parse_as_of(as_of)
     _check_stale_hours(stale_hours)
+    if type(schedule_authorized) is not bool or (schedule_authorized and decisions_dir is None):
+        raise PanelError("schedule_authorization_invalid")
     if decisions_dir is not None and export_root is None:
         raise PanelError("journal_needs_export")
     if export_root is not None:
@@ -1467,6 +1474,7 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
     server.access_cfg = access_cfg
     server.access_keys = access_keys
     server.access_clock = access_clock or time.time
+    server.schedule_authorized = schedule_authorized
     server.csrf_token = secrets.token_urlsafe(32)
     server.manual_event_key = secrets.token_urlsafe(32)
     server.actor = actor
@@ -1499,6 +1507,8 @@ def panel_parser():
                         help="serve the one real export DIR/current points at (use --run-id auto); read-only, no --project")
     parser.add_argument("--decisions-dir", metavar="J",
                         help="with --export-root: journal each decision in J (absolute, 0700, outside DIR) for the next apply")
+    parser.add_argument("--authorize-scheduled-send", action="store_true",
+                        help="allow new delayed-send intents only after the separate G live-enable step")
     parser.add_argument("--analysis-root", metavar="ROOT", help="read-only analysis root: adds /findings/review (finding review); never written here")
     parser.add_argument("--flock-store", metavar="STORE", help="read-only private Flock store: adds /redactions (redactions waiting for sign-off); never written here")
     parser.add_argument("--backup-alerts-dir", metavar="DIR", help="read-only host path of the backup-check alerts directory: adds a Backups section to /health; never written here")
@@ -1604,7 +1614,7 @@ def main(argv=None):
                               export_root=args.export_root, decisions_dir=args.decisions_dir, access_keys=args.access_keys,
                               analysis_root=args.analysis_root, flock_store=args.flock_store,
                               backup_alerts_dir=args.backup_alerts_dir, stale_hours=args.stale_hours,
-                              phone_enrol_dir=args.phone_enrol_dir)
+                              phone_enrol_dir=args.phone_enrol_dir, schedule_authorized=args.authorize_scheduled_send)
     except PanelError as error:
         print(error.code, file=sys.stderr)
         return 2 if error.code.endswith(("_invalid", "_required", "_unused", "_needs_export")) else 1

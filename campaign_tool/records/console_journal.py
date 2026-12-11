@@ -207,10 +207,14 @@ def pending_edit_ids(journal, pin):
     finally:
         os.close(directory)
     applied, outcomes = manifest.get("applied_journal_ids") or [], manifest.get("apply_outcomes") or {}
+    from . import host_send_claim
     pending = set()
-    for entry in read(journal):
+    entries = read(journal)
+    for entry in entries:
         if (entry["source_project_id"] != pin.source_project_id or
                 entry["action"] not in ("edit", "edit_click_approve", "draft_schedule") or entry.get("kind") or entry["entry_id"] in applied):
+            continue
+        if entry['action'] == host_send_claim.SCHEDULE and host_send_claim._resolved(entries, pin, entry['entry_id']):
             continue
         outcome = outcomes.get(entry["entry_id"], {})
         if not outcome.get("refusal") or outcome.get("outcome") == "DEFERRED":

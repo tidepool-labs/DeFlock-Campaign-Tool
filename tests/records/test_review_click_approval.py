@@ -9,6 +9,29 @@ from tests.records.test_correspondence_delegated import DelegatedDraftTests
 
 
 class ClickApprovalTests(DelegatedDraftTests):
+    def test_claimed_reapproval_refuses_live_sent_or_unresolved_delivery(self):
+        row = self.imported('claimed-reapproval-delivery')
+        claims = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123, 'token_sha256': 'a' * 64}
+        approved = aq.edit_and_click_approve(self.project, row['id'], claims['email'], 'First letter', claims,
+                                             expected_revision=row['revision'])
+        host = self.root / 'reapproval-host'
+        host.mkdir(mode=0o700)
+        pin = SimpleNamespace(source_project_id=aq._project_id(self.project), run_id='synthetic', name='synthetic')
+        click = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        # The claimed sender receives a validated entry; the host's matching-refusal
+        # guard is exercised separately by the hosted and journal tests.
+        pending = {**approved, 'status': 'pending'}
+        ident = host_send_claim.schedule_displayed_content(str(host), pin, pending, claims['email'], 'New letter',
+            ('custodian@agency.example',), (), 'Synthetic subject', claims, click, click)
+        host_send_claim.claim(str(host), pin, ident, click + timedelta(minutes=30))
+        entry = console_journal.read(str(host))[0]
+        for state in ('sent', 'attempt'):
+            with mock.patch.object(host_scheduled_sender.mail_send, 'results', return_value=[{
+                    'queue_id': row['id'], 'revision': approved['revision'], 'state': state}]):
+                with self.assertRaisesRegex(aq.ApprovalQueueError, 'delivery_unresolved'):
+                    host_scheduled_sender.apply_claimed_edit(self.project, entry)
+        self.assertEqual(next(r for r in aq.load_queue(self.project) if r['id'] == row['id'])['body'], 'First letter')
+
     def test_click_can_atomically_revise_an_approved_placed_draft(self):
         row = self.imported('click-placed-revision')
         claims = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123,

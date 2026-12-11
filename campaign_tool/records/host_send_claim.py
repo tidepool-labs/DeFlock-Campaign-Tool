@@ -92,6 +92,16 @@ def latest_refusal(entries, pin, queue_id):
     return refusal_value(refusals[0])
 
 
+def refused_revision(entries, pin, row):
+    """Only a terminal refusal of the immediately preceding approved revision permits a new intent."""
+    if row.get('status') != 'approved' or type(row.get('revision')) is not int:
+        return False
+    refusal = latest_refusal(entries, pin, row['id'])
+    previous = _schedule(entries, refusal['schedule_id'], pin) if refusal else None
+    return bool(previous and previous['target_id'] == row['id']
+                and previous['revision_seen'] + 2 == row['revision'])
+
+
 def review_schedule(entries, pin, queue_id):
     """Return the latest host-known state, never infer delivery from a claim."""
     schedules = [entry for entry in entries if entry.get('source_project_id') == pin.source_project_id
@@ -206,12 +216,8 @@ def schedule(directory, pin, row, actor, body, fingerprint, recipients_sha256, p
     applied = set(applied_ids)
 
     def guard(entries):
-        if row['status'] == 'approved':
-            refusal = latest_refusal(entries, pin, row['id'])
-            previous = _schedule(entries, refusal['schedule_id'], pin) if refusal else None
-            if (previous is None or previous['target_id'] != row['id']
-                    or previous['revision_seen'] + 2 != row['revision']):
-                raise journal.JournalError('schedule_refusal_required')
+        if row['status'] == 'approved' and not refused_revision(entries, pin, row):
+            raise journal.JournalError('schedule_refusal_required')
         for entry in entries:
             if entry['source_project_id'] != pin.source_project_id or entry['target_id'] != row['id']:
                 continue

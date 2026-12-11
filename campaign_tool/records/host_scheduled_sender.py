@@ -24,7 +24,12 @@ def apply_claimed_edit(project, entry):
     The caller must first select a valid host claim; this helper alone does not
     establish that a claim exists or authorize placement or sending.
     """
+    from . import console_review, console_snapshot
     value = host_send_claim.schedule_value(entry)
+    row = next((item for item in approval_queue.load_queue(project) if item['id'] == entry['target_id']), None)
+    if row is not None and row['status'] == 'approved':
+        if not console_review.delivery_context(console_snapshot.LiveSource(project), row)[0]:
+            raise approval_queue.ApprovalQueueError('delivery_unresolved')
     date = host_send_claim._instant(value['clicked_at']).strftime('%Y-%m-%dT%H:%M:%SZ')
     return approval_queue.edit_and_click_approve(
         project, entry['target_id'], entry['actor'], value['body'], value['provenance'],
@@ -133,7 +138,7 @@ def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail
             except mail_drafts.MailDraftError:
                 raise PreflightError('draft_unavailable') from None
             except approval_queue.ApprovalQueueError as exc:
-                if content_bound and exc.code == 'stale_revision':
+                if content_bound and exc.code in ('stale_revision', 'delivery_unresolved'):
                     raise PreflightError('changed_since_approval') from None
                 raise PreflightError('draft_unavailable') from exc
             except (KeyError, TypeError, ValueError) as exc:
