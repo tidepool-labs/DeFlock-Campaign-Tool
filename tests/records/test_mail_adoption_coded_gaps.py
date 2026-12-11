@@ -86,9 +86,14 @@ LETTER_WITH_RECORD = ("From: clerk@agency.example.invalid\r\nTo: records@adopt.e
                       "Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n"
                       "--m\r\nContent-Type: text/plain\r\n\r\nRecords below.\r\n"
                       "--m\r\n" + PDF + "--m--\r\n")
+# An agency response whose record is its plain-text body (no attachable part at all).
+AGENCY_TEXT_REPLY = ("From: clerk@agency.example.invalid\r\nTo: records@adopt.example.invalid\r\n"
+                     "Subject: synthetic response\r\nMIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\n"
+                     "Responsive record text: synthetic log entries.\r\n")
 
 
-def bounce_eml(uid, *, report_type="delivery-status", dsn=VALID_DSN, returned=LETTER, extra=""):
+def bounce_eml(uid, *, report_type="delivery-status", dsn=VALID_DSN, returned=LETTER, extra="",
+               returned_type="message/rfc822"):
     """RFC 6522 non-delivery report shaped like the real hosted-mail bounce (12-11): readable
     text in a multipart/alternative under multipart/report, delivery-status, returned message.
     Keyword arguments change exactly one element for the malformed variants."""
@@ -101,8 +106,8 @@ def bounce_eml(uid, *, report_type="delivery-status", dsn=VALID_DSN, returned=LE
             "--a\r\nContent-Type: text/html; charset=us-ascii\r\n\r\n<p>Delivery has failed.</p>\r\n"
             "--a--\r\n"
             "--r\r\nContent-Type: message/delivery-status\r\n\r\n%s\r\n"
-            "--r\r\nContent-Type: message/rfc822\r\n\r\n%s"
-            "%s--r--\r\n" % (uid, uid, report_type, dsn, returned, extra)).encode()
+            "--r\r\nContent-Type: %s\r\n\r\n%s"
+            "%s--r--\r\n" % (uid, uid, report_type, dsn, returned_type, returned, extra)).encode()
 
 
 # Each must stay blocking: (uid, why, bytes).
@@ -123,6 +128,18 @@ NOT_A_BOUNCE = (
      bounce_eml(85, returned=LETTER_WITH_RECORD)),
     (86, "read receipt (disposition-notification) is not accepted",
      bounce_eml(86, report_type="disposition-notification")),
+    (87, "empty Reporting-MTA and Final-Recipient values, Action failed, Status 5.1.10",
+     bounce_eml(87, dsn="Reporting-MTA: \r\n\r\nFinal-Recipient: \r\nAction: failed\r\nStatus: 5.1.10\r\n")),
+    (88, "Reporting-MTA type without a name",
+     bounce_eml(88, dsn=VALID_DSN.replace("dns;relay.example.invalid", "dns;"))),
+    (89, "Final-Recipient value is not an address",
+     bounce_eml(89, dsn=VALID_DSN.replace("rfc822;gone@agency.example.invalid", "rfc822;gone"))),
+    (90, "returned message is an agency response whose record is its plain-text body",
+     bounce_eml(90, returned=AGENCY_TEXT_REPLY)),
+    (91, "returned letter was not sent to the failed recipient",
+     bounce_eml(91, returned=LETTER.replace("To: gone@", "To: other@"))),
+    (92, "headers-only returned part (only a returned own letter is accepted)",
+     bounce_eml(92, returned_type="text/rfc822-headers", returned=LETTER.split("\r\n\r\n", 1)[0] + "\r\n")),
 )
 
 

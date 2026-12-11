@@ -50,7 +50,7 @@ from collections import Counter
 import contextlib
 from email import policy as email_policy
 from email.parser import BytesParser
-from email.utils import collapse_rfc2231_value
+from email.utils import collapse_rfc2231_value, getaddresses
 import hashlib
 import json
 import os
@@ -276,6 +276,22 @@ def mime_precheck(item, mail_root, output):
 
 _DSN_ACTIONS = frozenset({"failed", "delayed"})
 _DSN_STATUS = re.compile(r"[45]\.\d{1,3}\.\d{1,3}")
+# "type; value" with a non-empty type token and a non-empty value without spaces (RFC 3464 2.2.2, 2.3.2).
+_DSN_TYPED = re.compile(r"\s*([A-Za-z0-9-]+)\s*;\s*(\S+)\s*")
+_ADDRESS = re.compile(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+")
+
+
+def _final_recipient(value):
+    """The address of an rfc822-typed Final-Recipient value, or None."""
+    match = _DSN_TYPED.fullmatch(value)
+    if not match or match.group(1).lower() != "rfc822" or not _ADDRESS.fullmatch(match.group(2)):
+        return None
+    return match.group(2).lower()
+
+
+def _addresses(message, *names):
+    values = [value for name in names for value in message.get_all(name, [])]
+    return {address.strip().lower() for _, address in getaddresses(values) if address.strip()}
 
 
 def _plain_text_leaves(part):
@@ -286,55 +302,67 @@ def _plain_text_leaves(part):
         for leaf in leaves)
 
 
-def _valid_dsn_fields(status):
-    """RFC 3464 required fields: Reporting-MTA, then per recipient Final-Recipient, Action, Status.
-    An empty block (a trailing blank line, as hosted-mail bounces send) is not a recipient."""
+def _valid_dsn_recipients(status):
+    """RFC 3464 required fields with valid values: one Reporting-MTA "type; name", then per
+    recipient one rfc822 Final-Recipient address, Action failed/delayed and a 4.x.x/5.x.x Status.
+    Returns the set of failed recipient addresses, or None. An empty block (a trailing blank
+    line, as hosted-mail bounces send) is not a recipient."""
     blocks = status.get_payload()
     if not isinstance(blocks, list) or any(isinstance(b, str) for b in blocks):
-        return False
+        return None
     blocks = blocks[:1] + [block for block in blocks[1:] if block.keys() or block.get_payload()]
     if len(blocks) < 2 or any(block.defects for block in blocks):
-        return False
-    if len(blocks[0].get_all("Reporting-MTA", [])) != 1:
-        return False
+        return None
+    mta = blocks[0].get_all("Reporting-MTA", [])
+    if len(mta) != 1 or not _DSN_TYPED.fullmatch(mta[0]):
+        return None
+    recipients = set()
     for block in blocks[1:]:
         fields = [block.get_all(name, []) for name in ("Final-Recipient", "Action", "Status")]
         if any(len(values) != 1 for values in fields):
-            return False
+            return None
+        address = _final_recipient(fields[0][0])
         action, code = fields[1][0].strip().lower(), fields[2][0].strip()
-        if action not in _DSN_ACTIONS or not _DSN_STATUS.fullmatch(code):
-            return False
-    return True
+        if address is None or action not in _DSN_ACTIONS or not _DSN_STATUS.fullmatch(code):
+            return None
+        recipients.add(address)
+    return recipients
 
 
-def _returned_holds_no_record(returned):
-    """The returned original is headers only, or a message whose every MIME part the
-    engine's own body rule reads as a plain text body (no attachable part, no nesting)."""
-    if returned.get_content_type() == "text/rfc822-headers":
-        return True
+def _returned_own_letter(returned, report, recipients):
+    """The returned part is our own outbound letter, so its content is ours, never an agency
+    record: a message/rfc822 whose single From address is one the report was sent To, whose
+    To/Cc/Bcc name every failed recipient, and whose every MIME part the engine's own body rule
+    reads as a plain text body (no attachable part, no nesting)."""
     if returned.get_content_type() != "message/rfc822":
         return False
     inner = returned.get_payload()
     if not isinstance(inner, list) or len(inner) != 1:
         return False
+    letter = inner[0]
+    sender = _addresses(letter, "From")
+    if len(sender) != 1 or not sender <= _addresses(report, "To"):
+        return False
+    if not recipients <= _addresses(letter, "To", "Cc", "Bcc"):
+        return False
     try:
-        candidates = mail_delta.mime_candidates(None, raw=inner[0].as_bytes())
+        candidates = mail_delta.mime_candidates(None, raw=letter.as_bytes())
     except mail_delta.Rejected:
         return False
     return all(not candidate["attachable"] for candidate in candidates)
 
 
 def _is_delivery_report(raw):
-    """True only for a valid RFC 6522/3464 non-delivery report that holds no agency record.
+    """True only for a valid RFC 6522/3464 bounce of our own letter, which holds no agency record.
 
-    Top level multipart/report with report-type delivery-status and exactly: a
-    readable part (text/plain or text/html, or a multipart/alternative of only
-    those), a message/delivery-status part with Reporting-MTA and, for every
-    recipient, Final-Recipient, Action failed/delayed and a 4.x.x/5.x.x Status,
-    and at most one returned part (text/rfc822-headers, or message/rfc822 whose
-    parts the engine's body rule reads as text bodies only, nothing attachable).
-    No part may carry a filename or an attachment disposition, and any parse
-    defect fails closed. Every other report keeps its blocking code.
+    Top level multipart/report with report-type delivery-status and exactly three
+    parts: a readable part (text/plain or text/html, or a multipart/alternative of
+    only those), a message/delivery-status part with valid Reporting-MTA and, for
+    every recipient, rfc822 Final-Recipient, Action failed/delayed and a
+    4.x.x/5.x.x Status, and the returned message/rfc822: sent From the report's
+    To address to every failed recipient, with text bodies only, nothing
+    attachable. No part may carry a filename or an attachment disposition, and any
+    parse defect fails closed. Every other report keeps its blocking code.
     """
     message = BytesParser(policy=email_policy.compat32).parsebytes(raw)
     if message.get_content_type() != "multipart/report" or message.defects:
@@ -343,14 +371,14 @@ def _is_delivery_report(raw):
     if not report_type or collapse_rfc2231_value(report_type).lower() != "delivery-status":
         return False
     parts = message.get_payload()
-    if not isinstance(parts, list) or len(parts) not in (2, 3):
+    if not isinstance(parts, list) or len(parts) != 3:
         return False
-    readable, status, *returned = parts
+    readable, status, returned = parts
     if not _plain_text_leaves(readable):
         return False
-    if status.get_content_type() != "message/delivery-status" or not _valid_dsn_fields(status):
-        return False
-    if returned and not _returned_holds_no_record(returned[0]):
+    recipients = (_valid_dsn_recipients(status)
+                  if status.get_content_type() == "message/delivery-status" else None)
+    if not recipients or not _returned_own_letter(returned, message, recipients):
         return False
     return not any(part.defects or part.get_filename() is not None
                    or part.get_content_disposition() == "attachment"

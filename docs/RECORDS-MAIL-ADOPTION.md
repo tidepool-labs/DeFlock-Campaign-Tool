@@ -365,16 +365,18 @@ coded_gap_messages` holds without a resolution policy; policy mode also adds
 `ACCEPTED_GAP_CODES` holds the classes G accepted as reported gaps:
 `original_scope_unresolved` (an EML already declared as an unresolved legacy
 original), `unsupported_rfc822_part` and `delivery_status_report`: a valid
-RFC 6522/3464 non-delivery report (bounce) that the body rule would call
+RFC 6522/3464 bounce of our own letter that the body rule would call
 `ambiguous_inline_body_part`. Valid means: top-level `multipart/report` with
-`report-type=delivery-status`; exactly a readable text part (text/plain or
-text/html, or a multipart/alternative of only those), a
-`message/delivery-status` part with `Reporting-MTA` and, for every recipient,
-`Final-Recipient`, `Action` failed or delayed and a 4.x.x/5.x.x `Status`, and
-at most one returned part (`text/rfc822-headers`, or `message/rfc822` whose
-parts the same body rule reads as text bodies only, nothing attachable); no
-named or attachment part and no parse defect anywhere. It carries no agency
-record. Read receipts and every other `multipart/report` keep their blocking
+`report-type=delivery-status` and exactly three parts: a readable text part
+(text/plain or text/html, or a multipart/alternative of only those), a
+`message/delivery-status` part with one `Reporting-MTA` "type; name" and, for
+every recipient, an rfc822 `Final-Recipient` address, `Action` failed or
+delayed and a 4.x.x/5.x.x `Status`, and the returned `message/rfc822`: its one
+`From` address is the report's `To` address, its To/Cc/Bcc name every failed
+recipient, and the same body rule reads all its parts as text bodies, nothing
+attachable (so its content is our own letter, never an agency record); no
+named or attachment part and no parse defect anywhere. Read receipts,
+headers-only returns and every other `multipart/report` keep their blocking
 code. They do not block (exit `0`). Any
 other code appears in `unaccepted_coded_gaps` as well and blocks (exit `3`).
 Resolving unresolved declarations uses the separately reviewed T4B policy path
