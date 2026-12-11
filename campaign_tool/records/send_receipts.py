@@ -95,6 +95,53 @@ def _append(directory, event):
         os.close(fd)
 
 
+def _lock(directory, mode):
+    fd = aq._open_file(directory, LOCK, os.O_RDWR)
+    if fd is None:
+        try:
+            fd = aq._open_file(directory, LOCK, os.O_RDWR, create=True, write=True)
+        except aq.ApprovalQueueError as exc:
+            if not isinstance(exc.__cause__, FileExistsError):
+                raise
+            fd = aq._open_file(directory, LOCK, os.O_RDWR)
+    if fd is None:
+        raise ReceiptError('lock_unavailable')
+    try:
+        fcntl.flock(fd, mode)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _read_locked(directory):
+    fd = aq._open_file(directory, FILE, os.O_RDONLY)
+    if fd is None:
+        return {}
+    try:
+        return _fold(aq._read_capped(fd, MAX_BYTES))
+    finally:
+        os.close(fd)
+
+
+def read(project):
+    """Read validated receipt states under the sender's lock; never send mail."""
+    root = directory = lock = None
+    try:
+        root = aq._open_chain(project)
+        directory = aq._open_approvals(root, False)
+        if directory is None:
+            raise ReceiptError('approvals_missing')
+        lock = _lock(directory, fcntl.LOCK_SH)
+        return _read_locked(directory)
+    except (aq.ApprovalQueueError, OSError) as exc:
+        raise ReceiptError('receipts_io') from exc
+    finally:
+        for fd in (lock, directory, root):
+            if fd is not None:
+                os.close(fd)
+
+
 def consume(project, entries, pin, callback, *, clock=None, prepare=None, deferred_errors=(), terminal_refusal=None):
     """Consume claimed schedules once; return receipt states, not mail content.
 
@@ -122,26 +169,8 @@ def consume(project, entries, pin, callback, *, clock=None, prepare=None, deferr
         directory = aq._open_approvals(root, False)
         if directory is None:
             raise ReceiptError('approvals_missing')
-        lock = aq._open_file(directory, LOCK, os.O_RDWR)
-        if lock is None:
-            try:
-                lock = aq._open_file(directory, LOCK, os.O_RDWR, create=True, write=True)
-            except aq.ApprovalQueueError as exc:
-                if not isinstance(exc.__cause__, FileExistsError):
-                    raise
-                lock = aq._open_file(directory, LOCK, os.O_RDWR)
-        if lock is None:
-            raise ReceiptError('lock_unavailable')
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        fd = aq._open_file(directory, FILE, os.O_RDONLY)
-        if fd is None:
-            data = b''
-        else:
-            try:
-                data = aq._read_capped(fd, MAX_BYTES)
-            finally:
-                os.close(fd)
-        rows = _fold(data)
+        lock = _lock(directory, fcntl.LOCK_EX)
+        rows = _read_locked(directory)
         deferred = None
         for schedule in schedules:
             ident = schedule.get('entry_id')

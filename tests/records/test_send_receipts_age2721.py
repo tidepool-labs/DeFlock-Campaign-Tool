@@ -1,5 +1,7 @@
 """Host claim replay and crash-safe, at-most-once fake SMTP callback."""
 import concurrent.futures
+import fcntl
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -143,6 +145,40 @@ class ClaimedSendReceiptsTests(unittest.TestCase):
                                        prepare=lambda schedule: lambda: self.mailer(schedule))
         self.assertEqual(result[self.ident]['state'], 'refused')
         self.assertEqual(self.sent, [])
+
+    def test_read_receipts_reports_refusal_and_fails_closed_on_partial_data(self):
+        self.assertEqual(send_receipts.read(self.project), {})
+        self.claim()
+        def refused(_schedule):
+            raise ValueError('unknown')
+        send_receipts.consume(
+            self.project, journal.read(str(self.host)), self.pin, self.mailer,
+            clock=lambda: self.now, prepare=refused, deferred_errors=(ValueError,),
+            terminal_refusal=lambda exc: {'reason': 'recipient_unknown', 'address': 'cc@example.invalid'})
+        result = send_receipts.read(self.project)
+        self.assertEqual(result[self.ident]['state'], 'refused')
+        self.assertEqual(result[self.ident]['address'], 'cc@example.invalid')
+        with (self.project / 'approvals' / send_receipts.FILE).open('ab') as stream:
+            stream.write(b'{"partial":')
+        with self.assertRaisesRegex(send_receipts.ReceiptError, 'invalid_receipts'):
+            send_receipts.read(self.project)
+        self.assertEqual(self.sent, [])
+
+    def test_reader_waits_for_sender_receipt_lock(self):
+        send_receipts.read(self.project)
+        fd = os.open(self.project / 'approvals' / send_receipts.LOCK, os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(send_receipts.read, self.project)
+                try:
+                    with self.assertRaises(concurrent.futures.TimeoutError):
+                        future.result(timeout=0.1)
+                finally:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                self.assertEqual(future.result(timeout=5), {})
+        finally:
+            os.close(fd)
 
     def test_unknown_recipient_receipt_preserves_valid_address_and_rejects_bad_payload(self):
         self.claim()
