@@ -38,8 +38,11 @@ class HostedClickTests(HostedDecisions):
             'Records follow-up', fields['body']))
         self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
         self.assertEqual(len(self.lines()), 1)
-        self.assertEqual(self.apply(), ['APPLIED'])
-        self.assertEqual((self.row(ident)['status'], self.row(ident)['body']), ('approved', fields['body']))
+        original = self.row(ident)
+        self.assertEqual(self.apply(), ['SCHEDULE_CONTROL'])
+        current = self.row(ident)
+        self.assertEqual((current['status'], current['body'], current['revision']),
+                         ('pending', original['body'], original['revision']))
         self.assertEqual(self.public('POST', '/cancel-send', None, schedule_id=entry['entry_id'])[0], 403)
         self.assertEqual(self.public('POST', '/cancel-send', token, schedule_id=entry['entry_id'])[0], 303)
         self.assertEqual(self.lines()[-1]['action'], host_send_claim.CANCEL)
