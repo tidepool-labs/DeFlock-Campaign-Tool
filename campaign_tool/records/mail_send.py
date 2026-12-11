@@ -382,7 +382,8 @@ def _context(project, config, queue_id, *, page_fingerprint, form_to, imap_facto
         in_reply_to=parents[0] if parents else "", intent_id="recq-" + queue_id[:40], cc=cc)
     key = outbox.idempotency_key(draft.kind, draft.request_id, draft.scope_version, draft.intent_id)
     return {"row": row, "jrow": jrow, "draft": draft, "key": key, "address": address, "known": known,
-            "fingerprint": jrow["fingerprint"], "scheduled_recipients": (to, cc) if scheduled else None}
+            "fingerprint": jrow["fingerprint"], "scheduled_recipients": (to, cc) if scheduled else None,
+            "scheduled_message": msg if scheduled else None}
 
 
 def _test_recipient(config, address):

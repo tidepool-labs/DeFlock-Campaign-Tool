@@ -15,6 +15,18 @@ from tests.records.test_mail_send import SendBase
 
 
 class HostSenderTransportTests(SendBase):
+    def test_scheduled_context_exposes_verified_drafts_message_for_content_check(self):
+        self.prepare_schedule()
+        config = sender.mail_send.load_config(self.send_path)
+        context = sender.mail_send._context(self.project, config, self.draft_row['id'],
+                                            page_fingerprint=None, form_to='',
+                                            imap_factory=self.imap(), scheduled=True)
+        message = context['scheduled_message']
+        actual = BytesParser(policy=policy.default).parsebytes(self.fake.messages[-1]['raw'])
+        self.assertEqual(str(message['Subject']), str(actual['Subject']))
+        self.assertEqual(message.get_content(), actual.get_content())
+        self.assertEqual(self.smtp.connections, 0)
+
     def prepare_schedule(self):
         # The existing signed fixture gets a second revision pair to model the
         # future atomic edit-and-approve applier; that applier is not tested here.
