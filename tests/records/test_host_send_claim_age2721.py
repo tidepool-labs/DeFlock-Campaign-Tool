@@ -59,6 +59,22 @@ class HostClaimTests(unittest.TestCase):
         with self.assertRaisesRegex(journal.JournalError, 'schedule_already_active'):
             self.add_schedule('draft', self.now)
 
+    def test_review_schedule_state_tracks_cancel_claim_and_project(self):
+        state = host.review_schedule(journal.read(self.path), self.pin, 'draft')
+        self.assertEqual(state, {'state': 'scheduled', 'schedule_id': self.schedule,
+                                 'due_at': '2026-12-10T00:30:00.000000Z'})
+        self.assertIsNone(host.review_schedule(journal.read(self.path), self.pin, 'another'))
+        host.claim(self.path, self.pin, self.schedule, self.now + timedelta(minutes=30))
+        self.assertEqual(host.review_schedule(journal.read(self.path), self.pin, 'draft')['state'], 'claimed')
+        host.record_refusal(self.path, self.pin, {'schedule_id': self.schedule, 'state': 'refused',
+                            'at': '2026-12-10T00:30:01Z', 'reason': 'changed_since_approval'})
+        self.assertEqual(host.review_schedule(journal.read(self.path), self.pin, 'draft')['state'], 'refused')
+        next_id = self.add_schedule('draft', self.now + timedelta(minutes=31))
+        host.cancel(self.path, self.pin, next_id, 'G')
+        self.assertEqual(host.review_schedule(journal.read(self.path), self.pin, 'draft')['state'], 'cancelled')
+        other_pin = SimpleNamespace(source_project_id='other', run_id='r', name='n')
+        self.assertIsNone(host.review_schedule(journal.read(self.path), other_pin, 'draft'))
+
     def test_content_only_click_journal_and_claim(self):
         row = {'id': 'other', 'status': 'pending', 'revision': 4}
         proof = {'sub': 'synthetic', 'email': 'G', 'iat': 1, 'token_sha256': 'c' * 64}

@@ -92,6 +92,24 @@ def latest_refusal(entries, pin, queue_id):
     return refusal_value(refusals[0])
 
 
+def review_schedule(entries, pin, queue_id):
+    """Return the latest host-known state, never infer delivery from a claim."""
+    schedules = [entry for entry in entries if entry.get('source_project_id') == pin.source_project_id
+                 and entry.get('action') == SCHEDULE and entry.get('target_id') == queue_id]
+    if not schedules:
+        return None
+    entry = schedules[-1]
+    ident = entry['entry_id']
+    value = schedule_value(entry)
+    cancelled = _has(entries, CANCEL, ident)
+    claimed = _has(entries, CLAIM, ident)
+    refusal = latest_refusal(entries, pin, queue_id)
+    if cancelled and claimed:
+        raise journal.JournalError('schedule_invalid')
+    state = ('refused' if refusal else 'cancelled' if cancelled else 'claimed' if claimed else 'scheduled')
+    return {'state': state, 'schedule_id': ident, 'due_at': value['due_at']}
+
+
 def record_refusal(directory, pin, receipt):
     """Project a validated terminal receipt under the host decision lock.
 

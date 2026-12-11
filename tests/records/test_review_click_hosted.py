@@ -76,6 +76,31 @@ class HostedClickTests(HostedDecisions):
         self.assertIn('Cc: copy@agency.example', page)
         self.assertIn('Save edit and approve', page)
 
+    def test_review_exposes_schedule_and_cancel_until_host_claim(self):
+        path = self.tmp / 'synthetic-review-schedule.json'
+        path.write_text(json.dumps(document()), encoding='utf-8')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(draft_import.main(['--project', str(self.live), '--file', str(path), '--apply']), 0)
+        ident = json.loads(output.getvalue())['id']
+        self.make_export()
+        self.up()
+        token = self.key.token()
+        _, _, page = self.public('GET', '/review?id=' + ident, token)
+        self.assertIn('action="/review/schedule"', page)
+        self.assertIn('Sent from the campaign mailbox, in this request&#x27;s thread', page)
+        fields = {'id': ident, 'body': 'Edited synthetic letter', 'expected_revision': '0',
+                  'to': 'custodian@agency.example', 'cc': '', 'subject': 'Records follow-up'}
+        self.assertEqual(self.public('POST', '/review/schedule', token, **fields)[0], 303)
+        _, _, page = self.public('GET', '/review?id=' + ident, token)
+        self.assertIn('action="/cancel-send"', page)
+        self.assertIn('Cancel send', page)
+        self.assertNotIn('action="/review/schedule"', page)
+        entry = self.lines()[0]
+        self.assertEqual(self.public('POST', '/cancel-send', token, schedule_id=entry['entry_id'])[0], 303)
+        _, _, page = self.public('GET', '/review?id=' + ident, token)
+        self.assertIn('Send cancelled', page)
+
     def test_authenticated_click_journals_and_applies_once(self):
         path = self.tmp / 'synthetic-click.json'
         path.write_text(json.dumps(document()), encoding='utf-8')

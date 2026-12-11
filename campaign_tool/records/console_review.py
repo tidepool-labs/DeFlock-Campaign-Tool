@@ -421,7 +421,7 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
 
 def render(project, row, history, preview, token, payload, send_config=None, *, run_id=None, refusal=None, source=None,
            export=None, journal=False, context=None, pending_rows=(), phone="", queue_header=None,
-           review_model=None, today=None, click_available=False, schedule_refusal=None):
+           review_model=None, today=None, click_available=False, schedule_refusal=None, schedule_state=None):
     from . import admin_panel as ap
 
     title = "Review: %s for %s / %s" % (row["kind"].replace("-", " "), row["agency_id"], row["request_id"])
@@ -450,26 +450,46 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         detail = ('Recipient unknown: ' + schedule_refusal['address'] if reason == 'recipient_unknown'
                   else 'Changed since approval')
         out.append('<p role="alert">%s. Nothing was sent; edit and approve again.</p>' % esc(detail))
+    if schedule_state:
+        state = schedule_state['state']
+        if state == 'scheduled':
+            out.append('<p role="status">Send scheduled for %s. You can cancel until sending starts.</p>' %
+                       esc(schedule_state['due_at']))
+            if live and click_available:
+                out.append('<form method="post" action="/cancel-send">'
+                           '<input type="hidden" name="csrf_token" value="%s">'
+                           '<input type="hidden" name="schedule_id" value="%s">'
+                           '<button type="submit">Cancel send</button></form>' %
+                           (esc(token), esc(schedule_state['schedule_id'])))
+        elif state == 'claimed':
+            out.append('<p role="status">Send processing has started. Check the Sent folder for the result.</p>')
+        elif state == 'cancelled':
+            out.append('<p role="status">Send cancelled.</p>')
     if simple:
         out.append('<p>%s</p>' % esc(correspondence_subtitle(row, review_model, today, agency)))
         out.append(correspondence_calendar(messages, today))
         cc = '<br>Cc: %s' % esc(preview['cc']) if preview.get('cc') else ''
-        out.append('<p>To: %s%s<br>Subject: %s</p>' % (esc(preview.get('to') or 'Unknown'), cc,
-                                                         esc(preview.get('subject') or 'Unknown')))
+        out.append('<p>To: %s%s<br>Subject: %s<br>%s</p>' % (esc(preview.get('to') or 'Unknown'), cc,
+                   esc(preview.get('subject') or 'Unknown'), esc("Sent from the campaign mailbox, in this request's thread")))
         visible_warnings = [RESIDUE[code] for code in preview['residue']]
         if preview['body_header_lines']:
             visible_warnings.append('The body contains header lines; check the actual headers shown above.')
         if visible_warnings:
             out.append('<p role="alert">%s</p>' % esc('; '.join(visible_warnings)))
-        if decisions and live and click_available and not row.get("edit_pending"):
-            out.append('<form class="correspondence-editor" method="post" action="/approvals/edit-click-approve">'
+        if (decisions and live and click_available and not row.get("edit_pending")
+                and (not schedule_state or schedule_state['state'] in ('cancelled', 'refused'))):
+            out.append('<form class="correspondence-editor" method="post" action="/review/schedule">'
                        '<input type="hidden" name="csrf_token" value="%s">'
                        '<input type="hidden" name="id" value="%s">%s'
+                       '<input type="hidden" name="to" value="%s">'
+                       '<input type="hidden" name="cc" value="%s">'
+                       '<input type="hidden" name="subject" value="%s">'
                        '<label for="quick-body">Draft text</label>'
                        '<textarea id="quick-body" name="body" rows="18" required>\n%s</textarea>'
                        '<button type="submit">Save edit and approve</button>'
-                       '<p>Approval is for Drafts placement only. Nothing is sent; you send from Drafts.</p></form>' %
-                       (esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"])))
+                       '<p>This schedules sending in 30 minutes. You can cancel until sending starts.</p></form>' %
+                       (esc(token), esc(row["id"]), ap.revision_field(row), esc(preview.get('to') or ''),
+                        esc(preview.get('cc') or ''), esc(preview.get('subject') or ''), esc(row["body"])))
         elif decisions and not click_available:
             out.append('<p>Access sign-in is required to save and approve with one click.</p>')
         out.append('<details><summary>Review notes and other actions</summary>')
@@ -760,13 +780,15 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
             from . import console_board
             review_model = console_board.load(project, options["run_id"])
             today = ap.parse_as_of(options.get("as_of"))[0].astimezone(ZoneInfo(mail_send.TZ)).date()
-        schedule_refusal = (host_send_claim.latest_refusal(console_journal.read(handler.server.decisions_dir), pin, ident)
-                            if journal and pin is not None else None)
+        entries = console_journal.read(handler.server.decisions_dir) if journal and pin is not None else []
+        schedule_refusal = host_send_claim.latest_refusal(entries, pin, ident) if journal and pin is not None else None
+        schedule_state = host_send_claim.review_schedule(entries, pin, ident) if journal and pin is not None else None
         page = render(project, row, history, preview, handler.csrf_token(), payload,
                       options.get("send_config"), run_id=options["run_id"], refusal=refusal, source=source, export=pin,
                       journal=journal, context=context, pending_rows=rows.values(), phone=phone, queue_header=queue_header,
                       review_model=review_model, today=today,
-                      click_available=journal and handler.server.access_keys is not None, schedule_refusal=schedule_refusal)
+                      click_available=journal and handler.server.access_keys is not None, schedule_refusal=schedule_refusal,
+                      schedule_state=schedule_state)
     except (approval_queue.ApprovalQueueError, mail_send.MailSendError, mail_drafts.MailDraftError,
             console_journal.JournalError, OSError, ValueError, KeyError, TypeError):
         handler._fail(503)
