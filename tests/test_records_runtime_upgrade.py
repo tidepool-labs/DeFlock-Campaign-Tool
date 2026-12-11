@@ -1,7 +1,9 @@
 """Private rendered bytes never enter this suite. Exercise real file replacement and flock."""
 
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 import fcntl
+import hashlib
 import io
 import importlib
 import json
@@ -57,7 +59,8 @@ class RuntimeUpgrade(unittest.TestCase):
         self.ids = [files.identity(p) for p in self.op.locks]
         self.call_trace = []
 
-        self.patch(self.op, 'sources', lambda *unused: None)
+        self.patch(upgrade.host, 'setting', lambda wrapper, name: str(self.op.runtime) if name == 'RUNTIME_DIR' else 'lease')
+        self.patch(upgrade.host, 'check_source', lambda profile, head, *args: files.digest(head.encode()))
         self.patch(upgrade.host, 'admission', lambda *unused: self.excluded())
         def unit_props(_unit, *names, **_):
             values = {'InvocationID': 'fixture', 'ActiveState': 'inactive', 'SubState': 'waiting'}
@@ -96,13 +99,47 @@ class RuntimeUpgrade(unittest.TestCase):
                 self.assertEqual(files.identity(path), original)
 
     def test_rendered_six_files_install_and_undo_without_render_tree(self):
+        started = datetime.now(timezone.utc)
         receipt = self.install()
+        self.assertEqual(receipt['engine_sha256'], files.digest(self.op.new.encode()))
+        installed = datetime.fromisoformat(receipt['installed_at'])
+        self.assertLessEqual(started, installed)
+        self.assertLessEqual(installed, datetime.now(timezone.utc))
         self.assertEqual(self.op.pair.capture(self.op.pair.live, 'candidate'), self.new)
         (self.root / 'render').rename(self.root / 'render-offline')
         self.op.undo(receipt['backup'], receipt['manifest_sha256'])
         self.assertEqual(self.op.pair.capture(self.op.pair.live, 'old'), self.old)
         self.assertEqual(self.call_trace, ['candidate', 'old'])
         self.assertFalse(self.op.fence.exists())
+
+    def test_changed_candidate_digest_inside_fence_stops_before_backup(self):
+        with patch.object(upgrade.host, 'check_source', side_effect=['a' * 64, 'b' * 64, 'a' * 64, 'c' * 64]):
+            with self.assertRaisesRegex(ValueError, 'PREFLIGHT_MOVED'):
+                self.install()
+        self.assertEqual(list(self.op.backups.iterdir()), [])
+        self.assertEqual(self.call_trace, [])
+
+    def test_inventory_digest_binds_file_bytes_mode_and_path_in_both_slots(self):
+        slots = [self.root / name for name in ('host', 'mounted')]
+        head = self.op.new
+        tree = b''
+        expected = hashlib.sha256(b'deflock-engine-v1\0')
+        entries = [('a b', b'100644', b''), ('z', b'100755', b'content')]
+        for name, mode, data in entries:
+            oid = hashlib.sha1(b'blob %d\0' % len(data) + data, usedforsecurity=False).hexdigest()
+            tree += mode + b' blob ' + oid.encode() + b'\t' + name.encode() + b'\0'
+            expected.update(mode + b' ' + name.encode() + b'\0' + hashlib.sha256(data).digest())
+        for slot, order in zip(slots, (entries, reversed(entries))):
+            slot.mkdir()
+            for name, mode, data in order:
+                (slot / name).write_bytes(data)
+                (slot / name).chmod(int(mode, 8) & 0o777)
+        listing = f'worktree {self.root}\nHEAD {head}\ndetached\nlocked\n'.encode()
+        with patch.object(upgrade.host, 'call', side_effect=[head.encode(), b'', listing, tree] * 2):
+            self.assertEqual(upgrade.host.git_inventory(self.root, head, slots), expected.hexdigest())
+            (slots[1] / 'z').write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'ENGINE_BLOB'):
+                upgrade.host.git_inventory(self.root, head, slots)
 
     def test_pending_arrival_wakes_once_after_install_undo_refusal_and_recovery(self):
         wakes = []
