@@ -89,10 +89,9 @@ with this toolchain, and that needs review rather than a workaround.
   wheel is pure Python (`py3-none-any`) with no runtime dependencies.
 - `pdftotext` has no `--version` flag; use `pdftotext -v`, which prints to
   stderr.
-- Known gap: pypdf 6.10.0 (the repository-wide pin) has published PDF-parsing
-  denial-of-service advisories fixed in later 6.x releases. This layer keeps
-  the repository pin so the container matches CI. Raising it is a separate
-  reviewed change to every requirements file.
+- The OCR image, optional parser environment, runner and records tests pin the
+  same pypdf version. Updating these files does not patch an existing image
+  or interpreter; verify the installed version after the normal replacement.
 
 ## Expected version output
 
