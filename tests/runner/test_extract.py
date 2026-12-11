@@ -1,6 +1,8 @@
 """extract: the intake worker runs in a subprocess on synthetic PDF/xlsx/zip bytes."""
 import json
+import subprocess
 import unittest
+from unittest.mock import patch
 
 from runner.client import FakeWorkspace
 from runner.handlers import extract
@@ -76,6 +78,20 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(receipt["correspondence_id"], "cor_9")
         kinds = [(f["kind"], f["inputs"].get("sha256")) for f in result.outputs["followups"]]
         self.assertIn(("extract", child_sha), kinds)
+
+    def test_runner_starts_private_worker_with_no_parent_environment(self):
+        with patch.object(extract.folder.subprocess, "run", wraps=subprocess.run) as start:
+            _, sha, result = self.run_on(b"sample row\n", "sample.txt", "text/plain")
+        self.assertEqual(result.status, "done")
+        self.assertEqual(start.call_count, 1)
+        command = start.call_args.args[0]
+        options = start.call_args.kwargs
+        self.assertIn("-I", command[:command.index("_worker")])
+        self.assertTrue(options.get("env") == {"TMPDIR": str(options["cwd"])})
+        self.assertEqual(options["cwd"].name, sha)
+        self.assertEqual(options["stdin"], subprocess.DEVNULL)
+        self.assertTrue(options["close_fds"])
+        self.assertEqual((options["cwd"] / "stderr.log").stat().st_mode & 0o777, 0o600)
 
     def test_plain_text_and_unsupported(self):
         ws, sha, result = self.run_on(b"line one\nline two\n", "reply.txt", "text/plain")

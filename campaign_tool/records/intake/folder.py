@@ -1036,6 +1036,31 @@ def reconcile_edges(db, sha, digest, config, source_version):
             db.execute("DELETE FROM edges WHERE parent=? AND locator=?", (sha, edge["locator"]))
 
 
+def run_parser(out, source, sha, form, limits, depth, excluded):
+    """Launch either intake caller's parser with only its per-document inputs.
+
+    Keep the worker snapshot separate from the parent's roots and agency rules.
+    Process isolation flags do not replace filesystem or network confinement.
+    """
+    out = pathlib.Path(out).absolute()
+    dest = out / "derived" / sha
+    cmd = [
+        sys.executable, "-I", "-B", "-X", "utf8", str(pathlib.Path(__file__).resolve()),
+        "_worker", "--output", str(out), "--source", os.path.abspath(source),
+        "--sha", sha, "--format", form, "--depth", str(depth), "--limits", js(limits),
+        "--worker-config", js({"excluded_path_fragments": excluded}),
+    ]
+    with private_file(dest / "stderr.log") as err:
+        try:
+            result = subprocess.run(
+                cmd, cwd=dest, env={"TMPDIR": str(dest)}, stdin=subprocess.DEVNULL,
+                stdout=err, stderr=err, close_fds=True, timeout=limits["seconds"],
+            )
+        except subprocess.TimeoutExpired:
+            return "worker_timeout"
+    return f"worker_exit_{result.returncode}" if result.returncode else None
+
+
 def extract(db, out, limits, retry=False, selection=None, config=None):
     import resource
 
@@ -1121,31 +1146,8 @@ def extract(db, out, limits, retry=False, selection=None, config=None):
         )
         db.execute("UPDATE docs SET stage='running' WHERE sha=?", (sha,))
         db.commit()
-        cmd = [
-            sys.executable,
-            __file__,
-            "_worker",
-            "--output",
-            str(out),
-            "--source",
-            src,
-            "--sha",
-            sha,
-            "--format",
-            doc["format"],
-            "--depth",
-            str(levels[sha]),
-            "--limits",
-            js(limits),
-            "--worker-config",
-            js({**config, "output": str(out)}),
-        ]
-        with private_file(dest / "stderr.log") as err:
-            try:
-                p = subprocess.run(cmd, stdout=err, stderr=err, timeout=limits["seconds"])
-                failure = "worker_exit_" + str(p.returncode) if p.returncode else "missing_worker_digest"
-            except subprocess.TimeoutExpired:
-                failure = "worker_timeout"
+        failure = run_parser(out, src, sha, doc["format"], limits, levels[sha], config["excluded_path_fragments"])
+        failure = failure or "missing_worker_digest"
         digest = (
             json.loads((dest / "digest.json").read_text())
             if (dest / "digest.json").exists()

@@ -10,9 +10,6 @@ receipts and get their own ``extract`` follow-ups. A ``digest`` follow-up
 is enqueued when any text was extracted.
 """
 import json
-import subprocess
-import sys
-from pathlib import Path
 
 from campaign_tool.records.intake import folder
 from ..loop import Result, private_dir
@@ -40,17 +37,9 @@ def extractor_label(form):
 def run_worker(out, source, sha, form, limits=None, depth=0):
     """Invoke folder.py _worker exactly as folder.extract does; returns the digest dict."""
     limits = {**folder.LIMITS, **(limits or {})}
-    config = {"output": str(out), "roots": [], "agency_patterns": {}, "excluded_path_fragments": []}
     dest = out / "derived" / sha
     private_dir(dest)
-    cmd = [sys.executable, "-B", folder.__file__, "_worker", "--output", str(out), "--source", str(source), "--sha", sha,
-           "--format", form, "--depth", str(depth), "--limits", json.dumps(limits), "--worker-config", json.dumps(config)]
-    with (dest / "stderr.log").open("w") as err:
-        try:
-            proc = subprocess.run(cmd, stdout=err, stderr=err, timeout=limits["seconds"])
-            failure = None if proc.returncode == 0 else f"worker_exit_{proc.returncode}"
-        except subprocess.TimeoutExpired:
-            failure = "worker_timeout"
+    failure = folder.run_parser(out, source, sha, form, limits, depth, [])
     digest_path = dest / "digest.json"
     if digest_path.exists():
         digest = json.loads(digest_path.read_text())

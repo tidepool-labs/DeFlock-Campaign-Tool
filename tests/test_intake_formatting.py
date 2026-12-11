@@ -1,8 +1,7 @@
-"""Guard the mechanical reformat of the intake engine (folder.py).
+"""Guard the reviewed intake engine tree and compound-statement ban.
 
-The reformat must not change behaviour: the parsed syntax tree is frozen to the
-digest taken from the pre-reformat file, and no compound (``;``) statements
-remain. Source locations are ignored, so layout changes never trip the guard.
+Source locations are ignored, so layout changes never trip the guard. Intentional
+engine changes require a new tree digest alongside the intake provenance pin.
 """
 import ast
 import hashlib
@@ -13,14 +12,14 @@ import tokenize
 import unittest
 
 FOLDER = pathlib.Path(__file__).resolve().parents[1] / "campaign_tool/records/intake/folder.py"
-# sha256 of ast.dump(ast.parse(text), include_attributes=False) for the file as it
-# stood before the reformat. ast.dump output differs between Python minors, so the
-# frozen digest applies to the interpreter named here (the CI interpreter).
+# The pre-reformat digest at eea34fdb matched through the mechanical reformat.
+# AGE-3234 changes extract and adds run_parser. Pin that exact tree on the CI
+# interpreter because ast.dump output differs between Python minors.
 FROZEN_AST_MINOR = (3, 12)
 # Public reference digest, split into short chunks to avoid credential-scan noise.
 FROZEN_AST_SHA256 = "".join((
-    "555f757e", "0fb7fc26", "14530e11", "5e1acbf6",
-    "dbbca9af", "8ab6ef8f", "9ff23813", "9774d079",
+    "b929e196", "dc80b648", "de897919", "d52a1d46",
+    "bbf24e4f", "1c2f50bc", "4e566995", "fffeafcd",
 ))
 
 
@@ -45,7 +44,7 @@ class IntakeFormattingTests(unittest.TestCase):
         sys.version_info[:2] == FROZEN_AST_MINOR,
         "frozen ast.dump digest is specific to Python %d.%d" % FROZEN_AST_MINOR,
     )
-    def test_tree_matches_the_frozen_pre_reformat_digest(self):
+    def test_tree_matches_the_frozen_engine_digest(self):
         self.assertEqual(ast_digest(self.text), FROZEN_AST_SHA256)
 
     def test_no_compound_statements_remain(self):
