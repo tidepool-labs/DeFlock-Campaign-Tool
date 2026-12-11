@@ -55,6 +55,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import stat
 import sys
@@ -72,7 +73,7 @@ MAX_RECEIPTS = 10000
 MAX_SMALL_FILE = 64 * 1024
 # Coded-gap classes G accepted as reported, non-blocking gaps (2026-10-19,
 # option c). Resolving them needs a separately reviewed contract (T4B).
-# delivery_status_report (AGE-893, 2026-12-11): mail-server bounces/read receipts
+# delivery_status_report (AGE-893, 2026-12-11): validated mail-server bounces
 # carry no agency record; they are reported, never adopted, and never block.
 ACCEPTED_GAP_CODES = frozenset({"original_scope_unresolved", "unsupported_rfc822_part",
                                 "delivery_status_report"})
@@ -262,7 +263,7 @@ def mime_precheck(item, mail_root, output):
         # BytesIO parsing (legacy_scalar) is what parsing the staged file does.
         mail_delta.mime_candidates(None, raw=raw, legacy_scalar=True)
     except mail_delta.Rejected as error:
-        # A mail-server delivery report (RFC 6522 multipart/report: bounce or read receipt)
+        # A mail-server bounce (RFC 6522 multipart/report, report-type delivery-status)
         # puts its human-readable text below the report container, which the body rule
         # calls ambiguous. Name that class instead; the backend's refusal is unchanged.
         if str(error) == "ambiguous_inline_body_part" and _is_delivery_report(raw):
@@ -273,46 +274,83 @@ def mime_precheck(item, mail_root, output):
     return None
 
 
-# report-type -> the machine-readable second part it requires (RFC 3464, RFC 8098, RFC 6533).
-_REPORT_STATUS_TYPES = {
-    "delivery-status": frozenset({"message/delivery-status", "message/global-delivery-status"}),
-    "disposition-notification": frozenset({"message/disposition-notification",
-                                           "message/global-disposition-notification"}),
-}
-_RETURNED_TYPES = frozenset({"message/rfc822", "text/rfc822-headers",
-                             "message/global", "message/global-headers"})
+_DSN_ACTIONS = frozenset({"failed", "delayed"})
+_DSN_STATUS = re.compile(r"[45]\.\d{1,3}\.\d{1,3}")
+
+
+def _plain_text_leaves(part):
+    """True when ``part`` is text/plain or text/html, or a multipart/alternative of only those."""
+    leaves = part.get_payload() if part.get_content_type() == "multipart/alternative" else [part]
+    return isinstance(leaves, list) and bool(leaves) and all(
+        not isinstance(leaf, str) and leaf.get_content_type() in {"text/plain", "text/html"}
+        for leaf in leaves)
+
+
+def _valid_dsn_fields(status):
+    """RFC 3464 required fields: Reporting-MTA, then per recipient Final-Recipient, Action, Status.
+    An empty block (a trailing blank line, as hosted-mail bounces send) is not a recipient."""
+    blocks = status.get_payload()
+    if not isinstance(blocks, list) or any(isinstance(b, str) for b in blocks):
+        return False
+    blocks = blocks[:1] + [block for block in blocks[1:] if block.keys() or block.get_payload()]
+    if len(blocks) < 2 or any(block.defects for block in blocks):
+        return False
+    if len(blocks[0].get_all("Reporting-MTA", [])) != 1:
+        return False
+    for block in blocks[1:]:
+        fields = [block.get_all(name, []) for name in ("Final-Recipient", "Action", "Status")]
+        if any(len(values) != 1 for values in fields):
+            return False
+        action, code = fields[1][0].strip().lower(), fields[2][0].strip()
+        if action not in _DSN_ACTIONS or not _DSN_STATUS.fullmatch(code):
+            return False
+    return True
+
+
+def _returned_holds_no_record(returned):
+    """The returned original is headers only, or a message whose every MIME part the
+    engine's own body rule reads as a plain text body (no attachable part, no nesting)."""
+    if returned.get_content_type() == "text/rfc822-headers":
+        return True
+    if returned.get_content_type() != "message/rfc822":
+        return False
+    inner = returned.get_payload()
+    if not isinstance(inner, list) or len(inner) != 1:
+        return False
+    try:
+        candidates = mail_delta.mime_candidates(None, raw=inner[0].as_bytes())
+    except mail_delta.Rejected:
+        return False
+    return all(not candidate["attachable"] for candidate in candidates)
 
 
 def _is_delivery_report(raw):
-    """True only for a structurally valid RFC 6522 bounce or read receipt.
+    """True only for a valid RFC 6522/3464 non-delivery report that holds no agency record.
 
-    Top level multipart/report with report-type delivery-status or
-    disposition-notification and exactly: a readable part (text/*, or a
-    multipart/alternative of text/* only), the matching status part, and at
-    most one returned-message part. No part anywhere (the returned message
-    included) may carry a filename or an attachment disposition, and parse
-    defects fail closed. Any other report keeps its blocking code.
+    Top level multipart/report with report-type delivery-status and exactly: a
+    readable part (text/plain or text/html, or a multipart/alternative of only
+    those), a message/delivery-status part with Reporting-MTA and, for every
+    recipient, Final-Recipient, Action failed/delayed and a 4.x.x/5.x.x Status,
+    and at most one returned part (text/rfc822-headers, or message/rfc822 whose
+    parts the engine's body rule reads as text bodies only, nothing attachable).
+    No part may carry a filename or an attachment disposition, and any parse
+    defect fails closed. Every other report keeps its blocking code.
     """
     message = BytesParser(policy=email_policy.compat32).parsebytes(raw)
     if message.get_content_type() != "multipart/report" or message.defects:
         return False
     report_type = message.get_param("report-type")
-    report_type = collapse_rfc2231_value(report_type).lower() if report_type else ""
-    status_types = _REPORT_STATUS_TYPES.get(report_type)
+    if not report_type or collapse_rfc2231_value(report_type).lower() != "delivery-status":
+        return False
     parts = message.get_payload()
-    if not status_types or not isinstance(parts, list) or len(parts) not in (2, 3):
+    if not isinstance(parts, list) or len(parts) not in (2, 3):
         return False
     readable, status, *returned = parts
-    if readable.get_content_type() == "multipart/alternative":
-        texts = readable.get_payload()
-        if not isinstance(texts, list) or not texts or any(
-                part.get_content_maintype() != "text" for part in texts):
-            return False
-    elif readable.get_content_maintype() != "text":
+    if not _plain_text_leaves(readable):
         return False
-    if status.get_content_type() not in status_types:
+    if status.get_content_type() != "message/delivery-status" or not _valid_dsn_fields(status):
         return False
-    if returned and returned[0].get_content_type() not in _RETURNED_TYPES:
+    if returned and not _returned_holds_no_record(returned[0]):
         return False
     return not any(part.defects or part.get_filename() is not None
                    or part.get_content_disposition() == "attachment"

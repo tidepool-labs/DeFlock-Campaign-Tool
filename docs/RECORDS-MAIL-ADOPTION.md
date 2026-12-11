@@ -364,13 +364,18 @@ coded_gap_messages` holds without a resolution policy; policy mode also adds
 
 `ACCEPTED_GAP_CODES` holds the classes G accepted as reported gaps:
 `original_scope_unresolved` (an EML already declared as an unresolved legacy
-original), `unsupported_rfc822_part` and `delivery_status_report`: a
-structurally valid RFC 6522 bounce or read receipt that the body rule would
-call `ambiguous_inline_body_part` (top-level `multipart/report` with
-`report-type` `delivery-status` or `disposition-notification`; a readable
-text part, the matching status part and at most one returned-message part;
-no named or attachment part anywhere and no parse defect). It carries no
-agency record. Any other `multipart/report` keeps its blocking code. They do not block (exit `0`). Any
+original), `unsupported_rfc822_part` and `delivery_status_report`: a valid
+RFC 6522/3464 non-delivery report (bounce) that the body rule would call
+`ambiguous_inline_body_part`. Valid means: top-level `multipart/report` with
+`report-type=delivery-status`; exactly a readable text part (text/plain or
+text/html, or a multipart/alternative of only those), a
+`message/delivery-status` part with `Reporting-MTA` and, for every recipient,
+`Final-Recipient`, `Action` failed or delayed and a 4.x.x/5.x.x `Status`, and
+at most one returned part (`text/rfc822-headers`, or `message/rfc822` whose
+parts the same body rule reads as text bodies only, nothing attachable); no
+named or attachment part and no parse defect anywhere. It carries no agency
+record. Read receipts and every other `multipart/report` keep their blocking
+code. They do not block (exit `0`). Any
 other code appears in `unaccepted_coded_gaps` as well and blocks (exit `3`).
 Resolving unresolved declarations uses the separately reviewed T4B policy path
 above; this command never rewrites a legacy declaration. The rfc822 class is
