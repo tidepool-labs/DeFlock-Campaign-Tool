@@ -1,6 +1,5 @@
 """Local records dashboard: six sources, read-only loads, loopback forms that only touch the approval queue."""
 import hashlib
-import http.client
 import json
 import os
 import re
