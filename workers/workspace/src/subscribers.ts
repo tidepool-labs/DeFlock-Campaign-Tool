@@ -1,7 +1,7 @@
 // The subscriber area: the one place a subscriber address is stored. A subscriber list is
 // personal data we collect from members of the public (docs/DATA-HANDLING.md), so the
 // `subscriber` table is not in EXPORT_TABLES, is never rendered, and nothing outside this
-// file reads the address column. Everything else carries addressHash() only.
+// file reads the address column. The address hash stays in the subscriber area.
 // Double opt-in: `subscribed` records a pending row; only `confirmed` makes it count;
 // `unsubscribed`, `bounced` and `complained` remove it at once. The count is ours, computed
 // from confirmed rows; a provider's own figure is never used.
@@ -51,7 +51,7 @@ export function normalizeAddress(value: unknown): { address: string } | { refuse
   return address.length > 254 ? { refused: "address_too_long" } : { address };
 }
 
-/** The only identifier that leaves the subscriber area. */
+/** Campaign-scoped lookup key for the subscriber table only. */
 export function addressHash(campaignId: string, address: string): Promise<string> {
   return sha256Hex("subscriber:" + campaignId + ":" + address);
 }
