@@ -9,6 +9,31 @@ from tests.records.test_correspondence_delegated import DelegatedDraftTests
 
 
 class ClickApprovalTests(DelegatedDraftTests):
+    def test_stale_claim_is_terminal_and_never_places_or_sends(self):
+        row = self.imported('claimed-stale-terminal')
+        host = self.root / 'stale-host'
+        host.mkdir(mode=0o700)
+        pin = SimpleNamespace(source_project_id=aq._project_id(self.project), run_id='synthetic', name='synthetic')
+        click = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        due = click + timedelta(minutes=30)
+        claims = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123, 'token_sha256': 'a' * 64}
+        ident = host_send_claim.schedule_displayed_content(str(host), pin, row, claims['email'], 'New letter',
+            ('custodian@agency.example',), (), 'Synthetic subject', claims, click, click)
+        host_send_claim.claim(str(host), pin, ident, due)
+        aq.edit(self.project, row['id'], claims['email'], 'Different letter', expected_revision=row['revision'])
+        with mock.patch.object(host_scheduled_sender.mail_send, 'switch_state', return_value={'can_send': True}), \
+             mock.patch.object(host_scheduled_sender.mail_send, 'load_config', return_value={'imap_config': '/synthetic'}), \
+             mock.patch.object(mail_drafts, 'load_config', return_value={}), \
+             mock.patch.object(mail_drafts, 'place') as place, \
+             mock.patch.object(host_scheduled_sender.mail_send, 'send_one') as send:
+            for _ in range(2):
+                result = host_scheduled_sender.consume(self.project, 'synthetic', console_journal.read(str(host)),
+                    pin, clock=lambda: due, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+                self.assertEqual(result[ident]['state'], 'refused')
+                self.assertEqual(result[ident]['reason'], 'changed_since_approval')
+        place.assert_not_called()
+        send.assert_not_called()
+
     def test_claimed_schedule_replays_exact_edit_and_refuses_stale(self):
         row = self.imported('claimed-replay')
         host = self.root / 'claimed-host'

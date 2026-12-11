@@ -132,7 +132,11 @@ def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail
                 raise PreflightError('draft_unavailable') from None
             except mail_drafts.MailDraftError:
                 raise PreflightError('draft_unavailable') from None
-            except (mail_send.approval_queue.ApprovalQueueError, KeyError, TypeError, ValueError) as exc:
+            except approval_queue.ApprovalQueueError as exc:
+                if content_bound and exc.code == 'stale_revision':
+                    raise PreflightError('changed_since_approval') from None
+                raise PreflightError('draft_unavailable') from exc
+            except (KeyError, TypeError, ValueError) as exc:
                 raise PreflightError('draft_unavailable') from exc
 
         prepared = context()  # fail before the sending receipt, never touch SMTP
