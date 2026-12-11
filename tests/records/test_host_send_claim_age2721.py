@@ -181,6 +181,22 @@ class HostClaimTests(unittest.TestCase):
         with self.assertRaisesRegex(journal.JournalError, 'schedule_invalid'):
             host.schedule_value(entry)
 
+    def test_cancelled_schedule_is_skipped_before_decoding_its_value(self):
+        self.cancel()
+        later = self.add_schedule('other', self.now)
+        self.now += timedelta(minutes=30)
+        real = host.schedule_value
+
+        def decode(entry):
+            if entry['entry_id'] == self.schedule:
+                raise journal.JournalError('schedule_invalid')
+            return real(entry)
+
+        with mock.patch.object(host, 'schedule_value', side_effect=decode):
+            self.assertEqual(len(host.claim_due(self.path, self.pin, self.now)), 1)
+        self.assertEqual([entry['entry_id'] for entry in
+                          host.claimed_schedules(journal.read(self.path), self.pin)], [later])
+
     def test_cancel_wins_after_due_before_claim(self):
         self.now += timedelta(minutes=31)
         self.cancel()

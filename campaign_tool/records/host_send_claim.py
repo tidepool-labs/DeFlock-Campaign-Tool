@@ -146,13 +146,13 @@ def claim(directory, pin, schedule_id, now):
         raise journal.JournalError('schedule_time_invalid')
     def guard(entries):
         row = _schedule(entries, schedule_id, pin)
-        due = _instant(schedule_value(row)['due_at'])
-        if now.astimezone(timezone.utc) < due:
-            raise journal.JournalError('not_due')
         if _has(entries, CANCEL, schedule_id):
             raise journal.JournalError('schedule_cancelled')
         if _has(entries, CLAIM, schedule_id):
             raise journal.JournalError('send_already_claimed')
+        due = _instant(schedule_value(row)['due_at'])
+        if now.astimezone(timezone.utc) < due:
+            raise journal.JournalError('not_due')
     claimed_at = now.astimezone(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
     return journal.append(directory, pin, 'due-sender', 'timer', CLAIM, schedule_id, None, claimed_at, guard=guard)
 
