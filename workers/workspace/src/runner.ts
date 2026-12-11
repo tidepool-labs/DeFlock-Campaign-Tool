@@ -6,6 +6,7 @@ import { requireRunner } from "./auth.ts";
 import { ACTION_KINDS, JOB_KINDS, MAIL_CLASSIFICATIONS, Repo, type ActionKind, type JobCompletion, type JobKind } from "./db.ts";
 import type { Env } from "./env.ts";
 import { readinessError, type ReadinessSnapshot } from "./readiness.ts";
+import { stageFile } from "./site_artifacts.ts";
 
 type Vars = { repo: Repo };
 
@@ -195,7 +196,9 @@ runnerApi.put("/site/:version/*", async (c) => {
   if (actual !== expected) return c.json({ error: "hash mismatch", expected, actual }, 400);
   const key = `sites/${version}/${path}`;
   const mediaType = c.req.header("content-type") ?? "application/octet-stream";
-  await c.env.PUBLIC_BUCKET.put(key, bytes, { httpMetadata: { contentType: mediaType }, customMetadata: { sha256: actual } });
+  if (!await stageFile(c.env.PUBLIC_BUCKET, c.var.repo, version, path, bytes, actual, mediaType)) {
+    return c.json({ error: "site version or file conflicts with staged content" }, 409);
+  }
   return c.json({ key, sha256: actual, bytes: bytes.byteLength }, 201);
 });
 

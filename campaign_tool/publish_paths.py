@@ -85,8 +85,9 @@ PUBLISH_PATHS = (
            "the site-pages gate covers the final page"),
     _entry("readiness-snapshot", "campaign_tool/cli.py", "readiness", "report", "pre-public", "privacy", "categories(sentence)",
            "readiness", "readiness JSON: next-action sentences are linted"),
-    _entry("worker-site-upload", "workers/workspace/src/runner.ts", "PUBLIC_BUCKET.put", "page", "public", "upstream",
-           "PUBLIC_BUCKET.put(", "upstream", "stores the files runner-build-site built and scanned", inherits="runner-build-site"),
+    _entry("worker-site-upload", "workers/workspace/src/site_artifacts.ts", "PUBLIC_BUCKET.put", "page", "public", "upstream",
+           ("PUBLIC_BUCKET.put(key, data,", "PUBLIC_BUCKET.put(manifestKey(version),"), "upstream",
+           "stores scanned files and reserves and seals their version manifest", inherits="runner-build-site"),
     _entry("worker-deploy-site", "workers/workspace/src/executors/deploy_site.ts", "CACHE.put", "page", "public", "upstream",
            'CACHE.put("site_version"', "upstream", "moves the site_version pointer to files already stored",
            inherits="worker-site-upload"),
@@ -124,7 +125,7 @@ EMISSION_SITES = (
 
 # file: (registry id, number of matches of the Worker emission pattern in that file)
 WORKER_EMISSIONS = {
-    "workers/workspace/src/runner.ts": ("worker-site-upload", 1),
+    "workers/workspace/src/site_artifacts.ts": ("worker-site-upload", 3),
     "workers/workspace/src/executors/deploy_site.ts": ("worker-deploy-site", 1),
     "workers/public-site/src/index.ts": ("worker-public-serve", 1),
     "workers/workspace/src/executors/send_mail.ts": ("worker-send-mail", 1),

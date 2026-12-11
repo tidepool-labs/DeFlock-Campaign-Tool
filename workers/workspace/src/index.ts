@@ -20,6 +20,8 @@ import { assembleManifest, type BrevoSettings } from "./manifest.ts";
 import { issueCorrection, proposePublication, submitReview, withdrawFinding, WorkflowError } from "./publication.ts";
 import { recomputeState } from "./review_state.ts";
 import { runnerApi } from "./runner.ts";
+import { stagedDigest } from "./site_artifacts.ts";
+import { buildBacked, completedBuild } from "./executors/deploy_site.ts";
 import { subscribeWebhook } from "./routes/subscribe_webhook.ts";
 import { downloadsConfigured, signDownload, verifyDownload } from "./signing.ts";
 import { notFoundBody, page } from "./views/layout.ts";
@@ -278,20 +280,24 @@ app.post("/findings/:id/withdraw", async (c) => {
 // Approvals -------------------------------------------------------------------------
 app.get("/approvals", async (c) => {
   const actions = await c.var.repo.actions();
-  // DF-4 advisory legal-claim wording flags. A deploy_site card created before the build ran (proposeRebuild) cannot carry them, so
-  // they are read from its build_site job outputs and shown on the card. Display only: they never change approval or execution.
   const buildFlags: Record<string, string[]> = {};
+  const digests: Record<string, string | null> = {};
   for (const a of actions) {
     if (a.kind !== "deploy_site" || a.state !== "proposed") continue;
-    const buildJobId = (JSON.parse(a.proposal_json) as { build_job_id?: unknown }).build_job_id;
-    const job = typeof buildJobId === "string" ? await c.var.repo.job(buildJobId) : null;
-    if (job?.outputs_json) buildFlags[a.action_id] = V.reviewFlagsOf((JSON.parse(job.outputs_json) as { review_flags?: unknown }).review_flags);
+    const fields = JSON.parse(a.proposal_json);
+    if (!buildBacked(a, fields)) continue;
+    const build = await completedBuild(c.var.repo, a, fields);
+    digests[a.action_id] = build?.digest ?? null;
+    // DF-4 wording flags remain advisory and visible alongside the build digest.
+    buildFlags[a.action_id] = V.reviewFlagsOf(build?.flags);
   }
-  return render(c, "Approvals", V.approvals(actions, c.req.query("notice") ?? null, buildFlags));
+  return render(c, "Approvals", V.approvals(actions, c.req.query("notice") ?? null, buildFlags, digests));
 });
 
 app.post("/approvals/:id/approve", async (c) => {
-  const row = await approveAction(c.var.repo, c.req.param("id"), c.var.identity);
+  const form = await formOrJson(c);
+  const row = await approveAction(c.var.repo, c.req.param("id"), c.var.identity,
+    { bucket: c.env.PUBLIC_BUCKET, digest: form.manifest_sha256 });
   return wantsJson(c) ? c.json(row) : c.redirect("/approvals?notice=" + encodeURIComponent(`${row.kind} ${row.action_id} approved by ${row.approved_by}`));
 });
 
@@ -360,7 +366,10 @@ app.post("/publish/propose", async (c) => {
   const form = c.req.header("content-type")?.includes("json") ? ((await c.req.json()) as Record<string, unknown>) : await c.req.parseBody();
   const version = String(form.site_version ?? "");
   if (!/^[a-z0-9._-]{1,64}$/.test(version)) return c.text("site_version invalid", 400);
-  const { row } = await c.var.repo.propose("deploy_site", null, { site_version: version }, await sha256Hex("deploy_site:" + version), c.var.identity.email);
+  const digest = await stagedDigest(c.env.PUBLIC_BUCKET, version);
+  if (!digest) return c.text("stage a site with index.html before proposing it", 409);
+  const { row } = await c.var.repo.propose("deploy_site", null, { site_version: version, manifest_sha256: digest },
+    await sha256Hex("deploy_site:" + version + ":" + digest), c.var.identity.email);
   return wantsJson(c) ? c.json(row, 201) : c.redirect("/approvals");
 });
 
