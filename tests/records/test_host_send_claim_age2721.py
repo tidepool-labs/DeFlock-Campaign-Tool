@@ -35,6 +35,8 @@ class HostClaimTests(unittest.TestCase):
         self.cancel()
         other = self.add_schedule('other', self.now)
         host.claim(self.path, self.pin, other, self.now + timedelta(minutes=30))
+        host.record_refusal(self.path, self.pin, {'schedule_id': other, 'state': 'refused',
+                            'at': '2026-12-10T00:30:01Z', 'reason': 'changed_since_approval'})
         output = io.StringIO()
         with mock.patch.object(console_apply, 'ledger', return_value=({}, {})), \
              mock.patch.object(console_apply.aq, '_project_id', return_value=self.pin.source_project_id), \
@@ -45,7 +47,7 @@ class HostClaimTests(unittest.TestCase):
                                                   str(Path(self.path) / journal.FILE)]), 0)
         self.assertEqual(settle.call_count, 2)
         self.assertEqual(receipt.call_count, 2)
-        self.assertEqual(output.getvalue().count('SCHEDULE_CONTROL'), 2)
+        self.assertEqual(output.getvalue().count('SCHEDULE_CONTROL'), 3)
 
     def test_click_binds_deadline_actor_body_and_recipient_digest(self):
         row = journal.read(self.path)[0]
