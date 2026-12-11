@@ -1,11 +1,9 @@
 """classify_mail: synthetic .eml fixtures, attachment splitting, rules, model refinement."""
 import json
 import unittest
-from unittest.mock import patch
 from email.message import EmailMessage
-from pathlib import Path
+from unittest.mock import patch
 
-from campaign_tool.digest.model import ModelConfig
 from runner.client import FakeWorkspace
 from runner.handlers import classify_mail
 from tests.runner.helpers import REPO, context, job, tempdir, tiny_pdf, tiny_xlsx
