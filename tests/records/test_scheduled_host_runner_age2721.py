@@ -8,9 +8,25 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import mock
 
-from campaign_tool.records import scheduled_host_runner as runner
+from campaign_tool.records import cli, scheduled_host_runner as runner
 
 class ScheduledHostRunnerTests(unittest.TestCase):
+    def test_sender_commands_are_dispatched_without_starting_a_sender(self):
+        targets = {
+            'scheduled-host-runner': 'scheduled_host_runner',
+            'scheduled-send': 'host_scheduled_sender',
+            'scheduled-claim': 'host_send_claim',
+        }
+        for command, module in targets.items():
+            with self.subTest(command=command), \
+                 mock.patch('sys.argv', ['records', command, '--example']), \
+                 mock.patch('campaign_tool.records.writer_lease.worker_admission'), \
+                 mock.patch.object(cli.importlib, 'import_module') as load:
+                load.return_value.main.return_value = 0
+                self.assertEqual(cli.main(), 0)
+                load.assert_called_once_with('.' + module, 'campaign_tool.records')
+                load.return_value.main.assert_called_once_with()
+
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

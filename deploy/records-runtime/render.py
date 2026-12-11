@@ -92,6 +92,8 @@ CONSOLE_TEMPLATES = (("records-console.service.in", "records-console.service", 0
 # console_check_port instead of console_port renders ONLY the check pair (no panel) for a console that is already
 # installed by another step, so that port may be a reserved one (8781); it never listens and has no decisions dir.
 CONSOLE_CHECK_TEMPLATES = CONSOLE_TEMPLATES[1:]
+SCHEDULED_SEND_TEMPLATES = (("records-scheduled-send.service.in", "records-scheduled-send.service", 0o600),
+                            ("records-scheduled-send.timer.in", "records-scheduled-send.timer", 0o600))
 CONSOLE_KEYS = {"console_port", "console_check_port", "console_export_root", "console_decisions_dir"}
 CONSOLE_PORT_RANGE = (1024, 65535)
 CONSOLE_RESERVED_PORTS = {8781}  # the existing SSH-fallback console
@@ -507,6 +509,12 @@ def render(values, targets, out, *, analysis_findings_only=False):
         if not check_only:
             check_console_service(next(text for output, text, _ in files if output == "records-console.service"))
         check_health_timer(next(text for output, text, _ in files if output == "records-console-check.timer"))
+        # Render only for the matched console and host journal. Installation is a separate owner step.
+        if not check_only and console.get("CONSOLE_DECISIONS_DIR") and "DECISIONS_DIR" in values:
+            for template, output, mode in SCHEDULED_SEND_TEMPLATES:
+                text = (HERE / template).read_text(encoding="utf-8")
+                used.update(PLACEHOLDER.findall(text))
+                files.append((output, substitute(text, {**values, **console}, template), mode))
     unknown = sorted(set(values) - used - set(TIMER_KEYS))
     if unknown:
         raise RenderError(f"values: unknown placeholder(s) {unknown}")
