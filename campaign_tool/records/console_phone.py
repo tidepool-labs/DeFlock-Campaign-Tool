@@ -237,7 +237,9 @@ def post(handler):
     if code is not None:
         handler._fail(409, code, detail=REFUSED[code])
         return True
-    if console_journal._record(handler, ACTION, ident, row["revision"], console_journal._canon(tap), choice):
+    from . import host_send_claim
+    if console_journal._record(handler, ACTION, ident, row["revision"], console_journal._canon(tap), choice,
+                               guard=lambda entries: host_send_claim.guard_queue(entries, handler.pin, ident)):
         from .console_review import queue_return_link
 
         back = esc("/review?id=" + urllib.parse.quote(ident))

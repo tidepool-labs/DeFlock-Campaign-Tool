@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, mail_drafts, mail_send, run_report, schedule, site_prs
 from . import console_origin, console_automation
-from . import console_access, console_export, console_journal, console_layout, console_review, console_settings, console_snapshot
+from . import console_access, console_export, console_journal, console_layout, console_review, console_settings, console_snapshot, host_send_claim
 from . import console_data_age, console_pages, console_phone, console_phone_enrol
 from .ledger import store
 from .outcomes import unmatched
@@ -1111,6 +1111,97 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._fail(503, "journal_unavailable")
         self._send(303, "", location="/review?id=" + urllib.parse.quote(ident))
 
+    def _post_schedule(self):
+        """Record a content-bound intent only from an Access-verified review."""
+        if self.server.decisions_dir is None or self.server.access_keys is None or self.pin is None:
+            return self._fail(403, ACCESS_REFUSED)
+        if not self.server.schedule_authorized:
+            return self._fail(403, "Scheduled sending is not authorized")
+        try:
+            claims = console_access.click_provenance(self.headers, self.server.access_cfg,
+                                                      self.server.access_keys, self.server.access_clock())
+        except ValueError:
+            return self._fail(503, "Access keys unavailable: nothing was saved or decided")
+        if claims is None or self.actor != access_actor(claims["email"]):
+            return self._fail(403, ACCESS_REFUSED)
+        fields = self._body()
+        if isinstance(fields, int):
+            return self._fail(fields)
+        if set(fields) != {"csrf_token", "id", "body", "expected_revision", "to", "cc", "subject"}:
+            return self._fail(400)
+        if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):
+            return self._fail(403)
+        ident, revision = fields["id"], fields["expected_revision"]
+        body = fields["body"].replace("\r\n", "\n")
+        if not DRAFT_ID.fullmatch(ident) or not REVISION.fullmatch(revision) or not body.strip() or len(body.encode()) > approval_queue.MAX_BODY:
+            return self._fail(400)
+        try:
+            source = self.options["source"]
+            row = next((r for r in source.queue_rows() if r["id"] == ident), None)
+            if row is None:
+                return self._fail(404)
+            reapprove = (row["status"] == "approved" and
+                         host_send_claim.refused_revision(console_journal.read(self.server.decisions_dir), self.pin, row)
+                         and console_review.delivery_context(source, row)[0])
+            if row["revision"] != int(revision) or (row["status"] != "pending" and not reapprove) or row.get("approval_unverified") or row.get("edit_pending"):
+                return self._stale(ident)
+            if row["kind"] != approval_queue.CORRESPONDENCE:
+                return self._fail(400)
+            context = source.review_context(ident)
+            preview = context.get("preview") if isinstance(context, dict) else None
+            if not isinstance(preview, dict) or (fields["to"], fields["cc"], fields["subject"]) != (
+                    preview.get("to") or "", preview.get("cc") or "", preview.get("subject") or ""):
+                return self._stale(ident)
+            directory = os.open(self.pin.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                manifest = approval_queue._strict_load(console_snapshot._read_file(directory, "EXPORT.json", console_snapshot.MAX_MANIFEST) or b"", "journal_invalid")
+            finally:
+                os.close(directory)
+            applied = manifest.get("applied_journal_ids") or []
+            if not isinstance(applied, list) or not all(isinstance(item, str) for item in applied):
+                raise ValueError("journal_invalid")
+            now = datetime.now(timezone.utc)
+            host_send_claim.schedule_displayed_headers(self.server.decisions_dir, self.pin, row, self.actor, body,
+                                                        fields["to"], fields["cc"], fields["subject"], claims,
+                                                        now, now, applied_ids=applied)
+        except console_journal.JournalError as error:
+            if str(error) in ("schedule_already_active", "schedule_decision_pending", "schedule_duplicate"):
+                return self._stale(ident)
+            return self._fail(503, "journal_unavailable")
+        except (OSError, ValueError, KeyError, TypeError, approval_queue.ApprovalQueueError):
+            return self._fail(503, "journal_unavailable")
+        self._send(303, "", location="/review?id=" + urllib.parse.quote(ident))
+
+    def _post_cancel_send(self):
+        if self.server.decisions_dir is None or self.server.access_keys is None or self.pin is None:
+            return self._fail(403, ACCESS_REFUSED)
+        try:
+            claims = console_access.click_provenance(self.headers, self.server.access_cfg,
+                                                      self.server.access_keys, self.server.access_clock())
+        except ValueError:
+            return self._fail(503, "Access keys unavailable: nothing was cancelled")
+        if claims is None or self.actor != access_actor(claims["email"]):
+            return self._fail(403, ACCESS_REFUSED)
+        fields = self._body()
+        if isinstance(fields, int):
+            return self._fail(fields)
+        if set(fields) != {"csrf_token", "schedule_id"} or not DRAFT_ID.fullmatch(fields["schedule_id"]):
+            return self._fail(400)
+        if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):
+            return self._fail(403)
+        try:
+            entry = host_send_claim._schedule(console_journal.read(self.server.decisions_dir), fields["schedule_id"], self.pin)
+            if not DRAFT_ID.fullmatch(entry["target_id"]):
+                return self._fail(503, "journal_unavailable")
+            host_send_claim.cancel(self.server.decisions_dir, self.pin, fields["schedule_id"], self.actor)
+        except console_journal.JournalError as error:
+            if str(error) in ("send_already_claimed", "schedule_actor_mismatch", "schedule_not_found"):
+                return self._fail(409, "Send already started or cancellation unavailable")
+            return self._fail(503, "journal_unavailable")
+        except (OSError, ValueError, KeyError, TypeError):
+            return self._fail(503, "journal_unavailable")
+        self._send(303, "", location="/review?id=" + urllib.parse.quote(entry["target_id"]))
+
     def do_POST(self):
         if not console_origin.request_ok(self, post=True):
             return self._fail(403)
@@ -1127,6 +1218,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.path == "/approvals/edit-click-approve":
             return self._post_edit_click()
+        if self.path == "/review/schedule":
+            return self._post_schedule()
+        if self.path == "/cancel-send":
+            return self._post_cancel_send()
         if console_phone.post(self):  # one phone tap (A6): journaled only, verified at decisions-apply
             return
         if console_packets.post(self):
@@ -1306,7 +1401,7 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
                  timers=DEFAULT_TIMERS, system=True, mail_drafts_config=None, send_config=None, public_origin=None,
                  access_config=None, access_clock=None, manual_events_dir=None, meetings_dir=None, export_root=None,
                  decisions_dir=None, access_keys=None, analysis_root=None, flock_store=None, backup_alerts_dir=None,
-                 stale_hours=console_data_age.DEFAULT_STALE_HOURS, phone_enrol_dir=None):
+                 stale_hours=console_data_age.DEFAULT_STALE_HOURS, phone_enrol_dir=None, schedule_authorized=False):
     """Unstarted loopback-only server; the caller serves and closes it.
 
     export_root (DFGL-16A) with run_id "auto" serves the one real export DIR/current points at, pinned per request.
@@ -1319,6 +1414,8 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
     check_actor(actor)
     parse_as_of(as_of)
     _check_stale_hours(stale_hours)
+    if type(schedule_authorized) is not bool or (schedule_authorized and decisions_dir is None):
+        raise PanelError("schedule_authorization_invalid")
     if decisions_dir is not None and export_root is None:
         raise PanelError("journal_needs_export")
     if export_root is not None:
@@ -1377,6 +1474,7 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
     server.access_cfg = access_cfg
     server.access_keys = access_keys
     server.access_clock = access_clock or time.time
+    server.schedule_authorized = schedule_authorized
     server.csrf_token = secrets.token_urlsafe(32)
     server.manual_event_key = secrets.token_urlsafe(32)
     server.actor = actor
@@ -1409,6 +1507,8 @@ def panel_parser():
                         help="serve the one real export DIR/current points at (use --run-id auto); read-only, no --project")
     parser.add_argument("--decisions-dir", metavar="J",
                         help="with --export-root: journal each decision in J (absolute, 0700, outside DIR) for the next apply")
+    parser.add_argument("--authorize-scheduled-send", action="store_true",
+                        help="allow new delayed-send intents only after the separate G live-enable step")
     parser.add_argument("--analysis-root", metavar="ROOT", help="read-only analysis root: adds /findings/review (finding review); never written here")
     parser.add_argument("--flock-store", metavar="STORE", help="read-only private Flock store: adds /redactions (redactions waiting for sign-off); never written here")
     parser.add_argument("--backup-alerts-dir", metavar="DIR", help="read-only host path of the backup-check alerts directory: adds a Backups section to /health; never written here")
@@ -1514,7 +1614,7 @@ def main(argv=None):
                               export_root=args.export_root, decisions_dir=args.decisions_dir, access_keys=args.access_keys,
                               analysis_root=args.analysis_root, flock_store=args.flock_store,
                               backup_alerts_dir=args.backup_alerts_dir, stale_hours=args.stale_hours,
-                              phone_enrol_dir=args.phone_enrol_dir)
+                              phone_enrol_dir=args.phone_enrol_dir, schedule_authorized=args.authorize_scheduled_send)
     except PanelError as error:
         print(error.code, file=sys.stderr)
         return 2 if error.code.endswith(("_invalid", "_required", "_unused", "_needs_export")) else 1

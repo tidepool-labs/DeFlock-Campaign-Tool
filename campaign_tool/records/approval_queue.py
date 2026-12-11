@@ -504,18 +504,33 @@ def _click_claims_valid(claims):
             and re.fullmatch(r"[0-9a-f]{64}", claims["token_sha256"]) is not None)
 
 
+def _placement_date_valid(value):
+    if not isinstance(value, str) or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value) is None:
+        return False
+    try:
+        datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+        return True
+    except ValueError:
+        return False
+
+
 def _click_draft_proof(root, row, ap):
     """An audit-only click proof permits Drafts placement, never outbox sending."""
     grant = ap.get("click")
     if not (row["kind"] == CORRESPONDENCE and ap["signature"] == "" and PHONE_FIELD not in ap
             and "choice" not in ap and DELEGATION not in ap and isinstance(grant, dict)
-            and set(grant) == {"payload_sha256", "claims"} and _click_claims_valid(grant["claims"])
+            and set(grant) in ({"payload_sha256", "claims"}, {"payload_sha256", "claims", "placement_date"})
+            and _click_claims_valid(grant["claims"])
+            and ("placement_date" not in grant or _placement_date_valid(grant["placement_date"]))
             and isinstance(grant["payload_sha256"], str)
             and re.fullmatch(r"[0-9a-f]{64}", grant["payload_sha256"]) is not None
             and grant["payload_sha256"] == _draft_digest(root, row)):
         return None
-    return {"signed_revision": ap["signed_revision"], "project": ap["project"],
-            "payload_sha256": grant["payload_sha256"], "click": grant["claims"]}
+    result = {"signed_revision": ap["signed_revision"], "project": ap["project"],
+              "payload_sha256": grant["payload_sha256"], "click": grant["claims"]}
+    if "placement_date" in grant:
+        result["placement_date"] = grant["placement_date"]
+    return result
 
 
 def _fold(root, raw, verify=True):
@@ -878,25 +893,34 @@ def edit(root, id, actor, new_body, *, expected_revision=None):
         return _public(_row(root, store, id))
 
 
-def edit_and_click_approve(root, id, actor, new_body, claims, *, expected_revision):
-    """Atomically edit and approve one correspondence draft for unsent Drafts placement."""
+def edit_and_click_approve(root, id, actor, new_body, claims, *, expected_revision, placement_date=None):
+    """Atomically edit and approve correspondence for unsent Drafts placement.
+
+    As with edit(), callers offering revisions of an approved draft must first
+    establish that delivery is not sent or unresolved. This only changes the
+    queue; it cannot recall a previously placed copy or authorize a send.
+    """
     label = _label(actor)
     _need(isinstance(new_body, str) and new_body.strip() and len(new_body.encode("utf-8")) <= MAX_BODY, "invalid_draft")
     _need(type(expected_revision) is int and expected_revision >= 0, "invalid_draft")
     _need(_click_claims_valid(claims), "approval_required")
+    _need(placement_date is None or _placement_date_valid(placement_date), "invalid_draft")
     with _Store(root, True) as store:
         row = _row(root, store, id)
         old = row.get("approval_evidence") or {}
         if (row["status"] == "approved" and row["revision"] == expected_revision + 2
                 and row["body"] == new_body and old.get("signed_revision") == expected_revision + 1
-                and old.get("click") == claims and row.get("approved_by") == label):
+                and old.get("click") == claims and old.get("placement_date") == placement_date
+                and row.get("approved_by") == label):
             return _public(row)
         _need(row["revision"] == expected_revision, "stale_revision")
         _guard_recorded(row)
-        _need(row["status"] == "pending" and row["kind"] == CORRESPONDENCE, "invalid_transition")
+        _need(row["status"] in ("pending", "approved") and row["kind"] == CORRESPONDENCE, "invalid_transition")
         edited = {**row, "body": new_body, "revision": row["revision"] + 1}
         proof = {"signed_revision": edited["revision"], "project": _project_id(root), "principal": label,
                  "signature": "", "click": {"payload_sha256": _draft_digest(root, edited), "claims": claims}}
+        if placement_date is not None:
+            proof["click"]["placement_date"] = placement_date
         _need(proof["click"]["payload_sha256"] is not None, "approval_required")
         store.append([_event("edited", id, edited["revision"], label, body=new_body),
                       _event("approve", id, edited["revision"] + 1, label, approval=proof)])

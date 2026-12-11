@@ -130,6 +130,17 @@ class PhoneTap(Apply):
 
     # Bug caught: a good tap not journaled (or journaled twice), the CRLF a browser form sends breaking the envelope,
     # the console touching the live project, or a journaled tap that decisions-apply cannot apply.
+    def test_phone_approval_refused_while_a_send_schedule_is_active(self):
+        self.make_export()
+        self.up()
+        envelope = self.envelope(self.pending_id)
+        pin = console_snapshot.Pinner(str(self.root)).pin()
+        console_journal.append(str(self.j), pin, 'operator', '/review/schedule', 'draft_schedule',
+                               self.pending_id, 0, 'synthetic')
+        status, _, _ = self.tap(self.pending_id, envelope)
+        self.assertEqual(status, 409)
+        self.assertEqual([entry['action'] for entry in self.lines()], ['draft_schedule'])
+
     def test_a_good_tap_is_journaled_once_and_then_applies_through_decisions_apply(self):
         self.make_export()
         self.up()

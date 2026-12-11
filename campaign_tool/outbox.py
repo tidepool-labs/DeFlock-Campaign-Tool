@@ -161,16 +161,22 @@ class RequestDraft:
     in_reply_to: str = ""
     extra: dict = field(default_factory=dict)
     intent_id: str = ""
+    cc: tuple = field(default_factory=tuple)
 
     def to_json(self):
         fields = dict(self.__dict__)
         if not self.intent_id:
             fields.pop("intent_id")  # Preserve existing journal bytes for legacy keys.
+        if not self.cc:
+            fields.pop("cc")  # Preserve existing journal bytes and signatures.
         return json.dumps(fields, sort_keys=True)
 
     @classmethod
     def from_json(cls, text):
-        return cls(**json.loads(text))
+        fields = json.loads(text)
+        if "cc" in fields:
+            fields["cc"] = tuple(fields["cc"])
+        return cls(**fields)
 
 
 @dataclass
@@ -212,6 +218,8 @@ def send_email(draft, settings, smtp_factory=None):
     message = EmailMessage()
     message["From"] = draft.from_addr
     message["To"] = draft.to
+    if draft.cc:
+        message["Cc"] = ", ".join(draft.cc)
     message["Subject"] = draft.subject
     message["Date"] = email.utils.formatdate(localtime=False)
     message_id = _mint_message_id(settings.message_id_domain or draft.from_addr.rsplit("@", 1)[-1])
@@ -323,6 +331,8 @@ def preview(draft_json):
             f"Request: {d.request_id}", f"Agency: {d.agency_id}", f"Scope version: {d.scope_version}",
             f"Fee cap (cents): {d.fee_cap_cents}", f"In-Reply-To: {d.in_reply_to}", f"Follow-up intent: {d.intent_id}",
             f"Subject: {d.subject}"]
+    if d.cc:
+        head.insert(3, f"Cc: {', '.join(d.cc)}")
     return "\n".join(head) + "\n\n" + d.body + "\n--- journal record (draft_json) ---\n" + draft_json + "\n"
 
 
