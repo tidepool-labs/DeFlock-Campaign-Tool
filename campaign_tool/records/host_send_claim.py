@@ -15,6 +15,7 @@ from . import approval_queue as aq, console_journal as journal, schedule_content
 SCHEDULE = 'draft_schedule'
 CANCEL = 'draft_schedule_cancel'
 CLAIM = 'send_claim'
+REFUSAL = 'send_refusal'
 
 
 def _instant(text):
@@ -43,8 +44,67 @@ def guard_queue(entries, pin, queue_id):
     """Prevent another decision from racing an outstanding scheduled send."""
     for entry in entries:
         if (entry['source_project_id'] == pin.source_project_id and entry['target_id'] == queue_id
-                and entry['action'] == SCHEDULE and not _has(entries, CANCEL, entry['entry_id'])):
+                and entry['action'] == SCHEDULE and not _resolved(entries, pin, entry['entry_id'])):
             raise journal.JournalError('schedule_already_active')
+
+
+def _resolved(entries, pin, ident):
+    if _has(entries, CANCEL, ident):
+        return True
+    for entry in entries:
+        if (entry.get('source_project_id') == pin.source_project_id and entry.get('action') == REFUSAL
+                and entry.get('target_id') == ident):
+            refusal_value(entry)
+            if not _has(entries, CLAIM, ident):
+                raise journal.JournalError('refusal_unclaimed')
+            return True
+    return False
+
+
+def refusal_value(entry):
+    """Validate a projected terminal receipt before releasing a queue guard."""
+    from . import send_receipts
+    try:
+        value = aq._strict_load(entry['value'].encode('utf-8'), 'refusal_invalid')
+        if (entry['actor'] != 'due-sender' or entry['route'] != 'timer'
+                or entry['revision_seen'] is not None or value.get('schedule_id') != entry['target_id']
+                or value.get('state') != 'refused'):
+            raise ValueError()
+        send_receipts._fold((aq._canon(value) + '\n').encode())
+        return value
+    except (aq.ApprovalQueueError, send_receipts.ReceiptError, KeyError, TypeError, ValueError, AttributeError):
+        raise journal.JournalError('refusal_invalid') from None
+
+
+def record_refusal(directory, pin, receipt):
+    """Project a validated terminal receipt under the host decision lock.
+
+    The caller must obtain the receipt from the locked in-project reader, not
+    from an untrusted request. A claim remains replayable and the in-project
+    terminal receipt continues to prevent the old click from sending.
+    """
+    try:
+        ident = receipt['schedule_id']
+        value = journal._canon(receipt)
+        refusal_value({'actor': 'due-sender', 'route': 'timer', 'revision_seen': None,
+                       'target_id': ident, 'value': value})
+    except (KeyError, TypeError, ValueError):
+        raise journal.JournalError('refusal_invalid') from None
+
+    def guard(entries):
+        _schedule(entries, ident, pin)
+        if not _has(entries, CLAIM, ident) or _has(entries, CANCEL, ident):
+            raise journal.JournalError('refusal_unclaimed')
+        for previous in entries:
+            if (previous.get('source_project_id') == pin.source_project_id
+                    and previous.get('action') == REFUSAL and previous.get('target_id') == ident):
+                if refusal_value(previous) != receipt:
+                    raise journal.JournalError('refusal_conflict')
+                raise _AlreadyCancelled(previous['entry_id'])
+    try:
+        return journal.append(directory, pin, 'due-sender', 'timer', REFUSAL, ident, None, value, guard=guard)
+    except _AlreadyCancelled as exc:
+        return exc.args[0]
 
 
 def schedule_value(entry):
@@ -116,7 +176,7 @@ def schedule(directory, pin, row, actor, body, fingerprint, recipients_sha256, p
             if entry['source_project_id'] != pin.source_project_id or entry['target_id'] != row['id']:
                 continue
             if entry['action'] == SCHEDULE:
-                if not _has(entries, CANCEL, entry['entry_id']):
+                if not _resolved(entries, pin, entry['entry_id']):
                     raise journal.JournalError('schedule_already_active')
                 # The journal ID uses second-resolution append time. Replaying
                 # an identical click after cancellation could otherwise append

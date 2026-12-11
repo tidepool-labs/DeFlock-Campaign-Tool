@@ -435,7 +435,7 @@ def main(argv=None):
                 result = "ANALYSIS_TICK_REQUIRED"  # DF2007-06: left for `records analysis-tick --from-journal`; never receipted here
             elif entry.get("kind") == cj.MODEL_LINK_KIND:
                 result = "MODEL_LINK_DEFERRED"  # compatibility reader only; do not write an intent or final receipt
-            elif entry.get("action") in (host_send_claim.CANCEL, host_send_claim.CLAIM):
+            elif entry.get("action") in (host_send_claim.CANCEL, host_send_claim.CLAIM, host_send_claim.REFUSAL):
                 result = "SCHEDULE_CONTROL"  # host journal owns these transitions; they are not queue decisions
             elif entry.get("action") == cj.REDACTION_ACTION:
                 result = "SIGNOFF_APPLY_REQUIRED"  # DF2007-08: left for `tools/flock_redact.py signoff-apply`; never receipted here

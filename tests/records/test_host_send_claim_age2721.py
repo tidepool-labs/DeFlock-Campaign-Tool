@@ -154,6 +154,35 @@ class HostClaimTests(unittest.TestCase):
         self.cancel()
         self.assertTrue(journal.queue(handler, 'edit', 'draft', 'other text', row, '1', None))
 
+    def test_terminal_refusal_projection_releases_edit_but_not_old_claim(self):
+        self.now += timedelta(minutes=30)
+        self.claim()
+        receipt = {'schedule_id': self.schedule, 'state': 'refused',
+                   'at': '2026-12-10T00:30:01Z', 'reason': 'recipient_unknown',
+                   'address': 'cc@example.invalid'}
+        first = host.record_refusal(self.path, self.pin, receipt)
+        self.assertEqual(host.record_refusal(self.path, self.pin, receipt), first)
+        entries = journal.read(self.path)
+        host.guard_queue(entries, self.pin, 'draft')
+        self.assertEqual([row['entry_id'] for row in host.claimed_schedules(entries, self.pin)], [self.schedule])
+        self.assertEqual(len([row for row in entries if row['action'] == host.REFUSAL]), 1)
+        fresh = self.add_schedule('draft', self.now)
+        self.assertNotEqual(fresh, self.schedule)
+        with self.assertRaisesRegex(journal.JournalError, 'refusal_conflict'):
+            host.record_refusal(self.path, self.pin, {**receipt, 'address': 'other@example.invalid'})
+
+    def test_refusal_projection_requires_claim_and_valid_receipt(self):
+        receipt = {'schedule_id': self.schedule, 'state': 'refused',
+                   'at': '2026-12-10T00:30:01Z', 'reason': 'changed_since_approval'}
+        with self.assertRaisesRegex(journal.JournalError, 'refusal_unclaimed'):
+            host.record_refusal(self.path, self.pin, receipt)
+        self.now += timedelta(minutes=30)
+        self.claim()
+        with self.assertRaisesRegex(journal.JournalError, 'refusal_invalid'):
+            host.record_refusal(self.path, self.pin, {**receipt, 'address': 'extra'})
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_already_active'):
+            host.guard_queue(journal.read(self.path), self.pin, 'draft')
+
     def test_active_schedule_blocks_drafts_only_click_too(self):
         with self.assertRaisesRegex(journal.JournalError, 'schedule_already_active'):
             journal.append(self.path, self.pin, 'G', '/approvals/edit-click-approve', 'edit_click_approve',
