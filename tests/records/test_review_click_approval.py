@@ -9,6 +9,30 @@ from tests.records.test_correspondence_delegated import DelegatedDraftTests
 
 
 class ClickApprovalTests(DelegatedDraftTests):
+    def test_click_can_atomically_revise_an_approved_placed_draft(self):
+        row = self.imported('click-placed-revision')
+        claims = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123,
+                  'token_sha256': 'a' * 64}
+        previous = aq.edit_and_click_approve(self.project, row['id'], claims['email'], 'First letter', claims,
+                                             expected_revision=row['revision'])
+        self.assertEqual(self.place()['placed'], 1)
+        self.assertEqual(len(mail_drafts.placements(self.project)), 1)
+        revised = aq.edit_and_click_approve(self.project, row['id'], claims['email'], 'Revised letter', claims,
+                                            expected_revision=previous['revision'])
+        self.assertEqual((revised['status'], revised['body'], revised['revision']),
+                         ('approved', 'Revised letter', previous['revision'] + 2))
+        saved = self.queue_bytes()
+        self.assertEqual(aq.edit_and_click_approve(self.project, row['id'], claims['email'], 'Revised letter',
+                                                  claims, expected_revision=previous['revision']), revised)
+        self.assertEqual(self.queue_bytes(), saved)
+        with self.assertRaises(aq.ApprovalQueueError):
+            aq.edit_and_click_approve(self.project, row['id'], claims['email'], 'Stale letter', claims,
+                                      expected_revision=previous['revision'])
+        with self.assertRaises(aq.ApprovalQueueError):
+            aq.edit_and_click_approve(self.project, row['id'], claims['email'], 'First letter', claims,
+                                      expected_revision=row['revision'])
+        self.assertEqual(self.queue_bytes(), saved)
+
     def test_stale_claim_is_terminal_and_never_places_or_sends(self):
         row = self.imported('claimed-stale-terminal')
         host = self.root / 'stale-host'

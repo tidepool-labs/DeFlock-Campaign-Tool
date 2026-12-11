@@ -888,7 +888,12 @@ def edit(root, id, actor, new_body, *, expected_revision=None):
 
 
 def edit_and_click_approve(root, id, actor, new_body, claims, *, expected_revision, placement_date=None):
-    """Atomically edit and approve one correspondence draft for unsent Drafts placement."""
+    """Atomically edit and approve correspondence for unsent Drafts placement.
+
+    As with edit(), callers offering revisions of an approved draft must first
+    establish that delivery is not sent or unresolved. This only changes the
+    queue; it cannot recall a previously placed copy or authorize a send.
+    """
     label = _label(actor)
     _need(isinstance(new_body, str) and new_body.strip() and len(new_body.encode("utf-8")) <= MAX_BODY, "invalid_draft")
     _need(type(expected_revision) is int and expected_revision >= 0, "invalid_draft")
@@ -904,7 +909,7 @@ def edit_and_click_approve(root, id, actor, new_body, claims, *, expected_revisi
             return _public(row)
         _need(row["revision"] == expected_revision, "stale_revision")
         _guard_recorded(row)
-        _need(row["status"] == "pending" and row["kind"] == CORRESPONDENCE, "invalid_transition")
+        _need(row["status"] in ("pending", "approved") and row["kind"] == CORRESPONDENCE, "invalid_transition")
         edited = {**row, "body": new_body, "revision": row["revision"] + 1}
         proof = {"signed_revision": edited["revision"], "project": _project_id(root), "principal": label,
                  "signature": "", "click": {"payload_sha256": _draft_digest(root, edited), "claims": claims}}
