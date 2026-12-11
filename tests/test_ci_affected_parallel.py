@@ -64,7 +64,8 @@ class ParallelShardTest(unittest.TestCase):
     def shard(self, kinds, jobs):
         names, files = self.modules(*kinds)
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        # The CI log merges both streams: in-process unittest output goes to stderr.
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = ci_affected.run_shard(names, files, jobs, None, 2)
         text = out.getvalue()
         summary = json.loads(text.splitlines()[-1]) if text.strip() else {}
@@ -74,6 +75,11 @@ class ParallelShardTest(unittest.TestCase):
         groups = re.findall(r'::group::chunk (\d+) \(\d+ modules\)\n(.*?)\n::endgroup::', text, re.S)
         return [int(k) for k, body in groups if needle in body]
 
+    def assert_case_durations(self, text, cases):
+        # Check actual duration rows (not ordinary verbose test names), without depending on the elapsed value.
+        found = re.findall(r'^\d+\.\d{3}s +test_\w+ \(([^)]+)\)$', text, re.M)
+        self.assertCountEqual(found, cases if sys.version_info >= (3, 12) else [])
+
     def test_all_green_three_chunks(self):
         code, text, summary = self.shard(['green'] * 3, 3)
         self.assertEqual((code, summary), (0, {'shard': 2, 'jobs': 3, 'cpu_count': os.cpu_count(),
@@ -82,6 +88,8 @@ class ParallelShardTest(unittest.TestCase):
         for i in range(3):
             name = f'{self.package}.test_{i}_green'
             self.assertRegex(text, rf'CI_MODULE_END {re.escape(name)} phase=run started=\S+ elapsed_seconds=\d+\.\d+')
+        self.assert_case_durations(text, [f'{self.package}.test_{i}_green.Case.test_{letter}'
+                                          for i in range(3) for letter in 'ab'])
         self.assertNotIn('::error::', text)
 
     def test_child_exiting_zero_without_running_is_red(self):
@@ -132,6 +140,8 @@ class ParallelShardTest(unittest.TestCase):
                 code, text, summary = self.shard(kinds, jobs)
                 popen.assert_not_called()
                 self.assertEqual((code, sorted(summary)), (0, ['shard', 'slowest', 'total_seconds']))
+                self.assert_case_durations(text, [f'{self.package}.test_{i}_green.Case.test_{letter}'
+                                                  for i in range(len(kinds)) for letter in 'ab'])
 
     def test_jobs_eight_three_modules_and_jobs_zero_cpu_count(self):
         seen = []
@@ -161,6 +171,9 @@ class ParallelShardTest(unittest.TestCase):
                 code, text, summary = self.shard(['green', 'green', last], 4)
                 self.assertEqual((code, summary['chunks'], summary['ran']), (expected_code, 2, summary['expected']))
                 self.assertEqual('SERIAL modules failed' in text, bool(expected_code))
+                methods = ('test_bad',) if last == 'fail' else ('test_a', 'test_b')
+                self.assert_case_durations(text.rsplit('::endgroup::', 1)[1],
+                                           [f'{self.package}.test_2_{last}.Case.{m}' for m in methods])
 
 
 class AggregatorTest(unittest.TestCase):
