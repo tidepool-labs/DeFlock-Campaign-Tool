@@ -455,6 +455,8 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         if state == 'scheduled':
             out.append('<p role="status">Send scheduled for %s. You can cancel until sending starts.</p>' %
                        esc(schedule_state['due_at']))
+            out.append('<p id="send-countdown" data-due="%s">Reload to check the current send status.</p>'
+                       '<script src="/send-countdown.js"></script>' % esc(schedule_state['due_at']))
             if live and click_available:
                 out.append('<form method="post" action="/cancel-send">'
                            '<input type="hidden" name="csrf_token" value="%s">'
@@ -705,6 +707,33 @@ def serve(handler):
     from . import admin_panel as ap
 
     path, _, query = handler.path.partition("?")
+    if handler.path == '/send-countdown.js':
+        script = b'''(function () {
+  "use strict";
+  var node = document.getElementById("send-countdown");
+  if (!node) return;
+  var due = Date.parse(node.getAttribute("data-due"));
+  if (!Number.isFinite(due)) return;
+  function update() {
+    var seconds = Math.max(0, Math.ceil((due - Date.now()) / 1000));
+    if (!seconds) {
+      node.textContent = "Sending may start now or may already have started. Reload for current status.";
+      return;
+    }
+    node.textContent = "About " + Math.floor(seconds / 60) + "m " + (seconds % 60) +
+      "s until scheduled time (based on this device's clock). Reload for current status.";
+  }
+  update();
+  setInterval(update, 1000);
+}());'''
+        handler.send_response(200)
+        handler.send_header('Content-Type', 'text/javascript; charset=utf-8')
+        handler.send_header('Content-Length', str(len(script)))
+        for key, value in ap.SECURITY:
+            handler.send_header(key, value)
+        handler.end_headers()
+        handler.wfile.write(script)
+        return True
     if path != "/review":
         return False
     args = urllib.parse.parse_qs(query, keep_blank_values=True)
@@ -783,6 +812,8 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
         entries = console_journal.read(handler.server.decisions_dir) if journal and pin is not None else []
         schedule_refusal = host_send_claim.latest_refusal(entries, pin, ident) if journal and pin is not None else None
         schedule_state = host_send_claim.review_schedule(entries, pin, ident) if journal and pin is not None else None
+        if schedule_state and schedule_state['state'] == 'scheduled':
+            handler.allow_script = True
         page = render(project, row, history, preview, handler.csrf_token(), payload,
                       options.get("send_config"), run_id=options["run_id"], refusal=refusal, source=source, export=pin,
                       journal=journal, context=context, pending_rows=rows.values(), phone=phone, queue_header=queue_header,

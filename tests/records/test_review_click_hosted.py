@@ -95,6 +95,12 @@ class HostedClickTests(HostedDecisions):
         _, _, page = self.public('GET', '/review?id=' + ident, token)
         self.assertIn('action="/cancel-send"', page)
         self.assertIn('Cancel send', page)
+        self.assertIn('id="send-countdown"', page)
+        self.assertIn('src="/send-countdown.js"', page)
+        status, headers, script = self.public('GET', '/send-countdown.js', token)
+        self.assertEqual(status, 200)
+        self.assertIn('setInterval', script)
+        self.assertIn('Sending may start now', script)
         self.assertNotIn('action="/review/schedule"', page)
         entry = self.lines()[0]
         self.assertEqual(self.public('POST', '/cancel-send', token, schedule_id=entry['entry_id'])[0], 303)
