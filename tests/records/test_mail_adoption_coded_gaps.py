@@ -58,6 +58,51 @@ def rfc822_receipt(mail_root, *, uid, validity=900):
     return path, receipt
 
 
+def raw_receipt(mail_root, raw, *, uid, validity=900):
+    """Legacy-shape receipt around exact synthetic EML bytes."""
+    receipt = {"complete": True, "account_id": "synthetic-adopt-account", "folder": "Adoption",
+               "uidvalidity": validity, "uid": uid, "bytes": len(raw),
+               "internaldate": "2026-01-02T03:04:05Z", "original_eml": _blob(mail_root, raw),
+               "attachments": []}
+    key = hashlib.sha256(json.dumps(
+        [receipt[k] for k in ("account_id", "folder", "uidvalidity", "uid")]).encode()).hexdigest()
+    path = mail_root / "receipts" / (key + ".json")
+    eml_export._ensure_private(path, (json.dumps(receipt, sort_keys=True) + "\n").encode())
+    return path, receipt
+
+
+def bounce_eml(uid):
+    """RFC 6522 non-delivery report shaped like a hosted-mail bounce: readable text in a
+    multipart/alternative under multipart/report, then delivery-status and the returned message."""
+    return ("From: postmaster@relay.example.invalid\r\n"
+            "To: records@adopt.example.invalid\r\n"
+            "Subject: Undeliverable: synthetic letter %d\r\n"
+            "Message-ID: <bounce-%d@relay.example.invalid>\r\n"
+            "MIME-Version: 1.0\r\n"
+            "Content-Type: multipart/report; report-type=delivery-status; boundary=\"r%d\"\r\n\r\n"
+            "--r%d\r\nContent-Type: multipart/alternative; boundary=\"a%d\"\r\n\r\n"
+            "--a%d\r\nContent-Type: text/plain; charset=us-ascii\r\n\r\nDelivery has failed.\r\n"
+            "--a%d\r\nContent-Type: text/html; charset=us-ascii\r\n\r\n<p>Delivery has failed.</p>\r\n"
+            "--a%d--\r\n"
+            "--r%d\r\nContent-Type: message/delivery-status\r\n\r\n"
+            "Reporting-MTA: dns;relay.example.invalid\r\n\r\n"
+            "Final-Recipient: rfc822;gone@agency.example.invalid\r\nAction: failed\r\nStatus: 5.1.10\r\n\r\n"
+            "--r%d\r\nContent-Type: message/rfc822\r\n\r\n"
+            "From: records@adopt.example.invalid\r\nTo: gone@agency.example.invalid\r\n"
+            "Subject: synthetic letter %d\r\n\r\nSynthetic letter body.\r\n"
+            "--r%d--\r\n" % ((uid,) * 12)).encode()
+
+
+def two_inline_bodies_eml(uid):
+    """multipart/mixed with two unnamed inline text parts: the second body is ambiguous."""
+    return ("From: clerk@agency.example.invalid\r\nTo: records@adopt.example.invalid\r\n"
+            "Subject: synthetic two bodies %d\r\nMessage-ID: <two-%d@agency.example.invalid>\r\n"
+            "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"m%d\"\r\n\r\n"
+            "--m%d\r\nContent-Type: text/plain\r\n\r\nFirst.\r\n"
+            "--m%d\r\nContent-Type: text/plain\r\n\r\nSecond.\r\n"
+            "--m%d--\r\n" % ((uid,) * 6)).encode()
+
+
 class CodedGapTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -261,6 +306,31 @@ class CodedGapTests(unittest.TestCase):
         synthetic_receipt(self.export, uid=50)
         report = self.apply()
         self.assertEqual((report["adopted_messages"], report["coded_gap_messages"]), (1, 0))
+
+    def test_delivery_report_is_an_accepted_gap_not_a_block(self):
+        # A bounce's readable text sits below multipart/report, so the body rule calls it
+        # ambiguous; adoption names it delivery_status_report, reports it and does not block.
+        synthetic_receipt(self.export, uid=60)
+        path, receipt = raw_receipt(self.export, bounce_eml(61), uid=61)
+        with self.assertRaisesRegex(mail_delta.Rejected, "^ambiguous_inline_body_part$"):
+            mail_delta.mime_candidates(None, raw=bounce_eml(61), legacy_scalar=True)
+        dry = self.adopt()
+        self.assertEqual(dry["coded_gaps"], {"delivery_status_report": 1})
+        self.assertEqual(dry["unaccepted_coded_gaps"], {})
+        self.assertFalse(mail_adoption.blocking(dry))
+        code, applied = self.cli("--config", str(self.cfg), "--apply")
+        self.assertEqual((code, applied["adopted_messages"], applied["failures"]), (0, 1, {}))
+        self.assertEqual(applied["after"]["unaccepted_coded_gaps"], {})
+        self.assert_not_passed_to_backend(path, receipt)
+
+    def test_ambiguous_body_outside_a_delivery_report_still_blocks(self):
+        path, receipt = raw_receipt(self.export, two_inline_bodies_eml(70), uid=70)
+        dry = self.adopt()
+        self.assertEqual(dry["unaccepted_coded_gaps"], {"ambiguous_inline_body_part": 1})
+        self.assertTrue(mail_adoption.blocking(dry))
+        code, _ = self.cli()
+        self.assertEqual(code, 3)
+        self.assert_not_passed_to_backend(path, receipt)
 
 
 if __name__ == "__main__":

@@ -364,7 +364,9 @@ coded_gap_messages` holds without a resolution policy; policy mode also adds
 
 `ACCEPTED_GAP_CODES` holds the classes G accepted as reported gaps:
 `original_scope_unresolved` (an EML already declared as an unresolved legacy
-original) and `unsupported_rfc822_part`. They do not block (exit `0`). Any
+original), `unsupported_rfc822_part` and `delivery_status_report` (a top-level
+`multipart/report` bounce or read receipt that the body rule would call
+`ambiguous_inline_body_part`; it carries no agency record). They do not block (exit `0`). Any
 other code appears in `unaccepted_coded_gaps` as well and blocks (exit `3`).
 Resolving unresolved declarations uses the separately reviewed T4B policy path
 above; this command never rewrites a legacy declaration. The rfc822 class is

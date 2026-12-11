@@ -130,6 +130,7 @@ CODES = {
     "OTHER": "Additional adoption gaps are grouped here.",
     "ORIGINAL_SCOPE_UNRESOLVED": "The original's scope is not yet resolved; this gap does not block the run.",
     "UNSUPPORTED_RFC822_PART": "This nested email part could not be adopted; this gap does not block the run.",
+    "DELIVERY_STATUS_REPORT": "A mail-server delivery report (bounce or read receipt) is listed, not adopted; this gap does not block the run.",
     "ORIGINAL_BYTES_CONFLICT": "The ledger already holds this original with a different size.",
     "ORIGINAL_SCOPE_NOT_IN_SCOPE": "The ledger already marks this original as outside the project's scope.",
     "ORIGINAL_STORAGE_ELSEWHERE": "The ledger already holds this original at a different storage location.",

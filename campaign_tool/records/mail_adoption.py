@@ -48,6 +48,8 @@ read; this command never connects to a mailbox or runs an exporter.
 import argparse
 from collections import Counter
 import contextlib
+from email import policy as email_policy
+from email.parser import BytesHeaderParser
 import hashlib
 import json
 import os
@@ -69,7 +71,10 @@ MAX_RECEIPTS = 10000
 MAX_SMALL_FILE = 64 * 1024
 # Coded-gap classes G accepted as reported, non-blocking gaps (2026-10-19,
 # option c). Resolving them needs a separately reviewed contract (T4B).
-ACCEPTED_GAP_CODES = frozenset({"original_scope_unresolved", "unsupported_rfc822_part"})
+# delivery_status_report (AGE-893, 2026-12-11): mail-server bounces/read receipts
+# carry no agency record; they are reported, never adopted, and never block.
+ACCEPTED_GAP_CODES = frozenset({"original_scope_unresolved", "unsupported_rfc822_part",
+                                "delivery_status_report"})
 
 
 class AdoptionError(RuntimeError):
@@ -256,10 +261,21 @@ def mime_precheck(item, mail_root, output):
         # BytesIO parsing (legacy_scalar) is what parsing the staged file does.
         mail_delta.mime_candidates(None, raw=raw, legacy_scalar=True)
     except mail_delta.Rejected as error:
+        # A mail-server delivery report (RFC 6522 multipart/report: bounce or read receipt)
+        # puts its human-readable text below the report container, which the body rule
+        # calls ambiguous. Name that class instead; the backend's refusal is unchanged.
+        if str(error) == "ambiguous_inline_body_part" and _is_delivery_report(raw):
+            return "delivery_status_report"
         return str(error)
     except Exception:  # unexpected parser failure: a blocking code, never a crash
         return "mime_precheck_error"
     return None
+
+
+def _is_delivery_report(raw):
+    """True when the top-level Content-Type of the EML header block is multipart/report."""
+    header = BytesHeaderParser(policy=email_policy.compat32).parsebytes(raw)
+    return header.get_content_type() == "multipart/report"
 
 
 def _sidecar_keys(path):
