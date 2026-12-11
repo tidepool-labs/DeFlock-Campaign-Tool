@@ -83,6 +83,8 @@ def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail
             except mail_send.MailSendError as exc:
                 if exc.code == 'recipient_unknown':
                     raise PreflightError('recipient_unknown', address=exc.address) from None
+                if exc.code in ('draft_changed_in_mailbox', 'fingerprint_stale'):
+                    raise PreflightError('changed_since_approval') from None
                 raise PreflightError('draft_unavailable') from None
             except (mail_send.approval_queue.ApprovalQueueError, KeyError, TypeError, ValueError) as exc:
                 raise PreflightError('draft_unavailable') from exc

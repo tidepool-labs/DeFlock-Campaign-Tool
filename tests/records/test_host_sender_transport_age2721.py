@@ -101,7 +101,7 @@ class HostSenderTransportTests(SendBase):
         self.clock += timedelta(minutes=30)
         host.claim(str(self.host), self.pin, self.schedule_id, self.clock)
         self.fake.messages[-1]['raw'] += b' altered'
-        with self.assertRaisesRegex(sender.PreflightError, 'draft_unavailable'):
+        with self.assertRaisesRegex(sender.PreflightError, 'changed_since_approval'):
             self.bridge()
         self.assertEqual(self.smtp.connections, 0)
         self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())
