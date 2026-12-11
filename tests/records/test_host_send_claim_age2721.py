@@ -219,6 +219,25 @@ class HostClaimTests(unittest.TestCase):
         self.add_schedule('draft', self.now)
         self.assertIsNone(host.latest_refusal(journal.read(self.path), self.pin, 'draft'))
 
+    def test_approved_revision_requires_its_own_latest_terminal_refusal(self):
+        proof = {'sub': 'synthetic', 'email': 'G', 'iat': 1, 'token_sha256': 'c' * 64}
+        row = {'id': 'draft', 'status': 'approved', 'revision': 3}
+        def revise(candidate):
+            return host.schedule_displayed_content(self.path, self.pin, candidate, 'G', 'revised',
+                ('to@example.invalid',), (), 'Subject', proof, self.now, self.now)
+        with self.assertRaises(journal.JournalError):
+            revise(row)
+        self.now += timedelta(minutes=30)
+        self.claim()
+        host.record_refusal(self.path, self.pin, {'schedule_id': self.schedule, 'state': 'refused',
+                            'at': '2026-12-10T00:30:01Z', 'reason': 'changed_since_approval'})
+        with self.assertRaises(journal.JournalError):
+            revise({**row, 'revision': 4})
+        replacement = revise(row)
+        self.assertNotEqual(replacement, self.schedule)
+        with self.assertRaises(journal.JournalError):
+            revise(row)
+
     def test_refusal_projection_requires_claim_and_valid_receipt(self):
         receipt = {'schedule_id': self.schedule, 'state': 'refused',
                    'at': '2026-12-10T00:30:01Z', 'reason': 'changed_since_approval'}

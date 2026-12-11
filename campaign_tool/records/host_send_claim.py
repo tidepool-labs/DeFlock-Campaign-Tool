@@ -179,7 +179,7 @@ def schedule(directory, pin, row, actor, body, fingerprint, recipients_sha256, p
     mutually exclusive even when the pinned export has not yet refreshed.
     """
     if (not isinstance(row, dict) or not isinstance(row.get('id'), str)
-            or row.get('status') != 'pending' or row.get('approval_unverified')
+            or row.get('status') not in ('pending', 'approved') or row.get('approval_unverified')
             or type(row.get('revision')) is not int or row['revision'] < 0
             or not isinstance(body, str) or not body.strip() or len(body.encode('utf-8')) > aq.MAX_BODY
             or not ((content_sha256 is None and isinstance(fingerprint, str)
@@ -206,6 +206,12 @@ def schedule(directory, pin, row, actor, body, fingerprint, recipients_sha256, p
     applied = set(applied_ids)
 
     def guard(entries):
+        if row['status'] == 'approved':
+            refusal = latest_refusal(entries, pin, row['id'])
+            previous = _schedule(entries, refusal['schedule_id'], pin) if refusal else None
+            if (previous is None or previous['target_id'] != row['id']
+                    or previous['revision_seen'] + 2 != row['revision']):
+                raise journal.JournalError('schedule_refusal_required')
         for entry in entries:
             if entry['source_project_id'] != pin.source_project_id or entry['target_id'] != row['id']:
                 continue
