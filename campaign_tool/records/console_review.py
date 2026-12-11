@@ -31,6 +31,97 @@ a.send-yourself{display:inline-flex;align-items:center;justify-content:center;mi
 textarea[name=body]{font-size:1rem;line-height:1.5}
 """
 
+CORRESPONDENCE_STYLE = """
+.correspondence-calendar{overflow-x:auto;max-width:100%;padding:.5rem 0}
+.correspondence-calendar ol{display:flex;align-items:start;min-width:max-content;list-style:none;
+    margin:0;padding:0}.correspondence-calendar li{position:relative;min-width:6rem;
+    border-top:2px solid var(--mint);padding:.65rem .5rem 0 0;font-size:.85rem}
+.correspondence-calendar li::before{content:'';position:absolute;top:-.38rem;left:0;
+    width:.6rem;height:.6rem;border-radius:50%;background:var(--ink)}
+.correspondence-calendar li.today::before{background:var(--coral)}
+.correspondence-editor textarea{min-height:20rem;line-height:1.5}
+"""
+
+
+def correspondence_calendar(messages, today):
+    """Render dated, request-scoped correspondence and the today marker."""
+    from .console_page_timeline import _day
+
+    events, undated = [], 0
+    for event in messages or ():
+        if event.get('type') not in ('sent', 'received'):
+            continue
+        day = _day(event.get('date'))
+        if day is None:
+            undated += 1
+            continue
+        events.append((day, event['type'], False))
+    entries = sorted(events + [(today, 'Today', True)], key=lambda item: (item[0], item[2]))
+    out = ['<section class="correspondence-calendar" aria-label="Correspondence calendar">'
+           '<h2>Correspondence</h2>']
+    if messages is None:
+        out.append('<p>Correspondence history unavailable.</p>')
+    elif not events and not undated:
+        out.append('<p>No dated correspondence recorded.</p>')
+    if undated:
+        out.append('<p>%d message(s) have an unknown date.</p>' % undated)
+    out.append('<ol>')
+    for day, kind, is_today in entries:
+        label = 'Today' if is_today else ('Sent' if kind == 'sent' else 'Received')
+        out.append('<li%s><span>%s</span><br><time datetime="%s">%s</time></li>' % (
+            ' class="today"' if is_today else '', label, day.isoformat(), day.isoformat()))
+    return ''.join(out) + '</ol></section>'
+
+
+def correspondence_context(model, row):
+    """Only use a unique request's own non-superseded correspondence events."""
+    from . import console_board
+
+    requests = [r for r in console_board._requests(model)
+                if r.get('agency_key') == row['agency_id'] and row['request_id']
+                and row['request_id'] in (r.get('request_id'), r.get('ledger_request_id'))]
+    if len(requests) != 1:
+        return row['agency_id'], None
+    request = requests[0]
+    messages = []
+    for event in request.get('events', []):
+        if event.get('superseded'):
+            continue
+        source = (event.get('source') or {}).get('kind')
+        kind = event.get('type')
+        if source == 'received_item':
+            direction = 'received' if kind != 'promised date' else None
+        elif kind in ('sent', 'our follow-up sent'):
+            direction = 'sent'
+        elif source == 'manual' and kind in ('received', 'acknowledged', 'extension notice', 'determination',
+                                               'production', 'denial', 'no records', 'fee estimate'):
+            direction = 'received'
+        else:
+            direction = None
+        if direction:
+            messages.append({'date': event.get('date'), 'type': direction})
+    return request.get('agency') or row['agency_id'], messages
+
+
+def correspondence_subtitle(row, model, today, agency):
+    """Use the agency page's computed overdue value, never a hand-typed date."""
+    from . import console_home
+
+    # A duplicate request match is not a reliable basis for any deadline claim.
+    _, messages = correspondence_context(model, row)
+    days = (console_home._overdue(model, row['agency_id'], row['request_id'], today)[0]
+            if messages is not None else None)
+    kind = (row.get('evidence') or {}).get('followup_kind') or row.get('kind')
+    action = {
+        'reminder-no-response': 'This draft reminds %s to respond to our request',
+        'reminder-promised-date': 'This draft follows up with %s about its promised response',
+        'formal-notice-no-response': 'This draft reminds %s to respond to our request',
+    }.get(kind, 'This draft concerns the request to %s') % agency
+    return action + ('; it is %d %s overdue on our records.' %
+                     (days, 'day' if days == 1 else 'days') if days is not None else
+                     '; the overdue date is unknown on our records.')
+
+
 RESIDUE = {"edit_placeholder": "[EDIT ME] placeholder left", "draft_heading": "Draft heading left",
            "draft_banner": "Draft banner left", "reviewer_notes": "Notes for the reviewer left",
            "before_sending": "BEFORE SENDING instructions left", "draft_footer": "Template footer left"}
@@ -324,10 +415,16 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
 
 
 def render(project, row, history, preview, token, payload, send_config=None, *, run_id=None, refusal=None, source=None,
-           export=None, journal=False, context=None, pending_rows=(), phone="", queue_header=None):
+           export=None, journal=False, context=None, pending_rows=(), phone="", queue_header=None,
+           review_model=None, today=None, click_available=False):
     from . import admin_panel as ap
 
     title = "Review: %s for %s / %s" % (row["kind"].replace("-", " "), row["agency_id"], row["request_id"])
+    simple = row["kind"] == approval_queue.CORRESPONDENCE and review_model is not None and today is not None
+    if simple:
+        agency, messages = correspondence_context(review_model, row)
+        kind = (row.get("evidence") or {}).get("followup_kind")
+        title = ("Follow-up to " + agency if kind else preview.get("subject") or "Draft for " + agency)
     pending = row["status"] == "pending"
     unverified = row.get("approval_unverified")
     decisions = pending and not unverified
@@ -343,6 +440,28 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     message, field_name, typed = refusal or (None, None, None)
     live = export is None or journal  # a read-only export (no journal) renders no form
     out = ["<h1>%s</h1><p role=\"status\">%s%s</p>" % (esc(title), status, pending_note(row))]
+    if simple:
+        out.append('<p>%s</p>' % esc(correspondence_subtitle(row, review_model, today, agency)))
+        out.append(correspondence_calendar(messages, today))
+        out.append('<p>To: %s<br>Subject: %s</p>' % (esc(preview.get('to') or 'Unknown'),
+                                                       esc(preview.get('subject') or 'Unknown')))
+        visible_warnings = [RESIDUE[code] for code in preview['residue']]
+        if preview['body_header_lines']:
+            visible_warnings.append('The body contains header lines; check the actual headers shown above.')
+        if visible_warnings:
+            out.append('<p role="alert">%s</p>' % esc('; '.join(visible_warnings)))
+        if decisions and live and click_available and not row.get("edit_pending"):
+            out.append('<form class="correspondence-editor" method="post" action="/approvals/edit-click-approve">'
+                       '<input type="hidden" name="csrf_token" value="%s">'
+                       '<input type="hidden" name="id" value="%s">%s'
+                       '<label for="quick-body">Draft text</label>'
+                       '<textarea id="quick-body" name="body" rows="18" required>\n%s</textarea>'
+                       '<button type="submit">Save edit and approve</button>'
+                       '<p>Approval is for Drafts placement only. Nothing is sent; you send from Drafts.</p></form>' %
+                       (esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"])))
+        elif decisions and not click_available:
+            out.append('<p>Access sign-in is required to save and approve with one click.</p>')
+        out.append('<details><summary>Review notes and other actions</summary>')
     in_queue = queue_header is not None
     if in_queue:
         out.append(queue_header)
@@ -369,7 +488,9 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                    "revision, and requires a fresh review and signature. Save, wait for a fresh export, then approve again.</p>")
     if export is not None and row["status"] == "approved":
         proof = row.get("approval_evidence") or {}
-        if proof.get("payload_sha256"):  # AGE-746: a letter approved for Drafts on G's chat approval
+        if proof.get("click"):
+            out.append("<p>Approved for Drafts placement, not sent. Send it yourself from Drafts.</p>")
+        elif proof.get("payload_sha256"):  # AGE-746: a letter approved for Drafts on G's chat approval
             out.append("<p>Approved for the Drafts folder by %s on G's chat approval %s (no per-item signature; nothing is "
                        "sent: G sends it from the Drafts folder) on the live project (%s) at export %s (revision %s).</p>"
                        % (esc(row.get("approved_by")), esc(proof["delegation"]), esc(export.source_project_id),
@@ -514,9 +635,11 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         out.append(ap._form("/approvals/reject", token, row["id"], "",
                             '<label>Rejection reason<input name="reason" required maxlength="2000"></label>',
                             "Reject with reason", back="review"))
+    if simple:
+        out.append('</details>')
     out.append('<p><a href="/">Back</a></p>')
     return console_layout.shell(title, "\n".join(out), active="Approve",
-                                page_style=(EDITOR_STYLE if editable else "") + REVIEW_STYLE)
+                                page_style=(EDITOR_STYLE if editable else "") + REVIEW_STYLE + (CORRESPONDENCE_STYLE if simple else ""))
 
 
 def queue_return_link(row):
@@ -569,6 +692,8 @@ def refuse(handler, ident, message, typed, choice=None):
 
 
 def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, rows=None):
+    from . import admin_panel as ap
+
     options = handler.options
     project, source, pin = options["project"], options["source"], handler.pin
     journal = handler.server.decisions_dir is not None
@@ -619,9 +744,16 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
         payload = source.queue_payload(ids[0]) if row["status"] == "pending" and not row.get("approval_unverified") else None
         phone = (console_phone.section(handler, row, payload, in_queue=queue_header is not None)
                  if journal and pin is not None and payload is not None and not row.get("edit_pending") else "")
+        review_model, today = None, None
+        if row["kind"] == approval_queue.CORRESPONDENCE:
+            from . import console_board
+            review_model = console_board.load(project, options["run_id"])
+            today = ap.parse_as_of(options.get("as_of"))[0].astimezone(ZoneInfo(mail_send.TZ)).date()
         page = render(project, row, history, preview, handler.csrf_token(), payload,
                       options.get("send_config"), run_id=options["run_id"], refusal=refusal, source=source, export=pin,
-                      journal=journal, context=context, pending_rows=rows.values(), phone=phone, queue_header=queue_header)
+                      journal=journal, context=context, pending_rows=rows.values(), phone=phone, queue_header=queue_header,
+                      review_model=review_model, today=today,
+                      click_available=journal and handler.server.access_keys is not None)
     except (approval_queue.ApprovalQueueError, mail_send.MailSendError, mail_drafts.MailDraftError,
             OSError, ValueError, KeyError, TypeError):
         handler._fail(503)

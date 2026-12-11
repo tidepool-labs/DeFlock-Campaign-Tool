@@ -1073,6 +1073,44 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._fail(503)
         self._send(303, "", location="/review?id=" + urllib.parse.quote(ident))
 
+    def _post_edit_click(self):
+        """Journal one Access-verified click for Drafts placement only; never send."""
+        if self.server.decisions_dir is None or self.server.access_keys is None or self.pin is None:
+            return self._fail(403, ACCESS_REFUSED)
+        try:
+            claims = console_access.click_provenance(self.headers, self.server.access_cfg,
+                                                      self.server.access_keys, self.server.access_clock())
+        except ValueError:
+            return self._fail(503, "Access keys unavailable: nothing was saved or decided")
+        if claims is None or self.actor != access_actor(claims["email"]):
+            return self._fail(403, ACCESS_REFUSED)
+        fields = self._body()
+        if isinstance(fields, int):
+            return self._fail(fields)
+        if set(fields) != {"csrf_token", "id", "body", "expected_revision"}:
+            return self._fail(400)
+        if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):
+            return self._fail(403)
+        ident, body, revision = fields["id"], fields["body"].replace("\r\n", "\n"), fields["expected_revision"]
+        if not DRAFT_ID.fullmatch(ident) or not REVISION.fullmatch(revision) or not body.strip() or len(body.encode()) > approval_queue.MAX_BODY:
+            return self._fail(400)
+        try:
+            row = next((r for r in self.options["source"].queue_rows() if r["id"] == ident), None)
+            if row is None:
+                return self._fail(404)
+            if row["revision"] != int(revision) or row["status"] != "pending" or row.get("approval_unverified"):
+                return self._stale(ident)
+            if row["kind"] != approval_queue.CORRESPONDENCE:
+                return self._fail(400)
+            value = console_journal._canon({"body": body, "claims": claims})
+            console_journal.append(self.server.decisions_dir, self.pin, self.actor, self.path, "edit_click_approve",
+                                   ident, int(revision), value, guard_queue=True)
+        except console_journal.JournalError as error:
+            return self._stale(ident) if str(error) == "stale_revision" else self._fail(503, "journal_unavailable")
+        except (OSError, ValueError, KeyError, TypeError, approval_queue.ApprovalQueueError):
+            return self._fail(503, "journal_unavailable")
+        self._send(303, "", location="/review?id=" + urllib.parse.quote(ident))
+
     def do_POST(self):
         if not console_origin.request_ok(self, post=True):
             return self._fail(403)
@@ -1087,6 +1125,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._fail(503, "read_only_export")  # no journal: nothing runs before this
         if not self._begin():
             return
+        if self.path == "/approvals/edit-click-approve":
+            return self._post_edit_click()
         if console_phone.post(self):  # one phone tap (A6): journaled only, verified at decisions-apply
             return
         if console_packets.post(self):

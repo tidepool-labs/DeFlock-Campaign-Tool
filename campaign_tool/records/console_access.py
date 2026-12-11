@@ -182,6 +182,11 @@ def identity(headers, cfg, keys_path, now):
     """The configured email when the one assertion header passes ``claims_ok`` AND its RS256 signature verifies with the
     key its ``kid`` names in the keys file (re-read on every call, so a refreshed file needs no restart); else None.
     ValueError('access_keys_invalid') when the keys file itself is unusable."""
+    return cfg["email"] if _verified_parts(headers, cfg, keys_path, now) is not None else None
+
+
+def _verified_parts(headers, cfg, keys_path, now):
+    """Return the exact assertion parts whose claims and signature were checked."""
     keys = load_keys(keys_path)
     checked = _checked(headers, cfg, now)
     if checked is None:
@@ -193,4 +198,22 @@ def identity(headers, cfg, keys_path, now):
             return None
     except (ValueError, TypeError):
         return None
-    return cfg["email"]
+    return parts
+
+
+def click_provenance(headers, cfg, keys_path, now):
+    """Return metadata for the exact signature-verified Access assertion, never its raw bytes."""
+    parts = _verified_parts(headers, cfg, keys_path, now)
+    if parts is None:
+        return None
+    try:
+        claims = _decode(parts[1])
+        subject, email, issued = claims.get("sub"), claims.get("email"), claims.get("iat")
+        if (not isinstance(subject, str) or not 0 < len(subject) <= 256
+                or not subject.isprintable() or not isinstance(email, str)
+                or email.casefold() != cfg["email"].casefold() or not _int(issued)):
+            return None
+        return {"sub": subject, "email": email, "iat": issued,
+                "token_sha256": hashlib.sha256(".".join(parts).encode("ascii")).hexdigest()}
+    except (ValueError, TypeError, UnicodeError):
+        return None

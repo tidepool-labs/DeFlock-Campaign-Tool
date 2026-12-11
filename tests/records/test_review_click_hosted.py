@@ -1,0 +1,39 @@
+"""The hosted click requires verified Access and journals one stale-safe Drafts decision."""
+import contextlib
+import io
+import json
+
+from campaign_tool.records import draft_import
+from tests.records.test_draft_import import document
+from tests.records.test_console_hosted_decisions import HostedDecisions
+from tests.records.test_console_model import RUN
+
+
+class HostedClickTests(HostedDecisions):
+    def test_authenticated_click_journals_and_applies_once(self):
+        path = self.tmp / 'synthetic-click.json'
+        path.write_text(json.dumps(document()), encoding='utf-8')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(draft_import.main(['--project', str(self.live), '--file', str(path), '--apply']), 0)
+        ident = json.loads(output.getvalue())['id']
+        self.make_export()
+        self.up()
+        token = self.key.token()
+        route = '/approvals/edit-click-approve'
+        fields = {'id': ident, 'body': 'Edited synthetic letter', 'expected_revision': '0'}
+        page = self.public('GET', '/review?id=' + ident, token)
+        self.assertEqual(page[0], 200)
+        self.assertIn('Save edit and approve', page[2])
+        self.assertEqual(self.public('POST', route, None, **fields)[0], 403)
+        self.assertEqual(self.lines(), [])
+        self.assertEqual(self.public('POST', route, token, **fields)[0], 303)
+        self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
+        self.assertEqual(len(self.lines()), 1)
+        self.assertEqual(self.row(ident)['status'], 'pending')
+        self.assertEqual(self.apply(), ['APPLIED'])
+        self.assertEqual((self.row(ident)['status'], self.row(ident)['body']), ('approved', fields['body']))
+        self.make_export(RUN + '-2')
+        status, _, page = self.public('GET', '/review?id=' + ident, token)
+        self.assertEqual(status, 200)
+        self.assertIn('Approved for Drafts placement, not sent', page)
