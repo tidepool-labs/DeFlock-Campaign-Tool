@@ -119,7 +119,7 @@ def schedule(directory, pin, row, actor, body, fingerprint, recipients_sha256, p
                 if (entry['actor'] == actor and entry['revision_seen'] == row['revision']
                         and entry['value'] == value):
                     raise journal.JournalError('schedule_duplicate')
-            elif entry['action'] in ('edit', 'approve', 'reject', 'phone_approve') and entry['entry_id'] not in applied:
+            elif entry['action'] in ('edit', 'approve', 'reject', 'phone_approve', 'edit_click_approve') and entry['entry_id'] not in applied:
                 raise journal.JournalError('schedule_decision_pending')
     return journal.append(directory, pin, actor, '/review/schedule', SCHEDULE, row['id'], row['revision'],
                           value, guard=guard)

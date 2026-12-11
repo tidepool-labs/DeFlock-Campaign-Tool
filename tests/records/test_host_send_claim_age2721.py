@@ -81,6 +81,13 @@ class HostClaimTests(unittest.TestCase):
         self.assertEqual(host.schedule_value(journal.read(self.path)[-1])['body'], 'new draft')
         self.assertTrue(ident)
 
+    def test_pending_drafts_click_blocks_scheduling(self):
+        journal.append(self.path, self.pin, 'G', '/approvals/edit-click-approve',
+                       'edit_click_approve', 'other', 1, 'synthetic')
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_decision_pending'):
+            self.add_schedule('other', self.now)
+        self.assertEqual(len(journal.read(self.path)), 2)
+
     def test_concurrent_duplicate_clicks_create_only_one_schedule(self):
         def attempt():
             try:
@@ -103,7 +110,7 @@ class HostClaimTests(unittest.TestCase):
 
     def test_active_schedule_blocks_drafts_only_click_too(self):
         with self.assertRaisesRegex(journal.JournalError, 'schedule_already_active'):
-            journal.append(self.path, self.pin, 'G', '/review/approve', 'edit_approve',
+            journal.append(self.path, self.pin, 'G', '/approvals/edit-click-approve', 'edit_click_approve',
                            'draft', 1, 'synthetic', guard_queue=True)
         self.assertEqual(len(journal.read(self.path)), 1)
 
@@ -121,6 +128,27 @@ class HostClaimTests(unittest.TestCase):
             first = pool.submit(schedule)
             second = pool.submit(journal.queue, handler, 'edit', 'other', 'edit', row, '1', None)
             self.assertNotEqual(first.result(), second.result())
+
+    def test_concurrent_drafts_click_and_schedule_cannot_both_be_recorded(self):
+        def drafts_click():
+            try:
+                journal.append(self.path, self.pin, 'G', '/approvals/edit-click-approve',
+                               'edit_click_approve', 'other', 1, 'synthetic', guard_queue=True)
+                return True
+            except journal.JournalError:
+                return False
+        def schedule():
+            try:
+                self.add_schedule('other', self.now)
+                return True
+            except journal.JournalError:
+                return False
+        with mock.patch.object(journal, 'overlay', return_value={}), \
+                mock.patch.object(journal, 'pending_edit_ids', return_value=set()):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                first = pool.submit(schedule)
+                second = pool.submit(drafts_click)
+                self.assertNotEqual(first.result(), second.result())
 
     def test_modified_delay_is_refused_before_claim(self):
         entry = journal.read(self.path)[0]
