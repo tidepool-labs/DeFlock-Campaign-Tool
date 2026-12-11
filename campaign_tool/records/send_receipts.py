@@ -11,7 +11,7 @@ import os
 import re
 from datetime import datetime, timezone
 
-from . import approval_queue as aq, host_send_claim
+from . import approval_queue as aq, host_send_claim, mail_drafts
 
 FILE = 'claimed-send-receipts.jsonl'
 LOCK = 'claimed-send-receipts.lock'
@@ -55,6 +55,16 @@ def _fold(data):
                         or not isinstance(mid, str) or not mid or len(mid) > 998
                         or any(ord(c) < 32 or ord(c) == 127 for c in mid)):
                     raise ValueError()
+            elif state == 'refused':
+                reason, address = event.get('reason'), event.get('address')
+                if (ident in rows or reason not in ('changed_since_approval', 'recipient_unknown')
+                        or set(event) != ({'schedule_id', 'state', 'at', 'reason', 'address'}
+                                          if reason == 'recipient_unknown'
+                                          else {'schedule_id', 'state', 'at', 'reason'})
+                        or (reason == 'recipient_unknown' and
+                            (not isinstance(address, str) or not mail_drafts._ADDR.fullmatch(address)
+                             or mail_drafts._CTRL.search(address)))):
+                    raise ValueError()
             else:
                 raise ValueError()
             rows[ident] = event
@@ -85,7 +95,7 @@ def _append(directory, event):
         os.close(fd)
 
 
-def consume(project, entries, pin, callback, *, clock=None, prepare=None, deferred_errors=()):
+def consume(project, entries, pin, callback, *, clock=None, prepare=None, deferred_errors=(), terminal_refusal=None):
     """Consume claimed schedules once; return receipt states, not mail content.
 
     If supplied, prepare(schedule) runs under the same lock before the sending
@@ -97,6 +107,8 @@ def consume(project, entries, pin, callback, *, clock=None, prepare=None, deferr
     Specified preflight exceptions are deferred until every other claim has
     had its chance; the first is then re-raised so the timer reports failure.
     I/O, unexpected exceptions and failures after the receipt are never deferred.
+    terminal_refusal may classify a deferred exception as a permanent refusal;
+    its validated receipt prevents a later tick from silently sending that click.
 
     callback(schedule) (or the prepared operation) must return a result dict with state='sent' and a
     message_id to add a sent receipt. Every other result leaves sending as an
@@ -140,6 +152,15 @@ def consume(project, entries, pin, callback, *, clock=None, prepare=None, deferr
             try:
                 operation = None if prepare is None else prepare(schedule)
             except deferred_errors as exc:
+                refusal = terminal_refusal(exc) if terminal_refusal is not None else None
+                if refusal is not None:
+                    if not isinstance(refusal, dict) or set(refusal) not in ({'reason'}, {'reason', 'address'}):
+                        raise ReceiptError('invalid_refusal')
+                    event = {'schedule_id': ident, 'state': 'refused', 'at': _stamp(clock), **refusal}
+                    _fold((aq._canon(event) + '\n').encode())
+                    _append(directory, event)
+                    rows[ident] = event
+                    continue
                 if deferred is None:
                     deferred = exc
                 continue

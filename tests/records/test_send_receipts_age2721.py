@@ -127,6 +127,42 @@ class ClaimedSendReceiptsTests(unittest.TestCase):
         self.assertFalse((self.project / 'approvals' / send_receipts.FILE).exists())
         self.assertEqual(self.sent, [])
 
+    def test_terminal_preflight_refusal_is_durable_and_never_retried(self):
+        self.claim()
+        entries = journal.read(str(self.host))
+        def refused(_schedule):
+            raise ValueError('changed_since_approval')
+        result = send_receipts.consume(
+            self.project, entries, self.pin, self.mailer, clock=lambda: self.now,
+            prepare=refused, deferred_errors=(ValueError,),
+            terminal_refusal=lambda exc: {'reason': str(exc)} if str(exc) == 'changed_since_approval' else None)
+        self.assertEqual(result[self.ident]['state'], 'refused')
+        self.assertEqual(result[self.ident]['reason'], 'changed_since_approval')
+        result = send_receipts.consume(self.project, entries, self.pin, self.mailer,
+                                       clock=lambda: self.now,
+                                       prepare=lambda schedule: lambda: self.mailer(schedule))
+        self.assertEqual(result[self.ident]['state'], 'refused')
+        self.assertEqual(self.sent, [])
+
+    def test_unknown_recipient_receipt_preserves_valid_address_and_rejects_bad_payload(self):
+        self.claim()
+        entries = journal.read(str(self.host))
+        def refused(_schedule):
+            raise ValueError('unknown')
+        for payload in ({'reason': 'recipient_unknown', 'address': 'bad\nheader'},
+                        {'reason': 'changed_since_approval', 'state': 'sent'}):
+            with self.assertRaises(send_receipts.ReceiptError):
+                send_receipts.consume(self.project, entries, self.pin, self.mailer, clock=lambda: self.now,
+                                      prepare=refused, deferred_errors=(ValueError,),
+                                      terminal_refusal=lambda exc: payload)
+        result = send_receipts.consume(self.project, entries, self.pin, self.mailer, clock=lambda: self.now,
+                                       prepare=refused, deferred_errors=(ValueError,),
+                                       terminal_refusal=lambda exc: {'reason': 'recipient_unknown',
+                                                                     'address': 'cc@example.invalid'})
+        self.assertEqual(result[self.ident]['address'], 'cc@example.invalid')
+        self.assertEqual(result[self.ident]['state'], 'refused')
+        self.assertEqual(self.sent, [])
+
     def test_refused_preflight_does_not_starve_another_claim(self):
         other = host.schedule(str(self.host), self.pin, {'id': 'q2', 'status': 'pending', 'revision': 1},
                               'owner@example.invalid', 'another synthetic draft', 'd' * 64, 'b' * 64,
