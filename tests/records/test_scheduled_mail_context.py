@@ -45,8 +45,9 @@ class ScheduledMailContextTests(unittest.TestCase):
 
     def test_unknown_cc_refused_without_typed_override(self):
         self.config['agency_addresses'].remove('copy@example.invalid')
-        with self.assertRaisesRegex(mail_send.MailSendError, 'recipient_unknown'):
+        with self.assertRaisesRegex(mail_send.MailSendError, '^recipient_unknown$') as refusal:
             self.context()
+        self.assertEqual(refusal.exception.address, 'copy@example.invalid')
 
     def test_test_mode_applies_to_every_recipient(self):
         self.config.update(live=False, test_recipient='one@example.invalid')

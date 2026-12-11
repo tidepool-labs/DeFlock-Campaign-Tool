@@ -13,7 +13,9 @@ from . import approval_queue, console_journal, host_send_claim, mail_poll, mail_
 
 
 class PreflightError(Exception):
-    pass
+    def __init__(self, code, *, address=None):
+        super().__init__(code)
+        self.address = address
 
 
 def consume_stream(project, config_path, stream, *, clock=None, imap_factory=mail_poll.default_connect,
@@ -78,8 +80,11 @@ def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail
                         or scheduled_recipients.binding(*ctx['scheduled_recipients']) != value['recipients_sha256']):
                     raise PreflightError('draft_changed')
                 return ctx
-            except (mail_send.MailSendError, mail_send.approval_queue.ApprovalQueueError,
-                    KeyError, TypeError, ValueError) as exc:
+            except mail_send.MailSendError as exc:
+                if exc.code == 'recipient_unknown':
+                    raise PreflightError('recipient_unknown', address=exc.address) from None
+                raise PreflightError('draft_unavailable') from None
+            except (mail_send.approval_queue.ApprovalQueueError, KeyError, TypeError, ValueError) as exc:
                 raise PreflightError('draft_unavailable') from exc
 
         context()  # fail before the sending receipt, never touch SMTP

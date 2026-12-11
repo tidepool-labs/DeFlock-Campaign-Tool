@@ -11,7 +11,11 @@ from . import mail_drafts
 
 
 class RecipientError(ValueError):
-    """Content-free refusal code; no address is exposed in the exception."""
+    """Content-free code, with an optional address for the private review UI."""
+
+    def __init__(self, code, *, address=None):
+        super().__init__(code)
+        self.address = address
 
 
 def binding(to, cc):
@@ -23,6 +27,9 @@ def binding(to, cc):
     if (not isinstance(to, (tuple, list)) or not isinstance(cc, (tuple, list)) or not to
             or any(not isinstance(a, str) or not mail_drafts._ADDR.fullmatch(a)
                    or mail_drafts._CTRL.search(a) for a in (*to, *cc))):
+        raise RecipientError('recipient_invalid')
+    folded = [address.lower() for address in (*to, *cc)]
+    if len(folded) != len(set(folded)):
         raise RecipientError('recipient_invalid')
     raw = json.dumps([list(to), list(cc)], ensure_ascii=True, separators=(',', ':')).encode('ascii')
     return hashlib.sha256(raw).hexdigest()
@@ -65,8 +72,9 @@ def validate(message, known_addresses, *, live, test_recipient=None):
     folded = [address.lower() for address in to + cc]
     if len(folded) != len(set(folded)):
         raise RecipientError('recipient_invalid')
-    if any(address.lower() not in known for address in to + cc):
-        raise RecipientError('recipient_unknown')
+    for address in to + cc:
+        if address.lower() not in known:
+            raise RecipientError('recipient_unknown', address=address)
     if not live:
         if not isinstance(test_recipient, str) or not test_recipient:
             raise RecipientError('test_recipient_missing')

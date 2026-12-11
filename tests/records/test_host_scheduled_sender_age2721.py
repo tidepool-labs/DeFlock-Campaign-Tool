@@ -41,6 +41,20 @@ class HostScheduledSenderTests(fixtures.ClaimedSendReceiptsTests):
         fake_send.assert_not_called()
         self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())
 
+    def test_unknown_cc_survives_preflight_without_sending_or_logging_address(self):
+        self.claim()
+        error = sender.mail_send.MailSendError('recipient_unknown', address='cc@example.invalid')
+        with mock.patch.object(sender.mail_send, 'switch_state', return_value={'can_send': True}), \
+             mock.patch.object(sender.mail_send, 'load_config', return_value={}), \
+             mock.patch.object(sender.mail_send, '_context', side_effect=error), \
+             mock.patch.object(sender.mail_send, 'send_one') as send:
+            with self.assertRaisesRegex(sender.PreflightError, '^recipient_unknown$') as refusal:
+                sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
+                               clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+        self.assertEqual(refusal.exception.address, 'cc@example.invalid')
+        send.assert_not_called()
+        self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())
+
     def test_foreign_project_pin_refused_before_receipt(self):
         self.claim()
         foreign = SimpleNamespace(source_project_id='wrong-project')

@@ -35,6 +35,12 @@ class ContentDigestTests(TestCase):
             with self.subTest(index=index, value=value), self.assertRaises(ValueError):
                 schedule_content.digest(*fields)
 
+    def test_duplicate_recipients_cannot_be_bound_at_click(self):
+        for to, cc in ((('to@example.invalid', 'TO@example.invalid'), ()),
+                       (('to@example.invalid',), ('TO@example.invalid',))):
+            with self.subTest(to=to, cc=cc), self.assertRaisesRegex(ValueError, 'recipient_invalid'):
+                schedule_content.digest('draft', 1, to, cc, 'subject', 'body')
+
     def test_placed_copy_matches_exact_edited_content(self):
         row = {'id': 'a' * 64, 'revision': 6, 'kind': 'correspondence-draft',
                'request_id': 'synthetic', 'body': 'Edited body', 'evidence': {'envelope': {

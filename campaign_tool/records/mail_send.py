@@ -48,9 +48,10 @@ REASONS = {
 
 
 class MailSendError(Exception):
-    def __init__(self, code):
+    def __init__(self, code, *, address=None):
         super().__init__(code)
         self.code = code
+        self.address = address
 
 
 def _need(condition, code):
@@ -371,7 +372,7 @@ def _context(project, config, queue_id, *, page_fingerprint, form_to, imap_facto
             to, cc = scheduled_recipients.validate(msg, config["agency_addresses"], live=config["live"],
                                                    test_recipient=config["test_recipient"])
         except scheduled_recipients.RecipientError as error:
-            raise MailSendError(str(error)) from None
+            raise MailSendError(str(error), address=error.address) from None
         address, known = ", ".join(to), True
     else:
         address, known = _recipient(msg, jrow, form_to, config["agency_addresses"])
