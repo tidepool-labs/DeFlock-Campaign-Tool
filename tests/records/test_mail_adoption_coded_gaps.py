@@ -58,9 +58,9 @@ def rfc822_receipt(mail_root, *, uid, validity=900):
     return path, receipt
 
 
-def raw_receipt(mail_root, raw, *, uid, validity=900):
+def raw_receipt(mail_root, raw, *, uid, validity=900, folder="Adoption", account="synthetic-adopt-account"):
     """Legacy-shape receipt around exact synthetic EML bytes."""
-    receipt = {"complete": True, "account_id": "synthetic-adopt-account", "folder": "Adoption",
+    receipt = {"complete": True, "account_id": account, "folder": folder,
                "uidvalidity": validity, "uid": uid, "bytes": len(raw),
                "internaldate": "2026-01-02T03:04:05Z", "original_eml": _blob(mail_root, raw),
                "attachments": []}
@@ -75,10 +75,23 @@ VALID_DSN = ("Reporting-MTA: dns;relay.example.invalid\r\n\r\n"
              "Final-Recipient: rfc822;gone@agency.example.invalid\r\nAction: failed\r\nStatus: 5.1.10\r\n"
              "\r\n")  # trailing blank line: an empty third block, as in the real hosted-mail bounce
 LETTER = ("From: records@adopt.example.invalid\r\nTo: gone@agency.example.invalid\r\n"
-          "Subject: synthetic letter\r\nMIME-Version: 1.0\r\n"
+          "Subject: synthetic letter\r\nMessage-ID: <letter-1@adopt.example.invalid>\r\nMIME-Version: 1.0\r\n"
           "Content-Type: multipart/alternative; boundary=\"l\"\r\n\r\n"
           "--l\r\nContent-Type: text/plain\r\n\r\nSynthetic letter body.\r\n"
           "--l\r\nContent-Type: text/html\r\n\r\n<p>Synthetic letter body.</p>\r\n--l--\r\n")
+# Our own Sent copy of LETTER, as the mail export holds it (the bounce returns these bytes).
+SENT_UID = 50
+
+
+def sent_copy(message_id):
+    """The lookup _is_delivery_report gets when LETTER is in our Sent folder."""
+    return LETTER.encode() if message_id == "<letter-1@adopt.example.invalid>" else None
+
+
+# The reviewer's case: LETTER's headers and MIME shape unchanged, but its text forwards an
+# agency response inline. Without (or unlike) our Sent copy it must keep blocking.
+LETTER_FORWARDING_RECORD = LETTER.replace(
+    "Synthetic letter body.", "Synthetic letter body.\r\n---- Forwarded: responsive record text, log entries.")
 PDF = "Content-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n"
 # The returned original carries an UNNAMED inline agency PDF next to its text body.
 LETTER_WITH_RECORD = ("From: clerk@agency.example.invalid\r\nTo: records@adopt.example.invalid\r\n"
@@ -140,6 +153,8 @@ NOT_A_BOUNCE = (
      bounce_eml(91, returned=LETTER.replace("To: gone@", "To: other@"))),
     (92, "headers-only returned part (only a returned own letter is accepted)",
      bounce_eml(92, returned_type="text/rfc822-headers", returned=LETTER.split("\r\n\r\n", 1)[0] + "\r\n")),
+    (93, "matching headers, returned letter forwards an agency record inline (unlike our Sent copy)",
+     bounce_eml(93, returned=LETTER_FORWARDING_RECORD)),
 )
 
 
@@ -359,10 +374,13 @@ class CodedGapTests(unittest.TestCase):
 
     def test_delivery_report_is_an_accepted_gap_not_a_block(self):
         # A bounce's readable text sits below multipart/report, so the body rule calls it
-        # ambiguous; adoption names it delivery_status_report, reports it and does not block.
+        # ambiguous; adoption names it delivery_status_report, reports it and does not block,
+        # because the letter it returns is exactly our own Sent copy (adopted on its own).
         synthetic_receipt(self.export, uid=60)
+        raw_receipt(self.export, LETTER.encode(), uid=SENT_UID, folder="Sent")
         path, receipt = raw_receipt(self.export, bounce_eml(61), uid=61)
-        self.assertTrue(mail_adoption._is_delivery_report(bounce_eml(61)))
+        self.assertTrue(mail_adoption._is_delivery_report(bounce_eml(61), sent_copy))
+        self.assertFalse(mail_adoption._is_delivery_report(bounce_eml(61)))  # no Sent copy known
         with self.assertRaisesRegex(mail_delta.Rejected, "^ambiguous_inline_body_part$"):
             mail_delta.mime_candidates(None, raw=bounce_eml(61), legacy_scalar=True)
         dry = self.adopt()
@@ -370,17 +388,19 @@ class CodedGapTests(unittest.TestCase):
         self.assertEqual(dry["unaccepted_coded_gaps"], {})
         self.assertFalse(mail_adoption.blocking(dry))
         code, applied = self.cli("--config", str(self.cfg), "--apply")
-        self.assertEqual((code, applied["adopted_messages"], applied["failures"]), (0, 1, {}))
+        self.assertEqual((code, applied["adopted_messages"], applied["failures"]), (0, 2, {}))
         self.assertEqual(applied["after"]["unaccepted_coded_gaps"], {})
         self.assert_not_passed_to_backend(path, receipt)
 
     def test_report_that_is_not_a_validated_bounce_still_blocks(self):
         # Only a valid non-delivery report holding no agency record is the accepted class.
         # Every NOT_A_BOUNCE variant (the real bounce shape with one element changed) keeps
-        # its blocking code, exits 3 and is never passed to the backend.
+        # its blocking code, exits 3 and is never passed to the backend, even with our own
+        # Sent copy of LETTER in the export.
+        raw_receipt(self.export, LETTER.encode(), uid=SENT_UID, folder="Sent")
         for uid, why, raw in NOT_A_BOUNCE:
             with self.subTest(why=why):
-                self.assertFalse(mail_adoption._is_delivery_report(raw))
+                self.assertFalse(mail_adoption._is_delivery_report(raw, sent_copy))
                 path, receipt = raw_receipt(self.export, raw, uid=uid)
                 dry = self.adopt()
                 self.assertEqual(dry["unaccepted_coded_gaps"], {"ambiguous_inline_body_part": 1})
@@ -390,6 +410,35 @@ class CodedGapTests(unittest.TestCase):
                 self.assertEqual(code, 3)
                 self.assert_not_passed_to_backend(path, receipt)
                 path.unlink()
+
+    def test_bounce_without_our_own_sent_copy_still_blocks(self):
+        # Matching From/To headers are not provenance: the returned letter must be found,
+        # with identical parts, as exactly one message in the same account's Sent folder.
+        cases = (
+            ("no Sent copy at all, letter forwards an agency record inline",
+             LETTER_FORWARDING_RECORD, ()),
+            ("no Sent copy at all", LETTER, ()),
+            ("copy only in a non-Sent folder", LETTER, ((LETTER, "Adoption", "synthetic-adopt-account"),)),
+            ("Sent copy in another account", LETTER, ((LETTER, "Sent", "other-account"),)),
+            ("two Sent copies with that Message-ID", LETTER,
+             ((LETTER, "Sent", "synthetic-adopt-account"),
+              (LETTER.replace("Subject: synthetic", "Subject: second"), "Sent", "synthetic-adopt-account"))),
+        )
+        for case, (why, returned, copies) in enumerate(cases):
+            with self.subTest(why=why):
+                made = [raw_receipt(self.export, text.encode(), uid=SENT_UID + 10 * case + n, folder=folder,
+                                    account=account)[0]
+                        for n, (text, folder, account) in enumerate(copies)]
+                uid = 62 + case
+                path, receipt = raw_receipt(self.export, bounce_eml(uid, returned=returned), uid=uid)
+                dry = self.adopt()
+                self.assertEqual(dry["unaccepted_coded_gaps"], {"ambiguous_inline_body_part": 1})
+                self.assertNotIn("delivery_status_report", dry["coded_gaps"])
+                code, _ = self.cli()
+                self.assertEqual(code, 3)
+                self.assert_not_passed_to_backend(path, receipt)
+                for made_path in made + [path]:
+                    made_path.unlink()
 
     def test_ambiguous_body_outside_a_delivery_report_still_blocks(self):
         path, receipt = raw_receipt(self.export, two_inline_bodies_eml(70), uid=70)

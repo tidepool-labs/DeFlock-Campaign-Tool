@@ -233,7 +233,46 @@ def binding_conflict(con, store, blobs, sha, size):
     return None
 
 
-def mime_precheck(item, mail_root, output):
+def _sent_copy_bytes(item, mail_root, output):
+    """A legacy receipt's EML bytes, verified as ``mime_precheck`` reads them, else None."""
+    eml = item["items"][0]
+    try:
+        path = mail_delta.source_path(mail_root, eml["path"], output)
+        with intake_folder.secure_open(path) as stream:
+            raw = stream.read(eml["size"] + 1)
+    except (mail_delta.Rejected, OSError, ValueError):
+        return None
+    if len(raw) != eml["size"] or hashlib.sha256(raw).hexdigest() != eml["sha"]:
+        return None
+    return raw
+
+
+# Mailbox names (case-insensitive) that hold the copies of letters we sent.
+SENT_FOLDERS = frozenset({"sent", "sent items", "sent messages"})
+
+
+def _sent_copy_lookup(item, receipts, mail_root, output):
+    """Message-ID -> the verified EML bytes of the one legacy receipt in ``item``'s own
+    account's Sent folder with that Message-ID, else None (none, several or unreadable)."""
+    def lookup(wanted):
+        found = []
+        for other in receipts:
+            account, mailbox = other["identity"][0], other["identity"][1]
+            if (other is item or "schema" in other["declaration"] or account != item["identity"][0]
+                    or str(mailbox).lower() not in SENT_FOLDERS):
+                continue
+            raw = _sent_copy_bytes(other, mail_root, output)
+            if raw is None:
+                continue
+            ids = BytesParser(policy=email_policy.compat32).parsebytes(raw, headersonly=True).get_all(
+                "Message-ID", [])
+            if [value.strip() for value in ids] == [wanted]:
+                found.append(raw)
+        return found[0] if len(found) == 1 else None
+    return lookup
+
+
+def mime_precheck(item, mail_root, output, receipts=()):
     """Read-only equivalent of the backend's legacy MIME check; a safe code or None.
 
     Only legacy receipts (no ``schema``) are checked: for them
@@ -242,7 +281,9 @@ def mime_precheck(item, mail_root, output):
     there (e.g. ``unsupported_rfc822_part``) is what apply would report. The
     EML is opened with ``secure_open`` (no symlinks), bounded by its declared
     size and must hash to its declared digest; nothing is staged or written.
-    Schema receipts use other adapters and are left to the backend.
+    Schema receipts use other adapters and are left to the backend. ``receipts``
+    (the whole export) is where a bounce's returned letter must be found as our
+    own Sent copy; without it no bounce is accepted.
     """
     if "schema" in item["declaration"]:
         return None
@@ -266,7 +307,8 @@ def mime_precheck(item, mail_root, output):
         # A mail-server bounce (RFC 6522 multipart/report, report-type delivery-status)
         # puts its human-readable text below the report container, which the body rule
         # calls ambiguous. Name that class instead; the backend's refusal is unchanged.
-        if str(error) == "ambiguous_inline_body_part" and _is_delivery_report(raw):
+        if str(error) == "ambiguous_inline_body_part" and _is_delivery_report(
+                raw, _sent_copy_lookup(item, receipts, mail_root, output)):
             return "delivery_status_report"
         return str(error)
     except Exception:  # unexpected parser failure: a blocking code, never a crash
@@ -329,11 +371,19 @@ def _valid_dsn_recipients(status):
     return recipients
 
 
-def _returned_own_letter(returned, report, recipients):
-    """The returned part is our own outbound letter, so its content is ours, never an agency
-    record: a message/rfc822 whose single From address is one the report was sent To, whose
-    To/Cc/Bcc name every failed recipient, and whose every MIME part the engine's own body rule
-    reads as a plain text body (no attachable part, no nesting)."""
+def _text_leaves(message):
+    """(content type, decoded bytes) of every non-container part, in walk order."""
+    return [(part.get_content_type(), part.get_payload(decode=True) or b"")
+            for part in message.walk() if not part.is_multipart()]
+
+
+def _returned_own_letter(returned, report, recipients, sent_copy):
+    """The returned part is a copy of a letter we hold as our own Sent message, so the bounce
+    adds no content the Sent receipt does not carry: a message/rfc822 whose single From address
+    is one the report was sent To, whose To/Cc/Bcc name every failed recipient, whose every MIME
+    part the engine's own body rule reads as a plain text body (no attachable part, no nesting),
+    and whose one Message-ID is that of exactly one message in our own Sent folder with the
+    same parts and the same decoded bytes (``sent_copy``). Headers alone never prove provenance."""
     if returned.get_content_type() != "message/rfc822":
         return False
     inner = returned.get_payload()
@@ -349,10 +399,17 @@ def _returned_own_letter(returned, report, recipients):
         candidates = mail_delta.mime_candidates(None, raw=letter.as_bytes())
     except mail_delta.Rejected:
         return False
-    return all(not candidate["attachable"] for candidate in candidates)
+    if any(candidate["attachable"] for candidate in candidates):
+        return False
+    ids = letter.get_all("Message-ID", [])
+    copy = sent_copy(ids[0].strip()) if len(ids) == 1 and ids[0].strip() else None
+    if copy is None:
+        return False
+    sent = BytesParser(policy=email_policy.compat32).parsebytes(copy)
+    return not sent.defects and _text_leaves(sent) == _text_leaves(letter)
 
 
-def _is_delivery_report(raw):
+def _is_delivery_report(raw, sent_copy=lambda message_id: None):
     """True only for a valid RFC 6522/3464 bounce of our own letter, which holds no agency record.
 
     Top level multipart/report with report-type delivery-status and exactly three
@@ -361,7 +418,9 @@ def _is_delivery_report(raw):
     every recipient, rfc822 Final-Recipient, Action failed/delayed and a
     4.x.x/5.x.x Status, and the returned message/rfc822: sent From the report's
     To address to every failed recipient, with text bodies only, nothing
-    attachable. No part may carry a filename or an attachment disposition, and any
+    attachable, and identical to our own Sent copy (``sent_copy`` maps its
+    Message-ID to those bytes; the default finds none, so nothing is accepted).
+    No part may carry a filename or an attachment disposition, and any
     parse defect fails closed. Every other report keeps its blocking code.
     """
     message = BytesParser(policy=email_policy.compat32).parsebytes(raw)
@@ -378,7 +437,7 @@ def _is_delivery_report(raw):
         return False
     recipients = (_valid_dsn_recipients(status)
                   if status.get_content_type() == "message/delivery-status" else None)
-    if not recipients or not _returned_own_letter(returned, message, recipients):
+    if not recipients or not _returned_own_letter(returned, message, recipients, sent_copy):
         return False
     return not any(part.defects or part.get_filename() is not None
                    or part.get_content_disposition() == "attachment"
@@ -848,7 +907,7 @@ def classify_receipts(ledger_path, receipts, blobs, mail_root=None, context=None
                                (message_id(item["identity"]), account, mailbox, int(validity),
                                 int(uid))).fetchall()
             if not rows:
-                gap = mime_precheck(item, mail_root, blobs.parent) if mail_root is not None else None
+                gap = mime_precheck(item, mail_root, blobs.parent, receipts) if mail_root is not None else None
                 for sha, size in item["originals"]:
                     if gap:
                         break
@@ -880,7 +939,7 @@ def _classify(root, mail_root, settings=None, *, copy_wal=False):
         from .mail_resolution_census import receipt_occurrences
         from .mail_resolution_plan import plan
         records = {r["receipt_sha256"]: receipt_occurrences(r, mail_root, root / "intake") for r in receipts}
-        mime = {r["receipt_sha256"]: mime_precheck(r, mail_root, root / "intake") for r in receipts}
+        mime = {r["receipt_sha256"]: mime_precheck(r, mail_root, root / "intake", receipts) for r in receipts}
         with _snapshot_ledger(root / "ledger.sqlite", copy_wal=copy_wal) as con:
             resolution_report, codes, ordered, predecessors, _ = plan(con, receipts, records, mime, settings.context)
         for item in receipts:

@@ -373,10 +373,15 @@ RFC 6522/3464 bounce of our own letter that the body rule would call
 every recipient, an rfc822 `Final-Recipient` address, `Action` failed or
 delayed and a 4.x.x/5.x.x `Status`, and the returned `message/rfc822`: its one
 `From` address is the report's `To` address, its To/Cc/Bcc name every failed
-recipient, and the same body rule reads all its parts as text bodies, nothing
-attachable (so its content is our own letter, never an agency record); no
-named or attachment part and no parse defect anywhere. Read receipts,
-headers-only returns and every other `multipart/report` keep their blocking
+recipient, the same body rule reads all its parts as text bodies, nothing
+attachable, and its one `Message-ID` is that of exactly one legacy receipt in
+the same account's Sent folder (`SENT_FOLDERS`: Sent, Sent Items, Sent
+Messages) with the same parts and the same decoded bytes. Headers alone are not
+provenance: the returned content must be our own Sent letter, which the export
+holds and adopts as its own receipt, so the bounce carries nothing that is not
+adopted elsewhere. No named or attachment part and no parse defect anywhere.
+Read receipts, headers-only returns, a returned letter with no or a different
+Sent copy, and every other `multipart/report` keep their blocking
 code. They do not block (exit `0`). Any
 other code appears in `unaccepted_coded_gaps` as well and blocks (exit `3`).
 Resolving unresolved declarations uses the separately reviewed T4B policy path
