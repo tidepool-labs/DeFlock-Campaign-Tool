@@ -17,6 +17,73 @@ SCHEDULE = 'draft_schedule'
 CANCEL = 'draft_schedule_cancel'
 CLAIM = 'send_claim'
 REFUSAL = 'send_refusal'
+ACTIVATION = 'scheduled-send-activation.json'
+
+
+def _activation_io(directory, pin, *, capture):
+    """Read or create a one-time boundary while holding the decisions lock.
+
+    This primitive does not authorize, enable, claim, or send. Its caller must
+    be the separately attended activation workflow, not the timer.
+    """
+    root = aq._open_chain(directory)
+    lock = None
+    try:
+        if not aq._private(os.fstat(root), True):
+            raise journal.JournalError('activation_invalid')
+        lock = os.open(journal.LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                       0o600, dir_fd=root)
+        if not aq._private(os.fstat(lock), False):
+            raise journal.JournalError('activation_invalid')
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        raw = journal.snap._read_file(root, journal.FILE, journal.MAX_JOURNAL) or b''
+        if raw and not raw.endswith(b'\n'):
+            raise journal.JournalError('journal_unfinished')
+        entries = journal.parse(raw)
+        if capture:
+            boundary = activation_boundary(entries, pin)
+            try:
+                fd = aq._open_file(root, ACTIVATION, os.O_WRONLY, create=True, write=True)
+            except aq.ApprovalQueueError as error:
+                if isinstance(error.__cause__, FileExistsError):
+                    raise journal.JournalError('activation_exists') from None
+                raise
+            if fd is None:
+                raise journal.JournalError('activation_invalid')
+            try:
+                data = (journal._canon(boundary) + '\n').encode('utf-8')
+                view = memoryview(data)
+                while view:
+                    view = view[os.write(fd, view):]
+                os.fsync(fd)
+                os.fsync(root)
+            finally:
+                os.close(fd)
+            return boundary
+        fd = aq._open_file(root, ACTIVATION, os.O_RDONLY)
+        if fd is None:
+            raise journal.JournalError('activation_invalid')
+        try:
+            data = aq._read_capped(fd, 4096)
+            boundary = aq._strict_load(data, 'activation_invalid')
+        finally:
+            os.close(fd)
+        post_activation_ids(entries, pin, boundary)
+        return boundary
+    except (OSError, aq.ApprovalQueueError, TypeError, ValueError):
+        raise journal.JournalError('activation_invalid') from None
+    finally:
+        if lock is not None:
+            os.close(lock)
+        os.close(root)
+
+
+def capture_activation(directory, pin):
+    return _activation_io(directory, pin, capture=True)
+
+
+def read_activation(directory, pin):
+    return _activation_io(directory, pin, capture=False)
 
 
 def activation_boundary(entries, pin):

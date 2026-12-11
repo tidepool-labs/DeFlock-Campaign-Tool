@@ -31,6 +31,33 @@ class HostClaimTests(unittest.TestCase):
     def claim(self):
         return host.claim(self.path, self.pin, self.schedule, self.now)
 
+    def test_attended_boundary_is_durable_one_time_and_pins_locked_prefix(self):
+        before = journal.read(self.path)
+        boundary = host.capture_activation(self.path, self.pin)
+        self.assertEqual(boundary, host.activation_boundary(before, self.pin))
+        self.assertEqual(host.read_activation(self.path, self.pin), boundary)
+        self.add_schedule('after-activation', self.now)
+        self.assertEqual(host.read_activation(self.path, self.pin), boundary)
+        with self.assertRaisesRegex(journal.JournalError, 'activation_exists'):
+            host.capture_activation(self.path, self.pin)
+        with self.assertRaisesRegex(journal.JournalError, 'activation_invalid'):
+            host.read_activation(self.path, SimpleNamespace(source_project_id='other'))
+
+    def test_activation_missing_corrupt_and_changed_journal_fail_closed(self):
+        with self.assertRaisesRegex(journal.JournalError, 'activation_invalid'):
+            host.read_activation(self.path, self.pin)
+        host.capture_activation(self.path, self.pin)
+        activation = Path(self.path) / host.ACTIVATION
+        original = activation.read_bytes()
+        activation.write_bytes(b'{"project":')
+        with self.assertRaisesRegex(journal.JournalError, 'activation_invalid'):
+            host.read_activation(self.path, self.pin)
+        activation.write_bytes(original)
+        journal_path = Path(self.path) / journal.FILE
+        journal_path.write_bytes(b'')
+        with self.assertRaisesRegex(journal.JournalError, 'activation_invalid'):
+            host.read_activation(self.path, self.pin)
+
     def test_activation_prefix_excludes_old_claimed_and_unclaimed_schedules(self):
         old_claimed = self.add_schedule('old-claimed', self.now)
         host.claim(self.path, self.pin, old_claimed, self.now + timedelta(minutes=30))
