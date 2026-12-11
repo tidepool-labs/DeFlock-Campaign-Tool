@@ -53,7 +53,7 @@ def _text(value):
 def _provenance(value, actor):
     return (isinstance(value, dict) and set(value) == {"sub", "email", "iat", "token_sha256"}
             and _text(value["sub"]) and _text(value["email"])
-            and value["email"].casefold() == actor.casefold()
+            and actor.casefold() in (value["email"].casefold(), (value["email"] + " via Access").casefold())
             and type(value["iat"]) is int and value["iat"] >= 0
             and isinstance(value["token_sha256"], str) and HEX.fullmatch(value["token_sha256"]) is not None)
 

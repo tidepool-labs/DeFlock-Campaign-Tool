@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, mail_drafts, mail_send, run_report, schedule, site_prs
 from . import console_origin, console_automation
-from . import console_access, console_export, console_journal, console_layout, console_review, console_settings, console_snapshot
+from . import console_access, console_export, console_journal, console_layout, console_review, console_settings, console_snapshot, host_send_claim
 from . import console_data_age, console_pages, console_phone, console_phone_enrol
 from .ledger import store
 from .outcomes import unmatched
@@ -1111,6 +1111,62 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._fail(503, "journal_unavailable")
         self._send(303, "", location="/review?id=" + urllib.parse.quote(ident))
 
+    def _post_schedule(self):
+        """Record a content-bound intent only from an Access-verified review."""
+        if self.server.decisions_dir is None or self.server.access_keys is None or self.pin is None:
+            return self._fail(403, ACCESS_REFUSED)
+        try:
+            claims = console_access.click_provenance(self.headers, self.server.access_cfg,
+                                                      self.server.access_keys, self.server.access_clock())
+        except ValueError:
+            return self._fail(503, "Access keys unavailable: nothing was saved or decided")
+        if claims is None or self.actor != access_actor(claims["email"]):
+            return self._fail(403, ACCESS_REFUSED)
+        fields = self._body()
+        if isinstance(fields, int):
+            return self._fail(fields)
+        if set(fields) != {"csrf_token", "id", "body", "expected_revision", "to", "cc", "subject"}:
+            return self._fail(400)
+        if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):
+            return self._fail(403)
+        ident, revision = fields["id"], fields["expected_revision"]
+        body = fields["body"].replace("\r\n", "\n")
+        if not DRAFT_ID.fullmatch(ident) or not REVISION.fullmatch(revision) or not body.strip() or len(body.encode()) > approval_queue.MAX_BODY:
+            return self._fail(400)
+        try:
+            source = self.options["source"]
+            row = next((r for r in source.queue_rows() if r["id"] == ident), None)
+            if row is None:
+                return self._fail(404)
+            if row["revision"] != int(revision) or row["status"] != "pending" or row.get("approval_unverified") or row.get("edit_pending"):
+                return self._stale(ident)
+            if row["kind"] != approval_queue.CORRESPONDENCE:
+                return self._fail(400)
+            context = source.review_context(ident)
+            preview = context.get("preview") if isinstance(context, dict) else None
+            if not isinstance(preview, dict) or (fields["to"], fields["cc"], fields["subject"]) != (
+                    preview.get("to") or "", preview.get("cc") or "", preview.get("subject") or ""):
+                return self._stale(ident)
+            directory = os.open(self.pin.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                manifest = approval_queue._strict_load(console_snapshot._read_file(directory, "EXPORT.json", console_snapshot.MAX_MANIFEST) or b"", "journal_invalid")
+            finally:
+                os.close(directory)
+            applied = manifest.get("applied_journal_ids") or []
+            if not isinstance(applied, list) or not all(isinstance(item, str) for item in applied):
+                raise ValueError("journal_invalid")
+            now = datetime.now(timezone.utc)
+            host_send_claim.schedule_displayed_headers(self.server.decisions_dir, self.pin, row, self.actor, body,
+                                                        fields["to"], fields["cc"], fields["subject"], claims,
+                                                        now, now, applied_ids=applied)
+        except console_journal.JournalError as error:
+            if str(error) in ("schedule_already_active", "schedule_decision_pending", "schedule_duplicate"):
+                return self._stale(ident)
+            return self._fail(503, "journal_unavailable")
+        except (OSError, ValueError, KeyError, TypeError, approval_queue.ApprovalQueueError):
+            return self._fail(503, "journal_unavailable")
+        self._send(303, "", location="/review?id=" + urllib.parse.quote(ident))
+
     def do_POST(self):
         if not console_origin.request_ok(self, post=True):
             return self._fail(403)
@@ -1127,6 +1183,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.path == "/approvals/edit-click-approve":
             return self._post_edit_click()
+        if self.path == "/review/schedule":
+            return self._post_schedule()
         if console_phone.post(self):  # one phone tap (A6): journaled only, verified at decisions-apply
             return
         if console_packets.post(self):

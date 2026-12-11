@@ -4,13 +4,43 @@ import io
 import json
 from unittest import mock
 
-from campaign_tool.records import draft_import, host_send_claim
+from campaign_tool.records import draft_import, host_send_claim, schedule_content
 from tests.records.test_draft_import import document
 from tests.records.test_console_hosted_decisions import HostedDecisions
 from tests.records.test_console_model import RUN
 
 
 class HostedClickTests(HostedDecisions):
+    def test_schedule_click_binds_verified_display_and_refuses_stale_headers(self):
+        doc = document()
+        doc['envelope']['cc'] = ['copy@agency.example']
+        path = self.tmp / 'synthetic-schedule.json'
+        path.write_text(json.dumps(doc), encoding='utf-8')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(draft_import.main(['--project', str(self.live), '--file', str(path), '--apply']), 0)
+        ident = json.loads(output.getvalue())['id']
+        self.make_export()
+        self.up()
+        fields = {'id': ident, 'body': 'Edited synthetic letter', 'expected_revision': '0',
+                  'to': 'custodian@agency.example', 'cc': 'copy@agency.example', 'subject': 'Records follow-up'}
+        route = '/review/schedule'
+        token = self.key.token()
+        self.assertEqual(self.public('POST', route, None, **fields)[0], 403)
+        self.assertEqual(self.public('POST', route, token, **{**fields, 'cc': 'other@agency.example'})[0], 409)
+        self.assertEqual(self.lines(), [])
+        self.assertEqual(self.public('POST', route, token, **fields)[0], 303)
+        entry = self.lines()[0]
+        self.assertEqual(entry['action'], 'draft_schedule')
+        value = host_send_claim.schedule_value(entry)
+        self.assertEqual(value['content_sha256'], schedule_content.digest(
+            ident, 0, ('custodian@agency.example',), ('copy@agency.example',),
+            'Records follow-up', fields['body']))
+        self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
+        self.assertEqual(len(self.lines()), 1)
+        self.assertEqual(self.apply(), ['APPLIED'])
+        self.assertEqual((self.row(ident)['status'], self.row(ident)['body']), ('approved', fields['body']))
+
     def test_terminal_schedule_refusal_is_visible_on_review_page(self):
         path = self.tmp / 'synthetic-refusal.json'
         path.write_text(json.dumps(document()), encoding='utf-8')
