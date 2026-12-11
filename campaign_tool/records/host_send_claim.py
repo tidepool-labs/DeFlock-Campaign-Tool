@@ -509,7 +509,8 @@ def main(argv=None):
     try:
         journal.check_dir(args.decisions_dir, args.export_root)
         pin = journal.snap.Pinner(args.export_root).pin()
-        snapshot = claim_and_snapshot(args.decisions_dir, pin, _now())
+        boundary = read_activation(args.decisions_dir, pin)
+        snapshot = claim_and_snapshot(args.decisions_dir, pin, _now(), boundary=boundary)
         sys.stdout.buffer.write(snapshot)
         sys.stdout.buffer.flush()
     except Exception:  # fail closed; never print journal contents or path details

@@ -120,6 +120,24 @@ class HostClaimTests(unittest.TestCase):
         entries = journal.parse(raw)
         self.assertEqual([e['entry_id'] for e in host.claimed_schedules(entries, self.pin, boundary=boundary)], [new])
 
+    def test_standalone_claim_requires_stored_activation(self):
+        args = ['--decisions-dir', self.path, '--export-root', 'synthetic']
+        out = SimpleNamespace(buffer=io.BytesIO())
+        due = self.now + timedelta(minutes=30)
+        with mock.patch.object(journal, 'check_dir'), \
+             mock.patch.object(journal.snap, 'Pinner') as pinner, \
+             mock.patch.object(host, '_now', return_value=due), \
+             mock.patch.object(host.sys, 'stdout', out), \
+             mock.patch.object(host.sys, 'stderr', io.StringIO()):
+            pinner.return_value.pin.return_value = self.pin
+            self.assertEqual(host.main(args), 1)
+            self.assertFalse(any(e['action'] == host.CLAIM for e in journal.read(self.path)))
+            host.capture_activation(self.path, self.pin)
+            new = self.add_schedule('after-cutoff', self.now)
+            self.assertEqual(host.main(args), 0)
+        entries = journal.parse(out.buffer.getvalue())
+        self.assertEqual([e['target_id'] for e in entries if e['action'] == host.CLAIM], [new])
+
     def test_control_rows_are_not_applied_as_queue_decisions(self):
         self.cancel()
         other = self.add_schedule('other', self.now)
@@ -462,6 +480,8 @@ class HostClaimTests(unittest.TestCase):
             host.claim_and_snapshot(self.path, self.pin, self.now)
 
     def test_host_command_pins_and_validates_directory_before_streaming(self):
+        boundary = host.capture_activation(self.path, self.pin)
+        new = self.add_schedule('post-activation', self.now)
         self.now += timedelta(minutes=30)
         output = io.BytesIO()
         with mock.patch.object(host.sys, 'stdout', SimpleNamespace(buffer=output)), \
@@ -471,8 +491,8 @@ class HostClaimTests(unittest.TestCase):
             pinner.return_value.pin.return_value = self.pin
             self.assertEqual(host.main(['--decisions-dir', self.path, '--export-root', '/synthetic']), 0)
         check.assert_called_once_with(self.path, '/synthetic')
-        self.assertEqual([e['entry_id'] for e in host.claimed_schedules(journal.parse(output.getvalue()), self.pin)],
-                         [self.schedule])
+        self.assertEqual([e['entry_id'] for e in host.claimed_schedules(
+            journal.parse(output.getvalue()), self.pin, boundary=boundary)], [new])
 
     def test_host_command_refuses_bad_directory_without_claim(self):
         output = io.BytesIO()
