@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from campaign_tool.records import console_journal as journal, host_send_claim as host
+from campaign_tool.records import console_apply, console_journal as journal, host_send_claim as host
 
 class HostClaimTests(unittest.TestCase):
     def setUp(self):
@@ -30,6 +30,22 @@ class HostClaimTests(unittest.TestCase):
 
     def claim(self):
         return host.claim(self.path, self.pin, self.schedule, self.now)
+
+    def test_control_rows_are_not_applied_as_queue_decisions(self):
+        self.cancel()
+        other = self.add_schedule('other', self.now)
+        host.claim(self.path, self.pin, other, self.now + timedelta(minutes=30))
+        output = io.StringIO()
+        with mock.patch.object(console_apply, 'ledger', return_value=({}, {})), \
+             mock.patch.object(console_apply.aq, '_project_id', return_value=self.pin.source_project_id), \
+             mock.patch.object(console_apply, 'settle', return_value='APPLIED') as settle, \
+             mock.patch.object(console_apply, '_receipt') as receipt, \
+             mock.patch.object(console_apply.sys, 'stdout', output):
+            self.assertEqual(console_apply.main(['--project', self.path, '--from-journal',
+                                                  str(Path(self.path) / journal.FILE)]), 0)
+        self.assertEqual(settle.call_count, 2)
+        self.assertEqual(receipt.call_count, 2)
+        self.assertEqual(output.getvalue().count('SCHEDULE_CONTROL'), 2)
 
     def test_click_binds_deadline_actor_body_and_recipient_digest(self):
         row = journal.read(self.path)[0]
