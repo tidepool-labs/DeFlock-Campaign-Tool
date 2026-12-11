@@ -15,6 +15,7 @@ class ScheduledHostRunnerTests(unittest.TestCase):
         targets = {
             'scheduled-host-runner': 'scheduled_host_runner',
             'scheduled-send': 'host_scheduled_sender',
+            'scheduled-refusals': 'send_receipts',
             'scheduled-claim': 'host_send_claim',
         }
         for command, module in targets.items():

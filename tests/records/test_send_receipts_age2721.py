@@ -1,6 +1,9 @@
 """Host claim replay and crash-safe, at-most-once fake SMTP callback."""
 import concurrent.futures
+import contextlib
 import fcntl
+import io
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -163,6 +166,28 @@ class ClaimedSendReceiptsTests(unittest.TestCase):
         with self.assertRaisesRegex(send_receipts.ReceiptError, 'invalid_receipts'):
             send_receipts.read(self.project)
         self.assertEqual(self.sent, [])
+
+    def test_refusal_export_contains_only_validated_terminal_refusals(self):
+        self.claim()
+        def refused(_schedule):
+            raise ValueError('unknown')
+        send_receipts.consume(
+            self.project, journal.read(str(self.host)), self.pin, self.mailer,
+            clock=lambda: self.now, prepare=refused, deferred_errors=(ValueError,),
+            terminal_refusal=lambda _: {'reason': 'recipient_unknown', 'address': 'cc@example.invalid'})
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(send_receipts.main(['--project', str(self.project)]), 0)
+        values = json.loads(output.getvalue())
+        self.assertEqual(len(values), 1)
+        self.assertEqual(values[0]['schedule_id'], self.ident)
+        self.assertEqual(values[0]['address'], 'cc@example.invalid')
+        with (self.project / 'approvals' / send_receipts.FILE).open('ab') as stream:
+            stream.write(b'{broken')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(send_receipts.main(['--project', str(self.project)]), 1)
+        self.assertEqual(output.getvalue(), '')
 
     def test_reader_waits_for_sender_receipt_lock(self):
         send_receipts.read(self.project)

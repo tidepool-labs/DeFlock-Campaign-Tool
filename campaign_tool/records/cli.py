@@ -11,6 +11,7 @@ COMMANDS = {
     "console-export": ("console_export", "export_main"),
     "decisions-apply": ("console_apply", "main"),
     "scheduled-send": ("host_scheduled_sender", "main"),
+    "scheduled-refusals": ("send_receipts", "main"),
     "scheduled-claim": ("host_send_claim", "main"),
     "scheduled-host-runner": ("scheduled_host_runner", "main"),
     "console-import": ("console_export", "import_main"),

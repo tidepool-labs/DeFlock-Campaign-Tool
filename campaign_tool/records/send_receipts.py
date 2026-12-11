@@ -6,9 +6,11 @@ sending receipt is written before the callback, and is never retried if the
 callback or process fails. The caller must authenticate and validate the host
 journal stream and recheck the draft, recipients and approval before SMTP.
 """
+import argparse
 import fcntl
 import os
 import re
+import sys
 from datetime import datetime, timezone
 
 from . import approval_queue as aq, host_send_claim, mail_drafts
@@ -140,6 +142,24 @@ def read(project):
         for fd in (lock, directory, root):
             if fd is not None:
                 os.close(fd)
+
+
+def main(argv=None):
+    """Export only locked, validated terminal refusals for the host bridge."""
+    parser = argparse.ArgumentParser(prog='records scheduled-refusals')
+    parser.add_argument('--project', required=True)
+    args = parser.parse_args(argv)
+    try:
+        rows = read(args.project)
+        values = [row for row in rows.values() if row['state'] == 'refused']
+        output = aq._canon(values)
+        if len(output.encode('utf-8')) > MAX_BYTES:
+            raise ReceiptError('receipts_full')
+        print(output)
+        return 0
+    except Exception:
+        print('scheduled-refusals: refused or incomplete', file=sys.stderr)
+        return 1
 
 
 def consume(project, entries, pin, callback, *, clock=None, prepare=None, deferred_errors=(), terminal_refusal=None):
