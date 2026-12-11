@@ -111,6 +111,14 @@ class HostClaimTests(unittest.TestCase):
         with self.assertRaisesRegex(journal.JournalError, 'activation_invalid'):
             host.claimed_schedules(entries, self.pin, boundary=dict(boundary, count=999))
 
+    def test_snapshot_never_dispatches_an_old_claim(self):
+        due = self.now + timedelta(minutes=30)
+        host.claim(self.path, self.pin, self.schedule, due)
+        boundary = host.capture_activation(self.path, self.pin)
+        self.add_schedule('new-after-activation', self.now)
+        with self.assertRaisesRegex(journal.JournalError, 'pre_activation_claim_present'):
+            host.claim_and_snapshot(self.path, self.pin, due, boundary=boundary)
+
     def test_control_rows_are_not_applied_as_queue_decisions(self):
         self.cancel()
         other = self.add_schedule('other', self.now)

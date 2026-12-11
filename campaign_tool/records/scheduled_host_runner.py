@@ -84,7 +84,9 @@ def run(*, decisions_dir, export_root, docker, container, user, engine, python, 
         except BlockingIOError:
             return 1
         pin = journal.snap.Pinner(export_root).pin()
-        snapshot = host_send_claim.claim_and_snapshot(decisions_dir, pin, datetime.now(timezone.utc))
+        boundary = host_send_claim.read_activation(decisions_dir, pin)
+        snapshot = host_send_claim.claim_and_snapshot(decisions_dir, pin, datetime.now(timezone.utc),
+                                                      boundary=boundary)
         command = [docker, 'exec', '-i', '-u', user, '-w', engine, container, python, '-B', '-m',
                    'campaign_tool.records', 'scheduled-send', '--project', project,
                    '--config', os.path.join(project, 'approvals', 'send.json')]

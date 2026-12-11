@@ -432,7 +432,7 @@ def claim_due(directory, pin, now, *, boundary=None):
     return claimed
 
 
-def claim_and_snapshot(directory, pin, now):
+def claim_and_snapshot(directory, pin, now, *, boundary=None):
     """Claim due rows, then return a complete, validated host journal stream.
 
     The snapshot is taken under the same lock as all writers. A caller may
@@ -440,7 +440,7 @@ def claim_and_snapshot(directory, pin, now):
     tick, while a cancellation of an included claim is already impossible.
     No container, mailer or settings are accessed here.
     """
-    claim_due(directory, pin, now)
+    claim_due(directory, pin, now, boundary=boundary)
     flags = os.O_NOFOLLOW | os.O_CLOEXEC
     root = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | flags)
     try:
@@ -451,7 +451,11 @@ def claim_and_snapshot(directory, pin, now):
             if raw and not raw.endswith(b'\n'):
                 raise journal.JournalError('journal_unfinished')
             entries = journal.parse(raw)
-            claimed_schedules(entries, pin)
+            eligible = claimed_schedules(entries, pin, boundary=boundary)
+            if boundary is not None and len(eligible) != len(claimed_schedules(entries, pin)):
+                # The container currently receives the entire journal, not the
+                # boundary. Never dispatch a stream containing an old claim.
+                raise journal.JournalError('pre_activation_claim_present')
             return raw
         finally:
             os.close(lock)

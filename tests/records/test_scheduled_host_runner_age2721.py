@@ -41,6 +41,7 @@ class ScheduledHostRunnerTests(unittest.TestCase):
     def run_fake(self, *, claim=b'validated snapshot\n', result=0):
         with mock.patch.object(runner.journal, 'check_dir') as checked, \
              mock.patch.object(runner.journal.snap, 'Pinner') as pinner, \
+             mock.patch.object(runner.host_send_claim, 'read_activation', return_value={'synthetic': True}), \
              mock.patch.object(runner.host_send_claim, 'claim_and_snapshot', return_value=claim) as snapshot, \
              mock.patch.object(runner.subprocess, 'run', return_value=SimpleNamespace(returncode=result)) as execute, \
              mock.patch.object(runner, '_read_refusals', return_value=[]):
@@ -53,6 +54,7 @@ class ScheduledHostRunnerTests(unittest.TestCase):
                    'reason': 'recipient_unknown', 'address': 'cc@example.invalid'}
         with mock.patch.object(runner.journal, 'check_dir'), \
              mock.patch.object(runner.journal.snap, 'Pinner') as pinner, \
+             mock.patch.object(runner.host_send_claim, 'read_activation', return_value={'synthetic': True}), \
              mock.patch.object(runner.host_send_claim, 'claim_and_snapshot', return_value=b'journal'), \
              mock.patch.object(runner.subprocess, 'run', return_value=SimpleNamespace(returncode=1)), \
              mock.patch.object(runner, '_read_refusals', return_value=[receipt]), \
@@ -81,6 +83,7 @@ class ScheduledHostRunnerTests(unittest.TestCase):
         self.assertEqual(outcome, 0)
         checked.assert_called_once_with(str(self.directory), '/synthetic/export')
         self.assertEqual(snapshot.call_args.args[:2], (str(self.directory), 'pinned project'))
+        self.assertEqual(snapshot.call_args.kwargs['boundary'], {'synthetic': True})
         args, opts = execute.call_args
         self.assertEqual(args[0], ['/synthetic/docker', 'exec', '-i', '-u', 'records', '-w',
                                    '/synthetic/engine', 'records', '/synthetic/python', '-B', '-m',
@@ -108,8 +111,21 @@ class ScheduledHostRunnerTests(unittest.TestCase):
     def test_claim_failure_never_invokes_container(self):
         with mock.patch.object(runner.journal, 'check_dir'), \
              mock.patch.object(runner.journal.snap, 'Pinner'), \
+             mock.patch.object(runner.host_send_claim, 'read_activation', return_value={'synthetic': True}), \
              mock.patch.object(runner.host_send_claim, 'claim_and_snapshot', side_effect=ValueError('private')), \
              mock.patch.object(runner.subprocess, 'run') as execute:
             with self.assertRaises(ValueError):
                 runner.run(**self.kwargs)
+        execute.assert_not_called()
+
+    def test_missing_activation_prevents_claim_and_container_dispatch(self):
+        with mock.patch.object(runner.journal, 'check_dir'), \
+             mock.patch.object(runner.journal.snap, 'Pinner') as pinner, \
+             mock.patch.object(runner.host_send_claim, 'claim_and_snapshot') as snapshot, \
+             mock.patch.object(runner, '_read_refusals', return_value=[]), \
+             mock.patch.object(runner.subprocess, 'run') as execute:
+            pinner.return_value.pin.return_value = SimpleNamespace(source_project_id='synthetic')
+            with self.assertRaisesRegex(Exception, 'activation_invalid'):
+                runner.run(**self.kwargs)
+        snapshot.assert_not_called()
         execute.assert_not_called()
