@@ -10,7 +10,6 @@ receipts and get their own ``extract`` follow-ups. A ``digest`` follow-up
 is enqueued when any text was extracted.
 """
 import json
-from pathlib import Path
 
 from campaign_tool.records.intake import folder
 from ..loop import Result, private_dir
