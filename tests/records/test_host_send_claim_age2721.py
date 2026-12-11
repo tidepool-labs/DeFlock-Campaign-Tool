@@ -173,6 +173,21 @@ class HostClaimTests(unittest.TestCase):
         with self.assertRaisesRegex(journal.JournalError, 'refusal_conflict'):
             host.record_refusal(self.path, self.pin, {**receipt, 'address': 'other@example.invalid'})
 
+    def test_only_latest_schedule_refusal_is_shown_for_its_draft_and_project(self):
+        self.assertIsNone(host.latest_refusal(journal.read(self.path), self.pin, 'draft'))
+        self.now += timedelta(minutes=30)
+        self.claim()
+        receipt = {'schedule_id': self.schedule, 'state': 'refused',
+                   'at': '2026-12-10T00:30:01Z', 'reason': 'recipient_unknown',
+                   'address': 'cc@example.invalid'}
+        host.record_refusal(self.path, self.pin, receipt)
+        self.assertEqual(host.latest_refusal(journal.read(self.path), self.pin, 'draft'), receipt)
+        self.assertIsNone(host.latest_refusal(journal.read(self.path), self.pin, 'other'))
+        self.assertIsNone(host.latest_refusal(journal.read(self.path),
+                                              SimpleNamespace(source_project_id='other'), 'draft'))
+        self.add_schedule('draft', self.now)
+        self.assertIsNone(host.latest_refusal(journal.read(self.path), self.pin, 'draft'))
+
     def test_refusal_projection_requires_claim_and_valid_receipt(self):
         receipt = {'schedule_id': self.schedule, 'state': 'refused',
                    'at': '2026-12-10T00:30:01Z', 'reason': 'changed_since_approval'}

@@ -76,6 +76,22 @@ def refusal_value(entry):
         raise journal.JournalError('refusal_invalid') from None
 
 
+def latest_refusal(entries, pin, queue_id):
+    """Return only the latest schedule's validated, claimed refusal."""
+    schedules = [entry for entry in entries if entry.get('source_project_id') == pin.source_project_id
+                 and entry.get('action') == SCHEDULE and entry.get('target_id') == queue_id]
+    if not schedules:
+        return None
+    ident = schedules[-1]['entry_id']
+    refusals = [entry for entry in entries if entry.get('source_project_id') == pin.source_project_id
+                and entry.get('action') == REFUSAL and entry.get('target_id') == ident]
+    if not refusals:
+        return None
+    if len(refusals) != 1 or not _has(entries, CLAIM, ident) or _has(entries, CANCEL, ident):
+        raise journal.JournalError('refusal_invalid')
+    return refusal_value(refusals[0])
+
+
 def record_refusal(directory, pin, receipt):
     """Project a validated terminal receipt under the host decision lock.
 

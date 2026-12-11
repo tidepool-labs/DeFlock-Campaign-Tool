@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from . import approval_queue, console_followups, console_journal, console_layout, console_phone, console_snapshot, draft_templates, mail_drafts, mail_preview, mail_send
 from .outcomes.reading import esc
-from . import denial_log, denial_reply_check, followup_clock
+from . import denial_log, denial_reply_check, followup_clock, host_send_claim
 
 READ_ONLY = "Read-only export: decisions are unavailable here."
 EDITOR_STYLE = """
@@ -421,7 +421,7 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
 
 def render(project, row, history, preview, token, payload, send_config=None, *, run_id=None, refusal=None, source=None,
            export=None, journal=False, context=None, pending_rows=(), phone="", queue_header=None,
-           review_model=None, today=None, click_available=False):
+           review_model=None, today=None, click_available=False, schedule_refusal=None):
     from . import admin_panel as ap
 
     title = "Review: %s for %s / %s" % (row["kind"].replace("-", " "), row["agency_id"], row["request_id"])
@@ -445,6 +445,11 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     message, field_name, typed = refusal or (None, None, None)
     live = export is None or journal  # a read-only export (no journal) renders no form
     out = ["<h1>%s</h1><p role=\"status\">%s%s</p>" % (esc(title), status, pending_note(row))]
+    if schedule_refusal:
+        reason = schedule_refusal['reason']
+        detail = ('Recipient unknown: ' + schedule_refusal['address'] if reason == 'recipient_unknown'
+                  else 'Changed since approval')
+        out.append('<p role="alert">%s. Nothing was sent; edit and approve again.</p>' % esc(detail))
     if simple:
         out.append('<p>%s</p>' % esc(correspondence_subtitle(row, review_model, today, agency)))
         out.append(correspondence_calendar(messages, today))
@@ -755,13 +760,15 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
             from . import console_board
             review_model = console_board.load(project, options["run_id"])
             today = ap.parse_as_of(options.get("as_of"))[0].astimezone(ZoneInfo(mail_send.TZ)).date()
+        schedule_refusal = (host_send_claim.latest_refusal(console_journal.read(handler.server.decisions_dir), pin, ident)
+                            if journal and pin is not None else None)
         page = render(project, row, history, preview, handler.csrf_token(), payload,
                       options.get("send_config"), run_id=options["run_id"], refusal=refusal, source=source, export=pin,
                       journal=journal, context=context, pending_rows=rows.values(), phone=phone, queue_header=queue_header,
                       review_model=review_model, today=today,
-                      click_available=journal and handler.server.access_keys is not None)
+                      click_available=journal and handler.server.access_keys is not None, schedule_refusal=schedule_refusal)
     except (approval_queue.ApprovalQueueError, mail_send.MailSendError, mail_drafts.MailDraftError,
-            OSError, ValueError, KeyError, TypeError):
+            console_journal.JournalError, OSError, ValueError, KeyError, TypeError):
         handler._fail(503)
         return True
     handler._send(status, page)

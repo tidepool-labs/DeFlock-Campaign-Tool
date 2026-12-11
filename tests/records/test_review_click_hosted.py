@@ -2,14 +2,31 @@
 import contextlib
 import io
 import json
+from unittest import mock
 
-from campaign_tool.records import draft_import
+from campaign_tool.records import draft_import, host_send_claim
 from tests.records.test_draft_import import document
 from tests.records.test_console_hosted_decisions import HostedDecisions
 from tests.records.test_console_model import RUN
 
 
 class HostedClickTests(HostedDecisions):
+    def test_terminal_schedule_refusal_is_visible_on_review_page(self):
+        path = self.tmp / 'synthetic-refusal.json'
+        path.write_text(json.dumps(document()), encoding='utf-8')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(draft_import.main(['--project', str(self.live), '--file', str(path), '--apply']), 0)
+        ident = json.loads(output.getvalue())['id']
+        self.make_export()
+        self.up()
+        refusal = {'reason': 'recipient_unknown', 'address': 'cc@agency.example'}
+        with mock.patch.object(host_send_claim, 'latest_refusal', return_value=refusal):
+            status, _, page = self.public('GET', '/review?id=' + ident, self.key.token())
+        self.assertEqual(status, 200)
+        self.assertIn('cc@agency.example', page)
+        self.assertIn('edit and approve again', page.lower())
+
     def test_cc_is_visible_on_hosted_review_before_click(self):
         doc = document()
         doc['envelope']['cc'] = ['copy@agency.example']
