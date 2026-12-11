@@ -93,6 +93,28 @@ def bounce_eml(uid):
             "--r%d--\r\n" % ((uid,) * 12)).encode()
 
 
+def report_with_attachment_eml(uid, report_type):
+    """multipart/report whose readable part is followed by an agency PDF attachment: not a
+    validated bounce/read receipt, so it must keep blocking whatever its report-type says."""
+    return ("From: clerk@agency.example.invalid\r\nTo: records@adopt.example.invalid\r\n"
+            "Subject: synthetic report %d\r\nMessage-ID: <rep-%d@agency.example.invalid>\r\n"
+            "MIME-Version: 1.0\r\n"
+            "Content-Type: multipart/report; report-type=%s; boundary=\"r%d\"\r\n\r\n"
+            "--r%d\r\nContent-Type: multipart/alternative; boundary=\"a%d\"\r\n\r\n"
+            "--a%d\r\nContent-Type: text/plain\r\n\r\nRecords attached.\r\n"
+            "--a%d\r\nContent-Type: text/html\r\n\r\n<p>Records attached.</p>\r\n"
+            "--a%d--\r\n"
+            "--r%d\r\nContent-Type: message/delivery-status\r\n\r\n"
+            "Reporting-MTA: dns;agency.example.invalid\r\n\r\n"
+            "Final-Recipient: rfc822;records@adopt.example.invalid\r\nAction: delivered\r\n"
+            "Status: 2.0.0\r\n\r\n"
+            "--r%d\r\nContent-Type: application/pdf\r\n"
+            "Content-Disposition: attachment; filename=\"records.pdf\"\r\n"
+            "Content-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n"
+            "--r%d--\r\n" % (uid, uid, report_type, uid, uid, uid, uid, uid, uid, uid,
+                             uid, uid)).encode()
+
+
 def two_inline_bodies_eml(uid):
     """multipart/mixed with two unnamed inline text parts: the second body is ambiguous."""
     return ("From: clerk@agency.example.invalid\r\nTo: records@adopt.example.invalid\r\n"
@@ -322,6 +344,24 @@ class CodedGapTests(unittest.TestCase):
         self.assertEqual((code, applied["adopted_messages"], applied["failures"]), (0, 1, {}))
         self.assertEqual(applied["after"]["unaccepted_coded_gaps"], {})
         self.assert_not_passed_to_backend(path, receipt)
+
+    def test_report_that_is_not_a_validated_bounce_still_blocks(self):
+        # Only a structurally valid delivery/read report is the accepted class: another
+        # report-type, or a delivery-status report carrying an agency attachment, keeps
+        # its blocking code and is never adopted while the run looks green.
+        for uid, report_type in ((80, "x-agency-records"), (81, "delivery-status")):
+            with self.subTest(report_type=report_type):
+                raw = report_with_attachment_eml(uid, report_type)
+                self.assertFalse(mail_adoption._is_delivery_report(raw))
+                path, receipt = raw_receipt(self.export, raw, uid=uid)
+                dry = self.adopt()
+                self.assertEqual(dry["unaccepted_coded_gaps"], {"ambiguous_inline_body_part": 1})
+                self.assertNotIn("delivery_status_report", dry["coded_gaps"])
+                self.assertTrue(mail_adoption.blocking(dry))
+                code, _ = self.cli()
+                self.assertEqual(code, 3)
+                self.assert_not_passed_to_backend(path, receipt)
+                path.unlink()
 
     def test_ambiguous_body_outside_a_delivery_report_still_blocks(self):
         path, receipt = raw_receipt(self.export, two_inline_bodies_eml(70), uid=70)

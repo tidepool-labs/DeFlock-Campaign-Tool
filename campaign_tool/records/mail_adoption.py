@@ -49,7 +49,8 @@ import argparse
 from collections import Counter
 import contextlib
 from email import policy as email_policy
-from email.parser import BytesHeaderParser
+from email.parser import BytesParser
+from email.utils import collapse_rfc2231_value
 import hashlib
 import json
 import os
@@ -272,10 +273,50 @@ def mime_precheck(item, mail_root, output):
     return None
 
 
+# report-type -> the machine-readable second part it requires (RFC 3464, RFC 8098, RFC 6533).
+_REPORT_STATUS_TYPES = {
+    "delivery-status": frozenset({"message/delivery-status", "message/global-delivery-status"}),
+    "disposition-notification": frozenset({"message/disposition-notification",
+                                           "message/global-disposition-notification"}),
+}
+_RETURNED_TYPES = frozenset({"message/rfc822", "text/rfc822-headers",
+                             "message/global", "message/global-headers"})
+
+
 def _is_delivery_report(raw):
-    """True when the top-level Content-Type of the EML header block is multipart/report."""
-    header = BytesHeaderParser(policy=email_policy.compat32).parsebytes(raw)
-    return header.get_content_type() == "multipart/report"
+    """True only for a structurally valid RFC 6522 bounce or read receipt.
+
+    Top level multipart/report with report-type delivery-status or
+    disposition-notification and exactly: a readable part (text/*, or a
+    multipart/alternative of text/* only), the matching status part, and at
+    most one returned-message part. No part anywhere (the returned message
+    included) may carry a filename or an attachment disposition, and parse
+    defects fail closed. Any other report keeps its blocking code.
+    """
+    message = BytesParser(policy=email_policy.compat32).parsebytes(raw)
+    if message.get_content_type() != "multipart/report" or message.defects:
+        return False
+    report_type = message.get_param("report-type")
+    report_type = collapse_rfc2231_value(report_type).lower() if report_type else ""
+    status_types = _REPORT_STATUS_TYPES.get(report_type)
+    parts = message.get_payload()
+    if not status_types or not isinstance(parts, list) or len(parts) not in (2, 3):
+        return False
+    readable, status, *returned = parts
+    if readable.get_content_type() == "multipart/alternative":
+        texts = readable.get_payload()
+        if not isinstance(texts, list) or not texts or any(
+                part.get_content_maintype() != "text" for part in texts):
+            return False
+    elif readable.get_content_maintype() != "text":
+        return False
+    if status.get_content_type() not in status_types:
+        return False
+    if returned and returned[0].get_content_type() not in _RETURNED_TYPES:
+        return False
+    return not any(part.defects or part.get_filename() is not None
+                   or part.get_content_disposition() == "attachment"
+                   for part in message.walk())
 
 
 def _sidecar_keys(path):
