@@ -157,18 +157,17 @@ describe("publish_finding executor", () => {
     const again = await executeAction(repo, env as Env, card.action_id, ORG, buildExecutors());
     expect(again.provider_receipt).toBe(done.provider_receipt);
     expect((await repo.publications()).filter((p) => p.finding_id === f.finding_id).length).toBe(1);
-    // deploy refuses while the build job is not done, then flips the version once it is
-    await approveAction(repo, deploy!.action_id, ORG);
-    let dep = await executeAction(repo, env as Env, deploy!.action_id, ORG, buildExecutors());
-    expect(dep.error).toMatch(/^build_not_done: /);
+    // The same card stays proposed until the completed file set is available for review.
+    await expect(approveAction(repo, deploy!.action_id, ORG)).rejects.toThrow(/completed build/);
+    expect((await repo.action(deploy!.action_id))?.state).toBe("proposed");
     await repo.leaseJob(60);
     const digest = await stageIndex(repo, receipt.site_version);
     await repo.db.prepare("UPDATE job SET state = 'done', leased_until = NULL, outputs_json = ? WHERE job_id = ?")
       .bind(JSON.stringify({ version: receipt.site_version, build_job_id: build!.job_id, manifest_sha256: digest,
         input_manifest_sha256: JSON.parse(build!.inputs_json).manifest.manifest_sha256 }), build!.job_id).run();
-    const { row: deploy2 } = await repo.propose("deploy_site", null, { site_version: receipt.site_version, build_job_id: build!.job_id }, "deploy-retry-" + f.finding_id, ORG.email);
-    await approveAction(repo, deploy2.action_id, ORG);
-    dep = await executeAction(repo, env as Env, deploy2.action_id, ORG, buildExecutors());
+    const approved = await approveAction(repo, deploy!.action_id, ORG, { bucket: env.PUBLIC_BUCKET, digest });
+    expect(JSON.parse(approved.proposal_json).manifest_sha256).toBe(digest);
+    const dep = await executeAction(repo, env as Env, deploy!.action_id, ORG, buildExecutors());
     expect(dep.state).toBe("executed");
     expect(await repo.setting("site_version")).toBe(receipt.site_version);
     expect((await repo.publicationForFinding(f.finding_id))!.deploy_receipt).toContain(receipt.site_version);

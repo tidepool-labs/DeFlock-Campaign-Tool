@@ -133,16 +133,16 @@ describe("failed cards and the newsletter", () => {
 describe("deploy_site stamping", () => {
   it("stamps only publications carried by the deployed build's manifest", async () => {
     const repo = await seedCampaign();
-    const stale = await repo.enqueueJob("build_site", "audit-build-1", { site_version: "v-stale", manifest: { findings: [{ id: "fnd_in_version" }] } });
+    const stale = await repo.enqueueJob("build_site", "audit-build-1", { site_version: "v-stale", manifest: { manifest_sha256: "e".repeat(64), findings: [{ id: "fnd_in_version" }] } });
     const digest = await stageIndex(repo, "v-stale");
     await repo.db.prepare("UPDATE job SET state = 'done', outputs_json = ? WHERE job_id = ?")
-      .bind(JSON.stringify({ version: "v-stale", build_job_id: stale.row.job_id, manifest_sha256: digest }), stale.row.job_id).run();
+      .bind(JSON.stringify({ version: "v-stale", build_job_id: stale.row.job_id, input_manifest_sha256: "e".repeat(64), manifest_sha256: digest }), stale.row.job_id).run();
     await repo.createFinding({ finding_id: "fnd_in_version", author: ORG.email, classification: "documented_fact", confidence: "verified", summary: "in", finding_json: "{}", content_sha256: "a".repeat(64), state: "published" });
     await repo.createFinding({ finding_id: "fnd_later", author: ORG.email, classification: "documented_fact", confidence: "verified", summary: "later", finding_json: "{}", content_sha256: "b".repeat(64), state: "published" });
     const inVersion = await repo.createPublication({ publication_id: "pub_audit_in_version", finding_id: "fnd_in_version", path: "/findings/in.html", content_sha256: "a".repeat(64), published_at: "2026-09-01T00:00:00Z", published_by: ORG.email, deploy_receipt: null });
     const later = await repo.createPublication({ publication_id: "pub_audit_later", finding_id: "fnd_later", path: "/findings/later.html", content_sha256: "b".repeat(64), published_at: "2026-09-02T00:00:00Z", published_by: ORG.email, deploy_receipt: null });
     const { row } = await repo.propose("deploy_site", null, { site_version: "v-stale", build_job_id: stale.row.job_id }, "audit-deploy-1", ORG.email);
-    await approveAction(repo, row.action_id, ORG);
+    await approveAction(repo, row.action_id, ORG, { bucket: env.PUBLIC_BUCKET, digest });
     expect((await executeAction(repo, env as Env, row.action_id, ORG)).state).toBe("executed");
     expect((await repo.publication(inVersion.publication_id))!.deploy_receipt).toContain("v-stale");
     expect((await repo.publication(later.publication_id))!.deploy_receipt).toBeNull();

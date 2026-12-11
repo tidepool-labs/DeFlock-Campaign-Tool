@@ -10,6 +10,8 @@ import { nowIso } from "@deflock/shared/ids";
 import type { AccessIdentity } from "./auth.ts";
 import { executionClaimId, requiresDeliveryReconciliation, requiresExecutionQuiescence, type ActionKind, type ExternalActionRow, type Repo } from "./db.ts";
 import type { Env } from "./env.ts";
+import { buildBacked, completedBuild } from "./executors/deploy_site.ts";
+import { stagedSiteMatches } from "./site_artifacts.ts";
 import { defaultExecutors, ExecutorFailure, type ActionExecutor } from "./executors/index.ts";
 
 export { defaultExecutors, deploySiteExecutor, ExecutorFailure } from "./executors/index.ts";
@@ -24,12 +26,24 @@ export class ApprovalError extends Error {
   }
 }
 
-export async function approveAction(repo: Repo, actionId: string, identity: AccessIdentity): Promise<ExternalActionRow> {
+export async function approveAction(repo: Repo, actionId: string, identity: AccessIdentity,
+                                    review?: { bucket: R2Bucket; digest: unknown }): Promise<ExternalActionRow> {
   if (!identity?.email) throw new ApprovalError("approval requires an authenticated identity", 401);
   const action = await repo.action(actionId);
   if (!action) throw new ApprovalError("unknown action", 404);
   if (action.state !== "proposed") throw new ApprovalError(`action is ${action.state}, not proposed`);
   let proposal = action.proposal_json;
+  if (action.kind === "deploy_site") {
+    const fields = JSON.parse(proposal) as Record<string, unknown>;
+    if (buildBacked(action, fields)) {
+      const build = await completedBuild(repo, action, fields);
+      if (!build || !review || review.digest !== build.digest ||
+          !await stagedSiteMatches(review.bucket, build.version, build.digest)) {
+        throw new ApprovalError("inspect the completed build and its current file digest before approving");
+      }
+      proposal = JSON.stringify({ ...fields, manifest_sha256: build.digest });
+    }
+  }
   if ((action.kind === "send_request" || action.kind === "send_followup") && action.subject_id) {
     const request = await repo.request(action.subject_id);
     if (request) proposal = JSON.stringify({ ...JSON.parse(proposal), outbox_binding: {

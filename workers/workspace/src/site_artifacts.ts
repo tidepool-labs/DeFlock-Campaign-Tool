@@ -70,7 +70,16 @@ export async function stagedDigest(PUBLIC_BUCKET: R2Bucket, version: string): Pr
   return manifest.files["index.html"] ? digest(manifest.files) : null;
 }
 
-export async function sealSite(PUBLIC_BUCKET: R2Bucket, version: string, expected: unknown): Promise<boolean> {
+export function sealSite(bucket: R2Bucket, version: string, expected: unknown): Promise<boolean> {
+  return checkSite(bucket, version, expected, true);
+}
+
+/** Read-only during approval. Only execution may seal the manifest generation. */
+export function stagedSiteMatches(bucket: R2Bucket, version: string, expected: string): Promise<boolean> {
+  return checkSite(bucket, version, expected, false);
+}
+
+async function checkSite(PUBLIC_BUCKET: R2Bucket, version: string, expected: unknown, seal: boolean): Promise<boolean> {
   if (typeof expected !== "string" || !HEX64.test(expected)) return false;
   const { manifest, etag } = await readManifest(PUBLIC_BUCKET, version);
   if (!etag || !manifest.files["index.html"] || await digest(manifest.files) !== expected) return false;
@@ -86,7 +95,7 @@ export async function sealSite(PUBLIC_BUCKET: R2Bucket, version: string, expecte
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor);
   if (missing.size) return false;
-  if (manifest.sealed) return true;
+  if (!seal || manifest.sealed) return true;
   return !!await PUBLIC_BUCKET.put(manifestKey(version), JSON.stringify({ ...manifest, sealed: true }), {
     onlyIf: { etagMatches: etag },
   });
