@@ -1,5 +1,6 @@
 """Host runner streams only claimed journal snapshots to a fake container."""
 import fcntl
+import json
 import os
 import subprocess
 import unittest
@@ -41,10 +42,39 @@ class ScheduledHostRunnerTests(unittest.TestCase):
         with mock.patch.object(runner.journal, 'check_dir') as checked, \
              mock.patch.object(runner.journal.snap, 'Pinner') as pinner, \
              mock.patch.object(runner.host_send_claim, 'claim_and_snapshot', return_value=claim) as snapshot, \
-             mock.patch.object(runner.subprocess, 'run', return_value=SimpleNamespace(returncode=result)) as execute:
+             mock.patch.object(runner.subprocess, 'run', return_value=SimpleNamespace(returncode=result)) as execute, \
+             mock.patch.object(runner, '_read_refusals', return_value=[]):
             pinner.return_value.pin.return_value = 'pinned project'
             outcome = runner.run(**self.kwargs)
         return outcome, checked, snapshot, execute
+
+    def test_persisted_refusals_project_even_when_sender_reports_failure(self):
+        receipt = {'schedule_id': 'a' * 64, 'state': 'refused', 'at': '2026-12-11T00:00:00Z',
+                   'reason': 'recipient_unknown', 'address': 'cc@example.invalid'}
+        with mock.patch.object(runner.journal, 'check_dir'), \
+             mock.patch.object(runner.journal.snap, 'Pinner') as pinner, \
+             mock.patch.object(runner.host_send_claim, 'claim_and_snapshot', return_value=b'journal'), \
+             mock.patch.object(runner.subprocess, 'run', return_value=SimpleNamespace(returncode=1)), \
+             mock.patch.object(runner, '_read_refusals', return_value=[receipt]), \
+             mock.patch.object(runner.host_send_claim, 'record_refusal') as project:
+            pinner.return_value.pin.return_value = 'pin'
+            self.assertEqual(runner.run(**self.kwargs), 1)
+            project.assert_called_once_with(str(self.directory), 'pin', receipt)
+
+    def test_refusal_output_must_be_a_valid_array_of_terminal_receipts(self):
+        receipt = {'schedule_id': 'a' * 64, 'state': 'refused', 'at': '2026-12-11T00:00:00Z',
+                   'reason': 'changed_since_approval'}
+        self.assertEqual(runner._parse_refusals(json.dumps([receipt]).encode()), [receipt])
+        for value in ({}, [receipt, receipt], [{'state': 'sending'}], 'private'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                runner._parse_refusals(json.dumps(value).encode())
+
+    def test_bounded_read_rejects_bad_or_failed_container_output(self):
+        self.assertEqual(runner._read_refusals(['/usr/bin/printf', '[]']), [])
+        with self.assertRaises(ValueError):
+            runner._read_refusals(['/usr/bin/false'])
+        with mock.patch.object(runner.send_receipts, 'MAX_BYTES', 4), self.assertRaises(ValueError):
+            runner._read_refusals(['/usr/bin/printf', '12345'])
 
     def test_snapshot_streamed_to_exact_existing_sender(self):
         outcome, checked, snapshot, execute = self.run_fake()
