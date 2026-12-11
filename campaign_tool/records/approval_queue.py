@@ -91,6 +91,11 @@ APPROVED_DRAFTS = {
 }
 
 
+# Committed and visible, but the directory sync after the commit failed (durability uncertain): not a no-write refusal
+# and not ordinary success. Callers report it and stop dependent actions; a later read shows what survived.
+UNSYNCED = "queue_unsynced"
+
+
 class ApprovalQueueError(Exception):
     def __init__(self, code):
         super().__init__(code)
@@ -276,19 +281,65 @@ def _check_append_capacity(journal_size, data):
     _need(journal_size + len(data) <= MAX_JOURNAL, "queue_invalid")
 
 
-def _write_all(fd, data, size):
-    """Append ``data`` to the journal open on ``fd`` (``size`` bytes long, exclusive lock held) and sync it, all or
-    nothing: a short write, a later write error or a failed sync truncates the journal back to ``size`` (its last
-    committed state; nobody else appends under the lock), so no partial batch or torn line remains. Re-raises."""
+def _append_atomic(dir_fd, name, data, cap):
+    """Append ``data`` to the journal ``name`` in ``dir_fd`` (exclusive lock held) in one atomic step, never writing the
+    journal in place: its bytes plus ``data`` go to a fresh private temp file, which is synced and renamed over it, then
+    the directory is synced. A failed write, sync or rename, a failed cleanup or a crash at any point leaves the old
+    journal or the new one whole, never a partial batch or torn line, with nothing to roll back; a leftover temp file
+    is never read and the next append replaces it. Past ``cap``: queue_invalid, nothing written. Raises OSError only
+    before the rename (nothing written). After the rename the batch is committed and visible; if the directory sync
+    then fails it raises ``queue_unsynced``: committed, but a crash could still bring back the old journal, so the
+    caller reports that outcome and takes no dependent action (never ordinary success, never a no-write refusal).
+    Later sessions, in any process, act on it only after their own directory sync succeeds (``_confirm_durable``)."""
+    tmp = "." + name + ".tmp"
+    fd = _open_file(dir_fd, name, os.O_RDONLY, write=True)
+    old = b""
+    if fd is not None:
+        try:
+            old = _read_capped(fd, cap)
+        finally:
+            os.close(fd)
+    _need(len(old) + len(data) <= cap, "queue_invalid")
     try:
-        view = memoryview(data)
-        while view:
-            view = view[os.write(fd, view):]
-        os.fsync(fd)
-    except OSError:
-        os.ftruncate(fd, size)
-        os.fsync(fd)
+        os.unlink(tmp, dir_fd=dir_fd)  # left by an interrupted append; never read
+    except FileNotFoundError:
+        pass
+    fd = _open_file(dir_fd, tmp, os.O_WRONLY, create=True, write=True)
+    if fd is None:
+        raise ApprovalQueueError("queue_io")  # the directory vanished under the lock
+    try:
+        try:
+            view = memoryview(old + data)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=dir_fd)
+        except OSError:
+            pass  # harmless: never read, replaced by the next append
         raise
+    # The rename is the commit point: from here every reader sees the whole new batch, so nothing below may report a
+    # no-write refusal. The directory sync hardens the commit against a crash. If it fails, the batch is committed but
+    # not durable (a crash can bring back the whole old journal, never a partial batch): a distinct outcome.
+    try:
+        os.fsync(dir_fd)
+    except OSError as error:
+        raise ApprovalQueueError(UNSYNCED) from error
+
+
+def _confirm_durable(dir_fd):
+    """Durability barrier, run by every session on the approvals directory once its lock is held, before it reads.
+    A batch an earlier append committed but could not sync (queue_unsynced) is visible yet may not survive a crash;
+    a successful directory sync makes everything visible durable, so nothing (an approval, a placement, a send) acts
+    on unconfirmed state, in this process or a later one. A failed sync is ``queue_io``: this session wrote nothing."""
+    try:
+        os.fsync(dir_fd)
+    except OSError as error:
+        raise ApprovalQueueError("queue_io") from error
 
 
 class _Store:
@@ -309,6 +360,7 @@ class _Store:
             self.lock_fd = _lock(self.dir_fd, self.write)
             if self.lock_fd is not None:
                 self.fds.append(self.lock_fd)
+            _confirm_durable(self.dir_fd)
             return self
         except BaseException:
             self.__exit__()
@@ -341,19 +393,10 @@ class _Store:
 
     def append(self, events):
         data = _batch_append_bytes(events)
-        fd = _open_file(self.dir_fd, "queue.jsonl", os.O_WRONLY | os.O_APPEND, write=True)
-        if fd is None:
-            fd = _open_file(self.dir_fd, "queue.jsonl", os.O_WRONLY | os.O_APPEND, create=True, write=True)
-            if fd is None:
-                raise ApprovalQueueError("queue_io")  # the journal vanished under the lock
         try:
-            size = os.fstat(fd).st_size
-            _check_append_capacity(size, data)
-            _write_all(fd, data, size)
+            _append_atomic(self.dir_fd, "queue.jsonl", data, MAX_JOURNAL)  # the whole batch or nothing
         except OSError as error:
             raise ApprovalQueueError("queue_io") from error
-        finally:
-            os.close(fd)
 
 
 # ---- event fold ----------------------------------------------------------------------------
@@ -875,7 +918,8 @@ def delegate_drafts(root, reference, actor):
     this reference; otherwise (an edit, a rejection, a missing or duplicate row) nothing is written. Each approval is an
     ``approve`` event with an empty signature and a proof naming the reference and the payload digest, which the fold
     re-derives from the row (an older reader sees an unverified approval). Nothing is sent: mail_send still needs G's
-    outbox signature. An exact replay approves nothing. Returns the number approved now."""
+    outbox signature. An exact replay approves nothing. Returns the number approved now; a failed directory sync after
+    the batch is committed raises ``queue_unsynced`` (approved and visible, not yet durable: place nothing yet)."""
     label = _label(actor)
     pinned = APPROVED_DRAFTS.get(reference) if isinstance(reference, str) else None
     _need(pinned is not None, "delegation_unapproved")

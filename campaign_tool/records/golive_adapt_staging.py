@@ -1,19 +1,22 @@
-"""Derive stage 17 (packets to website staging) live evidence from one staged-and-withdrawn proposal.
+"""Derive stage 17 (packets to website staging) live evidence from one proposal published to staging.
 
-A proposal counts only when the processing ledger's ``staging_journal`` and the real staging target agree that it was
-published to STAGING under ``publish.publish``'s own approval check and then withdrawn again by ``publish.rollback``:
+The first real staging publish is the proof (G's LEAN PROOF, 12-10): no publish-then-withdraw drill is required, and
+``publish.rollback`` stays the undo. A proposal counts only when the processing ledger's ``staging_journal`` and the real
+staging target agree that it was published to STAGING under ``publish.publish``'s own approval check:
 
 * a complete publish (or correct) journal row whose release manifest and content on disk match the journal bytes and whose
   ``authority`` block carries all four digests, with ``approved_content_sha256`` equal to the released ``content_sha256``;
-* a LATER complete rollback row for the same proposal (action rollback, ``previous_version`` = that publish version, no
-  content) whose release manifest matches the journal;
-* ``current.json`` equal to the newest complete journal row's ``after_current`` for that target, the proposal absent from
-  ``proposals`` and listed in ``withdrawn`` with that rollback version, and no ``content/<id>.md``.
+* ``current.json`` equal to the newest complete journal row's ``after_current`` for that target, and either
+  - the proposal still served: listed in ``proposals`` with that publish version and content digest, not in ``withdrawn``,
+    and ``content/<id>.md`` holding exactly the released bytes; or
+  - the proposal withdrawn by a LATER complete rollback row (action rollback, ``previous_version`` = that publish version,
+    no content) whose release manifest matches the journal: absent from ``proposals``, listed in ``withdrawn`` with that
+    rollback version, and no ``content/<id>.md``.
 
 Refusals (exit 2, no row): STAGING_EVIDENCE_SANDBOX (a rehearsal-sandbox marker on the root, the staging target or an
 ancestor), STAGING_INPUTS_UNAVAILABLE (unreadable ledger, journal table or files), STAGING_NOT_PUBLISHED (no complete publish
-row), STAGING_AUTHORITY_UNBOUND, STAGING_RELEASE_CHANGED (release or current bytes differ from the journal),
-STAGING_WITHDRAWAL_UNTESTED (no later verified rollback, or current.json still lists the proposal).
+row), STAGING_AUTHORITY_UNBOUND, STAGING_RELEASE_CHANGED (release, current or served bytes differ from the journal),
+STAGING_WITHDRAWAL_UNTESTED (a verified rollback, but current.json still serves the proposal).
 
 Read-only: the ledger is opened read-only and only ``publish``'s reading helpers are used; nothing is approved, staged,
 created, recovered or published. Output carries ids and digests only, never packet text or paths.
@@ -101,18 +104,17 @@ def _journal(ledger, target, proposal_id):
             withdrawal = ("rollback", pub["version"], None)
             rollback = next((r for r in rows if r["seq"] > pub["seq"] and r["content"] is None and withdrawal == tuple(
                 _manifest(r["manifest"]).get(k) for k in ("action", "previous_version", "content_sha256"))), None)
-            if rollback is None:
-                raise Refused(WITHDRAWAL_UNTESTED)
-            _released(con, target, proposal_id, rollback["version"])
+            if rollback is not None:
+                _released(con, target, proposal_id, rollback["version"])
     except Refused:
         raise
     except (OSError, ValueError, sqlite3.Error):
         raise Refused(UNAVAILABLE) from None
-    return manifest, authority, pub["version"], rollback["version"], newest[0]
+    return manifest, authority, pub["version"], rollback and rollback["version"], newest[0]
 
 
 def assess(root, staging, proposal_id, now):
-    """Return (row, counts) for one proposal staged and withdrawn again on ``staging``, else raise Refused."""
+    """Return (row, counts) for one proposal published to ``staging`` (served or withdrawn), else raise Refused."""
     now = (now if now.tzinfo else now.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
     root = Path(os.path.abspath(root))
     target = Path(os.path.abspath(staging))  # publish journals str(abspath) of the staging target
@@ -136,12 +138,20 @@ def assess(root, staging, proposal_id, now):
         current = json.loads(current_raw)
     except ValueError:
         raise Refused(RELEASE_CHANGED) from None
-    withdrawn = (current.get("withdrawn") or {}).get(proposal_id) if isinstance(current, dict) else None
-    if (not isinstance(current, dict) or proposal_id in (current.get("proposals") or {})
-            or not isinstance(withdrawn, dict) or withdrawn.get("version") != rollback_version
-            or _read(target / "content" / (proposal_id + ".md")) is not None):
-        raise Refused(WITHDRAWAL_UNTESTED)
+    if not isinstance(current, dict):
+        raise Refused(RELEASE_CHANGED)
     content_sha256 = manifest["content_sha256"]
+    served, withdrawn = (table.get(proposal_id) if isinstance(table := current.get(key), dict) else None
+                         for key in ("proposals", "withdrawn"))
+    actual = _read(target / "content" / (proposal_id + ".md"))
+    if rollback_version is None:
+        if (not isinstance(served, dict) or served.get("version") != publish_version
+                or served.get("content_sha256") != content_sha256 or withdrawn is not None
+                or actual is None or _sha(actual) != content_sha256):
+            raise Refused(RELEASE_CHANGED)
+    elif served is not None or not isinstance(withdrawn, dict) or withdrawn.get("version") != rollback_version \
+            or actual is not None:
+        raise Refused(WITHDRAWAL_UNTESTED)
     binding = {"proposal_id": proposal_id, "target_sha256": _sha(str(target).encode("utf-8")),
                "publish_version": publish_version, "content_sha256": content_sha256, "authority": authority,
                "rollback_version": rollback_version, "current_sha256": _sha(current_raw)}
@@ -157,7 +167,7 @@ def assess(root, staging, proposal_id, now):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Derive stage 17 live evidence from one staged-and-withdrawn proposal.",
+    parser = argparse.ArgumentParser(description="Derive stage 17 live evidence from one proposal published to staging.",
                                      allow_abbrev=False)
     parser.add_argument("--root", type=Path, required=True, help="the processing root (with ledger.sqlite)")
     parser.add_argument("--staging", type=Path, required=True, help="the staging target the proposal was published to")

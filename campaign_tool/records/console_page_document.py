@@ -20,7 +20,8 @@ TOPIC = re.compile(r"[A-Za-z0-9][A-Za-z0-9 &'(),_-]{0,119}")
 FULL_HASH = re.compile(r"[0-9a-f]{64}", re.I)
 OCR_METHODS = (OCR_METHOD, VISION_METHOD, "ocrmypdf", "tesseract")
 NATIVE_METHODS = ("legacy-intake:pdf", "pypdf")
-OCR_REVIEW = {"pending": "Awaiting review", "confirmed": "Confirmed", "rejected": "Rejected; not ready"}
+OCR_REVIEW = {"pending": "Awaiting review", "confirmed": "Confirmed", "rejected": "Rejected; not ready",
+              "corrected": "Model-corrected (G-authorized 12-10)"}  # AGE-2758: console_ocr's state of a corrected page
 FINDING_STATES = {"unreviewed": "Unreviewed", "approved": "Approved", "rejected": "Rejected", "deferred": "Deferred"}
 TEXT_ROUTES = {"awaiting_ocr": "Awaiting OCR", "waiting": "Awaiting extraction", "could_not_be_read": "Read error",
                "ocr_unreviewed": "OCR — awaiting visual review", "ocr_flagged": "OCR — usable with a review flag"}
@@ -64,11 +65,12 @@ def _live_ocr_rows(project, digest, pages):
             for page, method, status, reason, flagged, confidence, derivative in pages
             if _ocr_text(method, status, reason) and flagged == 1]
     if rows:
+        reviews = Path(project) / "ocr-review-v1" / "reviews.jsonl"
         done = {ocr_review.binding(r): r["decision"]
-                for r in ocr_review.read_reviews(Path(project) / "ocr-review-v1" / "reviews.jsonl")
-                if r["original_sha256"] == digest}
+                for r in ocr_review.read_reviews(reviews) if r["original_sha256"] == digest}
+        fixed = {ocr_review.binding(r) for r in ocr_review.read_corrections(reviews)}  # AGE-2758, as console_ocr
         for row in rows:
-            row["state"] = done.get(ocr_review.binding(row), "pending")
+            row["state"] = done.get(ocr_review.binding(row), "corrected" if ocr_review.binding(row) in fixed else "pending")
     return {"rows": rows, "truncated": False}
 
 

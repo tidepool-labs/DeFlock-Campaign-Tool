@@ -274,7 +274,8 @@ def find_thread(project, item_id, *, strict=False):
 # ---- private journal -----------------------------------------------------------------------
 
 def _mapped(error):
-    code = {"queue_busy": "journal_busy", "queue_io": "journal_io"}.get(error.code, "journal_invalid")
+    code = {"queue_busy": "journal_busy", "queue_io": "journal_io",
+            approval_queue.UNSYNCED: "journal_unsynced"}.get(error.code, "journal_invalid")
     return MailDraftError(code)
 
 
@@ -295,6 +296,7 @@ class _Journal:
                 lock = self._lock()
                 if lock is not None:
                     self.fds.append(lock)
+                approval_queue._confirm_durable(self.dir_fd)  # never place on a queue or journal not yet on disk
             return self
         except approval_queue.ApprovalQueueError as error:
             self.__exit__()
@@ -378,19 +380,11 @@ class _Journal:
     def append(self, rows):
         data = b"".join((approval_queue._canon(r) + "\n").encode("utf-8") for r in rows)
         try:
-            fd = approval_queue._open_file(self.dir_fd, JOURNAL, os.O_WRONLY | os.O_APPEND)
-            if fd is None:
-                fd = approval_queue._open_file(self.dir_fd, JOURNAL, os.O_WRONLY | os.O_APPEND, create=True)
+            approval_queue._append_atomic(self.dir_fd, JOURNAL, data, MAX_JOURNAL)  # whole or nothing, as the queue
         except approval_queue.ApprovalQueueError as error:
             raise _mapped(error) from None
-        try:
-            size = os.fstat(fd).st_size
-            _need(size + len(data) <= MAX_JOURNAL, "journal_invalid")
-            approval_queue._write_all(fd, data, size)  # all or nothing, as the approval journal
         except OSError:
             raise MailDraftError("journal_io") from None
-        finally:
-            os.close(fd)
 
 
 def _latest(rows):

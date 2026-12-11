@@ -1,6 +1,5 @@
 """Local records dashboard: six sources, read-only loads, loopback forms that only touch the approval queue."""
 import hashlib
-import http.client
 import json
 import os
 import re
@@ -703,6 +702,25 @@ class MailboxPanelTests(ServerCase):
         self.assertEqual(self.row()["status"], "approved")
         self.assertEqual(self.appended, [])
         self.assertIn("Placement failed: config_unavailable", self.page(server))
+
+    def test_an_unconfirmed_placement_record_is_never_a_plain_success(self):
+        """#2232 RETURN x5 (2): the Drafts APPEND ran and its journal row is committed, but the directory sync after
+        the rename failed (journal_unsynced). The approve POST answers 503 "not yet confirmed", never a 303, and the
+        row is not relabelled failed; a later approve replay adds no second draft."""
+        from tests.records.test_correspondence_delegated import dir_sync_fails_after_rename
+        server = self.start(mail_drafts_config=str(self.cfg))
+        calls = []
+        with dir_sync_fails_after_rename(calls, names=(md.JOURNAL,)):
+            status, headers, page = self.approve(server)
+        self.assertEqual((status, calls), (503, ["dir"]))
+        self.assertNotIn("location", headers)
+        self.assertIn("Approved, Drafts placement not yet confirmed", page)
+        self.assertIn("Nothing was sent.", page)
+        self.assertEqual(self.row()["status"], "approved")
+        self.assertEqual(len(self.appended), 1)
+        self.assertEqual([p["state"] for p in md.placements(self.project)], ["placed"])
+        self.assertEqual(self.approve(server)[0], 303)  # the disk confirms now: an ordinary replay
+        self.assertEqual(len(self.appended), 1)
 
     def test_next_steps_approval_never_places_a_mail_draft(self):
         evidence = {"wording": "template", "why": "W", "proposals": []}

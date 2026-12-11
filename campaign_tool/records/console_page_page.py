@@ -18,7 +18,10 @@ PATH_LIKE = re.compile(
 OMITTED = "[omitted]"
 ROUTES = {"native": "Native", "ocr": "OCR"}
 BANDS = {"below_80": "Below 80", "at_least_80": "80 or above", "not_recorded": "Not recorded", "not_applicable": "Not applicable"}
-REVIEWS = {"pending": "Awaiting review", "confirmed": "Confirmed", "rejected": "Rejected; not ready", "not_applicable": "Not applicable"}
+REVIEWS = {"pending": "Awaiting review", "confirmed": "Confirmed", "rejected": "Rejected; not ready",
+           "model_corrected": "Model-corrected (G-authorized 12-10); this is the corrected text the analysis reads, the OCR "
+                              "text is kept unchanged on the OCR review page",
+           "not_applicable": "Not applicable"}
 REASONS = {"page_bytes": "the page is larger than the export's per-page limit",
            "page_count": "the export reached its page-count limit",
            "total_bytes": "the export reached its total size limit"}

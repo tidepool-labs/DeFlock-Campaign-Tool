@@ -20,6 +20,7 @@ from tests.records.test_console_export import tree_state
 from tests.records.test_console_journal import Journal
 from tests.records.test_console_model import RUN
 from tests.records.test_console_oversight import candidate
+from tests.records.test_correspondence_delegated import dir_sync_fails_after_rename
 
 ROOT = Path(__file__).resolve().parents[2]
 FOREIGN = "0" * 16
@@ -304,6 +305,23 @@ class Interrupted(Apply):
         self.assertEqual(self.apply(), ["APPLIED"])  # not INVALID_TRANSITION
         self.assertEqual(console_apply.receipts(self.live), {ident: "APPLIED"})
         self.assertEqual(self.row(self.pending_id)["revision"], 2)  # applied once
+
+    def test_an_unsynced_decision_is_deferred_not_refused_and_the_retry_finds_it_landed(self):
+        """#2232 RETURN x4: the reject is committed but its directory sync failed (queue_unsynced). The entry is not
+        receipted as a refusal; the next run sees the landed mutation and records APPLIED without a second reject."""
+        self.make_export()
+        self.up()
+        self.decide("/approvals/reject", id=self.pending_id, reason="no")
+        real_reject = aq.reject
+
+        def unsynced_reject(*args, **kwargs):
+            with dir_sync_fails_after_rename([]):  # the barrier syncs; only the sync after the commit fails
+                return real_reject(*args, **kwargs)
+        with mock.patch.object(aq, "reject", unsynced_reject):
+            self.assertEqual(self.apply(), ["DEFERRED"])
+        self.assertEqual((self.row(self.pending_id)["status"], self.row(self.pending_id)["revision"]), ("rejected", 1))
+        self.assertEqual(self.apply(), ["APPLIED"])
+        self.assertEqual(self.row(self.pending_id)["revision"], 1)  # applied once
 
     def test_an_intent_is_not_an_outcome_and_a_damaged_intent_is_refused(self):
         self.make_export()

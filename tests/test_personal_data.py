@@ -953,8 +953,8 @@ _MODULES = {
         records.intake.eml_export records.intake.folder records.intake.local_capture records.intake.mail_delta
         records.intake.mail_wire records.intake.repair_intake records.intake.scope_quarantine
         records.ledger.reconcile records.ledger.store records.ledger_catalog records.ledger_catalog_acceptance
-        records.legacy_adoption records.mail_adoption records.mail_arrival records.mail_drafts records.mail_poll records.mail_send records.mail_resolution_census records.mail_resolution_proposal records.model_advice
-        records.native_extract records.ocr_closure records.ocr_review records.ocr_stage
+        records.legacy_adoption records.mail_adoption records.mail_arrival records.mail_poll records.mail_send records.mail_resolution_census records.mail_resolution_proposal records.model_advice
+        records.native_extract records.ocr_closure records.ocr_model_check records.ocr_review records.ocr_stage
         records.analysis_export records.outcomes.analysis_ready records.outcomes.comparison records.outcomes.received_items records.outcomes.release_links records.outcomes.response_items records.outcomes.factsheets records.outcomes.gap_proposals records.outcomes.reading records.outcomes.register records.outcomes.timeline
         records.outcomes.textstate records.outcomes.unmatched records.pipeline_health records.project_init records.portal.download records.portal.engine records.portal.ledger_adapter
         records.portal.store records.console_apply records.console_journal records.console_manual_events records.console_phone records.public_packets records.packet_changes records.public_updates records.publish records.queue_runtime records.recovery.backup
@@ -1137,7 +1137,7 @@ MODULE_FUNCTIONS = {
     'records.intake.mail_delta': ('import_receipt', 'stage_source',),
     'records.intake.mail_wire': ('store',),
     'records.admin_panel': ('_Handler._send', '_load_system', 'main', 'write_snapshot',),  # loopback panel: snapshot file + response bytes, owner-only; sends nothing
-    'records.approval_queue': ('_Store.append', '_open_file', 'main',),  # approvals/queue.jsonl drafts; sends nothing
+    'records.approval_queue': ('_append_atomic', '_open_file', 'main',),  # approvals/queue.jsonl drafts and mail-drafts.jsonl placements (records.mail_drafts writes only through it): temp file + rename, whole or nothing; sends nothing
     'records.model_advice': ('_write', 'main', 'write_run_model_advice',),  # private shadow advice files; no item text
     'records.intake.repair_intake': ('run',),
     'records.intake.scope_quarantine': ('quarantine',),
@@ -1157,7 +1157,6 @@ MODULE_FUNCTIONS = {
     'records.legacy_adoption': ('apply_batch', 'build_manifest', 'legacy_main', 'manifest_main', 'write_manifest', 'write_proposal',),  # build_manifest only serialises in memory, manifest_main calls write_manifest, legacy_main is the old main; write_manifest creates only the one explicit private 0600 inventory file (exclusive; never overwrites)
     'records.mail_adoption': ('_snapshot_db', 'main',),  # main --write-resolution-policy-proposal writes one new 0600 file via mail_resolution_proposal
     'records.mail_arrival': ('main', 'write_state',),  # metadata-only arrival stamps and atomic 0600 mail-poll health state under the private runtime; no mail or project writes
-    'records.mail_drafts': ('_Journal.append',),  # approvals/mail-drafts.jsonl placement journal, 0600 append-only; sends nothing
     'records.mail_send': ('_Dir.append', 'init',),  # approvals/mail-send.jsonl attempt log + send.json/SEND-STOP at setup; 0600, owner-only
     'records.mail_poll': ('_poll_receipt', '_write_once', 'poll',),
     'records.records_backup': ('backup_main', 'check_main',),  # backup_main appends DIR/backup-digests.jsonl (0600) after a verified local backup set; check_main is read-only on the backup dir and writes only the pipeline-health alert files in the separate <into>-alerts dir; never off-box
@@ -1169,7 +1168,8 @@ MODULE_FUNCTIONS = {
     'records.native_extract': ('_write_private', 'run', 'write_awaiting_ocr', 'write_failure_manifest', 'write_private_list',),
     'records.catalog_new': ('run',),  # stage-8 opt-in: catalog stage via the existing runner + one counts-only 0600 runs/catalog-new-<run>.json
     'records.ocr_closure': ('load_cas_page', 'load_cas_vision',),
-    'records.ocr_review': ('export', 'mark',),
+    'records.ocr_model_check': ('_write_new', 'correct', 'prepare', 'verify',),  # AGE-2698: page PNGs, exported OCR text and checks.json into one new 0700 operator dir outside the project; AGE-2758: corrections.json in that same dir
+    'records.ocr_review': ('_append', 'export',),  # AGE-2758: mark and correct append through _append (reviews.jsonl, corrections.jsonl)
     'records.ocr_stage': (
         'OcrStage._publish', 'OcrStage.locked', 'OcrStage.process', '_copy_verified', '_publish_noreplace',
         '_write_private', 'main', 'transcribe_png_main'

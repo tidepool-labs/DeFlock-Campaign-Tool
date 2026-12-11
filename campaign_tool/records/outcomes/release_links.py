@@ -294,11 +294,7 @@ def collect(db, processing, *, run_id, project=None):
     if not needed <= tables or not {"extraction_adapter_current", "extraction_adapter_imports", "units"} <= tables:
         report["diagnostics"].append("inventory_tables_unavailable")
         return report
-    mail_times = {}
-    for row in ri._rows(db, "SELECT eml_sha256,received_at FROM mail_messages ORDER BY id"):
-        when = ri._utc(row["received_at"])
-        if when is not None and row["eml_sha256"]:
-            mail_times.setdefault(row["eml_sha256"], []).append(when)
+    mail_times = ri.mail_received_times(db, processing)  # AGE-894: the same mail times as received_items
     occurrences = {}
     for row in ri._rows(db, "SELECT id,original_sha256,parent_occurrence_id,acquired_at FROM occurrences ORDER BY id"):
         occurrences.setdefault(row["original_sha256"], []).append(row)

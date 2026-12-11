@@ -21,7 +21,7 @@ from campaign_tool.records import draft_templates as dt
 from campaign_tool.records import followup_engine, run_stages
 from campaign_tool import kit_track
 from tests.approval_signing import Signer
-from tests.test_records_run_stages import StageTestCase, synthetic_ledger, run_main
+from tests.test_records_run_stages import StageTestCase, synthetic_ledger
 
 SHA = "a" * 64
 
@@ -439,7 +439,8 @@ class QueueTests(Base):
         creating, rdonly = (lambda f: bool(f & os.O_CREAT)), (lambda f: f & os.O_ACCMODE == os.O_RDONLY)
         cases = (("empty", "approvals", "mkdir", None), ("full", "approvals", "open", None),
                  ("dir", ".lock", "open", creating), ("full", ".lock", "open", lambda f: not f & os.O_CREAT),
-                 ("full", "queue.jsonl", "open", rdonly), ("full", "queue.jsonl", "open", lambda f: f & os.O_WRONLY))
+                 ("full", "queue.jsonl", "open", rdonly),
+                 ("full", ".queue.jsonl.tmp", "open", creating))  # the writer's one write open (atomic append's temp file)
         for n, (state, name, call, when) in enumerate(cases):
             for number, code in ((errno.EACCES, "queue_unwritable"), (errno.EPERM, "queue_unwritable"),
                                  (errno.EROFS, "queue_unwritable"), (errno.EIO, "queue_io")):
