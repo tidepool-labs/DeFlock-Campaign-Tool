@@ -111,6 +111,33 @@ class PacketStagingTests(unittest.TestCase):
         current = json.loads((self.staging / "current.json").read_bytes())
         self.assertEqual((current["proposals"], list(current["withdrawn"])), ({}, [prop]))
 
+    def written(self):
+        ident = self.signed()
+        switch = pp.switch_payload(str(self.project))
+        pp.enable(str(self.project), f"SIG:g@example.invalid:{switch.hex()}", now=self.now)
+        self.assertEqual(pp.write_change(str(self.project), ident, now=self.now)["result"], "written")
+        return ident
+
+    def test_expired_written_packet_is_not_staged(self):
+        """Bug: a written packet revision stays stageable forever, past its approval expiry."""
+        ident = self.written()
+        with self.assertRaises(pp.PacketError) as caught:
+            ps.stage(str(self.project), ident, staging=self.staging, now=self.now + pp.EXPIRY_SECONDS + 1)
+        self.assertEqual(caught.exception.code, "packet_expired")
+        self.assertEqual(self.proposals(), [])
+        self.assertFalse(self.staging.exists())
+
+    def test_expired_written_packet_is_not_republished(self):
+        """Bug: a staged written packet passes the publish-time recheck after its approval expired."""
+        later = self.now + pp.EXPIRY_SECONDS + 1
+        ident = self.written()
+        prop = ps.stage(str(self.project), ident, staging=self.staging)["proposal_id"]
+        publish.rollback(self.root, prop, staging=self.staging, reason="synthetic withdrawal")
+        with mock.patch.object(ps, "time", mock.Mock(time=mock.Mock(return_value=later))):
+            with self.assertRaises(publish.PublishError) as caught:
+                publish.publish(self.root, prop, staging=self.staging)
+        self.assertEqual(caught.exception.args[0], ps.NOT_CURRENT)
+
     def test_changed_proposal_file_is_refused_not_overwritten(self):
         """Bug: a re-run silently rebinds an existing proposal to different bytes."""
         ident = self.signed()

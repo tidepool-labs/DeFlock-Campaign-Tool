@@ -53,7 +53,7 @@ def _signed(project, ident, revision, now):
     def use(lock):
         row = pp._get(pp.fold(lock.events()), ident, revision)
         pp._need(row["status"] in ("approved", "written"), "packet_not_approved")
-        pp._need(row["status"] == "written" or not pp._expired(row, now), "packet_expired")
+        pp._need(not pp._expired(row, now), "packet_expired")  # written revisions expire too
         packet = pp.clean(row["packet"])
         pp._need(_sha(pp._canon(packet).encode()) == row["digest"], "packet_invalid")
         pp._need(bool(packet["documents"]), "document_required")
