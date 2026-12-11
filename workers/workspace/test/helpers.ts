@@ -2,8 +2,18 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import worker from "../src/index.ts";
 import { Repo } from "../src/db.ts";
 import type { Env } from "../src/env.ts";
+import { sha256Hex } from "@deflock/shared/ids";
+import { stageFile } from "../src/site_artifacts.ts";
 
 export const CAMPAIGN_ID = env.CAMPAIGN_ID;
+
+/** Synthetic single-page artifact following the Python runner's file manifest format. */
+export async function stageIndex(r: Repo, version: string) {
+  const bytes = new TextEncoder().encode("fixture");
+  const hash = await sha256Hex(bytes);
+  if (!await stageFile(env.PUBLIC_BUCKET, r, version, "index.html", bytes, hash, "text/html")) throw new Error("stage failed");
+  return sha256Hex(`[{"bytes": 7, "path": "index.html", "sha256": "${hash}"}]`);
+}
 
 export function repo(): Repo {
   return new Repo(env.DB, CAMPAIGN_ID);

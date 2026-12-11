@@ -139,8 +139,11 @@ describe("settings, subscribers, meetings, backup", () => {
     const repo = await seedCampaign();
     const signer = await makeSigner();
     const flag = "review-required: findings/cedar-policy-posted: legal-claim wording (violation-verb)";
-    const { row: build } = await repo.enqueueJob("build_site", "bs-flag-1", { site_version: "m1" });
-    await repo.db.prepare("UPDATE job SET state = 'done', outputs_json = ? WHERE job_id = ?").bind(JSON.stringify({ version: "m1", review_flags: [flag] }), build.job_id).run();
+    const { row: build } = await repo.enqueueJob("build_site", "bs-flag-1", { site_version: "m1", manifest: { manifest_sha256: "a".repeat(64) } });
+    await repo.db.prepare("UPDATE job SET state = 'done', outputs_json = ? WHERE job_id = ?").bind(JSON.stringify({
+      version: "m1", review_flags: [flag], build_job_id: build.job_id,
+      input_manifest_sha256: "a".repeat(64), manifest_sha256: "b".repeat(64),
+    }), build.job_id).run();
     const { row: card } = await repo.propose("deploy_site", build.job_id, { site_version: "m1", build_job_id: build.job_id }, "ds-flag-1", "organizer@example.invalid");
     let r = await organizerRequest(signer, "organizer@example.invalid", "/approvals");
     const page = await (await call(r.request, r.overrides)).text();
@@ -152,8 +155,11 @@ describe("settings, subscribers, meetings, backup", () => {
   it("DF-4: a clean build shows no wording warning", async () => {
     const repo = await seedCampaign();
     const signer = await makeSigner();
-    const { row: clean } = await repo.enqueueJob("build_site", "bs-clean-1", { site_version: "m2" });
-    await repo.db.prepare("UPDATE job SET state = 'done', outputs_json = ? WHERE job_id = ?").bind(JSON.stringify({ version: "m2", review_flags: [] }), clean.job_id).run();
+    const { row: clean } = await repo.enqueueJob("build_site", "bs-clean-1", { site_version: "m2", manifest: { manifest_sha256: "c".repeat(64) } });
+    await repo.db.prepare("UPDATE job SET state = 'done', outputs_json = ? WHERE job_id = ?").bind(JSON.stringify({
+      version: "m2", review_flags: [], build_job_id: clean.job_id,
+      input_manifest_sha256: "c".repeat(64), manifest_sha256: "d".repeat(64),
+    }), clean.job_id).run();
     const { row: card } = await repo.propose("deploy_site", clean.job_id, { site_version: "m2", build_job_id: clean.job_id }, "ds-clean-1", "organizer@example.invalid");
     const r = await organizerRequest(signer, "organizer@example.invalid", "/approvals");
     const page = await (await call(r.request, r.overrides)).text();

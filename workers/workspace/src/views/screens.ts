@@ -159,13 +159,21 @@ function reviewFlagsNotice(flags: string[]): Safe | string {
   return flags.length ? html`<div class="notice warn"><strong>Wording review required before approving</strong> - the legal-claim guard flagged text that may assert a legal violation. Advisory only; it does not block approval.<ul>${flags.map((f) => html`<li>${f}</li>`)}</ul></div>` : "";
 }
 
-export function approvals(rows: ExternalActionRow[], notice: string | null, buildFlags: Record<string, string[]> = {}): Safe {
+export function approvals(rows: ExternalActionRow[], notice: string | null, buildFlags: Record<string, string[]> = {},
+                          digests: Record<string, string | null> = {}): Safe {
+  const approve = (a: ExternalActionRow) => {
+    const digest = digests[a.action_id];
+    if (digest === null) return html`<p>Waiting for a matching completed build. Reload to inspect the file digest.</p>`;
+    return html`<form method="post" action="/approvals/${a.action_id}/approve" style="display:inline">
+${digest ? html`<p>Build file SHA-256 <code>${digest}</code></p><input type="hidden" name="manifest_sha256" value="${digest}">` : ""}
+<button class="primary" type="submit">Approve</button></form>`;
+  };
   const proposed = rows.filter((a) => a.state === "proposed");
   const other = rows.filter((a) => a.state !== "proposed");
   const card = (a: ExternalActionRow) => html`<div class="card"><h3>${a.kind} ${statePill(a.state)}</h3><p class="meta">${a.action_id} - subject ${a.subject_id ?? "n/a"} - proposed by ${a.proposed_by} ${a.created_at}${a.approved_by ? html`<br>approved by ${a.approved_by} ${a.approved_at}` : ""}${a.executed_at ? html`<br>executed ${a.executed_at}` : ""}${a.error && !executionClaimId(a) ? html`<br><span class="pill bad">${a.error}</span>` : ""}</p>
 ${reviewFlagsNotice([...reviewFlagsOf((JSON.parse(a.proposal_json) as { review_flags?: unknown }).review_flags), ...(buildFlags[a.action_id] ?? [])])}
 ${consoleJson("Proposal JSON", JSON.parse(a.proposal_json))}
-${a.state === "proposed" ? html`<form method="post" action="/approvals/${a.action_id}/approve" style="display:inline"><button class="primary" type="submit">Approve</button></form>
+${a.state === "proposed" ? html`${approve(a)}
 <form method="post" action="/approvals/${a.action_id}/edit" class="stack" style="margin-top:.6rem"><label class="field">Edit proposal (JSON merged over the current one)<textarea name="proposal" style="min-height:5rem">{}</textarea></label><button class="secondary" type="submit">Save edit</button></form>
 <form method="post" action="/approvals/${a.action_id}/reject" class="stack" style="margin-top:.6rem"><label class="field">Reason<input type="text" name="reason"></label><button class="danger" type="submit">Reject</button></form>` : ""}
 ${a.kind === "send_newsletter" && a.state === "executing" && executionClaimId(a) ? html`<p>Execution ${executionClaimId(a)} is in progress. If the invocation was interrupted, hold this claim for investigation. Holding does not cancel a provider request, resend, or reopen approval.</p>
