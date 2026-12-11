@@ -81,6 +81,36 @@ class HostClaimTests(unittest.TestCase):
         with self.assertRaisesRegex(journal.JournalError, 'schedule_duplicate'):
             host.post_activation_ids(after + [after[0]], self.pin, boundary)
 
+    def test_claim_checks_activation_prefix_under_journal_lock(self):
+        boundary = host.capture_activation(self.path, self.pin)
+        new = self.add_schedule('after-boundary', self.now)
+        due = self.now + timedelta(minutes=30)
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_before_activation'):
+            host.claim(self.path, self.pin, self.schedule, due, boundary=boundary)
+        bad = dict(boundary, prefix_sha256='0' * 64)
+        with self.assertRaisesRegex(journal.JournalError, 'activation_invalid'):
+            host.claim(self.path, self.pin, new, due, boundary=bad)
+        host.claim(self.path, self.pin, new, due, boundary=boundary)
+        entries = journal.read(self.path)
+        self.assertEqual([entry['target_id'] for entry in entries if entry['action'] == host.CLAIM], [new])
+
+    def test_due_scan_with_boundary_ignores_old_schedules(self):
+        old_claimed = self.add_schedule('already-claimed', self.now)
+        due = self.now + timedelta(minutes=30)
+        host.claim(self.path, self.pin, old_claimed, due)
+        boundary = host.capture_activation(self.path, self.pin)
+        new = self.add_schedule('new-schedule', self.now)
+        host.claim_due(self.path, self.pin, due, boundary=boundary)
+        entries = journal.read(self.path)
+        self.assertEqual({entry['target_id'] for entry in entries if entry['action'] == host.CLAIM},
+                         {old_claimed, new})
+        self.assertEqual([entry['entry_id'] for entry in host.claimed_schedules(entries, self.pin, boundary=boundary)],
+                         [new])
+        with self.assertRaisesRegex(journal.JournalError, 'activation_invalid'):
+            host.claim_due(self.path, self.pin, due, boundary=dict(boundary, count=999))
+        with self.assertRaisesRegex(journal.JournalError, 'activation_invalid'):
+            host.claimed_schedules(entries, self.pin, boundary=dict(boundary, count=999))
+
     def test_control_rows_are_not_applied_as_queue_decisions(self):
         self.cancel()
         other = self.add_schedule('other', self.now)

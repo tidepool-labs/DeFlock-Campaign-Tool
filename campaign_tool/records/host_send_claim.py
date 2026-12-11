@@ -392,10 +392,12 @@ def cancel(directory, pin, schedule_id, actor):
         return exc.args[0]
 
 
-def claim(directory, pin, schedule_id, now):
+def claim(directory, pin, schedule_id, now, *, boundary=None):
     if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
         raise journal.JournalError('schedule_time_invalid')
     def guard(entries):
+        if boundary is not None and schedule_id not in post_activation_ids(entries, pin, boundary):
+            raise journal.JournalError('schedule_before_activation')
         row = _schedule(entries, schedule_id, pin)
         if _has(entries, CANCEL, schedule_id):
             raise journal.JournalError('schedule_cancelled')
@@ -408,7 +410,7 @@ def claim(directory, pin, schedule_id, now):
     return journal.append(directory, pin, 'due-sender', 'timer', CLAIM, schedule_id, None, claimed_at, guard=guard)
 
 
-def claim_due(directory, pin, now):
+def claim_due(directory, pin, now, *, boundary=None):
     """Try all schedules; lock-protected claim decides each cancel/claim race.
 
     The initial read is only a candidate list. A concurrent cancel, claim or
@@ -416,12 +418,14 @@ def claim_due(directory, pin, now):
     claims are deliberately replayed separately by claimed_schedules.
     """
     entries = journal.read(directory)
+    permitted = post_activation_ids(entries, pin, boundary) if boundary is not None else None
     ids = [e['entry_id'] for e in entries if e.get('action') == SCHEDULE
-           and e.get('source_project_id') == pin.source_project_id]
+           and e.get('source_project_id') == pin.source_project_id
+           and (permitted is None or e['entry_id'] in permitted)]
     claimed = []
     for ident in ids:
         try:
-            claimed.append(claim(directory, pin, ident, now))
+            claimed.append(claim(directory, pin, ident, now, boundary=boundary))
         except journal.JournalError as exc:
             if str(exc) not in ('not_due', 'schedule_cancelled', 'send_already_claimed'):
                 raise
@@ -455,7 +459,7 @@ def claim_and_snapshot(directory, pin, now):
         os.close(root)
 
 
-def claimed_schedules(entries, pin):
+def claimed_schedules(entries, pin, *, boundary=None):
     """Select host-claimed schedules in journal order for container replay.
 
     A claim is durable even when the host crashed before invoking the container.
@@ -463,6 +467,7 @@ def claimed_schedules(entries, pin):
     selector does not authorize SMTP; the container must still take its own lock,
     validate the schedule and persist its sending receipt before calling a mailer.
     """
+    permitted = post_activation_ids(entries, pin, boundary) if boundary is not None else None
     schedules, terminal, claimed = {}, {}, []
     for entry in entries:
         if entry.get('source_project_id') != pin.source_project_id:
@@ -486,7 +491,8 @@ def claimed_schedules(entries, pin):
                         raise ValueError()
                 except (KeyError, TypeError, ValueError, journal.JournalError):
                     raise journal.JournalError('schedule_claim_invalid') from None
-                claimed.append(schedules[ident])
+                if permitted is None or ident in permitted:
+                    claimed.append(schedules[ident])
     return claimed
 
 
