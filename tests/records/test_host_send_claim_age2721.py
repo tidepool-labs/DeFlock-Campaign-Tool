@@ -82,6 +82,21 @@ class HostClaimTests(unittest.TestCase):
                                             ('bad address',), (), 'subject', proof, self.now, self.now)
         self.assertEqual(len(journal.read(self.path)), 1)
 
+    def test_displayed_header_click_binds_parsed_addresses_and_rejects_invalid(self):
+        row = {'id': 'other', 'status': 'pending', 'revision': 4}
+        proof = {'sub': 'synthetic', 'email': 'G', 'iat': 1, 'token_sha256': 'c' * 64}
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_invalid'):
+            host.schedule_displayed_headers(self.path, self.pin, row, 'G', 'edited body',
+                                            'to@example.invalid', 'bad address', 'Subject',
+                                            proof, self.now, self.now)
+        self.assertEqual(len(journal.read(self.path)), 1)
+        host.schedule_displayed_headers(self.path, self.pin, row, 'G', 'edited body',
+                                        'Person <to@example.invalid>', 'cc@example.invalid', 'Subject',
+                                        proof, self.now, self.now)
+        value = host.schedule_value(journal.read(self.path)[-1])
+        self.assertEqual(value['content_sha256'], schedule_content.digest(
+            'other', 4, ('to@example.invalid',), ('cc@example.invalid',), 'Subject', 'edited body'))
+
     def test_journal_append_syncs_file_and_directory_before_returning(self):
         # A first schedule or claim may create decisions.jsonl. Syncing only the
         # file does not make its directory entry durable after a host crash.

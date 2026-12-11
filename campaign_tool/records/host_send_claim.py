@@ -217,6 +217,17 @@ def schedule_displayed_content(directory, pin, row, actor, body, to, cc, subject
                     applied_ids=applied_ids, content_sha256=digest)
 
 
+def schedule_displayed_headers(directory, pin, row, actor, body, to_header, cc_header, subject,
+                               provenance, clicked_at, now, *, applied_ids=()):
+    """Bind visible headers to a schedule without consulting sender settings."""
+    try:
+        to, cc = schedule_content.displayed_recipients(to_header, cc_header)
+    except (TypeError, ValueError):
+        raise journal.JournalError('schedule_invalid') from None
+    return schedule_displayed_content(directory, pin, row, actor, body, to, cc, subject,
+                                      provenance, clicked_at, now, applied_ids=applied_ids)
+
+
 def cancel(directory, pin, schedule_id, actor):
     def guard(entries):
         row = _schedule(entries, schedule_id, pin)
