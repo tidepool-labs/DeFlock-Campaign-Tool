@@ -3,7 +3,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { approveAction, executeAction } from "../src/approvals.ts";
 import type { AccessIdentity } from "../src/auth.ts";
-import { EXPORT_TABLES, Repo } from "../src/db.ts";
+import { EXPORT_TABLES } from "../src/db.ts";
 import type { Env } from "../src/env.ts";
 import { defaultExecutors } from "../src/executors/index.ts";
 import { signatureHeaders, WINDOW_SECONDS } from "../src/routes/subscribe_webhook.ts";
@@ -181,6 +181,7 @@ describe("delivery verification", () => {
     const missing = { headers: { "content-type": "application/json" } };
     await deliver({}, { ...missing, env: { CAMPAIGN_ID: "another-campaign" } });
     await deliver({}, missing);
+    const { Repo } = await import("../src/db.ts");
     const writes = vi.spyOn(Repo.prototype, "raiseIncident").mockRejectedValueOnce(new Error("temporary"));
     expect((await deliver(event("subscribed", ADDR))).status).toBe(200);
     expect(writes).toHaveBeenCalledTimes(1);
