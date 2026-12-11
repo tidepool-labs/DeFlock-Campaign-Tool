@@ -18,7 +18,8 @@ marked superseded).
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 import hashlib
 import json
 import os
@@ -74,6 +75,21 @@ def _day(value):
 
 def _iso(day):
     return day.isoformat() if day else None
+
+
+def _correspondence_date(value):
+    """Pacific calendar day for an instant; a date-only source stays date-only."""
+    if not isinstance(value, str):
+        return None
+    try:
+        if len(value) == 10:
+            return date.fromisoformat(value).isoformat()
+        instant = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if instant.tzinfo is None or instant.utcoffset() is None:
+            return None
+        return instant.astimezone(ZoneInfo('America/Los_Angeles')).date().isoformat()
+    except (ValueError, OverflowError):
+        return None
 
 
 def _canon(value):
@@ -201,7 +217,8 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
             extra = {"new_dates": stated} if kind == "extension notice" else {}
             events.append(_event(_day(it.get("received_at")), kind, f"received {it.get('kind')} item",
                                  {"kind": "received_item", "item_id": it.get("item_id")},
-                                 analysed=it.get("comparison_status") not in (None, "unresolved"), **extra))
+                                 analysed=it.get("comparison_status") not in (None, "unresolved"),
+                                 correspondence_date=_correspondence_date(it.get("received_at")), **extra))
             if kind != "extension notice":
                 for d in stated:
                     events.append(_event(_day(d), "promised date", "date stated by the agency in a received item",
@@ -224,7 +241,8 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
             events.append(_event(_day(o.get("sent_at")), "our follow-up sent" if followup else "sent",
                                  "follow-up sent" if followup else "request sent",
                                  {"kind": "outbox_receipt", "key": o.get("idempotency_key"),
-                                  "message_id": o.get("message_id")}))
+                                  "message_id": o.get("message_id")},
+                                 correspondence_date=_correspondence_date(o.get("sent_at"))))
         manual_by_id = {}
         for m in manual:
             if not _matches(row, m.get("agency_id"), m.get("request_id")):

@@ -72,7 +72,7 @@ REDACTION_ACTION = "redaction_signoff"  # DF2007-08: replayed by tools/flock_red
 LINE_APPROVAL_ACTION = "public_update_line_approval"  # DF2007-10: applied by decisions-apply through public_updates.approve_line
 
 
-def append(journal, pin, actor, route, action, target_id, revision_seen, value, choice=None, kind=None):
+def append(journal, pin, actor, route, action, target_id, revision_seen, value, choice=None, kind=None, *, guard_queue=False):
     entry = {"schema": SCHEMA, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "actor": actor,
              "route": route, "action": action, "target_id": target_id, "revision_seen": revision_seen, "value": value,
              "source_project_id": pin.source_project_id, "export_run_id": pin.run_id, "export_name": pin.name}
@@ -88,6 +88,10 @@ def append(journal, pin, actor, route, action, target_id, revision_seen, value, 
         lock = os.open(LOCK, os.O_RDWR | os.O_CREAT | flags, 0o600, dir_fd=directory)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            if guard_queue:
+                note = overlay(journal, pin).get(target_id, "")
+                if target_id in pending_edit_ids(journal, pin) or note.startswith("pending apply:"):
+                    raise JournalError("stale_revision")
             fd = os.open(FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT | flags, 0o600, dir_fd=directory)
             try:
                 if not stat.S_ISREG(os.fstat(fd).st_mode) or os.fstat(fd).st_size + len(data) > MAX_JOURNAL:
@@ -193,7 +197,7 @@ def pending_edit_ids(journal, pin):
     pending = set()
     for entry in read(journal):
         if (entry["source_project_id"] != pin.source_project_id or
-                entry["action"] != "edit" or entry.get("kind") or entry["entry_id"] in applied):
+                entry["action"] not in ("edit", "edit_click_approve") or entry.get("kind") or entry["entry_id"] in applied):
             continue
         outcome = outcomes.get(entry["entry_id"], {})
         if not outcome.get("refusal") or outcome.get("outcome") == "DEFERRED":

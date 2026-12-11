@@ -489,6 +489,29 @@ def _delegated_draft_proof(root, row, ap):
             "payload_sha256": grant["payload_sha256"]}
 
 
+def _click_claims_valid(claims):
+    return (isinstance(claims, dict) and set(claims) == {"sub", "email", "iat", "token_sha256"}
+            and all(isinstance(claims[k], str) and 0 < len(claims[k]) <= 256
+                    and claims[k].isprintable() for k in ("sub", "email"))
+            and type(claims["iat"]) is int and claims["iat"] >= 0
+            and isinstance(claims["token_sha256"], str)
+            and re.fullmatch(r"[0-9a-f]{64}", claims["token_sha256"]) is not None)
+
+
+def _click_draft_proof(root, row, ap):
+    """An audit-only click proof permits Drafts placement, never outbox sending."""
+    grant = ap.get("click")
+    if not (row["kind"] == CORRESPONDENCE and ap["signature"] == "" and PHONE_FIELD not in ap
+            and "choice" not in ap and DELEGATION not in ap and isinstance(grant, dict)
+            and set(grant) == {"payload_sha256", "claims"} and _click_claims_valid(grant["claims"])
+            and isinstance(grant["payload_sha256"], str)
+            and re.fullmatch(r"[0-9a-f]{64}", grant["payload_sha256"]) is not None
+            and grant["payload_sha256"] == _draft_digest(root, row)):
+        return None
+    return {"signed_revision": ap["signed_revision"], "project": ap["project"],
+            "payload_sha256": grant["payload_sha256"], "click": grant["claims"]}
+
+
 def _fold(root, raw, verify=True):
     rows = {}
     if not raw:
@@ -548,7 +571,10 @@ def _fold(root, raw, verify=True):
             tie = row["kind"] == draft_templates.MESSAGE_LINK
             bound = ap.get("choice")  # a tie approval is valid only for the choice it recorded; a legacy one has none
             proof = None
-            if verify and DELEGATION in ap:  # AGE-2432 ties / AGE-746 drafts: G's chat approval, no signature
+            if verify and "click" in ap:
+                proof = _click_draft_proof(root, row, ap)
+                valid = proof is not None
+            elif verify and DELEGATION in ap:  # AGE-2432 ties / AGE-746 drafts: G's chat approval, no signature
                 proof = _delegated_proof(root, row, ap) or _delegated_draft_proof(root, row, ap)
                 valid = proof is not None
             elif verify and (isinstance(bound, str) if tie else "choice" not in ap):
@@ -843,6 +869,31 @@ def edit(root, id, actor, new_body, *, expected_revision=None):
         row = _row(root, store, id)
         _need(expected_revision is None or row["revision"] == expected_revision, "stale_revision")
         store.append([_event("edited", id, row["revision"] + 1, label, body=new_body)])
+        return _public(_row(root, store, id))
+
+
+def edit_and_click_approve(root, id, actor, new_body, claims, *, expected_revision):
+    """Atomically edit and approve one correspondence draft for unsent Drafts placement."""
+    label = _label(actor)
+    _need(isinstance(new_body, str) and new_body.strip() and len(new_body.encode("utf-8")) <= MAX_BODY, "invalid_draft")
+    _need(type(expected_revision) is int and expected_revision >= 0, "invalid_draft")
+    _need(_click_claims_valid(claims), "approval_required")
+    with _Store(root, True) as store:
+        row = _row(root, store, id)
+        old = row.get("approval_evidence") or {}
+        if (row["status"] == "approved" and row["revision"] == expected_revision + 2
+                and row["body"] == new_body and old.get("signed_revision") == expected_revision + 1
+                and old.get("click") == claims and row.get("approved_by") == label):
+            return _public(row)
+        _need(row["revision"] == expected_revision, "stale_revision")
+        _guard_recorded(row)
+        _need(row["status"] == "pending" and row["kind"] == CORRESPONDENCE, "invalid_transition")
+        edited = {**row, "body": new_body, "revision": row["revision"] + 1}
+        proof = {"signed_revision": edited["revision"], "project": _project_id(root), "principal": label,
+                 "signature": "", "click": {"payload_sha256": _draft_digest(root, edited), "claims": claims}}
+        _need(proof["click"]["payload_sha256"] is not None, "approval_required")
+        store.append([_event("edited", id, edited["revision"], label, body=new_body),
+                      _event("approve", id, edited["revision"] + 1, label, approval=proof)])
         return _public(_row(root, store, id))
 
 
