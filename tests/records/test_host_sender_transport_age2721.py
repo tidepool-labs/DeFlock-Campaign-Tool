@@ -56,6 +56,37 @@ class ClaimedPlacementTests(DraftsBase):
 
 
 class HostSenderTransportTests(SendBase):
+    def test_pending_content_schedule_places_and_delivers_once_without_records_tick(self):
+        doc = document()
+        item = received_items.item_id(DOC)
+        doc['envelope'] = {'to': 'records-desk@agency.example', 'subject': 'Re: Your request 4471',
+                           'thread_item_id': item, 'recipient_basis': {'source_type': 'source-header',
+                           'source_id': item, 'locator': 'Reply-To', 'checked': True}}
+        path = self.root / 'pending-scheduled-draft.json'
+        path.write_text(json.dumps(doc))
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(draft_import.main(['--project', str(self.project), '--file', str(path), '--apply']), 0)
+        row = next(r for r in aq.load_queue(self.project) if r['id'] == json.loads(output.getvalue())['id'])
+        address = 'records-desk@agency.example'
+        self.on(live=False, test_recipient=address, agency_addresses=[address])
+        self.host = Path(self.root) / 'pending-host-journal'
+        self.host.mkdir(mode=0o700)
+        self.pin = SimpleNamespace(source_project_id=aq._project_id(self.project), run_id='r', name='n')
+        self.clock = NOW
+        claims = {'sub': 'synthetic', 'email': self.signer.principal, 'iat': 1, 'token_sha256': 'c' * 64}
+        self.schedule_id = host.schedule_displayed_content(str(self.host), self.pin, row, self.signer.principal,
+            'Reviewed synthetic letter.\n', (address,), (), 'Re: Your request 4471', claims, self.clock, self.clock)
+        self.assertEqual(self.bridge(), {})
+        self.assertEqual(self.smtp.connections, 0)
+        self.clock += timedelta(minutes=30)
+        host.claim(str(self.host), self.pin, self.schedule_id, self.clock)
+        self.assertEqual(self.bridge()[self.schedule_id]['state'], 'sent')
+        self.assertEqual(self.bridge()[self.schedule_id]['state'], 'sent')
+        self.assertEqual(len(self.smtp.messages), 1)
+        message = self.smtp.messages[0]
+        self.assertEqual(getaddresses([str(message['To'])])[0][1], address)
+        self.assertEqual(message.get_content().replace('\r\n', '\n'), 'Reviewed synthetic letter.\n')
+
     def test_scheduled_context_exposes_verified_drafts_message_for_content_check(self):
         self.prepare_schedule()
         config = sender.mail_send.load_config(self.send_path)
