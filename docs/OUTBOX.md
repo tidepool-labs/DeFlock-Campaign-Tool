@@ -113,7 +113,9 @@ the evidence and have the correction and a fresh approval reviewed independently
   receipt, `In-Reply-To`/`References` when the draft carries `in_reply_to`.
 - `file_muckrock(draft, token, base_url, opener=None)`: `POST /foia/` on MuckRock API v2 with
   `{"agencies": [id], "title", "requested_docs"}`; the receipt is the created request id and
-  URL. 402 is `no_credits`; the organizer buys credits or switches the row to email.
+  URL. The base URL must be HTTPS. The adapter refuses redirects. A redirect leaves
+  the filing outcome unresolved until an organizer reconciles it. HTTP 402 is
+  `no_credits`. The organizer buys credits or switches the row to email.
   A success reply is accepted only as UTF-8 JSON in one of two shapes: an object whose
   `requests` list has an object first, or a flat request object when `requests` is absent
   (a bad `requests` member is never rescued by a top-level `id`). The `id` must be a positive

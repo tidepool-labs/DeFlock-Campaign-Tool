@@ -43,8 +43,10 @@ import urllib.request
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from campaign_tool import approval
+from campaign_tool.direct_http import direct_urlopen, read_direct
 
 STATES = ("proposed", "approved", "sending", "sent", "failed", "blocked")
 KINDS = ("send_request", "send_followup")
@@ -262,16 +264,26 @@ def file_muckrock(draft, token, base_url="https://www.muckrock.com/api_v2", open
         agency_id = int(draft.to)
     except (TypeError, ValueError):
         raise ValueError("draft.to must be a MuckRock agency id") from None
+    try:
+        if (not isinstance(base_url, str) or any(ord(c) <= 32 or ord(c) >= 127 for c in base_url)
+                or any(c in base_url for c in "\\?#")):
+            raise ValueError
+        parts = urlsplit(base_url)
+        if (parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.port == 0
+                or parts.netloc.endswith(":")):
+            raise ValueError
+    except ValueError:
+        raise ValueError("MuckRock requires a direct HTTPS base URL") from None
     payload = {"agencies": [agency_id], "title": draft.subject, "requested_docs": draft.body}
     request = urllib.request.Request(
         base_url.rstrip("/") + "/foia/",
         data=json.dumps(payload).encode("utf-8"),
         headers={"authorization": "Token " + token, "content-type": "application/json", "accept": "application/json"},
         method="POST")
-    open_fn = opener or urllib.request.urlopen
+    open_fn = opener or direct_urlopen
     try:
         with open_fn(request, timeout=60) as response:
-            raw_body = response.read()
+            raw_body = read_direct(response)
             try:
                 body = json.loads(raw_body.decode("utf-8"))
             except (UnicodeDecodeError, ValueError, RecursionError):  # JSONDecodeError is a ValueError
@@ -281,7 +293,7 @@ def file_muckrock(draft, token, base_url="https://www.muckrock.com/api_v2", open
             raise Blocked("no_credits", "MuckRock returned 402 Payment Required") from None
         if exc.code in (401, 403):
             raise OutboxError(f"muckrock auth failure {exc.code}") from None
-        if exc.code >= 500:
+        if 300 <= exc.code < 400 or exc.code >= 500:
             raise AmbiguousFailure(f"muckrock HTTP {exc.code}; filing state unknown") from None
         raise OutboxError(f"muckrock HTTP {exc.code}") from None
     except (urllib.error.URLError, OSError, TimeoutError) as exc:

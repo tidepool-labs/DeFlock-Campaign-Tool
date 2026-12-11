@@ -22,6 +22,8 @@ import urllib.request
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from campaign_tool.direct_http import direct_urlopen, read_direct
+
 from .model_input import ModelInputError, ModelSources
 from .schema import validate_model_output
 
@@ -130,6 +132,15 @@ def _parse_base_url(url):
     return parts
 
 
+def _loopback_host(host):
+    if host.lower().rstrip(".") == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def check_config(config):
     """Reject malformed settings and URLs the privacy tier forbids, without I/O."""
     parts = _parse_base_url(config.base_url)
@@ -137,6 +148,8 @@ def check_config(config):
         raise ModelError("unknown model privacy tier")
     if config.privacy_tier == "strict_local" and not _eligible_host(parts.hostname):
         raise ModelError("strict_local tier refuses a non-loopback, non-Tailscale MODEL_BASE_URL")
+    if config.privacy_tier == "redacted_cloud" and parts.scheme != "https" and not _loopback_host(parts.hostname):
+        raise ModelError("remote MODEL_BASE_URL requires HTTPS")
     if (isinstance(config.timeout, bool) or not isinstance(config.timeout, (int, float))
             or config.timeout <= 0 or config.timeout > MAX_TIMEOUT or not math.isfinite(config.timeout)):
         raise ModelError("model timeout must be a finite positive number no greater than 3600 seconds")
@@ -277,13 +290,16 @@ def chat_json(config, messages, opener=None):
         if opener is not None:
             raise ModelError("strict_local tier refuses a custom model opener")
         body = _strict_local_post(config, data, headers)
+    elif opener is None and urlsplit(config.base_url).scheme == "http":
+        # Only loopback endpoints reach this branch. Use the direct local connection.
+        body = _strict_local_post(config, data, headers)
     else:
         request = urllib.request.Request(config.base_url.rstrip("/") + "/chat/completions",
                                          data=data, headers=headers, method="POST")
-        open_fn = opener or urllib.request.urlopen
+        open_fn = opener or direct_urlopen
         try:
             with open_fn(request, timeout=config.timeout) as response:
-                body = response.read()
+                body = read_direct(response)
         except urllib.error.HTTPError as exc:
             raise ModelError(f"model HTTP {exc.code}") from None
         except (urllib.error.URLError, OSError, TimeoutError):
