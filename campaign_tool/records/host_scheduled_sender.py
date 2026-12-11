@@ -82,8 +82,10 @@ def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail
         revision = entry['revision_seen'] + 2
         content_bound = 'content_sha256' in value
         actor, fingerprint = entry['actor'], value.get('fingerprint')
+        placed = False
 
         def context():
+            nonlocal placed
             now = clock()
             if (not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None
                     or now.astimezone(timezone.utc) < host_send_claim._instant(value['due_at'])):
@@ -96,6 +98,12 @@ def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail
                 raise PreflightError(reason)
             try:
                 config = mail_send.load_config(config_path)
+                if content_bound and not placed:
+                    drafts_config = mail_drafts.load_config(config['imap_config'])
+                    summary = place_claimed_draft(project, entry, drafts_config, factory=imap_factory, now=now)
+                    if summary['failed']:
+                        raise PreflightError('draft_unavailable')
+                    placed = True
                 ctx = mail_send._context(project, config, queue_id, page_fingerprint=fingerprint,
                                          form_to='', imap_factory=imap_factory, scheduled=True)
                 if (ctx['row']['revision'] != revision
@@ -121,6 +129,8 @@ def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail
                     raise PreflightError('recipient_unknown', address=exc.address) from None
                 if exc.code in ('draft_changed_in_mailbox', 'fingerprint_stale'):
                     raise PreflightError('changed_since_approval') from None
+                raise PreflightError('draft_unavailable') from None
+            except mail_drafts.MailDraftError:
                 raise PreflightError('draft_unavailable') from None
             except (mail_send.approval_queue.ApprovalQueueError, KeyError, TypeError, ValueError) as exc:
                 raise PreflightError('draft_unavailable') from exc

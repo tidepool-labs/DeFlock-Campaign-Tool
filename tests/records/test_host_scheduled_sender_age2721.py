@@ -34,6 +34,40 @@ class HostScheduledSenderTests(fixtures.ClaimedSendReceiptsTests):
             return sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
                                   clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
 
+    def test_claimed_content_is_placed_after_enabled_check_before_context(self):
+        host.cancel(str(self.host), self.pin, self.ident, 'owner@example.invalid')
+        self.ident = host.schedule_displayed_content(
+            str(self.host), self.pin, {'id': 'q1', 'status': 'pending', 'revision': 1},
+            'owner@example.invalid', 'synthetic draft', ('to@example.invalid',), (), 'subject',
+            {'sub': 'synthetic', 'email': 'owner@example.invalid', 'iat': 1, 'token_sha256': 'c' * 64},
+            self.now, self.now)
+        self.claim()
+        events = []
+        message = EmailMessage()
+        message['To'] = 'to@example.invalid'
+        message['Subject'] = 'subject'
+        message.set_content('synthetic draft')
+        self.context['scheduled_message'] = message
+        config = {'imap_config': '/synthetic/drafts.json', 'agency_addresses': ['to@example.invalid'],
+                  'live': True, 'test_recipient': ''}
+        def placed(*args, **kwargs):
+            events.append('place')
+            return {'failed': 0}
+        def context(*args, **kwargs):
+            events.append('context')
+            return self.context
+        with mock.patch.object(sender.mail_send, 'switch_state', side_effect=lambda *a, **k: events.append('switch') or {'can_send': True}), \
+             mock.patch.object(sender.mail_send, 'load_config', return_value=config), \
+             mock.patch.object(sender.mail_drafts, 'load_config', return_value={'synthetic': True}), \
+             mock.patch.object(sender, 'place_claimed_draft', side_effect=placed) as place, \
+             mock.patch.object(sender.mail_send, '_context', side_effect=context), \
+             mock.patch.object(sender.mail_send, 'send_one', return_value={'state': 'sent', 'message_id': '<synthetic@example.invalid>'}):
+            result = sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
+                                    clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+        self.assertEqual(result[self.ident]['state'], 'sent')
+        self.assertEqual(events[:3], ['switch', 'place', 'context'])
+        place.assert_called_once()
+
     def test_changed_recipients_fail_before_send_receipt(self):
         self.claim()
         fake_send = mock.Mock()
@@ -58,7 +92,9 @@ class HostScheduledSenderTests(fixtures.ClaimedSendReceiptsTests):
         self.context['scheduled_message'] = message
         with mock.patch.object(sender.mail_send, 'switch_state', return_value={'can_send': True}), \
              mock.patch.object(sender.mail_send, 'load_config', return_value={
-                 'agency_addresses': ['to@example.invalid'], 'live': True, 'test_recipient': ''}), \
+                 'imap_config': '/synthetic', 'agency_addresses': ['to@example.invalid'], 'live': True, 'test_recipient': ''}), \
+             mock.patch.object(sender.mail_drafts, 'load_config', return_value={}), \
+             mock.patch.object(sender, 'place_claimed_draft', return_value={'failed': 0}), \
              mock.patch.object(sender.mail_send, '_context', return_value=self.context), \
              mock.patch.object(sender.mail_send, 'send_one', fake_send):
             result = sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
@@ -84,10 +120,12 @@ class HostScheduledSenderTests(fixtures.ClaimedSendReceiptsTests):
         message['Subject'] = 'subject'
         message.set_content('synthetic draft')
         self.context['scheduled_message'] = message
-        config = {'agency_addresses': ['to@example.invalid'], 'live': True, 'test_recipient': ''}
+        config = {'imap_config': '/synthetic', 'agency_addresses': ['to@example.invalid'], 'live': True, 'test_recipient': ''}
         fake_send = mock.Mock(return_value={'state': 'sent', 'message_id': '<synthetic@example.invalid>'})
         with mock.patch.object(sender.mail_send, 'switch_state', return_value={'can_send': True}), \
              mock.patch.object(sender.mail_send, 'load_config', return_value=config), \
+             mock.patch.object(sender.mail_drafts, 'load_config', return_value={}), \
+             mock.patch.object(sender, 'place_claimed_draft', return_value={'failed': 0}), \
              mock.patch.object(sender.mail_send, '_context', return_value=self.context) as get_context, \
              mock.patch.object(sender.mail_send, 'send_one', fake_send):
             result = sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
@@ -118,10 +156,12 @@ class HostScheduledSenderTests(fixtures.ClaimedSendReceiptsTests):
         message['Subject'] = 'subject'
         message.set_content('synthetic draft')
         self.context['scheduled_message'] = message
-        config = {'agency_addresses': ['to@example.invalid', 'cc@example.invalid'], 'live': True, 'test_recipient': ''}
+        config = {'imap_config': '/synthetic', 'agency_addresses': ['to@example.invalid', 'cc@example.invalid'], 'live': True, 'test_recipient': ''}
         fake_send = mock.Mock(return_value={'state': 'sent', 'message_id': '<synthetic@example.invalid>'})
         with mock.patch.object(sender.mail_send, 'switch_state', return_value={'can_send': True}), \
              mock.patch.object(sender.mail_send, 'load_config', return_value=config), \
+             mock.patch.object(sender.mail_drafts, 'load_config', return_value={}), \
+             mock.patch.object(sender, 'place_claimed_draft', return_value={'failed': 0}), \
              mock.patch.object(sender.mail_send, '_context', return_value=self.context), \
              mock.patch.object(sender.mail_send, 'send_one', fake_send):
             for _ in range(2):
