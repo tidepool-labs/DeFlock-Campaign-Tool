@@ -1,6 +1,7 @@
 """records panel --export-root DIR --run-id auto --decisions-dir J: every mutating console decision is checked against the
 pinned snapshot, journaled outside the export and shown as pending apply across export swaps (DFGL-16B)."""
 import hashlib
+import fcntl
 import html
 import http.client
 import io
@@ -10,6 +11,7 @@ import stat
 import unittest
 import urllib.parse
 from contextlib import redirect_stderr
+from types import SimpleNamespace
 from unittest import mock
 
 from campaign_tool import approval
@@ -77,6 +79,26 @@ class Journal(Panel):
 
 
 class Decisions(Journal):
+    def test_guard_runs_under_journal_lock_and_refuses_unfinished_tail(self):
+        pin = SimpleNamespace(source_project_id="project", run_id="run", name="export")
+        args = (str(self.j), pin, "actor", "/test", "test", "target", 0, "value")
+        console_journal.append(*args)
+        observed = []
+        def guard(entries):
+            with (self.j / console_journal.LOCK).open("r+") as lock:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            observed.append(len(entries))
+        console_journal.append(*args, guard=guard)
+        self.assertEqual(observed, [1])
+        path = self.j / console_journal.FILE
+        with path.open("ab") as stream:
+            stream.write(b"unfinished")
+        before = path.read_bytes()
+        with self.assertRaisesRegex(console_journal.JournalError, "journal_unfinished"):
+            console_journal.append(*args, guard=lambda entries: None)
+        self.assertEqual(path.read_bytes(), before)
+
     def test_unverified_recorded_decisions_refuse_before_append(self):
         def unverified(dest):
             path = dest / "console-model" / "queue.json"

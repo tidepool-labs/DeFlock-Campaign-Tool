@@ -72,7 +72,8 @@ REDACTION_ACTION = "redaction_signoff"  # DF2007-08: replayed by tools/flock_red
 LINE_APPROVAL_ACTION = "public_update_line_approval"  # DF2007-10: applied by decisions-apply through public_updates.approve_line
 
 
-def append(journal, pin, actor, route, action, target_id, revision_seen, value, choice=None, kind=None, *, guard_queue=False):
+def append(journal, pin, actor, route, action, target_id, revision_seen, value, choice=None, kind=None, *, guard_queue=False,
+           guard=None):
     entry = {"schema": SCHEMA, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "actor": actor,
              "route": route, "action": action, "target_id": target_id, "revision_seen": revision_seen, "value": value,
              "source_project_id": pin.source_project_id, "export_run_id": pin.run_id, "export_name": pin.name}
@@ -88,6 +89,12 @@ def append(journal, pin, actor, route, action, target_id, revision_seen, value, 
         lock = os.open(LOCK, os.O_RDWR | os.O_CREAT | flags, 0o600, dir_fd=directory)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            if guard is not None:
+                # Cancellation and claims must examine the same locked journal.
+                raw = snap._read_file(directory, FILE, MAX_JOURNAL) or b""
+                if raw and not raw.endswith(b"\n"):
+                    raise JournalError("journal_unfinished")
+                guard(parse(raw))
             if guard_queue:
                 note = overlay(journal, pin).get(target_id, "")
                 if target_id in pending_edit_ids(journal, pin) or note.startswith("pending apply:"):
@@ -100,6 +107,7 @@ def append(journal, pin, actor, route, action, target_id, revision_seen, value, 
                 while view:
                     view = view[os.write(fd, view):]
                 os.fsync(fd)
+                os.fsync(directory)
             finally:
                 os.close(fd)
         finally:
