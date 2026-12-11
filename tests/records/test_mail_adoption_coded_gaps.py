@@ -19,6 +19,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 
 from campaign_tool.records import mail_adoption
 from campaign_tool.records.intake import eml_export, mail_delta
@@ -106,7 +107,7 @@ AGENCY_TEXT_REPLY = ("From: clerk@agency.example.invalid\r\nTo: records@adopt.ex
 
 
 def bounce_eml(uid, *, report_type="delivery-status", dsn=VALID_DSN, returned=LETTER, extra="",
-               returned_type="message/rfc822"):
+               returned_type="message/rfc822", readable="Delivery has failed."):
     """RFC 6522 non-delivery report shaped like the real hosted-mail bounce (12-11): readable
     text in a multipart/alternative under multipart/report, delivery-status, returned message.
     Keyword arguments change exactly one element for the malformed variants."""
@@ -115,12 +116,30 @@ def bounce_eml(uid, *, report_type="delivery-status", dsn=VALID_DSN, returned=LE
             "Message-ID: <bounce-%d@relay.example.invalid>\r\nMIME-Version: 1.0\r\n"
             "Content-Type: multipart/report; report-type=%s; boundary=\"r\"\r\n\r\n"
             "--r\r\nContent-Type: multipart/alternative; boundary=\"a\"\r\n\r\n"
-            "--a\r\nContent-Type: text/plain; charset=us-ascii\r\n\r\nDelivery has failed.\r\n"
-            "--a\r\nContent-Type: text/html; charset=us-ascii\r\n\r\n<p>Delivery has failed.</p>\r\n"
+            "--a\r\nContent-Type: text/plain; charset=us-ascii\r\n\r\n%s\r\n"
+            "--a\r\nContent-Type: text/html; charset=us-ascii\r\n\r\n<p>%s</p>\r\n"
             "--a--\r\n"
             "--r\r\nContent-Type: message/delivery-status\r\n\r\n%s\r\n"
             "--r\r\nContent-Type: %s\r\n\r\n%s"
-            "%s--r--\r\n" % (uid, uid, report_type, dsn, returned_type, returned, extra)).encode()
+            "%s--r--\r\n" % (uid, uid, report_type, readable, readable, dsn, returned_type, returned,
+                             extra)).encode()
+
+
+class _Everything:
+    """Stands in for REVIEWED_DELIVERY_REPORTS as if a person had listed every digest, so a
+    test shows the structural checks alone still refuse a report."""
+    def __contains__(self, digest):
+        return True
+
+
+def reviewed(*emls):
+    """Patch REVIEWED_DELIVERY_REPORTS (in-process only) to exactly these EMLs' digests."""
+    return mock.patch.object(mail_adoption, "REVIEWED_DELIVERY_REPORTS",
+                             frozenset(hashlib.sha256(raw).hexdigest() for raw in emls))
+
+
+def every_digest_reviewed():
+    return mock.patch.object(mail_adoption, "REVIEWED_DELIVERY_REPORTS", _Everything())
 
 
 # Each must stay blocking: (uid, why, bytes).
@@ -375,7 +394,8 @@ class CodedGapTests(unittest.TestCase):
     def test_delivery_report_is_an_accepted_gap_not_a_block(self):
         # A bounce's readable text sits below multipart/report, so the body rule calls it
         # ambiguous; adoption names it delivery_status_report, reports it and does not block,
-        # because the letter it returns is exactly our own Sent copy (adopted on its own).
+        # because the letter it returns is exactly our own Sent copy (adopted on its own) and a
+        # person has read its readable text (its digest is in REVIEWED_DELIVERY_REPORTS).
         synthetic_receipt(self.export, uid=60)
         raw_receipt(self.export, LETTER.encode(), uid=SENT_UID, folder="Sent")
         path, receipt = raw_receipt(self.export, bounce_eml(61), uid=61)
@@ -383,14 +403,51 @@ class CodedGapTests(unittest.TestCase):
         self.assertFalse(mail_adoption._is_delivery_report(bounce_eml(61)))  # no Sent copy known
         with self.assertRaisesRegex(mail_delta.Rejected, "^ambiguous_inline_body_part$"):
             mail_delta.mime_candidates(None, raw=bounce_eml(61), legacy_scalar=True)
-        dry = self.adopt()
-        self.assertEqual(dry["coded_gaps"], {"delivery_status_report": 1})
-        self.assertEqual(dry["unaccepted_coded_gaps"], {})
-        self.assertFalse(mail_adoption.blocking(dry))
-        code, applied = self.cli("--config", str(self.cfg), "--apply")
-        self.assertEqual((code, applied["adopted_messages"], applied["failures"]), (0, 2, {}))
+        with reviewed(bounce_eml(61)):
+            dry = self.adopt()
+            self.assertEqual(dry["coded_gaps"], {"delivery_status_report": 1})
+            self.assertEqual(dry["unaccepted_coded_gaps"], {})
+            self.assertFalse(mail_adoption.blocking(dry))
+            applied = self.apply()
+        self.assertEqual((applied["adopted_messages"], applied["failures"]), (2, {}))
         self.assertEqual(applied["after"]["unaccepted_coded_gaps"], {})
+        self.assertFalse(mail_adoption.blocking(applied))
         self.assert_not_passed_to_backend(path, receipt)
+
+    def test_unreviewed_bounce_blocks_end_to_end(self):
+        # RETURN 5: a valid bounce of our own letter, with our identical Sent copy, still blocks
+        # (exit 3, not adopted, not passed to the backend) until a person has read its readable
+        # text: free text can carry a forwarded agency response or record, and an accepted
+        # bounce is never adopted. Both the responsive-record case and the safe bounce block
+        # through the real CLI, whose REVIEWED_DELIVERY_REPORTS lists neither digest.
+        raw_receipt(self.export, LETTER.encode(), uid=SENT_UID, folder="Sent")
+        cases = (("readable part forwards a responsive agency record",
+                  bounce_eml(64, readable="Delivery has failed.\r\n---- Forwarded from the agency: "
+                                          "responsive record text, synthetic log entries.")),
+                 ("safe bounce, readable text not yet reviewed", bounce_eml(65)))
+        for uid, (why, raw) in zip((64, 65), cases):
+            with self.subTest(why=why):
+                self.assertTrue(mail_adoption._is_delivery_report(raw, sent_copy))  # structure alone passes
+                path, receipt = raw_receipt(self.export, raw, uid=uid)
+                dry = self.adopt()
+                self.assertEqual(dry["unaccepted_coded_gaps"], {"ambiguous_inline_body_part": 1})
+                self.assertNotIn("delivery_status_report", dry["coded_gaps"])
+                self.assertTrue(mail_adoption.blocking(dry))
+                code, report = self.cli("--config", str(self.cfg), "--apply")
+                self.assertEqual(code, 3)
+                self.assertEqual(report["after"]["unaccepted_coded_gaps"], {"ambiguous_inline_body_part": 1})
+                self.assert_not_passed_to_backend(path, receipt)
+                path.unlink()
+        # Reviewing one digest accepts exactly that bounce, never another.
+        path, receipt = raw_receipt(self.export, cases[0][1], uid=64)
+        with reviewed(bounce_eml(65)):
+            self.assertEqual(self.adopt()["unaccepted_coded_gaps"], {"ambiguous_inline_body_part": 1})
+        self.assert_not_passed_to_backend(path, receipt)
+
+    def test_live_reviewed_digests_are_sha256(self):
+        self.assertTrue(mail_adoption.REVIEWED_DELIVERY_REPORTS)
+        for digest in mail_adoption.REVIEWED_DELIVERY_REPORTS:
+            self.assertRegex(digest, "^[0-9a-f]{64}$")
 
     def test_report_that_is_not_a_validated_bounce_still_blocks(self):
         # Only a valid non-delivery report holding no agency record is the accepted class.
@@ -402,7 +459,8 @@ class CodedGapTests(unittest.TestCase):
             with self.subTest(why=why):
                 self.assertFalse(mail_adoption._is_delivery_report(raw, sent_copy))
                 path, receipt = raw_receipt(self.export, raw, uid=uid)
-                dry = self.adopt()
+                with every_digest_reviewed():  # refused on structure, even if a person had listed it
+                    dry = self.adopt()
                 self.assertEqual(dry["unaccepted_coded_gaps"], {"ambiguous_inline_body_part": 1})
                 self.assertNotIn("delivery_status_report", dry["coded_gaps"])
                 self.assertTrue(mail_adoption.blocking(dry))
@@ -431,7 +489,8 @@ class CodedGapTests(unittest.TestCase):
                         for n, (text, folder, account) in enumerate(copies)]
                 uid = 62 + case
                 path, receipt = raw_receipt(self.export, bounce_eml(uid, returned=returned), uid=uid)
-                dry = self.adopt()
+                with every_digest_reviewed():  # refused on provenance, even if a person had listed it
+                    dry = self.adopt()
                 self.assertEqual(dry["unaccepted_coded_gaps"], {"ambiguous_inline_body_part": 1})
                 self.assertNotIn("delivery_status_report", dry["coded_gaps"])
                 code, _ = self.cli()

@@ -73,8 +73,9 @@ MAX_RECEIPTS = 10000
 MAX_SMALL_FILE = 64 * 1024
 # Coded-gap classes G accepted as reported, non-blocking gaps (2026-10-19,
 # option c). Resolving them needs a separately reviewed contract (T4B).
-# delivery_status_report (AGE-893, 2026-12-11): validated mail-server bounces
-# carry no agency record; they are reported, never adopted, and never block.
+# delivery_status_report (AGE-893, 2026-12-11): validated mail-server bounces of our
+# own letters whose readable text a person has read (REVIEWED_DELIVERY_REPORTS);
+# they are reported, never adopted, and never block.
 ACCEPTED_GAP_CODES = frozenset({"original_scope_unresolved", "unsupported_rfc822_part",
                                 "delivery_status_report"})
 
@@ -250,6 +251,18 @@ def _sent_copy_bytes(item, mail_root, output):
 # Mailbox names (case-insensitive) that hold the copies of letters we sent.
 SENT_FOLDERS = frozenset({"sent", "sent items", "sent messages"})
 
+# The EML sha256 of every bounce whose human-readable report text a person has read and found to be
+# a mail-server notice only. Structure cannot prove that free text holds no agency record, and an
+# accepted bounce is never adopted, so a valid bounce is accepted only once it is listed here; any
+# other bounce keeps its blocking code. Add a digest only in a reviewed change that says who read
+# the text and what it holds.
+REVIEWED_DELIVERY_REPORTS = frozenset({
+    # 2026-12-11 17:38Z Office 365 non-delivery report (550 5.1.10) of our PRA 26-618 letter. Read
+    # by the DeFlock owner (AGE-3213): Microsoft's notice and fix-it text, the hop table and our
+    # letter's original headers; the HTML leaf adds no words beyond "dsn" and the agency domain.
+    "e504c34c8afa29b778541c9fecb163462ae38b2e588e6b33191e749ccbde281a",
+})
+
 
 def _sent_copy_lookup(item, receipts, mail_root, output):
     """Message-ID -> the verified EML bytes of the one legacy receipt in ``item``'s own
@@ -306,9 +319,10 @@ def mime_precheck(item, mail_root, output, receipts=()):
     except mail_delta.Rejected as error:
         # A mail-server bounce (RFC 6522 multipart/report, report-type delivery-status)
         # puts its human-readable text below the report container, which the body rule
-        # calls ambiguous. Name that class instead; the backend's refusal is unchanged.
-        if str(error) == "ambiguous_inline_body_part" and _is_delivery_report(
-                raw, _sent_copy_lookup(item, receipts, mail_root, output)):
+        # calls ambiguous. Name that class instead, only for a valid bounce whose text a
+        # person has read (REVIEWED_DELIVERY_REPORTS); the backend's refusal is unchanged.
+        if (str(error) == "ambiguous_inline_body_part" and eml["sha"] in REVIEWED_DELIVERY_REPORTS
+                and _is_delivery_report(raw, _sent_copy_lookup(item, receipts, mail_root, output))):
             return "delivery_status_report"
         return str(error)
     except Exception:  # unexpected parser failure: a blocking code, never a crash
@@ -410,7 +424,8 @@ def _returned_own_letter(returned, report, recipients, sent_copy):
 
 
 def _is_delivery_report(raw, sent_copy=lambda message_id: None):
-    """True only for a valid RFC 6522/3464 bounce of our own letter, which holds no agency record.
+    """True only for a valid RFC 6522/3464 bounce of our own letter. Its free readable text is
+    not judged here: ``mime_precheck`` also needs the EML in ``REVIEWED_DELIVERY_REPORTS``.
 
     Top level multipart/report with report-type delivery-status and exactly three
     parts: a readable part (text/plain or text/html, or a multipart/alternative of

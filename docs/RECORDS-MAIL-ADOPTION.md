@@ -380,9 +380,15 @@ Messages) with the same parts and the same decoded bytes. Headers alone are not
 provenance: the returned content must be our own Sent letter, which the export
 holds and adopts as its own receipt, so the bounce carries nothing that is not
 adopted elsewhere. No named or attachment part and no parse defect anywhere.
-Read receipts, headers-only returns, a returned letter with no or a different
-Sent copy, and every other `multipart/report` keep their blocking
-code. They do not block (exit `0`). Any
+The readable text is free text that structure cannot prove safe, and an
+accepted bounce is never adopted, so a valid bounce is accepted only when its
+EML sha256 is in `REVIEWED_DELIVERY_REPORTS`: a person has read that text and
+found only a mail-server notice, and a reviewed change added the digest with
+who read it and what it holds. An unlisted bounce keeps
+`ambiguous_inline_body_part` and blocks until then. Read receipts,
+headers-only returns, a returned letter with no or a different Sent copy, and
+every other `multipart/report` keep their blocking code, listed or not.
+Accepted classes do not block (exit `0`). Any
 other code appears in `unaccepted_coded_gaps` as well and blocks (exit `3`).
 Resolving unresolved declarations uses the separately reviewed T4B policy path
 above; this command never rewrites a legacy declaration. The rfc822 class is
