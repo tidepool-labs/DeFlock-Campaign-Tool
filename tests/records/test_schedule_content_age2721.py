@@ -1,7 +1,10 @@
 """The click binds every displayed content field, without sender configuration."""
 from unittest import TestCase
+from email import policy
+from email.parser import BytesParser
+from datetime import datetime, timezone
 
-from campaign_tool.records import schedule_content
+from campaign_tool.records import mail_drafts, schedule_content
 
 
 class ContentDigestTests(TestCase):
@@ -31,3 +34,33 @@ class ContentDigestTests(TestCase):
             fields[index] = value
             with self.subTest(index=index, value=value), self.assertRaises(ValueError):
                 schedule_content.digest(*fields)
+
+    def test_placed_copy_matches_exact_edited_content(self):
+        row = {'id': 'a' * 64, 'revision': 6, 'kind': 'correspondence-draft',
+               'request_id': 'synthetic', 'body': 'Edited body', 'evidence': {'envelope': {
+                   'to': 'to@example.invalid', 'cc': ['cc@example.invalid'],
+                   'subject': 'Synthetic subject', 'thread_item_id': None,
+                   'recipient_basis': {'source_type': 'custodian', 'source_id': 'synthetic',
+                                       'locator': 'synthetic', 'checked': True}}}}
+        raw = mail_drafts.build_message(row, None, 'sender@example.invalid',
+                                       now=datetime(2026, 12, 10, tzinfo=timezone.utc))
+        message = BytesParser(policy=policy.default).parsebytes(raw)
+        expected = schedule_content.digest(row['id'], 4, ('to@example.invalid',),
+                                           ('cc@example.invalid',), 'Synthetic subject', row['body'])
+        schedule_content.verify_message(message, row['id'], 4, row['body'], expected,
+                                        {'to@example.invalid', 'cc@example.invalid'})
+        with self.assertRaisesRegex(ValueError, 'changed_since_approval'):
+            schedule_content.verify_message(message, row['id'], 4, 'Different body', expected,
+                                            {'to@example.invalid', 'cc@example.invalid'})
+        with self.assertRaisesRegex(ValueError, 'recipient_unknown'):
+            schedule_content.verify_message(message, row['id'], 4, row['body'], expected,
+                                            {'to@example.invalid'})
+        message.replace_header('Subject', 'Changed subject')
+        with self.assertRaisesRegex(ValueError, 'changed_since_approval'):
+            schedule_content.verify_message(message, row['id'], 4, row['body'], expected,
+                                            {'to@example.invalid', 'cc@example.invalid'})
+        message.replace_header('Subject', 'Synthetic subject')
+        message.set_content('Altered in Drafts')
+        with self.assertRaisesRegex(ValueError, 'changed_since_approval'):
+            schedule_content.verify_message(message, row['id'], 4, row['body'], expected,
+                                            {'to@example.invalid', 'cc@example.invalid'})
