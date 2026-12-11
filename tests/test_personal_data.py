@@ -957,7 +957,7 @@ _MODULES = {
         records.native_extract records.ocr_closure records.ocr_model_check records.ocr_review records.ocr_stage
         records.analysis_export records.outcomes.analysis_ready records.outcomes.comparison records.outcomes.received_items records.outcomes.release_links records.outcomes.response_items records.outcomes.factsheets records.outcomes.gap_proposals records.outcomes.reading records.outcomes.register records.outcomes.timeline
         records.outcomes.textstate records.outcomes.unmatched records.pipeline_health records.project_init records.portal.download records.portal.engine records.portal.ledger_adapter
-        records.portal.store records.console_apply records.console_journal records.console_manual_events records.console_phone records.public_packets records.packet_changes records.public_updates records.publish records.queue_runtime records.recovery.backup
+        records.portal.store records.console_apply records.console_journal records.console_manual_events records.console_phone records.public_packets records.packet_changes records.packet_staging records.public_updates records.publish records.queue_runtime records.recovery.backup
         records.recovery.backup_v2 records.recovery.publication records.quiescence_audit records.records_backup records.rehearsal_receipt records.review_bundle records.review_retirement
         records.holds records.campaign_readiness
         records.run records.run_orchestrator records.run_stages records.runner.canonical_mail records.runner.core
@@ -1210,6 +1210,7 @@ MODULE_FUNCTIONS = {
         '_Locked.__enter__', '_Locked.append', '_replace', 'advance', 'kill', 'main', 'retract',
     ),  # private journal (actor/signature history), lock, OFF/kill switches and derived feed; no transport or publication
     'records.publish': ('_apply', '_approve_locked', '_recover_proposals', '_restore', '_write', 'reopen',),
+    'records.packet_staging': ('stage',),  # AGE-744: one G-signed packet -> private proposal files + ledger rows, then publish.approve/publish to a private staging dir; nothing sent or made public
     'records.queue_runtime': (
         'QueueRuntime.__init__', 'QueueRuntime._lock', '_prepare_child', '_publish', '_write_new'
     ),

@@ -61,6 +61,7 @@ COMMANDS = {
     "precedent": ("precedent", "main"),
     "public-updates": ("public_updates", "main"),
     "public-packets": ("public_packets", "main"),
+    "packet-stage": ("packet_staging", "main"),
     "law-package": ("law_package_check", "main"),
     "agency-policies": ("agency_policies", "main"),
     "agency-events": ("agency_run.events_ingest", "main"),

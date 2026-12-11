@@ -88,6 +88,10 @@ def _subject(root, proposal):
 def _privacy_current(con, root, proposal):
     """The privacy stage must still be done with the receipt this proposal was built from."""
     subject = _subject(root, proposal)
+    if proposal["id"].startswith("prop_pkt_"):  # a G-signed update packet carries its own clearance
+        from . import packet_staging
+        packet_staging.current(root, proposal)
+        return subject
     state = con.execute("SELECT status,receipt_sha256 FROM stage_state WHERE stage='privacy' AND original_sha256=?",
                         (subject,)).fetchone()
     require(state is not None and state["status"] == "done" and
