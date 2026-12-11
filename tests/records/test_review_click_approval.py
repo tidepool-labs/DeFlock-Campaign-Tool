@@ -1,5 +1,7 @@
 """Click decisions bind the edited revision and can only approve Drafts placement."""
+import fcntl
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import mock
@@ -9,6 +11,46 @@ from tests.records.test_correspondence_delegated import DelegatedDraftTests
 
 
 class ClickApprovalTests(DelegatedDraftTests):
+    def test_claimed_reapproval_holds_send_lock_through_check_and_edit(self):
+        row = self.imported('claimed-reapproval-lock')
+        claims = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123, 'token_sha256': 'a' * 64}
+        approved = aq.edit_and_click_approve(self.project, row['id'], claims['email'], 'First letter', claims,
+                                             expected_revision=row['revision'])
+        host = self.root / 'reapproval-lock-host'
+        host.mkdir(mode=0o700)
+        pin = SimpleNamespace(source_project_id=aq._project_id(self.project), run_id='synthetic', name='synthetic')
+        click = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        ident = host_send_claim.schedule_displayed_content(str(host), pin, {**approved, 'status': 'pending'},
+            claims['email'], 'New letter', ('custodian@agency.example',), (), 'Synthetic subject', claims, click, click)
+        host_send_claim.claim(str(host), pin, ident, click + timedelta(minutes=30))
+        entry = console_journal.read(str(host))[0]
+        from campaign_tool.records import console_review, mail_send
+        observed = []
+        original = aq.edit_and_click_approve
+
+        def assert_locked(*args, **kwargs):
+            fd = os.open(self.project / 'approvals' / mail_send.LOCK, os.O_RDWR)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+            observed.append(True)
+
+        def edit(*args, **kwargs):
+            assert_locked()
+            return original(*args, **kwargs)
+
+        def delivery(*args, **kwargs):
+            assert_locked()
+            return True, None
+
+        with mock.patch.object(console_review, 'delivery_context', side_effect=delivery), \
+             mock.patch.object(aq, 'edit_and_click_approve', side_effect=edit):
+            result = host_scheduled_sender.apply_claimed_edit(self.project, entry)
+        self.assertEqual(result['body'], 'New letter')
+        self.assertEqual(len(observed), 2)
+
     def test_claimed_reapproval_refuses_live_sent_or_unresolved_delivery(self):
         row = self.imported('claimed-reapproval-delivery')
         claims = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123, 'token_sha256': 'a' * 64}

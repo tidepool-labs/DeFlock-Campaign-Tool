@@ -445,13 +445,17 @@ def send_one(project, path, queue_id, *, actor, page_fingerprint, signature, to=
         return _refuse(project, "refused", error.code, **base)
     except approval_queue.ApprovalQueueError:
         return _refuse(project, "refused", "queue_unavailable", **base)
-    base.update(revision=ctx["row"]["revision"], fingerprint=ctx["fingerprint"], recipient_known=ctx["known"])
-    if not ctx["known"] and confirm != ctx["address"]:
-        return _refuse(project, "refused", "confirmation_required", **base)
-    draft, key = ctx["draft"], ctx["key"]
-    base["outbox_key"] = key
     try:
         with _Dir(project, lock=True):
+            ctx = _context(project, config, queue_id, page_fingerprint=page_fingerprint or "", form_to=to,
+                           imap_factory=imap_factory, scheduled=scheduled)
+            if not scheduled:
+                _test_recipient(config, ctx["address"])
+            base.update(revision=ctx["row"]["revision"], fingerprint=ctx["fingerprint"], recipient_known=ctx["known"])
+            if not ctx["known"] and confirm != ctx["address"]:
+                return _refuse(project, "refused", "confirmation_required", **base)
+            draft, key = ctx["draft"], ctx["key"]
+            base["outbox_key"] = key
             box = outbox.Outbox(config["outbox_path"], clock=(lambda: _stamp(now)) if now else None,
                                 attestor=attestor if scheduled else None)
             try:
@@ -461,6 +465,8 @@ def send_one(project, path, queue_id, *, actor, page_fingerprint, signature, to=
                 box.close()
     except MailSendError as error:
         return _refuse(project, "refused", error.code, **base)
+    except approval_queue.ApprovalQueueError:
+        return _refuse(project, "refused", "queue_unavailable", **base)
 
 
 def _send_locked(project, config, box, draft, key, evidence, base, smtp_factory, now, zone):
