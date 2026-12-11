@@ -124,8 +124,16 @@ def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail
                                       smtp_factory=smtp_factory, now=clock())
         return send
 
+    def terminal_refusal(exc):
+        reason = str(exc)
+        if reason == 'changed_since_approval':
+            return {'reason': reason}
+        if reason == 'recipient_unknown':
+            return {'reason': reason, 'address': exc.address}
+        return None
+
     return send_receipts.consume(project, entries, pin, None, clock=clock, prepare=prepare,
-                                 deferred_errors=(PreflightError,))
+                                 deferred_errors=(PreflightError,), terminal_refusal=terminal_refusal)
 
 
 def main(argv=None):

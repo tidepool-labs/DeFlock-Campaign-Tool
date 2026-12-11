@@ -61,13 +61,16 @@ class HostScheduledSenderTests(fixtures.ClaimedSendReceiptsTests):
                  'agency_addresses': ['to@example.invalid'], 'live': True, 'test_recipient': ''}), \
              mock.patch.object(sender.mail_send, '_context', return_value=self.context), \
              mock.patch.object(sender.mail_send, 'send_one', fake_send):
-            with self.assertRaisesRegex(sender.PreflightError, '^changed_since_approval$'):
-                sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
-                               clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+            result = sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
+                                    clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+            self.assertEqual(result[self.ident]['reason'], 'changed_since_approval')
+            message.replace_header('Subject', 'subject')
+            again = sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
+                                   clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+            self.assertEqual(again[self.ident]['state'], 'refused')
         fake_send.assert_not_called()
-        self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())
 
-    def test_content_bound_schedule_sends_once_with_fake_transport(self):
+    def test_unknown_cc_is_terminal_even_if_allowlist_changes(self):
         host.cancel(str(self.host), self.pin, self.ident, 'owner@example.invalid')
         self.ident = host.schedule_displayed_content(
             str(self.host), self.pin, {'id': 'q1', 'status': 'pending', 'revision': 1},
@@ -87,20 +90,46 @@ class HostScheduledSenderTests(fixtures.ClaimedSendReceiptsTests):
              mock.patch.object(sender.mail_send, 'load_config', return_value=config), \
              mock.patch.object(sender.mail_send, '_context', return_value=self.context) as get_context, \
              mock.patch.object(sender.mail_send, 'send_one', fake_send):
-            with self.assertRaisesRegex(sender.PreflightError, '^recipient_unknown$') as error:
-                sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
-                               clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
-            self.assertEqual(error.exception.address, 'cc@example.invalid')
+            result = sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
+                                    clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+            self.assertEqual(result[self.ident]['reason'], 'recipient_unknown')
+            self.assertEqual(result[self.ident]['address'], 'cc@example.invalid')
             fake_send.assert_not_called()
             config['agency_addresses'].append('cc@example.invalid')
             result = sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
                                     clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
-            self.assertEqual(result[self.ident]['state'], 'sent')
+            self.assertEqual(result[self.ident]['state'], 'refused')
             self.assertIsNone(get_context.call_args.kwargs['page_fingerprint'])
-            self.assertEqual(fake_send.call_args.kwargs['page_fingerprint'], 'a' * 64)
             sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
                            clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
-            fake_send.assert_called_once()
+            fake_send.assert_not_called()
+
+    def test_content_bound_schedule_sends_once_with_fake_transport(self):
+        host.cancel(str(self.host), self.pin, self.ident, 'owner@example.invalid')
+        self.ident = host.schedule_displayed_content(
+            str(self.host), self.pin, {'id': 'q1', 'status': 'pending', 'revision': 1},
+            'owner@example.invalid', 'synthetic draft', ('to@example.invalid',), ('cc@example.invalid',), 'subject',
+            {'sub': 'synthetic', 'email': 'owner@example.invalid', 'iat': 1, 'token_sha256': 'c' * 64},
+            self.now, self.now)
+        self.claim()
+        message = EmailMessage()
+        message['To'] = 'to@example.invalid'
+        message['Cc'] = 'cc@example.invalid'
+        message['Subject'] = 'subject'
+        message.set_content('synthetic draft')
+        self.context['scheduled_message'] = message
+        config = {'agency_addresses': ['to@example.invalid', 'cc@example.invalid'], 'live': True, 'test_recipient': ''}
+        fake_send = mock.Mock(return_value={'state': 'sent', 'message_id': '<synthetic@example.invalid>'})
+        with mock.patch.object(sender.mail_send, 'switch_state', return_value={'can_send': True}), \
+             mock.patch.object(sender.mail_send, 'load_config', return_value=config), \
+             mock.patch.object(sender.mail_send, '_context', return_value=self.context), \
+             mock.patch.object(sender.mail_send, 'send_one', fake_send):
+            for _ in range(2):
+                result = sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
+                                        clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+                self.assertEqual(result[self.ident]['state'], 'sent')
+        fake_send.assert_called_once()
+        self.assertEqual(fake_send.call_args.kwargs['page_fingerprint'], 'a' * 64)
 
     def test_unknown_cc_survives_preflight_without_sending_or_logging_address(self):
         self.claim()
@@ -109,12 +138,10 @@ class HostScheduledSenderTests(fixtures.ClaimedSendReceiptsTests):
              mock.patch.object(sender.mail_send, 'load_config', return_value={}), \
              mock.patch.object(sender.mail_send, '_context', side_effect=error), \
              mock.patch.object(sender.mail_send, 'send_one') as send:
-            with self.assertRaisesRegex(sender.PreflightError, '^recipient_unknown$') as refusal:
-                sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
-                               clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
-        self.assertEqual(refusal.exception.address, 'cc@example.invalid')
+            result = sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
+                                    clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+        self.assertEqual(result[self.ident]['address'], 'cc@example.invalid')
         send.assert_not_called()
-        self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())
 
     def test_changed_placed_draft_is_distinguished_from_mailbox_unavailable(self):
         self.claim()
@@ -126,11 +153,17 @@ class HostScheduledSenderTests(fixtures.ClaimedSendReceiptsTests):
                  mock.patch.object(sender.mail_send, 'load_config', return_value={}), \
                  mock.patch.object(sender.mail_send, '_context', side_effect=sender.mail_send.MailSendError(code)), \
                  mock.patch.object(sender.mail_send, 'send_one') as send:
-                with self.assertRaisesRegex(sender.PreflightError, '^' + expected + '$'):
-                    sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
-                                   clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+                if expected == 'draft_unavailable':
+                    with self.assertRaisesRegex(sender.PreflightError, '^draft_unavailable$'):
+                        sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
+                                       clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+                else:
+                    result = sender.consume(self.project, 'synthetic-config', journal.read(str(self.host)), self.pin,
+                                            clock=lambda: self.now, imap_factory=mock.Mock(), smtp_factory=mock.Mock())
+                    self.assertEqual(result[self.ident]['reason'], expected)
                 send.assert_not_called()
-                self.assertFalse((self.project / 'approvals' / sender.send_receipts.FILE).exists())
+            if expected == 'changed_since_approval':
+                (self.project / 'approvals' / sender.send_receipts.FILE).unlink()
 
     def test_foreign_project_pin_refused_before_receipt(self):
         self.claim()
