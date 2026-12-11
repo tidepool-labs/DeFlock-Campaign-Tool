@@ -416,10 +416,15 @@ def _imap_ok(result, code):
 
 
 def _stable_date(row, now):
-    """The Date header comes from the row's own last-event time, so a retry after a lost journal write
-    rebuilds byte-identical message bytes (the fingerprint then matches the message already in the mailbox)."""
+    """Use a scheduled click's pinned date, otherwise the last-event time.
+
+    Both are stable across placement retries; the scheduled date also matches
+    the prospective fingerprint even when journal replay occurs later.
+    """
     try:
-        return datetime.strptime(row["updated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        proof = row.get("approval_evidence") or {}
+        date = proof.get("placement_date") if row.get("status") == "approved" and not row.get("approval_unverified") else None
+        return datetime.strptime(date or row["updated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except (KeyError, TypeError, ValueError):
         return now
 

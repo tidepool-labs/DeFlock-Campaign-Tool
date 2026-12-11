@@ -18,14 +18,14 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import approval_queue as aq, console_journal as cj, console_ocr, draft_templates, ocr_review, public_packets as pp, public_updates as pu
+from . import approval_queue as aq, console_journal as cj, console_ocr, draft_templates, host_send_claim, ocr_review, public_packets as pp, public_updates as pu
 from .run_stages import LedgerBusy, ledger_ro
 from .console_oversight import _journal_actor
 from .outcomes import unmatched
 
 FILE = "decisions-applied.jsonl"
 INTENT = "INTENT"  # write-ahead receipt line (never an outcome): recorded before an entry's live mutation, see ``settle``
-QUEUE_ACTIONS = ("approve", "reject", "edit", "phone_approve", "edit_click_approve")
+QUEUE_ACTIONS = ("approve", "reject", "edit", "phone_approve", "edit_click_approve", host_send_claim.SCHEDULE)
 PHONE_APPROVE = "phone_approve"  # A6: value is the canonical JSON tap (campaign_tool.phone_approval.TAP_FIELDS)
 OCR_ACTIONS = {"ocr_confirm": "confirmed", "ocr_reject": "rejected"}  # OCR-REVIEW-ROUTE-1: the existing ocr_review.mark
 OCR_CORRECT = "ocr_correct"  # AGE-2758: a verified model correction, through ocr_review.correct
@@ -238,6 +238,14 @@ def _apply(project, entry):
         if not isinstance(data, dict) or set(data) != {"body", "claims"}:
             raise ValueError("click_entry_invalid")
         aq.edit_and_click_approve(project, ident, actor, data["body"], data["claims"], expected_revision=revision)
+    elif action == host_send_claim.SCHEDULE:
+        try:
+            data = host_send_claim.schedule_value(entry)
+        except cj.JournalError:
+            raise ValueError("schedule_invalid") from None
+        date = host_send_claim._instant(data["clicked_at"]).strftime("%Y-%m-%dT%H:%M:%SZ")
+        aq.edit_and_click_approve(project, ident, actor, data["body"], data["provenance"],
+                                  expected_revision=revision, placement_date=date)
     elif action == "packet_approve":
         pp.approve(project, ident, value, revision=revision)
     elif action == "packet_reject":
@@ -286,8 +294,17 @@ def _landed(project, entry, base):
     actor = entry["actor"]
     if base is None:
         return False
-    if action == "edit_click_approve":
-        data = aq._strict_load(value.encode(), "click_entry_invalid")
+    if action in ("edit_click_approve", host_send_claim.SCHEDULE):
+        if action == host_send_claim.SCHEDULE:
+            try:
+                schedule = host_send_claim.schedule_value(entry)
+                date = host_send_claim._instant(schedule["clicked_at"]).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except cj.JournalError:
+                return False
+            data = {"body": schedule["body"], "claims": schedule["provenance"]}
+        else:
+            date = None
+            data = aq._strict_load(value.encode(), "click_entry_invalid")
         if not isinstance(data, dict) or set(data) != {"body", "claims"} or revision != base:
             return False
         row = next((r for r in aq.load_queue(project) if r["id"] == ident), None)
@@ -296,7 +313,8 @@ def _landed(project, entry, base):
         proof = row.get("approval_evidence") or {}
         return (row["status"] == "approved" and row["revision"] == base + 2
                 and row["body"] == data["body"] and row.get("approved_by") == actor
-                and proof.get("signed_revision") == base + 1 and proof.get("click") == data["claims"])
+                and proof.get("signed_revision") == base + 1 and proof.get("click") == data["claims"]
+                and proof.get("placement_date") == date)
     if action in QUEUE_ACTIONS:
         with aq._Store(project, False) as store:
             raw = store.raw()

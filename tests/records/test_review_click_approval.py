@@ -1,11 +1,61 @@
 """Click decisions bind the edited revision and can only approve Drafts placement."""
 import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
 
-from campaign_tool.records import approval_queue as aq, console_apply
+from campaign_tool.records import approval_queue as aq, console_apply, console_journal, host_send_claim, mail_drafts, schedule_preview
 from tests.records.test_correspondence_delegated import DelegatedDraftTests
 
 
 class ClickApprovalTests(DelegatedDraftTests):
+    def test_schedule_apply_and_crash_replay_bind_click_date(self):
+        row = self.imported('scheduled-apply')
+        host = self.root / 'host-decisions'
+        host.mkdir(mode=0o700)
+        pin = SimpleNamespace(source_project_id=aq._project_id(self.project), run_id='synthetic', name='synthetic')
+        click = datetime(2026, 12, 10, 12, 0, 0, 123456, tzinfo=timezone.utc)
+        claims = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123, 'token_sha256': 'a' * 64}
+        thread = None
+        sender = 'organizer@example.invalid'
+        preview = schedule_preview.prospective(row, thread, sender, 'New letter', click,
+                                                known_addresses={'custodian@agency.example'})
+        host_send_claim.schedule(str(host), pin, row, claims['email'], 'New letter', preview['fingerprint'],
+                                 preview['recipients_sha256'],
+                                 claims, click, click)
+        entry = console_journal.read(str(host))[0]
+        self.assertEqual(console_apply.outcome(self.project, entry), 'APPLIED')
+        self.assertTrue(console_apply._landed(self.project, entry, 0))
+        self.assertEqual(console_apply.outcome(self.project, entry), 'APPLIED')
+        result = next(r for r in aq.load_queue(self.project) if r['id'] == row['id'])
+        self.assertEqual(result['approval_evidence']['placement_date'], '2026-12-10T12:00:00Z')
+        self.assertEqual(result['body'], 'New letter')
+        raw = mail_drafts.build_message(result, thread, sender, now=mail_drafts._stable_date(result, click))
+        self.assertEqual(mail_drafts.fingerprint(raw), preview['fingerprint'])
+
+    def test_scheduled_placement_date_survives_later_apply_and_exact_replay(self):
+        row = self.imported('scheduled-date')
+        claims = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123,
+                  'token_sha256': 'a' * 64}
+        date = '2026-12-10T12:00:00Z'
+        done = aq.edit_and_click_approve(self.project, row['id'], 'actor via Access', 'New letter', claims,
+                                         expected_revision=0, placement_date=date)
+        self.assertEqual(mail_drafts._stable_date(done, None).strftime('%Y-%m-%dT%H:%M:%SZ'), date)
+        self.assertEqual(aq.edit_and_click_approve(self.project, row['id'], 'actor via Access', 'New letter',
+                                                  claims, expected_revision=0, placement_date=date), done)
+        with self.assertRaises(aq.ApprovalQueueError):
+            aq.edit_and_click_approve(self.project, row['id'], 'actor via Access', 'New letter', claims,
+                                      expected_revision=0, placement_date='2026-12-10T12:00:01Z')
+
+    def test_invalid_placement_date_leaves_queue_untouched(self):
+        row = self.imported('invalid-scheduled-date')
+        claims = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123, 'token_sha256': 'a' * 64}
+        before = self.queue_bytes()
+        for date in ('2026-02-30T12:00:00Z', '2026-12-10T12:00:00+00:00', ''):
+            with self.assertRaises(aq.ApprovalQueueError):
+                aq.edit_and_click_approve(self.project, row['id'], 'actor via Access', 'New letter', claims,
+                                          expected_revision=0, placement_date=date)
+        self.assertEqual(self.queue_bytes(), before)
+
     def test_click_edit_is_atomic_stale_safe_and_replayable(self):
         row = self.imported('click-letter')
         proof = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123,
