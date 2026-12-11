@@ -9,13 +9,11 @@ from datetime import datetime, timedelta, timezone
 from campaign_tool import outbox
 from campaign_tool.records import send_schedule as schedule
 
-SCRATCH = Path('/home/user/agent-work/scratch/age-2721')
 
 
 class JournalTests(unittest.TestCase):
     def setUp(self):
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.tmp = tempfile.TemporaryDirectory(dir=SCRATCH)
+        self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         (self.root / 'approvals').mkdir(mode=0o700)

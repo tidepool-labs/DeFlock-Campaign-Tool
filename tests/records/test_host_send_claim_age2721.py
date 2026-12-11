@@ -10,12 +10,9 @@ from unittest import mock
 
 from campaign_tool.records import console_journal as journal, host_send_claim as host
 
-SCRATCH = Path('/home/user/agent-work/scratch/age-2721')
-
-
 class HostClaimTests(unittest.TestCase):
     def setUp(self):
-        self.temp = TemporaryDirectory(dir=SCRATCH)
+        self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = self.temp.name
         self.pin = SimpleNamespace(source_project_id='synthetic', run_id='r', name='n')

@@ -1,0 +1,167 @@
+"""Crash-safe receipts for host-claimed sends; this module does not send mail.
+
+The host journal is the sole cancel/claim authority. This in-project lock only
+prevents two consumers from invoking a claimed schedule concurrently. A durable
+sending receipt is written before the callback, and is never retried if the
+callback or process fails. The caller must authenticate and validate the host
+journal stream and recheck the draft, recipients and approval before SMTP.
+"""
+import fcntl
+import os
+import re
+from datetime import datetime, timezone
+
+from . import approval_queue as aq, host_send_claim
+
+FILE = 'claimed-send-receipts.jsonl'
+LOCK = 'claimed-send-receipts.lock'
+MAX_BYTES = 16 * 1024 * 1024
+_HEX = re.compile(r'[0-9a-f]{64}\Z')
+
+
+class ReceiptError(Exception):
+    pass
+
+
+def _stamp(clock):
+    now = clock()
+    if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+        raise ReceiptError('invalid_clock')
+    return now.astimezone(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
+
+
+def _fold(data):
+    if len(data) > MAX_BYTES or (data and not data.endswith(b'\n')):
+        raise ReceiptError('invalid_receipts')
+    rows = {}
+    for line in data.splitlines():
+        try:
+            event = aq._strict_load(line, 'invalid_receipts')
+            if not isinstance(event, dict):
+                raise ValueError()
+            ident, state, at = event['schedule_id'], event['state'], event['at']
+            if not isinstance(ident, str) or not _HEX.fullmatch(ident) or not isinstance(at, str):
+                raise ValueError()
+            parsed = datetime.fromisoformat(at.replace('Z', '+00:00'))
+            if not at.endswith('Z') or parsed.tzinfo is None:
+                raise ValueError()
+            if state == 'sending':
+                if set(event) != {'schedule_id', 'state', 'at'} or ident in rows:
+                    raise ValueError()
+            elif state == 'sent':
+                mid = event.get('message_id')
+                if (set(event) != {'schedule_id', 'state', 'at', 'message_id'}
+                        or rows.get(ident, {}).get('state') != 'sending'
+                        or not isinstance(mid, str) or not mid or len(mid) > 998
+                        or any(ord(c) < 32 or ord(c) == 127 for c in mid)):
+                    raise ValueError()
+            else:
+                raise ValueError()
+            rows[ident] = event
+        except (aq.ApprovalQueueError, KeyError, TypeError, ValueError):
+            raise ReceiptError('invalid_receipts') from None
+    return rows
+
+
+def _append(directory, event):
+    data = (aq._canon(event) + '\n').encode()
+    fd = aq._open_file(directory, FILE, os.O_WRONLY | os.O_APPEND, write=True)
+    if fd is None:
+        fd = aq._open_file(directory, FILE, os.O_WRONLY | os.O_APPEND, create=True, write=True)
+    if fd is None:
+        raise ReceiptError('receipts_unavailable')
+    try:
+        if os.fstat(fd).st_size + len(data) > MAX_BYTES:
+            raise ReceiptError('receipts_full')
+        view = memoryview(data)
+        while view:
+            n = os.write(fd, view)
+            if n <= 0:
+                raise ReceiptError('receipts_write')
+            view = view[n:]
+        os.fsync(fd)
+        os.fsync(directory)
+    finally:
+        os.close(fd)
+
+
+def consume(project, entries, pin, callback, *, clock=None, prepare=None, deferred_errors=()):
+    """Consume claimed schedules once; return receipt states, not mail content.
+
+    If supplied, prepare(schedule) runs under the same lock before the sending
+    receipt and returns a zero-argument send operation. It must perform all
+    fail-closed preflight checks without sending. A refused preflight leaves no
+    sending receipt, so a later tick can retry after configuration is fixed.
+    Once the receipt is written, even an exception is never retried.
+
+    Specified preflight exceptions are deferred until every other claim has
+    had its chance; the first is then re-raised so the timer reports failure.
+    I/O, unexpected exceptions and failures after the receipt are never deferred.
+
+    callback(schedule) (or the prepared operation) must return a result dict with state='sent' and a
+    message_id to add a sent receipt. Every other result leaves sending as an
+    ambiguous state for manual reconciliation. Exceptions likewise never retry.
+    """
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    schedules = host_send_claim.claimed_schedules(entries, pin)
+    root = directory = lock = None
+    try:
+        root = aq._open_chain(project)
+        directory = aq._open_approvals(root, False)
+        if directory is None:
+            raise ReceiptError('approvals_missing')
+        lock = aq._open_file(directory, LOCK, os.O_RDWR)
+        if lock is None:
+            try:
+                lock = aq._open_file(directory, LOCK, os.O_RDWR, create=True, write=True)
+            except aq.ApprovalQueueError as exc:
+                if not isinstance(exc.__cause__, FileExistsError):
+                    raise
+                lock = aq._open_file(directory, LOCK, os.O_RDWR)
+        if lock is None:
+            raise ReceiptError('lock_unavailable')
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        fd = aq._open_file(directory, FILE, os.O_RDONLY)
+        if fd is None:
+            data = b''
+        else:
+            try:
+                data = aq._read_capped(fd, MAX_BYTES)
+            finally:
+                os.close(fd)
+        rows = _fold(data)
+        deferred = None
+        for schedule in schedules:
+            ident = schedule.get('entry_id')
+            if not isinstance(ident, str) or not _HEX.fullmatch(ident):
+                raise ReceiptError('invalid_schedule_id')
+            if ident in rows:
+                continue
+            try:
+                operation = None if prepare is None else prepare(schedule)
+            except deferred_errors as exc:
+                if deferred is None:
+                    deferred = exc
+                continue
+            if prepare is not None and not callable(operation):
+                raise ReceiptError('invalid_preflight')
+            event = {'schedule_id': ident, 'state': 'sending', 'at': _stamp(clock)}
+            _append(directory, event)
+            rows[ident] = event
+            result = callback(schedule) if operation is None else operation()
+            if isinstance(result, dict) and result.get('state') == 'sent':
+                sent = {'schedule_id': ident, 'state': 'sent', 'at': _stamp(clock),
+                        'message_id': result.get('message_id')}
+                # Validate before appending; an invalid response stays ambiguous.
+                _fold((aq._canon(event) + '\n' + aq._canon(sent) + '\n').encode())
+                _append(directory, sent)
+                rows[ident] = sent
+        if deferred is not None:
+            raise deferred
+        return rows
+    except (aq.ApprovalQueueError, OSError) as exc:
+        raise ReceiptError('receipts_io') from exc
+    finally:
+        for fd in (lock, directory, root):
+            if fd is not None:
+                os.close(fd)
