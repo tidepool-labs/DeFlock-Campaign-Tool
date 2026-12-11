@@ -875,6 +875,16 @@ class CountStageTests(StageTestCase):
         self.assertEqual(parsed["counts"], {"input": 4, "output": 2, "failed": 1, "skipped": 1})
         self.assertEqual(self.sidecars(self.ledger), [])
 
+    def test_digest_gates_ignores_signed_packet_proposals(self):
+        # A G-signed packet proposal (packet_staging) must not turn every later run into GATE_REVIEW_REQUIRED.
+        synthetic_ledger(self.ledger, gated={"catalog": {"done": 2}})
+        with closing(sqlite3.connect(self.ledger)) as con, con:
+            con.execute("INSERT INTO proposals VALUES('prop_pkt_0123456789abcdef_r0')")
+        code, parsed, raw = self.stage("digest_gates")
+        self.assertContract(code, parsed, raw)
+        self.assertEqual(parsed["status"], "ok")
+        self.assertNotIn("review_required", parsed)
+
     def test_outputs_snapshot_counts_only(self):
         synthetic_ledger(self.ledger, extract={"pending": 1}, mail_messages=39)
         with closing(sqlite3.connect(self.portal / "portal.sqlite")) as pdb, pdb:

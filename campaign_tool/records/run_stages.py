@@ -1012,7 +1012,8 @@ def stage_digest_gates(args):
     try:
         with ledger_ro(processing) as db:
             counts = stage_counts(db)
-            proposals = db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0]
+            # A G-signed packet proposal (packet_staging) is not a gate output; it never asks the owner again here.
+            proposals = db.execute("SELECT COUNT(*) FROM proposals WHERE substr(id,1,9)!='prop_pkt_'").fetchone()[0]
             completed = 0 if proposals else _gate_completions(db, getattr(args, 'run_id', None))
     except LedgerBusy:
         return busy("GATES_LEDGER_BUSY")
