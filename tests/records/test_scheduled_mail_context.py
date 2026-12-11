@@ -1,5 +1,7 @@
 """Delayed-send context binds recipients to a fingerprint-verified fake Drafts copy."""
 import unittest
+from email import policy
+from email.parser import BytesParser
 from unittest.mock import patch
 
 from campaign_tool.records import mail_drafts, mail_send
@@ -29,6 +31,13 @@ class ScheduledMailContextTests(unittest.TestCase):
         draft = self.context()['draft']
         self.assertEqual(draft.to, 'one@example.invalid, two@example.invalid')
         self.assertEqual(draft.cc, ('copy@example.invalid',))
+
+    def test_legacy_signed_send_refuses_a_cc_it_would_otherwise_drop(self):
+        for header in (b'Cc: copy@example.invalid', b'Bcc: hidden@example.invalid'):
+            raw = b'To: one@example.invalid\r\n' + header + b'\r\nSubject: Synthetic\r\n\r\nbody'
+            msg = BytesParser(policy=policy.default).parsebytes(raw)
+            with self.subTest(header=header), self.assertRaisesRegex(mail_send.MailSendError, 'recipient_ambiguous'):
+                mail_send._recipient(msg, {'threaded': True}, '', self.config['agency_addresses'])
 
     def test_changed_mailbox_copy_refused(self):
         with self.assertRaisesRegex(mail_send.MailSendError, 'draft_changed_in_mailbox'):

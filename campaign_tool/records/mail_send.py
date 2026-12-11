@@ -320,6 +320,8 @@ def _fetch_draft(imap_config, jrow, factory):
 
 def _recipient(msg, jrow, form_to, agency_addresses):
     """(address, known). ``known`` = on the thread (placed with a To) or in the agency list."""
+    _need(not any(msg.get_all(name) for name in ('Cc', 'Bcc', 'Resent-To', 'Resent-Cc', 'Resent-Bcc')),
+          "recipient_ambiguous")  # the legacy signed payload binds only one To, never silently drop recipients
     tos = [a for _, a in getaddresses([str(msg.get("To") or "")]) if a]
     if len(tos) > 1:
         raise MailSendError("recipient_ambiguous")
