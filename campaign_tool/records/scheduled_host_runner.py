@@ -7,6 +7,7 @@ module does not enable a sender or install/start a timer.
 """
 import argparse
 import fcntl
+import json
 import os
 import select
 import subprocess
@@ -90,7 +91,9 @@ def run(*, decisions_dir, export_root, docker, container, user, engine, python, 
         command = [docker, 'exec', '-i', '-u', user, '-w', engine, container, python, '-B', '-m',
                    'campaign_tool.records', 'scheduled-send', '--project', project,
                    '--config', os.path.join(project, 'approvals', 'send.json')]
-        result = subprocess.run(command, input=snapshot, stdout=subprocess.DEVNULL,
+        payload = json.dumps({'boundary': boundary, 'journal': snapshot.decode('utf-8')},
+                             separators=(',', ':')).encode('utf-8')
+        result = subprocess.run(command, input=payload, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=120, check=False)
         read_command = [docker, 'exec', '-i', '-u', user, '-w', engine, container, python, '-B', '-m',
                         'campaign_tool.records', 'scheduled-refusals', '--project', project]

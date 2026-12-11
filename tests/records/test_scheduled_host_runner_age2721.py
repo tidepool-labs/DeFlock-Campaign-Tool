@@ -89,7 +89,8 @@ class ScheduledHostRunnerTests(unittest.TestCase):
                                    '/synthetic/engine', 'records', '/synthetic/python', '-B', '-m',
                                    'campaign_tool.records', 'scheduled-send', '--project',
                                    '/synthetic/project', '--config', '/synthetic/project/approvals/send.json'])
-        self.assertEqual(opts['input'], b'validated snapshot\n')
+        self.assertEqual(json.loads(opts['input']), {'boundary': {'synthetic': True},
+                                                    'journal': 'validated snapshot\n'})
         self.assertEqual(opts['stdout'], subprocess.DEVNULL)
         self.assertEqual(opts['stderr'], subprocess.DEVNULL)
 

@@ -56,6 +56,77 @@ class ClaimedPlacementTests(DraftsBase):
 
 
 class HostSenderTransportTests(SendBase):
+    def test_runner_dispatch_excludes_old_intents_and_sends_new_once(self):
+        from unittest import mock
+        from campaign_tool.records import scheduled_host_runner as runner
+        row, address = self.prepare_pending_schedule()
+        host.cancel(str(self.host), self.pin, self.schedule_id, self.signer.principal)
+        claims = {'sub': 'synthetic', 'email': self.signer.principal, 'iat': 1, 'token_sha256': 'c' * 64}
+        def schedule(ident):
+            target = {'id': ident, 'status': 'pending', 'revision': row['revision']}
+            return host.schedule_displayed_content(str(self.host), self.pin, target, self.signer.principal,
+                'Reviewed synthetic letter.\n', (address,), (), 'Re: Your request 4471', claims,
+                self.clock, self.clock)
+        old_due = schedule('old-unclaimed')
+        old_claimed = schedule('old-claimed')
+        self.clock += timedelta(minutes=30)
+        host.claim(str(self.host), self.pin, old_claimed, self.clock)
+        host.capture_activation(str(self.host), self.pin)
+        new = schedule(row['id'])
+        self.clock += timedelta(minutes=30)
+        actual_run = runner.subprocess.run
+        def dispatch(command, **kwargs):
+            if command[0] != 'docker':
+                return actual_run(command, **kwargs)
+            result = sender.consume_envelope(self.project, self.send_path, BytesIO(kwargs['input']),
+                clock=lambda: self.clock, imap_factory=self.imap(), smtp_factory=self.smtp)
+            self.assertEqual(set(result), {new})
+            return SimpleNamespace(returncode=0)
+        options = dict(decisions_dir=str(self.host), export_root='/synthetic/export', docker='docker',
+                       container='synthetic', user='synthetic', engine='/engine', python='python',
+                       project=str(self.project))
+        with mock.patch.object(runner.journal, 'check_dir'), \
+             mock.patch.object(runner.journal.snap, 'Pinner') as pinner, \
+             mock.patch.object(runner, 'datetime') as clock, \
+             mock.patch.object(runner.subprocess, 'run', side_effect=dispatch), \
+             mock.patch.object(runner, '_read_refusals', return_value=[]):
+            pinner.return_value.pin.return_value = self.pin
+            clock.now.return_value = self.clock
+            self.assertEqual(runner.run(**options), 0)
+            self.assertEqual(runner.run(**options), 0)
+        entries = journal.read(str(self.host))
+        self.assertEqual({e['target_id'] for e in entries if e['action'] == host.CLAIM}, {old_claimed, new})
+        self.assertNotIn(old_due, {e['target_id'] for e in entries if e['action'] == host.CLAIM})
+        self.assertEqual(len(self.smtp.messages), 1)
+
+    def test_boundary_envelope_excludes_old_claim_and_replays_new_once(self):
+        row, address = self.prepare_pending_schedule()
+        old = self.schedule_id
+        self.clock += timedelta(minutes=30)
+        host.claim(str(self.host), self.pin, old, self.clock)
+        boundary = host.capture_activation(str(self.host), self.pin)
+        claims = {'sub': 'synthetic', 'email': self.signer.principal, 'iat': 1, 'token_sha256': 'c' * 64}
+        new = host.schedule_displayed_content(str(self.host), self.pin,
+            {'id': 'other-synthetic', 'status': 'pending', 'revision': row['revision']},
+            self.signer.principal, 'New letter.\n', (address,), (), 'Subject', claims,
+            self.clock, self.clock)
+        self.clock += timedelta(minutes=30)
+        raw = host.claim_and_snapshot(str(self.host), self.pin, self.clock, boundary=boundary)
+        envelope = json.dumps({'boundary': boundary, 'journal': raw.decode('utf-8')}).encode()
+        calls = []
+        def fake_consume(project, config, entries, pin, **kwargs):
+            calls.extend(entry['entry_id'] for entry in host.claimed_schedules(entries, pin, boundary=kwargs['boundary']))
+            return {}
+        from unittest import mock
+        with mock.patch.object(sender, 'consume', side_effect=fake_consume):
+            sender.consume_envelope(self.project, self.send_path, BytesIO(envelope))
+        self.assertEqual(calls, [new])
+        with self.assertRaises(sender.PreflightError):
+            sender.consume_envelope(self.project, self.send_path, BytesIO(b'{"journal":""}'))
+        altered = json.dumps({'boundary': dict(boundary, count=999), 'journal': raw.decode('utf-8')}).encode()
+        with self.assertRaisesRegex(sender.PreflightError, 'activation_invalid'):
+            sender.consume_envelope(self.project, self.send_path, BytesIO(altered))
+
     def prepare_pending_schedule(self):
         doc = document()
         item = received_items.item_id(DOC)

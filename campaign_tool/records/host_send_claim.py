@@ -451,11 +451,7 @@ def claim_and_snapshot(directory, pin, now, *, boundary=None):
             if raw and not raw.endswith(b'\n'):
                 raise journal.JournalError('journal_unfinished')
             entries = journal.parse(raw)
-            eligible = claimed_schedules(entries, pin, boundary=boundary)
-            if boundary is not None and len(eligible) != len(claimed_schedules(entries, pin)):
-                # The container currently receives the entire journal, not the
-                # boundary. Never dispatch a stream containing an old claim.
-                raise journal.JournalError('pre_activation_claim_present')
+            claimed_schedules(entries, pin, boundary=boundary)
             return raw
         finally:
             os.close(lock)

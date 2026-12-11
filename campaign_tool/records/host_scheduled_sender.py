@@ -49,7 +49,7 @@ def place_claimed_draft(project, entry, config, *, factory=mail_poll.default_con
 
 
 def consume_stream(project, config_path, stream, *, clock=None, imap_factory=mail_poll.default_connect,
-                   smtp_factory=None):
+                   smtp_factory=None, boundary=None):
     """Consume a complete snapshot supplied by the trusted host runner on stdin.
 
     The caller must restrict this stream to the owner-only host journal; hashes
@@ -67,11 +67,32 @@ def consume_stream(project, config_path, stream, *, clock=None, imap_factory=mai
             approval_queue.ApprovalQueueError):
         raise PreflightError('journal_invalid') from None
     return consume(project, config_path, entries, pin, clock=clock, imap_factory=imap_factory,
-                   smtp_factory=smtp_factory)
+                   smtp_factory=smtp_factory, boundary=boundary)
+
+
+def consume_envelope(project, config_path, stream, **kwargs):
+    """Require a validated activation prefix for the host timer's replay."""
+    from io import BytesIO
+    try:
+        raw = stream.read(6 * console_journal.MAX_JOURNAL + 4097)
+        if not isinstance(raw, bytes) or len(raw) > 6 * console_journal.MAX_JOURNAL + 4096:
+            raise ValueError()
+        envelope = approval_queue._strict_load(raw, 'activation_invalid')
+        if (not isinstance(envelope, dict) or set(envelope) != {'boundary', 'journal'}
+                or not isinstance(envelope['boundary'], dict) or not isinstance(envelope['journal'], str)):
+            raise ValueError()
+        journal_bytes = envelope['journal'].encode('utf-8')
+        entries = console_journal.parse(journal_bytes)
+        pin = SimpleNamespace(source_project_id=approval_queue._project_id(project))
+        host_send_claim.post_activation_ids(entries, pin, envelope['boundary'])
+    except (OSError, TypeError, ValueError, UnicodeError, KeyError,
+            approval_queue.ApprovalQueueError, console_journal.JournalError):
+        raise PreflightError('activation_invalid') from None
+    return consume_stream(project, config_path, BytesIO(journal_bytes), boundary=envelope['boundary'], **kwargs)
 
 
 def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail_poll.default_connect,
-            smtp_factory=None):
+            smtp_factory=None, boundary=None):
     """Preflight and consume only host-claimed entries, at most once per entry.
 
     The in-project receipt lock covers both the preflight and the send. The
@@ -176,7 +197,7 @@ def consume(project, config_path, entries, pin, *, clock=None, imap_factory=mail
             return {'reason': reason, 'address': exc.address}
         return None
 
-    return send_receipts.consume(project, entries, pin, None, clock=clock, prepare=prepare,
+    return send_receipts.consume(project, entries, pin, None, clock=clock, prepare=prepare, boundary=boundary,
                                  deferred_errors=(PreflightError,), terminal_refusal=terminal_refusal)
 
 
@@ -187,7 +208,7 @@ def main(argv=None):
     parser.add_argument('--config', required=True)
     args = parser.parse_args(argv)
     try:
-        consume_stream(args.project, args.config, sys.stdin.buffer)
+        consume_envelope(args.project, args.config, sys.stdin.buffer)
     except Exception:  # fail closed without leaking journal, addresses or transport details
         print('scheduled-send: refused or incomplete; inspect owner receipts', file=sys.stderr)
         return 1

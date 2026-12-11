@@ -274,7 +274,7 @@ class SenderCommandTests(fixtures.ClaimedSendReceiptsTests):
     def test_command_uses_only_stdin_and_explicit_project_and_config(self):
         stream = io.BytesIO(b'synthetic journal\n')
         with mock.patch.object(sender.sys, 'stdin', SimpleNamespace(buffer=stream)), \
-             mock.patch.object(sender, 'consume_stream', return_value={}) as consume:
+             mock.patch.object(sender, 'consume_envelope', return_value={}) as consume:
             self.assertEqual(sender.main(['--project', str(self.project), '--config', 'synthetic-config']), 0)
         consume.assert_called_once_with(str(self.project), 'synthetic-config', stream)
 
@@ -282,6 +282,6 @@ class SenderCommandTests(fixtures.ClaimedSendReceiptsTests):
         output = io.StringIO()
         with mock.patch.object(sender.sys, 'stdin', SimpleNamespace(buffer=io.BytesIO(b''))), \
              mock.patch.object(sender.sys, 'stderr', output), \
-             mock.patch.object(sender, 'consume_stream', side_effect=sender.PreflightError('private detail')):
+             mock.patch.object(sender, 'consume_envelope', side_effect=sender.PreflightError('private detail')):
             self.assertEqual(sender.main(['--project', str(self.project), '--config', 'synthetic-config']), 1)
         self.assertNotIn('private detail', output.getvalue())
