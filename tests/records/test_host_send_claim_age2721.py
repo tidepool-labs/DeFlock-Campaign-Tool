@@ -88,6 +88,13 @@ class HostClaimTests(unittest.TestCase):
             self.add_schedule('other', self.now)
         self.assertEqual(len(journal.read(self.path)), 2)
 
+    def test_pending_phone_approval_blocks_scheduling(self):
+        journal.append(self.path, self.pin, 'G', '/approvals/phone-approve',
+                       'phone_approve', 'other', 1, 'synthetic')
+        with self.assertRaisesRegex(journal.JournalError, 'schedule_decision_pending'):
+            self.add_schedule('other', self.now)
+        self.assertEqual(len(journal.read(self.path)), 2)
+
     def test_concurrent_duplicate_clicks_create_only_one_schedule(self):
         def attempt():
             try:
