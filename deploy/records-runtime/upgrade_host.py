@@ -70,9 +70,11 @@ def git_inventory(checkout, head, slots):
             mode, _, oid = meta.split()
             need(mode in (b'040000', b'100644', b'100755'), 'SPECIAL_GIT_ENTRY')
             catalog[os.fsdecode(name)] = mode, oid
+    fingerprints = set()
     for slot in slots:
         plain_dir(slot)
         seen = set()
+        files = {}
         for path in slot.rglob('*'):
             name = path.relative_to(slot).as_posix()
             need(name in catalog, 'ENGINE_EXTRA_ENTRY')  # never open an unknown entry
@@ -84,12 +86,22 @@ def git_inventory(checkout, head, slots):
                 need(stat.S_ISREG(st.st_mode) and bool(st.st_mode & 0o100) == (mode == b'100755'), 'ENGINE_MODE')
                 with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as stream:
                     h = hashlib.sha1(b'blob ' + str(st.st_size).encode() + b'\0', usedforsecurity=False)
+                    content = hashlib.sha256()
                     for block in iter(lambda: stream.read(1 << 18), b''):
                         h.update(block)
+                        content.update(block)
                     need(os.path.samestat(st, os.fstat(stream.fileno())) and path.lstat().st_ctime_ns == st.st_ctime_ns
                          and h.hexdigest().encode() == oid, 'ENGINE_BLOB')
+                    files[os.fsencode(name)] = (mode, content.digest())
             seen.add(name)
         need(seen == catalog.keys(), 'ENGINE_INCOMPLETE')
+        # Bind paths and executable bits as well as bytes, independent of traversal order.
+        engine = hashlib.sha256(b'deflock-engine-v1\0')
+        for path_bytes, (mode, raw_digest) in sorted(files.items()):
+            engine.update(mode + b' ' + path_bytes + b'\0' + raw_digest)
+        fingerprints.add(engine.hexdigest())
+    need(len(fingerprints) == 1, 'ENGINE_DIGEST_MISMATCH')
+    return fingerprints.pop()
 
 
 def check_source(profile, head, rows, lease, held):
@@ -100,7 +112,7 @@ def check_source(profile, head, rows, lease, held):
     c_lease = Path(setting(wrapper, 'WRITER_LEASE_CONTAINER'))
     need(c_lease.is_absolute() and c_lease.name == lease.name, 'CONTAINER_LEASE')
     checkout = Path(profile['checkouts']) / ('main-' + head[:7])
-    git_inventory(checkout, head, [host, lease.parent / ('engine-' + head)])
+    engine_sha256 = git_inventory(checkout, head, [host, lease.parent / ('engine-' + head)])
     docker, container = setting(wrapper, 'DOCKER'), setting(wrapper, 'CONTAINER')
     mounts = json.loads(call([docker, 'inspect', '--format', '{{json .Mounts}}', container]))
     matches = [m for m in mounts if m['Destination'] == str(c_lease.parent)]
@@ -119,6 +131,7 @@ def check_source(profile, head, rows, lease, held):
     stages = list(dict.fromkeys(r['stage'] for r in checks['B']['rows'] if 'stage' in r))
     need(result['overall'] == 'PASS' and set(checks) == set('ABC') and all(r['status'] == 'PASS' for r in checks.values())
          and stages and stages == [s['name'] for s in json.loads(plan)['stages']], 'PRESWITCH_FAILED')
+    return engine_sha256
 
 
 def timer_identity(unit, deadline):

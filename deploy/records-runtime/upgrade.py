@@ -1,6 +1,7 @@
 """Attended, user-level switch for an already leased records runtime; never a first install."""
 
 import argparse
+from datetime import datetime, timezone
 
 import json
 import os
@@ -40,12 +41,14 @@ class Upgrade:
         self.pair = Pair(self.runtime, Path(p['units']), Path(p['render']), manifest['six_files'])
 
     def sources(self, base, candidate, held):
+        digests = {}
         for head, rows in ((self.old, base), (self.new, candidate)):
             wrapper = rows[NAMES[0]][0]
             need(host.setting(wrapper, 'RUNTIME_DIR') == str(self.runtime), 'RUNTIME_PATH')
-            host.check_source(self.profile, head, rows, self.lease, held)
+            digests[head] = host.check_source(self.profile, head, rows, self.lease, held)
         need(host.setting(base[NAMES[0]][0], 'WRITER_LEASE_CONTAINER') ==
              host.setting(candidate[NAMES[0]][0], 'WRITER_LEASE_CONTAINER'), 'LEASE_MAPPING_CHANGED')
+        return digests[self.new]
 
     def observe(self, head, side):
         return host.observe(self.profile, self.pair, head, side, self.lease)
@@ -69,16 +72,16 @@ class Upgrade:
     def check(self, held=False):
         base = self.pair.capture(self.pair.live, 'old')
         new = self.pair.capture(self.pair.candidate, 'candidate')
-        self.sources(base, new, held)
-        return self.observe(self.old, 'old')
+        engine_sha256 = self.sources(base, new, held)
+        return self.observe(self.old, 'old'), engine_sha256
 
     def install(self, attended, rehearsal):
         # Expensive image qualification before and again inside the quiet window;
         # do not consume time in a live window if a known prerequisite is absent.
         previous = self.check()
         with exclusion(self.fence, self.locks, self.wake_arrival) as safe:
-            before, anchor = self.check(held=True)
-            need(previous == (before, anchor), 'PREFLIGHT_MOVED')
+            (before, anchor), engine_sha256 = self.check(held=True)
+            need(previous == ((before, anchor), engine_sha256), 'PREFLIGHT_MOVED')
             base = self.pair.capture(self.pair.live, 'old')
             new = self.pair.capture(self.pair.candidate, 'candidate')
             gate = host.admission(self.pair, self.profile, self.new, before, attended, rehearsal)
@@ -102,7 +105,8 @@ class Upgrade:
                 safe[0] = True
                 raise ValueError('INSTALL_FAILED_RESTORE_VERIFIED') from None
             safe[0] = True
-            return {'state': 'INSTALLED', 'head': self.new, 'backup': folder.name, 'manifest_sha256': pin}
+            return {'state': 'INSTALLED', 'head': self.new, 'backup': folder.name, 'manifest_sha256': pin,
+                    'engine_sha256': engine_sha256, 'installed_at': datetime.now(timezone.utc).isoformat()}
 
     def undo(self, name, digest):
         need(re.fullmatch(r'upgrade-\d{8}T\d{12}Z', name) and re.fullmatch(r'[0-9a-f]{64}', digest), 'UNDO_ARGUMENTS')
