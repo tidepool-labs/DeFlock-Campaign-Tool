@@ -277,10 +277,16 @@ class FcDocCoverageTests(unittest.TestCase):
                 self.assertEqual([p["extraction_status"] for p in row(result)["pages"]], ["s1", "s2"])
 
     def test_page_metadata_uses_the_same_resolved_identifier(self):
-        # A rejected contradictory entry must not lend its metadata to another page.
-        pages = [{"page": 1, "page_no": 2, "status": "rejected"}, {"page": 2, "status": "kept"}]
+        # Only the first valid dict lends metadata. Integer IDs have none.
+        pages = [{"page": 1, "page_no": 2, "status": "rejected"}, 2,
+                 {"page_no": 2, "status": "kept", "method": "first"},
+                 {"page": 2, "status": "duplicate", "needs_visual_review": True,
+                  "visual_review_complete": True}]
         result = document.analyze(build(pages, [text_unit(1), text_unit(2)], page_count=2))
-        self.assertEqual([(p["page"], p["extraction_status"]) for p in row(result)["pages"]], [(2, "kept")])
+        [page] = row(result)["pages"]
+        self.assertEqual((page["page"], page["extraction_status"], page["extraction_method"]), (2, "kept", "first"))
+        self.assertFalse(page["visual_check_required"])
+        self.assertIn("claimed_visual_review_unverified", result["gaps"])
 
     def test_citations_unchanged_by_inventory_gaps(self):
         units = [text_unit(1), text_unit(2)]

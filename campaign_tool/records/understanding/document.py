@@ -222,18 +222,28 @@ def _coverage(bundle: dict) -> tuple[list[dict], list[str]]:
                                 for p in raw_pages) if isinstance(raw_pages, list) else False
         if source_visual_claim or page_visual_claim:
             gaps.add("claimed_visual_review_unverified")
-        located = [(u, *_unit_page(u)) for u in source_units]
-        if any(invalid for _, _, invalid in located):
-            # Reported even when valid peers cover every inventoried page.
-            gaps.add("unit_page_locator_invalid")
+        units_by_page: dict[int, list[dict]] = {}
+        for unit in source_units:
+            unit_page, invalid = _unit_page(unit)
+            if invalid:
+                # Reported even when valid peers cover every inventoried page.
+                gaps.add("unit_page_locator_invalid")
+            elif unit_page is not None:
+                units_by_page.setdefault(unit_page, []).append(unit)
+        metadata_by_page: dict[int, dict] = {}
+        if isinstance(raw_pages, list):
+            for entry in raw_pages:
+                if isinstance(entry, dict) and (page_id := _page_entry_id(entry)) is not None:
+                    # Preserve the first valid metadata entry for duplicate IDs.
+                    metadata_by_page.setdefault(page_id, entry)
         for page in page_numbers:
-            page_units = [u for u, unit_page, _ in located if unit_page == page]
+            page_units = units_by_page.get(page, [])
             text_units = [u for u in page_units if isinstance(u.get("text"), str) and bool(u["text"].strip())]
             ocr = any(_is_ocr(u) for u in text_units)
             state = "text_unit_present" if text_units else "no_text_unit"
             if not text_units:
                 gaps.add("page_without_text_unit")
-            page_meta = next((p for p in raw_pages if isinstance(p, dict) and _page_entry_id(p) == page), {}) if isinstance(raw_pages, list) else {}
+            page_meta = metadata_by_page.get(page, {})
             page_rows.append({"page": page, "text_unit_count": len(text_units), "text_coverage": state,
                               "text_sources": sorted({_source_kind(u) for u in text_units if _source_kind(u) != "visual"}),
                               "evidence_attempts": sorted({_source_kind(u) for u in page_units}),
