@@ -1,12 +1,14 @@
 """AGE-746: correspondence drafts G approved in one chat message are approved for Drafts placement without a per-item
 signature, only when their exact approval payload is pinned (APPROVED_DRAFTS). Placement still never sends."""
 import contextlib
+import email
 import errno
 import hashlib
 import io
 import json
 import stat
 import sys
+from email import policy
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, draft_import as di, mail_drafts as md
@@ -14,6 +16,7 @@ from tests.records.test_draft_import import document
 from tests.records.test_mail_drafts import Base
 
 REF = "AGE-2095#315ae184-fe5b-4b06-a294-6fbfb749b5d1"
+PISMO_REF = "AGE-2095#f3331f21-9093-4334-a0b0-ddb0f72cec1e"
 OTHER_REF = "AGE-2095#892c8261-8bb0-459d-9b62-e5f6fcd2f3da"
 ACTOR = "model opus-5.5 DeFlock owner on G delegation"
 
@@ -59,9 +62,11 @@ def every_dir_sync_fails(calls):
 
 
 class DelegatedDraftTests(Base):
-    def imported(self, key):
+    def imported(self, key, to=None):
         doc = document()
         doc["draft_key"] = key
+        if to is not None:
+            doc["envelope"]["to"] = to
         path = self.root / ("%s.json" % key)
         path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -359,7 +364,19 @@ class DelegatedDraftTests(Base):
             for value in digests:
                 self.assertRegex(value, aq.HEX64)
         self.assertEqual(len(aq.APPROVED_DRAFTS[REF]), 5)
+        self.assertEqual(len(aq.APPROVED_DRAFTS[PISMO_REF]), 1)  # the both-recipient Pismo letter (G 12-10 09:2x)
+        self.assertFalse(aq.APPROVED_DRAFTS[REF] & aq.APPROVED_DRAFTS[PISMO_REF])
         self.assertFalse(set(aq.APPROVED_DRAFTS[REF]) & set(aq.APPROVED_TIE_BATCHES.values()))
+
+    def test_a_pinned_two_recipient_letter_is_placed_unsent_to_both(self):
+        both = ["clerk@agency.example", "records@agency.example"]
+        row = self.imported("letter-both", to=both)
+        with self.pin([row], ref=PISMO_REF):
+            self.assertEqual(aq.delegate_drafts(self.project, PISMO_REF, ACTOR), 1)
+            self.assertEqual(self.place()["placed"], 1)
+        msg = email.message_from_bytes(self.fake.messages[0]["raw"], policy=policy.default)
+        self.assertEqual([a.addr_spec for a in msg["To"].addresses], both)
+        self.assertIsNone(msg["Cc"])
 
     def test_cli_delegate_drafts(self):
         a, b = self.two()

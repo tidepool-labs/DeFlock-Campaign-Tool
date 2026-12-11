@@ -17,6 +17,7 @@ KIND = "correspondence-draft"
 # Bound into the evidence; placement and the envelope are unchanged. Values match followup_clock's draft kinds.
 FOLLOWUP_KINDS = ("reminder-no-response", "reminder-promised-date", "formal-notice-no-response")
 MAX_INPUT = 128 * 1024
+MAX_TO = 3  # addresses in a list-valued envelope "to" (new letters to a custodian only)
 FIELDS = {"schema", "draft_key", "kind", "agency_id", "request_id", "body", "why", "source_run_id",
           "source_attachment_sha256", "source_section", "citations", "envelope"}
 SHA = re.compile(r"[a-f0-9]{64}")
@@ -77,21 +78,29 @@ def _validate_citations(citations):
 
 
 def validate_envelope(envelope):
-    """One literal address and subject, with an explicit thread-or-new-recipient basis."""
+    """One literal address and subject, with an explicit thread-or-new-recipient basis. A new (unthreaded) letter to
+    a custodian may instead name a list of 2..MAX_TO distinct literal addresses (AGE-746: G asked for two); the
+    returned envelope then carries them as one To header value, "a@x, b@y"."""
     _need(isinstance(envelope, dict) and set(envelope) == {"to", "subject", "thread_item_id", "recipient_basis"},
           "envelope_invalid")
-    _need(_text(envelope["to"]) and _bounded_text(envelope["subject"], 998), "envelope_invalid")
+    to = envelope["to"]
+    many = isinstance(to, list)
+    addresses = to if many else [to]
+    _need(all(_text(a) for a in addresses) and _bounded_text(envelope["subject"], 998), "envelope_invalid")
     basis = envelope["recipient_basis"]
     _need(isinstance(basis, dict) and set(basis) == {"source_type", "source_id", "locator", "checked"},
           "thread_provenance_invalid")
     _need(basis["source_type"] in ("custodian", "source-header") and basis["checked"] is True
           and all(_bounded_text(basis[k], 1024) for k in ("source_id", "locator")), "thread_provenance_invalid")
-    _need(ADDRESS.fullmatch(envelope["to"]) is not None, "recipient_invalid")
-    try:
-        address = Address(addr_spec=envelope["to"])
-    except ValueError:
-        raise aq.ApprovalQueueError("recipient_invalid") from None
-    _need(address.addr_spec == envelope["to"], "recipient_invalid")
+    _need(not many or (envelope["thread_item_id"] is None and 2 <= len(to) <= MAX_TO
+                       and len({a.lower() for a in to}) == len(to)), "recipient_invalid")
+    for value in addresses:
+        _need(ADDRESS.fullmatch(value) is not None, "recipient_invalid")
+        try:
+            address = Address(addr_spec=value)
+        except ValueError:
+            raise aq.ApprovalQueueError("recipient_invalid") from None
+        _need(address.addr_spec == value, "recipient_invalid")
     ident = envelope["thread_item_id"]
     if ident is None:
         _need(basis["source_type"] == "custodian", "thread_provenance_invalid")
@@ -100,7 +109,7 @@ def validate_envelope(envelope):
         if basis["source_type"] == "source-header":
             _need(basis["source_id"] == ident and basis["locator"] in ("Reply-To", "From"),
                   "thread_provenance_invalid")
-    return envelope
+    return dict(envelope, to=", ".join(to)) if many else envelope
 
 
 def identity(doc):
