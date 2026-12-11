@@ -34,9 +34,13 @@ def validate(message, known_addresses, *, live, test_recipient=None):
     The caller must explicitly pass a boolean live mode. In test mode it must
     also pass the configured nonempty test address.
     """
-    if type(live) is not bool or message.defects or message.get_all('Bcc') or message.get_all('Resent-To') or message.get_all('Resent-Cc') or message.get_all('Resent-Bcc'):
+    if (type(live) is not bool or not isinstance(known_addresses, (list, tuple, set, frozenset))
+            or any(not isinstance(a, str) or not mail_drafts._ADDR.fullmatch(a) or mail_drafts._CTRL.search(a)
+                   for a in known_addresses)
+            or message.defects or message.get_all('Bcc') or message.get_all('Resent-To')
+            or message.get_all('Resent-Cc') or message.get_all('Resent-Bcc')):
         raise RecipientError('recipient_invalid')
-    known = {x.lower() for x in known_addresses if isinstance(x, str)}
+    known = {x.lower() for x in known_addresses}
     groups = []
     for name in ('To', 'Cc'):
         fields = message.get_all(name, [])

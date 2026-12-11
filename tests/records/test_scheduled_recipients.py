@@ -33,6 +33,13 @@ class RecipientTests(unittest.TestCase):
             with self.subTest(headers=headers), self.assertRaisesRegex(recipients.RecipientError, '^recipient_unknown$'):
                 recipients.validate(message(headers), self.known, live=True)
 
+    def test_malformed_known_addresses_are_refused_as_one_invalid_basis(self):
+        msg = message('To: one@example.invalid')
+        for known in (None, 'one@example.invalid', {'one@example.invalid': True},
+                      ['one@example.invalid', None], ['one@example.invalid', 'bad address']):
+            with self.subTest(known=known), self.assertRaisesRegex(recipients.RecipientError, '^recipient_invalid$'):
+                recipients.validate(msg, known, live=True)
+
     def test_duplicate_recipient_is_refused_across_and_within_headers(self):
         for headers in ('To: one@example.invalid, ONE@example.invalid',
                         'To: one@example.invalid\r\nCc: ONE@example.invalid',
