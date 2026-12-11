@@ -44,6 +44,23 @@ class ProspectivePreviewTests(TestCase):
         with self.assertRaisesRegex(schedule_preview.PreviewError, '^recipient_unknown$'):
             self.preview(thread=changed)
 
+    def test_imported_multi_to_uses_actual_placement_headers_and_checks_each_recipient(self):
+        row = {**self.row, 'kind': 'correspondence-draft', 'evidence': {'envelope': {
+            'to': ['agency@example.invalid', 'second@example.invalid'],
+            'subject': 'Synthetic request', 'thread_item_id': None,
+            'recipient_basis': {'source_type': 'custodian', 'source_id': 'synthetic',
+                                'locator': 'synthetic', 'checked': True}}}}
+        with self.assertRaisesRegex(schedule_preview.PreviewError, '^recipient_unknown$'):
+            schedule_preview.prospective(row, None, self.sender, 'Edited draft', self.now,
+                                         known_addresses={'agency@example.invalid'})
+        preview = schedule_preview.prospective(row, None, self.sender, 'Edited draft', self.now,
+                                               known_addresses={'agency@example.invalid', 'second@example.invalid'})
+        final = {**row, 'body': 'Edited draft', 'status': 'approved', 'revision': 6,
+                 'updated_at': '2026-12-10T12:00:00Z'}
+        raw = mail_drafts.build_message(final, None, self.sender, now=mail_drafts._stable_date(final, self.now))
+        self.assertEqual(preview['to'], ('agency@example.invalid', 'second@example.invalid'))
+        self.assertEqual(preview['fingerprint'], mail_drafts.fingerprint(raw))
+
     def test_draft_residue_is_refused_before_a_schedule_is_created(self):
         for body in ('Letter\n[EDIT ME: name]', '# Draft (synthetic)\nLetter', 'Letter\nBEFORE SENDING'):
             with self.subTest(body=body), self.assertRaisesRegex(
