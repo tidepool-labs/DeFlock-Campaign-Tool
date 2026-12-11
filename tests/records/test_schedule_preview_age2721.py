@@ -44,6 +44,12 @@ class ProspectivePreviewTests(TestCase):
         with self.assertRaisesRegex(schedule_preview.PreviewError, '^recipient_unknown$'):
             self.preview(thread=changed)
 
+    def test_draft_residue_is_refused_before_a_schedule_is_created(self):
+        for body in ('Letter\n[EDIT ME: name]', '# Draft (synthetic)\nLetter', 'Letter\nBEFORE SENDING'):
+            with self.subTest(body=body), self.assertRaisesRegex(
+                    schedule_preview.PreviewError, '^body_has_draft_residue$'):
+                self.preview(body=body)
+
     def test_no_implicit_allowlist(self):
         with self.assertRaises(TypeError):
             schedule_preview.prospective(self.row, self.thread, self.sender, 'Edited draft', self.now)  # type: ignore[call-arg]

@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from email import policy
 from email.parser import BytesParser
 
-from . import approval_queue as aq, draft_templates, mail_drafts, scheduled_recipients
+from . import approval_queue as aq, draft_residue, draft_templates, mail_drafts, scheduled_recipients
 
 
 class PreviewError(ValueError):
@@ -34,6 +34,8 @@ def prospective(row, thread, from_addr, body, clicked_at, *, known_addresses):
                 or not isinstance(known_addresses, (set, frozenset, list, tuple))
                 or not all(isinstance(a, str) for a in known_addresses)):
             raise ValueError()
+        if draft_residue.codes(body):
+            raise PreviewError('body_has_draft_residue')
         date = clicked_at.astimezone(timezone.utc).replace(microsecond=0)
         final = {**row, 'body': body, 'revision': row['revision'] + 2,
                  'status': 'approved', 'updated_at': date.strftime('%Y-%m-%dT%H:%M:%SZ')}
@@ -45,5 +47,7 @@ def prospective(row, thread, from_addr, body, clicked_at, *, known_addresses):
                 'revision': final['revision'], 'date': final['updated_at']}
     except scheduled_recipients.RecipientError as error:
         raise PreviewError(str(error)) from None
+    except PreviewError:
+        raise
     except (ValueError, TypeError, KeyError, UnicodeError, OverflowError, mail_drafts.MailDraftError):
         raise PreviewError('preview_unavailable') from None
