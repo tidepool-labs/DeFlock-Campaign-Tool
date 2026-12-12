@@ -3,12 +3,12 @@ from datetime import datetime
 from urllib.parse import parse_qsl
 from zoneinfo import ZoneInfo
 
-from . import approval_queue, console_board, console_layout, console_review, draft_templates, mail_drafts, mail_send
+from . import approval_queue, console_board, console_layout, console_review, mail_drafts, mail_send
+from .ask_gate import MAIL as MAIL_KINDS
 from .outcomes.reading import esc
 
 PATHS = ('/approve',)
 NAV = None  # already a primary tab
-MAIL_KINDS = frozenset(draft_templates.KINDS) - frozenset(draft_templates.NON_MAIL_KINDS)
 REPLY_KINDS = {'reply-extension', 'appeal-denial', 'fee-reply', 'followup-missing-records'}
 RECORDED = {'pending apply: approve', 'pending apply: phone_approve'}
 ERRORS = (approval_queue.ApprovalQueueError, mail_drafts.MailDraftError, mail_send.MailSendError,

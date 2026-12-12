@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from . import approval_queue, console_followups, console_journal, console_layout, console_phone, console_snapshot, draft_templates, mail_drafts, mail_preview, mail_send
 from .outcomes.reading import esc
-from . import denial_log, denial_reply_check, followup_clock
+from . import ask_gate, denial_log, denial_reply_check, followup_clock
 
 READ_ONLY = "Read-only export: decisions are unavailable here."
 EDITOR_STYLE = """
@@ -423,6 +423,8 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
            export=None, journal=False, context=None, pending_rows=(), phone="", queue_header=None,
            review_model=None, today=None, click_available=False):
     from . import admin_panel as ap
+    from . import console_page_asks
+    from .console_page_approve import MAIL_KINDS, send_yourself
 
     title = "Review: %s for %s / %s" % (row["kind"].replace("-", " "), row["agency_id"], row["request_id"])
     simple = row["kind"] == approval_queue.CORRESPONDENCE and review_model is not None and today is not None
@@ -432,9 +434,10 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         title = ("Follow-up to " + agency if kind else preview.get("subject") or "Draft for " + agency)
     pending = row["status"] == "pending"
     unverified = row.get("approval_unverified")
-    decisions = pending and not unverified
     switches = mail_send.switch_state(project, send_config)
     source = source or console_snapshot.LiveSource(project)
+    prior = source.ask_history() if row["kind"] in MAIL_KINDS else None
+    decisions = pending and not unverified and ask_gate.eligible(prior, row) and payload is not None
     unsent, delivery = delivery_context(source, row) if row["status"] == "approved" or unverified else (True, "")
     status = approval_status(project, row, switches, source, None if unsent else delivery) if row["status"] == "approved" else esc(
         "Pending" if pending else "Rejected: " + str(row.get("reason") or ""))
@@ -445,9 +448,14 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     message, field_name, typed = refusal or (None, None, None)
     live = export is None or journal  # a read-only export (no journal) renders no form
     out = ["<h1>%s</h1><p role=\"status\">%s%s</p>" % (esc(title), status, pending_note(row))]
+    if row["kind"] in MAIL_KINDS:
+        if pending:
+            out.append(console_page_asks.assessment(prior, row))
+        out.append(console_page_asks.beside(row, prior))
     if simple:
         out.append('<p>%s</p>' % esc(correspondence_subtitle(row, review_model, today, agency)))
-        out.append(correspondence_calendar(messages, today))
+        if messages is not None:
+            out.append(correspondence_calendar(messages, today))
         out.append('<p>To: %s<br>Subject: %s</p>' % (esc(preview.get('to') or 'Unknown'),
                                                        esc(preview.get('subject') or 'Unknown')))
         visible_warnings = [RESIDUE[code] for code in preview['residue']]
@@ -459,14 +467,15 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
             out.append('<form class="correspondence-editor" method="post" action="/approvals/edit-click-approve">'
                        '<input type="hidden" name="csrf_token" value="%s">'
                        '<input type="hidden" name="id" value="%s">%s'
-                       '<label for="quick-body">Draft text</label>'
-                       '<textarea id="quick-body" name="body" rows="18" required>\n%s</textarea>'
-                       '<button type="submit">Save edit and approve</button>'
+                       '<input type="hidden" name="body" value="%s">'
+                       '<button type="submit">Approve reviewed draft</button>'
+                       '<p>To change the wording, save an edit below and request a new review.</p>'
                        '<p>Approval is for Drafts placement only. Nothing is sent; you send from Drafts.</p></form>' %
                        (esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"])))
         elif decisions and not click_available:
-            out.append('<p>Access sign-in is required to save and approve with one click.</p>')
-        out.append('<details><summary>Review notes and other actions</summary>')
+            out.append('<p>Access sign-in is required to approve with one click.</p>')
+        out.append('<details%s><summary>Review notes and other actions</summary>' %
+                   (" open" if pending and not decisions else ""))
     in_queue = queue_header is not None
     if in_queue:
         out.append(queue_header)
@@ -509,7 +518,6 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                        "signature sha256 %s).</p>" % (esc(row.get("approved_by")), esc(export.source_project_id),
                                                       esc(export.exported_at), esc(proof.get("signed_revision")),
                                                       esc(str(proof.get("signature_sha256"))[:12])))
-    from .console_page_approve import MAIL_KINDS, send_yourself
     # The journal can know about a revision before the served export does.
     manual_handoff = (row["status"] == "approved" and not unverified and unsent and row["kind"] in MAIL_KINDS
                       and not row.get("edit_pending")
@@ -636,7 +644,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                                 '<input id="reason" name="reason" required maxlength="2000" value="%s">' % esc(
                                     typed if field_name == "reason" else ""),
                                 "Reject with reason", back="review"))
-    if decisions and live and row.get("edit_pending") and not in_queue:
+    if pending and not unverified and live and (not decisions or row.get("edit_pending")) and not in_queue:
         out.append(ap._form("/approvals/reject", token, row["id"], "",
                             '<label>Rejection reason<input name="reason" required maxlength="2000"></label>',
                             "Reject with reason", back="review"))
@@ -644,7 +652,8 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         out.append('</details>')
     out.append('<p><a href="/">Back</a></p>')
     return console_layout.shell(title, "\n".join(out), active="Approve",
-                                page_style=(EDITOR_STYLE if editable else "") + REVIEW_STYLE + (CORRESPONDENCE_STYLE if simple else ""))
+                                page_style=(EDITOR_STYLE if editable else "") + REVIEW_STYLE + console_page_asks.STYLE +
+                                (CORRESPONDENCE_STYLE if simple else ""))
 
 
 def queue_return_link(row):
@@ -746,7 +755,9 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
         else:
             preview = (mail_preview.preview(project, row, handler.server.mail_drafts_config)
                        if handler.server.mail_drafts_config is not None else context["preview"])
-        payload = source.queue_payload(ids[0]) if row["status"] == "pending" and not row.get("approval_unverified") else None
+        permitted = row["status"] == "pending" and not row.get("approval_unverified") and (
+            row["kind"] not in ask_gate.MAIL or ask_gate.eligible(source.ask_history(), row))
+        payload = source.queue_payload(ids[0]) if permitted else None
         phone = (console_phone.section(handler, row, payload, in_queue=queue_header is not None)
                  if journal and pin is not None and payload is not None and not row.get("edit_pending") else "")
         review_model, today = None, None

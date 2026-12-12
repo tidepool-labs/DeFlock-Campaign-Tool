@@ -770,6 +770,11 @@ def approval_payload(root, id, *, choice=None):
     return _payload(root, row, row["revision"], choice)
 
 
+def _require_ask_review(root, *rows):
+    from . import ask_gate
+    ask_gate.require_clear(root, rows)
+
+
 def _guard_recorded(row):
     if row.get("approval_recorded") and row["status"] != "approved":
         raise ApprovalQueueError("approval_unavailable" if row.get("approval_unverified") == "unavailable"
@@ -810,6 +815,7 @@ def _approve_phone(root, store, row, tap, choice):
              "signature": signature, PHONE_FIELD: envelope}
     if row["kind"] == draft_templates.MESSAGE_LINK:
         proof["choice"] = choice
+    _require_ask_review(root, row)
     store.append([_event("approve", row["id"], row["revision"] + 1, principal, approval=proof)])
     return _public(_row(root, store, row["id"]))
 
@@ -848,6 +854,7 @@ def approve(root, id, actor, *, choice=None, expected_revision=None, expected_bo
                  "signature": actor["signature"]}
         if tie:
             proof["choice"] = choice
+        _require_ask_review(root, row)
         store.append([_event("approve", id, row["revision"] + 1, principal, approval=proof)])
         return _public(_row(root, store, id))
 
@@ -879,7 +886,7 @@ def edit(root, id, actor, new_body, *, expected_revision=None):
 
 
 def edit_and_click_approve(root, id, actor, new_body, claims, *, expected_revision):
-    """Atomically edit and approve one correspondence draft for unsent Drafts placement."""
+    """Approve the reviewed text only. Changed wording needs a saved, independently reviewed revision."""
     label = _label(actor)
     _need(isinstance(new_body, str) and new_body.strip() and len(new_body.encode("utf-8")) <= MAX_BODY, "invalid_draft")
     _need(type(expected_revision) is int and expected_revision >= 0, "invalid_draft")
@@ -894,6 +901,8 @@ def edit_and_click_approve(root, id, actor, new_body, claims, *, expected_revisi
         _need(row["revision"] == expected_revision, "stale_revision")
         _guard_recorded(row)
         _need(row["status"] == "pending" and row["kind"] == CORRESPONDENCE, "invalid_transition")
+        _need(row["body"] == new_body, "approve_unsaved_text")
+        _require_ask_review(root, row)
         edited = {**row, "body": new_body, "revision": row["revision"] + 1}
         proof = {"signed_revision": edited["revision"], "project": _project_id(root), "principal": label,
                  "signature": "", "click": {"payload_sha256": _draft_digest(root, edited), "claims": claims}}
@@ -999,6 +1008,7 @@ def delegate_drafts(root, reference, actor):
             _need(row["status"] == "pending", "invalid_transition")
             todo.append((row, digest))
         _need(set(seen) == set(pinned), "stale_revision")
+        _require_ask_review(root, *(row for row, _ in todo))
         events = [_event("approve", row["id"], row["revision"] + 1, label,
                          approval={"signed_revision": row["revision"], "project": _project_id(root), "principal": label,
                                    "signature": "", DELEGATION: {"reference": reference, "payload_sha256": digest}})

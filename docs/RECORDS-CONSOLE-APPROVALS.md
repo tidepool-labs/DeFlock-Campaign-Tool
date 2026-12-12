@@ -18,6 +18,89 @@ semantic, legal or privacy acceptance. No approval publishes by itself.
 | Document redactions | Console takes the pasted signature (DF2007-08, CON-REDACT-1); the CLI verifies it | `records panel --flock-store STORE` lists unsigned proposals at `/redactions` with the exact `flock_redact payload` text and journals a pasted signature (`redaction_signoff`); `tools/flock_redact.py signoff-apply STORE SLUG SHA DOCUMENT --decisions J` replays it through the one `signoff` function, scope `flock-redaction`, same trust file. The console verifies nothing and signs nothing; the separate `apply` still builds the derivative by hand. | Packet approval does not sign off redactions or apply them. A submitted signature is not a sign-off until `signoff-apply` receipts APPLIED. | `<store>/agencies/<slug>/redaction/<sha>/SIGNOFF.json`, then `ELIGIBILITY.json`. |
 | Analysis findings | `records finding-review list\|approve\|reject`, or the console's `/findings/review` (journaled; applied at the next analysis tick) | Verifies a detached SSH signature over the exact finding text (`finding_payload`, scope `finding-review-v1`, bound to agency slug, finding id and a sha256 of topic, claim, fact ids and rule ids), or records a rejection with a private reason. The packet step then stops holding that exact finding as `FINDING_UNREVIEWED`. | Does not approve, sign, stage-publish or send the finding packet: packet approval (`public-packet-v1`) stays a separate decision. A changed claim or fact list needs a new review. Trust unavailable is `FINDING_REVIEW_DEFERRED`, never a final refusal. | `<analysis root>/.analysis/finding-reviews.jsonl`: append-only, hash-chained `approve` (principal, signature, finding text) and `reject` (reason). |
 
+## Agency correspondence
+
+Start at `/asks` and the campaign's private `SOURCE-OF-TRUTH.md`. Read every
+thread for the office, including other dockets and attachments already indexed.
+Record the specific question and remaining gap in the [private brief](../templates/records-request.md).
+Keep the letter neutral. Use the [follow-up](../templates/follow-up.md) only
+for a cited earlier item with a genuine remaining gap.
+
+Run these locally, first before drafting and then with the exact saved draft.
+The first command gives the source time, coverage gaps, questions and citations.
+The second adds overlap candidates and the digest (`basis`) for the reviewer.
+Neither command approves, places, sends or calls a model.
+
+```sh
+python3 -B -m campaign_tool.records.ask_gate --project PROJECT --agency OFFICE
+python3 -B -m campaign_tool.records.ask_gate --project PROJECT --agency OFFICE --id DRAFT_ID
+```
+
+The normal private export rebuilds `ask-ledger.json` from the pipeline's frozen
+`mail-history/SYNC-STATUS.json` and the records custodian's restricted sibling
+directory `PROJECT-draft-evidence` (owner only, directory 0700, files 0600).
+The console has no mailbox reader. Keep these inputs and exports out of git.
+
+* Stage the reviewed projection of `MESSAGE-INDEX.csv` (folder, uidvalidity,
+  uid and sha256), `REQUEST-ANSWERS.csv`, `RECEIVED-FILES.csv` and
+  `PAGE-LEDGER.csv`. The required columns are in `ask_ledger.TABLES`.
+  A partial index is cross-checked against the complete sync receipt list.
+  File and page joins require the same office, request, record and file hash.
+* In `correspondence.json`, use the export's `source_project_id`, map
+  `agencies` from office key to custodian name and list the offices whose
+  histories were checked in `covered`. Include a new office with no mail only
+  after checking it across requests. Map each message sha256 in `mail` to a
+  list of redaction-checked entries with `agency`, `request`, ISO `date`,
+  exact `text` and, where known, the answer table's `round`. Use an empty
+  list only for confirmed non-case mail. An unresolved digest can name the
+  affected offices in `unresolved`. Unclassified arrivals block every office
+  until scoped. Missing history, an unsuccessful sync or an expired mailbox
+  timestamp withholds approval even when the records export just ran.
+* Use `submissions` for cited non-mail originals (same fields plus `cite`),
+  `holdings` for additional reviewed file/page evidence by office (`cite`, `text`)
+  and `aliases` to map file request labels to answer IDs by custodian name.
+  Map a disposition in `outcomes` by office and ask ID such as `Sent:7#4`
+  to a `status` and inbound `cite` on that request. Ambiguity stays unknown.
+  If a request spans offices, `custodians` can bind a draft ID to its
+  `agency` and the canonical digest of its exact `envelope`.
+* Project the current strategy page from the one maintained source. Use a line
+  like ``- `office/timing` Which dated register documents actual disposal?``
+  for each open question. After a reply add a line like
+  ``- `office@INBOX:9` Plan received. | Dates unknown. | Seek the register.``
+  and update the open questions. Keep those notes out of the letter.
+
+Only the records custodian admits an independent check to `draft-reviews.json`,
+keyed by draft ID. Never import reviewer identity from a draft. Use the real
+review reference and canonical model and family identifiers. The reviewer must
+be a different agent and model from the drafter and from a different model
+family than the approving reviewer. Example with synthetic values only
+
+```json
+{
+  "draft-id": {
+    "basis": "digest from the local check", "review_ref": "review-17",
+    "drafter": {"agent": "writer", "model": "example-one"},
+    "reviewer": {"agent": "reader", "model": "example-two", "family": "two"},
+    "approver": {"family": "one"}, "verdict": "SEND",
+    "asks": [
+      {"number": "4", "verdict": "FOLLOW-UP", "prior": "Sent:7#4",
+       "reason": "The plan omits actual disposal dates.", "question": "timing",
+       "custodian": "Example Office", "record": "disposal register",
+       "from": "2025-01-01", "through": "2025-03-31"}
+    ]
+  }
+}
+```
+
+Include every number in order. Use `letter` for one unnumbered request.
+Use `NEW` only for distinct scope. For a narrower item touching files on
+hand, list the matched file/page citations in `held` and quote the exact
+limiting phrase from the item in `exclude`. A match is a prompt for review.
+It cannot establish that a record answers a question. FIX or HOLD withholds
+approval. SEND only makes a fully checked revision eligible for the existing
+human decision. Save wording changes first. An edit, a changed strategy or a
+new reply invalidates the earlier basis. Approval application checks again.
+
 ## Correcting a wrong message tie (`message_link` replacement)
 
 A tie is never edited or deleted. A reply tied to the wrong request is corrected with a second, signed decision:

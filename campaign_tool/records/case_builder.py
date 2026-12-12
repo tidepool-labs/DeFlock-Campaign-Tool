@@ -212,8 +212,23 @@ def build(route_row, timeline_request, items, *, asks_rows=None, policy_rows=(),
 
 
 def _asks(project, agency_key):
+    from . import ask_gate, ask_ledger
     _need(isinstance(agency_key, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", agency_key),
           "case_agency_invalid")
+    # A connected campaign must start from the whole office and its current strategy.
+    # Standalone offline cases retain the older TSV reader. Neither input authorizes approval.
+    for marker in (ask_ledger.directory(project), project / "mail-history" / "SYNC-STATUS.json"):
+        try:
+            marker.lstat()
+        except FileNotFoundError:
+            continue
+        try:
+            data = ask_gate.evaluated(project, [])
+            if not ask_gate.gaps(data, agency_key):
+                return [{"item_text": a["text"], "state": a["status"]} for a in data["agencies"][agency_key]["asks"]]
+        except ask_ledger.ERRORS:
+            pass
+        raise CaseError("ask_history_incomplete")
     path = checked_path(str(project / "agency-asks" / (agency_key + ".tsv")), existing=False)
     try:
         with secure_open(path) as stream:

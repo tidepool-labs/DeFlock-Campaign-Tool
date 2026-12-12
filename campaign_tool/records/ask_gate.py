@@ -1,0 +1,317 @@
+"""Drafting evidence, overlap candidates and the decision to offer a mail draft for approval.
+
+No model invocation, queue mutation or default approval. Only a custodian-admitted,
+independent review can clear a specific revision against the current private evidence.
+"""
+import re
+from datetime import date, datetime, timezone
+
+from . import approval_queue as aq, ask_ledger as ledger, draft_templates
+from .outcomes.response_items import content_words
+
+MAIL = frozenset(draft_templates.KINDS) - frozenset(draft_templates.NON_MAIL_KINDS)
+QUESTION = re.compile(r"^- \x60([a-z0-9-]+)/([a-z0-9-]+)\x60 ([^\n?]+\?)", re.M)
+LESSON = re.compile(r"^- \x60([a-z0-9-]+)@(INBOX:\d+)\x60 (.+)$", re.M)
+COMMON = set("existing please supply provided provide copy produced responsive electronic dated date dates "
+             "city police county department office search original period available maintained sufficient "
+             "showing each following information alpr include limited only identify sufficient".split())
+WORDS = {"revisions": "amendment", "revision": "amendment", "adjustment": "amendment",
+         "authorizations": "approval", "authorization": "approval", "permissions": "approval",
+         "sharing": "share", "shared": "share", "inspected": "inspection", "inspections": "inspection",
+         "procedures": "procedure", "agreements": "contract", "agreement": "contract",
+         "policies": "policy", "queries": "query", "accessing": "access", "searches": "search"}
+CLOSING = re.compile(r"^(?:thank you\b|sincerely\b|please omit personal contact|please (?:release|provide) "
+                     r"(?:the records electronically|reasonably segregable portions)|this request does not presume|"
+                     r"the original scope is unchanged|if the department withholds|please confirm receipt|"
+                     r"electronic production in\b)", re.I)
+ADVOCACY = re.compile(r"\b(?:our campaign|campaign (?:goal|purpose|strategy)|build (?:public|local) support|"
+                      r"we (?:want|aim|hope|intend) to (?:ban|end|remove)|join us|take action|"
+                      r"convince (?:residents|voters)|practice (?:vs\.?|versus) policy)\b", re.I)
+GENERIC = re.compile(r"\b(?:any and all|all (?:your |available )?(?:documents|information|records) "
+                     r"(?:concerning|relating to|about)|anything (?:on|about|related to))\b", re.I)
+RECORD = re.compile(r"\b(?:records?|information|documents?|materials?|items?|data|files?)\b", re.I)
+
+
+def strategy(text):
+    """Read questions and reply lessons from the one private strategy page, never from a draft."""
+    questions, lessons = {}, {}
+    for key, name, question in QUESTION.findall(text):
+        ledger.require(name not in questions.setdefault(key, {}))
+        questions[key][name] = question
+    for key, cite, entry in LESSON.findall(text):
+        parts = entry.split(" | ")
+        ledger.require(len(parts) == 3 and all(p.strip() for p in parts)
+                       and cite not in lessons.setdefault(key, {}))
+        lessons[key][cite] = parts
+    ledger.require(questions)
+    return {"sha256": ledger.digest(text), "questions": questions, "lessons": lessons}
+
+
+def terms(text):
+    return {WORDS.get(word, word.removesuffix("s") if len(word) > 4 and not word.endswith("ss") else word)
+            for word in content_words(text) - COMMON}
+
+
+def matches(text, candidates):
+    """Return evidence locators, never a claim that a similar record answers the question."""
+    def keywords(value):
+        return terms(" ".join(p for p in re.split(r"\n\s*\n", value) if not CLOSING.match(p.strip())))
+    words = keywords(text)
+    found = []
+    for candidate in candidates:
+        other = keywords(candidate["text"])
+        count = len(words & other)
+        size = min(len(words), len(other))
+        exact = " ".join(text.casefold().split()) == " ".join(candidate["text"].casefold().split())
+        if exact or count >= 4 or (count >= 2 and 2 * count >= size) or (count >= 3 and 3 * count >= size):
+            found.append((exact, count, candidate.get("id") or candidate["cite"]))
+    return [ref for _, _, ref in sorted(found, reverse=True)]
+
+
+def basis(data, row, key):
+    subject = {k: row[k] for k in ("id", "revision", "kind", "agency_id", "request_id", "body", "evidence")}
+    return ledger.digest([data["agencies"][key]["coverage"], data["strategy"]["sha256"], key, subject])
+
+
+def packet(data, row):
+    """Derive the review subject from the exact letter, envelope, evidence, history and strategy."""
+    key = ledger.custodian(data, row)
+    agency = data["agencies"][key]
+    asks = ledger.numbered(row["body"]) or [{"number": "letter", "text": row["body"]}]
+    findings = []
+    for item in asks:
+        text = item["text"]
+        prior = matches(text, agency["asks"])
+        held = matches(text, agency["held"])
+        related = matches(text, agency["subjects"])
+        findings.append({"number": item["number"], "prior": prior, "held": held, "answers": related})
+    return {"basis": basis(data, row, key), "agency": key, "items": findings}
+
+
+def _meaningful(value):
+    return isinstance(value, str) and len(terms(value)) >= 2 and len(value) <= 1200
+
+
+def _in_letter(day, body, *, same_year=False):
+    iso = day.isoformat()
+    english = "%s %d" % (day.strftime("%B"), day.day)
+    year = r",?\s+" + str(day.year)
+    if same_year:
+        year = "(?:" + year + r"|(?=\s+(?:through|to|until|[-–])))"
+    return iso in body or re.search(r"\b" + re.escape(english) + r"\b" + year, body) is not None
+
+
+def _item(item, detail, agency, questions, text, body):
+    problems = []
+    question = detail.get("question")
+    if not isinstance(question, str) or question not in questions:
+        problems.append("missing open strategy question")
+    if detail.get("custodian") != agency["name"]:
+        problems.append("wrong or missing custodian")
+    record = detail.get("record")
+    if (not isinstance(record, str) or not terms(RECORD.sub("", record))
+            or record.casefold() not in text.casefold()):
+        problems.append("name a record in this item")
+    try:
+        start, end = date.fromisoformat(detail["from"]), date.fromisoformat(detail["through"])
+        ledger.require(start <= end and _in_letter(start, body, same_year=start.year == end.year)
+                       and _in_letter(end, body))
+    except (TypeError, ValueError, KeyError):
+        problems.append("missing or invalid period")
+    item["specificity"] = 4 - len(problems)
+    if GENERIC.search(text):
+        problems.append("narrow the scope")
+    if ADVOCACY.search(body):
+        problems.append("keep the campaign purpose in the private brief")
+    verdict = detail.get("verdict")
+    exclusion = detail.get("exclude")
+    excludes = (_meaningful(exclusion) and exclusion in text and set(detail.get("held", [])) == set(item["held"])
+                and bool(re.search(r"\b(after|exclude|excluding|except|beyond|later than|omit)\b", exclusion, re.I)))
+    if verdict == "NEW":
+        if item["prior"] or item["answers"] or (item["held"] and not excludes):
+            problems.append("overlaps earlier evidence")
+    elif verdict == "FOLLOW-UP":
+        earlier = next((a for a in agency["asks"] if a["id"] == detail.get("prior")), None)
+        if not earlier or not _meaningful(detail.get("reason")):
+            problems.append("cite the earlier item and explain the remaining gap")
+        elif earlier["status"] in ("closed", "denied", "no-records", "produced", "answered"):
+            problems.append("earlier item has a disposition")
+        elif item["prior"] and earlier["id"] not in item["prior"]:
+            problems.append("cited item differs from the overlap")
+        elif terms(text) == terms(earlier["text"]):
+            problems.append("unchanged repeat")
+        if item["held"] and not excludes:
+            problems.append("exclude the records already held")
+    else:
+        problems.append("missing NEW or FOLLOW-UP verdict")
+    return problems
+
+
+def screen(data, row, review, details):
+    """Text assessment, separate from clearance. Never use this alone for a decision."""
+    key = review["agency"]
+    agency = data["agencies"][key]
+    questions = data["strategy"]["questions"].get(key, {})
+    texts = ledger.numbered(row["body"]) or [{"text": row["body"]}]
+    ledger.require(isinstance(details, list) and [d["number"] for d in details] ==
+                   [i["number"] for i in review["items"]])
+    closed = {a["id"] for a in agency["asks"] if a["status"] == "closed"}
+    for item, detail, ask in zip(review["items"], details, texts):
+        item["problems"] = _item(item, detail, agency, questions, ask["text"], row["body"])
+        item["purpose"] = questions.get(detail.get("question"))
+        for name in ("question", "custodian", "record", "from", "through", "verdict", "reason", "prior", "exclude"):
+            if name in detail:
+                ledger.require(isinstance(detail[name], str) and len(detail[name]) <= 1200)
+                item["earlier" if name == "prior" else name] = detail[name]
+    if row["status"] != "pending" or any(closed.intersection(i["prior"]) for i in review["items"]):
+        return "HOLD"
+    if any(item["problems"] for item in review["items"]):
+        return "FIX"
+    return "SEND"
+
+
+def _independent(receipt):
+    """Use the records owner's review, never assertions in the draft or the request."""
+    def identity(role, field):
+        value = receipt[role][field].strip().casefold()
+        ledger.require(re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,95}", value) and value not in ("unknown", "unset"))
+        return value
+    ledger.require(re.fullmatch(r"[\w.#:-]{1,120}", receipt["review_ref"])
+                   and identity("reviewer", "family") != identity("approver", "family")
+                   and identity("reviewer", "agent") != identity("drafter", "agent")
+                   and identity("reviewer", "model") != identity("drafter", "model"))
+
+
+def gaps(data, key, now=None):
+    problems = ledger.gaps(data, key, now)
+    page = data.get("strategy", {})
+    if not page.get("questions", {}).get(key):
+        problems.append("Load an open question from the current strategy")
+    inbound = [m for m in data["agencies"][key]["messages"] if m["type"] == "received"]
+    if inbound and inbound[-1]["cite"] not in page.get("lessons", {}).get(key, {}):
+        problems.append("Record what the latest reply settled, opened and left to ask")
+    return problems
+
+
+def check(data, row, receipt, now=None):
+    """Record SEND/FIX/HOLD separately from whether this revision can be acted on now."""
+    review = packet(data, row)
+    key = review["agency"]
+    problems = gaps(data, key, now)
+    if row["status"] != "pending" or row.get("edit_pending") or row.get("approval_unverified"):
+        problems.append("Check the recorded decision or pending edit")
+    result = {**review, "verdict": "HOLD", "gaps": problems}
+    try:
+        ledger.require(receipt["basis"] == review["basis"] and receipt["verdict"] in ("SEND", "FIX", "HOLD"))
+        _independent(receipt)
+        reading = screen(data, row, review, receipt["asks"])
+    except ledger.ERRORS:
+        problems.append("An independent check of this revision and evidence is required")
+        return result
+    result.update(reviewer=receipt["review_ref"], recommendation=receipt["verdict"])
+    if not problems:
+        result["verdict"] = max((reading, receipt["verdict"]), key=("SEND", "FIX", "HOLD").index)
+    return result
+
+
+def attach(project, data, rows, now=None):
+    """Evaluate the same private inputs at export and under the writer's existing queue lock."""
+    folder = ledger.directory(project)
+    if isinstance(now, (int, float)):
+        now = datetime.fromtimestamp(now, timezone.utc)
+    data["reviews"] = {}
+    try:
+        data["strategy"] = strategy(ledger.read(folder / "SOURCE-OF-TRUTH.md").decode("utf-8"))
+    except ledger.ERRORS:
+        return  # Keep the available history readable. No strategy means no clearance.
+    try:
+        reviews = aq._strict_load(ledger.read(folder / "draft-reviews.json"), "ask_review_invalid")
+        ledger.require(isinstance(reviews, dict))
+    except ledger.ERRORS:
+        reviews = {}
+    for row in rows:
+        if row["kind"] in MAIL and row["status"] == "pending":
+            try:
+                data["reviews"][row["id"]] = check(data, row, reviews.get(row["id"]), now)
+            except ledger.ERRORS:
+                continue  # Ambiguous numbering or custody cannot yield a decision.
+
+
+def result(data, row, now=None):
+    """Recheck the exact queue row and clock even for an otherwise valid pinned export."""
+    try:
+        key = ledger.custodian(data, row)
+        review = data["reviews"][row["id"]]
+        ledger.require(row["status"] == "pending" and not row.get("edit_pending")
+                       and not row.get("approval_unverified") and review["agency"] == key
+                       and review["basis"] == basis(data, row, key))
+        gaps = list(dict.fromkeys(review["gaps"] + ledger.gaps(data, key, now)))
+        if review["verdict"] == "SEND":
+            ledger.require(review["recommendation"] == "SEND" and review["reviewer"] and review["items"]
+                           and all(not i["problems"] and i["specificity"] == 4 for i in review["items"]))
+        return {**review, "gaps": gaps, "verdict": "HOLD" if gaps else review["verdict"]}
+    except ledger.ERRORS:
+        return {"verdict": "HOLD", "items": [], "gaps": [
+            "Check the agency history, question, item numbers and independent review for this revision"]}
+
+
+def eligible(data, row):
+    return row["kind"] not in MAIL or result(data, row)["verdict"] == "SEND"
+
+
+def evaluated(project, rows=None, now=None):
+    data = ledger.load(project)
+    if rows is None:  # Export only. A writer supplies its locked rows and never reacquires the queue.
+        try:
+            rows = aq.load_queue(project)
+        except (aq.ApprovalQueueError, OSError):
+            rows = []
+    attach(project, data, rows, now)
+    return data
+
+
+def require_clear(project, rows):
+    pending = [row for row in rows if row["kind"] in MAIL]
+    if not pending:
+        return
+    try:
+        data = evaluated(project, pending)
+        if all(eligible(data, row) for row in pending):
+            return
+    except ledger.ERRORS:
+        pass
+    raise aq.ApprovalQueueError("ask_review_required")
+
+
+def main():
+    """Local review input. Print only locators and digests, never transcripts, envelope or records."""
+    import argparse
+    import json
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--project", required=True)
+    p.add_argument("--agency", required=True)
+    p.add_argument("--id", help="show overlap candidates and the basis for a specific pending draft")
+    args = p.parse_args()
+    try:
+        data = ledger.load(args.project)
+        agency = data["agencies"][args.agency]
+        row = None
+        if args.id:
+            row = next((r for r in aq.load_queue(args.project) if r["id"] == args.id), None)
+            ledger.require(row and row["status"] == "pending" and row["kind"] in MAIL
+                           and ledger.custodian(data, row) == args.agency)
+        attach(args.project, data, [row] if row else [])
+        doc = {"agency": args.agency, "synced": data["synced"], "coverage": agency["coverage"],
+               "strategy": data["strategy"]["sha256"], "gaps": gaps(data, args.agency),
+               "questions": list(data["strategy"]["questions"][args.agency]),
+               "messages": [m["cite"] for m in agency["messages"]],
+               "asks": [[a["id"], a["status"], a["refs"]] for a in agency["asks"]]}
+        if row:
+            doc.update(packet(data, row), verdict=result(data, row)["verdict"])
+        print(json.dumps(doc, indent=2))
+    except ledger.ERRORS:
+        p.exit(1, "HOLD. Check agency, evidence, strategy and numbering.\n")
+
+
+if __name__ == "__main__":
+    main()

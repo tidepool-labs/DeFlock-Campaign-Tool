@@ -138,8 +138,15 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
         if route.get("finding"):  # the exact descriptor the route chose; a mismatch refuses before any write
             descriptor = next((d for d in findings or () if followup_findings.locator(d) == route["finding"]
                                and (d["agency_key"], d["request_id"]) == key), None)
-        case = case_builder.build(route, requests[key], items, asks_rows=case_builder._asks(project, key[0]),
-                                  finding=descriptor, vague=vague)
+        try:
+            prior = case_builder._asks(project, key[0])
+        except case_builder.CaseError as error:
+            if error.code != "ask_history_incomplete":
+                raise
+            summary["manual_reasons"][error.code] += 1
+            summary["manual"].append(dict(agency_id=key[0], request_id=key[1], reason=error.code, unreconciled=[]))
+            continue
+        case = case_builder.build(route, requests[key], items, asks_rows=prior, finding=descriptor, vague=vague)
         signoff = signoff or campaign_config.load(project).signoff
         draft = followup_drafter.draft(book, case, (), signoff=signoff)  # No policy section is selected implicitly.
         if not draft["open_asks"]:

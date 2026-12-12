@@ -11,6 +11,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
+from tests.records.reviewed_mail import reviewed_mail
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -56,6 +57,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name) / "project"
+        reviewed_mail(self, self.tmp.name)
         self.root.mkdir(mode=0o700)
         self.addCleanup(self.tmp.cleanup)
 

@@ -210,6 +210,11 @@ class LiveSource:
     def queue_rows(self):
         return aq.load_queue(self.project)
 
+    def ask_history(self):
+        from . import ask_ledger
+        data = ask_ledger.model(self.project)
+        return data if "agencies" in data else None
+
     def queue_payload(self, ident, choice=None):
         return aq.approval_payload(self.project, ident, choice=choice)
 
@@ -326,6 +331,14 @@ class SnapshotSource:
 
     def queue_rows(self):
         return self._doc("queue.json", aq.ApprovalQueueError, "rows", list)
+
+    def ask_history(self):
+        from . import ask_ledger
+        try:
+            doc = self._doc(ask_ledger.MODEL, aq.ApprovalQueueError)
+            return {**doc, "healthy": False} if getattr(self, "ask_fallback", False) else doc
+        except aq.ApprovalQueueError:
+            return None  # Older exports never consult a live or neighboring project.
 
     def _queue_item(self, key, ident):
         found = self._doc("queue.json", aq.ApprovalQueueError, key, dict)
