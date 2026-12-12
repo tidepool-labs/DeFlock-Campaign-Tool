@@ -2,7 +2,7 @@
 
 Requires the checked-in Workers npm dependencies (`cd workers && npm ci`) and
 Node >=22. Python-only installations explicitly skip this cross-runtime suite.
-The Worker handlers run in Node; Miniflare supplies ephemeral D1/R2/KV. Requests
+Miniflare runs the bundled Worker with ephemeral D1/R2/KV. Requests
 cross a JSON subprocess boundary through the actual Python Workspace client.
 """
 import base64
@@ -134,6 +134,21 @@ class BuildSiteWorkerContractTests(unittest.TestCase):
         self.assertTrue(all(action["state"] == "proposed" and action["approved_by"] is None for action in deploys))
         self.assertIsNone(snapshot["site_version"])
         return snapshot
+
+    def test_originals_roundtrip_and_replay_with_worker_digest(self):
+        # Exercise single-put and multipart uploads with binary data across the actual client.
+        items = (b"\xc3\xa9", bytes(range(256)) * (8 * 1024 * 1024 // 256) + b"\x00\xff")
+        for created, order in ((True, items), (False, reversed(items))):
+            for data in order:
+                with self.subTest(created=created, size=len(data)):
+                    digest = hashlib.sha256(data).hexdigest()
+                    meta = self.workspace.put_original(data, "application/x-synthetic")
+                    self.assertEqual(meta["sha256"], digest)
+                    self.assertEqual(meta["byte_count"], len(data))
+                    self.assertIs(meta["created"], created)
+                    actual, media_type = self.workspace.get_original(digest)
+                    self.assertEqual(media_type, "application/x-synthetic")
+                    self.assertTrue(actual == data, "original bytes changed during the round trip")
 
     def test_large_archive_rejection_retains_each_followup_without_worker_effects(self):
         parent = self.bridge.fixture("archive")["job_id"]

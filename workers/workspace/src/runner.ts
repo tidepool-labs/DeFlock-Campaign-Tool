@@ -8,6 +8,7 @@ import type { Env } from "./env.ts";
 import { readinessError, type ReadinessSnapshot } from "./readiness.ts";
 import { stageFile } from "./site_artifacts.ts";
 import { readBounded, resultStorageBytes, withinJsonLimits } from "./runner_body.ts";
+import { storeOriginal } from "./original_upload.ts";
 
 type RunnerEnv = { Bindings: Env; Variables: { repo: Repo; payload: unknown } };
 
@@ -241,18 +242,19 @@ runnerApi.get("/originals/:sha256", async (c) => {
   });
 });
 
-// PUT /api/runner/originals/:sha256 -> store (verifies the hash before anything is kept)
+// PUT /api/runner/originals/:sha256 -> store (verify length and hash before committing the object)
 runnerApi.put("/originals/:sha256", async (c) => {
   const sha = c.req.param("sha256");
   if (!HEX64.test(sha)) return c.json({ error: "sha256 must be 64 lowercase hex" }, 400);
-  const bytes = new Uint8Array(await c.req.arrayBuffer());
-  const actual = await sha256Hex(bytes);
-  if (actual !== sha) return c.json({ error: "hash mismatch", expected: sha, actual }, 400);
   const mediaType = c.req.header("content-type") ?? "application/octet-stream";
   const key = "originals/" + sha;
-  if (!(await c.env.ORIGINALS.head(key))) await c.env.ORIGINALS.put(key, bytes, { httpMetadata: { contentType: mediaType } });
-  const { inserted } = await c.var.repo.putOriginal({ sha256: sha, byte_count: bytes.byteLength, media_type: mediaType, r2_key: key, stored_at: nowIso() });
-  return c.json({ sha256: sha, byte_count: bytes.byteLength, created: inserted }, inserted ? 201 : 200);
+  const result = await storeOriginal(c.req.raw, c.env.ORIGINALS, key, sha, mediaType);
+  if ("status" in result) {
+    const { status, ...body } = result;
+    return c.json(body, status);
+  }
+  const { inserted } = await c.var.repo.putOriginal({ sha256: sha, byte_count: result.size, media_type: mediaType, r2_key: key, stored_at: nowIso() });
+  return c.json({ sha256: sha, byte_count: result.size, created: inserted }, inserted ? 201 : 200);
 });
 
 // POST /api/runner/proposals (idempotent on idempotency_key)

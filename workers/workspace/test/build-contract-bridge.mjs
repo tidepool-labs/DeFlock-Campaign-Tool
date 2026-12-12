@@ -8,7 +8,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { pathToFileURL } from "node:url";
 
 const temporary = await mkdtemp(path.join(tmpdir(), "build-contract-"));
 let mf;
@@ -18,14 +17,10 @@ try {
     bundle: true, format: "esm", platform: "browser", target: "es2022", logLevel: "silent" });
   mf = new Miniflare(convertV4MiniflareOptions({
     host: "127.0.0.1", port: 0, inspectorPort: 0, log: new Log(LogLevel.ERROR),
-    workers: [{ name: "build-contract", modules: true, script: "export default { fetch() { return new Response('test storage'); } };", compatibilityDate: "2026-09-30",
+    workers: [{ name: "build-contract", modules: true, scriptPath: bundled, modulesRoot: temporary, compatibilityDate: "2026-09-30",
     d1Databases: { DB: "synthetic-build-contract" }, r2Buckets: ["PUBLIC_BUCKET", "ORIGINALS"], kvNamespaces: ["CACHE"],
     bindings: { CAMPAIGN_ID: "01test0000000000000000000a", RUNNER_TOKEN: "synthetic-build-contract-token" } }] }));
   const db = await mf.getD1Database("DB");
-  const app = (await import(pathToFileURL(bundled).href)).default;
-  const env = { DB: db, PUBLIC_BUCKET: await mf.getR2Bucket("PUBLIC_BUCKET"),
-    ORIGINALS: await mf.getR2Bucket("ORIGINALS"), CACHE: await mf.getKVNamespace("CACHE"),
-    CAMPAIGN_ID: "01test0000000000000000000a", RUNNER_TOKEN: "synthetic-build-contract-token" };
   for (const migration of await readD1Migrations(path.join(import.meta.dirname, "../migrations"))) {
     await db.batch(migration.queries.map((query) => db.prepare(query)));
   }
@@ -33,10 +28,11 @@ try {
   for await (const line of createInterface({ input: process.stdin })) {
     try {
       const request = JSON.parse(line);
-      const response = await app.fetch(new Request("http://localhost" + request.path, {
+      // Use the Worker runtime for streaming digests and storage bindings.
+      const response = await mf.dispatchFetch("http://localhost" + request.path, {
         method: request.method, headers: request.headers,
         ...(request.body === null ? {} : { body: Buffer.from(request.body, "base64") }),
-      }), env);
+      });
       process.stdout.write(JSON.stringify({ status: response.status, headers: Object.fromEntries(response.headers),
         body: Buffer.from(await response.arrayBuffer()).toString("base64") }) + "\n");
     } catch (error) { process.stdout.write(JSON.stringify({ error: String(error) }) + "\n"); }
