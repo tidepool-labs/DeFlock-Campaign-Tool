@@ -52,7 +52,7 @@ def expected(codes=(), result="pass", raw=None, name="portal-status.json", statu
 
 class PortalRowTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=".")
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = tmp.name
 
@@ -149,7 +149,7 @@ class PortalRowTests(unittest.TestCase):
 
 class PortalCLITests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=".")
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.observed = (datetime.now(timezone.utc) - timedelta(hours=1)).replace(microsecond=0)

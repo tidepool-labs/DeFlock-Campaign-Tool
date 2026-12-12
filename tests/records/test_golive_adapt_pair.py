@@ -126,7 +126,7 @@ class PairCLITests(unittest.TestCase):
     def test_c1_c2_json_binds_saved_bytes(self):
         """C1/C2: --json prints a one-row list whose source hash is of the saved bytes and name is the
         file basename. Fails if the hash is of re-serialised JSON or the row is not wrapped in a list."""
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "capture.json"
             raw = (json.dumps(report(), indent=2) + "\n").encode()
             path.write_bytes(raw)
@@ -139,7 +139,7 @@ class PairCLITests(unittest.TestCase):
     def test_c2_fail_row_is_printed_with_status_1(self):
         """C2/C3: a drifted pair prints its fail row and exits 1, distinct from refusal (2). Fails if a
         mismatch is refused as bad input or exits 0."""
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "drift.json"
             payload = report(engines=[f"engine-{ENGINE}", f"engine-{OTHER_ENGINE}"], wrapper_sha256=OTHER)
             raw = json.dumps(payload).encode()
@@ -153,7 +153,7 @@ class PairCLITests(unittest.TestCase):
         """C3: symlink, directory, FIFO, missing, oversize, duplicate-field and malformed files give the
         single code, no stdout, and no echo of the path or content. Fails if any is read or echoed."""
         canary = "CANARY-MARK"
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             good = root / "good.json"
             good.write_text(json.dumps(report()))
@@ -178,7 +178,7 @@ class PairCLITests(unittest.TestCase):
     def test_c3_bad_pins_and_stamps_are_refused_without_echo(self):
         """C3: missing/malformed pins (incl. a 7-char engine) and future/stale stamps are refused. Fails if
         a pin is optional, a short engine is accepted, or argparse echoes the offending value."""
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "pair.json"
             path.write_text(json.dumps(report()))
             for flag in ("--expect-wrapper", "--expect-live", "--engine", "--observed-at"):
@@ -199,7 +199,7 @@ class PairCLITests(unittest.TestCase):
         """C4: the adapter does not run golive_pair, spawn processes or write anywhere. Fails if it calls
         golive_pair.inspect, shells out, or leaves a new file or changed bytes beside the input."""
         self.assertFalse(hasattr(adapter, "subprocess"))
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "pair.json"
             path.write_text(json.dumps(report()))
             before = (sorted(os.listdir(tmp)), path.read_bytes())
@@ -216,7 +216,7 @@ class PairCLITests(unittest.TestCase):
         golive_record refuses the adapter's own output (a pass row carrying PAIR_MATCH did: exit 2,
         "live input pass row carries failure codes", so stage 15 could never be recorded LIVE)."""
         for payload, status, state in ((report(), 0, "LIVE"), (report(live_sha256=OTHER), 1, "BLOCKED")):
-            with self.subTest(state=state), tempfile.TemporaryDirectory(dir=".") as tmp:
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:
                 saved, adapted, evd = Path(tmp) / "pair.json", Path(tmp) / "live15.json", Path(tmp) / "evd"
                 saved.write_text(json.dumps(payload))
                 evd.mkdir(mode=0o700)
@@ -256,7 +256,7 @@ class PairLedgerTests(unittest.TestCase):
         """(d): the row, stored under its reader-bound filename, loads back unchanged. Fails if the row is
         valid in memory yet rejected by golive_evidence.load (filename or schema binding)."""
         result = adapter.records(report(), expected(), NOW)
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / golive_evidence._filename(result)
             path.write_text(json.dumps(result))
             path.chmod(0o600)
