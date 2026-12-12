@@ -1,11 +1,9 @@
 """classify_mail: synthetic .eml fixtures, attachment splitting, rules, model refinement."""
-import io
 import json
 import unittest
 from email.message import EmailMessage
-from pathlib import Path
+from unittest.mock import patch
 
-from campaign_tool.digest.model import ModelConfig
 from runner.client import FakeWorkspace
 from runner.handlers import classify_mail
 from tests.runner.helpers import REPO, context, job, tempdir, tiny_pdf, tiny_xlsx
@@ -96,36 +94,21 @@ class ClassifyMailTests(unittest.TestCase):
         self.assertEqual(classify_mail.classify("hello", "nothing relevant here", 0), ("unclassified", "low", []))
 
     def test_model_refinement_uses_redacted_text_and_survives_bad_json(self):
-        seen = {}
-
-        class Resp(io.BytesIO):
-            def __enter__(self): return self
-            def __exit__(self, *a): return False
-
-        def opener(request, timeout=0):
-            body = json.loads(request.data.decode())
-            seen["user"] = body["messages"][1]["content"]
-            return Resp(json.dumps({"choices": [{"message": {"content": json.dumps({"classification": "production", "confidence": "high", "summary": "Records attached."})}}]}).encode())
-
-        import campaign_tool.digest.model as model_mod
-        original = model_mod.urllib.request.urlopen
-        model_mod.urllib.request.urlopen = opener
-        try:
+        reply = {"classification": "production", "confidence": "high", "summary": "Records attached."}
+        envelope = {"choices": [{"message": {"content": json.dumps(reply)}}]}
+        target = "campaign_tool.digest.model._strict_local_post"
+        with patch(target, return_value=json.dumps(envelope).encode()) as post:
             ws, result = self.load(production_eml(), model_base_url="http://127.0.0.1:9/v1")
-        finally:
-            model_mod.urllib.request.urlopen = original
-        self.assertNotIn("Casey", seen["user"])
-        self.assertIn("[NAME-1]", seen["user"])
-        self.assertIn("[PHONE-1]", seen["user"])
+        post.assert_called_once()
+        user = json.loads(post.call_args.args[1])["messages"][1]["content"]
+        self.assertNotIn("Casey", user)
+        self.assertIn("[NAME-1]", user)
+        self.assertIn("[PHONE-1]", user)
         self.assertIn("Records attached.", result.outputs["summary"])
 
-        def bad(request, timeout=0):
-            return Resp(b"not json at all")
-        model_mod.urllib.request.urlopen = bad
-        try:
+        with patch(target, return_value=b"not json at all") as post:
             ws, result = self.load(production_eml(), model_base_url="http://127.0.0.1:9/v1")
-        finally:
-            model_mod.urllib.request.urlopen = original
+        post.assert_called_once()
         self.assertEqual(result.status, "done")
         self.assertEqual(result.outputs["classification"], "production")
 

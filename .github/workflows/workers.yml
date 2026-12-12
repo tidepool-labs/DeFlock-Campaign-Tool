@@ -19,6 +19,7 @@ env:
     runner/__init__.py
     runner/outbox_gateway.py
     campaign_tool/__init__.py
+    campaign_tool/direct_http.py
     campaign_tool/outbox.py
     campaign_tool/outbox_batch.py
     campaign_tool/approval.py

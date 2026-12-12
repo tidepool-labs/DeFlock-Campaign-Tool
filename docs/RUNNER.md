@@ -63,6 +63,11 @@ renewal and permission to mutate, not the execution time of a stuck parser/model
 address refuses to start (`python -m runner` exits with a usage error) and fails any digest or
 classification job before a request is made.
 
+Model calls require a direct response from the configured endpoint. With `redacted_cloud`,
+remote endpoints require HTTPS. For development, HTTP is supported on a literal loopback
+address or `localhost` using the direct local transport. The `strict_local` rules above
+still apply to local and Tailscale connections. Neither transport follows redirects.
+
 ## Privacy tiers
 
 `redacted_cloud` (default): records stay on the box; `campaign_tool/digest/redact.py` replaces plates, e-mail

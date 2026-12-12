@@ -137,6 +137,27 @@ class JournalTests(unittest.TestCase):
         opener = Opener(payload)
         return opener, lambda: self.box.send(key, lambda d: ob.file_muckrock(d, "tok", opener=opener))
 
+    def test_redirect_stays_unresolved_after_reopening_the_journal(self):
+        import urllib.error
+
+        key = self.approved()
+
+        def redirect(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 303, "synthetic", {}, None)
+
+        with self.assertRaises(ob.AmbiguousFailure):
+            self.box.send(key, lambda d: ob.file_muckrock(d, "fixture", opener=redirect))
+        self.box.close()
+        self.box = ob.Outbox(self.path, campaign_fee_cap_cents=5000, clock=self.clock)
+        row = self.box.row(key)
+        self.assertEqual(row["state"], "sending")
+        self.assertIsNone(row["provider_receipt"])
+        again, retry = self.send(key, ack(4242))
+        with self.assertRaises(ob.Blocked) as ctx:
+            retry()
+        self.assertEqual(ctx.exception.reason, "ambiguous_send_unresolved")
+        self.assertEqual(again.calls, 0)
+
     def test_real_signed_send_holds_malformed_reply_after_reopen(self):
         for n, payload in enumerate([ack(True), b"\xff" + CANARY]):
             key = self.approved(request_id=f"req_hold{n}", agency=f"ca-hold{n}")
@@ -196,7 +217,7 @@ class CliTests(unittest.TestCase):
         import os
         from unittest import mock
         with mock.patch.dict(os.environ, {"MUCKROCK_TOKEN": "synthetic-token"}), \
-                mock.patch("urllib.request.urlopen", opener), redirect_stdout(out), redirect_stderr(err):
+                mock.patch("campaign_tool.outbox.direct_urlopen", opener), redirect_stdout(out), redirect_stderr(err):
             rc = ob.main(["--journal", str(Path(tmp) / "o.sqlite"), "send", key])
         return rc, out.getvalue(), err.getvalue(), opener
 
