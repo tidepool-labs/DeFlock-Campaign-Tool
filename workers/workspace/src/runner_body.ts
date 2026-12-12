@@ -28,11 +28,15 @@ export async function readBounded(request: Request, limit: number): Promise<Uint
   }
 }
 
+// Reserve room for claim metadata and the reply in the 2,000,000-byte D1 row.
+export const resultStorageBytes = 1_950_000;
+
 // Visit at most 32 containers down any branch, with a single budget across the document.
-export function withinJsonLimits(value: unknown): boolean {
-  let remaining = 8192;
+export function withinJsonLimits(value: unknown, kind: "control" | "result" = "control"): boolean {
+  const stringLimit = kind === "result" ? resultStorageBytes : 256 * 1024;
+  let remaining = kind === "result" ? 200_000 : 8192;
   function visit(node: unknown, depth: number): boolean {
-    if (typeof node === "string") return node.length <= 256 * 1024;
+    if (typeof node === "string") return node.length <= stringLimit;
     if (node === null || typeof node !== "object") return true;
     if (depth >= 32) return false;
     if (Array.isArray(node)) {

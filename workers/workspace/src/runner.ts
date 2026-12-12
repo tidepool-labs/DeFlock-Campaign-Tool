@@ -7,13 +7,13 @@ import { ACTION_KINDS, JOB_KINDS, MAIL_CLASSIFICATIONS, Repo, type ActionKind, t
 import type { Env } from "./env.ts";
 import { readinessError, type ReadinessSnapshot } from "./readiness.ts";
 import { stageFile } from "./site_artifacts.ts";
-import { readBounded, withinJsonLimits } from "./runner_body.ts";
+import { readBounded, resultStorageBytes, withinJsonLimits } from "./runner_body.ts";
 
 type RunnerEnv = { Bindings: Env; Variables: { repo: Repo; payload: unknown } };
 
 export const runnerApi = new Hono<RunnerEnv>();
 
-function runnerJson(kib: number): MiddlewareHandler<RunnerEnv> {
+function runnerJson(kib: number, kind: "control" | "result" = "control"): MiddlewareHandler<RunnerEnv> {
   return async (c, next) => {
     let payload: unknown;
     try {
@@ -23,7 +23,7 @@ function runnerJson(kib: number): MiddlewareHandler<RunnerEnv> {
     } catch {
       return c.json({ error: "invalid JSON" }, 400);
     }
-    if (!withinJsonLimits(payload)) return c.json({ error: "runner JSON too complex" }, 413);
+    if (!withinJsonLimits(payload, kind)) return c.json({ error: "runner JSON too complex" }, 413);
     c.set("payload", payload);
     await next();
   };
@@ -105,7 +105,8 @@ function canonicalJson(value: unknown): string {
 }
 
 // POST /api/runner/jobs/:id/result {claim_token, status, outputs?, receipt?, error?}
-runnerApi.post("/jobs/:id/result", runnerJson(512), async (c) => {
+// Python's ASCII-escaped wire form can be much larger than the stored UTF-8 result.
+runnerApi.post("/jobs/:id/result", runnerJson(6144, "result"), async (c) => {
   const body = c.var.payload as {
     claim_token?: unknown; status?: unknown; outputs?: unknown; receipt?: unknown; error?: unknown;
   } | null;
@@ -119,6 +120,12 @@ runnerApi.post("/jobs/:id/result", runnerJson(512), async (c) => {
   if (!job) return c.json({ error: "unknown job" }, 404);
   const outputs = { ...((body.outputs as Record<string, unknown>) ?? {}), receipt: body.receipt ?? null };
   const resultJson = canonicalJson({ status: body.status, outputs: body.outputs ?? {}, receipt: body.receipt ?? null, error: body.error ?? null });
+  const encoder = new TextEncoder();
+  if (encoder.encode(resultJson).length > resultStorageBytes ||
+      encoder.encode(job.inputs_json).length + encoder.encode(JSON.stringify(outputs)).length +
+        encoder.encode((body.error as string | null | undefined) ?? "").length > resultStorageBytes) {
+    return c.json({ error: "result too large to store" }, 413);
+  }
   const result: JobCompletion = {
     job_id: job.job_id, claim_token: body.claim_token, status: body.status as JobCompletion["status"], outputs,
     error: (body.error as string | null | undefined) ?? null, result_json: resultJson,

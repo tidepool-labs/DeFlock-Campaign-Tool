@@ -103,15 +103,26 @@ job, job_claim, external_action, incident, setting, run_receipt. Every row carri
 ### Runner API
 
 The workspace Worker checks the runner's campaign-bound bearer before reading a request.
-Runner JSON limits are 4 KiB for renewal, 64 KiB for readiness and receipts, and
-512 KiB for results, proposals and correspondence. The Worker counts incoming bytes
-even when no length is supplied. It also stops site uploads above 16 MiB.
-Oversized requests return 413 before application writes.
+The Worker counts actual bytes even when no length is supplied. Site uploads stop
+at 16 MiB. JSON uses UTF-8, at most 32 nested containers and 256 UTF-16 code units
+per key. Renewal allows 4 KiB, readiness and receipts 64 KiB, proposals and
+correspondence 512 KiB. These control messages allow 8,192 entries total across
+objects and arrays and 262,144 UTF-16 code units per string value.
 
-Use UTF-8 JSON with at most 32 nested objects or arrays and 8,192 entries total
-across objects and arrays. Keys can use up to 256 UTF-16 code units and string
-values up to 262,144. Excess depth, entries or string length returns 413.
+Results have a separate budget for digest and archive output. The wire request
+can use 6 MiB (including JSON escaping), 200,000 entries and 1,950,000 UTF-16
+code units per value. The canonical UTF-8 result and the combined job inputs,
+outputs and error each have a 1,950,000-byte budget, leaving space for D1 row
+metadata. Excess size or complexity returns 413 before application writes.
 Malformed JSON or invalid UTF-8 returns 400.
+
+On terminal result rejection (400, 413 or 422), the runner retains the complete
+private envelope with a `.rejected` suffix and logs the job ID and status. A 409
+keeps the existing `.conflict` handling. Neither counts as a successful delivery.
+The next poll can take other work, including after restart. Operators must reconcile
+the saved output against current job and claim state before recovery. The worker
+does not enqueue followups for a rejected result. Transport and configuration
+failures keep their original retry or stop behavior.
 
 - `GET /api/runner/jobs?lease=300` returns the next atomic lease or 204. Each lease increments
   `attempt`, mints an immutable random `claim_token`, and records an independent `job_claim` row.

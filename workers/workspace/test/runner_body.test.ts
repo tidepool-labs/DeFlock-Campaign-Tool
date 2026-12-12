@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { sha256Hex } from "@deflock/shared/ids";
-import { call, runnerHeaders, seedCampaign } from "./helpers.ts";
+import { call, leaseExactly, runnerHeaders, seedCampaign } from "./helpers.ts";
 import { readBounded, withinJsonLimits } from "../src/runner_body.ts";
 
 const base = "https://workspace.example.invalid/api/runner";
@@ -55,13 +55,57 @@ describe("runner body budgets", () => {
     const before = (await repo.actions()).length;
     for (const [path, kib] of [
       ["/jobs/example/renew", 4], ["/readiness", 64], ["/receipts", 64],
-      ["/jobs/example/result", 512], ["/proposals", 512], ["/correspondence", 512],
+      ["/jobs/example/result", 6144], ["/proposals", 512], ["/correspondence", 512],
     ] as const) {
       const body = proposal("sample").padEnd(kib * 1024 + 1);
       expect((await post(path, body)).status, path).toBe(413);
       expect((await post(path, body, { "content-length": "1" })).status, path).toBe(413);
     }
     expect(await repo.actions()).toHaveLength(before);
+  });
+
+  it("persists a large digest, replays it exactly and leases its followup once", async () => {
+    const repo = await seedCampaign();
+    const { row } = await repo.enqueueJob("digest", crypto.randomUUID(), {});
+    const claim_token = await leaseExactly(row.job_id);
+    const hits = Array.from({ length: 10_000 }, (_, i) => ({ page: i + 1, statement: "Sample entry ".repeat(4) }));
+    const outputs = {
+      hit_count: hits.length, digest_row: { digest_json: { hits } },
+      followups: [{ kind: "extract", inputs: { sha256: "a".repeat(64) } }],
+    };
+    const text = JSON.stringify({ claim_token, status: "done", outputs });
+    expect(encode(text).length).toBeGreaterThan(512 * 1024);
+    const path = "/jobs/" + row.job_id + "/result";
+    const response = await post(path, text);
+    expect(response.status).toBe(200);
+    const saved = JSON.parse((await repo.job(row.job_id))!.outputs_json!);
+    expect(saved.digest_row.digest_json.hits).toEqual(hits);
+    const accepted = (await response.json()) as { followups: string[] };
+    expect(accepted.followups).toHaveLength(1);
+    expect(await (await post(path, text)).json()).toEqual(accepted);
+    expect((await repo.leaseJob(60))?.job_id).toBe(accepted.followups[0]);
+    expect(await repo.leaseJob(60)).toBeNull();
+  });
+
+  it("keeps the bigger structure budget specific to results", () => {
+    const many = Array(200_000).fill(1);
+    expect(withinJsonLimits(many)).toBe(false);
+    expect(withinJsonLimits(many, "result")).toBe(true);
+    expect(withinJsonLimits([...many, 2], "result")).toBe(false);
+    expect(withinJsonLimits("x".repeat(1_950_000), "result")).toBe(true);
+    expect(withinJsonLimits("x".repeat(1_950_001), "result")).toBe(false);
+  });
+
+  it("rejects excess result storage before committing any effects", async () => {
+    const repo = await seedCampaign();
+    const { row } = await repo.enqueueJob("extract", crypto.randomUUID(), {});
+    const claim_token = await leaseExactly(row.job_id);
+    const path = "/jobs/" + row.job_id + "/result";
+    const outputs = { note: "é".repeat(1_000_000), followups: [{ kind: "extract", inputs: {} }] };
+    expect((await post(path, JSON.stringify({ claim_token, status: "done", outputs }))).status).toBe(413);
+    expect((await repo.job(row.job_id))?.state).toBe("leased");
+    expect(await repo.leaseJob(60)).toBeNull();
+    expect((await post(path, JSON.stringify({ claim_token, status: "done", outputs: {} }))).status).toBe(200);
   });
 
   it("accepts a valid proposal exactly at the byte and string limits", async () => {
