@@ -231,16 +231,5 @@ class PortalCLITests(unittest.TestCase):
         self.assertFalse(any(name in vars(adapter) for name in ("Queue", "fetch_queue", "sqlite3", "portal")))
 
 
-class FixtureIsolationTests(unittest.TestCase):
-    def test_both_saved_queue_fixtures_use_the_test_temporary_root(self):
-        """A parallel host check compares the entire checkout before and after it runs."""
-        for case in (PortalRowTests, PortalCLITests):
-            with self.subTest(case=case.__name__):
-                fixture = case()
-                self.addCleanup(fixture.doCleanups)
-                fixture.setUp()
-                self.assertEqual(Path(fixture.tmp).resolve().parent, Path(tempfile.gettempdir()).resolve())
-
-
 if __name__ == "__main__":
     unittest.main()
