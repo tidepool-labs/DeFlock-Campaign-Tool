@@ -131,6 +131,47 @@ records analysis-sync --root R --last-received | --pending
   A root inside the repository or shaped like a flock
   store is `ROOT_REFUSED`. The command never writes a fact and never calls `flock_facts` or a model.
 
+### Reconciling a verified correction to a flagged one-page input
+
+Ordinary sync still returns `TEXT_CONFLICT` for a changed page body. A page exported with
+`[[PAGE 1 FLAGGED]]` can later receive a verified OCR correction. The analysis operator
+can replace that one derived input with the corrected bytes from the retained run.
+Use the standalone `deploy/records-runtime/reconcile_ocr_input.py` from a reviewed release.
+No engine switch is needed for this operator command.
+
+First check the original, the correction and the verdict from the second model.
+Obtain the SHA-256 pins independently from the console and analysis receipts for the
+same run. Use absolute paths to the private analysis root and the sealed directory
+that `current` points to. Run as the analysis service user on the host.
+
+```sh
+python3 -I -B "$TOOL" --root "$ANALYSIS_ROOT" --slug "$SLUG" --original "$ORIGINAL_SHA256" \
+  --console "$SEALED_DIR" --console-sha256 "$CONSOLE_MANIFEST_SHA256" \
+  --analysis-sha256 "$ANALYSIS_MANIFEST_SHA256"
+```
+
+The tool takes the analysis and agency review locks. It checks the pending conflict,
+the original flagged input and its source history, the current complete corrected page,
+and the matching single-page analysis export. It saves a private, content-addressed
+backup in `.analysis/ocr-backup-<receipt>.json` before replacing the input. Keep the
+printed receipt for undo. On interruption compare the input with the two digests in
+that backup before deciding whether any recovery is needed.
+
+Read back `SYNCED` and zero pending conflicts on the next ordinary analysis cycle.
+The normal inventory and review stage fingerprints still apply. Check the outstanding
+model work separately. The command cannot mark a review complete, clear a citation
+hold, change a retained export, append a ledger entry or approve a finding.
+
+To restore the previous input while the replacement still matches the receipt, run
+
+```sh
+python3 -I -B "$TOOL" --root "$ANALYSIS_ROOT" --slug "$SLUG" --original "$ORIGINAL_SHA256" --undo "$RECEIPT"
+```
+
+Undo preserves sync history. A mismatch with the latest synced text holds citations
+and a later export can report the conflict again. Other conflicts still need individual
+investigation.
+
 ## Tick and model handoff (DFGL-07f, host side)
 
 ```
