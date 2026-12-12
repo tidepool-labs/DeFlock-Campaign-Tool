@@ -16,7 +16,7 @@ from unittest import mock
 
 from campaign_tool.records import analysis_bridge as bridge, analysis_export as ae, ocr_review
 from campaign_tool.records.ledger import store
-from campaign_tool.records.outcomes import analysis_ready as ar, textstate as ts
+from campaign_tool.records.outcomes import textstate as ts
 from tests.records import test_analysis_bridge as tb, test_analysis_export as tae, test_analysis_packet_outbox as to
 from tests.records.test_outcome_textstate import finish_extract, write_extract_list
 
