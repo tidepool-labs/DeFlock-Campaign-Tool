@@ -315,6 +315,7 @@ class Review(unittest.TestCase):
         from tests.records.test_followup_clock import doc, row
         self.catalog["covered"] = ["park"]
         self.save()
+        self.path.write_text(STRATEGY + "".join(f"- `park/gap-{i}` {q}\n" for i, q in enumerate(fixture.EXTENSION)))
         items = received([item(n, kind="extension", agency=key) for n, key in enumerate(("city", "park", None))])
         with mock.patch.object(aq.draft_templates, "render", wraps=aq.draft_templates.render) as render:
             self.assertEqual(aq._received_summary(self.project, items, "run-1", write=True), (1, 0, 2))
@@ -338,6 +339,92 @@ class Review(unittest.TestCase):
             self.assertEqual(first_request.main(args), 2)
             self.assertIn("ask_history_incomplete", err.getvalue())
         self.assertEqual(aq.load_queue(self.project), [self.row])
+
+    def _brief(self, questions, earlier=None):
+        self.path.write_text(STRATEGY + "".join(
+            f"- `city/test-{i}` {question}\n" for i, question in enumerate(questions)))
+        self.catalog["submissions"] = [] if not earlier else [
+            dict(agency="city", request="other", date="2026-04-12", cite="Other docket", text=earlier)]
+        self.save()
+        data = gate.drafting_data(self.project)
+        self.assertEqual(gate.gaps(data, "city"), [])
+
+    def test_first_request_selects_only_new_relevant_items(self):
+        from campaign_tool.records import first_request
+        from tests.records.test_first_request import SLO_CSV
+        args = ["--queue", str(self.project), "--agency", "city", "--agency-name", "City",
+                "--policies", str(SLO_CSV), "--window-start", "2026-01-01", "--window-end", "2026-03-31",
+                "--basis", "local act"]
+        # One relevant item was already produced. A separate prior letter covers the remaining item.
+        self.catalog["mail"]["a" * 64][0]["text"] = "4. The data-sharing list (outbound and inbound)."
+        self.csv("REQUEST-ANSWERS.csv", [dict(self.answer, subject="Sharing")])
+        questions = ["Which native access audit log export records actual use?",
+                     "Which outbound and inbound sharing list did the office authorize?"]
+        earlier = "1. A native access/search/audit-log export with every recorded field, for the longest period held."
+        for purpose, prior in ((questions, earlier), ([], None)):
+            self._brief(purpose, prior)
+            with mock.patch("sys.stdout", io.StringIO()) as output, mock.patch("sys.stderr", io.StringIO()):
+                self.assertEqual(first_request.main(args), 2)
+                self.assertFalse(output.getvalue())
+            self.assertEqual(aq.load_queue(self.project), [self.row])
+        self._brief(questions)
+        with mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(first_request.main(args), 0)
+        added, = [r for r in aq.load_queue(self.project) if r["kind"] == "first-request"]
+        self.assertEqual(added["evidence"]["items"], ["native_log_export"])
+        self.assertIn("2026-01-01 through 2026-03-31", added["body"])
+        self.assertNotIn("longest period", added["body"])
+        self.assertNotIn(questions[0], added["body"])
+
+    def test_received_reply_checks_each_proposed_question_before_queueing(self):
+        from tests.records.test_approval_drafts import item, received
+        doc = received([item(kind="extension", agency="city")])
+        questions = fixture.EXTENSION
+        earlier = "8. Whether there is a written statement of the basis for the extension, and if so a copy of it."
+
+        def run():
+            return aq._received_summary(self.project, doc, "run-1", write=True)
+
+        for purpose, prior in ((questions, earlier), (questions[:-1], None)):
+            self._brief(purpose, prior)
+            self.assertEqual(run(), (0, 0, 1))
+            self.assertEqual(aq.load_queue(self.project), [self.row])
+        self.catalog["holdings"] = {"city": [dict(text="Written statement of basis for extension", cite="File p.7")]}
+        self._brief(questions)
+        self.assertEqual(run(), (0, 0, 1))
+        del self.catalog["holdings"]
+        self._brief(questions)
+        self.assertEqual(run(), (1, 0, 0))
+        self.assertEqual(run(), (0, 1, 0))
+
+    def test_clock_checks_prior_reminder_and_current_strategy(self):
+        from campaign_tool.records import followup_clock as clock
+        from tests.records.test_followup_clock import doc, row
+        request = row(agency="city", request="B", name="City")
+        self.catalog["mail"]["b" * 64][0].update(request="B", date=request["request_date"],
+                                                 text="1. " + request["asked"])
+        self.csv("REQUEST-ANSWERS.csv", [self.answer, dict(self.answer, request="B", round="Later", item="1",
+                 subject=request["asked"], answer_id="R2", answer_type="Response outstanding", anchor_id="", position="")])
+        register = doc([request])
+        root = self.project / "run-outputs" / "run-1"
+        root.mkdir(parents=True)
+        fixture.write(root / clock.REGISTER_NAME, register)
+        fixture.write(self.project / clock.SETTINGS_FILE,
+                      {"schema": clock.SETTINGS_SCHEMA, "agencies": {"city": {"autonomy": "draft"}}})
+        plan, = clock.plan(register, clock.load_settings(self.project), [], as_of=register["as_of"])
+        body, _ = clock._render(plan, register, "run-1")
+        questions = ["What written determination did the custodian send?"]
+        for purpose, prior in ((questions, body), ([], None)):
+            self._brief(purpose, prior)
+            self.assertEqual(clock.queue_followups(self.project, "run-1")["created"], 0)
+            self.assertEqual(aq.load_queue(self.project), [self.row])
+        self.catalog["holdings"] = {"city": [dict(text=request["asked"], cite="File p.9")]}
+        self._brief(questions)
+        self.assertEqual(clock.queue_followups(self.project, "run-1")["created"], 0)
+        del self.catalog["holdings"]
+        self._brief(questions)
+        self.assertEqual(clock.queue_followups(self.project, "run-1")["created"], 1)
+        self.assertEqual(clock.queue_followups(self.project, "run-1")["existing"], 1)
 
 
 class CurrentSource(Apply):

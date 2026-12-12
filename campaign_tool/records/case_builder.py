@@ -6,7 +6,7 @@ import io
 import re
 
 from .. import law
-from . import campaign_config, followup_drafter as drafter, followup_findings, followup_route, followup_state
+from . import ask_gate, campaign_config, followup_drafter as drafter, followup_findings, followup_route, followup_state
 from .intake.folder import secure_open
 from .ledger.store import checked_path
 from .outcomes import timeline
@@ -212,10 +212,12 @@ def build(route_row, timeline_request, items, *, asks_rows=None, policy_rows=(),
 
 
 def _asks(project, agency_key):
-    from . import ask_gate
+    return _ask_rows(project, agency_key, ask_gate.drafting_data(project))
+
+
+def _ask_rows(project, agency_key, data):
     _need(isinstance(agency_key, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", agency_key),
           "case_agency_invalid")
-    data = ask_gate.drafting_data(project)
     if data is not None:
         _need(not ask_gate.gaps(data, agency_key), "ask_history_incomplete")
         return [{"item_text": a["text"], "state": a["status"]}

@@ -135,6 +135,19 @@ class OutputsEngineTests(StageTestCase):
         self.assertEqual(routes["beta-pd"], "received_items")
         self.assertEqual(routes["alpha-pd"], "engine")
 
+    def test_playbook_needs_a_strategy_link_for_the_missing_record_itself(self):
+        from campaign_tool.records import ask_ledger
+        self.settings()
+        page = ask_ledger.directory(self.project) / "SOURCE-OF-TRUTH.md"
+        strategy = page.read_text()
+        page.write_text(strategy.replace("Which vendor agreement governs fees?", "Who completed the permit review?"))
+        self.assertEqual(self.stage_outputs()[0], 0)
+        self.assertEqual(self.rows(fe.KIND), [])
+        self.assertEqual(len(self.rows("fee-reply")), 1)
+        page.write_text(strategy)
+        self.assertEqual(self.stage_outputs()[0], 0)
+        self.assertEqual(len(self.rows(fe.KIND)), 1)
+
     def test_autonomy_off_agency_gets_no_engine_row(self):
         self.settings(alpha="off", gamma="off")
         code, parsed, _ = self.stage_outputs()

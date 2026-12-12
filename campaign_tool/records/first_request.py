@@ -112,7 +112,7 @@ def _item_lines(number, item, book, window, row, used, omitted):
 
 
 def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=None, all_items=False,
-          signoff=draft_templates.SIGNOFF):
+          signoff=draft_templates.SIGNOFF, brief=None):
     """Build the first-request draft, signed by ``requester`` when given, else the campaign ``signoff``.
     Returns a dict; raises FirstRequestError on bad input."""
     pb.validate(book)
@@ -125,10 +125,26 @@ def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=
     items = [i for i in plan["items"] if all_items or i.get("lead")]
     _need(items, "no_items")
     row = audit_policy_row(book, rows, agency)
+    if brief is not None:
+        from . import ask_gate
+        _need(not ask_gate.gaps(brief, agency), "ask_history_incomplete")
+        _need(last and name == brief["agencies"][agency]["name"], "ask_scope_required")
+        selected = []
+        for item in items:
+            ask = _WINDOW_SLOT.sub(window, item["ask"]).replace("the longest period held", window)
+            if _POLICY_SLOT in ask and not row:
+                continue
+            if window not in ask:
+                ask = f"For {window}, {ask}"
+            if ask_gate.automatic(brief, agency, ask):
+                selected.append(dict(item, ask=ask))
+        _need(selected, "ask_scope_required")
+        items = selected
     used, omitted = [], []
 
+    subject = window if brief is not None else "access and audit records"
     out = [draft_templates.DRAFT_BANNER, "", f"To: Records custodian, {name}",
-           "Subject: Public records request for access and audit records", "",
+           f"Subject: Public records request for {subject}", "",
            f"This is a request for existing records under {basis}.", "",
            plan["exit_ramp"].replace(_EXIT_DATE, first.isoformat()), "", "Records requested:"]
     for number, item in enumerate(items, 1):
@@ -143,7 +159,7 @@ def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=
     reasons = []
     if lint["hits"]:
         reasons.append("banned phrase")
-    if row is None:
+    if row is None and any(i["key"] == "completed_audits" for i in items):
         reasons.append("no agency audit policy row")
     if "[EDIT ME:" in body:
         reasons.append("unfilled placeholder")
@@ -153,13 +169,15 @@ def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=
             k: row[k] for k in ("policy_id", "section", "page", "doc_sha256")},
         "citations_used": used, "citations_omitted": omitted, "lint": lint["status"], "needs_edit": reasons,
     }
+    status = "needs independent review" if brief is not None else "ready for approval"
     return {"kind": KIND, "body": body, "evidence": evidence, "lint": lint, "needs_edit": reasons,
-            "status": "needs edit" if reasons else "ready for approval"}
+            "status": "needs edit" if reasons else status}
 
 
 def queue(root, result, *, agency, request_id, run_id):
     """Append the draft to the private approval journal (pending; sends nothing). Duplicate-safe."""
-    from . import approval_queue
+    from . import approval_queue, ask_gate
+    _need(ask_gate.automatic(ask_gate.drafting_data(root), agency, result["body"]), "ask_scope_required")
     ev = result["evidence"]
     item_id = hashlib.sha256(json.dumps([agency, request_id, ev["window"], ev["items"], ev["playbook"]],
                                         sort_keys=True).encode()).hexdigest()
@@ -180,7 +198,7 @@ def main(argv=None):
     ap.add_argument("--agency-name", required=True)
     ap.add_argument("--policies", required=True, help="agency-policies.csv")
     ap.add_argument("--window-start", required=True, help="YYYY-MM-DD")
-    ap.add_argument("--window-end", help="YYYY-MM-DD (optional; default: no end, longest period held)")
+    ap.add_argument("--window-end", help="YYYY-MM-DD (required for connected projects, optional offline)")
     ap.add_argument("--basis", required=True, help="the public-records law to cite, as you want it written")
     ap.add_argument("--requester")
     ap.add_argument("--playbook")
@@ -194,6 +212,7 @@ def main(argv=None):
         rows, problems = agency_policies.load(args.policies)
         _need(not problems, "policies_invalid", f"{len(problems)} problems")
         signoff = draft_templates.SIGNOFF
+        data = None
         if args.queue:  # AGE-2087: a queued letter is signed with that project's campaign; invalid config refuses
             from . import ask_gate
             data = ask_gate.drafting_data(args.queue)
@@ -204,7 +223,7 @@ def main(argv=None):
                 raise FirstRequestError(campaign_config.CONFIG_ERROR) from None
         result = draft(book, rows, agency=args.agency, agency_name=args.agency_name, start=args.window_start,
                        end=args.window_end, basis=args.basis, requester=args.requester, all_items=args.all_items,
-                       signoff=signoff)
+                       signoff=signoff, brief=data)
         if args.queue:
             queue(args.queue, result, agency=args.agency, run_id=args.run_id,
                   request_id=args.request_id or "first-" + args.window_start)

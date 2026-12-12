@@ -97,20 +97,44 @@ def prior_asks(agency):
     return prior
 
 
-def packet(data, row):
-    """Derive the review subject from the exact letter, envelope, evidence, history and strategy."""
-    key = ledger.custodian(data, row)
-    agency = data["agencies"][key]
-    asks = ledger.numbered(row["body"]) or [{"number": "letter", "text": row["body"]}]
+def _items(body):
+    return ledger.numbered(body) or [{"number": "letter", "text": body}]
+
+
+def _compare(agency, items):
     correspondence = prior_asks(agency)
     office = terms(agency["name"])
-    findings = []
-    for item in asks:
+    for item in items:
         text = item["text"]
         prior = matches(text, correspondence, office_terms=office)
         held = matches(text, agency["held"], office_terms=office)
         related = matches(text, agency["subjects"], office_terms=office)
-        findings.append({"number": item["number"], "prior": prior, "held": held, "answers": related})
+        yield {"number": item["number"], "prior": prior, "held": held, "answers": related}
+
+
+def automatic(data, key, body, *, topics=()):
+    """Select only unasked, on-strategy proposals. Exceptions need a specific, authored follow-up."""
+    if data is None:  # Offline template
+        return True
+    if gaps(data, key) or GENERIC.search(body) or ADVOCACY.search(body):
+        return False
+    try:
+        items = _items(body)
+    except ValueError:
+        return False
+    # A playbook letter can refer to its actual missing records above the numbered questions.
+    items.extend({"number": "subject", "text": topic} for topic in topics)
+    agency = data["agencies"][key]
+    office = terms(agency["name"])
+    questions = [{"id": name, "text": question} for name, question in data["strategy"]["questions"][key].items()]
+    return (all(matches(item["text"], questions, office_terms=office) for item in items)
+            and not any(hit["prior"] or hit["held"] or hit["answers"] for hit in _compare(agency, items)))
+
+
+def packet(data, row):
+    """Derive the review subject from the exact letter, envelope, evidence, history and strategy."""
+    key = ledger.custodian(data, row)
+    findings = list(_compare(data["agencies"][key], _items(row["body"])))
     return {"basis": basis(data, row, key), "agency": key, "items": findings}
 
 
@@ -192,7 +216,7 @@ def screen(data, row, review, details):
     key = review["agency"]
     agency = data["agencies"][key]
     questions = data["strategy"]["questions"].get(key, {})
-    texts = ledger.numbered(row["body"]) or [{"text": row["body"]}]
+    texts = _items(row["body"])
     ledger.require(isinstance(details, list) and [d["number"] for d in details] ==
                    [i["number"] for i in review["items"]])
     closed = {a["id"] for a in agency["asks"] if a["status"] == "closed"}

@@ -1112,7 +1112,7 @@ def plan_received_items(doc, run_id, rows, *, signoff=draft_templates.SIGNOFF, b
             _need(seen[item["item_id"]] == identity, "source_conflict")  # identical duplicates collapse
             continue
         seen[item["item_id"]] = identity
-        if rendered is None:
+        if rendered is None or not ask_gate.automatic(brief, item["agency_id"], rendered[1]):
             skipped += 1
             continue
         kind, body, evidence = rendered

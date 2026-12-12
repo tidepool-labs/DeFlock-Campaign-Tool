@@ -23,6 +23,10 @@ def pin_model(dest, project, now):
     return console_snapshot.Pin(dest, "test", aq._project_id(project), "test", now.isoformat(), tag)
 
 
+EXTENSION = ("When can the first rolling production be sent?", "What written statement supports the extension?",
+             "Which records are ready for release?")
+
+
 def stage_brief(case, *agencies):
     """A real private projection for existing synthetic outputs-stage tests."""
     demo = Ledger()
@@ -36,7 +40,11 @@ def stage_brief(case, *agencies):
     shutil.copytree(demo.root, root)
     write(case.mail / "SYNC-STATUS.json", demo.sync)
     page = root / "SOURCE-OF-TRUTH.md"
-    page.write_text("".join(f"- `{key}/missing` Which items were actually produced?\n" for key in agencies))
+    questions = (*EXTENSION, "Which camera audit logs are missing?", "Which vendor agreement governs fees?",
+                 "Which requested window was withheld?", "Was a template or substitute supplied?",
+                 "What legal basis supports the itemized estimate?", "Is there confirmation of electronic copies?",
+                 "Is a fee waiver or reduction available?")
+    page.write_text("".join(f"- `{key}/gap-{i}` {q}\n" for key in agencies for i, q in enumerate(questions)))
     page.chmod(0o600)
 
 

@@ -37,10 +37,18 @@ ignores quoted replies. Neither command approves, places, sends or calls a model
 When the project has a mail sync receipt or a draft evidence directory, new
 letter imports, queued first requests, replies, reminders and follow-ups load
 the office history and strategy before drafting or intake. Gaps hold the
-affected office. The follow-up drafter skips matching questions even when
-the earlier outcome is unknown. Check the reason in the review notes before
-writing a more specific follow-up. An existing draft stays readable and editable. A standalone
-template can still be explored offline. Approval always requires current evidence.
+affected office. For a connected first request, use the exact office name and
+both window dates. The drafter selects only items that match an open question
+and have no match in earlier asks, answer subjects or held records. This includes
+earlier asks with an unknown outcome. The selection uses the same word matching
+as the review packet. It can miss a paraphrase or flag an unrelated record.
+
+Fixed replies and playbook letters stay out of the queue if any item fails
+that check. A clock reminder also needs a matching original date and a wholly
+pending request with no matching records in hand. Check the ledger and write
+a more specific follow-up when an overlap needs an explanation. Existing
+drafts remain readable and editable. Standalone templates still work offline.
+Approval always requires current evidence and independent review.
 
 ```sh
 python3 -B -m campaign_tool.records.ask_gate --project PROJECT --agency OFFICE

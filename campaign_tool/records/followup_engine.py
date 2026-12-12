@@ -8,7 +8,7 @@ import re
 import sys
 
 from . import approval_queue as aq, campaign_config, case_builder, followup_advisories, followup_clock, followup_drafter
-from . import followup_findings
+from . import ask_gate, followup_findings
 from . import followup_route, followup_state as fs, mail_drafts, playbook
 from .outcomes import received_items
 
@@ -105,6 +105,7 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
                    manual_reasons=Counter(), manual=[])
     planned = []  # Validate all inputs and render before the first queue write.
     book = playbook.load()
+    brief = ask_gate.drafting_data(project)
     for route in routes:
         summary["by_pattern"][route["pattern"] or "none"] += 1
         summary["by_handled_by"][route["handled_by"]] += 1
@@ -139,7 +140,7 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
             descriptor = next((d for d in findings or () if followup_findings.locator(d) == route["finding"]
                                and (d["agency_key"], d["request_id"]) == key), None)
         try:
-            prior = case_builder._asks(project, key[0])
+            prior = case_builder._ask_rows(project, key[0], brief)
         except case_builder.CaseError as error:
             if error.code != "ask_history_incomplete":
                 raise
@@ -151,6 +152,12 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
         draft = followup_drafter.draft(book, case, (), signoff=signoff)  # No policy section is selected implicitly.
         if not draft["open_asks"]:
             summary["no_open_asks"] += 1
+            continue
+        numbers = {a["number"] for a in draft["open_asks"]}
+        topics = [a["text"] for a in case["asks"] if a["number"] in numbers]
+        if not ask_gate.automatic(brief, key[0], draft["body"], topics=topics):
+            summary["manual_reasons"]["ask_scope_required"] += 1
+            summary["manual"].append(dict(agency_id=key[0], request_id=key[1], reason="ask_scope_required", unreconciled=[]))
             continue
         evidence = {k: route[k] for k in ("pattern", "extra_patterns", "asks_for", "covered", "vehicle", "date_basis")}
         evidence.update(source="followup_engine", state=state["state"], flags=state["flags"],
