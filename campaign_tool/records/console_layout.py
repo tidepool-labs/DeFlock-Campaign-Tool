@@ -93,12 +93,18 @@ main .task-primary:hover{background:#125653}
     .tabs>a,.tabs summary{flex-direction:column;gap:.15rem;padding-inline:.12em}
     .tabs summary{padding-block:.3rem}
     .tab-menu{max-height:min(60vh,calc(100dvh - 100%))}
+    html:has(.tabs .more[open]){scroll-padding-bottom:calc(5rem + 60vh + env(safe-area-inset-bottom))}
+    body:has(.tabs .more[open]){padding-bottom:calc(5rem + 60vh + env(safe-area-inset-bottom))}
     main{padding-top:1rem}
     main,.task,.task-list,.run-details{padding-inline:min(1rem,4.2vw)}
 }
 @media(min-width:700px){
-    .tabs{padding-inline:max(1rem,calc((100% - 48rem)/2));margin:0 0 1rem}
-    .tabs .tab-menu{right:max(1rem,calc((100% - 48rem)/2))}
+    .tabs{--menu-height:min(60vh,26rem);padding-inline:max(1rem,calc((100% - 48rem)/2));margin:0 0 1rem}
+    .tabs:has(.more[open]){margin-bottom:calc(var(--menu-height) + 1rem)}
+    .tabs .tab-menu{right:max(1rem,calc((100% - 48rem)/2));width:min(48rem,calc(100% - 2rem));
+        max-height:var(--menu-height);display:grid;align-items:start;gap:.55rem;
+        grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
+    .tabs .tab-menu [role=group]{grid-template-columns:minmax(0,1fr)}
     main .task-primary{width:fit-content;min-width:14rem}
 }
 """
@@ -204,11 +210,12 @@ def _icon(label):
 
 def _task_menu(link):
     """Group the same destinations, including pages registered by the running package."""
-    remaining = {url: label for label, url in more_links() if url != "/findings"}
+    names = {"/documents": "Documents", "/ocr-review": "Check scanned pages"}
+    remaining = {url: names.get(url, label) for label, url in more_links() if url != "/findings"}
     remaining["/timeline"] = "Timeline"
     groups = [
-        ("Requests and drafts", ("/drafts", "/next-steps", "/timeline", "/calendar", "/asks", "/changes")),
-        ("Research and updates", ("/documents", "/facts", "/comparison", "/findings/review",
+        ("Requests and drafts", ("/drafts", "/next-steps", "/timeline", "/calendar", "/asks", "/changes", "/decisions")),
+        ("Research and updates", ("/documents", "/ocr-review", "/facts", "/comparison", "/findings/review",
                                   "/packets", "/public-updates", "/site-prs")),
         ("System", tuple(remaining)),
     ]
