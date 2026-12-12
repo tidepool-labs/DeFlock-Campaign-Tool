@@ -1,7 +1,7 @@
 // Provisioning plan: every Cloudflare resource with the exact API call that creates it,
 // its rollback call, and the placeholders resolved from earlier outputs.
 import type { WizardState } from "./state.ts";
-import { campaignSlug } from "./state.ts";
+import { campaignSlug, isValidEmail } from "./state.ts";
 import { outboxSecrets } from "./steps/outbox-sender.ts";
 
 export type StepKind = "api" | "worker_upload" | "secret" | "d1_query";
@@ -124,6 +124,7 @@ export function seedSql(state: WizardState): string {
 /** The ordered plan. Later steps use {{key}} placeholders captured from earlier ones. */
 export function buildPlan(state: WizardState): PlanStep[] {
   if (!state.campaign || !state.accounts) throw new Error("campaign and accounts required");
+  if (!isValidEmail(state.campaign.organizer_email)) throw new Error("one organizer email required");
   const n = planNames(state);
   const a = state.accounts.cloudflare.account_id;
   const z = state.accounts.cloudflare.zone_id;
@@ -182,6 +183,7 @@ export function buildPlan(state: WizardState): PlanStep[] {
   const secret = (name: string, value: string, title: string) =>
     api({ id: `secret.${name}`, title, resource: "secret", kind: "secret", method: "PUT", path: `${acct}/workers/scripts/${n.workspaceScript}/secrets`, body: { name, text: value, type: "secret_text" }, redact: ["text"], rollback: null });
   steps.push(secret("CAMPAIGN_ID", state.campaign_id, "Secret CAMPAIGN_ID"));
+  steps.push(secret("ORGANIZER_EMAILS", state.campaign.organizer_email, "Secret ORGANIZER_EMAILS"));
   steps.push(secret("ACCESS_TEAM_DOMAIN", state.accounts.cloudflare.access_team, "Secret ACCESS_TEAM_DOMAIN"));
   steps.push(secret("ACCESS_AUD", "{{access_aud}}", "Secret ACCESS_AUD (from the Access application)"));
   steps.push(secret("RUNNER_TOKEN", "{{generated.runner_token}}", "Secret RUNNER_TOKEN (generated)"));

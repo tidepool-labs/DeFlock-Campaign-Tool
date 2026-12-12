@@ -121,6 +121,16 @@ approvals in AGENTS.md.
 
 ## Workspace (`workers/workspace`)
 
+The wizard seeds the workspace's private `ORGANIZER_EMAILS` setting with the
+single organizer address from campaign setup. It records the setting by name
+with a redacted value in the plan. Existing workspaces need to configure
+their approved organizers separately. Use commas or whitespace between
+addresses. Matching ignores case.
+
+Before a pilot rollout, confirm that a listed organizer can open the home
+page and `/api/me` on staging and that a signed-in account outside the list
+gets 403. Keep the list private and retain it on a version rollback.
+
 Authentication: every request except `/api/runner/*`, `/dl/*` and `/healthz` must carry a
 Cloudflare Access JWT (`Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie). The
 Worker verifies RS256 with WebCrypto against `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`

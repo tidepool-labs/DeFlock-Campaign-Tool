@@ -131,7 +131,8 @@ export function isValidDomain(d: string): boolean {
 }
 
 export function isValidEmail(e: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+  // A single address becomes one allowlist entry in the provisioning plan.
+  return typeof e === "string" && !e.includes(",") && !e.includes("{{") && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 }
 
 export function isValidCron(expr: string): boolean {
