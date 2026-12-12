@@ -7,6 +7,7 @@ cross a JSON subprocess boundary through the actual Python Workspace client.
 """
 import base64
 import copy
+import hashlib
 import io
 import json
 import selectors
@@ -16,6 +17,7 @@ import tempfile
 import unittest
 import urllib.error
 import urllib.parse
+from pathlib import PurePosixPath
 
 from runner.client import Workspace, WorkspaceError
 from runner.handlers import build_site
@@ -147,6 +149,10 @@ class BuildSiteWorkerContractTests(unittest.TestCase):
                 self.assertEqual(set(inputs), {"schema_version", "site_version", "reason", "manifest"})
                 self.assertEqual(inputs["schema_version"], 1)
                 self.assertEqual(inputs["manifest"]["schema_version"], 2)
+                if operation != "withdraw":
+                    finding, = inputs["manifest"]["findings"]
+                    self.assertEqual(finding["author"], "Author withheld")
+                    self.assertNotIn("author@example.invalid", json.dumps(inputs["manifest"]))
                 self.assertEqual(inputs["manifest"]["campaign"], {"schema_version": 1, "name": "Synthetic County Records",
                                                                      "county": "Synthetic", "state": "CA", "country": "US"})
                 result = self.consume(leased)
@@ -178,15 +184,27 @@ class BuildSiteWorkerContractTests(unittest.TestCase):
     def test_retry_reuses_same_job_version_files_and_approval_card(self):
         self.bridge.fixture("publish")
         leased = self.lease_build()
-        # One file really reaches R2 before a transport failure. The normal runner
-        # posts failure, D1 requeues, and the next attempt overwrites the same keys.
+        version = leased["inputs"]["site_version"]
+
+        def staged(snapshot):
+            objects = {item["key"]: item["text"] for item in snapshot["files"]}
+            self.assertEqual(len(objects), len(snapshot["files"]))
+            # The conditional staging manifest is separate from all served paths.
+            private = json.loads(objects.pop(f"site-manifests/{version}.json"))
+            self.assertFalse(private["sealed"])
+            self.assertEqual(set(objects), {f"sites/{version}/{path}" for path in private["files"]})
+            return objects, private["files"]
+
+        # One file reaches local R2 before a transport failure. The normal runner
+        # posts failure, D1 requeues, and the next attempt reuses the original bytes.
         self.bridge.fail_put_at = 2
         failed = self.consume(leased)
         self.assertEqual(failed.status, "failed")
         self.assertEqual(failed.error, "WorkspaceError: handler failed")
         self.assertEqual(self.bridge.put_count, 2)  # injected 503 remains exercised
         partial = self.assert_unpublished(1)
-        self.assertEqual(len(partial["files"]), 1)
+        first, reservations = staged(partial)
+        self.assertEqual(len(first), 1)
         self.assertEqual(next(job for job in partial["jobs"] if job["job_id"] == leased["job_id"])["state"], "queued")
         retried = self.lease_build()
         self.assertEqual(retried["job_id"], leased["job_id"])
@@ -195,8 +213,16 @@ class BuildSiteWorkerContractTests(unittest.TestCase):
         result = self.consume(retried)
         self.assertEqual(result.status, "done", result.error)
         snapshot = self.assert_unpublished(1)
-        self.assertEqual(len(snapshot["files"]), len(result.outputs["manifest"]))
-        self.assertTrue(all(item["key"].startswith("sites/" + leased["inputs"]["site_version"] + "/") for item in snapshot["files"]))
+        files, recorded = staged(snapshot)
+        self.assertEqual(len(files), len(result.outputs["manifest"]))
+        self.assertEqual({key: files[key] for key in first}, first)
+        self.assertEqual({key: recorded[key] for key in reservations}, reservations)
+        # Both producers compare path components, e.g. data/agencies.csv before data.html.
+        expected = [{"path": path, "bytes": recorded[path]["bytes"], "sha256": recorded[path]["sha256"]}
+                    for path in sorted(recorded, key=PurePosixPath)]
+        self.assertEqual(expected, result.outputs["manifest"])
+        digest = hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
+        self.assertEqual(digest, result.outputs["manifest_sha256"])
         # Exact replay acknowledges the same completion without another upload.
         replay = self.workspace.post_result(leased["job_id"], "done", result.outputs,
                                             receipt=result.receipt, claim_token=retried["claim_token"])

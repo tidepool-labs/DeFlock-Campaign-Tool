@@ -1,10 +1,34 @@
 import { describe, expect, it } from "vitest";
 import { canonicalJson, type JsonObject } from "@deflock/shared/review";
 import { sha256Hex } from "@deflock/shared/ids";
-import { assembleManifest, proposeRebuild } from "../src/manifest.ts";
+import { assembleManifest, findingDocument, proposeRebuild } from "../src/manifest.ts";
 import { call, runnerHeaders, seedCampaign } from "./helpers.ts";
 
 describe("build envelope v1 / content manifest v2", () => {
+  it.each([
+    ["organizer@example.invalid", "Author withheld"],
+    ["Staff <editor@example.invalid>", "Author withheld"],
+    ["Synthetic Records Team", "Synthetic Records Team"],
+  ])("keeps the workspace author %s separate from the public byline", (author, expected) => {
+    const when = "2026-01-01T00:00:00Z";
+    const finding = {
+      finding_id: "fnd_0000000000000001", campaign_id: "synthetic", author,
+      classification: "documented_fact", confidence: "verified", summary: "Public summary",
+      finding_json: JSON.stringify({ author: "draft@example.invalid", title: "Public title" }),
+      content_sha256: "a".repeat(64), state: "published", created_at: when, updated_at: when,
+    };
+    const publication = {
+      publication_id: "pub_0000000000000001", campaign_id: finding.campaign_id, finding_id: finding.finding_id,
+      path: "/findings/example.html", content_sha256: finding.content_sha256, published_at: when,
+      published_by: "publisher@example.invalid", deploy_receipt: null, created_at: when, updated_at: when,
+    };
+    const before = JSON.stringify(finding);
+    const doc = findingDocument(finding, publication, []);
+    expect(doc.author).toBe(expected);
+    expect(JSON.stringify(doc)).not.toContain("@example.invalid");
+    expect(JSON.stringify(finding)).toBe(before);
+  });
+
   it("leases the actual producer inputs unchanged and retains the job-bound approval", async () => {
     const repo = await seedCampaign();
     const build = await proposeRebuild(repo, "organizer@example.invalid", "synthetic contract check");
