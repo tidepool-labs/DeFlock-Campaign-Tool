@@ -3,7 +3,10 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import resource
+from subprocess import run as launch_process
 import unittest
+from unittest.mock import patch
 import zipfile
 from campaign_tool.records.intake import folder
 from tests.records import test_intake_reconciliation as support
@@ -14,6 +17,16 @@ def archive_bytes(name, contents):
     with zipfile.ZipFile(stream, "w") as archive:
         archive.writestr(name, contents)
     return stream.getvalue()
+
+
+def launch_with_caps(*args, **kwargs):
+    """Give only the test subprocess a tighter launch environment."""
+    def stricter():
+        for kind, limit in ((resource.RLIMIT_CPU, 12), (resource.RLIMIT_FSIZE, 4 * 1024**2)):
+            cap = folder.inherited_limit(kind, limit)
+            resource.setrlimit(kind, (cap, cap))
+
+    return launch_process(*args, preexec_fn=stricter, **kwargs)
 
 
 class ExtractionBudgetTests(unittest.TestCase):
@@ -55,6 +68,79 @@ class ExtractionBudgetTests(unittest.TestCase):
         self.f.cli("extract", "--sha", sha)
         self.assertTrue((self.f.out / "blobs" / leaf_sha).exists())
         self.assertEqual(json.loads(self.f.cli("extract", "--sha", sha).stdout.splitlines()[-1])["processed"], 0)
+
+    def test_worker_reports_its_caps_and_keeps_stricter_inherited_limits(self):
+        source = self.f.root / "small.txt"
+        source.write_bytes(b"synthetic line")
+        sha = hashlib.sha256(source.read_bytes()).hexdigest()
+        limits = dict(folder.LIMITS, seconds=20.25)
+        cpu, size = resource.RLIMIT_CPU, resource.RLIMIT_FSIZE
+        parent = {kind: resource.getrlimit(kind) for kind in (cpu, size)}
+        for lower in (False, True):
+            with self.subTest(lower=lower):
+                out = self.f.base / str(lower)
+                dest = out / "derived" / sha
+                dest.mkdir(parents=True)
+                with patch.object(folder.subprocess, "run", launch_with_caps if lower else launch_process):
+                    self.assertIsNone(folder.run_parser(out, source, sha, "txt", limits, 0, []))
+                result = json.loads((dest / "digest.json").read_text())
+                self.assertEqual(result["stage"], "complete")
+                actual = result["effective_limits"]
+                self.assertEqual(actual["seconds"], 20.25)
+                self.assertEqual(actual["cpu_seconds"], folder.inherited_limit(cpu, 12 if lower else 21))
+                expected = 4 * 1024**2 if lower else folder.MAX_OUTPUT_BYTES
+                self.assertEqual(actual["file_bytes"], folder.inherited_limit(size, expected))
+                self.assertEqual({kind: resource.getrlimit(kind) for kind in parent}, parent)
+
+    def test_default_budget_stays_reusable_and_tighter_process_caps_retry_once(self):
+        (self.f.root / "one.txt").write_text("synthetic line")
+        self.f.cli()
+        db = self.f.db()
+        before = db.execute("SELECT digest FROM docs").fetchone()[0]
+        budget = json.loads(before)["extraction_budget"]["limits"]
+        self.assertNotIn("cpu_seconds", budget)
+        self.assertNotIn("file_bytes", budget)
+        with patch.object(support.subprocess, "run", launch_with_caps):
+            for count in (1, 0):
+                self.assertEqual(json.loads(self.f.cli("extract").stdout.splitlines()[-1])["processed"], count)
+        attempts = db.execute("SELECT digest FROM extraction_attempts ORDER BY rowid").fetchall()
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0][0], before)
+        effective = json.loads(attempts[1][0])
+        for key in ("cpu_seconds", "file_bytes"):
+            self.assertEqual(effective["extraction_budget"]["limits"][key], effective["effective_limits"][key])
+        for count in (1, 0):
+            self.assertEqual(json.loads(self.f.cli("extract").stdout.splitlines()[-1])["processed"], count)
+
+    def test_per_file_cap_preserves_allowed_members_and_native_mail_streams(self):
+        mib = 1024**2
+        limits = dict(folder.LIMITS, member_bytes=256 * mib)
+        for form, expected in (("txt", 128), ("zip", 256), ("eml", 512), ("msg", 512)):
+            with self.subTest(form=form):
+                self.assertEqual(folder.parser_ceilings(form, limits)["file_bytes"], expected * mib)
+        self.assertEqual(folder.parser_ceilings("eml", dict(limits, expanded_bytes=140 * mib))["file_bytes"], 140 * mib)
+
+    def test_stopped_child_cannot_commit_units_or_new_links_even_with_a_finished_inventory(self):
+        sha = self.f.archive("two.zip", {"leaf.txt": "synthetic leaf"})
+        self.f.cli("inventory")
+        db = self.f.db()
+        run = folder.run_parser
+
+        def stopped(*args):
+            self.assertIsNone(run(*args))
+            return "worker_exit_-9"
+
+        with patch.object(folder, "run_parser", stopped):
+            folder.extract(db, self.f.out, folder.LIMITS, config=self.f.settings)
+        digest = json.loads(db.execute("SELECT digest FROM docs WHERE sha=?", (sha,)).fetchone()[0])
+        self.assertEqual(digest["stage"], "failed")
+        self.assertEqual(digest["issues"], [{"code": "worker_exit_-9"}])
+        self.assertEqual(digest["children"], [])
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM edges").fetchone()[0], 0)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM units").fetchone()[0], 0)
+        self.f.cli("extract", "--retry", "--sha", sha)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM edges").fetchone()[0], 1)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM units").fetchone()[0], 1)
 
     def test_equivalent_remaining_depth_has_same_budget(self):
         first = folder.extraction_budget("zip", {**folder.LIMITS, "depth": 5}, 2)

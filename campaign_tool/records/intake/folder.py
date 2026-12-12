@@ -543,6 +543,31 @@ def apply_resource_limit(kind, requested):
     return effective
 
 
+def parser_ceilings(form, limits):
+    """Allow an existing output, archive member or native mail stream to fit in one file."""
+    import math
+
+    file_bytes = MAX_OUTPUT_BYTES
+    if form in {"zip", "eml", "msg"}:
+        file_bytes = max(file_bytes, min(limits["member_bytes"], limits["expanded_bytes"]))
+    if form in {"eml", "msg"}:
+        file_bytes = max(file_bytes, min(limits["expanded_bytes"], 512 * 1024**2))
+    return dict(cpu_seconds=max(1, math.ceil(limits["seconds"])), file_bytes=file_bytes)
+
+
+def parser_process_limits(form, limits, *, apply=False):
+    """Predict the inherited budget in the parent. Lower ceilings only in the one-shot worker."""
+    import resource
+
+    caps = parser_ceilings(form, limits)
+    limit = apply_resource_limit if apply else inherited_limit
+    return dict(
+        limits,
+        cpu_seconds=limit(resource.RLIMIT_CPU, caps["cpu_seconds"]),
+        file_bytes=limit(resource.RLIMIT_FSIZE, caps["file_bytes"]),
+    )
+
+
 class OutputLimitError(Exception):
     """Stop parsing, including inside a recoverable page or archive member."""
 
@@ -1041,6 +1066,10 @@ def extraction_budget(form, limits, depth):
     # Keep prior completed work reusable under the default budget.
     if output_limit(limits) != MAX_OUTPUT_BYTES:
         resources["output_bytes"] = limits["output_bytes"]
+    # Default process ceilings are derived from the budget already in the fingerprint.
+    for key, default in parser_ceilings(form, limits).items():
+        if limits.get(key, default) < default:
+            resources[key] = limits[key]
     return dict(
         limits=resources,
         remaining_depth=max(0, limits["depth"] - depth) if form in {"zip", "eml"} else None,
@@ -1143,10 +1172,12 @@ def extract(db, out, limits, retry=False, selection=None, config=None):
     done = 0
     todo = [selection] if selection else list(sorted(levels, key=lambda x: (levels[x], x)))
     queued = set(todo)
+    requested = limits
     for sha in todo:
         if sha not in levels:
             continue
         doc = dict(db.execute("SELECT * FROM docs WHERE sha=?", (sha,)).fetchone())
+        limits = parser_process_limits(doc["format"], requested)
         prior_digest = json.loads(doc["digest"] or "{}")
         policy = extraction_policy(doc["format"], config)
         previous_policy = prior_digest.get("extraction_policy_sha256")
@@ -1211,7 +1242,8 @@ def extract(db, out, limits, retry=False, selection=None, config=None):
         db.execute("UPDATE docs SET stage='running' WHERE sha=?", (sha,))
         db.commit()
         failure = run_parser(out, src, sha, doc["format"], limits, levels[sha], config["excluded_path_fragments"])
-        accept_response = failure != OUTPUT_LIMIT
+        # A process limit or timeout can interrupt the child after it wrote some output.
+        accept_response = failure is None
         digest = (
             json.loads((dest / "digest.json").read_text())
             if accept_response and (dest / "digest.json").exists()
@@ -1496,6 +1528,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     if args.command == "_worker":
         try:
+            limits = parser_process_limits(args.format, limits, apply=True)
             worker(args.source, args.sha, args.format, out / "derived" / args.sha, out, limits, args.depth, config)
         except OutputLimitError:
             raise SystemExit(OUTPUT_LIMIT_EXIT) from None

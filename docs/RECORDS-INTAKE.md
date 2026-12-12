@@ -191,6 +191,18 @@ complete recorded effective limits, or refresh once if those are unknown. Prior
 blobs, attempts and edges retain the existing preservation/reconciliation rules.
 The updated intake manifest pin binds this reviewed engine revision.
 
+The one-shot intake worker used by folder extraction and the runner also
+limits CPU time and individual file size. CPU seconds round the existing
+wall timeout up to a whole second, with a minimum of one. The parent still
+enforces the wall timeout. The file limit starts at 128 MiB and allows for
+larger configured archive members and native mail streams up to the existing
+expansion limits. The combined response limit still applies separately.
+The worker never raises tighter inherited limits. Its effective CPU and file
+limits appear in the attempt. Only tighter inherited limits add to the
+budget fingerprint, so the normal rollout can reuse completed work.
+An interrupted process cannot supply new units or child links. These limits
+do not isolate mounts, network access or other processes.
+
 Current main's site shell, map controller and agency cards are preserved. Its
 shell CI installs optional records test dependencies only on disposable runners.
 No canonical ledger, host packages, schedule or production site is changed.
