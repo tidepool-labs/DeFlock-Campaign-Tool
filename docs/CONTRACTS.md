@@ -100,7 +100,18 @@ job, job_claim, external_action, incident, setting, run_receipt. Every row carri
  "enqueued_at": "...", "privacy_tier": "redacted_cloud | strict_local"}
 ```
 
-Runner API (workspace Worker, bearer token bound to one campaign):
+### Runner API
+
+The workspace Worker checks the runner's campaign-bound bearer before reading a request.
+Runner JSON limits are 4 KiB for renewal, 64 KiB for readiness and receipts, and
+512 KiB for results, proposals and correspondence. The Worker counts incoming bytes
+even when no length is supplied. It also stops site uploads above 16 MiB.
+Oversized requests return 413 before application writes.
+
+Use UTF-8 JSON with at most 32 nested objects or arrays and 8,192 entries total
+across objects and arrays. Keys can use up to 256 UTF-16 code units and string
+values up to 262,144. Excess depth, entries or string length returns 413.
+Malformed JSON or invalid UTF-8 returns 400.
 
 - `GET /api/runner/jobs?lease=300` returns the next atomic lease or 204. Each lease increments
   `attempt`, mints an immutable random `claim_token`, and records an independent `job_claim` row.

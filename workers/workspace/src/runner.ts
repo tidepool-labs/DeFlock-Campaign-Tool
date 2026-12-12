@@ -1,16 +1,33 @@
 // Runner API exactly per docs/CONTRACTS.md. Bearer RUNNER_TOKEN, bound to one campaign.
 // The runner never receives mail/MuckRock/Brevo credentials; it proposes, organizers approve.
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { HEX64, nowIso, sha256Hex } from "@deflock/shared/ids";
 import { requireRunner } from "./auth.ts";
 import { ACTION_KINDS, JOB_KINDS, MAIL_CLASSIFICATIONS, Repo, type ActionKind, type JobCompletion, type JobKind } from "./db.ts";
 import type { Env } from "./env.ts";
 import { readinessError, type ReadinessSnapshot } from "./readiness.ts";
 import { stageFile } from "./site_artifacts.ts";
+import { readBounded, withinJsonLimits } from "./runner_body.ts";
 
-type Vars = { repo: Repo };
+type RunnerEnv = { Bindings: Env; Variables: { repo: Repo; payload: unknown } };
 
-export const runnerApi = new Hono<{ Bindings: Env; Variables: Vars }>();
+export const runnerApi = new Hono<RunnerEnv>();
+
+function runnerJson(kib: number): MiddlewareHandler<RunnerEnv> {
+  return async (c, next) => {
+    let payload: unknown;
+    try {
+      const bytes = await readBounded(c.req.raw, kib * 1024);
+      if (!bytes) return c.json({ error: "runner JSON too large" }, 413);
+      payload = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
+    } catch {
+      return c.json({ error: "invalid JSON" }, 400);
+    }
+    if (!withinJsonLimits(payload)) return c.json({ error: "runner JSON too complex" }, 413);
+    c.set("payload", payload);
+    await next();
+  };
+}
 
 runnerApi.use("*", async (c, next) => {
   requireRunner(c.req.raw, c.env);
@@ -18,8 +35,8 @@ runnerApi.use("*", async (c, next) => {
   await next();
 });
 
-runnerApi.post("/readiness", async (c) => {
-  const body: unknown = await c.req.json().catch(() => null);
+runnerApi.post("/readiness", runnerJson(64), async (c) => {
+  const body = c.var.payload;
   const error = readinessError(body);
   if (error) return c.json({ error }, 400);
   const snapshot = body as ReadinessSnapshot;
@@ -64,8 +81,8 @@ runnerApi.get("/jobs", async (c) => {
 });
 
 // Renew only the exact, unexpired claim; receipt of a renewal is not a new attempt.
-runnerApi.post("/jobs/:id/renew", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as { claim_token?: unknown; lease_seconds?: unknown } | null;
+runnerApi.post("/jobs/:id/renew", runnerJson(4), async (c) => {
+  const body = c.var.payload as { claim_token?: unknown; lease_seconds?: unknown } | null;
   if (!body || typeof body.claim_token !== "string" || !body.claim_token || !Number.isInteger(body.lease_seconds) ||
       Number(body.lease_seconds) < 30 || Number(body.lease_seconds) > 3600) {
     return c.json({ error: "claim_token and integer lease_seconds (30..3600) required" }, 400);
@@ -88,8 +105,8 @@ function canonicalJson(value: unknown): string {
 }
 
 // POST /api/runner/jobs/:id/result {claim_token, status, outputs?, receipt?, error?}
-runnerApi.post("/jobs/:id/result", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
+runnerApi.post("/jobs/:id/result", runnerJson(512), async (c) => {
+  const body = c.var.payload as {
     claim_token?: unknown; status?: unknown; outputs?: unknown; receipt?: unknown; error?: unknown;
   } | null;
   if (!body || !["done", "failed", "blocked"].includes(String(body.status))) return c.json({ error: "status must be done|failed|blocked" }, 400);
@@ -188,10 +205,8 @@ runnerApi.put("/site/:version/*", async (c) => {
   if (!path) return c.json({ error: "path must be relative with plain segments and an allowlisted extension" }, 400);
   const expected = (c.req.header("x-object-sha256") ?? "").toLowerCase();
   if (!HEX64.test(expected)) return c.json({ error: "x-object-sha256 header (64 lowercase hex) required" }, 400);
-  const declared = Number(c.req.header("content-length") ?? "0");
-  if (declared > SITE_FILE_MAX_BYTES) return c.json({ error: "file exceeds 16 MiB" }, 413);
-  const bytes = new Uint8Array(await c.req.arrayBuffer());
-  if (bytes.byteLength > SITE_FILE_MAX_BYTES) return c.json({ error: "file exceeds 16 MiB" }, 413);
+  const bytes = await readBounded(c.req.raw, SITE_FILE_MAX_BYTES);
+  if (!bytes) return c.json({ error: "file exceeds 16 MiB" }, 413);
   const actual = await sha256Hex(bytes);
   if (actual !== expected) return c.json({ error: "hash mismatch", expected, actual }, 400);
   const key = `sites/${version}/${path}`;
@@ -230,8 +245,8 @@ runnerApi.put("/originals/:sha256", async (c) => {
 });
 
 // POST /api/runner/proposals (idempotent on idempotency_key)
-runnerApi.post("/proposals", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
+runnerApi.post("/proposals", runnerJson(512), async (c) => {
+  const body = c.var.payload as {
     kind?: string; subject_id?: string | null; proposal?: unknown; idempotency_key?: string; proposed_by?: string;
   } | null;
   if (!body || !ACTION_KINDS.includes(body.kind as ActionKind)) return c.json({ error: "kind must be one of " + ACTION_KINDS.join("|") }, 400);
@@ -242,8 +257,8 @@ runnerApi.post("/proposals", async (c) => {
 });
 
 // POST /api/runner/correspondence (portal/MuckRock imports; deduped on provider_message_id)
-runnerApi.post("/correspondence", async (c) => {
-  const b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+runnerApi.post("/correspondence", runnerJson(512), async (c) => {
+  const b = c.var.payload as Record<string, unknown> | null;
   if (!b || (b.direction !== "inbound" && b.direction !== "outbound") || typeof b.channel !== "string") {
     return c.json({ error: "direction inbound|outbound and channel required" }, 400);
   }
@@ -268,8 +283,8 @@ runnerApi.post("/correspondence", async (c) => {
 });
 
 // POST /api/runner/receipts: receipt_id = sha256([source_id, sha256]); idempotent
-runnerApi.post("/receipts", async (c) => {
-  const b = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+runnerApi.post("/receipts", runnerJson(64), async (c) => {
+  const b = c.var.payload as Record<string, unknown> | null;
   if (!b || typeof b.sha256 !== "string" || !HEX64.test(b.sha256) || typeof b.source_id !== "string" || typeof b.original_name !== "string") {
     return c.json({ error: "sha256, source_id and original_name required" }, 400);
   }
