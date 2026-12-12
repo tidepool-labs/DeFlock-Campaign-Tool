@@ -3,6 +3,7 @@ from .outcomes.reading import BANNER, esc
 
 # Messages uses the existing timeline until its dedicated page lands.
 LINKS = (("Home", "/"), ("Requests", "/board"), ("Approve", "/approve"), ("Messages", "/timeline"))
+TASK_LINKS = (("Home", "/"), ("Agencies", "/board"), ("Approve", "/approve"), ("Findings", "/findings"))
 MORE = (("Settings", "/settings"), ("Calendar", "/calendar"), ("Library", "/documents"),
         ("Dashboard", "/dashboard"), ("Oversight", "/oversight"),
         ("Public updates", "/public-updates"), ("Packets", "/packets"), ("OCR pages", "/ocr-review"), ("Finding review", "/findings/review"), ("Automation", "/automation"), ("Jobs", "/jobs"),
@@ -46,6 +47,53 @@ button:disabled{background:var(--paper);color:var(--muted);cursor:not-allowed}
 .draft{border:1px solid var(--line);border-radius:.75rem;background:var(--card);padding:.75rem 1rem;margin:.75rem 0}
 :focus-visible{outline:3px solid var(--coral)}
 details>summary{cursor:pointer;font-weight:650}
+"""
+# Home and Agency are the two task views. Keep the rest of the console's shell
+# unchanged while these views are evaluated. No fonts, scripts or remote icons.
+TASK_STYLE = """
+body>header{padding:.55rem 1rem}body>header::before{content:none}
+body>header .notice{color:var(--cream);font-size:.7rem;letter-spacing:.015em;text-align:center}
+body>header .notice::before{content:"";display:inline-block;width:.72em;height:.62em;margin-right:.65em;
+    background:var(--mint);border-radius:.12em;box-shadow:0 -.35em 0 -.14em var(--ink),0 -.4em 0 -.04em var(--mint)}
+.tabs>a,.tabs summary{gap:.45rem}.tabs svg{flex:none;color:inherit}
+.tab-menu{padding:.35rem .6rem .65rem;width:min(27rem,100%)}
+.tab-menu [role=group]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.18rem}
+.tab-menu strong{grid-column:1/-1;padding:.45rem;color:var(--muted);font-size:.84rem}
+.tab-menu a{background:var(--paper);border:0;border-radius:.4rem;color:var(--ink);font-size:.94rem;
+    font-weight:600;line-height:1.25;text-decoration:none;overflow-wrap:anywhere;padding:.45rem .65rem}
+.tab-menu a:hover,.tab-menu a:focus-visible{background:var(--mint)}
+main{max-width:48rem;padding-top:.95rem}
+main h1{margin:0 0 .35rem;letter-spacing:-.025em;line-height:1.14;font-size:clamp(1.7rem,4vw,2.2rem)}
+main h2{letter-spacing:-.01em;margin:0 0 .5rem}main p{margin:.35rem 0}
+main a{display:inline-flex;align-items:center;min-width:44px;max-width:100%;margin:0;text-underline-offset:.18em}
+main a,main summary{min-height:44px}main summary{padding:.65rem 0}
+main :focus-visible{outline-offset:2px}
+.purpose{color:var(--muted);font-size:1rem;line-height:1.45}
+.task,.task-list,.run-details{margin-block:1rem;border:1px solid var(--line);border-radius:1rem;
+    padding:1rem;background:var(--card)}
+.task{background:#e3f5ef;border-color:#a3d3c4}
+.task h2{font-size:.85rem;font-weight:700;letter-spacing:.04em;color:#24625b}
+.task p{line-height:1.35;font-size:1.18rem;font-weight:650}
+main .task-primary{display:flex;align-items:center;justify-content:center;gap:.75rem;min-height:52px;
+    width:100%;margin:.9rem 0 0;border-radius:.7rem;background:var(--ink);color:var(--cream);
+    padding:.7rem 1rem;font-weight:700;line-height:1.25;text-align:center;text-decoration:none}
+.task-primary::after{content:"";width:.45em;height:.45em;transform:rotate(45deg);flex:none;
+    border:solid currentColor;border-width:2px 2px 0 0}
+main .task-primary:hover{background:#125653}
+.task-list>details+details,.task-list>section+section{border-top:1px solid var(--line)}
+.run-details{font-size:.9rem;color:var(--muted);padding:.15rem 1rem;background:transparent}
+.run-details summary{color:var(--ink)}.run-details .data-age{padding:.5rem 0;background:none}
+.run-details[open]{padding-bottom:1rem}
+.freshness{color:var(--ink);background:#ffe4db;margin:0;padding:.6rem 1rem;border-bottom:2px solid var(--coral)}
+@media(max-width:699px){
+    .tabs>a,.tabs summary{flex-direction:column;gap:.15rem;font-size:clamp(.75rem,3.5vw,.88rem)}
+    main{padding-top:1rem}.tabs summary{padding:.3rem 0}
+}
+@media(min-width:700px){
+    .tabs{padding-inline:max(1rem,calc((100% - 48rem)/2));margin:0 0 1rem}
+    .tabs .tab-menu{right:max(1rem,calc((100% - 48rem)/2))}
+    main .task-primary{width:fit-content;min-width:14rem}
+}
 """
 # Phone layout (under 700 px): one column; every link, button, field and summary at least 44 px (about a thumb);
 # tables scroll inside themselves instead of squeezing every column to one letter or widening the page.
@@ -132,25 +180,70 @@ def more_links():
     return MORE + console_pages.nav_links()
 
 
-def nav(active=None):
+_ICONS = {
+    "Home": "M3 10l9-7 9 7v11h-6v-7H9v7H3z",
+    "Agencies": "M2 8l10-5 10 5z M5 11v7 M12 11v7 M19 11v7 M3 21h18",
+    "Approve": "M6 3h9l4 4v14H5V3h1 M9 13l2 2 5-5",
+    "Findings": "M16 16l5 5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0 M8 9h5 M8 12h3",
+    "System": "M3 6h5m4 0h9M3 12h11m4 0h3M3 18h4m4 0h10M9 4v4m7 2v4m-7 2v4",
+}
+
+
+def _icon(label):
+    return ('<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" '
+            'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+            '<path d="%s"/></svg>' % _ICONS[label])
+
+
+def _task_menu(link):
+    """Group the same destinations, including pages registered by the running package."""
+    remaining = {url: label for label, url in more_links() if url != "/findings"}
+    remaining["/timeline"] = "Timeline"
+    groups = [
+        ("Requests and drafts", ("/drafts", "/next-steps", "/timeline", "/calendar", "/asks", "/changes")),
+        ("Research and updates", ("/documents", "/facts", "/comparison", "/findings/review",
+                                  "/packets", "/public-updates", "/site-prs")),
+        ("System", tuple(remaining)),
+    ]
+    out = []
+    for title, urls in groups:
+        links = "".join(link(remaining.pop(url), url) for url in urls if url in remaining)
+        if links:
+            out.append('<div role="group" aria-label="%s"><strong aria-hidden="true">%s</strong>%s</div>' %
+                       (esc(title), esc(title), links))
+    return "".join(out)
+
+
+def nav(active=None, *, task=False):
     def link(label, href):
         current = ' aria-current="page"' if label == active else ''
-        return '<a href="%s"%s>%s</a>' % (esc(href), current, esc(label))
-    more = ''.join(link(*pair) for pair in more_links())
-    extra = '<details class="more"><summary>More</summary><div class="tab-menu">' + more + '</div></details>'
-    return '<nav aria-label="Sections" class="tabs">' + ''.join(link(*pair) for pair in LINKS) + extra + '</nav>'
+        icon = _icon(label) if task and (label, href) in TASK_LINKS else ""
+        return '<a href="%s"%s>%s%s</a>' % (esc(href), current, icon, esc(label))
+
+    links = TASK_LINKS if task else LINKS
+    more = _task_menu(link) if task else ''.join(link(*pair) for pair in more_links())
+    menu = _icon("System") + "System" if task else "More"
+    extra = '<details class="more"><summary>' + menu + '</summary><div class="tab-menu">' + more + '</div></details>'
+    return '<nav aria-label="Sections" class="tabs">' + ''.join(link(*pair) for pair in links) + extra + '</nav>'
 
 
-def start(title, active=None, *, page_style=""):
+def start(title, active=None, *, page_style="", task=False):
     """Opening shell for renderers that accumulate a list of body fragments."""
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             '<meta name="robots" content="noindex,nofollow"><title>' + esc(title) +
             '</title><style>' + STYLE + '</style><style media="(max-width:699px)">' + MOBILE +
-            '</style>' + ('<style id="page-style">' + page_style + '</style>' if page_style else '') +
+            '</style>' + ('<style>' + TASK_STYLE + '</style>' if task else '') +
+            ('<style id="page-style">' + page_style + '</style>' if page_style else '') +
             '</head><body><a class="skip" href="#content">Skip to content</a>'
-            '<header><p class="notice">' + esc(BANNER) + '</p></header>' + nav(active) +
+            '<header><p class="notice">' + esc(BANNER) + '</p></header>' + nav(active, task=task) +
             '<main id="content" tabindex="-1">')
+
+
+def run_details(contents):
+    """The handler adds the pinned snapshot information after the page renders."""
+    return ('<details class="run-details"><summary>Run details and caveats</summary>'
+            '<!--run-stamp-->' + contents + '</details>')
 
 
 def shell(title, body_html, active=None, *, page_style=""):
