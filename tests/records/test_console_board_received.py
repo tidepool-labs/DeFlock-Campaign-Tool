@@ -44,8 +44,8 @@ class BoardReceived(unittest.TestCase):
         model, rows, html = self.run_board()
         self.assertEqual(model["aliases"]["state"], "ok")
         self.assertEqual((rows["R-1"]["received"], rows["R-2"]["received"]), (3, 1))
-        self.assertIn('<a href="/documents?agency=alpha-pd">3 files</a>', html)
-        self.assertIn('<a href="/documents?agency=alpha-pd">1 files</a>', html)
+        self.assertIn('<dt>Received</dt><dd>3 files</dd>', html)
+        self.assertIn('<dt>Received</dt><dd>1 files</dd>', html)
 
     def test_alias_absent(self):
         model, rows, html = self.run_board()
@@ -66,7 +66,7 @@ class BoardReceived(unittest.TestCase):
         (self.project / "run-outputs" / RUN / "outcomes" / "received-items.json").unlink()
         model, rows, html = self.run_board()
         self.assertTrue(all(r["received"] is None for r in rows.values()))
-        self.assertEqual(html.count("<td>unavailable</td>"), 4)
+        self.assertEqual(html.count("<dt>Received</dt><dd>unavailable</dd>"), 4)
         self.assertIn("received documents: unavailable", html)
         self.assertIn("R-4", html)
 

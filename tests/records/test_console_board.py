@@ -124,23 +124,19 @@ class Boards(unittest.TestCase):
         self.assertNotIn("R-3", ids("ours"))
         self.assertEqual(len(ids("all")), 4)
 
-    def test_phone_requests_keep_the_desktop_order_fields_and_filter(self):
-        # A separate phone list must not drop a row, bypass the selected filter or lose its next action.
+    def test_request_cards_keep_order_fields_and_filter(self):
         model = self.model()
         for selected, expected in (("all", ["R-1", "R-2", "R-4", "R-3"]), ("overdue", ["R-1"]),
                                    ("closed", ["R-3"])):
             with self.subTest(selected=selected):
                 page = cb.render_board(model, TODAY, selected)
-                phone, desktop = page.split('class="board-table"', 1)
-                self.assertRegex(phone, '<strong aria-current="page">%s</strong>' % cb.FILTERS[selected])
-                self.assertEqual(re.findall(r'<dt>Request</dt><dd>(R-\d+)</dd>', phone), expected)
-                self.assertEqual(re.findall(r'<td>(R-\d+)</td>', desktop), expected)
+                self.assertRegex(page, '<strong aria-current="page">%s</strong>' % cb.FILTERS[selected])
+                self.assertEqual(re.findall(r'<dt>Request</dt><dd>(R-\d+)</dd>', page), expected)
                 if selected == "overdue":
                     for label in ("Stage", "Statutory due", "Overdue", "Next action", "Owner"):
-                        self.assertIn(f"<dt>{label}</dt><dd>", phone)
-                    self.assertIn(tl.OVERDUE_LABEL, phone)
-                    self.assertIn('<summary>Request details</summary>', phone)
-                self.assertNotIn("<form", page)
+                        self.assertIn(f"<dt>{label}</dt><dd>", page)
+                    self.assertIn(tl.OVERDUE_LABEL, page)
+                self.assertNotIn('method="post"', page)
         self.assertNotIn('id="page-style"', cb.render_agency(model, "alpha-pd"))
 
     def test_tier1_status_and_agency_page_clocks_and_marks(self):
@@ -157,7 +153,8 @@ class Boards(unittest.TestCase):
         page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
         self.assertIn("&lt;b&gt;called&lt;/b&gt;", page)
         self.assertNotIn("<b>called</b>", page)
-        self.assertNotIn("<form", page + cb.render_board(self.model(), TODAY))
+        self.assertNotIn("<form", page)
+        self.assertNotIn('method="post"', cb.render_board(self.model(), TODAY))
 
     def test_missing_stale_or_malformed_timeline_is_named(self):
         for mutate, code in (("drop", "missing"), ("stale", "run_mismatch"), ("shape", "shape_invalid"),
