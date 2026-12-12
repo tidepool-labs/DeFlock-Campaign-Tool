@@ -295,6 +295,13 @@ with its reason enum only and raises one deduplicated `subscribe_webhook:<reason
 Without the secret every delivery is refused `not_configured`. Bodies, headers and addresses
 are never logged or echoed.
 
+The first early refusal records an incident immediately. Each Worker isolate attempts one such
+write per configured campaign and reason per minute. The next refusal after a minute reports
+the accumulated count even if no valid delivery arrives. A verified delivery can flush queued
+counts sooner. Failed writes leave counts queued for retry. The buffer has room for 32 campaigns,
+five fixed reasons per campaign and 65,535 occurrences per counter. Counts still in memory can be
+lost on restart, overflow or eviction. Verified event errors still record an incident immediately.
+
 Body: `{"id": ..., "event": ..., "email": ..., "scope"?: ...}`. Double opt-in is enforced:
 `subscribed` records a pending address that never counts; only `confirmed` (of a pending
 address) counts, with its confirmed-at time and scope; `unsubscribed`, `bounced`/`hard_bounce`

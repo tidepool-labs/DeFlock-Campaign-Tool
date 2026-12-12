@@ -39,7 +39,8 @@ async function latestCount(): Promise<number | null> {
 }
 
 async function incident(reason: string): Promise<{ count: number; message: string } | null> {
-  return env.DB.prepare("SELECT count, message FROM incident WHERE fingerprint = ?").bind("subscribe_webhook:" + reason).first();
+  return env.DB.prepare("SELECT count, message FROM incident WHERE campaign_id = ? AND fingerprint = ?")
+    .bind(env.CAMPAIGN_ID, "subscribe_webhook:" + reason).first();
 }
 
 /** Every D1 table except the subscriber area, as text. */
@@ -149,7 +150,48 @@ describe("double opt-in and list_count", () => {
 });
 
 describe("delivery verification", () => {
-  it("an unverified delivery is rejected with no body logged and one deduplicated incident", async () => {
+  let sampleTime = Date.now();
+  beforeEach(() => {
+    // No test relies on the previous sample window of this shared Worker isolate.
+    sampleTime += 120_000;
+    vi.spyOn(Date, "now").mockReturnValue(sampleTime);
+  });
+
+  it("records a bounded first incident and reports the next window without a verified delivery", async () => {
+    const missing = { headers: { "content-type": "application/json" } };
+    const { Repo } = await import("../src/db.ts");
+    const writes = vi.spyOn(Repo.prototype, "raiseIncident");
+    const results = await Promise.all(Array.from({ length: 12 }, () => deliver({}, missing)));
+    expect(results.every(r => r.status === 401)).toBe(true);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(await incident("missing_signature")).toEqual({
+      count: 1, message: "subscribe webhook delivery rejected: missing_signature",
+    });
+    vi.mocked(Date.now).mockReturnValue(sampleTime + 59_999);
+    await deliver({}, missing);
+    expect(writes).toHaveBeenCalledTimes(1);
+    vi.mocked(Date.now).mockReturnValue(sampleTime + 60_000);
+    await deliver({}, missing);
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect((await incident("missing_signature"))?.count).toBe(14);
+    expect(await latestCount()).toBeNull();
+  });
+
+  it("retries a failed first incident on a later rejection even without a valid event", async () => {
+    const missing = { headers: { "content-type": "application/json" } };
+    const { Repo } = await import("../src/db.ts");
+    const writes = vi.spyOn(Repo.prototype, "raiseIncident").mockRejectedValueOnce(new Error("temporary"));
+    expect((await deliver({}, missing)).status).toBe(401);
+    expect((await deliver({}, missing)).status).toBe(401);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(await incident("missing_signature")).toBeNull();
+    vi.mocked(Date.now).mockReturnValue(sampleTime + 60_000);
+    expect((await deliver({}, missing)).status).toBe(401);
+    expect((await incident("missing_signature"))?.count).toBe(3);
+    expect(writes).toHaveBeenCalledTimes(2);
+  });
+
+  it("persists the first refusal and flushes repeats on a verified delivery only once", async () => {
     const payload = event("subscribed", ADDR);
     const res = await deliver(payload, { secret: "wrong-secret-0123456789" }); // pragma: allowlist secret -- synthetic wrong secret only
     expect(res.status).toBe(401);
@@ -158,9 +200,13 @@ describe("delivery verification", () => {
     expect(text).not.toContain(ADDR);
     expect((await incident("bad_signature"))?.count).toBe(1);
     await deliver(event("subscribed", ADDR), { secret: "wrong-secret-0123456789" }); // pragma: allowlist secret -- synthetic wrong secret only
+    expect((await incident("bad_signature"))?.count).toBe(1);
+    expect(await latestCount()).toBeNull();
+    expect((await deliver(payload)).status).toBe(200);
+    expect((await incident("bad_signature"))?.count).toBe(2);
+    await deliver(event("confirmed", ADDR));
     expect((await incident("bad_signature"))?.count).toBe(2);
     expect((await env.DB.prepare("SELECT COUNT(*) n FROM incident WHERE fingerprint = 'subscribe_webhook:bad_signature'").first<{ n: number }>())?.n).toBe(1);
-    expect(await latestCount()).toBeNull();
     expect(logged.join("\n").toLowerCase()).not.toContain(ADDR);
     expect(await everythingOutsideSubscriberArea()).not.toContain(ADDR);
   });
@@ -170,6 +216,63 @@ describe("delivery verification", () => {
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ error: "missing_signature" });
     expect((await incident("missing_signature"))?.count).toBe(1);
+    await deliver(event("subscribed", ADDR));
+    expect((await incident("missing_signature"))?.count).toBe(1);
+  });
+
+  it("keeps campaign counts separate and retries a failed batch without losing a valid event", async () => {
+    const missing = { headers: { "content-type": "application/json" } };
+    await deliver({}, { ...missing, env: { CAMPAIGN_ID: "another-campaign" } });
+    await deliver({}, { ...missing, env: { CAMPAIGN_ID: "another-campaign" } });
+    await deliver({}, missing);
+    await deliver({}, missing);
+    const { Repo } = await import("../src/db.ts");
+    const writes = vi.spyOn(Repo.prototype, "raiseIncident").mockRejectedValueOnce(new Error("temporary"));
+    expect((await deliver(event("subscribed", ADDR))).status).toBe(200);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect((await incident("missing_signature"))?.count).toBe(1);
+    expect((await deliver(event("confirmed", ADDR))).status).toBe(200);
+    expect((await incident("missing_signature"))?.count).toBe(2);
+    await deliver({}, missing);
+    await deliver({}, missing);
+    expect((await incident("missing_signature"))?.count).toBe(2);
+    await deliver(event("unsubscribed", ADDR));
+    expect((await incident("missing_signature"))?.count).toBe(4);
+  });
+
+  it("does not double-count a batch when two verified deliveries overlap", async () => {
+    const missing = { headers: { "content-type": "application/json" } };
+    await deliver({}, missing);
+    await deliver({}, missing);
+    const results = await Promise.all([deliver({}), deliver({})]);
+    expect(results.map(r => r.status)).toEqual([400, 400]);
+    expect((await incident("missing_signature"))?.count).toBe(2);
+    expect((await incident("missing_event_id"))?.count).toBe(2);
+  });
+
+  it("caps active campaign windows and reclaims expired slots", async () => {
+    const { Repo } = await import("../src/db.ts");
+    const writes = vi.spyOn(Repo.prototype, "raiseIncident").mockResolvedValue(undefined);
+    const refuse = (id: number) => deliver({}, {
+      headers: { "content-type": "application/json" }, env: { CAMPAIGN_ID: "fixture-" + id },
+    });
+    for (let i = 0; i < 34; i++) expect((await refuse(i)).status).toBe(401);
+    expect(writes).toHaveBeenCalledTimes(32);
+    // An over-capacity entry must not evict a still-active throttle.
+    await refuse(0);
+    expect(writes).toHaveBeenCalledTimes(32);
+    vi.mocked(Date.now).mockReturnValue(sampleTime + 60_000);
+    await refuse(33);
+    expect(writes).toHaveBeenCalledTimes(33);
+  });
+
+  it("refuses invalid incident increments without changing the stored count", async () => {
+    const repo = await seedCampaign();
+    const fingerprint = "subscribe_webhook:missing_signature";
+    for (const n of [0, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(repo.raiseIncident(fingerprint, "warning", "synthetic", n)).rejects.toThrow(RangeError);
+    }
+    expect(await incident("missing_signature")).toBeNull();
   });
 
   it("a body changed after signing is rejected", async () => {
@@ -202,14 +305,24 @@ describe("delivery verification", () => {
       expect(res.status).toBe(401);
       expect(await res.json()).toEqual({ error: "stale_timestamp" });
     }
-    expect((await incident("stale_timestamp"))?.count).toBe(2);
     expect(await latestCount()).toBeNull();
+    expect((await incident("stale_timestamp"))?.count).toBe(1);
+    await deliver(event("subscribed", ADDR));
+    expect((await incident("stale_timestamp"))?.count).toBe(2);
   });
 
   it("without the webhook secret every delivery is refused not_configured", async () => {
     const res = await deliver(event("subscribed", ADDR), { env: { SUBSCRIBE_WEBHOOK_SECRET: undefined } });
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ error: "not_configured" });
+    expect(await incident("not_configured")).toEqual({
+      count: 1, message: "subscribe webhook delivery rejected: not_configured",
+    });
+    await deliver({}, { env: { SUBSCRIBE_WEBHOOK_SECRET: undefined } });
+    expect((await incident("not_configured"))?.count).toBe(1);
+    vi.mocked(Date.now).mockReturnValue(sampleTime + 60_000);
+    await deliver({}, { env: { SUBSCRIBE_WEBHOOK_SECRET: undefined } });
+    expect((await incident("not_configured"))?.count).toBe(3);
     expect(await latestCount()).toBeNull();
   });
 
@@ -223,6 +336,7 @@ describe("delivery verification", () => {
     ];
     for (const [payload, reason] of cases) {
       const res = await deliver(payload);
+      expect(await incident(reason)).not.toBeNull();
       const text = await res.text();
       expect(JSON.parse(text)).toEqual({ error: reason });
       expect(text).not.toContain(ADDR);
@@ -262,6 +376,24 @@ describe("addresses", () => {
       expect(text).not.toContain(addr);
     }
     expect(await latestCount()).toBe(0);
+  });
+});
+
+describe("cold start", () => {
+  it("retains the first incident across isolates without a valid delivery", async () => {
+    const bindings = { DB: env.DB, CAMPAIGN_ID: env.CAMPAIGN_ID };
+    for (const count of [1, 2]) {
+      vi.resetModules();
+      const { subscribeWebhook } = await import("../src/routes/subscribe_webhook.ts");
+      for (let i = 0; i < 3; i++) {
+        const res = await subscribeWebhook.request("/", { method: "POST" }, bindings);
+        expect(res.status).toBe(503);
+      }
+      expect(await incident("not_configured")).toEqual({
+        count, message: "subscribe webhook delivery rejected: not_configured",
+      });
+    }
+    expect(await latestCount()).toBeNull();
   });
 });
 
