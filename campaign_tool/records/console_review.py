@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from . import approval_queue, console_followups, console_journal, console_layout, console_phone, console_snapshot, draft_templates, mail_drafts, mail_preview, mail_send
 from .outcomes.reading import esc
-from . import ask_gate, denial_log, denial_reply_check, followup_clock
+from . import ask_gate, ask_ledger, denial_log, denial_reply_check, followup_clock
 
 READ_ONLY = "Read-only export: decisions are unavailable here."
 EDITOR_STYLE = """
@@ -80,7 +80,7 @@ def correspondence_context(model, row):
     from . import console_board
 
     requests = [r for r in console_board._requests(model)
-                if r.get('agency_key') == row['agency_id'] and row['request_id']
+                if row['agency_id'] and r.get('agency_key') == row['agency_id'] and row['request_id']
                 and row['request_id'] in (r.get('request_id'), r.get('ledger_request_id'))]
     if len(requests) != 1:
         return row['agency_id'], None
@@ -426,17 +426,20 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     from . import console_page_asks
     from .console_page_approve import MAIL_KINDS, send_yourself
 
-    title = "Review: %s for %s / %s" % (row["kind"].replace("-", " "), row["agency_id"], row["request_id"])
+    source = source or console_snapshot.LiveSource(project)
+    prior = source.ask_history() if row["kind"] in MAIL_KINDS else None
+    office, name = ask_ledger.display_office(prior, row)
+    title = "Review: %s for %s / %s" % (row["kind"].replace("-", " "), name or office, row["request_id"])
     simple = row["kind"] == approval_queue.CORRESPONDENCE and review_model is not None and today is not None
     if simple:
-        agency, messages = correspondence_context(review_model, row)
+        timeline_row = dict(row, agency_id=office)
+        agency, messages = correspondence_context(review_model, timeline_row)
+        agency = name or agency
         kind = (row.get("evidence") or {}).get("followup_kind")
         title = ("Follow-up to " + agency if kind else preview.get("subject") or "Draft for " + agency)
     pending = row["status"] == "pending"
     unverified = row.get("approval_unverified")
     switches = mail_send.switch_state(project, send_config)
-    source = source or console_snapshot.LiveSource(project)
-    prior = source.ask_history() if row["kind"] in MAIL_KINDS else None
     decisions = pending and not unverified and ask_gate.eligible(prior, row) and payload is not None
     unsent, delivery = delivery_context(source, row) if row["status"] == "approved" or unverified else (True, "")
     status = approval_status(project, row, switches, source, None if unsent else delivery) if row["status"] == "approved" else esc(
@@ -453,7 +456,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
             out.append(console_page_asks.assessment(prior, row))
         out.append(console_page_asks.beside(row, prior))
     if simple:
-        out.append('<p>%s</p>' % esc(correspondence_subtitle(row, review_model, today, agency)))
+        out.append('<p>%s</p>' % esc(correspondence_subtitle(timeline_row, review_model, today, agency)))
         if messages is not None:
             out.append(correspondence_calendar(messages, today))
         out.append('<p>To: %s<br>Subject: %s</p>' % (esc(preview.get('to') or 'Unknown'),

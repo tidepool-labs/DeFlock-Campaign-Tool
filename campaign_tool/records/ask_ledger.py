@@ -285,11 +285,32 @@ def load(project):
 
 def custodian(data, row):
     """An approved split of a shared request is specific to this draft and envelope."""
-    choice = data["custodians"].get(row["id"])
-    if choice is None:
+    require(isinstance(data["custodians"], dict))
+    if row["id"] not in data["custodians"]:
         return row["agency_id"]
-    require(choice["envelope"] == digest(row["evidence"].get("envelope")))
+    choice = data["custodians"][row["id"]]
+    envelope = row["evidence"]["envelope"]
+    require(isinstance(envelope, dict) and envelope and choice["envelope"] == digest(envelope)
+            and choice["agency"] in data["agencies"])
     return choice["agency"]
+
+
+def display_office(data, row):
+    """Use the same recipient for the ledger, calendar and deadline. Never rewrite the signed row."""
+    if data is None:
+        return row["agency_id"], None
+    try:
+        key = custodian(data, row)
+        return key, data["agencies"][key]["name"]
+    except ERRORS:
+        return "", "Unconfirmed office"
+
+
+def mail_offices(source, rows):
+    from .ask_gate import MAIL
+    drafts = [r for r in rows if r["kind"] in MAIL and r["status"] == "pending"]
+    data = source.ask_history() if drafts else None
+    return {r["id"]: display_office(data, r) for r in drafts} if data else {}
 
 
 def gaps(data, key, now=None):

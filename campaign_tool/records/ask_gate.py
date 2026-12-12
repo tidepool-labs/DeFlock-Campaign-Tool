@@ -85,7 +85,7 @@ def basis(data, row, key):
     return ledger.digest([data["agencies"][key]["coverage"], data["strategy"]["sha256"], key, subject])
 
 
-def _prior(agency):
+def prior_asks(agency):
     """Compare unnumbered letters too, without assigning invented item numbers or dispositions."""
     numbered = {a["cite"] for a in agency["asks"]}
     prior = list(agency["asks"])
@@ -102,7 +102,7 @@ def packet(data, row):
     key = ledger.custodian(data, row)
     agency = data["agencies"][key]
     asks = ledger.numbered(row["body"]) or [{"number": "letter", "text": row["body"]}]
-    correspondence = _prior(agency)
+    correspondence = prior_asks(agency)
     office = terms(agency["name"])
     findings = []
     for item in asks:
@@ -171,7 +171,7 @@ def _item(item, detail, agency, questions, text, scope, body):
         if item["prior"] or (item["answers"] and not distinct) or (item["held"] and not excludes):
             problems.append("overlaps earlier evidence")
     elif verdict == "FOLLOW-UP":
-        earlier = next((a for a in _prior(agency) if a["id"] == detail.get("prior")), None)
+        earlier = next((a for a in prior_asks(agency) if a["id"] == detail.get("prior")), None)
         if not earlier or not _meaningful(detail.get("reason")):
             problems.append("cite the earlier item and explain the remaining gap")
         elif earlier["status"] in ("closed", "denied", "no-records", "produced", "answered"):

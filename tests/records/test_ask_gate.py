@@ -126,8 +126,10 @@ class Review(unittest.TestCase):
         entry["text"] = "Public comment on the signed disposal register for district notebooks."
         original, prior = current()
         self.assertIn("Sent:6", prior)
+        self.assertIn({"item_text": entry["text"], "state": "unknown"}, case_builder._asks(self.project, "city"))
         entry["context_only"] = True
         office, prior = current()
+        self.assertNotIn(entry["text"], [r["item_text"] for r in case_builder._asks(self.project, "city")])
         self.assertNotEqual(original["coverage"], office["coverage"])
         self.assertIn(entry["text"], [m["text"] for m in office["messages"]])
         self.assertNotIn("Sent:6", prior)

@@ -37,7 +37,9 @@ ignores quoted replies. Neither command approves, places, sends or calls a model
 When the project has a mail sync receipt or a draft evidence directory, new
 letter imports, queued first requests, replies, reminders and follow-ups load
 the office history and strategy before drafting or intake. Gaps hold the
-affected office. An existing draft stays readable and editable. A standalone
+affected office. The follow-up drafter skips matching questions even when
+the earlier outcome is unknown. Check the reason in the review notes before
+writing a more specific follow-up. An existing draft stays readable and editable. A standalone
 template can still be explored offline. Approval always requires current evidence.
 
 ```sh
@@ -68,7 +70,8 @@ The console has no mailbox reader. Keep these inputs and exports out of git.
   Use `"context_only": true` only for a reviewed outgoing non-request such as
   public comment. The letter stays in the thread and review digest. Numbered
   items are always checked. An unresolved digest can name the
-  affected offices in `unresolved`. Unclassified arrivals block every office
+  affected offices in `unresolved`. Keep truncated messages there until the
+  full redaction-checked text is available. Unclassified arrivals block every office
   until scoped. Missing history, an unsuccessful sync or an expired mailbox
   timestamp withholds approval even when the records export just ran.
 * Use `submissions` for cited originals missing from Sent (same fields plus
@@ -78,7 +81,9 @@ The console has no mailbox reader. Keep these inputs and exports out of git.
   Map a disposition in `outcomes` by office and ask ID such as `Sent:7#4`
   to a `status` and inbound `cite` on that request. Ambiguity stays unknown.
   If a request spans offices, `custodians` can bind a draft ID to its
-  `agency` and the canonical digest of its exact `envelope`.
+  `agency` and the canonical digest of its exact `envelope`. The draft calendar,
+  queue order and Home card use that office's clock. A mismatched envelope
+  leaves the office and deadline unconfirmed. The queue filing key stays intact.
 * Project the current strategy page from the one maintained source. Use a line
   like ``- `office/timing` Which dated register documents actual disposal?``
   for each open question. After a reply add a line like
