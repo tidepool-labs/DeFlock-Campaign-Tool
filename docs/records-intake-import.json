@@ -6,7 +6,7 @@
       "source_relative_path": "scripts/intake.py",
       "source_sha256": "c37b6a831d7c0546f28c34db046b98c6d1fa56bd9bb815771c84679b7ab0244f",
       "engine_path": "campaign_tool/records/intake/folder.py",
-      "engine_sha256": "9e72ab1727404290a2dade566c31b57863827e4ab24a2deb4eb8f23ea11b897c"
+      "engine_sha256": "bfe7fec321411c03d1f6e05cd9cf89a02710400daab715cacc6ba723d9c564c5"
     },
     {
       "source_relative_path": "scripts/repair_intake.py",

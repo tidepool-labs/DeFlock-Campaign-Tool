@@ -41,10 +41,11 @@ def run_worker(out, source, sha, form, limits=None, depth=0):
     private_dir(dest)
     failure = folder.run_parser(out, source, sha, form, limits, depth, [])
     digest_path = dest / "digest.json"
-    if digest_path.exists():
+    if failure != folder.OUTPUT_LIMIT and digest_path.exists():
         digest = json.loads(digest_path.read_text())
     else:
-        digest = {"stage": "failed", "counts": {}, "issues": [{"code": failure or "missing_worker_digest"}], "children": []}
+        issues = [] if failure else [{"code": "missing_worker_digest"}]
+        digest = {"stage": "failed", "counts": {}, "issues": issues, "children": []}
     if failure:
         digest["stage"] = "failed"
         digest.setdefault("issues", []).append({"code": failure})
@@ -84,7 +85,7 @@ def run(ctx):
     fields = row_fields(form, digest)
     text_sha = None
     units_path = dest / "units.jsonl"
-    if units_path.exists() and units_path.stat().st_size:
+    if fields["status"] in ("complete", "partial") and units_path.exists() and units_path.stat().st_size:
         text_sha = ctx.workspace.put_original(units_path.read_bytes(), MEDIA_TYPE_UNITS)["sha256"]
     followups = []
     children = []
