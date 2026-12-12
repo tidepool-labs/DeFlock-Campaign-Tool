@@ -3,13 +3,14 @@
 
 Runs only version/inspection commands through `docker exec <container>` or
 `docker run --rm --network none --entrypoint <cmd> <image>` and compares them
-with pins.json: tool versions, held apt package versions, ENGINE_COMMIT, the
-installed wheel's release manifest, and the engine OCR doctor. Exit 0 means
+with pins.json and requirements.lock: tool versions, held apt package versions,
+installed parser versions, ENGINE_COMMIT, the release manifest and the OCR doctor. Exit 0 means
 every check passed. Tool readiness only; not corpus, fidelity or review
 acceptance, and it changes nothing.
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -37,6 +38,57 @@ def first_line(stdout, stderr):
     return ""
 
 
+def package_name(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def parser_pins():
+    """Read the recipe's exact hash-locked parser bundle, separate from the engine manifest."""
+    expected = {}
+    contents = (RECIPE / "requirements.lock").read_text(encoding="utf-8")
+    for raw in contents.replace("\\\n", "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"([A-Za-z0-9._-]+)==([0-9][A-Za-z0-9.!+_-]*)\s+--hash=sha256:[0-9a-f]{64}", line)
+        if not match or package_name(match[1]) in expected:
+            raise ValueError("invalid parser pin")
+        expected[package_name(match[1])] = match[2]
+    if not {"pypdf", "openpyxl", "et-xmlfile"} <= expected.keys():
+        raise ValueError("incomplete parser lock")
+    return expected
+
+
+def parser_checks(run):
+    try:
+        expected = parser_pins()
+    except (OSError, ValueError):
+        yield "parser lock", False, "missing or invalid requirements.lock"
+        return
+    try:
+        code, out, _ = run([VENV_PY, "-I", "-B", "-m", "pip", "--isolated", "--disable-pip-version-check",
+                            "--no-cache-dir", "list", "--local", "--no-index", "--exclude-editable", "--format=json"])
+        packages = json.loads(out) if code == 0 else None
+        if not isinstance(packages, list):
+            raise ValueError
+        found = {}
+        for row in packages:
+            if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not isinstance(row.get("version"), str):
+                raise ValueError
+            name = package_name(row["name"])
+            if name in expected:
+                if name in found:
+                    raise ValueError
+                found[name] = row["version"]
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        yield "parser inventory", False, "local package metadata unavailable or ambiguous"
+        return
+    for name, want in expected.items():
+        ok = found.get(name) == want
+        reason = "version mismatch" if name in found else "missing"
+        yield f"parser {name}", ok, want if ok else f"{reason} (want {want})"
+
+
 def checks(pins, run):
     """Yield (name, ok, detail) for every acceptance check."""
     for command, expected in pins["expected_versions"].items():
@@ -52,6 +104,7 @@ def checks(pins, run):
     held = set(out.split())
     missing = sorted(set(pins["apt"]) - held)
     yield "apt holds", code == 0 and not missing, f"not held: {missing}"
+    yield from parser_checks(run)
     engine = pins["engine"]
     code, out, _ = run(["cat", "/opt/campaign-tool/ENGINE_COMMIT"])
     yield "ENGINE_COMMIT", code == 0 and out.strip() == engine["commit"], repr(out.strip())

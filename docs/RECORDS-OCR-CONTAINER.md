@@ -108,6 +108,13 @@ It also checks that:
 
 - each `dpkg-query` version equals `pins.json` `apt` and every pinned package
   is held;
+- the installed parser packages in the image's own virtual environment match
+  this checkout's `container/flock-ocr/requirements.lock`. The verifier reads
+  local, non-editable package metadata with index lookups disabled. Missing,
+  mismatched or ambiguous entries fail verification even when the wheel and
+  OCR doctor pass. The wheel reports its own historical dependency lock.
+  Keep the `PASS  parser` lines with the normal image and container results.
+  These lines report versions. The image build checks the wheel hashes.
 - `ENGINE_COMMIT` equals the pin;
 - `records version --json` reports `installed_wheel`, the pinned commit,
   `manifest_sha256` and dependency-lock hash, and `source_dirty: false`;
