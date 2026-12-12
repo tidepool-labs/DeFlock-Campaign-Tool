@@ -31,6 +31,30 @@ export function fullState(): WizardState {
 }
 
 describe("plan", () => {
+  it("provisions one private organizer list before enabling the workspace audience", () => {
+    const s = fullState();
+    const steps = buildPlan(s);
+    const organizers = steps.filter((p) => p.id === "secret.ORGANIZER_EMAILS");
+    expect(organizers).toHaveLength(1);
+    const entry = organizers[0]!;
+    expect(entry).toMatchObject({ kind: "secret", body: { name: "ORGANIZER_EMAILS", text: s.campaign!.organizer_email } });
+    expect(steps.indexOf(entry)).toBeLessThan(steps.findIndex((p) => p.id === "secret.ACCESS_AUD"));
+    expect(redactStep(entry).body).toMatchObject({ text: "[redacted]" });
+    expect(JSON.stringify(steps.map(redactStep))).not.toContain(s.campaign!.organizer_email);
+    // Display and storage must leave the provider's in-memory request intact.
+    expect(steps.find(p => p.id === "access.policy")?.body).toMatchObject({
+      include: [{ email: { email: s.campaign!.organizer_email } }],
+    });
+  });
+
+  it.each(["", "first,second@example.invalid", "first;second@example.invalid", "first@example.invalid second@example.invalid", "{{name}}@example.invalid"])(
+    "refuses an ambiguous organizer in a restored plan (%s)", (value) => {
+      const s = fullState();
+      s.campaign!.organizer_email = value;
+      expect(() => buildPlan(s)).toThrow(/organizer email/);
+    },
+  );
+
   it("mail-off creates no mail steps or mailbox secrets", () => {
     const s = fullState();
     s.accounts!.mailbox = { mode: "none", address: "", imap_password: "synthetic-stale", smtp_password: "synthetic-stale" }; // pragma: allowlist secret -- synthetic stale credentials only

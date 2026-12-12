@@ -38,7 +38,7 @@ export function screenCampaign(state: WizardState): Safe {
 <label class="field">Privacy tier <select name="privacy_tier"><option value="redacted_cloud" ${c?.privacy_tier !== "strict_local" ? raw("selected") : ""}>redacted_cloud (default): redact before any external model call</option><option value="strict_local" ${c?.privacy_tier === "strict_local" ? raw("selected") : ""}>strict_local: no external model call; loopback/Tailscale endpoint only</option></select></label>
 <label class="field">Schedule (cron expressions, ';' separated, UTC) <input type="text" name="schedule_cron" required value="${c?.schedule_cron ?? "0 7,13 * * *;30 20 * * *"}"></label>
 <label class="field">Timezone <input type="text" name="timezone" required value="${c?.timezone ?? "America/Los_Angeles"}"></label>
-<label class="field">Organizer email (Access identity) <input type="email" name="organizer_email" required value="${c?.organizer_email ?? ""}"><span class="hint">This address is allowed into the workspace by the Access policy; add more organizers later in Cloudflare Zero Trust.</span></label>
+<label class="field">Organizer email (Access identity) <input type="email" name="organizer_email" required value="${c?.organizer_email ?? ""}"><span class="hint">Setup adds this address to the Access policy and the private ORGANIZER_EMAILS list. Each additional organizer needs both.</span></label>
 <button class="primary" type="submit">Continue</button></form>`;
 }
 
@@ -122,6 +122,7 @@ ${runnerToken ? html`<h2>Runner token (shown once)</h2><p class="notice warn">Co
 <h2>Next steps</h2>
 <ol class="checklist">
 <li>Open the workspace and confirm Access denies an anonymous visitor and admits the organizer.</li>
+<li>To add another organizer, ask the account owner to update both the Access policy and the private ORGANIZER_EMAILS setting. Keep current addresses and check that both organizers can open the workspace.</li>
 <li>Verify every agency's records contact on an official page before approving any send.</li>
 <li>Start the runner with the token above, pointed at ${workspaceUrl}/api/runner.</li>
 <li>Review the request drafts; sending creates approval cards, nothing sends by itself.</li>
