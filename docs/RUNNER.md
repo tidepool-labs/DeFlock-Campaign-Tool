@@ -138,6 +138,17 @@ be loopback or on the tailnet, and the runner refuses to start otherwise.
 | `newsletter_draft` | the campaign directory (`CAMPAIGN_ROOT`): published findings since the last recorded send | `kit/newsletter-draft.{html,txt,json}` under `$RUNNER_WORKDIR/artifacts/<job_id>/` | nothing; draft only, sending needs approval |
 | `backup` | the campaign directory (`CAMPAIGN_ROOT`) | one verified `deflock-backup-<UTC stamp>.tar[.gpg]` under `$RUNNER_WORKDIR/artifacts/<job_id>/` | nothing; local only, no upload |
 
+Before the first extraction upload, the runner matches the worker's digest to the
+requested original. The shared intake reader checks the SHA-256 of the plain
+text and units files. It also checks the length and SHA-256 of each child.
+Only complete or partial results can contribute files.
+A missing artifact or mismatched file fails the job with `worker_output_mismatch`.
+The runner checks each child's bytes again when sending it. If a child changes
+during delivery, earlier verified writes can remain. The ordinary retry reuses
+them by content hash and receipt identity. A matching hash checks consistency
+with the inventory. It cannot establish whether the parser interpreted a document
+correctly or provide operating system isolation.
+
 `newsletter_draft` and `backup` return `done` with the artefact path and a receipt (ids, counts, hashes; no draft or
 record text), or `failed` with one fixed reason: `campaign_root_missing`, `campaign_unreadable`/`campaign_root_unreadable`,
 `no_published_findings`, `draft_refused`, `archive_exists`, `backup_refused`, `write_refused` and a few siblings. A re-run of

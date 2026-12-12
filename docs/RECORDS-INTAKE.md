@@ -205,6 +205,16 @@ budget fingerprint, so the normal rollout can reuse completed work.
 An interrupted process cannot supply new units or child links. These limits
 do not isolate mounts, network access or other processes.
 
+Folder intake and the runner now use the same reader for each new response.
+Before writing units or registering a child, the parent checks the original
+identifier, both artifact hashes and every child’s size and hash. It streams
+the checks and reads units from the exact bytes it verified. An incomplete
+report or a mismatched file produces a failed attempt with
+`worker_output_mismatch`. A missing digest retains `missing_worker_digest`.
+Neither failure establishes that an earlier child is absent. The prior
+attempt and its files remain in history. Use the existing `--retry` option
+after correcting a file problem. Previously completed work needs no replay.
+
 Current main's site shell, map controller and agency cards are preserved. Its
 shell CI installs optional records test dependencies only on disposable runners.
 No canonical ledger, host packages, schedule or production site is changed.
