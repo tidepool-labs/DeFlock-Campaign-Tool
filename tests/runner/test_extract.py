@@ -93,6 +93,44 @@ class ExtractTests(unittest.TestCase):
         self.assertTrue(options["close_fds"])
         self.assertEqual((options["cwd"] / "stderr.log").stat().st_mode & 0o777, 0o600)
 
+    def test_stopped_worker_cannot_forward_partial_units_or_child_receipts(self):
+        for data, name in ((b"row\n" * 24, "rows.txt"), (tiny_zip({"one.txt": b"a"}), "one.zip")):
+            with self.subTest(name=name), patch.dict(extract.folder.LIMITS, output_bytes=512):
+                ws, sha, result = self.run_on(data, name)
+                self.assertEqual(result.status, "failed")
+                self.assertEqual(result.error, "worker_output_limit")
+                self.assertEqual(result.outputs["extraction"]["units"], 0)
+                self.assertIsNone(result.outputs["text_sha256"])
+                self.assertEqual(result.outputs["children"], [])
+                self.assertEqual(result.outputs["followups"], [])
+                self.assertEqual(set(ws.originals), {sha})
+                self.assertFalse(ws.receipts)
+
+    def test_worker_stops_before_publishing_an_oversized_digest(self):
+        with patch.object(extract.folder.subprocess, "run", wraps=subprocess.run) as start, patch.dict(
+            extract.folder.LIMITS, output_bytes=512
+        ):
+            _, _, result = self.run_on(b"sample row", "sample.txt")
+        dest = start.call_args.kwargs["cwd"]
+        self.assertEqual(result.error, "worker_output_limit")
+        self.assertGreater((dest / "units.jsonl").stat().st_size, 0)
+        self.assertFalse((dest / "digest.json").exists())
+
+    def test_parent_checks_aggregate_size_before_decoding_a_worker_response(self):
+        def finished(*args, cwd, **kwargs):
+            (cwd / "units.jsonl").write_bytes(b"x" * 64)
+            (cwd / "text.txt").write_bytes(b"x" * 64)
+            (cwd / "digest.json").write_bytes(b"!")
+            return subprocess.CompletedProcess(args, 0)
+
+        with patch.dict(extract.folder.LIMITS, output_bytes=128), patch.object(
+            extract.folder.subprocess, "run", side_effect=finished
+        ):
+            ws, sha, result = self.run_on(b"row", "rows.txt")
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.error, "worker_output_limit")
+        self.assertEqual(set(ws.originals), {sha})
+
     def test_plain_text_and_unsupported(self):
         ws, sha, result = self.run_on(b"line one\nline two\n", "reply.txt", "text/plain")
         self.assertEqual(result.status, "done")
