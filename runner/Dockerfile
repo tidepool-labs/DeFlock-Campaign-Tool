@@ -1,7 +1,8 @@
 # Runner image: pulls jobs from the workspace Worker, runs the engine, posts results.
 # Build from the repository root:  docker build -f runner/Dockerfile -t deflock-runner .
 # See docs/RUNNER.md. The image carries no credentials; configuration is environment only.
-FROM python:3.12-slim AS base
+# Refresh the multi-platform index from docker-library/repo-info, repos/python/remote/3.12-slim.md.
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -14,8 +15,9 @@ RUN groupadd --system --gid 10001 runner \
  && mkdir -p /work /results /app && chown runner:runner /work /results && chmod 0700 /work /results
 
 WORKDIR /app
-COPY requirements-runner.txt ./
-RUN pip install -r requirements-runner.txt
+# The OCR image shares these wheel hashes. Its parity test covers requirements-runner.txt.
+COPY container/flock-ocr/requirements.lock ./
+RUN python3 -m pip install --require-hashes --only-binary=:all: -r requirements.lock
 
 # Only what the handlers import: engine, runner, law packages, templates, schemas, public-tree checker.
 COPY campaign_tool/ ./campaign_tool/
