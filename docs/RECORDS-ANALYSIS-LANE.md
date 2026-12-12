@@ -194,12 +194,21 @@ records analysis-tick --root R [--max-agencies N=20] [--dry-run]
 - **Output.** `<slug> <outcome>` per agency (an `UNCHANGED` line adds the wait it still sits at) and
   `analysis: A advanced, W waiting for a model, D done, E errors`. Exit 0 unless an `ERROR` other than `ERROR LOCKED`. `--dry-run` runs
   `status` only and writes nothing (`WOULD_RUN`).
-- **`.analysis/needs-model.json`** (`records-needs-model-v1`, `schemas/records-needs-model-v1.json`, example `docs/examples/needs-model.example.json`;
-  atomic, 0600, rewritten every tick): one entry per agency whose next stage is a wait: `agency`, `records_agency_id`, `stage`, `role`
-  (`verify` for `verify` and `f4`, else `author`), `author_family` (provider of the `f3-findings` mark, else `assess`, else null),
-  `verify_family` (provider of the `verify` mark, for `f4` only), `input_fp`, `wait_files` (relative to the root when inside it),
-  `config`, `sources` (SOURCES.csv, for `fact-drafts` only). Slugs, stage ids, families, hashes and paths only; never record text.
+- **`.analysis/needs-model.json`** uses `records-needs-model-v1` (see `schemas/records-needs-model-v1.json` and
+  `docs/examples/needs-model.example.json`). Each tick atomically rewrites this private file (0600) with one entry per valid wait.
+  The file contains identifiers, families, hashes and root-relative paths. Record text stays out.
+  `role` is `verify` for `verify` and `f4`, otherwise `author`. The `f3-findings` mark supplies `author_family`, falling back to
+  `assess`, then null. Only `f4` carries the `verify` mark's provider in `verify_family`.
   `flock_review.py mark` refuses a `verify`/`f4` mark from the author's family (exit 3), so that wait stays open.
+- **Path checks.** The agency directory must match the config slug and review directory. The tick checks the complete list
+  for the current stage even on `UNCHANGED`. Only `fact-drafts` includes `inputs/SOURCES.csv` from the agency review.
+  Draft names start with a letter, digit or underscore and may also contain spaces, periods and hyphens. The tick supplies
+  `facts/drafts/*.yaml` when there are no drafts. A mismatched config, changed config during the tick or invalid wait path
+  produces `ERROR CONFIG` or `ERROR WAIT_PATH`. The tick omits that agency, keeps other valid waits and retries next time.
+- **Shared rule references.** The `rules-read` list must match the current operator profile. When all inputs have portable
+  names under the root's `inputs/` directory, the tick lists them. Otherwise it prints `LOCAL_REVIEW_ONLY` and keeps
+  the wait with `wait_files: []`. Do not dispatch a worker for an empty list. Review the original inputs locally through the
+  agency config before marking the stage. The normal mark still requires the complete set of files.
 
 ## Finding packets in the host outbox (DFGL-07g)
 

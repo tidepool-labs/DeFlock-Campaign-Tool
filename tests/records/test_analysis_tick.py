@@ -102,6 +102,8 @@ class AnalysisTickTests(unittest.TestCase):
         self.assertEqual(self.mark("fact-drafts", "anthropic"), 0)
         entry = self.expect("WAITING rules-read")
         self.assertEqual((entry["role"], entry["sources"]), ("author", None))
+        self.assertEqual(entry["wait_files"], ["inputs/policy.txt", "inputs/law.spec.csv",
+                                               "inputs/policy.spec.csv", "inputs/law.f2map.csv"])
         for name in ("law.spec.csv", "policy.spec.csv", "law.f2map.csv", "policy.txt"):
             (self.root / "inputs").mkdir(exist_ok=True)
             (self.root / "inputs" / name).write_text("x\n")
@@ -110,7 +112,8 @@ class AnalysisTickTests(unittest.TestCase):
         (out / "compare").mkdir(parents=True, exist_ok=True)
         (out / "compare" / "ASSESSMENTS.yaml").write_text("assess input\n")
         self.assertEqual(self.mark("assess", "anthropic"), 0)
-        self.assertEqual(self.expect("WAITING f3-findings")["author_family"], "anthropic")
+        entry = self.expect("WAITING f3-findings")
+        self.assertEqual((entry["author_family"], entry["wait_files"]), ("anthropic", [rel + "compare/F3-FINDINGS.yaml"]))
         (out / "compare" / "F3-FINDINGS.yaml").write_text("f3 input\n")
         self.assertEqual(self.mark("f3-findings", "anthropic"), 0)
         entry = self.expect("WAITING verify")
@@ -163,6 +166,127 @@ class AnalysisTickTests(unittest.TestCase):
     def ledger(self):
         lines = (self.root / ".analysis" / "analysis-ledger.jsonl").read_text().splitlines()
         return [e for e in map(json.loads, lines) if e["kind"] == "tick"]
+
+    def test_copied_config_cannot_request_work_for_another_agency(self):
+        self.sync_agency()
+        self.lane_on()
+        expected = self.expect("WAITING fact-drafts")
+        copies = ("another-city", "west-city")  # sort before and after the eligible agency
+        for slug in copies:
+            other = self.root / "agencies" / slug / "review-config.json"
+            other.parent.mkdir()
+            other.write_bytes(self.config().read_bytes())
+        self.verbs.clear()
+        code, out = self.tick()
+        self.assertEqual(code, 1, out)
+        for slug in copies:
+            self.assertIn(slug + " ERROR CONFIG", out)
+        self.assertIn("1 waiting for a model, 0 done, 2 errors", out)
+        self.assertEqual(self.verbs, ["status"])  # only the original agency ran
+        self.assertEqual(self.needs(), [expected])
+
+    def test_invalid_draft_name_withholds_the_whole_wait_then_recovers(self):
+        self.sync_agency()
+        self.lane_on()
+        self.expect("WAITING fact-drafts")
+        drafts = self.out() / "facts" / "drafts"
+        drafts.mkdir(parents=True, exist_ok=True)
+        good = drafts / "page-1.yaml"
+        good.write_text("draft\n")
+        bad = drafts / "page\n2.yaml"
+        bad.write_text("draft\n")
+        lock = self.out() / ".review" / "LOCK"
+        lock.write_text("1\n")
+        code, out = self.tick()
+        self.assertEqual(code, 0, out)
+        self.assertIn("ERROR LOCKED", out)
+        self.assertTrue(lock.exists())
+        self.assertEqual(self.needs(), [])
+        lock.unlink()
+        code, out = self.tick()
+        self.assertEqual(code, 1, out)
+        self.assertIn("ERROR WAIT_PATH", out)
+        self.assertNotIn("page", out)
+        self.assertEqual(self.needs(), [])
+        self.assertEqual(self.ledger()[-1]["outcome"], "ERROR WAIT_PATH")
+        corrected = bad.rename(drafts / "page-2.yaml")
+        self.assertEqual(self.expect("WAITING fact-drafts")["wait_files"],
+                         [str(p.relative_to(self.root)) for p in (good, corrected)])
+
+    def test_changed_config_does_not_reuse_an_old_wait_fingerprint(self):
+        self.sync_agency()
+        self.lane_on()
+        self.expect("WAITING fact-drafts")
+        tick = bridge._tick_one
+
+        def replace_after_status(tool, path, last, dry):
+            result = tick(tool, path, last, dry)
+            path.write_bytes(path.read_bytes() + b"\n")
+            return result
+
+        with patch.object(bridge, "_tick_one", replace_after_status):
+            code, out = self.tick()
+        self.assertEqual(code, 1, out)
+        self.assertIn("ERROR WAIT_PATH", out)
+        self.assertEqual(self.needs(), [])
+        self.assertEqual(self.expect("WAITING fact-drafts")["stage"], "fact-drafts")
+
+    def test_draft_wildcard_and_sources_must_stay_in_the_same_review(self):
+        self.sync_agency()
+        self.lane_on()
+        self.expect("WAITING fact-drafts")
+        other = self.b.tmp / "other"
+        other.mkdir()
+        for target in (self.out() / "facts" / "drafts", self.out() / "inputs" / "SOURCES.csv"):
+            with self.subTest(target=target.name):
+                if target.exists():
+                    target.rename(other / target.name)
+                target.symlink_to(other / target.name)
+                code, out = self.tick()
+                self.assertEqual(code, 1, out)
+                self.assertIn("ERROR WAIT_PATH", out)
+                self.assertEqual(self.needs(), [])
+                target.unlink()
+                if (other / target.name).exists():
+                    (other / target.name).rename(target)
+                self.assertEqual(self.expect("WAITING fact-drafts")["stage"], "fact-drafts")
+
+    def test_shared_rules_wait_is_local_only_and_rechecks_an_unchanged_tick(self):
+        self.sync_agency()
+        self.lane_on()
+        profile = self.root / "profiles" / (SLUG + ".json")
+        data = json.loads(profile.read_text())
+        shared = self.b.tmp / "shared policy.txt"
+        shared.write_text("sample\n")
+        data["rules_intake"]["sources"][0]["text"] = str(shared)
+        profile.write_text(json.dumps(data))
+        self.assertEqual(bridge.ac.write_config(self.root, SLUG), "CONFIG_WRITTEN")
+        self.expect("WAITING fact-drafts")
+        drafts = self.out() / "facts" / "drafts"
+        drafts.mkdir(parents=True, exist_ok=True)
+        (drafts / "a.yaml").write_text("draft\n")
+        self.assertEqual(self.mark("fact-drafts", "anthropic"), 0)
+        entry = self.expect("WAITING rules-read")
+        self.assertIn("LOCAL_REVIEW_ONLY", self.seen[-1])
+        self.assertEqual(entry["wait_files"], [])  # no partial list of the remaining inputs
+        self.assertNotIn(str(shared), json.dumps(entry))
+        # Operator changed inputs, but the old generated config and review status are still present.
+        data["rules_intake"]["sources"][0]["text"] = str(self.b.tmp / "current policy.txt")
+        profile.write_text(json.dumps(data))
+        self.verbs.clear()
+        code, out = self.tick()
+        self.assertEqual((code, self.verbs), (1, ["status"]), out)
+        self.assertIn("ERROR WAIT_PATH", out)
+        self.assertNotIn(str(shared), out)
+        self.assertEqual(self.needs(), [])
+        data["rules_intake"]["sources"][0]["text"] = str(shared)
+        profile.write_text(json.dumps(data))
+        (self.root / "inputs").mkdir(exist_ok=True)
+        for name in ("law.spec.csv", "policy.spec.csv", "law.f2map.csv"):
+            (self.root / "inputs" / name).write_text("x\n")
+        self.assertEqual(self.mark("rules-read", "anthropic"), 0)
+        self.assertEqual(shared.read_text(), "sample\n")
+        self.assertEqual(self.expect("WAITING assess")["stage"], "assess")
 
     def test_full_synthetic_handoff_to_done_through_the_cli(self):
         self.handoff()
