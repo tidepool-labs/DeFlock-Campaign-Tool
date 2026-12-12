@@ -188,7 +188,14 @@ snapshot's shared constant without rewriting applied migrations. The local D1 mi
 checks upgrade evidence and schema/index equivalence with the fresh snapshot.
 
 Other runner endpoints remain independently authenticated operations:
-`GET /api/runner/originals/{sha256}` returns bytes; `PUT /api/runner/originals/{sha256}` stores them;
+`GET /api/runner/originals/{sha256}` returns bytes. `PUT /api/runner/originals/{sha256}`
+accepts up to 128 MiB, counted as bytes arrive, including when Content-Length is absent.
+A larger body returns 413. An invalid length, interrupted body or hash mismatch returns 400.
+The Worker hashes each upload, including replays, and buffers at most one 8 MiB part
+besides the current input chunk. For larger originals it stages private R2 parts, aborts
+a pending upload on failure and completes the object only after both length and SHA-256
+match. The D1 row follows storage. A retry with the same bytes can finish that row.
+
 `PUT /api/runner/site/{version}/{path}` stages a public-site file (`version` matches
 `[a-z0-9._-]{1,64}`; `path` has plain relative segments, an allowlisted extension or
 `_headers`/`_redirects`, at most 16 MiB, and `x-object-sha256` must match its bytes). Original,
