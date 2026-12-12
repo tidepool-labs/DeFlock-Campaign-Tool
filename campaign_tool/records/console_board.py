@@ -23,7 +23,7 @@ from . import campaign_config, agency_retention, deadline_calc, denial_log, foll
 from . import console_documents as cd
 from .outcomes import release_links as _rl
 from .outcomes import timeline as _tl
-from .outcomes.reading import BANNER, esc
+from .outcomes.reading import esc
 from . import console_layout, console_followups
 from . import console_page_comparison as _pc, console_page_facts as _pf
 
