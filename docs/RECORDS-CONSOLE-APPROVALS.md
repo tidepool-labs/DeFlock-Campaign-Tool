@@ -72,8 +72,11 @@ The console has no mailbox reader. Keep these inputs and exports out of git.
   items are always checked. An unresolved digest can name the
   affected offices in `unresolved`. Keep truncated messages there until the
   full redaction-checked text is available. Unclassified arrivals block every office
-  until scoped. Missing history, an unsuccessful sync or an expired mailbox
-  timestamp withholds approval even when the records export just ran.
+  until scoped. Missing history, an unsuccessful sync or a future or missing
+  cutoff withholds approval. Measure elapsed time from the successful
+  mailbox sync. Hold after 26 hours, the [daily poll warning threshold](../deploy/records-runtime/README.md#mail-arrival),
+  including the 25-hour fall-back day and one hour of grace. A new records
+  export cannot renew the mailbox cutoff.
 * Use `submissions` for cited originals missing from Sent (same fields plus
   `cite`, with `"quoted": true` for the agency's verbatim quotation),
   `holdings` for additional reviewed file/page evidence by office (`cite`, `text`)

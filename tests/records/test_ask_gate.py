@@ -78,7 +78,10 @@ class Review(unittest.TestCase):
         self.assertTrue(gate.eligible(doc, self.row))
         self.assertIn("specificity 4/4", assessment(doc, self.row))
         self.assertNotIn("drafter", json.dumps(doc))
-        self.assertEqual(gate.result(doc, self.row, self.now + timedelta(hours=24))["verdict"], "HOLD")
+        # The afternoon export can be a few seconds beyond a 13-hour-old midnight poll.
+        afternoon = self.now + timedelta(hours=13, seconds=33)
+        self.assertEqual(gate.result(doc, self.row, afternoon)["verdict"], "SEND")
+        self.assertEqual(gate.result(doc, self.row, self.now + timedelta(hours=26, seconds=1))["verdict"], "HOLD")
         self.assertFalse(gate.eligible(doc, dict(self.row, revision=5)))
         source.ask_fallback = True
         self.assertFalse(gate.eligible(source.ask_history(), self.row))

@@ -168,7 +168,8 @@ class Ledger(unittest.TestCase):
         self.assertEqual(ledger.gaps(data, "park", self.now), [])
         self.assertTrue(ledger.gaps(data, "unlisted", self.now))
         self.assertTrue(ledger.gaps(data, "city", self.now - timedelta(seconds=1)))
-        self.assertTrue(ledger.gaps(data, "city", self.now + timedelta(days=1)))
+        self.assertFalse(ledger.gaps(data, "city", self.now + timedelta(hours=26)))
+        self.assertTrue(ledger.gaps(data, "city", self.now + timedelta(hours=26, seconds=1)))
         self.receipts.append(dict(self.receipts[-1], uid=10, sha256="1" * 64))
         self.sync["messages"] += 1
         self.sync["folders"][1]["messages"] += 1
@@ -180,6 +181,16 @@ class Ledger(unittest.TestCase):
         self.save()
         self.assertEqual(ledger.load(self.project)["agencies"]["city"]["messages"][-1]["text"], "Another release")
         self.csv("MESSAGE-INDEX.csv", [dict(self.receipts[0], uidvalidity=92)])
+        self.assertEqual(ledger.model(self.project)["state"], "unavailable")
+
+    def test_daily_cutoff_does_not_override_sync_failures_or_a_different_project(self):
+        for key, value in (("in_progress", True), ("success", False), ("failures", ["incomplete"]),
+                           ("time_utc", None), ("time_utc", self.now.replace(tzinfo=None).isoformat())):
+            with self.subTest(key=key):
+                write(self.history / "SYNC-STATUS.json", {**self.sync, key: value})
+                self.assertTrue(ledger.gaps(ledger.load(self.project), "city", self.now))
+        self.catalog["source_project_id"] = "another-project"
+        self.save()
         self.assertEqual(ledger.model(self.project)["state"], "unavailable")
 
     def test_no_fallback_on_unsafe_input(self):

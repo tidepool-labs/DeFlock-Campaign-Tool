@@ -15,6 +15,9 @@ from pathlib import Path
 from . import approval_queue as aq
 
 MODEL = "ask-ledger.json"
+# Daily mailbox poll warning in deploy/records-runtime/records-health.service.in.
+# Includes the 25-hour fall-back day plus grace. The console export has its own age.
+MAX_MAIL_AGE = timedelta(hours=26)
 HEX = re.compile(r"[0-9a-f]{64}")
 NUMBER = re.compile(r"(?m)^[ \t]*(?:\*\*)?(?:\(([0-9]{1,3})\)|([0-9]{1,3})[.):])(?:\*\*)?(?=[ \t\r\n]|$)[ \t]*")
 AMBIGUOUS = re.compile(r"(?im)^[ \t]*(?:[-*•]\s*|item\s+|#{1,6}[ \t]+)?(?:\(\d+\)|\d+[.):–—-])(?=\s)|"
@@ -61,10 +64,11 @@ def numbered(body):
 
 
 def fresh(stamp, now=None):
-    from .console_data_age import DEFAULT_STALE_HOURS
     try:
-        age = (now or datetime.now(timezone.utc)) - datetime.fromisoformat(stamp)
-        return timedelta(0) <= age <= timedelta(hours=DEFAULT_STALE_HOURS)
+        cutoff = datetime.fromisoformat(stamp)
+        current = now or datetime.now(timezone.utc)
+        return (cutoff.tzinfo is not None and current.tzinfo is not None and
+                timedelta(0) <= current.astimezone(timezone.utc) - cutoff.astimezone(timezone.utc) <= MAX_MAIL_AGE)
     except (ValueError, TypeError, OverflowError):
         return False
 
