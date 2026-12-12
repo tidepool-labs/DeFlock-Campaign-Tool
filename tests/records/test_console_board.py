@@ -191,6 +191,13 @@ class Boards(unittest.TestCase):
         self.assertIn("<h1>Harbor &lt;East&gt; &amp; Bay</h1>", page)
         self.assertIn("Requests closed", page)
         self.assertNotIn('class="task-primary"', page)
+        # Older exports may have only the ledger reference. Do not turn a
+        # missing request into a "None" link that cannot open a manual event.
+        row.update(request_id=None, ledger_request_id="case / 7")
+        self.assertIn('href="/manual-event?agency=alpha-pd&amp;request=case+%2F+7"',
+                      cb.render_agency(model, "alpha-pd"))
+        row.update(ledger_request_id=None)
+        self.assertNotIn('href="/manual-event?', cb.render_agency(model, "alpha-pd"))
 
     def test_timeline_cannot_reoffer_unverified_or_recorded_approvals(self):
         source = mock.Mock()
@@ -652,7 +659,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: unknown</p><p>Policy comparison: unknown</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "976ad9f608df1471c62aac6b0ef66dc1b130dc99a9eed5475835b54eb2651c2c", TRACKER: "f2962392355edd8758e5be0697bd45eda6b7858f11e8b8456385af4c9bf9283e"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
+        digests = {"alpha-pd": "70585356146e50be732fdb12ad2a7e6fcf0d2e1321a49a94ba70fa6868b4f236", TRACKER: "b363cf8d972212acd41f7a8c642b283ee2e63882d28c320f045d31ad71f92a7f"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)

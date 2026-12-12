@@ -55,14 +55,16 @@ body>header{padding:.55rem 1rem}body>header::before{content:none}
 body>header .notice{color:var(--cream);font-size:.7rem;letter-spacing:.015em;text-align:center}
 body>header .notice::before{content:"";display:inline-block;width:.72em;height:.62em;margin-right:.65em;
     background:var(--mint);border-radius:.12em;box-shadow:0 -.35em 0 -.14em var(--ink),0 -.4em 0 -.04em var(--mint)}
-.tabs>a,.tabs summary{gap:.45rem}.tabs svg{flex:none;color:inherit}
+.tabs{display:flex;flex-wrap:wrap}
+.tabs>a,.tabs .more{flex:1 0 18%;min-width:max-content}
+.tabs>a,.tabs summary{gap:.45rem}.tabs summary{height:100%}.tabs svg{flex:none;color:inherit}
 .tab-menu{padding:.35rem .6rem .65rem;width:min(27rem,100%)}
-.tab-menu [role=group]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.18rem}
+.tab-menu [role=group]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:.18rem}
 .tab-menu strong{grid-column:1/-1;padding:.45rem;color:var(--muted);font-size:.84rem}
 .tab-menu a{background:var(--paper);border:0;border-radius:.4rem;color:var(--ink);font-size:.94rem;
     font-weight:600;line-height:1.25;text-decoration:none;overflow-wrap:anywhere;padding:.45rem .65rem}
 .tab-menu a:hover,.tab-menu a:focus-visible{background:var(--mint)}
-main{max-width:48rem;padding-top:.95rem}
+main{max-width:48rem;padding-top:.95rem;font-size:1.0625rem}
 main h1{margin:0 0 .35rem;letter-spacing:-.025em;line-height:1.14;font-size:clamp(1.7rem,4vw,2.2rem)}
 main h2{letter-spacing:-.01em;margin:0 0 .5rem}main p{margin:.35rem 0}
 main a{display:inline-flex;align-items:center;min-width:44px;max-width:100%;margin:0;text-underline-offset:.18em}
@@ -86,8 +88,13 @@ main .task-primary:hover{background:#125653}
 .run-details[open]{padding-bottom:1rem}
 .freshness{color:var(--ink);background:#ffe4db;margin:0;padding:.6rem 1rem;border-bottom:2px solid var(--coral)}
 @media(max-width:699px){
-    .tabs>a,.tabs summary{flex-direction:column;gap:.15rem;font-size:clamp(.75rem,3.5vw,.88rem)}
-    main{padding-top:1rem}.tabs summary{padding:.3rem 0}
+    .tabs{font-size:clamp(.75rem,3.5vw,.88rem)}
+    .tabs>a,.tabs .more{flex-basis:max(18%,4.15em)}
+    .tabs>a,.tabs summary{flex-direction:column;gap:.15rem;padding-inline:.12em}
+    .tabs summary{padding-block:.3rem}
+    .tab-menu{max-height:min(60vh,calc(100dvh - 100%))}
+    main{padding-top:1rem}
+    main,.task,.task-list,.run-details{padding-inline:min(1rem,4.2vw)}
 }
 @media(min-width:700px){
     .tabs{padding-inline:max(1rem,calc((100% - 48rem)/2));margin:0 0 1rem}

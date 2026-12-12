@@ -528,7 +528,9 @@ def render_agency(model, agency):
         out.append(_agency_next(model, views))
     missing = {k: state for k, state in sources(model).items() if state["state"] != "ok"}
     if missing.keys() - {"timeline"}:
-        out.append(console_layout.sources_banner(console_layout.plain(k for k in missing if k != "timeline")))
+        unavailable = console_layout.plain(k for k in missing if k != "timeline")
+        out.append('<p class="diag" role="status">We could not load %s. Check the original records before acting.</p>'
+                   % esc(", ".join(unavailable)))
     out.append('<nav class="agency-links" aria-label="Related pages"><a href="%s">%s</a>'
                '<a href="/next-steps">Drafts and next steps</a></nav>' % (
                    esc(docs_href), "All documents" if docs_href == "/documents" else "Documents"))
@@ -537,8 +539,10 @@ def render_agency(model, agency):
                    '<p class="muted">Open a request to check the dates and sources.</p>')
     for number, v in enumerate(views, 1):
         c = v["clocks"]
+        reference = v["request_id"] or v.get("ledger_request_id")
         out.append("<details>" + _request_summary(v, number))
-        out.append('<section aria-label="Request %d"><p class="muted">Reference %s</p>' % (number, esc(v["request_id"])))
+        out.append('<section aria-label="Request %d"><p class="muted">Reference %s</p>' %
+                   (number, esc(reference or "unavailable")))
         if v["promised"]:
             out.append('<p>Dates the agency promised to reply</p><p><strong>%s</strong></p>' % esc(", ".join(v["promised"])))
         chain = v["extension_chain"]
@@ -572,7 +576,7 @@ def render_agency(model, agency):
         out.append("<h3>Stage</h3><p>%s%s</p>" % (ladder, " (closed)" if v["closed"] else ""))
         out.append("<h3>Next action</h3><p>%s: %s</p>" % (esc(v["next_action"].get("owner")), esc(v["next_action"].get("action"))))
         out.append(console_followups.render(model.get("followups"), agency, v["request_id"],
-                                             ledger_request_id=v.get("ledger_request_id")))
+                                             ledger_request_id=v.get("ledger_request_id"), request_number=number))
         out.append("</details>")
         if v["asks"]:
             out.append("<details><summary>What we asked for</summary><ul>%s</ul></details>" % "".join(
@@ -590,7 +594,9 @@ def render_agency(model, agency):
                 out.append('<li><strong>%s · %s</strong><span>%s</span><span class="muted">Source: %s</span></li>' % (
                     esc(e.get("date") or "undated"), esc(e["type"]), esc(summary), _source(e.get("source") or {}, docs_href)))
             out.append("</ol>")
-        out.append('<p><a href="/manual-event?%s">Add manual event</a></p>' % esc(urllib.parse.urlencode({"agency": agency, "request": v["request_id"]})))
+        if reference:
+            query = urllib.parse.urlencode({"agency": agency, "request": reference})
+            out.append('<p><a href="/manual-event?%s">Add manual event</a></p>' % esc(query))
         out.append("</section></details>")
     if views:
         out.append("</section>")
