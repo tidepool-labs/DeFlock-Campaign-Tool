@@ -17,9 +17,11 @@ from . import approval_queue as aq
 MODEL = "ask-ledger.json"
 HEX = re.compile(r"[0-9a-f]{64}")
 NUMBER = re.compile(r"(?m)^[ \t]*(?:\*\*)?(?:\(([0-9]{1,3})\)|([0-9]{1,3})[.):])(?:\*\*)?(?=[ \t\r\n]|$)[ \t]*")
-AMBIGUOUS = re.compile(r"(?im)^[ \t]*(?:[-*•]\s*|item\s+)?(?:\(\d+\)|\d+[.):–—-])(?=\s)|"
+AMBIGUOUS = re.compile(r"(?im)^[ \t]*(?:[-*•]\s*|item\s+|#{1,6}[ \t]+)?(?:\(\d+\)|\d+[.):–—-])(?=\s)|"
+                       r"^[ \t]*(?:\d{1,3}[.)](?=[a-z])|[ivx]{1,6}[.)][ \t]+)|"
                        r"(?:^|[.?!;]\s+)(?:\(\d+\)|\d+[.)])\s+|(?<!\w)\(\d{1,3}\)\s+\w|"
                        r"(?<!\w)1[.)]\s+[^\n]*\s2[.)]\s+\w")
+INLINE = re.compile(r"(?<!\S)([1-9][0-9]{0,2})[.)][ \t]+\w")
 QUOTE = re.compile(r"(?im)^(?:[ \t]*>|On [^\n]{1,400} wrote:|[- ]*Original Message[- ]*$|From: .+@|-- *$)")
 UNREDACTED = re.compile(r"(?i)\b(?:https?://|www\.|password|access code|verification code|one-time code)"
                         r"|\S+@\S+|\b[a-z0-9_/-]{40,}\b")
@@ -29,8 +31,8 @@ STATUS = {"Material supplied": "produced", "No records stated": "no-records",
 TABLES = {
     "MESSAGE-INDEX.csv": "folder uidvalidity uid sha256",
     "REQUEST-ANSWERS.csv": "answer_id agency request round item subject answer_type anchor_id position",
-    "RECEIVED-FILES.csv": "agency request record_id sha256 title",
-    "PAGE-LEDGER.csv": "agency request record_id sha256 page read facts",
+    "RECEIVED-FILES.csv": "agency request record_id sha256 title unit count",
+    "PAGE-LEDGER.csv": "agency request record_id sha256 page read facts unit pages_in_record",
 }
 
 
@@ -53,6 +55,7 @@ def numbered(body):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(body)
         text = body[mark.end():end].strip()
         require(text and not number.startswith("0") and (not out or int(number) == int(out[-1]["number"]) + 1))
+        require(str(int(number) + 1) not in INLINE.findall(text.partition("\n")[0]))
         out.append({"number": number, "text": text})
     return out
 
@@ -126,47 +129,59 @@ def _evidence(agencies, tables, aliases):
     files = {(r["agency"], r["request"], r["record_id"], r["sha256"]): r for r in tables["RECEIVED-FILES.csv"]}
     require(len(files) == len(tables["RECEIVED-FILES.csv"]))
     pages = {}
-    read_files = set()
+    read_units = {key: set() for key in files}
+    incomplete = set()
     for row in tables["PAGE-LEDGER.csv"]:
         key = row["agency"], row["request"], row["record_id"], row["sha256"]
         file = files.get(key)
         agency = names[row["agency"]]
-        if row["read"] != "yes" or not file or not HEX.fullmatch(row["sha256"]) or not row["page"].strip():
-            if "File coverage is incomplete" not in agency["gaps"]:
-                agency["gaps"].append("File coverage is incomplete")
+        if (not file or not HEX.fullmatch(row["sha256"]) or row["read"] != "yes" or not row["facts"].strip()
+                or not row["unit"].strip() or row["unit"] != file["unit"] or row["pages_in_record"] != file["count"]
+                or not re.fullmatch(r"[1-9][0-9]{0,6}", file["count"])
+                or not re.fullmatch(r"[1-9][0-9]{0,6}", row["page"]) or int(row["page"]) > int(file["count"])
+                or row["page"] in read_units[key]):
+            incomplete.add(row["agency"])
             continue
-        read_files.add(key)
+        read_units[key].add(row["page"])
         cite = row["record_id"] + " p." + row["page"]
         request = aliases.get(row["agency"], {}).get(row["request"], row["request"])
         pages.setdefault((row["agency"], request, row["record_id"], row["page"]), []).append(cite)
         agency["held"].append({"cite": cite, "text": file["title"] + " " + row["facts"]})
-    for key in files.keys() - read_files:
-        agency = names[key[0]]
-        if "File coverage is incomplete" not in agency["gaps"]:
-            agency["gaps"].append("File coverage is incomplete")
+    for key, units in read_units.items():
+        if not units or str(len(units)) != files[key]["count"]:
+            incomplete.add(key[0])
+    for name in incomplete:
+        names[name]["gaps"].append("File coverage is incomplete")
     answers = {}
     for row in tables["REQUEST-ANSWERS.csv"]:
         agency = names[row["agency"]]
-        key = (row["agency"], row["request"], row["round"], row["item"])
         cites = pages.get((row["agency"], row["request"], row["anchor_id"], row["position"]), [])
         status = STATUS.get(row["answer_type"], "unknown")
         verified = len(cites) == 1 and row.get("anchor_basis") not in ("Transcript", "Pending PDF")
-        if status == "pending" and not row["anchor_id"]:
-            answers.setdefault(key, []).append((status, row["answer_id"]))
-        else:
-            answers.setdefault(key, []).append((status if verified else "unknown",
-                                                row["answer_id"] + (" · " + cites[0] if verified else "")))
+        if not verified and (status != "pending" or row["anchor_id"]):
+            status = "unknown"
+        ref = row["answer_id"] + (" · " + cites[0] if verified else "")
+        items = [row["item"]]
+        span = re.fullmatch(r"([1-9]\d{0,2})\s*[-–]\s*([1-9]\d{0,2})", row["item"])
+        if span and 0 < int(span[2]) - int(span[1]) < 200:
+            items = [str(i) for i in range(int(span[1]), int(span[2]) + 1)]
+            # A grouped response cannot establish a disposition for each member.
+            if status != "pending":
+                status = "unknown"
+        for number in items:
+            key = (row["agency"], row["request"], row["round"], number)
+            answers.setdefault(key, []).append((status, ref))
         agency["subjects"].append({"cite": row["answer_id"], "text": row["subject"]})
     return answers
 
 
-def _message(agency, item, cite, sent, answers):
+def _message(agency, item, cite, kind, answers):
     day = date.fromisoformat(item["date"]).isoformat()
     text, request = item["text"], item["request"]
     require(all(isinstance(s, str) and s.strip() and not UNREDACTED.search(s) for s in (text, request, cite)))
     source = {"date": day, "request": request, "cite": cite}
-    agency["messages"].append({**source, "type": "sent" if sent else "received", "text": text})
-    if not sent:
+    agency["messages"].append({**source, "type": kind, "text": text})
+    if kind == "received":
         return
     original = QUOTE.split(text, 1)[0]
     try:
@@ -198,13 +213,9 @@ def build(sync, tables, catalog):
     require(isinstance(pending, dict))
     identities = {key: [] for key in agencies}
     missing = {key: 0 for key in agencies}
-    seen = set()
     for (folder, validity, uid), sha in sorted(by_id.items(), key=lambda pair: (pair[0][0], int(pair[0][2]))):
         if folder not in ("Sent", "INBOX"):
             continue  # a saved or discarded draft is never a sent message
-        if (folder, sha) in seen:
-            continue
-        seen.add((folder, sha))
         routes = catalog["mail"].get(sha)
         if routes is None:
             unassigned += 1
@@ -218,9 +229,10 @@ def build(sync, tables, catalog):
         require(isinstance(routes, list) and sha not in pending)  # [] is a reviewed non-case message
         for route in routes:
             identities[route["agency"]].append((folder, validity, uid, sha))
-            _message(agencies[route["agency"]], route, f"{folder}:{uid}", folder == "Sent", answers)
+            kind = "sent" if folder == "Sent" else "received"
+            _message(agencies[route["agency"]], route, f"{folder}:{uid}", kind, answers)
     for item in catalog.get("submissions", []):
-        _message(agencies[item["agency"]], item, item["cite"], True, answers)
+        _message(agencies[item["agency"]], item, item["cite"], "quoted" if item.get("quoted") is True else "submitted", answers)
     for key, agency in agencies.items():
         if missing[key]:
             agency["gaps"].append("%d messages still need reconciliation" % missing[key])

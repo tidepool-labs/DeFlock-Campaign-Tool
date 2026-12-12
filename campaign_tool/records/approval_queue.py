@@ -1093,16 +1093,18 @@ def queue_message_relink(root, run_id, draft):
     return ident, True
 
 
-def plan_received_items(doc, run_id, rows, *, signoff=draft_templates.SIGNOFF):
+def plan_received_items(doc, run_id, rows, *, signoff=draft_templates.SIGNOFF, brief=None):
     """Return (new snapshots by ID, existing count, skipped count) without I/O. ``signoff`` signs every new letter."""
     _need(isinstance(doc, dict) and doc.get("schema") == "records-received-item-v1"
           and isinstance(run_id, str) and bool(run_id) and doc.get("run_id") == run_id
           and isinstance(doc.get("items"), list), "source_invalid")
+    from . import ask_gate
     wanted, seen, skipped = {}, {}, 0
     for item in doc["items"]:
         try:
             draft_templates.validate_item(item)
-            rendered = draft_templates.render(item, signoff=signoff)
+            rendered = (None if brief is not None and ask_gate.gaps(brief, item.get("agency_id"))
+                        else draft_templates.render(item, signoff=signoff))
         except draft_templates.DraftSourceError as error:
             raise ApprovalQueueError("source_invalid") from error
         identity = _canon(item)
@@ -1146,7 +1148,8 @@ def _received_summary(root, doc, run_id, *, write):
         signoff = campaign_config.load(root).signoff
     except ValueError as error:
         raise ApprovalQueueError(campaign_config.CONFIG_ERROR) from error
-    wanted, _, skipped = plan_received_items(doc, run_id, {}, signoff=signoff)
+    from . import ask_gate
+    wanted, _, skipped = plan_received_items(doc, run_id, {}, signoff=signoff, brief=ask_gate.drafting_data(root))
     with _Store(root, write) as store:
         # No approvals directory is an empty snapshot. If the directory exists
         # without a lock, a first writer may be about to append. Don't read it

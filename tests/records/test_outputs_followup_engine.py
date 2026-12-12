@@ -45,6 +45,8 @@ def fee_item():
 class OutputsEngineTests(StageTestCase):
     def setUp(self):
         super().setUp()
+        from tests.records.test_ask_ledger import stage_brief
+        stage_brief(self, "alpha-pd", "beta-pd", "gamma-pd")
         self.root = Path(self.temp.name)
         MailBase.build_ledger(self)
         with closing(sqlite3.connect(self.portal / "portal.sqlite")) as pdb, pdb:

@@ -28,7 +28,7 @@ PAGES = {
     "/golive": b"Go-live",
     "/comparison": b"Policy comparison",
     # Navigation pages (DFS1123-2312-15): the <h1> differs from the nav label for /changes.
-    "/coverage": b"Coverage", "/facts": b"Agency fact sheets", "/changes": b"What changed",
+    "/coverage": b"Coverage", "/facts": b"Agency fact sheets", "/asks": b"Ask ledger", "/changes": b"What changed",
 }
 GOLIVE_NOTICE = b"Go-live evidence is not configured on this console."
 COMPARISON_NOTICE = b"Policy comparison: unavailable: missing. The comparison has not been written for this run yet."
@@ -224,7 +224,7 @@ class RehearseConsoleTests(unittest.TestCase):
         route that is also fixed is requested twice, or if a pinned <h1> drifts from the page itself.
         """
         nav = [path for _, path in console_pages.nav_links()]
-        self.assertTrue({"/coverage", "/facts", "/changes"} <= set(nav))
+        self.assertTrue({"/coverage", "/facts", "/asks", "/changes"} <= set(nav))
         pages = rehearse_console._pages()
         self.assertEqual(pages[:len(rehearse_console._PAGES)], list(rehearse_console._PAGES))
         routes = [route for route, _ in pages]
@@ -245,7 +245,7 @@ class RehearseConsoleTests(unittest.TestCase):
             result = rehearse_console.run(self.sandbox)
         self.assertEqual(result["codes"], [])
         self.assertEqual(seen, [*PAGES, "/send"])
-        self.assertTrue({"/coverage", "/facts", "/changes"} <= set(seen))
+        self.assertTrue({"/coverage", "/facts", "/asks", "/changes"} <= set(seen))
 
     def test_nav_c3_nav_page_without_heading_entry_cannot_be_skipped(self):
         """DFS1123-2312-15 C3: a nav-registered page with no heading entry fails the rehearsal, never skips.

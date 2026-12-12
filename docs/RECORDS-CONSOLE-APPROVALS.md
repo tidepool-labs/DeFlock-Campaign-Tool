@@ -22,14 +22,23 @@ semantic, legal or privacy acceptance. No approval publishes by itself.
 
 Start at `/asks` and the campaign's private `SOURCE-OF-TRUTH.md`. Read every
 thread for the office, including other dockets and attachments already indexed.
-Record the specific question and remaining gap in the [private brief](../templates/records-request.md).
-Keep the letter neutral. Use the [follow-up](../templates/follow-up.md) only
+Record the specific question and remaining gap in the [private brief](../templates/follow-up.md#private-drafting-brief).
+Keep the [request](../templates/follow-up.md#new-request) neutral.
+Use the [follow-up](../templates/follow-up.md#targeted-follow-up) only
 for a cited earlier item with a genuine remaining gap.
 
 Run these locally, first before drafting and then with the exact saved draft.
 The first command gives the source time, coverage gaps, questions and citations.
 The second adds overlap candidates and the digest (`basis`) for the reviewer.
-Neither command approves, places, sends or calls a model.
+Use one number per line. Cite an earlier unnumbered letter by its message
+ID. The matcher compares these letters as well as numbered items and
+ignores quoted replies. Neither command approves, places, sends or calls a model.
+
+When the project has a mail sync receipt or a draft evidence directory, new
+letter imports, queued first requests, replies, reminders and follow-ups load
+the office history and strategy before drafting or intake. Gaps hold the
+affected office. An existing draft stays readable and editable. A standalone
+template can still be explored offline. Approval always requires current evidence.
 
 ```sh
 python3 -B -m campaign_tool.records.ask_gate --project PROJECT --agency OFFICE
@@ -45,7 +54,9 @@ The console has no mailbox reader. Keep these inputs and exports out of git.
   uid and sha256), `REQUEST-ANSWERS.csv`, `RECEIVED-FILES.csv` and
   `PAGE-LEDGER.csv`. The required columns are in `ask_ledger.TABLES`.
   A partial index is cross-checked against the complete sync receipt list.
-  File and page joins require the same office, request, record and file hash.
+  File and page joins require the same office, request, record, unit and file
+  hash. Every numbered page, sheet or other unit must be present once and
+  marked read, with facts and a total matching the file inventory.
 * In `correspondence.json`, use the export's `source_project_id`, map
   `agencies` from office key to custodian name and list the offices whose
   histories were checked in `covered`. Include a new office with no mail only
@@ -56,7 +67,8 @@ The console has no mailbox reader. Keep these inputs and exports out of git.
   affected offices in `unresolved`. Unclassified arrivals block every office
   until scoped. Missing history, an unsuccessful sync or an expired mailbox
   timestamp withholds approval even when the records export just ran.
-* Use `submissions` for cited non-mail originals (same fields plus `cite`),
+* Use `submissions` for cited originals missing from Sent (same fields plus
+  `cite`, with `"quoted": true` for the agency's verbatim quotation),
   `holdings` for additional reviewed file/page evidence by office (`cite`, `text`)
   and `aliases` to map file request labels to answer IDs by custodian name.
   Map a disposition in `outcomes` by office and ask ID such as `Sent:7#4`
@@ -73,7 +85,7 @@ Only the records custodian admits an independent check to `draft-reviews.json`,
 keyed by draft ID. Never import reviewer identity from a draft. Use the real
 review reference and canonical model and family identifiers. The reviewer must
 be a different agent and model from the drafter and from a different model
-family than the approving reviewer. Example with synthetic values only
+family than the approving reviewer. The following example uses synthetic values.
 
 ```json
 {

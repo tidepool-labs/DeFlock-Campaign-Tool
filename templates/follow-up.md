@@ -1,4 +1,4 @@
-# Targeted follow-up draft
+# Agency letters for the records console
 
 ## Private drafting brief
 
@@ -8,9 +8,13 @@ After each reply, update the same strategy page with what it settled, what it
 opened and the next narrow record or reason to stop. Resolve any delivery failure,
 recent reply, open promise or missing history before proceeding.
 
-Tie each numbered FOLLOW-UP to an open question, the earlier ask ID and the
-specific remaining gap. Identify the custodian, record and date range. Exclude
-anything already supplied. Keep these notes and the campaign purpose private.
+Check other request numbers and the files and pages already held. Verify the
+receiving office from an official source. For each number, name the open
+question ID, the practice or contract term being tested, the custodian,
+date range and record type. Mark it NEW or cite an earlier ask ID and give
+the specific remaining gap for a FOLLOW-UP. Drop broad requests, repeated
+questions and items the office cannot answer. Keep the campaign purpose,
+internal citations and review fields out of the letter.
 
 Request: [ID and original date]
 Last correspondence checked: [time and source]
@@ -20,7 +24,23 @@ Evidence gap: [file/page/sheet/field]
 Requested next step: [missing exhibit, native field definition, narrow export,
 redaction basis, or rolling production date]
 
-## Letter for independent review
+## New request
+
+To: [official records custodian]
+Subject: [specific record type] held by [office], [date range]
+
+Please provide the following existing records held by [office].
+
+1. [Specific register, approval or completed report] for [defined activity] from
+   [start date] through [end date], excluding [material already received].
+
+Electronic native formats are preferred where maintained. Please identify
+omitted exhibits and any withholding basis. Please advise before incurring
+fees beyond [explicit approved cap].
+
+[requester-approved contact details]
+
+## Targeted follow-up
 
 Thank you for the response to [request ID and date]. We have [supplied material].
 Please limit this follow-up to [office] and the original scope.

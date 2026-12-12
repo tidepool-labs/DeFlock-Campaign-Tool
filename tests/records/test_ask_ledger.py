@@ -1,7 +1,9 @@
 """Shared docket, repeated item numbers, late arrivals and the console export boundary."""
 import csv
+import hashlib
 import json
 import os
+import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,6 +16,28 @@ from campaign_tool.records.console_page_asks import beside
 def write(path, data):
     path.write_text(json.dumps(data), encoding="utf-8")
     path.chmod(0o600)
+
+
+def pin_model(dest, project, now):
+    tag = hashlib.sha256((dest / console_export.MODEL_DIR / ledger.MODEL).read_bytes()).hexdigest()
+    return console_snapshot.Pin(dest, "test", aq._project_id(project), "test", now.isoformat(), tag)
+
+
+def stage_brief(case, *agencies):
+    """A real private projection for existing synthetic outputs-stage tests."""
+    demo = Ledger()
+    case.addCleanup(demo.doCleanups)
+    demo.setUp()
+    demo.catalog["source_project_id"] = aq._project_id(case.project)
+    demo.catalog["agencies"].update({name: name for name in agencies})
+    demo.catalog["covered"].extend(agencies)
+    demo.save()
+    root = ledger.directory(case.project)
+    shutil.copytree(demo.root, root)
+    write(case.mail / "SYNC-STATUS.json", demo.sync)
+    page = root / "SOURCE-OF-TRUTH.md"
+    page.write_text("".join(f"- `{key}/missing` Which items were actually produced?\n" for key in agencies))
+    page.chmod(0o600)
 
 
 class Ledger(unittest.TestCase):
@@ -38,12 +62,13 @@ class Ledger(unittest.TestCase):
                                 "a" * 64: [mail], "b" * 64: [dict(mail, round="Later", text="(4) Revised permit log")],
                                 "c" * 64: [dict(mail, date="2026-03-12", text="Released <plan> & letter")]})
         self.answer = dict(agency="City", request="A", round="Original", subject="Inspection", answer_id="R1",
-                           item="4", answer_type="Material supplied", anchor_id="F1", position="2")
-        self.unit = dict(agency="City", request="A", record_id="F1", sha256="d" * 64)
+                           item="4", answer_type="Material supplied", anchor_id="F1", position="1")
+        self.unit = dict(agency="City", request="A", record_id="F1", sha256="d" * 64, unit="PDF page")
+        self.page = dict(self.unit, page="1", read="yes", facts="internal page fact", pages_in_record="1")
         self.csv("MESSAGE-INDEX.csv", [self.receipts[0]])  # the index alone misses both later messages
         self.csv("REQUEST-ANSWERS.csv", [self.answer])
-        self.csv("RECEIVED-FILES.csv", [dict(self.unit, title="Inspection register")])
-        self.csv("PAGE-LEDGER.csv", [dict(self.unit, page="2", read="yes", facts="internal page fact")])
+        self.csv("RECEIVED-FILES.csv", [dict(self.unit, title="Inspection register", count="1")])
+        self.csv("PAGE-LEDGER.csv", [self.page])
         self.save()
 
     def save(self):
@@ -63,16 +88,17 @@ class Ledger(unittest.TestCase):
         asks = data["agencies"]["city"]["asks"]
         self.assertEqual([(a["id"], a["status"]) for a in asks],
                          [("Sent:5#4", "produced"), ("Sent:5#5", "unknown"), ("Sent:6#4", "unknown")])
-        self.assertEqual(asks[0]["refs"], ["R1 · F1 p.2"])
+        self.assertEqual(asks[0]["refs"], ["R1 · F1 p.1"])
         self.assertEqual(asks[0]["text"], "Inspection log\nand photographs")
         self.assertFalse(data["agencies"]["park"]["messages"])
-        for changes in [dict(read="no"), dict(sha256="e" * 64), dict(agency="Park"), dict(request="B")]:
-            self.csv("PAGE-LEDGER.csv", [{**self.unit, "read": "yes", "page": "2", "facts": "unread", **changes}])
+        for changes in [dict(read="no"), dict(sha256="e" * 64), dict(agency="Park"), dict(request="B"),
+                        dict(facts=""), dict(pages_in_record="3"), dict(unit="worksheet"), dict(page="0")]:
+            self.csv("PAGE-LEDGER.csv", [{**self.page, **changes}])
             city = ledger.load(self.project)["agencies"]["city"]
             self.assertEqual(city["asks"][0]["status"], "unknown")
             self.assertFalse(city["held"])
             self.assertTrue(city["gaps"])
-        self.csv("PAGE-LEDGER.csv", [dict(self.unit, page="2", read="yes", facts="internal page fact")])
+        self.csv("PAGE-LEDGER.csv", [self.page])
         self.catalog["outcomes"] = {"city": {"Sent:5#4": {"status": "denied", "cite": "INBOX:8"}}}
         self.save()
         self.assertEqual(ledger.load(self.project)["agencies"]["city"]["asks"][0]["status"], "denied")
@@ -80,11 +106,23 @@ class Ledger(unittest.TestCase):
         self.save()
         self.assertEqual(ledger.model(self.project)["state"], "unavailable")
 
+    def test_grouped_evidence_cites_every_item_without_imputing_individual_outcomes(self):
+        self.catalog["submissions"] = [dict(agency="city", request="A", date="2026-03-01", round="First",
+                                            quoted=True, cite="Letter p.2", text="1. Plan\n2. Register")]
+        self.save()
+        for label, expected in [("Response outstanding", "pending"), ("Material supplied", "unknown")]:
+            self.csv("REQUEST-ANSWERS.csv", [dict(self.answer, round="First", item="1–2", answer_type=label)])
+            city = ledger.load(self.project)["agencies"]["city"]
+            self.assertEqual(city["messages"][0]["type"], "quoted")
+            self.assertEqual([(a["status"], a["refs"]) for a in city["asks"][:2]],
+                             [(expected, ["R1 · F1 p.1"])] * 2)
+            self.assertFalse(city["asks"][2]["refs"])
+
     def test_readback_pin_and_private_export(self):
         dest = self.project.parent / "copy"
         dest.mkdir(mode=0o700)
         console_export.write_model(self.project, dest, self.now.timestamp(), {ledger.MODEL: ledger.model})
-        pin = console_snapshot.Pin(dest, "test", aq._project_id(self.project), "test", self.now.isoformat())
+        pin = pin_model(dest, self.project, self.now)
         source = console_snapshot.SnapshotSource(pin)
         row = dict(id="item", agency_id="city", request_id="new", revision=0, body="1. Draft <text>")
         page = beside(row, source.ask_history())
@@ -97,6 +135,33 @@ class Ledger(unittest.TestCase):
         other = console_snapshot.SnapshotSource(pin._replace(source_project_id="other"))
         self.assertIsNone(other.ask_history())
         self.assertIn("missing", beside(row, other.ask_history()))
+        self.assertIsNone(console_snapshot.SnapshotSource(pin._replace(ask_digest=None)).ask_history())
+        path = dest / console_export.MODEL_DIR / ledger.MODEL
+        path.write_bytes(path.read_bytes() + b" ")
+        self.assertIsNone(console_snapshot.SnapshotSource(pin).ask_history())
+
+    def test_missing_or_repeated_file_unit_does_not_clear_a_file(self):
+        self.csv("RECEIVED-FILES.csv", [dict(self.unit, title="Inspection register", count="2")])
+        one = dict(self.page, pages_in_record="2")
+        two = dict(one, page="2")
+        for units in ([one], [one, one], [one, two, two], [one, dict(two, page="3")]):
+            self.csv("PAGE-LEDGER.csv", units)
+            data = ledger.load(self.project)
+            self.assertTrue(ledger.gaps(data, "city", self.now))
+            self.assertFalse(ledger.gaps(data, "park", self.now))
+        self.csv("PAGE-LEDGER.csv", [one, two])
+        self.assertFalse(ledger.gaps(ledger.load(self.project), "city", self.now))
+
+    def test_two_actual_sends_with_the_same_content_have_separate_citations(self):
+        old = ledger.load(self.project)["agencies"]["city"]
+        self.receipts.append(dict(self.receipts[0], uid=7))
+        self.sync["messages"] += 1
+        self.sync["folders"][0]["messages"] += 1
+        self.save()
+        city = ledger.load(self.project)["agencies"]["city"]
+        self.assertNotEqual(city["coverage"], old["coverage"])
+        self.assertEqual([a["id"] for a in city["asks"] if a["number"] == "4"],
+                         ["Sent:5#4", "Sent:6#4", "Sent:7#4"])
 
     def test_missing_stale_and_new_mail(self):
         data = ledger.load(self.project)

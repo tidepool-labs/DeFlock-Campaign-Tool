@@ -638,15 +638,11 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         out.append(phone)
         if in_queue:
             out.append('<p>Nothing is sent. Check Drafts and continue after approval.</p>')
-        else:
-            out.append(ap._form("/approvals/reject", token, row["id"], "",
-                                '<label for="reason">Rejection reason</label>'
-                                '<input id="reason" name="reason" required maxlength="2000" value="%s">' % esc(
-                                    typed if field_name == "reason" else ""),
-                                "Reject with reason", back="review"))
-    if pending and not unverified and live and (not decisions or row.get("edit_pending")) and not in_queue:
+    if pending and not unverified and live and not in_queue:
         out.append(ap._form("/approvals/reject", token, row["id"], "",
-                            '<label>Rejection reason<input name="reason" required maxlength="2000"></label>',
+                            '<label for="reason">Rejection reason</label>'
+                            '<input id="reason" name="reason" required maxlength="2000" value="%s">' % esc(
+                                typed if field_name == "reason" else ""),
                             "Reject with reason", back="review"))
     if simple:
         out.append('</details>')

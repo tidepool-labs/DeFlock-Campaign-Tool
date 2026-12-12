@@ -12,6 +12,7 @@ import stat
 import sys
 import tempfile
 from tests.records.reviewed_mail import reviewed_mail
+from tests.records.test_ask_ledger import stage_brief
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -606,6 +607,7 @@ class OutputsSeamTests(StageTestCase):
             return self.stage("outputs")
 
     def test_outputs_stage_queues_pending_drafts_once(self):
+        stage_brief(self, "agency-a")
         doc = received([item(1, "extension"), item(4, "response", [finding(40)])], run_id="run-1")
         code, parsed, _ = self.seam(doc)
         self.assertEqual((code, parsed["status"]), (0, "ok"))
@@ -617,8 +619,10 @@ class OutputsSeamTests(StageTestCase):
         self.assertFalse(names & {"outbox.sqlite", "EMAIL-APPROVAL.json"})
 
     def test_missing_current_artifact_cannot_draft_from_older_run(self):
+        stage_brief(self, "agency-a")
         self.seam(received([item(1, "extension")], run_id="run-1"))
         before = len(aq.load_queue(self.project))
+        self.assertEqual(before, 1)
         other = self.project / "run-outputs" / "run-1" / "outcomes" / "received-items.json"
         other.unlink()
         code, parsed, _ = self.seam(None)

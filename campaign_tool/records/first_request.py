@@ -195,6 +195,9 @@ def main(argv=None):
         _need(not problems, "policies_invalid", f"{len(problems)} problems")
         signoff = draft_templates.SIGNOFF
         if args.queue:  # AGE-2087: a queued letter is signed with that project's campaign; invalid config refuses
+            from . import ask_gate
+            data = ask_gate.drafting_data(args.queue)
+            _need(data is None or not ask_gate.gaps(data, args.agency), "ask_history_incomplete")
             try:
                 signoff = campaign_config.load(args.queue).signoff
             except ValueError:

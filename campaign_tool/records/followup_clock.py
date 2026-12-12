@@ -474,10 +474,16 @@ def queue_followups(project, run_id):
     candidates, counts = _plan(register, settings, queue_rows, register["as_of"], waiting)
     summary.update(counts)
     have = {r["id"]: r for r in queue_rows}
+    from . import ask_gate
+    data = ask_gate.drafting_data(project) if candidates else None
     for candidate in candidates:
-        body, evidence = _render(candidate, register, run_id, signoff)
         qid = approval_queue.draft_id(candidate["item_id"], candidate["kind"])
         old = have.get(qid)
+        if data is not None and ask_gate.gaps(data, candidate["agency_key"]):
+            key = "existing" if old else "skipped_history_incomplete"
+            summary[key] = summary.get(key, 0) + 1
+            continue
+        body, evidence = _render(candidate, register, run_id, signoff)
         if old is None:  # Advice for a NEW draft only; the letter is never edited and old rows are never rescanned.
             found = followup_advisories.notes(body)
             if found:
