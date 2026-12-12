@@ -433,17 +433,32 @@ def agency_title(name, agency):
     return name
 
 
-def _agency_draft(source, model, agency):
-    """A link to the first eligible draft, {} for none, None for an unreadable queue."""
-    from . import console_page_approve, console_home
+def _agency_draft(project, source, model, agency):
+    """Return one eligible draft, a history destination, or None for an unreadable queue."""
+    from . import console_home, console_oversight, console_page_approve
     from .admin_panel import DRAFT_ID
 
     try:
-        queue = source.queue_rows()
-        rows = [r for r in queue if r["agency_id"] == agency]
-        pending = console_page_approve.pending(rows, model, datetime.now(ZoneInfo("America/Los_Angeles")).date())
+        state = console_oversight._load_queue(project, source)
+        if state["state"] != "ok":
+            return None
+        queue = state["rows"]
+        offices = state.get("mail_offices", {})
+        if not isinstance(offices, dict):
+            return None
+        rows = []
+        for row in queue:
+            # Shared requests can have a resolved office different from the
+            # filing agency. An explicitly unconfirmed office matches neither.
+            key, _ = offices.get(row["id"], (row["agency_id"], None))
+            if key == agency:
+                rows.append(row)
+        today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
+        pending = console_page_approve.pending(rows, dict(model, mail_offices=offices), today)
         if not pending:
-            return {}
+            # Draft history rejects filters absent from the queue, even for a
+            # real agency in this run's timeline.
+            return {"history": "/drafts?" + urllib.parse.urlencode({"agency": agency}) if rows else "/drafts"}
         row = pending[0]
         # Approve resolves an id across the whole queue. Never deep-link an
         # ambiguous id, even if only one of its entries is for this agency.
@@ -458,7 +473,7 @@ def _agency_draft(source, model, agency):
 def _agency_next(model, views):
     draft = model.get("agency_draft")
     link = ""
-    if draft:
+    if draft and "id" in draft:
         label = "Next for you"
         matches = [n for n, view in enumerate(views, 1)
                    if draft.get("request") and draft["request"] in (view["request_id"], view["ledger_request_id"])]
@@ -473,7 +488,7 @@ def _agency_next(model, views):
         # A timeline may predate a decision, an edit, or a delivery. Never turn
         # an old instruction into a second approval or a prompt to send again.
         label, action = "Next for you", "A draft appears in the timeline. Check its latest status first."
-        link = '<a class="task-primary" href="/drafts">Check draft history</a>'
+        link = '<a class="task-primary" href="%s">Check draft history</a>' % esc(draft.get("history", "/drafts"))
     else:
         active = [v["next_action"] for v in views if not v["closed"]]
         team = next((a for a in active if a.get("owner") == "coordinator"), None)
@@ -801,7 +816,7 @@ def serve(handler):
     today = datetime.now(timezone.utc).date()
     if parts.path == "/agency":
         if model["timeline"]["state"] == "ok":
-            model["agency_draft"] = _agency_draft(options["source"], model, agency)
+            model["agency_draft"] = _agency_draft(options["project"], options["source"], model, agency)
         model["message_links"] = tie_links(handler)
         try:  # FLK-REC-8: read-only machine reading from the selected source (pinned export or live), contained on failure
             model["followups"] = options["source"].followup_reading(options["run_id"])

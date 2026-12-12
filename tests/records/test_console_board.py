@@ -201,6 +201,7 @@ class Boards(unittest.TestCase):
 
     def test_timeline_cannot_reoffer_unverified_or_recorded_approvals(self):
         source = mock.Mock()
+        source.ask_history.return_value = None
         model = self.model()
         row = dict(id="e" * 64, agency_id="alpha-pd", request_id="R-2", status="pending", kind="reply-extension")
         for fields in (dict(approval_unverified=True), dict(pending_apply="pending apply: phone_approve"),
@@ -208,20 +209,43 @@ class Boards(unittest.TestCase):
                        dict(agency_id="other"), dict(kind="message_link")):
             with self.subTest(fields=fields):
                 source.queue_rows.return_value = [row | fields]
-                model["agency_draft"] = cb._agency_draft(source, model, "alpha-pd")
+                model["agency_draft"] = cb._agency_draft(self.project, source, model, "alpha-pd")
                 page = cb.render_agency(model, "alpha-pd")
                 self.assertNotIn("/approve?id=", page)
-                self.assertIn('href="/drafts">Check draft history', page)
+                history = "/drafts" if fields.get("agency_id") == "other" else "/drafts?agency=alpha-pd"
+                self.assertIn('href="%s">Check draft history' % history, page)
         source.queue_rows.return_value = [row | {"id": 'invalid" href="/unexpected'}]
-        self.assertIsNone(cb._agency_draft(source, model, "alpha-pd"))
+        self.assertIsNone(cb._agency_draft(self.project, source, model, "alpha-pd"))
         source.queue_rows.return_value = [row, row | {"agency_id": "other"}]
-        self.assertIsNone(cb._agency_draft(source, model, "alpha-pd"))
+        self.assertIsNone(cb._agency_draft(self.project, source, model, "alpha-pd"))
         source.queue_rows.side_effect = OSError("private error")
-        model["agency_draft"] = cb._agency_draft(source, model, "alpha-pd")
+        model["agency_draft"] = cb._agency_draft(self.project, source, model, "alpha-pd")
         page = cb.render_agency(model, "alpha-pd")
         self.assertIn("Draft status unavailable", page)
         self.assertNotIn("private error", page)
         self.assertNotIn("/approve?id=", page)
+
+    def test_agency_links_only_to_the_office_that_will_receive_the_draft(self):
+        # Home and draft history share this projection. A filing label alone
+        # must never surface another office's draft after a shared request splits.
+        from campaign_tool.records import console_oversight
+        row = dict(id="e" * 64, agency_id="filing-pd", request_id="R-2", status="pending", kind="reply-extension")
+        state = {"state": "ok", "rows": [row], "mail_offices": {row["id"]: ("alpha-pd", "Alpha Police")}}
+        model = self.model()
+        with mock.patch.object(console_oversight, "_load_queue", return_value=state):
+            def draft(agency):
+                return cb._agency_draft(self.project, None, model, agency)
+            self.assertEqual(draft("alpha-pd")["id"], row["id"])
+            self.assertEqual(draft("filing-pd"), {"history": "/drafts"})
+            row.update(status="approved")
+            self.assertEqual(draft("alpha-pd"), {"history": "/drafts?agency=alpha-pd"})
+            row.update(status="pending")
+            state["mail_offices"][row["id"]] = ("", "Unconfirmed office")
+            for key in ("alpha-pd", "filing-pd"):
+                self.assertEqual(draft(key), {"history": "/drafts"})
+            state["mail_offices"] = None
+            self.assertIsNone(draft("filing-pd"))
+            self.assertEqual(row["agency_id"], "filing-pd")
 
     def test_tier1_status_and_agency_page_clocks_and_marks(self):
         m = self.model()
@@ -382,6 +406,9 @@ class Boards(unittest.TestCase):
         status, review = get(target)
         self.assertEqual(status, 200)
         self.assertIn("New request fixture", review)
+        self.assertEqual(get("/drafts?agency=new-pd")[0], 200)
+        self.assertEqual(get("/drafts?agency=alpha-pd")[0], 400)
+        self.assertIn('href="/drafts">Check draft history', get("/agency?agency=alpha-pd")[1])
         self.assertEqual(approval_queue.load_queue(self.project), before)
 
 
