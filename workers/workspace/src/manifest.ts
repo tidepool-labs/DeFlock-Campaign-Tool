@@ -82,7 +82,9 @@ export function findingDocument(finding: FindingRow, publication: PublicationRow
   doc.summary = finding.summary;
   doc.classification = finding.classification;
   doc.confidence = finding.confidence;
-  doc.author = finding.author;
+  // The verified workspace identity stays on the review record. The public
+  // content schema requires a byline and rejects email addresses.
+  doc.author = finding.author.includes("@") ? "Author withheld" : finding.author;
   if (typeof doc.title !== "string" || !doc.title.trim()) doc.title = finding.summary;
   doc.published_at = publication.published_at;
   doc.updated_at = corrections.length ? corrections[corrections.length - 1].corrected_at : finding.updated_at;
