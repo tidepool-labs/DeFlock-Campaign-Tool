@@ -385,8 +385,8 @@ three `POST /approvals/{approve,reject,edit}` routes exist; bodies are urlencode
 read timeout. Responses are `no-store` with a strict CSP; request logging is off.
 
 `--public-origin https://admin.example.test` adds exactly one case-sensitive Host/Origin pair:
-`Host: admin.example.test` with POST `Origin: https://admin.example.test`. Loopback remains accepted,
-but the pairs cannot mix. The hostname must be lowercase DNS with at least two labels; no port,
+`Host: admin.example.test` with POST `Origin: https://admin.example.test`. Loopback GETs remain available.
+In public mode only the public pair can POST. The hostname must be lowercase DNS with at least two labels; no port,
 path, query, fragment or trailing dot is accepted. Missing or duplicate Host/POST Origin is refused.
 The bind stays literal `127.0.0.1`; `--render` ignores this flag.
 This is only safe behind Cloudflare Access with **cloudflared Access JWT validation**.
@@ -394,10 +394,10 @@ This is only safe behind Cloudflare Access with **cloudflared Access JWT validat
 non-symlink, at most 4096 bytes) JSON object with exactly `aud` (64 lowercase hex), `email` and `team_domain`
 (`<team>.cloudflareaccess.com`). Every request on the public Host must then carry one `Cf-Access-Jwt-Assertion`
 whose header is RS256 and whose `aud`, `iss`, `exp`, `iat` and `email` claims match; otherwise it gets the generic 403.
-This check does **not** verify the signature: alone it is only a tripwire against a missing or misconfigured edge, never
-authentication. Loopback requests are exempt. Never commit the real values.
-Never add an edge rule that rewrites Origin. Existing CSRF and action checks still apply.
-`--access-keys FILE` (DFB-11) adds the signature check for every POST and (D2b) every public-Host GET; see "Hosted decisions" below.
+The console also requires `--access-keys FILE` for every public origin, including read-only exports.
+It verifies the signature on every public GET and every POST. Loopback GETs are exempt.
+Keep all real values outside the repository. Preserve the original Origin header and existing CSRF and action checks.
+See “Hosted decisions” below for the file requirements.
 
 ## Static snapshot
 
@@ -650,7 +650,7 @@ entry is DEFERRED with no receipt and a rerun retries. `records decisions-apply`
 hosted admin page that takes decisions. It is the journal mode above with one more rule: **every POST must come through Cloudflare Access
 with a token whose signature the console verifies itself**, so the write path does not rest on the edge alone.
 
-- `--access-keys K` is required with `--public-origin` and `--decisions-dir` together (else `access_keys_required`, exit 2) and refused
+- `--access-keys K` is required whenever `--public-origin` is set (`access_keys_required`, exit 2) and refused
   without `--public-origin` (`access_keys_unused`). `K` is an owner-only (0600, regular, non-symlink, at most 64 KiB) copy of the team's
   Access signing keys, the JWKS document at `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` (public keys only; no secret). RSA
   keys of 2048 to 8192 bits with a unique `kid` are used; other members (`public_cert`, non-RSA keys) are ignored. A bad file stops the
@@ -662,11 +662,9 @@ with a token whose signature the console verifies itself**, so the write path do
   RS256 signature (RSASSA-PKCS1-v1_5, SHA-256, verified with the standard library against the key its `kid` names) is valid. Anything
   else, including a POST on the loopback pair, gets 403 "decisions here need the Access sign-in" before the body is read; nothing is
   journaled.
-- D2b: with `--access-keys` (also allowed on a read-only console without `--decisions-dir`), a **GET on the public Host** needs the same
-  signature-verified token, so a token with copied claims and a forged signature cannot read through a missing or misconfigured edge:
-  anything else gets the generic 403 before the export is pinned; an unusable keys copy gets 503 "Access keys unavailable: nothing was
-  shown" (a stale copy after a key rotation is a 403 until refreshed). Loopback GETs keep their current rule. Without `--access-keys`,
-  public GETs keep the claims tripwire only and rely on the edge's signature check.
+- A **GET on the public Host** needs the same signature verification, including in read-only mode.
+  The console refuses an invalid signature with 403 before opening the export. An unusable keys file yields 503.
+  A stale file after rotation can cause 403 until refreshed. Loopback GETs keep their current rule.
 - The decision's `actor` is then `<configured email> via Access` (the email the verified token carries) instead of the `--actor` label,
   in the journal entry and, after the apply, in the live project's events. The `--actor` label stays for pages only.
 - Unchanged: the CSRF, Origin and field checks; validation against the pinned snapshot; `/send` is 404; no mail-draft placement; no
@@ -676,8 +674,11 @@ with a token whose signature the console verifies itself**, so the write path do
 - The next records run applies the journal (`DECISIONS_DIR` in the `run-records.sh` render values, DFGL-16C above); the export after it
   shows the outcome.
 
-**Rollback:** start the unit without `--decisions-dir` (and without `--access-keys`). The page is then read-only again (every POST 503
-`read_only_export`); the journal and its receipts stay on disk and nothing already applied changes.
+**Returning to read-only exports**
+
+Omit `--decisions-dir`. Keep `--access-config` and `--access-keys` whenever `--public-origin` is present.
+For loopback-only use, omit all three public options. Keep the journal and its receipts on disk.
+Previously applied decisions remain in effect.
 
 
 ### Visible edits and approval (CONDRAFT-04)

@@ -1251,31 +1251,30 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._send(303, "", location="/review?id=" + urllib.parse.quote(ident) if back == "review" else back)
 
 
-def _access_cfg(public_origin, access_config):
-    """Claims config (a path or an already loaded dict); required exactly when a public origin is set."""
+def _access_cfg(public_origin, access_config, access_keys):
+    """Both public modes need claims and signature verification, including read-only exports."""
     if public_origin is None:
         if access_config is not None:
             raise PanelError("access_config_unused")
+        if access_keys is not None:
+            raise PanelError("access_keys_unused")
         return None
     if access_config is None:
         raise PanelError("access_config_required")
-    if isinstance(access_config, dict):
-        return access_config
-    try:
-        return console_access.load_config(access_config)
-    except ValueError:
-        raise PanelError("access_config_invalid") from None
-
-
-def _check_access_keys(public_origin, decisions_dir, access_keys, access_cfg):
-    """DFB-11: a decision journal behind the public origin needs the Access keys file; the file needs a public origin.
-    The file is read once here so a bad one stops the start; requests re-read it (a refresh needs no restart)."""
+    if not isinstance(access_config, dict):
+        try:
+            access_config = console_access.load_config(access_config)
+        except ValueError:
+            raise PanelError("access_config_invalid") from None
     if access_keys is None:
-        if public_origin is not None and decisions_dir is not None:
-            raise PanelError("access_keys_required")
+        raise PanelError("access_keys_required")
+    return access_config
+
+
+def _check_access_keys(access_keys, access_cfg):
+    """Check the file before listening. Requests read it again to pick up a refresh."""
+    if access_cfg is None:
         return
-    if public_origin is None:
-        raise PanelError("access_keys_unused")
     try:
         console_access.load_keys(access_keys)
     except ValueError:
@@ -1311,9 +1310,9 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
 
     export_root (DFGL-16A) with run_id "auto" serves the one real export DIR/current points at, pinned per request.
     decisions_dir (DFGL-16B, needs export_root) journals decisions there instead of refusing every POST.
-    access_keys (DFB-11, needs public_origin; required with public_origin and decisions_dir): owner-only JWKS file; every
-    POST then needs the public Host and a signature-verified Access token, whose email is the decision's actor; (D2b) every
-    GET on the public Host needs a signature-verified token too.
+    A public_origin always requires access_config and an owner-only JWKS file (access_keys).
+    Each public GET and every POST needs a verified signature. Only the public Host can POST in this mode.
+    The verified email identifies the decision's actor.
     """
     check_run_id(run_id)
     check_actor(actor)
@@ -1370,8 +1369,8 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
                 flock_store, backup_alerts_dir)
         except ValueError:
             raise PanelError("phone_enrol_dir_invalid") from None
-    access_cfg = _access_cfg(public_origin, access_config)
-    _check_access_keys(public_origin, decisions_dir, access_keys, access_cfg)
+    access_cfg = _access_cfg(public_origin, access_config, access_keys)
+    _check_access_keys(access_keys, access_cfg)
     server = http.server.HTTPServer(("127.0.0.1", port), _Handler)
     server.public_pair = public_pair
     server.access_cfg = access_cfg
@@ -1436,8 +1435,8 @@ def panel_parser():
     parser.add_argument("--access-config", metavar="FILE",
                         help="owner-only JSON {aud,email,team_domain}; required with --public-origin")
     parser.add_argument("--access-keys", metavar="FILE",
-                        help="owner-only JWKS copy of the Access signing keys; with --public-origin every POST and every "
-                             "public-Host GET needs a signature-verified Access token (required with --decisions-dir)")
+                        help="owner-only JWKS file required with --public-origin, including read-only exports. "
+                             "Every POST and every public GET requires a signature-verified Access token.")
     return parser
 
 
@@ -1498,7 +1497,7 @@ def main(argv=None):
                 console_origin.check_public_origin(args.public_origin)
             except ValueError:
                 raise PanelError("public_origin_invalid") from None
-        access = _access_cfg(args.public_origin, args.access_config)
+        access = _access_cfg(args.public_origin, args.access_config, args.access_keys)
         if args.mail_drafts_config:
             try:
                 mail_drafts.load_config(args.mail_drafts_config)
