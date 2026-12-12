@@ -188,14 +188,17 @@ class ReconcileInputTests(unittest.TestCase):
         self.pin = ae._sha((self.retained / "EXPORT.json").read_bytes())
         self.prepare()
 
-    def prepare(self, **changes):
+    def prepare(self, *, extra=None, reverse=False, **changes):
         row = dict(id=self.sha + "-1", original_sha256=self.sha, page_no=1, state="corrected", text_code=None,
                    text_truncated=False, text="private misread", corrected_text="private correction",
                    corrector_model="author", verifier_model="checker")
         row.update(changes)
+        pages = [row] if extra is None else [row, extra]
+        if reverse:
+            pages.reverse()
         name = "console-model/ocr-pages.json"
         data = json.dumps(dict(schema="records-console-model-v1", source_project_id="example", state="ok",
-                               truncated=False, rows=[row])).encode()
+                               truncated=False, rows=pages)).encode()
         (self.folder / name).write_bytes(data)
         head = json.dumps(dict(schema="records-console-export-v1", source_project_id="example",
                                run_id=tb.R2, files={name: ae._sha(data)})).encode()
@@ -267,6 +270,22 @@ class ReconcileInputTests(unittest.TestCase):
         self.target.write_bytes(self.old.replace(b"misread", b"different"))
         self.assertIn("INPUT_DRIFT", self.invoke())
         self.assertFalse(list(self.area.glob("ocr-backup-*")))
+
+    def test_an_unrelated_held_page_stays_put_and_an_ambiguous_target_cannot_advance_in_either_order(self):
+        other = "c" * 64
+        held = self.target.with_name(other + ".txt")
+        held.write_bytes(b"untouched")
+        for reverse in (False, True):
+            self.prepare(extra={"original_sha256": self.sha, "state": "pending"}, reverse=reverse)
+            self.assertIn("REFUSED", self.invoke())
+            self.assertEqual(self.target.read_bytes(), self.old)
+            self.prepare(extra={"original_sha256": other, "state": "pending"}, reverse=reverse)
+            receipt = self.invoke(0)
+            self.assertEqual(self.target.read_bytes(), self.new)
+            self.assertEqual(held.read_bytes(), b"untouched")
+            self.invoke(0, receipt["receipt"])
+            self.assertEqual(self.target.read_bytes(), self.old)
+            self.assertEqual(held.read_bytes(), b"untouched")
 
     def test_live_writers_untrusted_paths_and_a_false_conflict_do_not_touch_input(self):
         with self.lock.open() as lock:
