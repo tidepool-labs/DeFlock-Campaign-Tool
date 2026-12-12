@@ -59,6 +59,10 @@ app.post("/__fixture/:operation", async (c) => {
     return c.json({ configured: true });
   }
   if (operation === "rebuild") return c.json(await proposeRebuild(repo, organizer.email, "Repeat synthetic build"));
+  if (operation === "archive") {
+    const { row } = await repo.enqueueJob("extract", "a".repeat(64), {});
+    return c.json({ job_id: row.job_id });
+  }
   if (operation === "snapshot") {
     const objects = await c.env.PUBLIC_BUCKET.list();
     return c.json({ jobs: await repo.jobs(), actions: await repo.actions(), finding: await repo.finding(findingId),

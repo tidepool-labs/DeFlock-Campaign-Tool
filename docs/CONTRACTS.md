@@ -100,7 +100,29 @@ job, job_claim, external_action, incident, setting, run_receipt. Every row carri
  "enqueued_at": "...", "privacy_tier": "redacted_cloud | strict_local"}
 ```
 
-Runner API (workspace Worker, bearer token bound to one campaign):
+### Runner API
+
+The workspace Worker checks the runner's campaign-bound bearer before reading a request.
+The Worker counts actual bytes even when no length is supplied. Site uploads stop
+at 16 MiB. JSON uses UTF-8, at most 32 nested containers and 256 UTF-16 code units
+per key. Renewal allows 4 KiB, readiness and receipts 64 KiB, proposals and
+correspondence 512 KiB. These control messages allow 8,192 entries total across
+objects and arrays and 262,144 UTF-16 code units per string value.
+
+Results have a separate budget for digest and archive output. The wire request
+can use 6 MiB (including JSON escaping), 200,000 entries and 1,950,000 UTF-16
+code units per value. The canonical UTF-8 result and the combined job inputs,
+outputs and error each have a 1,950,000-byte budget, leaving space for D1 row
+metadata. Excess size or complexity returns 413 before application writes.
+Malformed JSON or invalid UTF-8 returns 400.
+
+On terminal result rejection (400, 413 or 422), the runner retains the complete
+private envelope with a `.rejected` suffix and logs the job ID and status. A 409
+keeps the existing `.conflict` handling. Neither counts as a successful delivery.
+The next poll can take other work, including after restart. Operators must reconcile
+the saved output against current job and claim state before recovery. The worker
+does not enqueue followups for a rejected result. Transport and configuration
+failures keep their original retry or stop behavior.
 
 - `GET /api/runner/jobs?lease=300` returns the next atomic lease or 204. Each lease increments
   `attempt`, mints an immutable random `claim_token`, and records an independent `job_claim` row.
@@ -130,8 +152,11 @@ A changed envelope on an already accepted claim returns 409 with `{"error":"resu
 Thus a retried failure from attempt 1 still acknowledges its original `queued` transition while
 attempt 2 is live or already complete. Clients need not calculate the digest themselves.
 
-Result `outputs` may include `followups: [{"kind", "idempotency_key"?, "inputs"}]`. The Worker
-considers at most 200 entries, skips unknown kinds and `send_request`, and uses the supplied
+Result `outputs` may include `followups: [{"kind", "idempotency_key"?, "inputs"}]`.
+For `done`, a list over 200 entries rejects the entire result with 413 before the
+claim, parent or queue changes. The runner retains every child and followup in
+the private `.rejected` envelope for reconciliation. For lists up to 200, the
+Worker skips unknown kinds and `send_request` and uses the supplied
 64-hex key or `sha256(kind + JSON(inputs))`. Duplicate keys return the existing job ID. Followups
 on `failed`/`blocked` are ignored. A `classify_mail` result may include
 `correspondence_update: {classification, classification_confidence, summary}`; only these fields

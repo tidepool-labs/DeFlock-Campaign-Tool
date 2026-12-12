@@ -343,6 +343,55 @@ class ResultRecoveryTests(unittest.TestCase):
         conflict, = runner.outbox.root.glob("*.conflict")
         self.assertEqual(json.loads(conflict.read_text())["status"], "done")
 
+    def test_large_archive_rejection_retains_all_children_and_allows_the_next_job(self):
+        self.ws.enqueue("extract", {"source": "archive"})
+        second = self.ws.enqueue("extract", {"source": "next"})
+        children = [{"sha256": f"{i:064x}", "name": f"sample-{i}.txt", "relation": "member", "format": "txt"}
+                    for i in range(10_000)]
+        followups = [{"kind": "extract", "inputs": {"sha256": c["sha256"], "original_name": c["name"]}}
+                     for c in children]
+        def handler(ctx):
+            return Result("done", {"children": children, "followups": followups})
+        runner = self.runner(handler=handler)
+        with patch.object(self.ws, "post_result", side_effect=WorkspaceError(413, "too large")):
+            self.assertEqual(runner.step(), "failed")
+        self.assertFalse(runner.outbox.pending())
+        saved, = runner.outbox.root.glob("*.rejected")
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        payload = json.loads(saved.read_text())
+        self.assertEqual(payload["outputs"]["children"], children)
+        self.assertEqual(payload["outputs"]["followups"], followups)
+        self.assertEqual(self.runner().step(), "done")
+        self.assertEqual([r["job_id"] for r in self.ws.results], [second["job_id"]])
+        self.assertTrue(saved.exists())
+
+    def test_rejected_replay_is_preserved_byte_for_byte_without_stalling(self):
+        self.ws.enqueue("extract", {"source": "previous"})
+        self.ws.enqueue("extract", {"source": "next"})
+        runner = self.runner()
+        with patch.object(self.ws, "post_result", side_effect=WorkspaceError(503, "offline", retryable=True)):
+            self.assertEqual(runner.step(), "backoff")
+        pending, = runner.outbox.pending()
+        content = pending.read_bytes()
+        restarted = self.runner()
+        with patch.object(self.ws, "post_result", side_effect=WorkspaceError(413, "too large")):
+            self.assertEqual(restarted.step(), "failed")
+        self.assertEqual(pending.with_suffix(".rejected").read_bytes(), content)
+        self.assertEqual(restarted.step(), "done")
+        self.assertEqual(self.handled, 2)
+
+    def test_invalid_result_is_quarantined_only_when_terminal(self):
+        runner = self.runner()
+        for index, code in enumerate((400, 422), 1):
+            self.ws.enqueue("extract", {"source": index})
+            with patch.object(self.ws, "post_result", side_effect=WorkspaceError(code, retryable=True)):
+                self.assertEqual(runner.step(), "backoff")
+            pending, = runner.outbox.pending()
+            with patch.object(self.ws, "post_result", side_effect=WorkspaceError(code)):
+                self.assertEqual(runner.step(), "failed")
+            self.assertFalse(runner.outbox.pending())
+            self.assertTrue(pending.with_suffix(".rejected").exists())
+
     def test_unacknowledged_auth_error_keeps_envelope(self):
         self.ws.enqueue("extract", {})
         runner = self.runner()

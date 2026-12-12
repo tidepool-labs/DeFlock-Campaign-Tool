@@ -323,6 +323,11 @@ def _fsync_directory(path):
         os.close(fd)
 
 
+# Only terminal, per-envelope failures leave the active queue. An outage or
+# configuration problem still needs a retry with the original request intact.
+_TERMINAL_RESULTS = {400: ".rejected", 409: ".conflict", 413: ".rejected", 422: ".rejected"}
+
+
 class ResultOutbox:
     """Persist only the result request, never job inputs or downloaded originals."""
 
@@ -388,12 +393,12 @@ class ResultOutbox:
                                                    envelope["outputs"], envelope["receipt"], envelope["error"],
                                                    claim_token=envelope["claim_token"])
             except WorkspaceError as exc:
-                if exc.status == 409:
-                    # Retain rejected evidence privately, but do not retry a
-                    # terminal conflict forever or hold up unrelated jobs.
-                    os.replace(path, path.with_suffix(".conflict"))
+                if not exc.retryable and exc.status in _TERMINAL_RESULTS:
+                    suffix = _TERMINAL_RESULTS[exc.status]
+                    os.replace(path, path.with_suffix(suffix))
                     _fsync_directory(self.root)
-                    self.log("runner.result_conflict", job_id=envelope["job_id"])
+                    event = "runner.result_conflict" if exc.status == 409 else "runner.result_rejected"
+                    self.log(event, job_id=envelope["job_id"], status=exc.status)
                 raise
             if (not isinstance(reply, dict) or reply.get("job_id") != envelope["job_id"]
                     or reply.get("state") not in ("queued", "done", "failed", "blocked")):
@@ -489,7 +494,7 @@ class Runner:
                 self.backoff = min(MAX_BACKOFF, max(self.settings.poll_interval, self.backoff * 2 or 1.0))
                 self.log("runner.backoff", seconds=self.backoff, status=exc.status)
                 return "backoff"
-            if pending and exc.status == 409:
+            if pending and exc.status in _TERMINAL_RESULTS:
                 self.log("runner.result_post_failed", status=exc.status)
                 return "failed"
             raise
@@ -504,7 +509,7 @@ class Runner:
             if exc.retryable:
                 self.backoff = min(MAX_BACKOFF, max(self.settings.poll_interval, self.backoff * 2 or 1.0))
                 return "backoff"
-            if exc.status == 409:
+            if exc.status in _TERMINAL_RESULTS:
                 return "failed"
             raise
 
