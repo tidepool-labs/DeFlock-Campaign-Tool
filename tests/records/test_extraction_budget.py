@@ -22,7 +22,9 @@ def archive_bytes(name, contents):
 def launch_with_caps(*args, **kwargs):
     """Give only the test subprocess a tighter launch environment."""
     def stricter():
-        for kind, limit in ((resource.RLIMIT_CPU, 12), (resource.RLIMIT_FSIZE, 4 * 1024**2)):
+        for kind, limit in (
+            (resource.RLIMIT_CPU, 12), (resource.RLIMIT_FSIZE, 4 * 1024**2), (resource.RLIMIT_NOFILE, 64),
+        ):
             cap = folder.inherited_limit(kind, limit)
             resource.setrlimit(kind, (cap, cap))
 
@@ -74,8 +76,8 @@ class ExtractionBudgetTests(unittest.TestCase):
         source.write_bytes(b"synthetic line")
         sha = hashlib.sha256(source.read_bytes()).hexdigest()
         limits = dict(folder.LIMITS, seconds=20.25)
-        cpu, size = resource.RLIMIT_CPU, resource.RLIMIT_FSIZE
-        parent = {kind: resource.getrlimit(kind) for kind in (cpu, size)}
+        cpu, size, files = resource.RLIMIT_CPU, resource.RLIMIT_FSIZE, resource.RLIMIT_NOFILE
+        parent = {kind: resource.getrlimit(kind) for kind in (cpu, size, files)}
         for lower in (False, True):
             with self.subTest(lower=lower):
                 out = self.f.base / str(lower)
@@ -90,6 +92,7 @@ class ExtractionBudgetTests(unittest.TestCase):
                 self.assertEqual(actual["cpu_seconds"], folder.inherited_limit(cpu, 12 if lower else 21))
                 expected = 4 * 1024**2 if lower else folder.MAX_OUTPUT_BYTES
                 self.assertEqual(actual["file_bytes"], folder.inherited_limit(size, expected))
+                self.assertEqual(actual["open_files"], folder.inherited_limit(files, 64 if lower else 1024))
                 self.assertEqual({kind: resource.getrlimit(kind) for kind in parent}, parent)
 
     def test_default_budget_stays_reusable_and_tighter_process_caps_retry_once(self):
@@ -107,10 +110,17 @@ class ExtractionBudgetTests(unittest.TestCase):
         self.assertEqual(len(attempts), 2)
         self.assertEqual(attempts[0][0], before)
         effective = json.loads(attempts[1][0])
-        for key in ("cpu_seconds", "file_bytes"):
+        for key in ("cpu_seconds", "file_bytes", "open_files"):
             self.assertEqual(effective["extraction_budget"]["limits"][key], effective["effective_limits"][key])
         for count in (1, 0):
             self.assertEqual(json.loads(self.f.cli("extract").stdout.splitlines()[-1])["processed"], count)
+
+    def test_only_a_tighter_descriptor_limit_changes_the_budget(self):
+        default = folder.extraction_budget("zip", folder.LIMITS, 0)
+        same = folder.extraction_budget("zip", dict(folder.LIMITS, open_files=1024), 0)
+        lower = folder.extraction_budget("zip", dict(folder.LIMITS, open_files=64), 0)
+        self.assertEqual(same, default)
+        self.assertEqual(lower, dict(default, limits=dict(default["limits"], open_files=64)))
 
     def test_per_file_cap_preserves_allowed_members_and_native_mail_streams(self):
         mib = 1024**2

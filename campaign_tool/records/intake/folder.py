@@ -552,7 +552,8 @@ def parser_ceilings(form, limits):
         file_bytes = max(file_bytes, min(limits["member_bytes"], limits["expanded_bytes"]))
     if form in {"eml", "msg"}:
         file_bytes = max(file_bytes, min(limits["expanded_bytes"], 512 * 1024**2))
-    return dict(cpu_seconds=max(1, math.ceil(limits["seconds"])), file_bytes=file_bytes)
+    # Match the standard systemd soft limit, including on hosts with a higher hard limit.
+    return dict(cpu_seconds=max(1, math.ceil(limits["seconds"])), file_bytes=file_bytes, open_files=1024)
 
 
 def parser_process_limits(form, limits, *, apply=False):
@@ -565,6 +566,7 @@ def parser_process_limits(form, limits, *, apply=False):
         limits,
         cpu_seconds=limit(resource.RLIMIT_CPU, caps["cpu_seconds"]),
         file_bytes=limit(resource.RLIMIT_FSIZE, caps["file_bytes"]),
+        open_files=limit(resource.RLIMIT_NOFILE, caps["open_files"]),
     )
 
 
@@ -1066,7 +1068,7 @@ def extraction_budget(form, limits, depth):
     # Keep prior completed work reusable under the default budget.
     if output_limit(limits) != MAX_OUTPUT_BYTES:
         resources["output_bytes"] = limits["output_bytes"]
-    # Default process ceilings are derived from the budget already in the fingerprint.
+    # Only stricter inherited ceilings need a distinct cache identity.
     for key, default in parser_ceilings(form, limits).items():
         if limits.get(key, default) < default:
             resources[key] = limits[key]

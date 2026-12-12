@@ -18,8 +18,8 @@ FOLDER = pathlib.Path(__file__).resolve().parents[1] / "campaign_tool/records/in
 FROZEN_AST_MINOR = (3, 12)
 # Public reference digest, split into short chunks to avoid credential-scan noise.
 FROZEN_AST_SHA256 = "".join((
-    "222b0166", "a34385d9", "d5774ee5", "02f6d96a",
-    "fa430a19", "5b1fcbfc", "d6c7edca", "cb43b252",
+    "07ac7de7", "6cf3ed70", "b4830c7e", "2c996c1a",
+    "c820da12", "c216ff38", "b00d0d17", "9b9be097",
 ))
 
 

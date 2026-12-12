@@ -191,13 +191,15 @@ complete recorded effective limits, or refresh once if those are unknown. Prior
 blobs, attempts and edges retain the existing preservation/reconciliation rules.
 The updated intake manifest pin binds this reviewed engine revision.
 
-The one-shot intake worker used by folder extraction and the runner also
-limits CPU time and individual file size. CPU seconds round the existing
+The one-shot worker for folder intake and the runner limits CPU time,
+individual file size and open file descriptors. The CPU limit rounds the
 wall timeout up to a whole second, with a minimum of one. The parent still
 enforces the wall timeout. The file limit starts at 128 MiB and allows for
 larger configured archive members and native mail streams up to the existing
 expansion limits. The combined response limit still applies separately.
-The worker never raises tighter inherited limits. Its effective CPU and file
+The worker sets its soft and hard descriptor limits to at most 1,024, the
+[standard service soft limit](https://man7.org/linux/man-pages/man5/systemd-system.conf.5.html).
+The worker never raises tighter inherited limits. All three effective
 limits appear in the attempt. Only tighter inherited limits add to the
 budget fingerprint, so the normal rollout can reuse completed work.
 An interrupted process cannot supply new units or child links. These limits
