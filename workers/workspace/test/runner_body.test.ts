@@ -87,6 +87,32 @@ describe("runner body budgets", () => {
     expect(await repo.leaseJob(60)).toBeNull();
   });
 
+  it("rejects all 201 followups before any effects and still accepts exactly 200 on the same lease", async () => {
+    const repo = await seedCampaign();
+    const { row } = await repo.enqueueJob("extract", crypto.randomUUID(), {});
+    const claim_token = await leaseExactly(row.job_id);
+    const path = "/jobs/" + row.job_id + "/result";
+    const followups = Array.from({ length: 201 }, (_, i) => ({
+      kind: "extract", inputs: { sha256: i.toString(16).padStart(64, "0") },
+    }));
+    const send = () => post(path, JSON.stringify({ claim_token, status: "done", outputs: { followups } }));
+    expect((await send()).status).toBe(413);
+    expect((await repo.job(row.job_id))?.state).toBe("leased");
+    expect(await repo.leaseJob(60)).toBeNull();
+
+    followups.pop();
+    const response = await send();
+    expect(response.status).toBe(200);
+    const accepted = await response.json() as { followups: string[] };
+    expect(new Set(accepted.followups).size).toBe(200);
+    expect(await (await send()).json()).toEqual(accepted);
+    // Verify the actual queue and leave no followups pending in the shared test database.
+    const leased = new Set<string>();
+    for (let i = 0; i < 200; i++) leased.add((await repo.leaseJob(3600))!.job_id);
+    expect(leased).toEqual(new Set(accepted.followups));
+    expect(await repo.leaseJob(60)).toBeNull();
+  }, 30_000);
+
   it("keeps the bigger structure budget specific to results", () => {
     const many = Array(200_000).fill(1);
     expect(withinJsonLimits(many)).toBe(false);

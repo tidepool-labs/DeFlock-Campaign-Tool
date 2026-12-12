@@ -19,7 +19,7 @@ import urllib.parse
 
 from runner.client import Workspace, WorkspaceError
 from runner.handlers import build_site
-from runner.loop import run_job
+from runner.loop import Result, Runner, run_job
 from tests.runner.helpers import REPO, Silent, context, settings
 
 
@@ -132,6 +132,32 @@ class BuildSiteWorkerContractTests(unittest.TestCase):
         self.assertTrue(all(action["state"] == "proposed" and action["approved_by"] is None for action in deploys))
         self.assertIsNone(snapshot["site_version"])
         return snapshot
+
+    def test_large_archive_rejection_retains_each_followup_without_worker_effects(self):
+        parent = self.bridge.fixture("archive")["job_id"]
+        children = [{"sha256": f"{i:064x}", "name": f"child-{i}.txt", "relation": "member", "format": "txt"}
+                    for i in range(2500)]
+        followups = [{"kind": "extract", "inputs": {"sha256": child["sha256"], "original_name": child["name"]}}
+                     for child in children]
+        outputs = {"children": children, "followups": followups}
+        size = len(json.dumps(outputs, separators=(",", ":")).encode())
+        self.assertGreater(size, 512 * 1024)
+        self.assertLess(size, 1_950_000)
+        log = Silent()
+        runner = Runner(self.workspace, settings(self.tmp.name), {"extract": lambda ctx: Result("done", outputs)}, log)
+        self.assertEqual(runner.step(), "failed")
+        events = [json.loads(line) for line in log.lines]
+        self.assertEqual([e["status"] for e in events if e["event"] == "runner.result_rejected"], [413])
+        self.assertFalse(runner.outbox.pending())
+        saved, = runner.outbox.root.glob("*.rejected")
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        envelope = json.loads(saved.read_text())
+        self.assertEqual(envelope["job_id"], parent)
+        self.assertEqual(envelope["outputs"]["children"], children)
+        self.assertEqual(envelope["outputs"]["followups"], followups)
+        jobs = self.bridge.fixture("snapshot")["jobs"]
+        self.assertEqual([(job["job_id"], job["state"]) for job in jobs], [(parent, "leased")])
+        self.assertIsNone(self.workspace.lease_job())
 
     def test_publish_correction_withdrawal_cross_actual_queue_and_consumer(self):
         versions = []

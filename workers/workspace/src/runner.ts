@@ -132,7 +132,9 @@ runnerApi.post("/jobs/:id/result", runnerJson(6144, "result"), async (c) => {
     result_sha256: await sha256Hex(resultJson), followups: [],
   };
   if (body.status === "done") {
-    for (const item of parseFollowups((outputs as Record<string, unknown>).followups)) {
+    const followups = parseFollowups((outputs as Record<string, unknown>).followups);
+    if (followups === null) return c.json({ error: "too many followups" }, 413);
+    for (const item of followups) {
       result.followups.push({ ...item, idempotency_key: item.idempotency_key ?? await sha256Hex(item.kind + JSON.stringify(item.inputs)) });
     }
     const patch = (outputs as Record<string, unknown>).correspondence_update as Record<string, unknown> | undefined;
@@ -154,10 +156,12 @@ runnerApi.post("/jobs/:id/result", runnerJson(6144, "result"), async (c) => {
 
 const MAX_FOLLOWUPS = 200;
 
-function parseFollowups(value: unknown): { kind: JobKind; idempotency_key: string | null; inputs: Record<string, unknown> }[] {
+function parseFollowups(value: unknown): { kind: JobKind; idempotency_key: string | null; inputs: Record<string, unknown> }[] | null {
   if (!Array.isArray(value)) return [];
+  // Never acknowledge a prefix. The runner keeps the full rejected envelope.
+  if (value.length > MAX_FOLLOWUPS) return null;
   const out: { kind: JobKind; idempotency_key: string | null; inputs: Record<string, unknown> }[] = [];
-  for (const item of value.slice(0, MAX_FOLLOWUPS)) {
+  for (const item of value) {
     if (!item || typeof item !== "object") continue;
     const kind = (item as { kind?: unknown }).kind;
     if (!JOB_KINDS.includes(kind as JobKind) || kind === "send_request") continue; // sends are never queued from runner output

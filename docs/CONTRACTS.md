@@ -152,8 +152,11 @@ A changed envelope on an already accepted claim returns 409 with `{"error":"resu
 Thus a retried failure from attempt 1 still acknowledges its original `queued` transition while
 attempt 2 is live or already complete. Clients need not calculate the digest themselves.
 
-Result `outputs` may include `followups: [{"kind", "idempotency_key"?, "inputs"}]`. The Worker
-considers at most 200 entries, skips unknown kinds and `send_request`, and uses the supplied
+Result `outputs` may include `followups: [{"kind", "idempotency_key"?, "inputs"}]`.
+For `done`, a list over 200 entries rejects the entire result with 413 before the
+claim, parent or queue changes. The runner retains every child and followup in
+the private `.rejected` envelope for reconciliation. For lists up to 200, the
+Worker skips unknown kinds and `send_request` and uses the supplied
 64-hex key or `sha256(kind + JSON(inputs))`. Duplicate keys return the existing job ID. Followups
 on `failed`/`blocked` are ignored. A `classify_mail` result may include
 `correspondence_update: {classification, classification_confidence, summary}`; only these fields
