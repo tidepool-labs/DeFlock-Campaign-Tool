@@ -116,6 +116,24 @@ class Review(unittest.TestCase):
         self.make_receipt()
         self.assertNotIn("Sent:12", self.packet["items"][0]["prior"])
 
+    def test_public_comment_stays_visible_and_cannot_hide_a_numbered_request(self):
+        def current():
+            self.save()
+            data = gate.evaluated(self.project, [])
+            return data["agencies"]["city"], gate.packet(data, self.row)["items"][0]["prior"]
+
+        entry = self.catalog["mail"]["b" * 64][0]
+        entry["text"] = "Public comment on the signed disposal register for district notebooks."
+        original, prior = current()
+        self.assertIn("Sent:6", prior)
+        entry["context_only"] = True
+        office, prior = current()
+        self.assertNotEqual(original["coverage"], office["coverage"])
+        self.assertIn(entry["text"], [m["text"] for m in office["messages"]])
+        self.assertNotIn("Sent:6", prior)
+        entry["text"] = BODY
+        self.assertIn("Sent:6#1", current()[1])
+
     def test_already_held_scope_and_substantive_second_paragraph(self):
         self.row["body"] += "\n\nAlso include the internal page fact from the inspection register."
         self.make_receipt()
@@ -128,6 +146,25 @@ class Review(unittest.TestCase):
         self.detail["exclude"] = "Exclude the internal page fact from the inspection register"
         self.make_receipt()
         self.assertEqual(self.outcome(), "SEND")
+        office = self.data["agencies"]["city"]
+        office["subjects"].append(dict(cite="R2", text="Inspection register"))
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "FIX")
+        self.detail.update(answers=["R2"])
+        self.assertEqual(self.outcome(), "FIX")
+        self.detail["reason"] = "The inspection entry does not show when disposal occurred."
+        self.assertEqual(self.outcome(), "SEND")
+        self.detail["answers"] = ["R3"]
+        self.assertEqual(self.outcome(), "FIX")
+        self.detail["answers"] = ["R2"]
+        office["messages"].append(dict(type="sent", cite="Sent:20", text="Signed disposal register"))
+        self.assertEqual(self.outcome(), "FIX")
+
+    def test_shared_custodian_and_report_are_not_a_shared_subject(self):
+        pages = [dict(cite="a", text="River Valley grant financial report"),
+                 dict(cite="b", text="River Valley network access report")]
+        self.assertEqual(gate.matches("River Valley network access report for April", pages,
+                                      office_terms=gate.terms("River Valley")), ["b"])
 
     def test_date_question_custodian_record_and_neutrality(self):
         for change in ({"from": ""}, {"through": "2025-03-31"}, {"from": "2026-02-01"},
@@ -170,6 +207,20 @@ class Review(unittest.TestCase):
         for a, b in (("Daily search log", "daily search logs"), ("MOU for use", "MOUs addressing use")):
             self.assertEqual(gate.matches(a, [dict(text=b, id="example")]), ["example"])
 
+    def test_short_dates_need_one_unambiguous_year_in_scope(self):
+        for header, date, expected in (
+                ("For 2026", "January 1 through March 31", "SEND"),
+                ("For 2025 and 2026", "January 1 through March 31", "FIX"),
+                ("For 2026", "January 1 through March 31, 2025", "FIX"),
+                ("", "January 1 through March 31", "FIX")):
+            self.row["body"] = f"{header}\n1. Signed disposal register for {date}."
+            self.make_receipt()
+            self.assertEqual(self.outcome(), expected)
+        self.row["body"] = "For the 2026 file set\n1. Signed disposal register for the March 31 release."
+        self.detail["from"] = self.detail["through"]
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "SEND")
+
     def test_intervening_reply_requires_its_own_lesson(self):
         agency = self.data["agencies"]["city"]
         agency["messages"].extend([dict(type="received", cite="INBOX:9"), dict(type="received", cite="INBOX:10")])
@@ -177,6 +228,8 @@ class Review(unittest.TestCase):
         self.assertTrue(gate.gaps(self.data, "city"))
         self.data["strategy"]["lessons"]["city"]["INBOX:9"] = ["First", "Open", "Next"]
         self.assertFalse(gate.gaps(self.data, "city"))
+        agency["messages"].insert(0, dict(type="received", cite="INBOX:11"))
+        self.assertTrue(gate.gaps(self.data, "city"))
 
     def test_changed_coverage_or_unread_strategy_withholds_approval(self):
         self.file()

@@ -59,11 +59,13 @@ def terms(text):
             for word in tokens - COMMON}
 
 
-def matches(text, candidates):
+def matches(text, candidates, *, office_terms=frozenset()):
     """Return evidence locators, never a claim that a similar record answers the question."""
     def keywords(value):
+        # Candidates already belong to this custodian. Its name in a file
+        # title and an unrelated request is not evidence of a common subject.
         return terms(" ".join(p for p in re.split(r"\n\s*\n", value)
-                              if not CLOSING.match(p.strip()) or MORE.search(p)))
+                              if not CLOSING.match(p.strip()) or MORE.search(p))) - office_terms
     words = keywords(text)
     found = []
     for candidate in candidates:
@@ -88,7 +90,7 @@ def _prior(agency):
     numbered = {a["cite"] for a in agency["asks"]}
     prior = list(agency["asks"])
     for msg in agency["messages"]:
-        if msg["type"] != "received" and msg["cite"] not in numbered:
+        if msg["type"] not in ("received", "sent context") and msg["cite"] not in numbered:
             original = ledger.QUOTE.split(msg["text"], 1)[0].strip()
             if original:
                 prior.append({"id": msg["cite"], "status": "unknown", "text": original})
@@ -101,12 +103,13 @@ def packet(data, row):
     agency = data["agencies"][key]
     asks = ledger.numbered(row["body"]) or [{"number": "letter", "text": row["body"]}]
     correspondence = _prior(agency)
+    office = terms(agency["name"])
     findings = []
     for item in asks:
         text = item["text"]
-        prior = matches(text, correspondence)
-        held = matches(text, agency["held"])
-        related = matches(text, agency["subjects"])
+        prior = matches(text, correspondence, office_terms=office)
+        held = matches(text, agency["held"], office_terms=office)
+        related = matches(text, agency["subjects"], office_terms=office)
         findings.append({"number": item["number"], "prior": prior, "held": held, "answers": related})
     return {"basis": basis(data, row, key), "agency": key, "items": findings}
 
@@ -116,14 +119,20 @@ def _meaningful(value):
 
 
 def _date(day, optional_year=False):
-    year = rf"(?:,?\s+{day.year})" + ("?" if optional_year else "")
+    year = rf"(?:,?\s+{day.year})"
+    if optional_year:
+        year = rf"(?:{year}|(?!\s*,?\s*\d{{4}}\b))"
     return rf"\b(?:{day.isoformat()}|{day.strftime('%B')}\s+0?{day.day}{year})\b"
 
 
 def _period(start, end, scope):
-    dates = _date(start)
+    # A common year may qualify shorter periods within the letter, including
+    # one dated release. Never infer the year from the clock or a different item.
+    year = start.year == end.year and set(re.findall(r"\b(?:19|20)\d\d\b", scope)) == {str(end.year)}
+    dates = _date(start, year)
     if start != end:
-        dates = _date(start, start.year == end.year) + r"(?:\s+(?:through|to|until)\s+|\s*[-–—]\s*)" + _date(end)
+        dates = (_date(start, start.year == end.year)
+                 + r"(?:\s+(?:through|to|until)\s+|\s*[-–—]\s*)" + _date(end, year))
     return start <= end and re.search(dates, scope, re.I)
 
 
@@ -151,9 +160,15 @@ def _item(item, detail, agency, questions, text, scope, body):
     verdict = detail.get("verdict")
     exclusion = detail.get("exclude")
     excludes = (_meaningful(exclusion) and exclusion in text and set(detail.get("held", [])) == set(item["held"])
-                and bool(re.search(r"\b(after|exclude|excluding|except|beyond|later than|omit)\b", exclusion, re.I)))
+                and re.search(r"\b(after|exclude|excluding|except|beyond|later than|omit|only subsequent)\b",
+                              exclusion, re.I))
     if verdict == "NEW":
-        if item["prior"] or item["answers"] or (item["held"] and not excludes):
+        # A subject such as "contract cost" can describe an older agreement
+        # expressly excluded from the request. Require the exact answer IDs
+        # and a reason. A prior ask still requires a cited follow-up.
+        distinct = (excludes and _meaningful(detail.get("reason"))
+                    and set(detail.get("answers", [])) == set(item["answers"]))
+        if item["prior"] or (item["answers"] and not distinct) or (item["held"] and not excludes):
             problems.append("overlaps earlier evidence")
     elif verdict == "FOLLOW-UP":
         earlier = next((a for a in _prior(agency) if a["id"] == detail.get("prior")), None)
@@ -225,7 +240,10 @@ def gaps(data, key, now=None):
     page = data.get("strategy", {})
     if not page.get("questions", {}).get(key):
         problems.append("Load an open question from the current strategy")
-    inbound = [m["cite"] for m in data["agencies"][key]["messages"] if m["type"] == "received"]
+    # A delayed or forwarded message can sort before a previously checked
+    # message by its authored date. Use the inbox arrival order for lessons.
+    inbound = sorted((m["cite"] for m in data["agencies"][key]["messages"] if m["type"] == "received"),
+                     key=lambda cite: int(cite.removeprefix("INBOX:")))
     lessons = page.get("lessons", {}).get(key, {})
     first = next((i for i, cite in enumerate(inbound) if cite in lessons), 0)
     if any(cite not in lessons for cite in inbound[first:]):

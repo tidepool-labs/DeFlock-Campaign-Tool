@@ -63,7 +63,11 @@ The console has no mailbox reader. Keep these inputs and exports out of git.
   after checking it across requests. Map each message sha256 in `mail` to a
   list of redaction-checked entries with `agency`, `request`, ISO `date`,
   exact `text` and, where known, the answer table's `round`. Use an empty
-  list only for confirmed non-case mail. An unresolved digest can name the
+  list only for confirmed non-case mail. Keep other correspondence with the
+  same office, even when it was excluded as a response to a records request.
+  Use `"context_only": true` only for a reviewed outgoing non-request such as
+  public comment. The letter stays in the thread and review digest. Numbered
+  items are always checked. An unresolved digest can name the
   affected offices in `unresolved`. Unclassified arrivals block every office
   until scoped. Missing history, an unsuccessful sync or an expired mailbox
   timestamp withholds approval even when the records export just ran.
@@ -107,7 +111,10 @@ family than the approving reviewer. The following example uses synthetic values.
 Include every number in order. Use `letter` for one unnumbered request.
 Use `NEW` only for distinct scope. For a narrower item touching files on
 hand, list the matched file/page citations in `held` and quote the exact
-limiting phrase from the item in `exclude`. A match is a prompt for review.
+limiting phrase from the item in `exclude`. When earlier answer subjects
+cover only excluded material, also list their exact IDs in `answers` and
+explain the distinction in `reason`. This cannot override an earlier ask.
+A match is a prompt for review.
 It cannot establish that a record answers a question. FIX or HOLD withholds
 approval. SEND only makes a fully checked revision eligible for the existing
 human decision. Save wording changes first. An edit, a changed strategy or a

@@ -180,7 +180,8 @@ def _message(agency, item, cite, kind, answers):
     text, request = item["text"], item["request"]
     require(all(isinstance(s, str) and s.strip() and not UNREDACTED.search(s) for s in (text, request, cite)))
     source = {"date": day, "request": request, "cite": cite}
-    agency["messages"].append({**source, "type": kind, "text": text})
+    message = {**source, "type": kind, "text": text}
+    agency["messages"].append(message)
     if kind == "received":
         return
     original = QUOTE.split(text, 1)[0]
@@ -189,6 +190,10 @@ def _message(agency, item, cite, kind, answers):
     except ValueError:
         agency["gaps"].append(cite + " · ambiguous numbering")
         return
+    # An office may also receive public comments. Retain them in the thread and
+    # the review digest. The label can never remove a numbered item.
+    if kind == "sent" and not items and item.get("context_only") is True:
+        message["type"] = "sent context"
     for ask in items:
         key = (agency["name"], request, item.get("round"), ask["number"])
         results = answers.get(key, [])
