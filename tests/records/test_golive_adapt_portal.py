@@ -52,7 +52,7 @@ def expected(codes=(), result="pass", raw=None, name="portal-status.json", statu
 
 class PortalRowTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=".")
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = tmp.name
 
@@ -149,7 +149,7 @@ class PortalRowTests(unittest.TestCase):
 
 class PortalCLITests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=".")
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.observed = (datetime.now(timezone.utc) - timedelta(hours=1)).replace(microsecond=0)
@@ -229,6 +229,17 @@ class PortalCLITests(unittest.TestCase):
             self.assertEqual(self.invoke(path, "--json")[0], 0)
         self.assertEqual(opened, [str(path)])
         self.assertFalse(any(name in vars(adapter) for name in ("Queue", "fetch_queue", "sqlite3", "portal")))
+
+
+class FixtureIsolationTests(unittest.TestCase):
+    def test_both_saved_queue_fixtures_use_the_test_temporary_root(self):
+        """A parallel host check compares the entire checkout before and after it runs."""
+        for case in (PortalRowTests, PortalCLITests):
+            with self.subTest(case=case.__name__):
+                fixture = case()
+                self.addCleanup(fixture.doCleanups)
+                fixture.setUp()
+                self.assertEqual(Path(fixture.tmp).resolve().parent, Path(tempfile.gettempdir()).resolve())
 
 
 if __name__ == "__main__":
