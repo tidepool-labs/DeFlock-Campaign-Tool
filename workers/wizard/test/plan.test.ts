@@ -40,10 +40,14 @@ describe("plan", () => {
     expect(entry).toMatchObject({ kind: "secret", body: { name: "ORGANIZER_EMAILS", text: s.campaign!.organizer_email } });
     expect(steps.indexOf(entry)).toBeLessThan(steps.findIndex((p) => p.id === "secret.ACCESS_AUD"));
     expect(redactStep(entry).body).toMatchObject({ text: "[redacted]" });
-    expect(JSON.stringify(redactStep(entry))).not.toContain(s.campaign!.organizer_email);
+    expect(JSON.stringify(steps.map(redactStep))).not.toContain(s.campaign!.organizer_email);
+    // Display and storage must leave the provider's in-memory request intact.
+    expect(steps.find(p => p.id === "access.policy")?.body).toMatchObject({
+      include: [{ email: { email: s.campaign!.organizer_email } }],
+    });
   });
 
-  it.each(["", "first,second@example.invalid", "first@example.invalid second@example.invalid", "{{name}}@example.invalid"])(
+  it.each(["", "first,second@example.invalid", "first;second@example.invalid", "first@example.invalid second@example.invalid", "{{name}}@example.invalid"])(
     "refuses an ambiguous organizer in a restored plan (%s)", (value) => {
       const s = fullState();
       s.campaign!.organizer_email = value;

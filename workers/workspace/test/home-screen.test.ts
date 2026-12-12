@@ -41,6 +41,19 @@ describe("organizer entry point", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it("admits another approved organizer when both lists include them and retains the first", async () => {
+    const first = "organizer@example.invalid";
+    const next = "second@example.invalid";
+    const open = async (organizers: string) => {
+      const incoming = await organizerRequest(signer, next, "/");
+      return call(incoming.request, { ...incoming.overrides, ORGANIZER_EMAILS: organizers });
+    };
+    expect((await open(first)).status).toBe(403);
+    const both = [first, next].join(", ");
+    expect((await open(both)).status).toBe(200);
+    expect((await get("/", { ORGANIZER_EMAILS: both })).status).toBe(200);
+  });
+
   it("draws four content blocks, exact gates, every named route and no private prose", async () => {
     for (const kind of KINDS) await repo.propose(kind, null, { text: "PRIVATE-PROPOSAL" }, kind, "test");
     await request("request-01", "sent", "2026-01-02");

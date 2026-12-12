@@ -123,9 +123,15 @@ approvals in AGENTS.md.
 
 The wizard seeds the workspace's private `ORGANIZER_EMAILS` setting with the
 single organizer address from campaign setup. It records the setting by name
-with a redacted value in the plan. Existing workspaces need to configure
-their approved organizers separately. Use commas or whitespace between
-addresses. Matching ignores case.
+with a redacted value in the plan. The Access policy step also masks its
+list of addresses. Existing workspaces need to configure their approved
+organizers separately.
+
+To add an organizer, the account owner must include their address in both
+the workspace Access policy and the private `ORGANIZER_EMAILS` setting.
+Keep the current organizers on both lists. Use a comma between addresses
+in the workspace setting. Matching ignores case. Confirm the new organizer
+and a current organizer can each open the workspace.
 
 Before a pilot rollout, confirm that a listed organizer can open the home
 page and `/api/me` on staging and that a signed-in account outside the list
