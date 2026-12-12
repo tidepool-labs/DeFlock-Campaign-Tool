@@ -59,6 +59,28 @@ def parser_pins():
     return expected
 
 
+def check_metadata_names(run, expected):
+    """Count installed records before pip collapses distributions with the same name."""
+    # The recipe uses a Linux venv. Read one Name header per physical record, never
+    # package descriptions or the contents of installed modules. No shell is involved.
+    code, out, _ = run([
+        "find", "/opt/campaign-tool/venv/lib", "-mindepth", "3", "-maxdepth", "4", "-type", "f",
+        "(", "-path", "*/site-packages/*.dist-info/METADATA", "-o", "-path", "*/site-packages/*.egg-info/PKG-INFO",
+        "-o", "-path", "*/site-packages/*.egg-info", ")",
+        "-exec", "grep", "-hi", "-m", "1", "^Name:", "--", "{}", "+",
+    ])
+    if code:
+        raise ValueError
+    names = []
+    for line in out.splitlines():
+        match = re.fullmatch(r"Name:\s*([A-Za-z0-9._-]+)\s*", line, re.IGNORECASE)
+        if not match:
+            raise ValueError
+        names.append(package_name(match[1]))
+    if any(names.count(name) != 1 for name in expected):
+        raise ValueError
+
+
 def parser_checks(run):
     try:
         expected = parser_pins()
@@ -66,6 +88,7 @@ def parser_checks(run):
         yield "parser lock", False, "missing or invalid requirements.lock"
         return
     try:
+        check_metadata_names(run, expected)
         code, out, _ = run([VENV_PY, "-I", "-B", "-m", "pip", "--isolated", "--disable-pip-version-check",
                             "--no-cache-dir", "list", "--local", "--no-index", "--exclude-editable", "--format=json"])
         packages = json.loads(out) if code == 0 else None

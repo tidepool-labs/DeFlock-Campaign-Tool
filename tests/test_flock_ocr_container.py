@@ -358,6 +358,7 @@ def _fake_container(overrides=None):
     table["pdftotext -v"] = (0, "", PINS["expected_versions"]["pdftotext -v"] + "\nCopyright\n")
     table["dpkg-query"] = (0, "".join(f"{n}={v}\n" for n, v in PINS["apt"].items()), "")
     table["apt-mark showhold"] = (0, "\n".join(PINS["apt"]) + "\n", "")
+    table["find"] = (0, "".join("Name: " + row["name"] + "\n" for row in _parser_packages()), "")
     table["list"] = (0, json.dumps(_parser_packages()), "")
     table["cat /opt/campaign-tool/ENGINE_COMMIT"] = (0, engine["commit"] + "\n", "")
     table["version"] = (0, json.dumps({"installation_kind": "installed_wheel", "commit": engine["commit"],
@@ -369,7 +370,7 @@ def _fake_container(overrides=None):
 
     def run(argv):
         joined = " ".join(argv)
-        for key in ("dpkg-query", "list", "version", "--doctor"):
+        for key in ("dpkg-query", "find", "list", "version", "--doctor"):
             if key in argv:
                 return table[key]
         return table.get(joined, (127, "", "not found"))
@@ -409,6 +410,49 @@ class FlockOcrVerifyTests(unittest.TestCase):
         for row in _parser_packages():
             self.assertIn(f"PASS  parser {row['name']}: {row['version']}", out.getvalue())
         self.assertNotIn("unrelated-marker", out.getvalue())
+
+    def test_real_metadata_finds_duplicate_installs_before_pip_deduplication(self):
+        # Pip still reports a single approved version in every case.
+        fake = _fake_container()
+        for target in _parser_packages():
+            for first in (True, False):
+                with self.subTest(package=target["name"], conflicting_first=first), tempfile.TemporaryDirectory() as tmp:
+                    lib = Path(tmp) / "lib"
+                    site = lib / "python3.11" / "site-packages"
+
+                    def add(name, version):
+                        directory = site / f"{name.replace('-', '_')}-{version}.dist-info"
+                        directory.mkdir(parents=True)
+                        (directory / "METADATA").write_text(
+                            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n\nName: example in prose\n"
+                        )
+
+                    def run(argv):
+                        if argv[0] != "find":
+                            return fake(argv)
+                        self.assertEqual(argv[1], "/opt/campaign-tool/venv/lib")
+                        result = subprocess.run(["find", str(lib), *argv[2:]], capture_output=True, text=True, timeout=10)
+                        return result.returncode, result.stdout, result.stderr
+
+                    def accepted():
+                        return all(ok for _, ok, _ in verify.parser_checks(run))
+
+                    if first:
+                        add(target["name"].upper(), "0.0.1")
+                    for row in _parser_packages():
+                        add(row["name"], row["version"])
+                    if not first:
+                        self.assertTrue(accepted())
+                        add(target["name"].upper(), "0.0.1")
+                    self.assertFalse(accepted())
+
+    def test_metadata_inventory_failure_or_missing_name_cannot_pass(self):
+        for response in ((1, "private-marker", ""), (0, "", ""), (0, "private-marker", "")):
+            with self.subTest(response=response[0]):
+                code, out = self.run_verify({"find": response})
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL  parser inventory", out)
+                self.assertNotIn("private-marker", out)
 
     def test_green_engine_and_doctor_cannot_mask_parser_drift(self):
         for entry in _parser_packages():
