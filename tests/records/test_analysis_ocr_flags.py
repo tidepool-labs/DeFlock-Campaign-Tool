@@ -4,9 +4,13 @@ Synthetic ledgers and analysis roots only. Building blocks come from the export,
 """
 import contextlib
 import csv
+import fcntl
 import io
 import itertools
 import json
+import os
+import subprocess
+import sys
 import unittest
 from unittest import mock
 
@@ -150,16 +154,152 @@ class PagePolicyTests(unittest.TestCase):
         self.assertEqual(export["files"]["TEXTS.csv"], ae._sha((folder / "TEXTS.csv").read_bytes()))
 
 
+class ReconcileInputTests(unittest.TestCase):
+    """A real correction to an already exported page must not become an automatic replay exception."""
+
+    def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.b = tb.AnalysisBridgeTests()
+        self.b.setUp()
+        self.addCleanup(self.b.doCleanups)
+        self.b.profile(tb.AGX)
+        self.root = self.b.root
+        self.area = self.root / ".analysis"
+        meta = FlagMetadataTests()
+        self.sha = meta.SHA
+        self.old = b"[[PAGE 1 FLAGGED]]\nprivate misread\n"
+        self.new = b"[[PAGE 1]]\nprivate correction\n"
+        for run, text, flags in ((tb.R1, self.old, '{"1":"read_with_flag"}'), (tb.R2, self.new, "{}")):
+            _, files = meta.files(flags, text=text, pages="1", run=run, agency=tb.AGX)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(bridge.receive(self.root, {run: files}))
+                self.assertEqual(bridge.sync(self.root, False), int(run == tb.R2))
+        self.assertEqual(self.b.outcomes(tb.R2, tb.AGX), ["TEXT_CONFLICT"])
+        self.inputs = self.b.inputs(tb.AGX)
+        self.target = self.inputs / "records" / (self.sha + ".txt")
+        self.marker = self.inputs.parent / ".review" / "LOCK"
+        self.marker.parent.mkdir(exist_ok=True)
+        self.lock = self.area / "analysis.lock"
+        self.lock.touch()
+        self.folder = self.b.tmp / "exports" / ("20261102T010000Z-" + tb.R2)
+        (self.folder / "console-model").mkdir(parents=True)
+        (self.b.tmp / "current").symlink_to(self.folder)
+        self.retained = self.area / "runs" / tb.R2
+        self.pin = ae._sha((self.retained / "EXPORT.json").read_bytes())
+        self.prepare()
+
+    def prepare(self, **changes):
+        row = dict(id=self.sha + "-1", original_sha256=self.sha, page_no=1, state="corrected", text_code=None,
+                   text_truncated=False, text="private misread", corrected_text="private correction",
+                   corrector_model="author", verifier_model="checker")
+        row.update(changes)
+        name = "console-model/ocr-pages.json"
+        data = json.dumps(dict(schema="records-console-model-v1", source_project_id="example", state="ok",
+                               truncated=False, rows=[row])).encode()
+        (self.folder / name).write_bytes(data)
+        head = json.dumps(dict(schema="records-console-export-v1", source_project_id="example",
+                               run_id=tb.R2, files={name: ae._sha(data)})).encode()
+        (self.folder / "EXPORT.json").write_bytes(head)
+        self.seal = ae._sha(head)
+
+    def invoke(self, expected=1, undo=None):
+        cmd = [sys.executable, "-I", "-B", tb.REPO / "deploy/records-runtime/reconcile_ocr_input.py",
+               "--root", self.root, "--slug", tb.SLUG[tb.AGX], "--original", self.sha]
+        cmd += ["--undo", undo] if undo else ["--console", self.folder, "--console-sha256", self.seal, "--analysis-sha256", self.pin]
+        done = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(done.returncode, expected, done.stdout + done.stderr)
+        self.assertFalse(done.stderr)
+        self.assertNotIn("private", done.stdout)
+        return json.loads(done.stdout) if not expected else done.stdout
+
+    def test_verified_correction_replays_once_without_mutating_exports_or_bypassing_the_flag_hold(self):
+        saved = tb.digest_tree(self.area / "runs")
+        ledger = (self.area / "analysis-ledger.jsonl").read_bytes()
+        old_sources = (self.inputs / "SOURCES.csv").read_bytes()
+        receipt = self.invoke(0)
+        self.assertEqual(receipt["state"], "REPLACED")
+        self.assertEqual(self.target.read_bytes(), self.new)
+        self.assertEqual((self.area / "analysis-ledger.jsonl").read_bytes(), ledger)
+        self.assertEqual((self.inputs / "SOURCES.csv").read_bytes(), old_sources)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.target.stat().st_mode & 0o777, 0o600)
+        self.assertIn("INPUT_DRIFT", self.invoke())
+        def flags():
+            return bridge._current_flags(self.root, tb.SLUG[tb.AGX], tb.AGX, {self.sha})[self.sha]
+
+        self.assertIsNone(flags())  # the replacement alone cannot clear the citation hold
+        self.assertEqual(self.b.sync()[0], 0)
+        self.assertEqual(flags(), frozenset())
+        self.assertEqual(self.b.sync()[0], 0)
+        self.assertEqual(self.b.outcomes(tb.R2, tb.AGX), ["TEXT_CONFLICT", "SYNCED"])
+        self.assertEqual((self.inputs / "SOURCES.csv").read_bytes().count(tb.R2.encode()), 1)
+        self.assertEqual(self.invoke(0, receipt["receipt"])["state"], "RESTORED")
+        self.assertEqual(self.target.read_bytes(), self.old)
+        self.assertIsNone(flags())
+        self.assertEqual(tb.digest_tree(self.area / "runs"), saved)
+
+    def test_mismatched_correction_review_export_and_undo_drift_refuse(self):
+        for bad in ({"verifier_model": "AUTHOR"}, {"state": "confirmed"}, {"text_truncated": True},
+                    {"page_no": 2}, {"corrected_text": "different"}, {"text": "different"}):
+            self.prepare(**bad)
+            self.invoke()
+        self.prepare()
+        self.seal = "f" * 64
+        self.assertIn("DIGEST_MISMATCH", self.invoke())
+        self.prepare()
+        self.assertEqual(self.target.read_bytes(), self.old)
+        receipt = self.invoke(0)
+        self.target.write_bytes(b"intervening edit")
+        self.assertIn("DIGEST_MISMATCH", self.invoke(undo=receipt["receipt"]))
+        self.assertEqual(self.target.read_bytes(), b"intervening edit")
+
+    def test_stale_or_mismatched_proof_never_archives_an_input(self):
+        saved = self.pin
+        self.pin = "e" * 64
+        self.assertIn("DIGEST_MISMATCH", self.invoke())
+        self.pin = saved
+        current = self.b.tmp / "current"
+        current.unlink()
+        current.symlink_to(self.b.tmp)
+        self.assertIn("OLD_EXPORT", self.invoke())
+        current.unlink()
+        current.symlink_to(self.folder)
+        self.target.write_bytes(self.old.replace(b"misread", b"different"))
+        self.assertIn("INPUT_DRIFT", self.invoke())
+        self.assertFalse(list(self.area.glob("ocr-backup-*")))
+
+    def test_live_writers_untrusted_paths_and_a_false_conflict_do_not_touch_input(self):
+        with self.lock.open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn("BlockingIOError", self.invoke())
+        self.marker.write_text("other")
+        self.assertIn("FileExistsError", self.invoke())
+        self.assertEqual(self.marker.read_text(), "other")
+        self.marker.unlink()
+        other = self.root / "separate"
+        self.target.rename(other)
+        self.target.symlink_to(other)
+        self.assertIn("UNSAFE_PATH", self.invoke())
+        self.assertTrue(self.target.is_symlink())
+        self.assertEqual(other.read_bytes(), self.old)
+        self.target.unlink()
+        other.rename(self.target)
+        bridge._log(self.root, kind="sync", run_id=tb.R2, agency_id=tb.AGX, slug=tb.SLUG[tb.AGX], outcome="SYNCED")
+        self.assertIn("NO_CONFLICT", self.invoke())
+        (self.root / "LAW.csv").touch()
+        self.assertIn("ROOT_REFUSED", self.invoke())
+        self.assertEqual(self.target.read_bytes(), self.old)
+
+
 class FlagMetadataTests(unittest.TestCase):
     """Receipt accepts exactly the legacy header or the legacy header plus a closed, hash-bound page_flags."""
     SHA = "a" * 64
     TEXT = b"[[PAGE 1]]\nOne\n[[PAGE 2 FLAGGED]]\nTwo\n"
 
-    def files(self, flags='{"2":"read_with_flag"}', header=None, text=None, pages="2", extra=""):
+    def files(self, flags='{"2":"read_with_flag"}', header=None, text=None, pages="2", extra="", *, run=tb.R1, agency="ag"):
         text = self.TEXT if text is None else text
-        run = tb.R1
         header = header or ",".join(ae.FLAG_COLUMNS)
-        row = [self.SHA, "ag", "rq", pages, ae._sha(text), "exported", "", "", flags]
+        row = [self.SHA, agency, "rq", pages, ae._sha(text), "exported", "", "", flags]
         sink = io.StringIO()
         writer = csv.writer(sink, lineterminator="\n")
         writer.writerow(header.split(","))
