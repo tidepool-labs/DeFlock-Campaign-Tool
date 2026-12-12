@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import console_board as cb, console_oversight as co, console_outstanding, console_standing, mail_send, public_packets
 from .outcomes.reading import BANNER, esc
-from . import approval_anchor_status, ask_ledger, console_calendar, console_layout, console_not_working, console_snapshot, followup_clock, site_prs
+from . import approval_anchor_status, console_calendar, console_layout, console_not_working, console_snapshot, followup_clock, site_prs
 
 GROUPS = ("request", "follow-up", "send", "site-update", "social-post", "status-line", "packet")
 LABELS = ("Requests", "Follow-ups", "Sends", "Site updates", "Social posts", "Status lines", "Packets")
@@ -101,7 +101,7 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
     except (OSError, ValueError, KeyError, TypeError):
         model["packets"] = co._unavailable("packets_unreadable")
     model["sends"] = console_calendar.sends_model(source, send_config)
-    model["mail_offices"] = ask_ledger.mail_offices(source, model["queue"].get("rows", []))
+    model["mail_offices"] = model["queue"].get("mail_offices", {})
     model["review_context"] = {r["id"]: source.review_context(r["id"])
                                for r in model["queue"].get("rows", [])}
     return model
@@ -372,7 +372,7 @@ def _pending_drafts(queue):
     try:
         if queue.get("state") != "ok":
             return None
-        return str(sum(row["state"] == "pending" for row in console_page_drafts._project(queue["rows"])))
+        return str(sum(row["state"] == "pending" for row in console_page_drafts._project(queue)))
     except (TypeError, KeyError, ValueError, AttributeError):
         return None
 
@@ -490,7 +490,7 @@ def render_home(model, token):
             context = mail_preview.context_html(model.get("review_context", {}).get(row["id"]))
             if context:
                 what += '<details><summary>Review details</summary>%s</details>' % context
-        office = model.get("mail_offices", {}).get(row["id"]) if row["source"] == "queue" else None
+        office = model.get("mail_offices", {}).get(row["id"]) if row["source"] in ("queue", "sends") else None
         name = (office and office[1]) or agency_names.get(row['agency'], row['agency']) or 'Agency not identified'
         agency = '<a href="/agency?agency=%s">%s</a>' % (
             esc(urllib.parse.quote(row["agency"] or "", safe="")), esc(name)) if row['agency'] else esc(name)

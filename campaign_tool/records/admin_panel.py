@@ -22,7 +22,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, mail_drafts, mail_send, run_report, schedule, site_prs
-from . import ask_gate, console_origin, console_automation
+from . import ask_gate, ask_ledger, console_origin, console_automation
 from . import console_access, console_export, console_journal, console_layout, console_review, console_settings, console_snapshot
 from . import console_data_age, console_pages, console_phone, console_phone_enrol
 from .ledger import store
@@ -246,9 +246,11 @@ def _load_queue(project, source=None):
     except OSError:
         return _diag("queue_io")
     drafts = []
-    history = source.ask_history() if any(r["kind"] in ask_gate.MAIL and r["status"] == "pending" for r in rows) else None
+    history = source.ask_history() if any(r["kind"] in ask_gate.MAIL for r in rows) else None
     for row in rows:
         row = dict(row)
+        if history and row["kind"] in ask_gate.MAIL:
+            row["office_name"] = ask_ledger.display_office(history, row)[1]
         row["payload"] = None
         row["review_context"] = source.review_context(row["id"])
         if row["status"] == "pending" and ask_gate.eligible(history, row):
@@ -656,7 +658,7 @@ def _drafts_section(model, token):
     for d in q["drafts"][:ROW_LIMIT]:
         i = esc(d["id"])
         out.append('<article class="draft" aria-label="Draft %s"><h3>%s draft for %s</h3>' % (
-            i[:12], esc(d["kind"]), esc(d["agency_id"])))
+            i[:12], esc(d["kind"]), esc(d.get("office_name") or d["agency_id"])))
         out.append("<dl><dt>Status</dt><dd>%s (revision %s)</dd><dt>Audit</dt><dd>last action by %s at %s; created %s"
                    "</dd><dt>Item / request / run</dt><dd>%s / %s / %s</dd>" % (
                        esc(d["status"] + (" (%s)" % d["pending_apply"] if d.get("pending_apply") else "")),

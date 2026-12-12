@@ -93,8 +93,9 @@ The console has no mailbox reader. Keep these inputs and exports out of git.
   to a `status` and inbound `cite` on that request. Ambiguity stays unknown.
   If a request spans offices, `custodians` can bind a draft ID to its
   `agency` and the canonical digest of its exact `envelope`. The draft calendar,
-  queue order and Home card use that office's clock. A mismatched envelope
-  leaves the office and deadline unconfirmed. The queue filing key stays intact.
+  queue order and Home card use that office’s clock. Draft history, its agency
+  filter and the receipt after approval retain the same recipient. A mismatched
+  envelope leaves the office and deadline unconfirmed. The filing key stays intact.
 * Project the current strategy page from the one maintained source. Use a line
   like ``- `office/timing` Which dated register documents actual disposal?``
   for each open question. After a reply add a line like

@@ -69,7 +69,7 @@ def inbound(row, model):
     return out + '</section>'
 
 
-def receipt(source, row):
+def receipt(source, row, office=None):
     if row.get('approval_unverified'):
         return 'Approval recorded. It still needs verification.'
     if row['status'] != 'approved':
@@ -87,7 +87,7 @@ def receipt(source, row):
     except ERRORS:
         return 'Approved. We could not confirm Drafts placement.'
     if placements and placements[-1] in ('placed', 'found_existing'):
-        return 'In Drafts ✓ %s / %s (as of the last check).' % (row['agency_id'], row['request_id'])
+        return 'In Drafts ✓ %s / %s (as of the last check).' % (office or row['agency_id'], row['request_id'])
     reason = {'failed': 'placement failed', 'refused': 'placement was refused',
               'superseded': 'the mailbox copy was superseded'}.get(placements[-1] if placements else '',
                                                                  'no placement has been confirmed')
@@ -110,10 +110,13 @@ def serve(handler):
         rows = {row['id']: row for row in source.queue_rows()}
         if field == 'done' and (ident not in rows or rows[ident]['kind'] not in MAIL_KINDS):
             return handler._fail(404) or True
-        note = '<p class="draft" role="status">%s</p>' % esc(receipt(source, rows[ident])) if field == 'done' else ''
         model = (console_board.load(options['project'], options['run_id']) if options['run_id'] else
                  {'timeline': {}, 'received': {}})
         model['mail_offices'] = ask_ledger.mail_offices(source, rows.values())
+        note = ''
+        if field == 'done':
+            _, office = model['mail_offices'].get(ident, (None, None))
+            note = '<p class="draft" role="status">%s</p>' % esc(receipt(source, rows[ident], office))
         queue = pending(rows.values(), model, datetime.now(ZoneInfo('America/Los_Angeles')).date())
         ids = [row['id'] for row in queue]
         if field == 'id' and ident not in ids:

@@ -32,8 +32,9 @@ def _time(value):
         return None, "unknown"
 
 
-def _project(rows):
+def _project(queue):
     from .console_home import PLAIN_KINDS
+    rows, offices = queue["rows"], queue.get("mail_offices", {})
     if not isinstance(rows, list):
         raise TypeError("queue rows")
     out = []
@@ -42,8 +43,9 @@ def _project(rows):
             raise TypeError("queue row")
         _, made = _time(row.get("created_at"))
         changed_at, changed = _time(row.get("updated_at"))
+        agency, name = offices.get(row["id"], (row["agency_id"], None))
         out.append({"id": row["id"], "state": row["status"], "kind": row["kind"], "what": PLAIN_KINDS.get(row["kind"], row["kind"]),
-                    "agency": row["agency_id"], "request": row["request_id"], "revision": row["revision"],
+                    "agency": agency, "name": name or agency, "request": row["request_id"], "revision": row["revision"],
                     "created": made, "changed": changed, "changed_at": changed_at})
     return sorted(out, key=lambda r: (r["changed_at"] is None, -(r["changed_at"] or 0), r["id"]))
 
@@ -55,7 +57,7 @@ def _queue(options):
         state = co._load_queue(options["project"], options["source"])
         if state["state"] != "ok":
             return None, state.get("code")
-        return _project(state["rows"]), None
+        return _project(state), None
     except (approval_queue.ApprovalQueueError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return None, "queue_invalid"
 
@@ -109,7 +111,7 @@ def render(rows, code, found):
         out.append('<table><thead><tr>' + "".join('<th scope="col">%s</th>' % h for h in (
             "State", "What", "Agency", "Request", "Created (Pacific)", "Last changed (Pacific)", "Revision", "Open")) + "</tr></thead><tbody>")
         for r in shown:
-            cells = [esc(r["state"]), esc(r["what"]), esc(r["agency"]), esc(r["request"]), esc(r["created"]), esc(r["changed"]),
+            cells = [esc(r["state"]), esc(r["what"]), esc(r["name"]), esc(r["request"]), esc(r["created"]), esc(r["changed"]),
                      str(r["revision"]), '<a href="%s">Review</a>' % esc("/review?id=" + urllib.parse.quote(r["id"], safe=""))]
             out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells))
         out.append("</tbody></table>")

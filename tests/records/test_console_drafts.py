@@ -6,6 +6,7 @@ from html import unescape
 from urllib.parse import urlencode
 
 from campaign_tool.records import admin_panel as ap, approval_queue as aq, console_page_drafts as drafts, draft_templates
+from campaign_tool.records import ask_ledger, console_oversight, console_page_approve
 from campaign_tool.records.console_home import PLAIN_KINDS
 from tests.records.test_admin_panel import AS_OF, Http
 from tests.records.test_console_model import RUN
@@ -25,6 +26,9 @@ class Source:
         if self.error:
             raise self.error
         return self.rows
+
+    def ask_history(self):
+        return None
 
 
 class Handler:
@@ -64,6 +68,34 @@ def table(page):
 
 
 class DraftHistory(unittest.TestCase):
+    def test_shared_request_keeps_recipient_after_approval_without_rewriting_the_filing(self):
+        envelope = {"to": "works@example.test"}
+        row = dict(synthetic()[0], status="approved", kind=aq.CORRESPONDENCE, evidence={"envelope": envelope},
+                   created_at=None)
+        source = Source([row])
+        choice = {"agency": "public-works", "envelope": ask_ledger.digest(envelope)}
+        source.ask_history = lambda: {"custodians": {row["id"]: choice},
+                                      "agencies": {"public-works": {"name": "Public Works"}}}
+        source.send_results = lambda: []
+        source.mail_drafts = lambda: [dict(queue_id=row["id"], revision=row["revision"], state="placed")]
+        for target, label in ((envelope, "Public Works"), ({"to": "changed@example.test"}, "Unconfirmed office")):
+            row["evidence"]["envelope"] = target
+            status, page = get(source)
+            self.assertEqual((status, table(page)[0][2]), (200, label))
+            handler = Handler("/approve?done=" + row["id"], source)
+            handler.options["run_id"] = None
+            console_page_approve.serve(handler)
+            self.assertIn("In Drafts ✓ " + label, handler.sent[1])
+            for view in (page, handler.sent[1]):
+                self.assertNotIn("example.test", view)
+                self.assertNotIn("alpha-pd", view)
+        row["evidence"]["envelope"] = envelope
+        self.assertEqual(get(source, "/drafts?agency=public-works")[0], 200)
+        row["status"] = "pending"
+        model = {"queue": console_oversight._load_queue("unused", source), "now": None}
+        self.assertEqual(console_oversight.pending_approvals(model)[0]["agency"], "Public Works")
+        self.assertEqual(row["agency_id"], "alpha-pd")
+
     def test_drafts_history_includes_terminal_rows_without_private_fields(self):
         # Contract: every row the reader returns is listed, newest change first, metadata only. A pending-only
         # cut, a guessed "sent" label, a raw kind code or a leaked body/actor/signature fails here.

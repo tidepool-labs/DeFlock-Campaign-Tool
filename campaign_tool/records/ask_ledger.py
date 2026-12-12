@@ -312,7 +312,7 @@ def display_office(data, row):
 
 def mail_offices(source, rows):
     from .ask_gate import MAIL
-    drafts = [r for r in rows if r["kind"] in MAIL and r["status"] == "pending"]
+    drafts = [r for r in rows if r["kind"] in MAIL]
     data = source.ask_history() if drafts else None
     return {r["id"]: display_office(data, r) for r in drafts} if data else {}
 
