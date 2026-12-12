@@ -1,4 +1,4 @@
-"""extract: run the sandboxed intake worker on one original and store its text.
+"""extract: run the resource-limited intake worker on one original and store its text.
 
 Reuses ``campaign_tool.records.intake.folder``'s ``_worker`` subprocess
 (resource limits, zip/docx/xlsx safety checks, pypdf/openpyxl parsers) with
@@ -18,19 +18,15 @@ from . import idempotency_key
 MEDIA_TYPE_UNITS = "application/x-ndjson"
 
 
-def extractor_label(form):
-    if form == "pdf":
-        try:
-            import pypdf
-            return "pypdf " + pypdf.__version__
-        except ImportError:
-            return "pypdf (missing)"
-    if form == "xlsx":
-        try:
-            import openpyxl
-            return "openpyxl " + openpyxl.__version__
-        except ImportError:
-            return "openpyxl (missing)"
+def extractor_label(form, digest):
+    name = folder.PARSER_LIBRARIES.get(form)
+    if name:
+        observed = digest.get("parser")
+        if digest.get("stage") in ("complete", "partial") and isinstance(observed, dict):
+            receipt = folder.parser_receipt(form, observed.get("version"))
+            if receipt and receipt == observed:
+                return name + " " + receipt["version"]
+        return name + " (unreported)"
     return {"eml": "eml", "docx": "docx-xml", "zip": "zip", "csv": "csv", "tsv": "csv"}.get(form, "text" if form in {"txt", "md", "json", "jsonl", "xml", "html", "htm", "log", "rst", "yaml", "yml"} else form)
 
 
@@ -65,7 +61,7 @@ def row_fields(form, digest):
         page_count = counts.get("workbook_sheet")
     codes = sorted({issue.get("code", "") for issue in digest.get("issues", []) if issue.get("code")})
     return {"status": status, "page_count": page_count, "pages_with_text": pages_with_text,
-            "extractor": extractor_label(form), "notes": "; ".join(codes)[:1000] or None, "units": counts.get("units", 0)}
+            "extractor": extractor_label(form, digest), "notes": "; ".join(codes)[:1000] or None, "units": counts.get("units", 0)}
 
 
 def run(ctx):

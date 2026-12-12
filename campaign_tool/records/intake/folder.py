@@ -25,6 +25,7 @@ LIMITS = dict(
 MAX_OUTPUT_BYTES = 128 * 1024**2
 OUTPUT_LIMIT = "worker_output_limit"
 OUTPUT_LIMIT_EXIT = 73
+PARSER_LIBRARIES = {"pdf": "pypdf", "xlsx": "openpyxl"}
 SKIP_DIRS = {
     ".git",
     "node_modules",
@@ -558,6 +559,14 @@ def response_bytes(dest):
     return sum(path.stat().st_size for path in files if path.exists())
 
 
+def parser_receipt(form, version):
+    """Bound the worker's optional library metadata at both ends of the handoff."""
+    name = PARSER_LIBRARIES.get(form)
+    if name and isinstance(version, str) and re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}", version):
+        return {"name": name, "version": version}
+    return None
+
+
 def worker(src, sha, form, dest, out, limits, depth, config=None):
     config = config if config is not None else load_config()
     import resource
@@ -567,6 +576,7 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
     stats = collections.Counter()
     issues = []
     children = []
+    parser = None
     stage = "complete"
     blocked = (
         json.loads((out / "scope-excluded-hashes.json").read_text())
@@ -647,9 +657,10 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
         if hashlib.sha256(raw).hexdigest() != sha:
             raise ValueError("source_hash_mismatch; re-inventory required")
         if form == "pdf":
-            from pypdf import PdfReader
+            import pypdf
 
-            pdf = PdfReader(io.BytesIO(raw), strict=False)
+            parser = parser_receipt(form, getattr(pypdf, "__version__", None))
+            pdf = pypdf.PdfReader(io.BytesIO(raw), strict=False)
             if pdf.is_encrypted:
                 if not pdf.decrypt(""):
                     raise ValueError("encrypted_pdf_requires_user_password; no credentials attempted")
@@ -825,8 +836,9 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
                 if any(n.startswith("word/media/") or n.startswith("word/embeddings/") for n in names):
                     issue("docx_media_or_embeddings_not_visually_reviewed")
         elif form == "xlsx":
-            from openpyxl import load_workbook
+            import openpyxl
 
+            parser = parser_receipt(form, getattr(openpyxl, "__version__", None))
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
                 infos = z.infolist()
                 if (
@@ -855,7 +867,7 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
                             declared_states[node.get("name")] = node.get("state", "visible")
             except Exception:
                 declared_states = {}
-            wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
+            wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
             try:
                 # Account for every loaded sheet identity in workbook order,
                 # including chartsheets that wb.worksheets omits.
@@ -971,6 +983,8 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
         children=children,
         seconds=round(time.monotonic() - started, 3),
     )
+    if parser and stage in {"complete", "partial"}:
+        result["parser"] = parser
     result["engine_revision"] = ENGINE_REVISION
     result["extraction_policy_sha256"] = extraction_policy(form, config)
     result["children_inventory_complete"] = stage in {"complete", "partial"} and all(

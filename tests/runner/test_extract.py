@@ -31,13 +31,15 @@ class ExtractTests(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_PARSERS, "pypdf/openpyxl not installed")
     def test_pdf(self):
-        ws, sha, result = self.run_on(tiny_pdf(), "policy.pdf", "application/pdf", {"jurisdiction": "us-ca", "correspondence_id": "cor_1"})
+        data, actual = tiny_pdf(), pypdf.__version__
+        with patch.object(pypdf, "__version__", "0.0.0"):
+            ws, sha, result = self.run_on(data, "policy.pdf", "application/pdf", {"jurisdiction": "us-ca", "correspondence_id": "cor_1"})
         self.assertEqual(result.status, "done", result.error)
         row = result.outputs["extraction"]
         self.assertEqual(row["status"], "complete")
         self.assertEqual(row["page_count"], 1)
         self.assertEqual(row["pages_with_text"], 1)
-        self.assertTrue(row["extractor"].startswith("pypdf"))
+        self.assertEqual(row["extractor"], "pypdf " + actual)
         text_sha = result.outputs["text_sha256"]
         self.assertIn(text_sha, ws.originals)
         units = [json.loads(l) for l in ws.originals[text_sha].decode().splitlines()]
@@ -50,12 +52,14 @@ class ExtractTests(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_PARSERS, "pypdf/openpyxl not installed")
     def test_xlsx(self):
-        ws, sha, result = self.run_on(tiny_xlsx(), "search-log.xlsx")
+        data, actual = tiny_xlsx(), openpyxl.__version__
+        with patch.object(openpyxl, "__version__", "0.0.0"):
+            ws, sha, result = self.run_on(data, "search-log.xlsx")
         self.assertEqual(result.status, "done", result.error)
         row = result.outputs["extraction"]
         self.assertEqual(row["status"], "partial")  # workbook caveat issue is always recorded
         self.assertIn("workbook_cached_values_and_objects_not_reviewed", row["notes"])
-        self.assertTrue(row["extractor"].startswith("openpyxl"))
+        self.assertEqual(row["extractor"], "openpyxl " + actual)
         self.assertEqual(row["page_count"], 1)
         units = [json.loads(l) for l in ws.originals[result.outputs["text_sha256"]].decode().splitlines()]
         kinds = [u["kind"] for u in units]
@@ -78,6 +82,21 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(receipt["correspondence_id"], "cor_9")
         kinds = [(f["kind"], f["inputs"].get("sha256")) for f in result.outputs["followups"]]
         self.assertIn(("extract", child_sha), kinds)
+
+    def test_missing_malformed_or_failed_parser_readback_does_not_borrow_a_version(self):
+        good = {"name": "pypdf", "version": "6.21.4"}
+        cases = [{}, {"parser": None}, {"parser": []}, {"parser": dict(good, name="openpyxl")},
+                 {"parser": dict(good, version="6.21.4\nprivate-marker")}, {"parser": dict(good, version=6214)},
+                 {"parser": dict(good, version="1." + "0" * 40)}, {"parser": dict(good, extra="private-marker")},
+                 {"parser": good, "stage": "failed"}]
+        for case in cases:
+            with self.subTest(case=case):
+                row = extract.row_fields("pdf", {"stage": "complete", **case})
+                self.assertEqual(row["extractor"], "pypdf (unreported)")
+                self.assertNotIn("private-marker", json.dumps(row))
+        self.assertEqual(extract.row_fields("pdf", {"stage": "complete", "parser": good})["extractor"], "pypdf 6.21.4")
+        self.assertEqual(extract.row_fields("xlsx", {"stage": "partial", "parser": good})["extractor"], "openpyxl (unreported)")
+        self.assertEqual(extract.row_fields("txt", {"stage": "complete", "parser": good})["extractor"], "text")
 
     def test_runner_starts_private_worker_with_no_parent_environment(self):
         with patch.object(extract.folder.subprocess, "run", wraps=subprocess.run) as start:
