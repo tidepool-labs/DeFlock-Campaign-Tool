@@ -56,6 +56,17 @@ describe("wizard flow (DRY_RUN=1)", () => {
     expect(page2).toContain("Morro Bay (San Luis Obispo County, CA)");
   });
 
+  it("requires one organizer at entry and explains the two lists", async () => {
+    const response = await req("/setup/2", { method: "POST", form: {
+      name: "Campaign", domain: "campaign.example.invalid", organizer_email: "first;second@example.invalid",
+      schedule_cron: "0 7 * * *", timezone: "UTC",
+    } });
+    const html = await response.text();
+    expect(html).toContain("organizer email is invalid");
+    expect(html).toContain("ORGANIZER_EMAILS");
+    expect(html).toContain("Access policy");
+  });
+
   it("screens 2-5 validate and store settings; later screens are gated", async () => {
     expect((await req("/setup/5")).headers.get("location")).toBe("/setup/1");
     const bad = await req("/setup/2", { method: "POST", form: { name: "X", domain: "not a domain", organizer_email: "nope", schedule_cron: "bad", timezone: "UTC" } });
@@ -89,8 +100,16 @@ describe("wizard flow (DRY_RUN=1)", () => {
   it("screen 6 shows the plan with every resource; apply in DRY_RUN yields receipts, rollback and handoff without persisted tokens", async () => {
     const page6 = await (await req("/setup/6")).text();
     expect(page6).toContain("DRY_RUN is on");
+    expect(page6.toLowerCase()).not.toContain("organizer@example.invalid");
     expect(page6).not.toContain("cf-test-token-not-a-real-credential");
     const plan = (await (await req("/setup/6/plan.json")).json()) as { id: string }[];
+    expect(JSON.stringify(plan).toLowerCase()).not.toContain("organizer@example.invalid");
+    // Plan construction stamps its seed rows with the current time on each request.
+    const checkSavedPlan = (stored: WizardState["plan"]) => {
+      expect(stored?.map(p => p.id)).toEqual(plan.map(p => p.id));
+      expect(JSON.stringify(stored).toLowerCase()).not.toContain("organizer@example.invalid");
+    };
+    checkSavedPlan((await sessionState()).plan);
     for (const id of ["d1.create", "r2.originals", "r2.public", "kv.create", "worker.workspace", "worker.public", "d1.migrate", "d1.seed", "dns.public", "dns.workspace", "route.public", "route.workspace", "access.app", "access.policy", "email.rule", "cron.workspace", "secret.MODEL_BASE_URL"]) {
       expect(plan.map((p) => p.id)).toContain(id);
     }
@@ -102,6 +121,7 @@ describe("wizard flow (DRY_RUN=1)", () => {
     expect(s.step).toBe(7);
     expect(s.deploy?.status).toBe("applied");
     expect(s.deploy?.dry_run).toBe(true);
+    checkSavedPlan(s.plan);
     expect(s.deploy?.receipts.length).toBe(plan.length);
     expect(s.deploy?.rollback.length).toBeGreaterThan(10);
     const blob = await env.SESSIONS.get("session:" + cookie.split("=")[1]);
@@ -115,6 +135,8 @@ describe("wizard flow (DRY_RUN=1)", () => {
     expect(await decryptBlob(env.SESSION_KEY, sealed!)).toMatch(/^rt_[0-9a-f]{64}$/);
     const handoff = await (await req("/setup/7")).text();
     expect(handoff).toContain("https://workspace.campaign.example.invalid");
+    expect(handoff).toContain("Access policy");
+    expect(handoff).toContain("ORGANIZER_EMAILS");
     expect(handoff).toContain("dry run: no resources were created");
     const token = /<code>(rt_[0-9a-f]{64})<\/code>/.exec(handoff)?.[1];
     expect(token).toBeTruthy();

@@ -50,6 +50,57 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(snapshot, {"excluded_path_fragments": ["skip-me"]})
         self.assertEqual(json.loads((dest / "digest.json").read_text())["stage"], "complete")
 
+    def test_combined_output_stop_is_byte_exact_and_preserves_earlier_attempt(self):
+        data = ("é" * 40 + "\nsecond line\n").encode()
+        (self.root / "one.txt").write_bytes(data)
+        sha = hashlib.sha256(data).hexdigest()
+        self.cli()
+        db = self.db()
+        dest = self.out / "derived" / sha
+        first_unit = (dest / "units.jsonl").read_bytes().splitlines(keepends=True)[0]
+        first_text = (dest / "text.txt").read_bytes().splitlines(keepends=True)[:2]
+        limit = len(first_unit) + len(b"".join(first_text))
+        for delta in (-1, 0):
+            with self.subTest(delta=delta):
+                self.cli("extract", "--sha", sha, "--limits", json.dumps({"output_bytes": limit + delta}))
+                digest = json.loads(db.execute("SELECT digest FROM docs WHERE sha=?", (sha,)).fetchone()[0])
+                self.assertEqual(digest["stage"], "failed")
+                self.assertEqual(digest["issues"], [{"code": "worker_output_limit"}])
+                self.assertFalse(digest["children_inventory_complete"])
+                self.assertEqual(digest["extraction_budget"]["limits"]["output_bytes"], limit + delta)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM units WHERE sha=?", (sha,)).fetchone()[0], 0)
+                self.assertEqual((dest / "units.jsonl").read_bytes(), first_unit if not delta else b"")
+                self.assertEqual((dest / "text.txt").read_bytes(), b"".join(first_text) if not delta else b"")
+                self.assertEqual(json.loads((dest / "digest.json").read_text()), digest)
+        old, = db.execute("SELECT artifact_dir FROM extraction_attempts WHERE stage='complete'").fetchone()
+        self.assertEqual(len((Path(old) / "units.jsonl").read_bytes().splitlines()), 2)
+        self.cli("extract", "--sha", sha)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM units WHERE sha=?", (sha,)).fetchone()[0], 2)
+
+    def test_digest_counts_toward_limit_and_incomplete_inventory_preserves_edges(self):
+        sha = self.archive("parent.zip", {"child.txt": "synthetic child"})
+        self.cli()
+        db = self.db()
+        edges = [tuple(row) for row in db.execute("SELECT * FROM edges")]
+        self.assertEqual(len(edges), 1)
+        self.cli("extract", "--sha", sha, "--limits", '{"output_bytes":512}')
+        digest = json.loads(db.execute("SELECT digest FROM docs WHERE sha=?", (sha,)).fetchone()[0])
+        self.assertEqual(digest["stage"], "failed")
+        self.assertEqual(digest["issues"], [{"code": "worker_output_limit"}])
+        self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM edges")], edges)
+        # The trusted parent still records a failure receipt for each attempt.
+        self.assertEqual(json.loads((self.out / "derived" / sha / "digest.json").read_text()), digest)
+        self.assertNotIn("artifacts", digest)
+
+    def test_only_positive_lower_output_limits_change_the_cached_budget(self):
+        default = folder.extraction_budget("txt", folder.LIMITS, 0)
+        self.assertNotIn("output_bytes", default["limits"])
+        same = dict(folder.LIMITS, output_bytes=folder.MAX_OUTPUT_BYTES)
+        self.assertEqual(default, folder.extraction_budget("txt", same, 0))
+        for value in (True, 0, -1, 1.5, "16", None, folder.MAX_OUTPUT_BYTES + 1):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "output_bytes"):
+                folder.extraction_budget("txt", dict(folder.LIMITS, output_bytes=value), 0)
+
     def write_config(self, **changes):
         self.settings.update(changes)
         self.config_path.write_text(json.dumps(self.settings))

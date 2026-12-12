@@ -1,7 +1,7 @@
 // Provisioning plan: every Cloudflare resource with the exact API call that creates it,
 // its rollback call, and the placeholders resolved from earlier outputs.
 import type { WizardState } from "./state.ts";
-import { campaignSlug } from "./state.ts";
+import { campaignSlug, isValidEmail } from "./state.ts";
 import { outboxSecrets } from "./steps/outbox-sender.ts";
 
 export type StepKind = "api" | "worker_upload" | "secret" | "d1_query";
@@ -124,6 +124,7 @@ export function seedSql(state: WizardState): string {
 /** The ordered plan. Later steps use {{key}} placeholders captured from earlier ones. */
 export function buildPlan(state: WizardState): PlanStep[] {
   if (!state.campaign || !state.accounts) throw new Error("campaign and accounts required");
+  if (!isValidEmail(state.campaign.organizer_email)) throw new Error("one organizer email required");
   const n = planNames(state);
   const a = state.accounts.cloudflare.account_id;
   const z = state.accounts.cloudflare.zone_id;
@@ -174,7 +175,7 @@ export function buildPlan(state: WizardState): PlanStep[] {
   steps.push(api({ id: "route.public", title: `Route ${n.publicHostname}/* -> ${n.publicScript}`, resource: "route", method: "POST", path: `${zone}/workers/routes`, body: { pattern: `${n.publicHostname}/*`, script: n.publicScript }, captures: { route_public_id: "result.id" }, rollback: { method: "DELETE", path: `${zone}/workers/routes/{{route_public_id}}` } }));
   steps.push(api({ id: "route.workspace", title: `Route ${n.workspaceHostname}/* -> ${n.workspaceScript}`, resource: "route", method: "POST", path: `${zone}/workers/routes`, body: { pattern: `${n.workspaceHostname}/*`, script: n.workspaceScript }, captures: { route_workspace_id: "result.id" }, rollback: { method: "DELETE", path: `${zone}/workers/routes/{{route_workspace_id}}` } }));
   steps.push(api({ id: "access.app", title: `Access application for ${n.workspaceHostname}`, resource: "access", method: "POST", path: `${acct}/access/apps`, body: { name: n.accessAppName, domain: n.workspaceHostname, type: "self_hosted", session_duration: "24h", auto_redirect_to_identity: false }, captures: { access_app_id: "result.id", access_aud: "result.aud" }, rollback: { method: "DELETE", path: `${acct}/access/apps/{{access_app_id}}` } }));
-  steps.push(api({ id: "access.policy", title: `Access policy: allow ${state.campaign.organizer_email}`, resource: "access", method: "POST", path: `${acct}/access/apps/{{access_app_id}}/policies`, body: { name: "organizers", decision: "allow", include: [{ email: { email: state.campaign.organizer_email } }] }, captures: { access_policy_id: "result.id" }, rollback: null }));
+  steps.push(api({ id: "access.policy", title: "Access policy for the organizer", redact: ["include"], resource: "access", method: "POST", path: `${acct}/access/apps/{{access_app_id}}/policies`, body: { name: "organizers", decision: "allow", include: [{ email: { email: state.campaign.organizer_email } }] }, captures: { access_policy_id: "result.id" }, rollback: null }));
   if (state.accounts.mailbox.mode === "email_routing") {
     steps.push(api({ id: "email.enable", title: "Enable Email Routing on the zone", resource: "email", method: "POST", path: `${zone}/email/routing/enable`, body: null, rollback: { method: "POST", path: `${zone}/email/routing/disable` } }));
     steps.push(api({ id: "email.rule", title: `Email Routing rule ${n.mailAddress} -> ${n.workspaceScript}`, resource: "email", method: "POST", path: `${zone}/email/routing/rules`, body: { name: "deflock requests inbox", enabled: true, matchers: [{ type: "literal", field: "to", value: n.mailAddress }], actions: [{ type: "worker", value: [n.workspaceScript] }] }, captures: { email_rule_id: "result.id" }, rollback: { method: "DELETE", path: `${zone}/email/routing/rules/{{email_rule_id}}` } }));
@@ -182,6 +183,7 @@ export function buildPlan(state: WizardState): PlanStep[] {
   const secret = (name: string, value: string, title: string) =>
     api({ id: `secret.${name}`, title, resource: "secret", kind: "secret", method: "PUT", path: `${acct}/workers/scripts/${n.workspaceScript}/secrets`, body: { name, text: value, type: "secret_text" }, redact: ["text"], rollback: null });
   steps.push(secret("CAMPAIGN_ID", state.campaign_id, "Secret CAMPAIGN_ID"));
+  steps.push(secret("ORGANIZER_EMAILS", state.campaign.organizer_email, "Secret ORGANIZER_EMAILS"));
   steps.push(secret("ACCESS_TEAM_DOMAIN", state.accounts.cloudflare.access_team, "Secret ACCESS_TEAM_DOMAIN"));
   steps.push(secret("ACCESS_AUD", "{{access_aud}}", "Secret ACCESS_AUD (from the Access application)"));
   steps.push(secret("RUNNER_TOKEN", "{{generated.runner_token}}", "Secret RUNNER_TOKEN (generated)"));

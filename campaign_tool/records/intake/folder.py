@@ -21,6 +21,10 @@ LIMITS = dict(
     seconds=180,
     memory_bytes=3 * 1024**3,
 )
+# One member's worth of derived data per document across all three response files.
+MAX_OUTPUT_BYTES = 128 * 1024**2
+OUTPUT_LIMIT = "worker_output_limit"
+OUTPUT_LIMIT_EXIT = 73
 SKIP_DIRS = {
     ".git",
     "node_modules",
@@ -538,6 +542,22 @@ def apply_resource_limit(kind, requested):
     return effective
 
 
+class OutputLimitError(Exception):
+    """Stop parsing, including inside a recoverable page or archive member."""
+
+
+def output_limit(limits):
+    value = limits.get("output_bytes", MAX_OUTPUT_BYTES)
+    if type(value) is not int or not 0 < value <= MAX_OUTPUT_BYTES:
+        raise ValueError(f"output_bytes must be an integer from 1 through {MAX_OUTPUT_BYTES}")
+    return value
+
+
+def response_bytes(dest):
+    files = (dest / name for name in ("units.jsonl", "text.txt", "digest.json"))
+    return sum(path.stat().st_size for path in files if path.exists())
+
+
 def worker(src, sha, form, dest, out, limits, depth, config=None):
     config = config if config is not None else load_config()
     import resource
@@ -553,18 +573,31 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
         if (out / "scope-excluded-hashes.json").exists()
         else []
     )
+    remaining = output_limit(limits)
     uf = private_file(dest / "units.jsonl", "w", buffering=1)
     tf = private_file(dest / "text.txt")
     started = time.monotonic()
 
+    def charge(size):
+        nonlocal remaining
+        if size > remaining:
+            raise OutputLimitError
+        remaining -= size
+
     def issue(code, loc=None, detail=""):
-        issues.append(dict(code=code, locator=loc, detail=str(detail)))
+        item = dict(code=code, locator=loc, detail=str(detail))
+        charge(len(js(item)))
+        issues.append(item)
 
     def emit(kind, loc, text="", data=None):
+        unit = js(dict(kind=kind, locator=loc, text=text, data=data or {})) + "\n"
+        plain = js(loc) + "\n" + text + "\n"
+        # js is ASCII. Charge both projections before writing either one.
+        charge(len(unit) + len(plain.encode("utf-8")))
+        uf.write(unit)
+        tf.write(plain)
         stats["units"] += 1
         stats[kind] += 1
-        uf.write(js(dict(kind=kind, locator=loc, text=text, data=data or {})) + "\n")
-        tf.write(js(loc) + "\n" + text + "\n")
 
     def child(name, data, loc, relation):
         if depth >= limits["depth"]:
@@ -585,6 +618,15 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
         if h in blocked:
             issue("out_of_scope_child", loc)
             return
+        entry = dict(
+            sha=h,
+            bytes=len(data),
+            name=name,
+            locator=loc,
+            relation=relation,
+            format=fmt(name, data[:16384], data),
+        )
+        charge(len(js(entry)))
         p = out / "blobs" / h
         p.parent.mkdir(mode=0o700, exist_ok=True)
         check_space(out, len(data))
@@ -595,16 +637,7 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
             os.fsync(f.fileno())
         seal_blob(tmp, h, out)
         stats["expanded_bytes"] += len(data)
-        children.append(
-            dict(
-                sha=h,
-                bytes=len(data),
-                name=name,
-                locator=loc,
-                relation=relation,
-                format=fmt(name, data[:16384], data),
-            )
-        )
+        children.append(entry)
 
     try:
         with secure_open(src) as f:
@@ -641,6 +674,8 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
                         text,
                         dict(ocr_needed=needed, visual_review="not_done", eligibility=eligibility),
                     )
+                except OutputLimitError:
+                    raise
                 except Exception as e:
                     issue("page_error", loc, e)
                     emit("pdf_page", loc, "", dict(error=str(e), ocr_needed=True))
@@ -902,6 +937,8 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
                         with z.open(info) as f:
                             data = f.read(limits["member_bytes"] + 1)
                         child(info.filename, data, loc, "zip_member")
+                    except OutputLimitError:
+                        raise
                     except Exception as e:
                         issue("zip_member_error", loc, e)
         elif form in {"txt", "md", "json", "jsonl", "xml", "html", "htm", "log", "rst", "yaml", "yml"}:
@@ -913,6 +950,8 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
         else:
             stage = "unsupported"
             issue("unsupported_format", detail=form)
+    except OutputLimitError:
+        raise
     except Exception as e:
         stage = "failed"
         issue("extraction_error", detail=repr(e))
@@ -937,9 +976,13 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
     result["children_inventory_complete"] = stage in {"complete", "partial"} and all(
         e["code"].startswith("excluded_") or e["code"] == "out_of_scope_child" for e in issues
     )
-    result["artifacts"] = {
-        n: hashlib.sha256((dest / n).read_bytes()).hexdigest() for n in ("units.jsonl", "text.txt")
-    }
+    result["artifacts"] = {}
+    for name in ("units.jsonl", "text.txt"):
+        with secure_open(dest / name) as artifact:
+            result["artifacts"][name] = hashlib.file_digest(artifact, "sha256").hexdigest()
+    # Include the exact serialized metadata, framing and final newline once.
+    if response_bytes(dest) + len(js(result)) + 1 > output_limit(limits):
+        raise OutputLimitError
     atomic(dest / "digest.json", result)
 
 
@@ -980,8 +1023,12 @@ def extraction_policy(form, config):
 
 def extraction_budget(form, limits, depth):
     """Bind effective parser resources, not the container's absolute location."""
+    resources = {key: limits[key] for key in LIMITS if key != "depth"}
+    # Keep prior completed work reusable under the default budget.
+    if output_limit(limits) != MAX_OUTPUT_BYTES:
+        resources["output_bytes"] = limits["output_bytes"]
     return dict(
-        limits={key: limits[key] for key in LIMITS if key != "depth"},
+        limits=resources,
         remaining_depth=max(0, limits["depth"] - depth) if form in {"zip", "eml"} else None,
     )
 
@@ -1042,6 +1089,7 @@ def run_parser(out, source, sha, form, limits, depth, excluded):
     Keep the worker snapshot separate from the parent's roots and agency rules.
     Process isolation flags do not replace filesystem or network confinement.
     """
+    limit = output_limit(limits)
     out = pathlib.Path(out).absolute()
     dest = out / "derived" / sha
     cmd = [
@@ -1057,7 +1105,9 @@ def run_parser(out, source, sha, form, limits, depth, excluded):
                 stdout=err, stderr=err, close_fds=True, timeout=limits["seconds"],
             )
         except subprocess.TimeoutExpired:
-            return "worker_timeout"
+            return OUTPUT_LIMIT if response_bytes(dest) > limit else "worker_timeout"
+    if result.returncode == OUTPUT_LIMIT_EXIT or response_bytes(dest) > limit:
+        return OUTPUT_LIMIT
     return f"worker_exit_{result.returncode}" if result.returncode else None
 
 
@@ -1147,14 +1197,14 @@ def extract(db, out, limits, retry=False, selection=None, config=None):
         db.execute("UPDATE docs SET stage='running' WHERE sha=?", (sha,))
         db.commit()
         failure = run_parser(out, src, sha, doc["format"], limits, levels[sha], config["excluded_path_fragments"])
-        failure = failure or "missing_worker_digest"
+        accept_response = failure != OUTPUT_LIMIT
         digest = (
             json.loads((dest / "digest.json").read_text())
-            if (dest / "digest.json").exists()
+            if accept_response and (dest / "digest.json").exists()
             else dict(
                 stage="failed",
                 counts={},
-                issues=[dict(code=failure)],
+                issues=[] if failure else [dict(code="missing_worker_digest")],
                 children=[],
                 version=VERSION,
                 review_status="not_reviewed",
@@ -1166,12 +1216,12 @@ def extract(db, out, limits, retry=False, selection=None, config=None):
         digest["extraction_budget_sha256"] = budget_hash
         digest["invocation_depth"] = invocation_depth
         digest["effective_limits"] = dict(limits)
-        if failure != "missing_worker_digest":
+        if failure:
             digest["children_inventory_complete"] = False
             digest["stage"] = "failed"
             digest["issues"].append(dict(code=failure))
         db.execute("DELETE FROM units WHERE sha=?", (sha,))
-        if (dest / "units.jsonl").exists():
+        if accept_response and (dest / "units.jsonl").exists():
             with (dest / "units.jsonl").open() as f:
                 for n, line in enumerate(f, 1):
                     try:
@@ -1422,6 +1472,7 @@ def main():
         config = load_config(args.config, roots=args.root, output=args.output, snapshot=args.worker_config)
         validate_config(config, args.command)
         limits = {**LIMITS, **json.loads(args.limits)}
+        output_limit(limits)
     except (OSError, ValueError, TypeError) as error:
         p.error(str(error))
     if args.command == "extract" and args.limits != "{}" and not args.sha:
@@ -1430,7 +1481,10 @@ def main():
     os.umask(0o077)
     out.mkdir(parents=True, exist_ok=True)
     if args.command == "_worker":
-        worker(args.source, args.sha, args.format, out / "derived" / args.sha, out, limits, args.depth, config)
+        try:
+            worker(args.source, args.sha, args.format, out / "derived" / args.sha, out, limits, args.depth, config)
+        except OutputLimitError:
+            raise SystemExit(OUTPUT_LIMIT_EXIT) from None
         return
     import fcntl
 
