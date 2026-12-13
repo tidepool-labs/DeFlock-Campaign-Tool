@@ -8,6 +8,7 @@ from unittest import mock
 
 from campaign_tool.records import console_settings as cs, console_snapshot, public_updates as pu, public_packets as pp
 from tests.records.test_admin_panel import Base, Http, RUN, ap
+from tests.records.test_console_copy import banned_words
 from tests.records.test_console_model import RUN as MODEL_RUN
 from tests.records.test_console_snapshot import Panel, RUN2, RUN3, RUN4, tree_state
 from tests.approval_signing import Signer
@@ -23,7 +24,13 @@ class SettingsTests(Base):
         html = cs.render(self.project, config, drafts, source=source)
         self.assertEqual(self.snapshot(), before)
         self.assertNotIn('<form', html)
+        self.assertEqual(banned_words(html), [])  # every variant in plain words (AGE-3184); codes only in Technical details
         return html
+
+    def sending(self, html):
+        """The Sending rows as {label: value}."""
+        rows = html.split('<h2>Sending</h2><dl>', 1)[1].split('</dl>', 1)[0]
+        return dict(pair.split('</dt><dd>') for pair in rows.replace('<dt>', '').split('</dd>') if pair)
 
     def config(self, **changes):
         secret = self.write(self.project / 'password-canary', 'SYNTHETIC-CANARY-CONTENT')
@@ -35,25 +42,30 @@ class SettingsTests(Base):
 
     def test_plain_sentence_at_the_top(self):
         html = self.render()
-        self.assertIn('Nothing can be sent from this console', html.split('<h2>Sending</h2>')[0])
-        self.assertIn('Sending is set up and is off, so nothing can be sent now.', self.render(self.config()))
+        task = html.split('<section class="task">', 1)[1].split('</section>', 1)[0]
+        self.assertIn('Sending is not set up. Nothing can be sent from here.', task)
+        self.assertNotIn('class="task-primary"', html)  # a read-only page has no main button
+        self.assertIn('<p role="status">Sending is off. Nothing can be sent now.</p>', self.render(self.config()))
 
-    def test_approval_anchor_status_for_a_live_source_follows_the_intro_and_keeps_sending_markup(self):
+    def test_approval_anchor_status_for_a_live_source_sits_in_run_details_and_keeps_sending_markup(self):
         html = self.render()
         fragment = '<p role="status" id="approval-anchor">Approval anchor state: unknown (no pinned export).</p>'
-        top = html.split('<h2>Sending</h2>')[0]
-        self.assertLess(top.index('Read-only. Changes are owner-only'), top.index(fragment))
-        self.assertIn('<h2>Sending</h2><dl>\n<dt>Send config</dt><dd>not given to the console</dd>\n', html)
+        self.assertLess(html.index('<details class="run-details">'), html.index(fragment))
+        self.assertIn('<h2>Your approvals</h2><p>%s</p>' % cs._UNPINNED, html)
+        self.assertEqual(self.sending(html), {'Emergency stop': 'Off'})
         self.assertNotIn('approvals verify', html)
+        self.assertNotIn('take effect', html)
 
     def test_missing_and_invalid_send_config(self):
         html = self.render()
-        for text in ('not given to the console', '<dd>no</dd>', 'Switch: OFF',
+        for text in ('not given to the console', '<dt>Public updates</dt><dd>Off</dd>',
+                     '<dt>Update packets</dt><dd>Off</dd>', 'Public status lines switch: OFF',
                      'records public-updates off', 'records public-packets enable', 'followup-settings.json'):
             self.assertIn(text, html)
         html = self.render(self.project / 'missing.json')
-        self.assertIn('sending unavailable', html)
-        self.assertIn('unknown (config unavailable)', html)
+        self.assertIn('We could not read the send settings, so nothing can be sent.', html)
+        self.assertEqual(self.sending(html), {'Send settings': 'Could not be read', 'Emergency stop': 'Not known'})
+        self.assertIn('the settings file’s own stop file is unknown', html)
         self.assertNotIn(str(self.project), html)
 
     def test_sending_stops_modes_and_no_password_disclosure(self):
@@ -62,15 +74,19 @@ class SettingsTests(Base):
         self.write(self.project / 'approvals' / 'SEND-STOP', '')
         self.write(self.project / 'modes' / 'RECORDS-SEND-STOP', '')
         html = self.render(config, self.project / 'not-read-mailbox')
-        for text in ('<dt>Enabled</dt><dd>no</dd>', 'approvals/SEND-STOP', 'modes/RECORDS-SEND-STOP',
-                     '&lt;stop&gt;', '<dt>Mode</dt><dd>test</dd>', 'owner@example.invalid',
-                     'SMTP password file</dt><dd>configured', '<dt>Configured</dt><dd>yes</dd>'):
+        self.assertEqual(self.sending(html), {
+            'Turned on': 'No', 'Can send now': 'No', 'Daily limit': '5', 'Sent today': '0', 'Sending mode': 'Test only',
+            'Test address': 'owner@example.invalid', 'Email password': 'Saved', 'Emergency stop': 'On'})
+        for text in ('Stop files present: approvals/SEND-STOP, modes/RECORDS-SEND-STOP, &lt;stop&gt;.',
+                     'Sending is off. Nothing can be sent now.', '<p>Connected. Approved letters'):
             self.assertIn(text, html)
         for text in ('SYNTHETIC-CANARY-CONTENT', 'password-canary', str(self.project), '<stop>'):
             self.assertNotIn(text, html)
         config = self.config(enabled=True, live=True)
-        self.assertIn('<dt>Mode</dt><dd>live</dd>', self.render(config))
-        self.assertIn('<dt>Enabled</dt><dd>yes</dd>', self.render(config))
+        html = self.render(config)
+        self.assertEqual((self.sending(html)['Sending mode'], self.sending(html)['Turned on']), ('Real emails', 'Yes'))
+        self.assertIn('The emergency stop is on. Nothing can be sent now.', html)  # the stop files still win
+        self.assertIn('<p>Not connected.</p>', html)
 
     def test_cap_today_count_and_unavailable_outbox(self):
         config = self.config(enabled=True, live=True, daily_cap=1)
@@ -83,11 +99,13 @@ class SettingsTests(Base):
         with mock.patch.object(cs.mail_send, 'datetime', wraps=datetime) as clock:
             clock.now.return_value = datetime(2026, 11, 6, 20, tzinfo=timezone.utc)
             html = self.render(config)
-        self.assertIn('<dt>Daily cap</dt><dd>1</dd>', html)
-        self.assertIn('includes sending)</dt><dd>1</dd>', html)
-        self.assertIn('recipient gates)</dt><dd>no</dd>', html)
+        rows = self.sending(html)
+        self.assertEqual((rows['Daily limit'], rows['Sent today'], rows['Can send now']), ('1', '1', 'No'))
+        self.assertIn('Today’s limit is reached. Nothing more can be sent today.', html)
         self.write(self.project / 'outbox.sqlite', 'invalid')
-        self.assertIn('includes sending)</dt><dd>unknown</dd>', self.render(config))
+        html = self.render(config)
+        self.assertEqual(self.sending(html)['Sent today'], 'Not known')
+        self.assertIn('We could not check sending, so nothing can be sent now.', html)
 
     def seed_outbox(self, *stamps):
         with closing(sqlite3.connect(self.project / 'outbox.sqlite')) as con:
@@ -106,28 +124,41 @@ class SettingsTests(Base):
             with mock.patch.object(cs.mail_send, 'datetime', wraps=datetime) as clock:
                 clock.now.return_value = datetime(2026, 11, 5, 1, tzinfo=timezone.utc)
                 html = self.render(config)
-            self.assertIn('Sent today (%s; includes sending)</dt><dd>' % label, html)
-            counts[label] = html.split('includes sending)</dt><dd>')[1].split('<', 1)[0]
+            self.assertIn('Today is counted in %s time' % label, html)
+            counts[label] = self.sending(html)['Sent today']
         self.assertEqual(counts, {'America/Los_Angeles': '1', 'UTC': '0'})
         self.write(self.project / 'campaign.json', dict(schema_version=1, timezone='No/Such_Zone'))
         html = self.render(config)
-        self.assertIn('Sent today (unknown zone; includes sending)</dt><dd>unknown</dd>', html)
-        self.assertIn('<dt>Can send now (subject to approval and recipient gates)</dt><dd>no</dd>', html)
-        self.assertIn('<dt>Daily cap</dt><dd>unknown</dd>', html)
+        rows = self.sending(html)
+        self.assertEqual((rows['Sent today'], rows['Can send now'], rows['Daily limit']), ('Not known', 'No', 'Not known'))
+        self.assertIn('Today’s count is not known', html)
         for text in ('America/Los_Angeles', 'No/Such_Zone', 'SYNTHETIC-CANARY-CONTENT', str(self.project)):
             self.assertNotIn(text, html)
 
     def test_reminder_overrides_and_invalid_duplicate_settings(self):
         path = self.project / 'followup-settings.json'
         source = console_snapshot.LiveSource(self.project)
-        self.assertIn('<td>off</td><td>0</td><td>10</td>', self.render(source=source))
+        html = self.render(source=source)
+        self.assertIn('<li><strong>All agencies:</strong> Off. No reminder drafts.</li>', html)
+        self.assertIn('default, off, 0, 10', html)
         self.write(path, dict(schema=cs.followup_clock.SETTINGS_SCHEMA,
                              default=dict(notice_after_days=12),
                              agencies={'alpha-pd': dict(autonomy='draft', silence_after_days=3)}))
-        self.assertIn('<td>alpha-pd</td><td>draft</td><td>3</td><td>12</td>', self.render(source=source))
+        html = self.render(source=source)
+        self.assertIn('<li><strong>Alpha pd:</strong> Drafts a reminder 4 days after a missed date, then a formal '
+                      'notice 12 days after you approve the reminder.</li>', html)
+        self.assertIn('<li><strong>All other agencies:</strong> Off. No reminder drafts.</li>', html)
+        self.assertIn('alpha-pd, draft, 3, 12', html)
         for raw in ('invalid', '{"schema":"records-followup-settings-v1","default":{},"default":{}}'):
             self.write(path, raw)
-            self.assertIn('settings file invalid: all reminders off', self.render(source=source))
+            html = self.render(source=source)
+            self.assertIn('The reminder settings could not be read, so all reminders are off.', html)
+            self.assertIn('followup-settings.json</code> is invalid: all reminders off', html)
+
+    def switches(self, html):
+        rows = html.split('<h2>Public updates</h2><dl>', 1)[1].split('</dl>', 1)[0]
+        return rows.count('<dd>'), [rows.split('<dt>%s</dt><dd>' % name, 1)[1].split('</dd>', 1)[0]
+                                    for name in ('Public updates', 'Update packets')]
 
     def test_public_switches_signed_on_stale_and_killed_are_read_only(self):
         signer = Signer()
@@ -136,17 +167,25 @@ class SettingsTests(Base):
             for module in (pu, pp):
                 module.init(self.project)
                 module.enable(self.project, signer.sign(module.switch_payload(self.project)))
-            self.assertEqual(self.render().count('Switch: ON'), 2)
+            html = self.render()
+            self.assertEqual(self.switches(html), (2, ['On', 'On']))
+            self.assertEqual(html.count('switch: ON.'), 2)
             for module in (pu, pp):
                 self.write(self.project / module.KILL, '')
-            self.assertEqual(self.render().count('Switch: KILLED'), 2)
+            html = self.render()
+            self.assertEqual(self.switches(html), (2, ['Stopped by the emergency stop'] * 2))
+            self.assertEqual(html.count('switch: KILLED.'), 2)
             for module in (pu, pp):
                 (self.project / module.KILL).unlink()
                 self.write(self.project / module.JOURNAL, 'invalid\n')
-            self.assertEqual(self.render().count('not confirmed ON or OFF'), 2)
+            html = self.render()
+            self.assertEqual(self.switches(html), (2, ['Not known', 'Not known']))
+            self.assertEqual(html.count('not confirmed ON or OFF'), 2)
         for module in (pu, pp):
             (self.project / module.LOCK).unlink()
-        self.assertEqual(self.render().count('not confirmed ON or OFF'), 2)
+        html = self.render()
+        self.assertEqual(self.switches(html), (2, ['Not known', 'Not known']))
+        self.assertEqual(html.count('not confirmed ON or OFF'), 2)
 
     def test_http_get_only_query_rejected_no_mutation(self):
         server = ap.build_server(self.project, RUN, actor='operator-1', system=False)
@@ -193,9 +232,11 @@ class PinnedSettingsTests(Panel):
                 before = tree_state(self.root)
                 page = self.get('/settings')
                 self.assertEqual(tree_state(self.root), before)
-                top = page.split('<h1>Settings</h1>', 1)[1].split('<h2>Sending</h2>', 1)[0]
-                self.assertEqual(top.count('Pinned export readings:'), 1, top)
-                self.assertIn(f'<p>Pinned export readings: run {run}; export time: {shown}.</p>', top)
+                self.assertEqual(page.count('Pinned export readings:'), 1, page)
+                details = page.split('<details class="run-details">', 1)[1].split('</details>', 1)[0]
+                self.assertIn(f'<p>Pinned export readings: run {run}; export time: {shown}.</p>', details)
+                self.assertEqual(banned_words(page), [])  # the run and time stay in Run details
+                top = page.split('<h1>Settings</h1>', 1)[1].split('<details class="run-details">', 1)[0]
                 for hidden in (self.pid, str(self.root), name):
                     self.assertNotIn(hidden, top)
 
@@ -212,7 +253,7 @@ class PinnedSettingsTests(Panel):
         reader.assert_not_called()
         self.assertEqual(tree_state(self.root), before)
         reminders = html.split('<h2>Reminders</h2>', 1)[1].split('<h2>', 1)[0]
-        self.assertIn('Reminder settings were not observed in this export.', reminders)
-        self.assertNotIn('<table', reminders)
+        self.assertIn(cs.NO_SAVED_REMINDERS, reminders)
+        self.assertNotIn('<ul', reminders)
         self.assertNotIn('followup-settings.json', reminders)
-        self.assertNotIn('settings file invalid', reminders)
+        self.assertNotIn('could not be read', reminders)

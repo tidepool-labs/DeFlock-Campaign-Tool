@@ -96,8 +96,10 @@ class Served(Panel):
             rollup = home.index(" need your decision · ")
             self.assertLess(home.index(SNAPSHOTS[key]), rollup)
             self.assertLess(rollup, home.index('<section id="decide">'))
-            self.assertLess(settings.index("Read-only. Changes are owner-only"), settings.index(SNAPSHOTS[key]))
-            self.assertLess(settings.index(SNAPSHOTS[key]), settings.index("<h2>Sending</h2>"))
+            self.assertLess(settings.index('<details class="run-details">'), settings.index(SNAPSHOTS[key]))
+            self.assertIn("<h2>Your approvals</h2><p>%s</p>" % (  # the plain line G reads (AGE-3184)
+                "Your approvals can be checked and take effect." if key == "ok" else
+                "Your approvals are saved, but they wait until the approval check works again."), settings)
             for page in (home, settings):
                 self.assertNotIn("SECRET", page)
                 for other in set(SNAPSHOTS) - {key}:

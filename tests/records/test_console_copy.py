@@ -27,7 +27,8 @@ BANNED = re.compile(
     r"|\b[a-z]+(?:-[a-z]+){2,}\b"  # kebab-case kinds such as followup-missing-records
     r"|\b[0-9a-f]{12,}\b", re.I)  # digests and ids
 PAGES = ("/board", "/board?filter=overdue", "/board?filter=waiting", "/board?filter=ours", "/board?filter=closed",
-         "/findings", "/findings/review", "/agency?agency=alpha-pd", "/agency?agency=tracker%3Abeta%20sheriff%20%2F%20coroner")
+         "/findings", "/findings/review", "/agency?agency=alpha-pd", "/agency?agency=tracker%3Abeta%20sheriff%20%2F%20coroner",
+         "/settings")
 _VOID = {"br", "input", "meta", "img", "hr", "link", "wbr", "source", "col"}
 
 
