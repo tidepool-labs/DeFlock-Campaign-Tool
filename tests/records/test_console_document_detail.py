@@ -1,0 +1,95 @@
+"""/document?id= reads in plain words (AGE-3184), on the synthetic two-agency run of test_console_documents.
+
+Contract: the text G sees outside Technical details names the document by what it is and who sent it, says whether its
+text can be used, and offers one button only when scanned pages wait for a check; it shows no hash, file id, OCR band
+or internal state name. The believable bugs: the old "Document 111111111111" heading or a raw state such as
+"ocr_unreviewed" coming back, a page that waits for a check without the button, or a button on a page with nothing to do.
+"""
+import http.client
+import re
+import sqlite3
+import tempfile
+import threading
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from campaign_tool.records import admin_panel as ap, console_export, console_page_document as doc
+from tests.records.test_console_copy import banned_words, visible_text
+from tests.records.test_console_documents import H1, H2, RUN, build, put
+
+
+class DocumentPlainWords(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project = Path(tmp.name)
+        build(self.project)
+        out = self.project / "run-outputs" / RUN
+        put(out / "outcomes/release-links.json", {"schema": "records-release-links-v1", "run_id": RUN, "links": [
+            {"link_id": "L" * 64, "host": "files.example.test", "platform": "sharepoint",
+             "url_redacted": "https://files.example.test/x", "agency_ids": ["alpha-pd"],
+             "sources": [{"original_sha256": H1, "item_id": "i-a"}], "expiry": {"date": "2026-11-01"},
+             "expiry_state": "stated"}]})
+        ledger = self.project / console_export.LEDGER
+        ledger.parent.mkdir()
+        with closing(sqlite3.connect(ledger)) as db, db:
+            db.execute("CREATE TABLE page_state(original_sha256, page_no, method, status, reason, needs_visual_review, "
+                       "confidence, derivative_sha256)")
+            db.executemany("INSERT INTO page_state VALUES (?, ?, ?, ?, NULL, 1, ?, ?)", [
+                (H1, 1, "local-ocr-3", "partial", 47, H1), (H1, 2, "local-ocr-3", "partial", 93, H1)])
+        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.port = server.server_address[1]
+
+    def get(self, path):
+        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)) as conn:
+            conn.request("GET", path)
+            response = conn.getresponse()
+            return response.status, response.read().decode()
+
+    def test_scanned_document_with_pages_to_check(self):
+        status, page = self.get("/document?id=" + H1[:12])
+        self.assertEqual(status, 200)
+        self.assertEqual(banned_words(page), [])
+        self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), ["/ocr-review"])
+        for code in (H1[:12], "OCR — awaiting visual review", "Below 80", "<td>a2</td>"):
+            self.assertIn(code, page)  # the evidence is kept, under Technical details
+        self.assertEqual(visible_text(page[page.index("<main"):]).strip(), (
+            "Records from Alpha pd What this document is, whether its text can be used, and what it answers. Nothing here "
+            "is public. Back to documents 2 scanned pages to check Received Aug 31, 2026 · request R-1 · 2 pages. "
+            "Check scanned pages Scanned pages (2) Page 1 · hard to read · not checked yet Page 2 · easy to read · not "
+            "checked yet What it answers 1 question for request R-1: 1 sent. The download link expired on Nov 1, 2026."))
+
+    def test_document_with_nothing_to_do(self):
+        status, page = self.get("/document?id=" + H2[:12])
+        self.assertEqual(status, 200)
+        self.assertEqual(banned_words(page), [])
+        self.assertNotIn('class="task-primary"', page)
+        self.assertEqual(visible_text(page[page.index("<main"):]).strip(), (
+            "A refusal from Beta so What this document is, whether its text can be used, and what it answers. Nothing "
+            "here is public. Back to documents Whether its text can be used is not known Received Sep 30, 2026 · "
+            "request R-2 · number of pages not known. What it answers It does not answer any of our questions that "
+            "we know of."))
+
+
+    # Fails if a findings source that could not be read looks like "no findings", or a finding's state shows as a code.
+    def test_findings_and_unreadable_sources_in_words(self):
+        meta = {("alpha-pd", "R-1", "x", "records"): None}
+        shown = visible_text("".join(doc._plain([], meta, [], "text_reviewed", "Native", [], "", None, None, None, True)))
+        self.assertIn("Its text is ready to use", shown)
+        self.assertIn("Which of our questions it answers could not be read.", shown)
+        self.assertIn("Its download link could not be read.", shown)
+        self.assertIn("Findings that cite it Findings could not be read.", shown)
+        rows = [("alpha-pd", "Search oversight", "Unreviewed"), ("alpha-pd", "Retention", "Deferred")]
+        shown = visible_text("".join(doc._plain([], meta, [], None, "Unknown", None, "", [], [], rows, True)))
+        self.assertIn("Search oversight · not reviewed yet Retention · put off for later", shown)
+        self.assertIn("It does not answer any of our questions that we know of.", shown)
+        self.assertNotIn("Findings that cite it", visible_text("".join(
+            doc._plain([], meta, [], None, "Unknown", None, "", [], [], None, False))))  # no analysis on this console
+
+
+if __name__ == "__main__":
+    unittest.main()
