@@ -1,5 +1,6 @@
 """Synthetic format, resource and page-coverage acceptance cases."""
 import hashlib
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -34,6 +35,28 @@ class ExtractionRoutesTests(unittest.TestCase):
         r=self.run_file(b'first line\nsecond line\n','txt')
         self.assertEqual(r['status'],'complete');self.assertEqual(len(r['units']),2)
         self.assertEqual(r['units'][1]['locator'],{'line':2})
+        metadata = json.loads((Path(r["run_path"]) / "derived/digest.json").read_text())
+        self.assertEqual(metadata["effective_limits"]["nproc"], 0)
+
+    def test_native_decoder_does_not_start_if_process_limit_fails(self):
+        import resource
+
+        def apply(kind, pair):
+            if kind == resource.RLIMIT_NPROC:
+                self.assertEqual(pair, (0, 0))
+                raise OSError("process limit unavailable")
+
+        args = ["routes", "_worker", "input", "sha", "png", "derived", "run"]
+        with (
+            patch.object(er.sys, "argv", args),
+            patch.object(resource, "setrlimit", side_effect=apply),
+            patch.object(er.os, "umask"),
+            patch.object(er, "_child") as decode,
+        ):
+            with self.assertRaisesRegex(OSError, "process limit unavailable"):
+                er.main()
+            decode.assert_not_called()
+
     def test_csv_empty_redacted_and_na_preserved(self):
         r=self.run_file(b'reason,value\n,1\n[redacted],2\nn/a,3\n','csv')
         self.assertEqual(r['status'],'complete')
@@ -80,8 +103,8 @@ class ExtractionRoutesTests(unittest.TestCase):
         self.assertEqual([(p['status'],p['reason']) for p in r],[('blocked','page_not_extracted'),('blocked','no_text_after_ocr')])
         with self.assertRaisesRegex(ValueError,'outside_denominator'):er.page_manifest([],1,'fixture','1',ocr_receipts={2:blocked})
     def test_png_dimensions(self):
-        try:import PIL
-        except ImportError:self.skipTest('Pillow optional parser unavailable')
+        if importlib.util.find_spec("PIL") is None:
+            self.skipTest("Pillow optional parser unavailable")
         def chunk(t,d):return struct.pack('!I',len(d))+t+d+struct.pack('!I',zlib.crc32(t+d)&0xffffffff)
         raw=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!2I5B',1,1,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b'\x00\xff\xff\xff'))+chunk(b'IEND',b'')
         r=self.run_file(raw,'png');self.assertEqual(r['status'],'complete');self.assertEqual(r['units'][0]['data']['width'],1)

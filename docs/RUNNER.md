@@ -162,9 +162,12 @@ redacted subject/body text only; disagreement lowers the confidence instead of o
 the rule, and a model summary that still trips the redactor is dropped.
 
 Extraction uses the intake worker in a separate Python process with resource limits,
-a private working directory and a minimal environment. Filesystem and network isolation
-remain deployment responsibilities. The handler stages the bytes and reads the worker's
-`digest.json`. Pages with no text are reported as needing OCR.
+a private working directory and a minimal environment. The unprivileged Linux worker
+[cannot start new processes or threads](RECORDS-INTAKE.md#effective-extraction-budget-revision)
+while decoding. Run the pinned parsers without optional multithreaded backends.
+Deployment owners still need to isolate the filesystem and network.
+The handler stages the bytes and reads the worker's `digest.json`.
+Pages with no text are reported as needing OCR.
 
 On a complete or partial PDF or workbook extraction, the worker records the library
 name and version it loaded. The existing `extraction.extractor` field reports that pair,

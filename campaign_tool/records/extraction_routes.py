@@ -570,6 +570,7 @@ def main():
         import resource
         folder.apply_resource_limit(resource.RLIMIT_AS, folder.LIMITS['memory_bytes'])
         folder.apply_resource_limit(resource.RLIMIT_FSIZE, MAX_UNIT_BYTES)
+        folder.apply_resource_limit(resource.RLIMIT_NPROC, folder.PARSER_NPROC)
         os.umask(0o077)
         _child(sys.argv[2],sys.argv[3],sys.argv[4],Path(sys.argv[5]),Path(sys.argv[6]),len(sys.argv)>7);return
     p=argparse.ArgumentParser(description=__doc__)

@@ -23,6 +23,9 @@ LIMITS = dict(
 )
 # One member's worth of derived data per document across all three response files.
 MAX_OUTPUT_BYTES = 128 * 1024**2
+# Linux counts tasks for the real UID. A fixed zero lets an unprivileged
+# one-shot decoder keep running but create no new processes or threads.
+PARSER_NPROC = 0
 OUTPUT_LIMIT = "worker_output_limit"
 OUTPUT_MISMATCH = "worker_output_mismatch"
 OUTPUT_LIMIT_EXIT = 73
@@ -568,6 +571,7 @@ def parser_process_limits(form, limits, *, apply=False):
         cpu_seconds=limit(resource.RLIMIT_CPU, caps["cpu_seconds"]),
         file_bytes=limit(resource.RLIMIT_FSIZE, caps["file_bytes"]),
         open_files=limit(resource.RLIMIT_NOFILE, caps["open_files"]),
+        nproc=limit(resource.RLIMIT_NPROC, PARSER_NPROC),
     )
 
 
@@ -599,7 +603,11 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
     config = config if config is not None else load_config()
     import resource
 
-    limits = dict(limits, memory_bytes=apply_resource_limit(resource.RLIMIT_AS, limits["memory_bytes"]))
+    limits = dict(
+        limits,
+        memory_bytes=apply_resource_limit(resource.RLIMIT_AS, limits["memory_bytes"]),
+        nproc=resource.getrlimit(resource.RLIMIT_NPROC)[0],
+    )
     dest.mkdir(mode=0o700, parents=True, exist_ok=True)
     stats = collections.Counter()
     issues = []
