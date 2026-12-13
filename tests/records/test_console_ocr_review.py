@@ -541,7 +541,7 @@ class WithoutAPinnedExport(OcrBase):
         for action in ("confirm", "reject"):
             status, page = self.request("POST", "/ocr-review/" + action, {"csrf_token": server.csrf_token, **self.fields()})
             self.assertEqual(status, 503, action)
-            self.assertIn("only from a pinned export", page)
+            self.assertIn("cannot save choices about scanned pages", page)
         self.assertEqual(tree_state(self.live), before)
         self.assertFalse(self.reviews.exists())
 

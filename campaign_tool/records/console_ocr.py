@@ -35,9 +35,8 @@ MAX_ROWS = 1000
 MAX_PAGE_TEXT = 20000
 MAX_TOTAL_TEXT = 32 * 1024 * 1024
 CITE_CAP = 64 * 1024 * 1024  # the producers' own output cap, per citation source file
-REFUSED = "Refused: an OCR page is decided only from a pinned export with a decision journal. Nothing was saved or decided."
-NOTE = ("A person compares this text with the page in the original document. Confirm records that it matches; Reject keeps "
-        "the page out of use. Either is recorded here and applied at the next records run. Nothing is sent or published.")
+REFUSED = "Not saved: this copy of the console cannot save choices about scanned pages"
+NOTE = "Your choice is saved here and used at the next records update. Nothing is sent or published."
 BUCKET_WORDS = {"spot_check": "OCR confidence 80 or more: spot check", "hold": "held until a person confirms"}
 
 
