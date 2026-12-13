@@ -5,6 +5,8 @@ import io
 import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -32,11 +34,43 @@ class ExtractionRoutesTests(unittest.TestCase):
         self.assertEqual(er.route('png','inline_branding')['route'],'low-value-proposed')
         self.assertTrue(er.route('png','inline_branding')['review_required'])
     def test_plain_text_real_worker(self):
-        r=self.run_file(b'first line\nsecond line\n','txt')
+        with patch.object(er.subprocess, "Popen", wraps=subprocess.Popen) as launch:
+            r=self.run_file(b'first line\nsecond line\n','txt')
         self.assertEqual(r['status'],'complete');self.assertEqual(len(r['units']),2)
         self.assertEqual(r['units'][1]['locator'],{'line':2})
         metadata = json.loads((Path(r["run_path"]) / "derived/digest.json").read_text())
         self.assertEqual(metadata["effective_limits"]["nproc"], 0)
+        self.assertEqual(launch.call_count, 1)
+        command = launch.call_args.args[0]
+        settings = launch.call_args.kwargs
+        dest = Path(r["run_path"]) / "derived"
+        self.assertIn("-I", command[:command.index("_worker")])
+        self.assertEqual(settings["cwd"], dest)
+        self.assertTrue(settings["env"] == {"TMPDIR": str(dest)})
+        self.assertEqual(settings["stdin"], subprocess.DEVNULL)
+        self.assertTrue(settings["close_fds"])
+
+    def test_module_cli_runs_the_decoder_and_keeps_text_in_the_private_result(self):
+        data = b"synthetic sample for the command line\n"
+        source = self.root / "document name.txt"
+        source.write_bytes(data)
+        output = self.root / "private output"
+        output.mkdir(mode=0o700)
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "campaign_tool.records.extraction_routes",
+             "--source", str(source), "--sha256", hashlib.sha256(data).hexdigest(),
+             "--output-root", str(output), "--format", "txt"],
+            cwd=Path(er.__file__).resolve().parents[2], capture_output=True, text=True,
+            check=True, timeout=30,
+        )
+        status = json.loads(result.stdout)
+        self.assertEqual(status["status"], "complete", status.get("issues"))
+        self.assertEqual(status["review_status"], "not_reviewed")
+        self.assertNotIn(data.decode().strip(), result.stdout)
+        self.assertNotIn(str(self.root), result.stdout)
+        unit = output / status["run_id"] / "derived" / "units.jsonl"
+        self.assertEqual(json.loads(unit.read_text())["text"], data.decode().strip())
+        self.assertEqual(source.read_bytes(), data)
 
     def test_native_decoder_does_not_start_if_process_limit_fails(self):
         import resource
@@ -128,9 +162,10 @@ class ExtractionRoutesTests(unittest.TestCase):
         if not native.available():self.skipTest("optional native MSG parser unavailable")
         data=b"Subject: Synthetic fixture\r\nContent-Type: text/plain\r\n\r\nSynthetic attachment\r\n"
         raw=native.message(attachment=data)
-        (self.root/"blobs").mkdir()
-        units,parser,version,children=er._msg("synthetic",raw,self.root)
-        self.assertEqual((self.root/"blobs"/children[0]["sha"]).read_bytes(),data)
+        result = self.run_file(raw, "msg")
+        self.assertEqual(result["status"], "complete", result["issues"])
+        units, children = result["units"], result["children"]
+        self.assertEqual((Path(result["run_path"]) / "blobs" / children[0]["sha"]).read_bytes(), data)
         self.assertEqual(children[0]["parent_sha"],hashlib.sha256(raw).hexdigest())
         self.assertIn("part",children[0]["locator"])
         self.assertTrue(any(u["data"].get("bytes_preserved") for u in units))
@@ -151,7 +186,7 @@ class ExtractionRoutesTests(unittest.TestCase):
         from unittest.mock import Mock
         proc=Mock(pid=12345);proc.wait.side_effect=[subprocess.TimeoutExpired('fixture',1),-9]
         with patch.object(er.subprocess,'Popen',return_value=proc) as launch,patch.object(er.os,'killpg') as kill:
-            with self.assertRaises(subprocess.TimeoutExpired):er.run_bounded(['fixture'],1)
+            with self.assertRaises(subprocess.TimeoutExpired):er.run_bounded(['fixture'],1,workdir=self.root)
         self.assertTrue(launch.call_args.kwargs['start_new_session'])
         self.assertEqual(launch.call_args.kwargs['stdout'],subprocess.DEVNULL)
         self.assertEqual(launch.call_args.kwargs['stderr'],subprocess.DEVNULL)

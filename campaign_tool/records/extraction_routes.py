@@ -13,9 +13,14 @@ import subprocess
 import sys
 import tempfile
 import time
-from .intake import folder
-from .extract import ocr as page_ocr
-from .extract import vision as page_vision
+
+# The isolated child runs this file from its own output directory. Import
+# the project alongside the script independently of the caller's directory.
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from campaign_tool.records.intake import folder
+from campaign_tool.records.extract import ocr as page_ocr
+from campaign_tool.records.extract import vision as page_vision
 
 VERSION = 'format-routes-1'
 SUPPORTED = {'pdf','eml','csv','tsv','docx','xlsx','zip','txt','md','json','jsonl','xml','html','htm','log','rst','yaml','yml'}
@@ -105,7 +110,7 @@ def image_pdf_wrapper(raw):
 
 
 def _msg(source,raw,root):
-    from .intake import mail_wire
+    from campaign_tool.records.intake import mail_wire
     plan=mail_wire.prepare(raw,"msg",max_total_bytes=min(folder.LIMITS["expanded_bytes"],512*1024**2),
                            max_parts=min(1000,folder.LIMITS["members"]),
                            max_captures=min(100,folder.LIMITS["members"]),max_depth=min(32,folder.LIMITS["depth"]))
@@ -279,9 +284,13 @@ def _child(source,sha,form,dest,root,wrap_image=False):
         with folder.private_file(dest/'digest.json') as stream:
             stream.write(json.dumps(metadata,sort_keys=True,ensure_ascii=True)+'\n')
 
-def run_bounded(args,timeout):
+def run_bounded(args, timeout, *, workdir):
     """Private diagnostics are discarded; timeout terminates the whole child group."""
-    proc=subprocess.Popen(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+    proc = subprocess.Popen(
+        args, cwd=workdir, env={"TMPDIR": str(workdir)}, close_fds=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
     try:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -471,10 +480,13 @@ def extract(source,expected_sha,output_root,form=None,timeout=180,ocr_output_roo
     if form not in SUPPORTED|IMAGES|{'msg'}:
         result['issues']=[{'code':'decoder_needed','owner':'runtime'}]
     else:
-        args=[sys.executable,'-B','-m',__name__,'_worker',str(pinned),expected_sha,form,str(dest),str(run)]
+        args = [
+            sys.executable, "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()),
+            "_worker", str(pinned), expected_sha, form, str(dest), str(run),
+        ]
         if form in IMAGES and ocr_config is not None:args.append('wrap-image')
         try:
-            child=run_bounded(args,timeout)
+            child=run_bounded(args, timeout, workdir=dest)
             if child.returncode:
                 result['issues']=[{'code':'decoder_unavailable_or_failed','owner':'runtime','exit_code':child.returncode}]
                 if form in IMAGES and (dest/'failure.json').is_file():
@@ -502,7 +514,7 @@ def extract(source,expected_sha,output_root,form=None,timeout=180,ocr_output_roo
     return result
 
 def _run_image_ocr(result,run,metadata,config,attempt_id,timeout,page_timeout,vision_timeout,budget,started,clock,runner):
-    from .extraction_ledger import store_blob,private_dir,read_file
+    from campaign_tool.records.extraction_ledger import store_blob,private_dir,read_file
     record=metadata['derived'];pdf=read_file(run/'wrapped.pdf',MAX_UNIT_BYTES)
     intake=config['root']/'derived-pdf-v1';intake.mkdir(mode=0o700,exist_ok=True);private_dir(intake)
     blobs=intake/'blobs';blobs.mkdir(mode=0o700,exist_ok=True);private_dir(blobs)

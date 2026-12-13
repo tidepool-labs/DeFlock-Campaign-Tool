@@ -214,6 +214,13 @@ limits and can still launch OCR. The intake digest records `nproc` in
 Use the pinned single-process parsers. Root and certain privileged processes
 are exempt from enforcement. These limits do not isolate files or networks.
 
+The native format decoder starts the same way from the library and the
+command line. It runs the installed script in isolated Python mode with
+the private derived directory as both its working directory and temporary
+directory. The parent supplies only `TMPDIR` in the launch environment,
+closes inherited descriptors and disconnects standard input. The parent
+keeps its OCR configuration and the existing process group timeout.
+
 Folder intake and the runner now use the same reader for each new response.
 Before writing units or registering a child, the parent checks the original
 identifier, both artifact hashes and every child’s size and hash. It streams
