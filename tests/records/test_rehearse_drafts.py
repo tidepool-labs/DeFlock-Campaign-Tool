@@ -621,20 +621,26 @@ class DriverContractTests(_Base):
 
         def argv(first):
             return [sys.executable, *driver._WORKER, first, "x", "y", str(self.sandbox / "real"),
-                    str(self.sandbox / "real")]
+                    str(self.sandbox / "real"), "--timeout", "10"]
         with driver._guarded(self.sandbox) as guard:
-            safe = [sys.executable, *driver._ISOLATED_WORKER, *argv(str(self.sandbox / "real"))[5:]]
+            safe = [sys.executable, *driver._ISOLATED_WORKER,
+                    *argv(str(self.sandbox / "real"))[1 + len(driver._WORKER):]]
             guard.check("subprocess.Popen", (sys.executable, safe, None, guard.worker_env))  # allowed
             self.assertEqual(guard.violations, [])
             with self.assertRaises(PermissionError):
-                subprocess.Popen(argv(str(self.sandbox / "dir.lnk")))
+                subprocess.Popen(argv(str(self.sandbox / "dir.lnk")), **self._launch())
         self.assertEqual(guard.violations, ["subprocess"])
 
     def _worker_argv(self):
         """A worker argv the boundary accepts on its own (sandbox paths, no wrap-image)."""
         (self.sandbox / "real").mkdir(exist_ok=True)
         real = str(self.sandbox / "real")
-        return [sys.executable, *driver._WORKER, real, "x", "y", real, real]
+        return [sys.executable, *driver._WORKER, real, "x", "y", real, real, "--timeout", "10"]
+
+    def _launch(self):
+        """The engine's own launch settings for that argv: its output directory as cwd and TMPDIR only."""
+        real = str(self.sandbox / "real")
+        return {"cwd": real, "env": {"TMPDIR": real}}
 
     def _escape(self):
         """An outside marker path and an outside executable script that creates it when run."""
@@ -655,7 +661,7 @@ class DriverContractTests(_Base):
             with self.subTest(executable=type(executable).__name__):
                 with driver._guarded(self.sandbox) as guard:
                     with self.assertRaises(PermissionError):
-                        subprocess.Popen(self._worker_argv(), executable=executable).wait()
+                        subprocess.Popen(self._worker_argv(), executable=executable, **self._launch()).wait()
                 self.assertEqual(guard.violations, ["subprocess"])
                 self.assertFalse(marker.exists())
 
@@ -663,15 +669,20 @@ class DriverContractTests(_Base):
         """C3: caller-supplied env= or cwd= cannot override the driver's worker startup contract.
 
         Bug caught: env was not judged, so PYTHONPATH (a sitecustomize) or PYTHONSTARTUP made the trusted
-        interpreter run outside code beyond the hook.
+        interpreter run outside code beyond the hook. Only the engine's exact cwd and TMPDIR pair is adapted.
         """
         marker, _ = self._escape()
         hooks = self.root / "hooks"
         hooks.mkdir()
         (hooks / "sitecustomize.py").write_text("open(%r, 'w').close()\n" % str(marker), encoding="utf-8")
+        self._worker_argv()
+        engine = self._launch()
         cases = ({"env": {**os.environ, "PYTHONSTARTUP": str(hooks / "sitecustomize.py")}},
                  {"env": {**os.environ, "PYTHONPATH": str(hooks)}}, {"env": {}},
-                 {"cwd": str(self.sandbox)})
+                 {"cwd": str(self.sandbox)}, {"cwd": engine["cwd"]}, {"env": engine["env"]},
+                 {"cwd": str(self.sandbox), "env": {"TMPDIR": str(self.sandbox)}},
+                 {**engine, "env": {**engine["env"], "PYTHONPATH": str(hooks)}},
+                 {**engine, "env": {**engine["env"], "PYTHONSTARTUP": str(hooks / "sitecustomize.py")}})
         for kwargs in cases:
             with self.subTest(kwargs=sorted(kwargs)):
                 with driver._guarded(self.sandbox) as guard:
