@@ -26,6 +26,11 @@ from campaign_tool.records.extract import vision as page_vision
 VERSION = 'format-routes-1'
 SUPPORTED = {'pdf','eml','csv','tsv','docx','xlsx','zip','txt','md','json','jsonl','xml','html','htm','log','rst','yaml','yml'}
 IMAGES = {'png','jpg','jpeg','gif','tif','tiff','webp','bmp'}
+# Pillow decoders tried for an image original, whatever its declared extension.
+# The JPEG opener also returns MPO, the multi-picture variant cameras write; MPO
+# has no opener of its own. Every other plugin (EPS, FPX, PSD, PPM and so on)
+# refuses the file as unidentified.
+IMAGE_FORMATS = ('PNG','JPEG','GIF','TIFF','WEBP','BMP')
 MAX_UNITS = 100000
 MAX_UNIT_BYTES = 64*1024*1024
 OCR_METHOD = page_ocr.VERSION
@@ -79,7 +84,7 @@ def _image(source,raw):
     from PIL import Image
     Image.MAX_IMAGE_PIXELS=40000000
     units=[];total_pixels=0
-    with Image.open(io.BytesIO(raw)) as image:
+    with Image.open(io.BytesIO(raw),formats=IMAGE_FORMATS) as image:
         frames=getattr(image,'n_frames',1);form=image.format
         if frames>1000:raise ValueError('image_resource_limit')
         for frame in range(frames):
@@ -94,7 +99,7 @@ def image_pdf_wrapper(raw):
     """Deterministic single-frame D-E artifact; never a canonical child original."""
     from PIL import Image
     Image.MAX_IMAGE_PIXELS=40000000
-    with Image.open(io.BytesIO(raw)) as image:
+    with Image.open(io.BytesIO(raw),formats=IMAGE_FORMATS) as image:
         if getattr(image,'n_frames',1)!=1:raise ValueError('image_multiframe_awaiting_ocr')
         if image.width*image.height>40000000:raise ValueError('image_resource_limit')
         image.load()

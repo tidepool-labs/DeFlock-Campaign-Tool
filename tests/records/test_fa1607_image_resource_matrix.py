@@ -80,7 +80,7 @@ def image_without_cumulative_accounting(source, raw):
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = LOCAL_PIXEL_LIMIT
     units = []
-    with Image.open(io.BytesIO(raw)) as image:
+    with Image.open(io.BytesIO(raw), formats=er.IMAGE_FORMATS) as image:
         frames = getattr(image, "n_frames", 1)
         form = image.format
         if frames > FRAME_LIMIT:
@@ -109,7 +109,9 @@ class FakePillowCase(unittest.TestCase):
         self.opened = []
         self.next_image = None
 
-        def fake_open(stream):
+        def fake_open(stream, formats=None):
+            if formats != er.IMAGE_FORMATS:
+                raise AssertionError("fa1607 fake open received unexpected formats")
             if not isinstance(stream, io.BytesIO) or stream.getvalue() != FIXTURE_BYTES:
                 raise AssertionError("fa1607 fake open received unexpected input")
             self.opened.append(self.next_image)
