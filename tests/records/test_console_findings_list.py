@@ -6,7 +6,6 @@ view is said, never shown as 'no findings'. Reader states are controlled by repl
 (its real row shape); one test runs the real reader, route and page over the DF2007-06 analysis fixture.
 """
 import html
-import json
 import os
 import re
 import tempfile
