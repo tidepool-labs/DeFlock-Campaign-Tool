@@ -18,8 +18,9 @@ GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "comm
 class FakeOSV:
     """Synthetic OSV: affected maps (package, version) to ids; records maps id to its record."""
 
-    def __init__(self, affected, records, paged=None):
+    def __init__(self, affected, records, paged=None, raw=None):
         self.affected, self.records, self.paged, self.calls = affected, records, paged, 0
+        self.raw = raw or {}
 
     def post(self, url, body):
         self.calls += 1
@@ -27,10 +28,12 @@ class FakeOSV:
         results = []
         for query in body["queries"]:
             key = (query["package"]["name"], query["version"])
-            item = {"vulns": [{"id": vid} for vid in self.affected.get(key, [])]}
+            # Real OSV omits "vulns" when no advisory affects the version.
+            vids = self.affected.get(key, [])
+            item = {"vulns": [{"id": vid} for vid in vids]} if vids else {}
             if key == self.paged:
                 item["next_page_token"] = "more"
-            results.append(item)
+            results.append(self.raw.get(key, item))
         return {"results": results}
 
     def get(self, url):
@@ -199,6 +202,43 @@ class PythonDependencyAuditTest(unittest.TestCase):
         short = FakeOSV({}, {})
         short.post = lambda url, body: {"results": []}
         self.assertEqual(self.run_audit(short)[0], 2)
+
+    def test_malformed_vulns_field_fails_closed(self):
+        self.commit_head({"requirements-records-test.txt": "pypdf==6.21.4\nPillow==12.3.0\n"})
+        key = ("pillow", "12.3.0")
+        for bad in ({"vulns": {}}, {"vulns": None}, {"vulns": "GHSA-aaaa-bbbb-cccc"},
+                    {"vulns": ["GHSA-aaaa-bbbb-cccc"]}, {"vulns": [{}]}, {"vulns": [{"id": ""}]}):
+            with self.subTest(result=bad):
+                code, out = self.run_audit(FakeOSV({}, {}, raw={key: bad}))
+                self.assertEqual(code, 2, out)
+                self.assertIn("failing closed: OSV result for pillow 12.3.0 has a malformed vulns field", out)
+        # Before and after a valid sibling in the batch (pillow < pypdf), with a real advisory present.
+        for bad_key in (("pillow", "12.3.0"), ("pypdf", "6.21.4")):
+            with self.subTest(bad_key=bad_key):
+                fake = FakeOSV({("pillow", "12.3.0"): ["GHSA-aaaa-bbbb-cccc"]},
+                               {"GHSA-aaaa-bbbb-cccc": ghsa("GHSA-aaaa-bbbb-cccc", "MODERATE")},
+                               raw={bad_key: {"vulns": None}})
+                code, out = self.run_audit(fake)
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"OSV result for {bad_key[0]} {bad_key[1]} has a malformed vulns field", out)
+        # One fact changed: the valid no-advisory shapes (field absent or an empty list) pass.
+        for good in ({}, {"vulns": []}):
+            with self.subTest(result=good):
+                self.assertEqual(self.run_audit(FakeOSV({}, {}, raw={key: good}))[0], 0)
+
+    def test_malformed_advisory_record_fails_closed(self):
+        self.commit_head({"requirements-records-test.txt": "pypdf==6.21.4\nPillow==12.3.0\n"})
+        vid = "GHSA-aaaa-bbbb-cccc"
+        for bad in ([], {"id": vid, "aliases": vid}, {"id": vid, "aliases": [None]},
+                    {"id": vid, "database_specific": "HIGH"}):
+            with self.subTest(record=bad):
+                code, out = self.run_audit(FakeOSV({("pillow", "12.3.0"): [vid]}, {vid: bad}))
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"OSV record {vid} is malformed", out)
+        # A malformed GHSA alias fetched only for its severity fails closed too.
+        alias = FakeOSV({("pillow", "12.3.0"): ["PYSEC-2026-4"]},
+                        {"PYSEC-2026-4": ghsa("PYSEC-2026-4", None, aliases=[vid]), vid: {"id": vid, "aliases": 7}})
+        self.assertEqual(self.run_audit(alias)[0], 2)
 
     def test_network_failure_fails_closed(self):
         self.commit_head({"requirements-records-test.txt": "pypdf==6.21.4\nPillow==12.3.0\n"})
