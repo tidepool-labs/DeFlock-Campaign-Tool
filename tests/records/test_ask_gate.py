@@ -8,7 +8,7 @@ from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, ask_gate as gate, ask_ledger as ledger
 from campaign_tool.records import case_builder, console_export, console_snapshot
-from campaign_tool.records.console_page_asks import assessment
+from campaign_tool.records.console_page_asks import assessment, panel
 from tests.approval_signing import Signer
 from tests.records import test_ask_ledger as fixture
 from tests.records.test_console_apply import Apply
@@ -248,6 +248,70 @@ class Review(unittest.TestCase):
         with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
             gate.require_clear(self.project, [self.row])
         self.data["strategy"]["lessons"].clear()
+        self.assertEqual(self.outcome(), "HOLD")
+
+    def test_hold_on_one_question_survives_full_coverage_and_independent_send(self):
+        strategy = STRATEGY.replace("Does the retention schedule match actual removals?",
+                                    "Which signed disposal register lists district notebooks?")
+        sibling = "- `city/cost` Which quarterly invoices show subscription charges?\n"
+        held = strategy.replace("notebooks?", "notebooks? [HOLD] Await a promised reply.")
+        for text in (sibling + held, held + sibling):
+            self.path.write_text(text)
+            self.data = gate.drafting_data(self.project)
+            self.assertEqual(gate.gaps(self.data, "city"), [])
+            self.assertTrue(gate.automatic(self.data, "city", "1. Quarterly invoices for subscription charges."))
+            self.assertFalse(gate.automatic(self.data, "city", BODY))
+            self.make_receipt()
+            self.file()
+            self.assertEqual(self.outcome(), "HOLD")
+            with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
+                gate.require_clear(self.project, [self.row])
+            model = ledger.model(self.project)
+            self.assertIn("question is on hold", assessment(model, self.row))
+            html = panel(model, "city")
+            self.assertNotIn("Await a promised reply", html)
+            self.assertIn("subscription charges?", html.split("Questions on hold")[0])
+            self.assertIn("district notebooks?", html.split("Questions on hold")[1])
+        self.path.write_text(strategy + sibling)
+        self.data = gate.drafting_data(self.project)
+        self.assertTrue(gate.automatic(self.data, "city", BODY))
+        self.assertEqual(self.outcome(), "HOLD")  # The earlier review has a different strategy.
+        self.make_receipt()
+        self.file()
+        gate.require_clear(self.project, [self.row])
+
+    def test_held_only_office_has_no_drafting_topics(self):
+        self.path.write_text(STRATEGY.replace("removals?", "removals? [HOLD]"))
+        data = gate.drafting_data(self.project)
+        self.assertTrue(gate.gaps(data, "city"))
+        self.assertFalse(gate.gaps(data, "park"))
+        self.assertFalse(gate.automatic(data, "city", "1. The retention schedule for actual removals."))
+        sink = io.StringIO()
+        with mock.patch.object(sys, "argv", ["gate", "--project", str(self.project), "--agency", "city"]), \
+                mock.patch("sys.stdout", sink):
+            gate.main()
+        doc = json.loads(sink.getvalue())
+        self.assertEqual((doc["questions"], doc["holds"]), ([], ["timing"]))
+        with self.assertRaises(ValueError):
+            gate.strategy(self.path.read_text() + "- `city/timing` A different open topic?\n")
+
+    def test_held_question_does_not_clear_under_a_different_label(self):
+        self.path.write_text(STRATEGY + "- `city/proof` Which signed disposal register lists district notebooks? [HOLD]\n")
+        self.data = gate.drafting_data(self.project)
+        self.make_receipt()
+        self.file()
+        self.assertEqual(self.outcome(), "HOLD")
+        self.assertFalse(gate.eligible(ledger.model(self.project), self.row))
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
+            gate.require_clear(self.project, [self.row])
+        # Naming a held question is sufficient even without a lexical match.
+        self.path.write_text(STRATEGY + "- `city/proof` Which quarterly invoices show subscription charges? [HOLD]\n")
+        self.data = gate.drafting_data(self.project)
+        self.make_receipt()
+        self.assertFalse(self.packet["items"][0]["paused"])
+        self.assertEqual(self.outcome(), "SEND")
+        self.detail["question"] = "proof"
+        self.make_receipt()
         self.assertEqual(self.outcome(), "HOLD")
 
     def test_partial_receipt_affects_only_its_office_and_unclassified_mail_blocks(self):

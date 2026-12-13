@@ -7,6 +7,8 @@ the [local draft check](../docs/RECORDS-CONSOLE-APPROVALS.md#agency-corresponden
 After each reply, update the same strategy page with what it settled, what it
 opened and the next narrow record or reason to stop. Resolve any delivery failure,
 recent reply, open promise or missing history before proceeding.
+Mark a paused question with `[HOLD]` after the question mark in the private
+strategy. Leave it out of drafts until the recorded condition is resolved.
 
 Check other request numbers and the files and pages already held. Verify the
 receiving office from an official source. For each number, name the open

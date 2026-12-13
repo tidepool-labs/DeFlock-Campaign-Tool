@@ -11,7 +11,7 @@ from . import approval_queue as aq, ask_ledger as ledger, draft_templates
 from .outcomes.response_items import content_words
 
 MAIL = frozenset(draft_templates.KINDS) - frozenset(draft_templates.NON_MAIL_KINDS)
-QUESTION = re.compile(r"^- \x60([a-z0-9-]+)/([a-z0-9-]+)\x60 ([^\n?]+\?)", re.M)
+QUESTION = re.compile(r"^- \x60([a-z0-9-]+)/([a-z0-9-]+)\x60 ([^\n?]+\?)([^\n]*)", re.M)
 LESSON = re.compile(r"^- \x60([a-z0-9-]+)@(INBOX:\d+)\x60 (.+)$", re.M)
 COMMON = set("existing please supply provided provide copy produced responsive electronic dated date dates "
              "city police county department office search original period available maintained sufficient "
@@ -40,17 +40,21 @@ RECORD = re.compile(r"\b(?:records?|information|documents?|materials?|items?|dat
 
 def strategy(text):
     """Read questions and reply lessons from the one private strategy page, never from a draft."""
-    questions, lessons = {}, {}
-    for key, name, question in QUESTION.findall(text):
-        ledger.require(name not in questions.setdefault(key, {}))
-        questions[key][name] = question
+    questions, holds, lessons = {}, {}, {}
+    for key, name, question, note in QUESTION.findall(text):
+        active, paused = questions.setdefault(key, {}), holds.setdefault(key, {})
+        ledger.require(name not in active and name not in paused)
+        # Keep the operator's explicit hold, without publishing the private notes
+        # following the question or deriving instructions from free-form prose.
+        target = paused if "[hold]" in note.casefold() else active
+        target[name] = question
     for key, cite, entry in LESSON.findall(text):
         parts = entry.split(" | ")
         ledger.require(len(parts) == 3 and all(p.strip() for p in parts)
                        and cite not in lessons.setdefault(key, {}))
         lessons[key][cite] = parts
     ledger.require(questions)
-    return {"sha256": ledger.digest(text), "questions": questions, "lessons": lessons}
+    return {"sha256": ledger.digest(text), "questions": questions, "holds": holds, "lessons": lessons}
 
 
 def terms(text):
@@ -101,7 +105,13 @@ def _items(body):
     return ledger.numbered(body) or [{"number": "letter", "text": body}]
 
 
-def _compare(agency, items):
+def _topics(data, key, group):
+    return [{"id": name, "text": text} for name, text in data["strategy"].get(group, {}).get(key, {}).items()]
+
+
+def _compare(data, key, items):
+    agency = data["agencies"][key]
+    paused = _topics(data, key, "holds")
     correspondence = prior_asks(agency)
     office = terms(agency["name"])
     for item in items:
@@ -109,7 +119,8 @@ def _compare(agency, items):
         prior = matches(text, correspondence, office_terms=office)
         held = matches(text, agency["held"], office_terms=office)
         related = matches(text, agency["subjects"], office_terms=office)
-        yield {"number": item["number"], "prior": prior, "held": held, "answers": related}
+        yield {"number": item["number"], "prior": prior, "held": held, "answers": related,
+               "paused": matches(text, paused, office_terms=office) if paused else []}
 
 
 def automatic(data, key, body, *, topics=()):
@@ -126,15 +137,16 @@ def automatic(data, key, body, *, topics=()):
     items.extend({"number": "subject", "text": topic} for topic in topics)
     agency = data["agencies"][key]
     office = terms(agency["name"])
-    questions = [{"id": name, "text": question} for name, question in data["strategy"]["questions"][key].items()]
+    questions = _topics(data, key, "questions")
     return (all(matches(item["text"], questions, office_terms=office) for item in items)
-            and not any(hit["prior"] or hit["held"] or hit["answers"] for hit in _compare(agency, items)))
+            and not any(hit["prior"] or hit["held"] or hit["answers"] or hit["paused"]
+                        for hit in _compare(data, key, items)))
 
 
 def packet(data, row):
     """Derive the review subject from the exact letter, envelope, evidence, history and strategy."""
     key = ledger.custodian(data, row)
-    findings = list(_compare(data["agencies"][key], _items(row["body"])))
+    findings = list(_compare(data, key, _items(row["body"])))
     return {"basis": basis(data, row, key), "agency": key, "items": findings}
 
 
@@ -215,7 +227,8 @@ def screen(data, row, review, details):
     """Text assessment, separate from clearance. Never use this alone for a decision."""
     key = review["agency"]
     agency = data["agencies"][key]
-    questions = data["strategy"]["questions"].get(key, {})
+    holds = data["strategy"].get("holds", {}).get(key, {})
+    questions = {**holds, **data["strategy"]["questions"].get(key, {})}
     texts = _items(row["body"])
     ledger.require(isinstance(details, list) and [d["number"] for d in details] ==
                    [i["number"] for i in review["items"]])
@@ -234,11 +247,15 @@ def screen(data, row, review, details):
         previous = text
         item["problems"] = _item(item, detail, agency, questions, text, scope, body)
         item["purpose"] = questions.get(detail.get("question"))
+        if detail.get("question") in holds and detail["question"] not in item["paused"]:
+            item["paused"].append(detail["question"])
+        if item["paused"]:
+            item["problems"].append("strategy question is on hold")
         for name in ("question", "custodian", "record", "from", "through", "verdict", "reason", "prior", "exclude"):
             if name in detail:
                 ledger.require(isinstance(detail[name], str) and len(detail[name]) <= 1200)
                 item["earlier" if name == "prior" else name] = detail[name]
-    if row["status"] != "pending" or any(closed.intersection(i["prior"]) for i in review["items"]):
+    if row["status"] != "pending" or any(i["paused"] or closed.intersection(i["prior"]) for i in review["items"]):
         return "HOLD"
     if any(item["problems"] for item in review["items"]):
         return "FIX"
@@ -263,7 +280,8 @@ def gaps(data, key, now=None):
         return problems
     page = data.get("strategy", {})
     if not page.get("questions", {}).get(key):
-        problems.append("Load an open question from the current strategy")
+        problems.append("All strategy questions for this office are on hold" if page.get("holds", {}).get(key)
+                        else "Load an open question from the current strategy")
     # A delayed or forwarded message can sort before a previously checked
     # message by its authored date. Use the inbox arrival order for lessons.
     inbound = sorted((m["cite"] for m in data["agencies"][key]["messages"] if m["type"] == "received"),
@@ -352,7 +370,8 @@ def result(data, row, now=None):
         gaps = list(dict.fromkeys(review["gaps"] + ledger.gaps(data, key, now)))
         if review["verdict"] == "SEND":
             ledger.require(review["recommendation"] == "SEND" and review["reviewer"] and review["items"]
-                           and all(not i["problems"] and i["specificity"] == 4 for i in review["items"]))
+                           and all(not i["problems"] and not i["paused"] and i["specificity"] == 4
+                                   for i in review["items"]))
         return {**review, "gaps": gaps, "verdict": "HOLD" if gaps else review["verdict"]}
     except ledger.ERRORS:
         return {"verdict": "HOLD", "items": [], "gaps": [
@@ -407,7 +426,8 @@ def main():
         attach(args.project, data, [row] if row else [])
         doc = {"agency": args.agency, "synced": data["synced"], "coverage": agency["coverage"],
                "strategy": data["strategy"]["sha256"], "gaps": gaps(data, args.agency),
-               "questions": list(data["strategy"]["questions"][args.agency]),
+               "questions": list(data["strategy"]["questions"].get(args.agency, {})),
+               "holds": list(data["strategy"]["holds"].get(args.agency, {})),
                "messages": [m["cite"] for m in agency["messages"]],
                "asks": [[a["id"], a["status"], a["refs"]] for a in agency["asks"]]}
         if row:

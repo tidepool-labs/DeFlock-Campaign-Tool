@@ -98,7 +98,12 @@ The console has no mailbox reader. Keep these inputs and exports out of git.
   envelope leaves the office and deadline unconfirmed. The filing key stays intact.
 * Project the current strategy page from the one maintained source. Use a line
   like ``- `office/timing` Which dated register documents actual disposal?``
-  for each open question. After a reply add a line like
+  for each open question. To pause that question, add `[HOLD]` after the
+  question mark on its line. Keep the reason and the condition for resuming
+  in the private note. The console lists paused topics separately. A match
+  to a held question or a review citing its ID keeps the draft on hold,
+  even if another question is open. Once the condition is resolved, update
+  the strategy and obtain a review of the new basis. After a reply add a line like
   ``- `office@INBOX:9` Plan received. | Dates unknown. | Seek the register.``
   and update the open questions. Keep those notes out of the letter.
 

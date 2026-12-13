@@ -42,9 +42,11 @@ def panel(data, key):
     for msg in reversed(messages):
         out.append('<details><summary>%s · %s · %s<br><small>%s</small></summary><p>%s</p></details>' %
                    tuple(map(esc, (msg["date"], msg["type"].capitalize(), msg["request"], msg["cite"], msg["text"]))))
-    questions = data.get("strategy", {}).get("questions", {}).get(key, {})
-    if questions:
-        out.append("<h3>Open questions · internal only</h3>")
+    for group, label in (("questions", "Open questions"), ("holds", "Questions on hold")):
+        questions = data.get("strategy", {}).get(group, {}).get(key, {})
+        if not questions:
+            continue
+        out.append("<h3>%s · internal only</h3>" % label)
         for name, question in questions.items():
             out.append("<p><strong>%s</strong> · %s</p>" % (esc(name), esc(question)))
     return "".join(out) + "</section>"
@@ -68,6 +70,8 @@ def assessment(data, row):
                 out.append("<p><strong>%s</strong> %s</p>" % (label, esc(item[field])))
         for problem in item.get("problems", []):
             out.append('<p class="diag">%s</p>' % esc(problem))
+        if item.get("paused"):
+            out.append('<p class="diag">On hold · %s</p>' % esc(" · ".join(item["paused"])))
         if refs:
             out.append("<p>Check against %s</p>" % esc(" · ".join(refs)))
         out.append("</details>")

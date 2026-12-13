@@ -25,7 +25,7 @@ def reviewed_mail(case, root):
                 data["agencies"][key] = dict(name=key, gaps=[], held=[], subjects=[], messages=[], asks=[], coverage="fixture")
                 data["reviews"][row["id"]] = dict(agency=key, basis=ask_gate.basis(data, row, key), gaps=[],
                     reviewer="synthetic", verdict="SEND", recommendation="SEND",
-                    items=[dict(number="letter", prior=[], answers=[], held=[], problems=[], specificity=4)])
+                    items=[dict(number="letter", prior=[], answers=[], held=[], paused=[], problems=[], specificity=4)])
         return data
 
     patch = mock.patch.object(ask_gate, "evaluated", evaluated)
