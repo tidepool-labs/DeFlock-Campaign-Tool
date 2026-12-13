@@ -35,6 +35,8 @@ def stage_brief(case, *agencies):
     demo.catalog["source_project_id"] = aq._project_id(case.project)
     demo.catalog["agencies"].update({name: name for name in agencies})
     demo.catalog["covered"].extend(agencies)
+    demo.catalog["submissions"] = [dict(agency=key, request="A", date="2026-03-01", cite="Docket p.1",
+                                       text="1. The current equipment register.") for key in agencies]
     demo.save()
     root = ledger.directory(case.project)
     shutil.copytree(demo.root, root)

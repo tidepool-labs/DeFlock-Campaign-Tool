@@ -4,7 +4,7 @@ No model invocation, queue mutation or default approval. Only a custodian-admitt
 independent review can clear a specific revision against the current private evidence.
 """
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import approval_queue as aq, ask_ledger as ledger, draft_templates
@@ -14,6 +14,7 @@ MAIL = frozenset(draft_templates.KINDS) - frozenset(draft_templates.NON_MAIL_KIN
 QUESTION = re.compile(r"^- \x60([a-z0-9-]+)/([a-z0-9-]+)\x60 ([^\n?]+\?)([^\n]*)", re.M)
 LESSON = re.compile(r"^- \x60([a-z0-9-]+)@(INBOX:\d+)\x60 (.+)$", re.M)
 SUPERSEDED = re.compile(r"^- \[SUPERSEDED\] `([a-f0-9]{64}@r(?:0|[1-9]\d*))`(?: |$)", re.M)
+EXCEPTION = "[FIRST-CONTACT EXCEPTION] "
 COMMON = set("existing please supply provided provide copy produced responsive electronic dated date dates "
              "city police county department office search original period available maintained sufficient "
              "showing each following information alpr include limited only identify".split())
@@ -41,7 +42,7 @@ RECORD = re.compile(r"\b(?:records?|information|documents?|materials?|items?|dat
 
 def strategy(text):
     """Read questions and reply lessons from the one private strategy page, never from a draft."""
-    questions, holds, lessons = {}, {}, {}
+    questions, holds, lessons, exceptions = {}, {}, {}, {}
     for key, name, question, note in QUESTION.findall(text):
         active, paused = questions.setdefault(key, {}), holds.setdefault(key, {})
         ledger.require(name not in active and name not in paused)
@@ -49,6 +50,9 @@ def strategy(text):
         # following the question or deriving instructions from free-form prose.
         target = paused if "[hold]" in note.casefold() else active
         target[name] = question
+        # Bind private reasons through the page digest. Only their question IDs leave the page.
+        if target is active and note.strip().startswith(EXCEPTION) and _meaningful(note.strip()[len(EXCEPTION):]):
+            exceptions.setdefault(key, []).append(name)
     for key, cite, entry in LESSON.findall(text):
         parts = entry.split(" | ")
         ledger.require(len(parts) == 3 and all(p.strip() for p in parts)
@@ -57,7 +61,7 @@ def strategy(text):
     superseded = SUPERSEDED.findall(text)
     ledger.require(questions and len(superseded) == len(re.findall(r"(?im)^\s*-\s*\[superseded\]", text)))
     return {"sha256": ledger.digest(text), "questions": questions, "holds": holds,
-            "lessons": lessons, "superseded": superseded}
+            "lessons": lessons, "superseded": superseded, "exceptions": exceptions}
 
 
 def terms(text):
@@ -136,9 +140,12 @@ def automatic(data, key, body, *, topics=()):
         items = _items(body)
     except ValueError:
         return False
+    agency = data["agencies"][key]
+    if not agency["messages"] and not ([i["number"] for i in items] == ["1", "2"]
+                                       and _log_request(items[0]["text"]) and _review_request(items[1]["text"])):
+        return False
     # A playbook letter can refer to its actual missing records above the numbered questions.
     items.extend({"number": "subject", "text": topic} for topic in topics)
-    agency = data["agencies"][key]
     office = terms(agency["name"])
     questions = _topics(data, key, "questions")
     return (all(matches(item["text"], questions, office_terms=office) for item in items)
@@ -149,8 +156,85 @@ def automatic(data, key, body, *, topics=()):
 def packet(data, row):
     """Derive the review subject from the exact letter, envelope, evidence, history and strategy."""
     key = ledger.custodian(data, row)
-    findings = list(_compare(data, key, _items(row["body"])))
-    return {"basis": basis(data, row, key), "agency": key, "items": findings}
+    items = _items(row["body"])
+    review = {"basis": basis(data, row, key), "agency": key, "items": list(_compare(data, key, items))}
+    if not data["agencies"][key]["messages"]:
+        review["first_contact"] = first_contact(data, key, row, items)
+    return review
+
+
+def first_contact(data, key, row, items=None, details=None):
+    """The first letter to the office needs two lead records or a documented reason for departing."""
+    from . import draft_import
+    if items is None:
+        items = _items(row["body"])
+    problems, exceptions = [], {}
+    try:
+        env = row["evidence"]["envelope"]
+        draft_import.validate_envelope(env)
+        ledger.require(row["kind"] == draft_import.KIND and isinstance(env["to"], str)
+                       and env["thread_item_id"] is None)
+    except ledger.ERRORS:
+        problems.append("Use one verified records desk and cite its source.")
+    allowed = data["strategy"].get("exceptions", {}).get(key, ())
+    reasons = [q for q in _topics(data, key, "questions") if q["id"] in allowed]
+    standard = [item["number"] for item in items] == ["1", "2"]
+    office = terms(data["agencies"][key]["name"])
+    for index, item in enumerate(items):
+        detail = details[index] if details is not None else None
+        options = matches(item["text"], reasons, office_terms=office)
+        if detail is not None:
+            options = [name for name in options if detail.get("question") == name]
+        if options:
+            exceptions[item["number"]] = options
+        elif not standard:
+            problems.append("Start with two numbered items, a recent redacted log export and a completed review.")
+            break
+        elif index == 0:
+            if not _log_request(item["text"]):
+                problems.append("Ask first for an existing redacted access or search log export.")
+            if not _recent_log(data, row["body"], item["text"], detail):
+                problems.append("Choose a complete week within the past month for the log.")
+        elif not _review_request(item["text"]):
+            problems.append("Ask second for a completed audit or review report or a signed checklist.")
+    return {"problems": problems, "exceptions": exceptions}
+
+
+def recent_weeks(data):
+    """Seven complete, inclusive days in the 31 days before the checked mailbox date."""
+    cutoff = datetime.fromisoformat(data["synced"]).date()
+    for days in range(7, 32):
+        start = cutoff - timedelta(days=days)
+        yield start, start + timedelta(days=6)
+
+
+def _recent_log(data, body, text, detail):
+    try:
+        if detail is not None:  # _item checks this exact range against the letter.
+            return (date.fromisoformat(detail["from"]), date.fromisoformat(detail["through"])) in recent_weeks(data)
+        scope = body[:ledger.NUMBER.search(body).start()] + text
+        return any(_period(start, end, scope) for start, end in recent_weeks(data))
+    except ledger.ERRORS:
+        return False
+
+
+def _log_request(text):
+    text = " ".join(text.casefold().split())
+    return (re.search(r"\b(?:access|search)[ -]logs?\b", text)
+            and re.search(r"\bexports?\b", text)
+            and re.search(r"\b(?:redact(?:ed)?|omit (?:or redact )?(?:the )?plate)\b", text)
+            and not re.search(r"\b(?:utc|unredacted|(?:create|generate) (?:a |an )?new\b|"
+                              r"(?:all|every) (?:recorded )?fields?|sharing[ -]list|"
+                              r"(?:only administrative fields|administrative fields only)|"
+                              r"(?:no|not|exclude|excluding|omit|without)\b[^.!?]{0,80}\b(?:access|search)[ -]logs?)\b", text))
+
+
+def _review_request(text):
+    text = " ".join(text.casefold().split())
+    return (re.search(r"\b(?:completed|signed)\b[^.!?]{0,72}\b(?:audit|review)\b[^.!?]{0,35}"
+                      r"\b(?:report|record|checklist)\b", text)
+            and not re.search(r"\b(?:no|not|exclude|excluding|omit|without)\b[^.!?]{0,80}"
+                              r"\b(?:completed|signed)\b", text))
 
 
 def _meaningful(value):
@@ -235,6 +319,8 @@ def screen(data, row, review, details):
     texts = _items(row["body"])
     ledger.require(isinstance(details, list) and [d["number"] for d in details] ==
                    [i["number"] for i in review["items"]])
+    if not agency["messages"]:
+        review["first_contact"] = first_contact(data, key, row, texts, details)
     closed = {a["id"] for a in agency["asks"] if a["status"] == "closed"}
     body = row["body"]
     first = ledger.NUMBER.search(body)
@@ -260,7 +346,7 @@ def screen(data, row, review, details):
                 item["earlier" if name == "prior" else name] = detail[name]
     if row["status"] != "pending" or any(i["paused"] or closed.intersection(i["prior"]) for i in review["items"]):
         return "HOLD"
-    if any(item["problems"] for item in review["items"]):
+    if review.get("first_contact", {}).get("problems") or any(item["problems"] for item in review["items"]):
         return "FIX"
     return "SEND"
 
@@ -325,18 +411,18 @@ def check(data, row, receipt, now=None):
         problems.append("A later letter replaced this draft. Keep it in history.")
     if row["status"] != "pending" or row.get("edit_pending") or row.get("approval_unverified"):
         problems.append("Check the recorded decision or pending edit")
-    result = {**review, "verdict": "HOLD", "gaps": problems}
+    review.update(verdict="HOLD", gaps=problems)
     try:
         ledger.require(receipt["basis"] == review["basis"] and receipt["verdict"] in ("SEND", "FIX", "HOLD"))
         _independent(receipt)
         reading = screen(data, row, review, receipt["asks"])
     except ledger.ERRORS:
         problems.append("An independent check of this revision and evidence is required")
-        return result
-    result.update(reviewer=receipt["review_ref"], recommendation=receipt["verdict"])
+        return review
+    review.update(reviewer=receipt["review_ref"], recommendation=receipt["verdict"])
     if not problems:
-        result["verdict"] = max((reading, receipt["verdict"]), key=("SEND", "FIX", "HOLD").index)
-    return result
+        review["verdict"] = max((reading, receipt["verdict"]), key=("SEND", "FIX", "HOLD").index)
+    return review
 
 
 def attach(project, data, rows, now=None):
@@ -374,6 +460,8 @@ def result(data, row, now=None):
                        and review["basis"] == basis(data, row, key))
         gaps = list(dict.fromkeys(review["gaps"] + ledger.gaps(data, key, now)))
         if review["verdict"] == "SEND":
+            if not data["agencies"][key]["messages"]:
+                ledger.require(not review["first_contact"]["problems"])
             ledger.require(review["recommendation"] == "SEND" and review["reviewer"] and review["items"]
                            and all(not i["problems"] and not i["paused"] and i["specificity"] == 4
                                    for i in review["items"]))
@@ -438,6 +526,8 @@ def main():
         if row:
             reading = result(data, row)
             doc.update(packet(data, row), verdict=reading["verdict"], gaps=reading["gaps"])
+            if "first_contact" in reading:
+                doc["first_contact"] = reading["first_contact"]
         print(json.dumps(doc, indent=2))
     except ledger.ERRORS:
         p.exit(1, "HOLD. Check agency, evidence, strategy and numbering.\n")

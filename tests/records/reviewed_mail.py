@@ -24,6 +24,7 @@ def reviewed_mail(case, root):
                 key = row["agency_id"]
                 data["agencies"][key] = dict(name=key, gaps=[], held=[], subjects=[], messages=[], asks=[], coverage="fixture")
                 data["reviews"][row["id"]] = dict(agency=key, basis=ask_gate.basis(data, row, key), gaps=[],
+                    first_contact={"problems": [], "exceptions": {}},
                     reviewer="synthetic", verdict="SEND", recommendation="SEND",
                     items=[dict(number="letter", prior=[], answers=[], held=[], paused=[], problems=[], specificity=4)])
         return data

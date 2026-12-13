@@ -1,6 +1,7 @@
 """First-request drafter: playbook + agency policy register -> one DRAFT letter (never sent).
 
-The letter follows the request playbook: an exit ramp first, then the lead items in tier order
+With confirmed empty history, preview two records and require checked intake before queueing.
+The offline letter follows the request playbook: an exit ramp first, then the lead items in tier order
 (native log export for one short named window with its fields and a pre-offered plate/case-number
 redaction; completed audits under the agency's own policy section; sharing lists and MOUs), then
 optionally the remaining items. Only citations the playbook marks ``verified-in-package`` reach the
@@ -14,7 +15,7 @@ import hashlib
 import json
 import re
 import sys
-from datetime import date
+from datetime import date, timedelta
 
 from . import agency_policies, campaign_config, draft_templates, playbook as pb
 
@@ -110,6 +111,18 @@ def _item_lines(number, item, book, window, row, used, omitted):
     return lines
 
 
+def _opening(window, last):
+    return [
+        {"key": "native_log_export",
+         "ask": "The existing redacted access or search-log export for this office’s use of the license plate "
+                f"reader system from {window}. Please omit plates, images, names, usernames, case identifiers, "
+                "locations and free text. Please identify the dates the export covers."},
+        {"key": "completed_audits",
+         "ask": "One completed access audit report or signed review checklist for that system from "
+                f"{last - timedelta(days=364)} through {last}. Please omit personal and case details."},
+    ]
+
+
 def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=None, all_items=False,
           signoff=draft_templates.SIGNOFF, brief=None):
     """Build the first-request draft, signed by ``requester`` when given, else the campaign ``signoff``.
@@ -124,10 +137,17 @@ def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=
     items = [i for i in plan["items"] if all_items or i.get("lead")]
     _need(items, "no_items")
     row = audit_policy_row(book, rows, agency)
+    opening = False
     if brief is not None:
         from . import ask_gate
         _need(not ask_gate.gaps(brief, agency), "ask_history_incomplete")
         _need(last and name == brief["agencies"][agency]["name"], "ask_scope_required")
+        opening = not brief["agencies"][agency]["messages"]
+    if opening:
+        _need((first, last) in ask_gate.recent_weeks(brief), "ask_scope_required",
+              "Choose a complete week within the past month.")
+        items, row = _opening(window, last), None
+    elif brief is not None:
         selected = []
         for item in items:
             ask = _WINDOW_SLOT.sub(window, item["ask"]).replace("the longest period held", window)
@@ -141,11 +161,13 @@ def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=
         items = selected
     used, omitted = [], []
 
-    subject = window if brief is not None else "access and audit records"
+    subject = window if brief is not None and not opening else "access and audit records"
+    exit_ramp = ("If this office holds neither record, a short reply saying so is enough." if opening
+                 else plan["exit_ramp"].replace(_EXIT_DATE, first.isoformat()))
     out = [draft_templates.DRAFT_BANNER, "", f"To: Records custodian, {name}",
            f"Subject: Public records request for {subject}", "",
            f"This is a request for existing records under {basis}.", "",
-           plan["exit_ramp"].replace(_EXIT_DATE, first.isoformat()), "", "Records requested:"]
+           exit_ramp, "", "Records requested:"]
     for number, item in enumerate(items, 1):
         out.extend(_item_lines(number, item, book, window, row, used, omitted))
     out += ["", "Please state, for each item, whether records are produced (naming the files), withheld (with the basis),"
@@ -158,7 +180,10 @@ def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=
     reasons = []
     if lint["hits"]:
         reasons.append("banned phrase")
-    if row is None and any(i["key"] == "completed_audits" for i in items):
+    if opening:
+        _need(ask_gate.automatic(brief, agency, body), "ask_scope_required")
+        reasons.append("No draft queued. Verify one records desk and use draft-import for the addressed letter.")
+    elif row is None and any(i["key"] == "completed_audits" for i in items):
         reasons.append("no agency audit policy row")
     if "[EDIT ME:" in body:
         reasons.append("unfilled placeholder")
@@ -176,7 +201,9 @@ def draft(book, rows, *, agency, agency_name, start, end=None, basis, requester=
 def queue(root, result, *, agency, request_id, run_id):
     """Append the draft to the private approval journal (pending; sends nothing). Duplicate-safe."""
     from . import approval_queue, ask_gate
-    _need(ask_gate.automatic(ask_gate.drafting_data(root), agency, result["body"]), "ask_scope_required")
+    data = ask_gate.drafting_data(root)
+    _need(ask_gate.automatic(data, agency, result["body"]), "ask_scope_required")
+    _need(data is None or data["agencies"][agency]["messages"], "first_contact_required")
     ev = result["evidence"]
     item_id = hashlib.sha256(json.dumps([agency, request_id, ev["window"], ev["items"], ev["playbook"]],
                                         sort_keys=True).encode()).hexdigest()
@@ -202,7 +229,8 @@ def main(argv=None):
     ap.add_argument("--requester")
     ap.add_argument("--playbook")
     ap.add_argument("--all-items", action="store_true", help="also ask the non-lead items (policy versions .. contracts)")
-    ap.add_argument("--queue", metavar="PROJECT", help="append the draft to this project's approval journal")
+    ap.add_argument("--queue", metavar="PROJECT",
+                    help="queue a draft, or preview only when checked history shows no prior contact")
     ap.add_argument("--request-id", help="request id for --queue (default: first-<window start>)")
     ap.add_argument("--run-id", default="first-request")
     args = ap.parse_args(argv)
@@ -223,7 +251,7 @@ def main(argv=None):
         result = draft(book, rows, agency=args.agency, agency_name=args.agency_name, start=args.window_start,
                        end=args.window_end, basis=args.basis, requester=args.requester, all_items=args.all_items,
                        signoff=signoff, brief=data)
-        if args.queue:
+        if args.queue and (data is None or data["agencies"][args.agency]["messages"]):
             queue(args.queue, result, agency=args.agency, run_id=args.run_id,
                   request_id=args.request_id or "first-" + args.window_start)
     except (FirstRequestError, pb.PlaybookError) as error:

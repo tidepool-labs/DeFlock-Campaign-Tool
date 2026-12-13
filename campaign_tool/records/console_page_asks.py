@@ -59,6 +59,13 @@ def assessment(data, row):
         out.append("<p>Independent review %s · %s</p>" % (esc(result["reviewer"]), esc(result["recommendation"])))
     for gap in result["gaps"]:
         out.append('<p class="diag">%s</p>' % esc(gap))
+    if contact := result.get("first_contact"):
+        out.append("<h3>First contact</h3><p>No earlier correspondence appears for this office.</p>")
+        for problem in contact["problems"]:
+            out.append('<p class="diag">%s</p>' % esc(problem))
+        for number, names in contact["exceptions"].items():
+            out.append("<p>Item %s follows a different plan. Check the private reason under %s.</p>" %
+                       (esc(number), esc(", ".join(names))))
     for item in result["items"]:
         refs = item["prior"] + item["answers"] + item["held"]
         out.append('<details><summary>Item %s · %s · specificity %s/4 · %d possible overlaps</summary>' %

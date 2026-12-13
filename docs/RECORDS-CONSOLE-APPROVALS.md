@@ -50,6 +50,29 @@ a more specific follow-up when an overlap needs an explanation. Existing
 drafts remain readable and editable. Standalone templates still work offline.
 Approval always requires current evidence and independent review.
 
+**First contact.** Check every request and alias for the office. If the
+reconciled history has no letters, use [the first letter](#new-request).
+Use one verified records desk and a new thread. The default log period is
+seven consecutive complete days within the 31 days before the mailbox
+check. For the second item, use the office's applicable review cycle or the
+preceding year if the cycle is unknown. Give both items inclusive dates.
+Save questions about a particular sharing entry or a narrower set of
+administrative fields for a follow-up.
+
+In this case `first-request --queue` prints a private preview and returns
+1 without writing a draft. Check the official source for the desk and use
+`draft-import` for the finished letter. Supply one address, a null
+`thread_item_id` and a checked custodian `recipient_basis` with the
+source and locator. The reader must verify the desk, dates, redactions
+and actual wording against that evidence.
+
+If the office holds different records or a different period is justified,
+document why on each affected open strategy question. For example,
+``- `office/site` Which signed agreement covers the site? [FIRST-CONTACT EXCEPTION] This office owns the land. The operator holds the logs.``
+The item must match that question and the independent reader must cite its
+ID. The check shows the ID. The reason stays on the private strategy page.
+An exception cannot waive a hold, a verified desk, complete history or review.
+
 Home and `/approve` list only drafts that have cleared these checks. Use
 `/drafts?state=pending` to inspect or edit a blocked draft. When the owner
 marks a draft superseded, put a line starting with `- [SUPERSEDED]` followed
@@ -179,12 +202,16 @@ redaction basis, or rolling production date]
 ### New request
 
 To: [official records custodian]
-Subject: [specific record type] held by [office], [date range]
+Subject: Access logs and completed review for [office and system]
 
 Please provide the following existing records held by [office].
 
-1. [Specific register, approval or completed report] for [defined activity] from
-   [start date] through [end date], excluding [material already received].
+1. The existing redacted access or search-log export for [system] from
+   [week start] through [week end]. Please omit plates, images, names,
+   usernames, case identifiers, locations and free text. Please identify
+   the dates covered by the export.
+2. One completed audit report or signed review checklist for the same system
+   from [cycle start] through [cycle end]. Please omit personal and case details.
 
 Electronic native formats are preferred where maintained. Please identify
 omitted exhibits and any withholding basis. Please advise before incurring

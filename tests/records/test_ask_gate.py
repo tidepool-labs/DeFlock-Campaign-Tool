@@ -373,11 +373,163 @@ class Review(unittest.TestCase):
             draft_import.import_draft(self.project, path, apply=True)
         self.assertEqual(aq.load_queue(self.project), [self.row])
 
+    def _first(self, days=7, age=2):
+        from tests.records.test_draft_import import document
+        end = self.now.date() - timedelta(days=age)
+        start = end - timedelta(days=days - 1)
+        cycle = end - timedelta(days=364)
+        text = (f"1. An existing redacted access or search-log export from {start} through {end}.\n"
+                f"2. One completed access audit report from {cycle} through {end}.")
+        self.row.update(agency_id="park", body=text, evidence={"envelope": document()["envelope"]})
+        page = (STRATEGY + "- `park/use` What does a redacted access or search-log export show?\n"
+                "- `park/review` Which completed audit report documents review?\n")
+        self.path.write_text(page)
+        self.data["strategy"] = gate.strategy(page)
+        self.make_receipt()
+        self.receipt["asks"] = [
+            {**self.detail, "question": question, "custodian": "Park", "record": record,
+             "number": str(i), "from": str(first), "through": str(end)}
+            for i, (question, record, first) in enumerate(
+                [("use", "search-log export", start), ("review", "audit report", cycle)], 1)]
+
+    def _recheck(self):
+        self.receipt["basis"] = gate.packet(self.data, self.row)["basis"]
+        return gate.check(self.data, self.row, self.receipt, self.now)
+
+    def test_first_contact_is_office_wide_and_requires_one_verified_desk(self):
+        self.assertNotIn("first_contact", self.packet)
+        self._first()
+        self.assertEqual(self.outcome(), "SEND")
+        self.assertFalse(self.packet["first_contact"]["problems"])
+        self.assertNotIn("@", json.dumps(self.packet))
+        self.data["reviews"] = {self.row["id"]: self._recheck()}
+        self.assertTrue(gate.eligible(self.data, self.row))
+        self.data["reviews"][self.row["id"]].pop("first_contact")
+        self.assertFalse(gate.eligible(self.data, self.row))
+        env = self.row["evidence"]["envelope"]
+        for envelope in (None, dict(env, thread_item_id="a" * 64), dict(env, to=[env["to"], "a@b.example"]),
+                         dict(env, recipient_basis=dict(env["recipient_basis"], checked=False))):
+            with self.subTest(envelope=envelope):
+                self.row["evidence"] = {"envelope": envelope}
+                review = self._recheck()
+                self.assertEqual(review["verdict"], "FIX")
+                self.data["reviews"][self.row["id"]] = review
+                self.assertIn("verified records desk", assessment(self.data, self.row))
+        self.row.update(agency_id="city", request_id="unrelated")
+        self.assertNotIn("first_contact", gate.packet(self.data, self.row))
+
+    def test_first_contact_needs_both_lead_records_even_with_a_favorable_review(self):
+        for source, change in (("existing redacted", "existing unredacted"),
+                               ("An existing", "Please create a new"),
+                               ("An existing", "Do not redact the existing"),
+                               ("An existing", "Do not include an existing"),
+                               ("An existing", "Administrative fields only from an existing"),
+                               ("access or search-log export", "sharing list entry"),
+                               ("completed access audit report", "audit guide"),
+                               ("One completed", "One proposed"),
+                               ("One completed", "Do not provide a completed")):
+            with self.subTest(change=change):
+                self._first()
+                self.row["body"] = self.row["body"].replace(source, change)
+                for item in self.receipt["asks"]:
+                    if item["record"] in source:
+                        item["record"] = change
+                review = self._recheck()
+                self.assertFalse(any(i["problems"] for i in review["items"]))
+                self.assertTrue(review["first_contact"]["problems"])
+                self.assertEqual(review["verdict"], "FIX")
+        for days, age in ((8, 1), (7, 0), (7, 42)):
+            self._first(days, age)
+            self.assertEqual(self.outcome(), "FIX")
+        self._first()
+        self.row["body"] += "\n3. The sharing list for the same period."
+        self.receipt["asks"].append(dict(self.receipt["asks"][1], number="3", record="sharing list"))
+        self.assertEqual(self._recheck()["verdict"], "FIX")
+        self.assertTrue(gate.check(self.data, self.row, None)["first_contact"]["problems"])
+
+    def test_first_contact_exception_is_private_specific_and_cannot_override_holds(self):
+        self._first()
+        self.row.update(body=BODY)
+        self.receipt["asks"] = [dict(self.detail, question="register", custodian="Park")]
+        question = STRATEGY + "- `park/register` Which signed disposal register covers district notebooks?"
+        marker = " [FIRST-CONTACT EXCEPTION] "
+        reason = "The district only maintains the inventory and operates no cameras."
+        self.row["evidence"]["why"] = marker + reason
+        for text in (question, question + marker, question + marker + "OK",
+                     question + "\n- `park/land` Who holds the land agreement?" + marker + reason):
+            self.data["strategy"] = gate.strategy(text)
+            self.assertEqual(self._recheck()["verdict"], "FIX")
+        self.data["strategy"] = gate.strategy(question + marker + reason)
+        checked = self._recheck()
+        self.assertEqual(checked["verdict"], "SEND")
+        self.assertNotIn(reason, json.dumps(checked))
+        self.receipt["asks"][0].update(question="timing")
+        self.assertEqual(self.outcome(), "FIX")
+        self.receipt["asks"][0].update(question="register")
+        self.data["strategy"] = gate.strategy(question + marker + reason + " [HOLD]")
+        self.assertEqual(self._recheck()["verdict"], "HOLD")
+
+    def test_first_contact_bad_intake_stops_before_queue_write(self):
+        from campaign_tool.records import draft_import
+        from tests.records.test_draft_import import document
+        self._first()
+        path = self.project / "draft.json"
+        before = aq.load_queue(self.project)
+        for body in (BODY, "Please supply the sharing list.", "1. One.\n3. Three.",
+                     self.row["body"].replace(self.receipt["asks"][0]["from"], "2014-01-01")):
+            fixture.write(path, dict(document(), agency_id="park", body=body))
+            with self.assertRaisesRegex(aq.ApprovalQueueError, "first_contact_required"):
+                draft_import.import_draft(self.project, path, apply=True)
+        self.assertEqual(aq.load_queue(self.project), before)
+        fixture.write(path, dict(document(), agency_id="park", body=self.row["body"]))
+        self.assertEqual(draft_import.import_draft(self.project, path)["action"], "would_queue")
+        added = draft_import.import_draft(self.project, path, apply=True)
+        self.row = next(row for row in aq.load_queue(self.project) if row["id"] == added["id"])
+        self._recheck()
+        self.file()
+        self.assertTrue(gate.eligible(ledger.model(self.project), self.row))
+        gate.require_clear(self.project, [self.row])
+        self.sync.update(time_utc=(self.now + timedelta(days=31)).isoformat())
+        self.save()
+        after = gate.evaluated(self.project, [self.row], self.now + timedelta(days=31))
+        self.assertEqual(after["reviews"][self.row["id"]]["verdict"], "FIX")
+
+    def test_first_contact_drafter_outputs_a_private_preview_until_desk_is_verified(self):
+        from campaign_tool.records import first_request
+        from tests.records.test_first_request import SLO_CSV
+        self._first()
+        self.assertFalse(gate.automatic(self.data, "park", "Which maintenance dates are missing?"))
+        args = ["--queue", str(self.project), "--agency", "park", "--agency-name", "Park",
+                "--policies", str(SLO_CSV), "--window-start", self.receipt["asks"][0]["from"],
+                "--window-end", self.receipt["asks"][0]["through"], "--basis", "local act", "--all-items"]
+        before = aq.load_queue(self.project)
+        with mock.patch("sys.stdout", io.StringIO()) as output, mock.patch("sys.stderr", io.StringIO()) as err:
+            self.assertNotEqual(first_request.main(args), 0)
+            self.assertIn("draft-import", err.getvalue())
+        self.assertEqual(aq.load_queue(self.project), before)
+        body = output.getvalue()
+        one, two = ledger.numbered(body)
+        self.assertIn("redacted access or search-log export", one["text"])
+        self.assertIn("images", one["text"])
+        self.assertIn("completed access audit report", two["text"])
+        self.assertIn(self.receipt["asks"][1]["from"], two["text"])
+        self.assertNotIn("sharing", body)
+        self.assertNotIn("every recorded field", body)
+        self.assertNotIn("What does", body)
+        self.row["body"] = body
+        self.assertEqual(self._recheck()["verdict"], "SEND")
+        args[9] = str(self.now.date() - timedelta(days=120))
+        with mock.patch("sys.stdout", io.StringIO()) as output, mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(first_request.main(args), 2)
+            self.assertFalse(output.getvalue())
+
     def test_incomplete_office_skipped_before_rendering_replies_and_reminders(self):
         from campaign_tool.records import followup_clock as clock
         from tests.records.test_approval_drafts import item, received
         from tests.records.test_followup_clock import doc, row
         self.catalog["covered"] = ["park"]
+        self.catalog["submissions"] = [dict(agency="park", request="X", date="2026-03-01",
+                                            cite="Docket p.1", text="1. Tree maintenance records")]
         self.save()
         self.path.write_text(STRATEGY + "".join(f"- `park/gap-{i}` {q}\n" for i, q in enumerate(fixture.EXTENSION)))
         items = received([item(n, kind="extension", agency=key) for n, key in enumerate(("city", "park", None))])

@@ -232,6 +232,12 @@ def import_draft(project, path, *, apply=False):
             except ask_ledger.ERRORS:
                 raise aq.ApprovalQueueError("ask_history_incomplete") from None
             _need(not ask_gate.gaps(data, key), "ask_history_incomplete")
+            if not data["agencies"][key]["messages"]:
+                try:
+                    contact = ask_gate.first_contact(data, key, draft)
+                    _need(not contact["problems"], "first_contact_required")
+                except ValueError:
+                    raise aq.ApprovalQueueError("first_contact_required") from None
     row = aq.add_draft(project, **draft) if apply else existing
     return {"id": ident, "action": "existing" if existing else "queued" if apply else "would_queue",
             "status": row["status"] if row else "pending", "applied": apply}
