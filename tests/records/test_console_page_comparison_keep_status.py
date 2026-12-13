@@ -47,7 +47,8 @@ class AgencyLinks(unittest.TestCase):
         suffix = "" if expected_status is None else "&amp;status=" + expected_status
         self.assertEqual(path, AGENCY_LINK + suffix)
         narrowed = page.render(loaded, *filters)
-        self.assertIn("</a></td><td>1</td><td>1</td><td>0</td></tr>", narrowed)
+        self.assertIn('</a>: <span class="nw">1 gap</span>, <span class="nw">1 matching</span>, <span class="nw">0 not known</span></li>',
+                      narrowed)
         self.assertNotIn(OTHER, narrowed)
         self.assertIn("west-gap-detail", narrowed)
         return narrowed
@@ -63,3 +64,5 @@ class AgencyLinks(unittest.TestCase):
         loaded = fixture()
         narrowed = self.follow_agency(loaded, page.render(loaded), None)
         self.assertIn("west-meets-detail", narrowed)
+        # the one button keeps the agency and asks only for its gaps
+        self.assertIn('<a class="task-primary" href="%s&amp;status=gap">See the gaps</a>' % AGENCY_LINK, narrowed)

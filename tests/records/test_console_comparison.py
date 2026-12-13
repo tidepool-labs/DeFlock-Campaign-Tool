@@ -10,6 +10,7 @@ from unittest import mock
 
 from campaign_tool.records import admin_panel as ap, console_page_comparison as page
 from campaign_tool.records.outcomes import comparison as cmp
+from tests.records.test_console_copy import banned_words
 from tests.records.test_console_runs import fetch
 from tests.records.test_console_snapshot import RUN, Panel
 from tests.records.test_outcome_comparison import fixture
@@ -27,7 +28,14 @@ def doc(agencies=None, status="fact_sheets_supplied", run=RUN):
 
 
 def main_html(html):
-    return re.search(r"<h1>Policy comparison</h1>.*?(?=<footer|</main>)", html, re.S)[0]
+    # the feature content; Run details also holds the data-age line and pin footer, which name the source (export or live)
+    body = re.search(r"<h1>Policy comparison</h1>.*?(?=</main>)", html, re.S)[0]
+    return re.sub(r'<div class="data-age"[^>]*>.*?</div>|<footer class="muted">.*?</footer>', "", body, flags=re.S)
+
+
+def flat(html):
+    """The page with the no-wrap spans around each count removed, so a count line reads as one string."""
+    return html.replace('<span class="nw">', "").replace("</span>", "")
 
 
 class Comparison(Panel):
@@ -46,26 +54,36 @@ class Comparison(Panel):
         self.assertEqual(code, status, (path, html[:300]))
         return html
 
-    # Owner: the page's data boundary. Fails if section order, per-agency counts (taken before the status filter), the CPRA
-    # request label, a row's review words, reason text or the leginfo-only external link is lost.
+    # Owner: the page's data boundary. Fails if section order (task, per-agency counts, rows, then the caveats), per-agency
+    # counts (taken before the status filter), the CPRA request label, a row's review words, reason text or the
+    # leginfo-only external link is lost, or an internal code reaches the visible text (AGE-3184).
     def test_comparison_projects_status_counts_fields_and_cpra_request(self):
         self.put(doc())
-        html = self.live_get("/comparison")
-        positions = [html.index(t) for t in (cmp.DISCLAIMER[:40], "Fact sheets were supplied", "Missing inventory tables: none", "As of 2026-04-30", "Rows per status")]
-        self.assertEqual(positions, sorted(positions))
-        self.assertRegex(html, r"<td><a [^>]*>%s</a></td><td>0</td><td>1</td><td>15</td>" % MESA)
-        self.assertRegex(html, r"<td><a [^>]*>%s</a></td><td>15</td><td>0</td><td>0</td>" % HARBOR)
+        html = flat(self.live_get("/comparison"))
+        mesa_line = '<li><a href="/comparison?agency=%s">Synthetic mesa pd</a>: 1 gap, 0 matching, 15 not known</li>' % MESA
+        harbor_line = '<li><a href="/comparison?agency=%s">Synthetic harbor pd</a>: 0 gaps, 15 matching, 0 not known</li>' % HARBOR
+        positions = [html.index(t) for t in ('<section class="task"><h2>1 gap found</h2><p>At 1 agency.', mesa_line,
+                                             harbor_line, "<h2>Synthetic mesa pd</h2>", "<h2>Synthetic harbor pd</h2>",
+                                             cmp.DISCLAIMER[:40], "Fact sheets were supplied", "Missing inventory tables: none",
+                                             "As of 2026-04-30")]
+        self.assertEqual(positions, sorted(positions))  # the agency with a gap comes first
+        self.assertEqual(html.count('class="task-primary"'), 1)
+        self.assertIn('<a class="task-primary" href="/comparison?status=gap">See the gaps</a>', html)
+        mesa = html[html.index("<h2>Synthetic mesa pd</h2>"):html.index("<h2>Synthetic harbor pd</h2>")]
+        self.assertLess(mesa.index("Gap found"), mesa.index("Not known"))  # a gap is listed before the unknowns
         self.assertIn("CPRA response deadline (request synthetic-request-77)", html)
         self.assertIn("CPRA response deadline (request none recorded)", html)
         self.assertIn("Observed practice matches the supplied policy&#x27;s required (shall) bounds.", html)
         self.assertEqual(html.count(page.REVIEW), 31)
         self.assertEqual(len(re.findall(r'href="https?://', html)), 31)
         self.assertEqual(len(re.findall(r'<a href="https://leginfo[^"]*" rel="noreferrer">', html)), 31)
-        filtered = self.live_get("/comparison?status=gap&agency=" + MESA)
-        self.assertIn("<td>15</td>", filtered)  # full unknown count survives the status filter
+        self.assertEqual(banned_words(html), [])
+        filtered = flat(self.live_get("/comparison?status=gap&agency=" + MESA))
+        self.assertIn(": 1 gap, 0 matching, 15 not known</li>", filtered)  # full unknown count survives the status filter
         self.assertNotIn(HARBOR, filtered)
         self.assertEqual(filtered.count(page.REVIEW), 1)
-        self.assertIn("No rows with status gap for this agency.", self.live_get("/comparison?agency=" + HARBOR + "&status=gap"))
+        self.assertNotIn('class="task-primary"', filtered)  # the gaps are already shown
+        self.assertIn("No gaps for this agency.", self.live_get("/comparison?agency=" + HARBOR + "&status=gap"))
 
     # Owner: the missing-input case. Fails if a writer-shaped fact_sheets_missing artifact is shown as empty/unavailable,
     # or a missing artifact is shown as a table.
@@ -73,12 +91,16 @@ class Comparison(Panel):
         self.put(doc([{"agency_id": "a-one"}, {"agency_id": "a-two", "requests": [{"request_id": "r1"}]}], "fact_sheets_missing"))
         html = self.live_get("/comparison")
         self.assertIn(page.NO_INPUT, html)
-        self.assertRegex(html, r"<td><a [^>]*>a-two</a></td><td>0</td><td>0</td><td>15</td>")
+        self.assertIn('<p role="status">No checked agency facts were supplied yet, so every check shows as not known.</p>', html)
+        self.assertIn(">A two</a>: 0 gaps, 0 matching, 15 not known</li>", flat(html))
+        self.assertIn("<h2>No gaps found</h2><p>0 checks match, 30 are not known yet.</p>", html)
         self.assertNotIn("Fact sheets were supplied", html)
         (self.live / "run-outputs" / RUN / "comparison.json").unlink()
         missing = self.live_get("/comparison")
         self.assertIn("unavailable: missing", missing)
-        self.assertNotIn("<table", missing)
+        self.assertIn("The policy comparison has not been made for this records update yet.", missing)
+        self.assertNotIn('class="cmp-row"', missing)
+        self.assertEqual(banned_words(missing), [])
 
     # Owner: the load boundary. Fails if a wrong run/schema, malformed row, symlink, bad JSON or oversize file renders
     # a table or zero counts instead of a fixed code.
@@ -98,7 +120,8 @@ class Comparison(Panel):
                 self.put(data)
                 html = self.live_get("/comparison")
                 self.assertIn("unavailable: " + code, html)
-                self.assertNotIn("<table", html)
+                self.assertNotIn('class="cmp-row"', html)
+                self.assertNotIn('class="cmp-agencies"', html)
                 self.assertNotIn(HARBOR, html)
         path.unlink()
         path.symlink_to(elsewhere)
@@ -117,7 +140,8 @@ class Comparison(Panel):
                       "extra=1", "agency", "status=gap&extra=1", "status=%20gap"):
             with self.subTest(query):
                 html = self.live_get("/comparison?" + query, 400)
-                self.assertNotIn("<table", html)
+                self.assertNotIn('class="cmp-row"', html)
+                self.assertNotIn('class="cmp-agencies"', html)
                 self.assertNotIn("BOGUS", html)
                 self.assertNotIn("nobody", html)
         self.put("{not json")

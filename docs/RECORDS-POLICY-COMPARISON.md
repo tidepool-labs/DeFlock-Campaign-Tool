@@ -99,14 +99,21 @@ report written by a run reads the file; an existing `comparison.json` does not c
 
 ## 5. Reading the result
 
-`GET /comparison` (nav label "Policy comparison", read-only):
+`GET /comparison` (nav label "Policy comparison", read-only; plain words since AGE-3184):
 
-1. The disclaimer, then the **Input** line. "No reviewed comparison input is installed; every row is unknown" means step 3's install
-   has not happened for this run. "Fact sheets were supplied" does not mean they were reviewed or approved.
-2. The per-agency counts of `meets`, `gap` and `unknown`, and the "Missing inventory tables" line (an incomplete inventory is not complete coverage).
-3. Filters in the query string: `?agency=<agency id>` and `?status=meets|gap|unknown`. A malformed, repeated or unknown filter is refused.
-4. Each row shows the expected criterion, the reason code in plain words, the observed values and the evidence locators.
-   Resolve every `gap` and `unknown` by review of the cited page, not by this page.
+1. One task box: how many gaps were found and at how many agencies, with one "See the gaps" button (none when there are no
+   gaps or they are already shown). Words on the page: `meets` = "Matches", `gap` = "Gap found" (a documented difference,
+   not a violation), `unknown` = "Not known".
+2. A plain line when no reviewed input is installed ("No checked agency facts were supplied yet...") or an inventory table is
+   missing. The disclaimer, the exact **Input** line ("No reviewed comparison input is installed; every row is unknown";
+   "Fact sheets were supplied" does not mean they were reviewed or approved), the "Missing inventory tables" line and the
+   as-of date are under "Run details and caveats".
+3. One line per agency with its counts (taken before any status filter; agencies with a gap first), then the filters
+   Gaps / Matches / Not known / All. In the query string: `?agency=<agency id>` and `?status=meets|gap|unknown`. A malformed,
+   repeated or unknown filter is refused.
+4. Each row is folded: its name and standing; inside, the rule, the reason in plain words, the law and "needs attorney
+   review; not a legal conclusion"; the observed values, evidence locators and codes are under "Technical details".
+   Resolve every gap and unknown by review of the cited page, not by this page.
 
 `GET /facts` (nav label "Agency fact sheets", read-only), with `?agency=<agency id>` for one agency: the per-run source-excerpt report
 (`agency-factsheets.json`). It shows page-cited excerpts marked "REVIEW REQUIRED". It is **not** the compiled input and not a legal
