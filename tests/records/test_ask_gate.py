@@ -535,6 +535,71 @@ class CurrentSource(Apply):
         self.assertEqual(self.apply(), ["APPLIED"])
         self.assertEqual(self.row(self.pending_id)["status"], "approved")
 
+    def test_superseded_revision_is_history_even_with_send_and_other_replies(self):
+        old, other = [aq.add_draft(self.live, item_id=source, agency_id="city", request_id="A",
+                                   kind="reply-extension", source_run_id=RUN, body=BODY, evidence={})
+                      for source in ("extension", "separate-reply")]
+        self.source.path.write_text(STRATEGY + f"- [SUPERSEDED] `{old['id']}@r0` Later letter sent.\n")
+        data = gate.drafting_data(self.live)
+
+        def receipt(row):
+            return dict(self.source.receipt, basis=gate.basis(data, row, "city"))
+
+        for row in (self.source.row, old, other, dict(old, revision=1)):
+            reading = gate.check(data, row, receipt(row))
+            self.assertEqual(reading["verdict"], "HOLD" if row == old else "SEND")
+        fixture.write(self.source.root / "draft-reviews.json",
+                      {r["id"]: receipt(r) for r in (other, old, self.source.row)})
+        saved = aq.load_queue(self.live)
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
+            gate.require_clear(self.live, [old])
+        gate.require_clear(self.live, [other])
+        self._refresh()
+        page = self.get("/approve")
+        self.assertIn("1 of 2", page)
+        for first, second in ((other["id"], self.pending_id), (self.pending_id, other["id"])):
+            card = self.get("/approve?id=" + first)
+            self.assertIn('/approve?id=' + second + '">Skip', card)
+            self.assertIn('/review?id=' + first, card)
+            self.assertIn('id="approval-payload"', card)
+        self.assertNotIn(old["id"], page)
+        self.get("/approve?id=" + old["id"], 404)
+        home = self.get("/")
+        self.assertIn("/approve?id=" + other["id"], home)
+        self.assertNotIn("/approve?id=" + old["id"], home)
+        oversight = self.get("/oversight")
+        self.assertIn(other["id"][:12], oversight)
+        self.assertNotIn(old["id"][:12], oversight)
+        self.assertIn(old["id"], self.get("/drafts?state=pending"))
+        page = self.get("/review?id=" + old["id"])
+        for phrase in ("Draft check · HOLD", "A later letter replaced this draft", "INBOX:8"):
+            self.assertIn(phrase, page)
+        self.assertNotIn('id="approval-payload"', page)
+        self.assertEqual(self.decide("/approvals/approve", id=old["id"], signature="unused")[0], 409)
+        self.assertEqual(self.lines(), [])
+        self.assertEqual(aq.load_queue(self.live), saved)
+
+    def _refresh(self):
+        run = RUN + "-next"
+        folder = self.live / "run-outputs" / run
+        folder.mkdir()
+        (folder / "text-state.json").write_text("{}")
+        self.make_export(run)
+
+    def test_held_drafts_are_findable_without_an_approval_handoff(self):
+        self.assertIn("1 of 1", self.get("/approve"))
+        self.source.make_receipt("FIX")
+        self.source.file()
+        self._refresh()
+        for path in ("/approve", "/"):
+            page = self.get(path)
+            self.assertNotIn("All caught up", page)
+            self.assertNotIn("/approve?id=" + self.pending_id, page)
+            self.assertIn("/drafts?state=pending", page)
+        self.get("/approve?id=" + self.pending_id, 404)
+        self.assertIn("Draft check · FIX", self.get("/review?id=" + self.pending_id))
+        self.assertEqual(self.lines(), [])
+
     def test_arrival_between_review_and_apply_never_approves(self):
         self._review()
         source = self.source

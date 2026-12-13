@@ -13,6 +13,7 @@ from .outcomes.response_items import content_words
 MAIL = frozenset(draft_templates.KINDS) - frozenset(draft_templates.NON_MAIL_KINDS)
 QUESTION = re.compile(r"^- \x60([a-z0-9-]+)/([a-z0-9-]+)\x60 ([^\n?]+\?)([^\n]*)", re.M)
 LESSON = re.compile(r"^- \x60([a-z0-9-]+)@(INBOX:\d+)\x60 (.+)$", re.M)
+SUPERSEDED = re.compile(r"^- \[SUPERSEDED\] `([a-f0-9]{64}@r(?:0|[1-9]\d*))`(?: |$)", re.M)
 COMMON = set("existing please supply provided provide copy produced responsive electronic dated date dates "
              "city police county department office search original period available maintained sufficient "
              "showing each following information alpr include limited only identify".split())
@@ -53,8 +54,10 @@ def strategy(text):
         ledger.require(len(parts) == 3 and all(p.strip() for p in parts)
                        and cite not in lessons.setdefault(key, {}))
         lessons[key][cite] = parts
-    ledger.require(questions)
-    return {"sha256": ledger.digest(text), "questions": questions, "holds": holds, "lessons": lessons}
+    superseded = SUPERSEDED.findall(text)
+    ledger.require(questions and len(superseded) == len(re.findall(r"(?im)^\s*-\s*\[superseded\]", text)))
+    return {"sha256": ledger.digest(text), "questions": questions, "holds": holds,
+            "lessons": lessons, "superseded": superseded}
 
 
 def terms(text):
@@ -318,6 +321,8 @@ def check(data, row, receipt, now=None):
     review = packet(data, row)
     key = review["agency"]
     problems = gaps(data, key, now)
+    if f"{row['id']}@r{row['revision']}" in data["strategy"].get("superseded", ()):
+        problems.append("A later letter replaced this draft. Keep it in history.")
     if row["status"] != "pending" or row.get("edit_pending") or row.get("approval_unverified"):
         problems.append("Check the recorded decision or pending edit")
     result = {**review, "verdict": "HOLD", "gaps": problems}
@@ -431,7 +436,8 @@ def main():
                "messages": [m["cite"] for m in agency["messages"]],
                "asks": [[a["id"], a["status"], a["refs"]] for a in agency["asks"]]}
         if row:
-            doc.update(packet(data, row), verdict=result(data, row)["verdict"])
+            reading = result(data, row)
+            doc.update(packet(data, row), verdict=reading["verdict"], gaps=reading["gaps"])
         print(json.dumps(doc, indent=2))
     except ledger.ERRORS:
         p.exit(1, "HOLD. Check agency, evidence, strategy and numbering.\n")

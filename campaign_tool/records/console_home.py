@@ -102,6 +102,7 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
         model["packets"] = co._unavailable("packets_unreadable")
     model["sends"] = console_calendar.sends_model(source, send_config)
     model["mail_offices"] = model["queue"].get("mail_offices", {})
+    model["ready_mail"] = model["queue"].get("ready_mail", ())
     model["review_context"] = {r["id"]: source.review_context(r["id"])
                                for r in model["queue"].get("rows", [])}
     return model
@@ -419,6 +420,7 @@ def render_home(model, token):
     today = model["now"].date()
     queue = model["queue"]
     approvals = console_page_approve.pending(queue.get("rows", []), model, today) if queue["state"] == "ok" else []
+    blocked = console_page_approve.held_note(queue.get("rows", []), approvals) if queue["state"] == "ok" else ""
     approval_order = {row['id']: i for i, row in enumerate(approvals)}
     # S7a carries line metadata only, not a reviewed escalation. Never infer a
     # human decision from a legacy candidate, actor, or pending status.
@@ -452,7 +454,7 @@ def render_home(model, token):
            '<section id="decide"><h2>Needs you</h2>']
     if queue["state"] == "ok":
         out.append('<p class="drafts-count"><strong>%d</strong> draft%s to review</p>' % (
-            len(approvals), "" if len(approvals) == 1 else "s"))
+            len(approvals), "" if len(approvals) == 1 else "s") + blocked)
     if approvals:
         out.append('<a class="approve-all" href="/approve">See all %d approval%s</a>' %
                    (len(approvals), 's' if len(approvals) != 1 else ''))
@@ -466,7 +468,7 @@ def render_home(model, token):
             out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note(*console_layout.plain([source]), state.get("code"))))
     if model["packets"]["state"] == "ok" and not model["packets"]["rows"]:
         out.append("<p>No packets pending.</p>")
-    if not rows:
+    if not rows and not blocked:
         out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>'
                    if decision_count == "unknown" else '<p>All caught up. Nothing needs you.</p>')
     seen, total = {}, {}

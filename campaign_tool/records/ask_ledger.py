@@ -310,11 +310,13 @@ def display_office(data, row):
         return "", "Unconfirmed office"
 
 
-def mail_offices(source, rows):
-    from .ask_gate import MAIL
-    drafts = [r for r in rows if r["kind"] in MAIL]
+def mail_context(source, rows):
+    """One evidence read for both the custodian and the drafts ready to decide."""
+    from . import ask_gate
+    drafts = [r for r in rows if r["kind"] in ask_gate.MAIL]
     data = source.ask_history() if drafts else None
-    return {r["id"]: display_office(data, r) for r in drafts} if data else {}
+    return {"mail_offices": {r["id"]: display_office(data, r) for r in drafts} if data else {},
+            "ready_mail": {r["id"] for r in drafts if r["status"] == "pending" and ask_gate.eligible(data, r)}}
 
 
 def gaps(data, key, now=None):

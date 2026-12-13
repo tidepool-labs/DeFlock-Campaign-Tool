@@ -93,6 +93,8 @@ class DraftHistory(unittest.TestCase):
         self.assertEqual(get(source, "/drafts?agency=public-works")[0], 200)
         row["status"] = "pending"
         model = {"queue": console_oversight._load_queue("unused", source), "now": None}
+        self.assertEqual(console_oversight.pending_approvals(model), [])
+        model["queue"]["ready_mail"] = {row["id"]}  # downstream rendering of a cleared split-office reply
         self.assertEqual(console_oversight.pending_approvals(model)[0]["agency"], "Public Works")
         self.assertEqual(row["agency_id"], "alpha-pd")
 

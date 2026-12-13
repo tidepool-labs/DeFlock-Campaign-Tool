@@ -30,6 +30,19 @@ def send_yourself():
             '<p><a class="send-yourself" href="#approved-message">Go to approved message body</a></p></section>')
 
 
+def _awaiting(row):
+    return (row['kind'] in MAIL_KINDS and row['status'] == 'pending'
+            and not row.get('approval_unverified') and row.get('pending_apply') not in RECORDED)
+
+
+def held_note(rows, approvals):
+    count = sum(_awaiting(r) for r in rows) - len(approvals)
+    if not count:
+        return ''
+    return ('<p role="status">%d draft%s on hold. <a href="/drafts?state=pending">Review pending drafts</a></p>'
+            % (count, 's' if count != 1 else ''))
+
+
 def pending(rows, model, today):
     """Exact agency/request match; unknown deadlines do not outrank known overdue ones."""
     # Home's oversight module renders navigation at import time. Wait until
@@ -41,8 +54,8 @@ def pending(rows, model, today):
         days, _, _ = console_home._overdue(model, office, row['request_id'], today)
         return (days is None, -(days or 0), row.get('created_at') or '9999', row['id'])
 
-    return sorted((row for row in rows if row['kind'] in MAIL_KINDS and row['status'] == 'pending'
-                   and not row.get('approval_unverified') and row.get('pending_apply') not in RECORDED), key=key)
+    ready = model.get('ready_mail', ())
+    return sorted((row for row in rows if _awaiting(row) and row['id'] in ready), key=key)
 
 
 def inbound(row, model):
@@ -112,25 +125,26 @@ def serve(handler):
             return handler._fail(404) or True
         model = (console_board.load(options['project'], options['run_id']) if options['run_id'] else
                  {'timeline': {}, 'received': {}})
-        model['mail_offices'] = ask_ledger.mail_offices(source, rows.values())
+        model.update(ask_ledger.mail_context(source, rows.values()))
         note = ''
         if field == 'done':
             _, office = model['mail_offices'].get(ident, (None, None))
             note = '<p class="draft" role="status">%s</p>' % esc(receipt(source, rows[ident], office))
         queue = pending(rows.values(), model, datetime.now(ZoneInfo('America/Los_Angeles')).date())
+        blocked = held_note(rows.values(), queue)
         ids = [row['id'] for row in queue]
         if field == 'id' and ident not in ids:
             return handler._fail(404) or True
         if not queue:
             handler._send(200, console_layout.shell('Approve', '<h1>Approve</h1>' + note +
-                          '<p>All caught up. No mail drafts need approval.</p>', active='Approve'))
+                          (blocked or '<p>All caught up. No mail drafts need approval.</p>'), active='Approve'))
             return True
         index = ids.index(ident) if field == 'id' else 0
         row = queue[index]
         next_id = ids[(index + 1) % len(ids)] if len(ids) > 1 else None
         links = '<a href="/approve?id=%s">Skip</a> · ' % esc(next_id) if next_id else ''
         links += '<a href="/review?id=%s">Full review</a>' % esc(row['id'])
-        header = (note + '<p id="approve-queue">%d of %d · most overdue first, then oldest draft</p>' % (index + 1, len(ids)) +
+        header = (note + blocked + '<p id="approve-queue">%d of %d · most overdue first, then oldest draft</p>' % (index + 1, len(ids)) +
                   '<nav aria-label="Approval queue">%s</nav>' % links + inbound(row, model))
     except ERRORS:
         handler._fail(503)

@@ -59,9 +59,11 @@ def fixture(project):
 
 class Home(unittest.TestCase):
     def setUp(self):
+        from tests.records.reviewed_mail import reviewed_mail
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.project = Path(self.tmp.name)
+        reviewed_mail(self, self.project)
         self.packet = fixture(self.project)
 
     def model(self, **kwargs):
@@ -762,7 +764,9 @@ class Reminders(unittest.TestCase):
 
     def test_reminder_column_integration_and_plain_why(self):
         from campaign_tool.records import followup_clock as fc
+        from tests.records.reviewed_mail import reviewed_mail
         from tests.records.test_followup_clock import row, doc
+        reviewed_mail(self, self.project)
         requests = [self.request(s, due="2026-10-01", overdue="2026-10-01")
                     for s in ("drafted", "approved", "rejected", "off", "wait")]
         register = [row("alpha-pd", s, due="2026-10-01") for s in ("drafted", "approved", "rejected")]

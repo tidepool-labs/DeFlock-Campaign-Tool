@@ -103,12 +103,14 @@ class ReviewCorrespondenceContextTests(unittest.TestCase):
         data = {'agencies': {'agency-b': {'name': 'Other Office'}}, 'custodians': {'a': choice}}
         rows = [row, other]
         self.model.update(now=datetime(2026, 12, 10, tzinfo=timezone.utc), queue={'rows': rows},
-                          sends={}, public={}, packets={})
+                          sends={}, public={}, packets={}, ready_mail={'a', 'b'})
         self.assertEqual(console_page_approve.pending(rows, self.model, self.today)[0], row)
         for current in (envelope, {'to': 'changed@example.test'}, {}, None):
             with self.subTest(current=current):
                 row['evidence']['envelope'] = current
-                offices = ask_ledger.mail_offices(SimpleNamespace(ask_history=lambda: data), rows)
+                context = ask_ledger.mail_context(SimpleNamespace(ask_history=lambda: data), rows)
+                self.assertFalse(context['ready_mail'])  # Office identity alone cannot clear a draft.
+                offices = context['mail_offices']
                 key, name = offices['a']
                 self.assertEqual((key, name), ('agency-b', 'Other Office') if current == envelope else
                                  ('', 'Unconfirmed office'))

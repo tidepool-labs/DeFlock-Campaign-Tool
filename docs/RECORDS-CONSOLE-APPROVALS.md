@@ -50,6 +50,14 @@ a more specific follow-up when an overlap needs an explanation. Existing
 drafts remain readable and editable. Standalone templates still work offline.
 Approval always requires current evidence and independent review.
 
+Home and `/approve` list only drafts that have cleared these checks. Use
+`/drafts?state=pending` to inspect or edit a blocked draft. When the owner
+marks a draft superseded, put a line starting with `- [SUPERSEDED]` followed
+by the full draft ID and revision together in backticks (for example,
+`<64 lowercase hex digits>@r0`) and the decision reference on the strategy
+page. This withholds that exact revision even after a positive review.
+It leaves the original history, other replies and the request clock intact.
+
 ```sh
 python3 -B -m campaign_tool.records.ask_gate --project PROJECT --agency OFFICE
 python3 -B -m campaign_tool.records.ask_gate --project PROJECT --agency OFFICE --id DRAFT_ID

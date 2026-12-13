@@ -29,11 +29,14 @@ class PhoneTap(Apply):
     def test_missing_agency_evidence_withholds_both_controls_and_refuses_direct_posts(self):
         self.make_export(mutate=lambda dest: (dest / "console-model" / "ask-ledger.json").unlink())
         self.up()
-        for route in ("/review?id=" + self.pending_id, "/approve?id=" + self.pending_id):
-            status, _, page = self.fetch(route)
-            self.assertEqual(status, 200)
-            self.assertIn("Draft check · HOLD", page)
-            self.assertIn("Save edit", page)
+        page = self.get("/review?id=" + self.pending_id)
+        self.assertIn("Draft check · HOLD", page)
+        self.assertIn("Save edit", page)
+        self.get("/approve?id=" + self.pending_id, 404)
+        queue = self.get("/approve")
+        self.assertIn("/drafts?state=pending", queue)
+        self.assertNotIn("All caught up", queue)
+        for page in (page, queue):
             for control in ('id="approval-payload"', 'id="phone-approval"', 'formaction="/approvals/approve"'):
                 self.assertNotIn(control, page)
         status, _, page = self.tap(self.pending_id, self.envelope(self.pending_id))

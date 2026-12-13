@@ -21,7 +21,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import approval_queue, ask_ledger, pipeline_health, public_packets
+from . import approval_queue, ask_gate, ask_ledger, pipeline_health, public_packets
 from .. import approval
 from . import public_updates as pu
 from . import console_board as cb
@@ -108,7 +108,7 @@ def _load_health(project, target_dir, now):
 def _load_queue(project, source):
     try:
         rows = source.queue_rows()
-        return {"state": "ok", "rows": rows, "mail_offices": ask_ledger.mail_offices(source, rows)}
+        return {"state": "ok", "rows": rows, **ask_ledger.mail_context(source, rows)}
     except approval_queue.ApprovalQueueError as error:
         return _unavailable(error.code if error.code.startswith("console_model_") else "queue_invalid")
     except OSError:
@@ -220,6 +220,8 @@ def pending_approvals(model):
     out = []
     for row in (model["queue"].get("rows") or []):
         if row.get("status") != "pending":
+            continue
+        if row.get("kind") in ask_gate.MAIL and row["id"] not in model["queue"].get("ready_mail", ()):
             continue
         made = _parse_ts(row.get("created_at"))
         office = model["queue"].get("mail_offices", {}).get(row["id"])
