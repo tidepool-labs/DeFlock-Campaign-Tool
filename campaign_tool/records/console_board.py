@@ -55,7 +55,7 @@ def _str_or_none(value):
 def _event_ok(e):
     if type(e) is not dict or type(e.get("type")) is not str:
         return False
-    if not all(_str_or_none(e.get(k)) for k in ("date", "summary", "draft_status")):
+    if not all(_str_or_none(e.get(k)) for k in ("date", "summary", "draft_status", "draft_kind")):
         return False
     if not (e.get("source") is None or type(e.get("source")) is dict):
         return False
