@@ -302,16 +302,17 @@ class WorkflowContract(unittest.TestCase):
         text = (ci_affected.ROOT / '.github/workflows/records.yml').read_text()
         blocks = dict(re.findall(r'^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)', text, re.M | re.S))
         fast_event = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
-        for name, condition, tier, shards, timeout in (
-            ('affected', f'{self.DRAFT_GUARD} && ({fast_event})', 'pr --skip-full-tier', 5, 20),
-            ('full', self.DRAFT_GUARD, 'full', 3, 35),
+        for name, condition, tier, shards, timeout, jobs in (
+            ('affected', f'{self.DRAFT_GUARD} && ({fast_event})', 'pr --skip-full-tier', 5, 20, 2),
+            ('full', self.DRAFT_GUARD, 'full', 3, 35, 4),
         ):
             block = blocks[name]
             self.assertIn('    if: ' + condition, block.splitlines())
             self.assertIn(f'    timeout-minutes: {timeout}\n', block)
             self.assertIn(f'    strategy:\n      fail-fast: false\n      max-parallel: {shards if name == "affected" else 6}\n      matrix:', block)
             self.assertIn('        shard: ' + str(list(range(shards))), block)
-            self.assertIn(f'tools/ci_affected.py --tier {tier} --shard ${{{{ matrix.shard }}}} --shards {shards} --jobs 2\n', block)
+            # A fixed count, never above the 4 CPUs of the hosted VM each leg runs on (`--jobs 0` is refused below).
+            self.assertIn(f'tools/ci_affected.py --tier {tier} --shard ${{{{ matrix.shard }}}} --shards {shards} --jobs {jobs}\n', block)
             # --skip-full-tier leaves the full job's modules to it. That holds only while `full` runs wherever
             # `affected` runs (its `if:` above is the draft guard alone), with these requirements, and with Python 3.12
             # in its matrix on every event (pinned below). Bug caught: narrowing `full` on PRs, or giving the two
