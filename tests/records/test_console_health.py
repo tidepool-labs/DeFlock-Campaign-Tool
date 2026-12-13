@@ -72,8 +72,9 @@ class HealthPage(Panel):
             boxes = {4: "<h2>Something has stopped</h2><p>1 thing stopped: another check. The team fixes it.</p>",
                      3: "<h2>Needs a look</h2><p>1 thing needs a look from the team: alerts to the team.</p>",
                      2: "<h2>Working, but not everything is set up</h2><p>Every check that is set up is fine. Not set "
-                        "up here: document analysis.</p></section>",
-                     1: "<h2>Everything is working</h2><p>Every check is fine.</p></section>",
+                        "up here: document analysis, backups.</p></section>",
+                     1: "<h2>Working, but not everything is set up</h2><p>Every check that is set up is fine. Not set "
+                        "up here: backups.</p></section>",
                      0: "<h2>We cannot tell</h2><p>We could not read the system checks. This does not mean "
                         "everything is fine.</p></section>"}
             for count, state in ((4, "stop"), (3, "warn"), (2, "unknown"), (1, "ok"), (0, "unknown")):
@@ -195,10 +196,10 @@ class HealthPage(Panel):
                       "of this result yet; Technical details has its code. Alerts to the team Needs a look. An alert "
                       "to the team failed to send, and none has worked since. Checking email Could not be read. We "
                       "could not read when email was last checked.", shown)
-        self.assertIn("Working or not set up · 2 New documents No new documents are waiting. Document analysis "
-                      "Document analysis is not set up here.", shown)
-        self.assertIn("Backups Backup warnings are not set up on this console. Storage space Storage is not checked on "
-                      "this console. This console's data This console shows live data.", shown)
+        self.assertIn("Working or not set up · 3 New documents No new documents are waiting. Document analysis "
+                      "Document analysis is not set up here. Backups Backup warnings are not set up on this console. "
+                      "Other checks Storage space Storage is not checked on this console. This console's data This "
+                      "console shows live data.", shown)
         self.assertEqual(banned_words(html), [])
         self.assertIn("later_reason", html)  # the code stays, under Technical details
         from campaign_tool.records import console_page_health as page
@@ -207,6 +208,56 @@ class HealthPage(Panel):
                dict(check="notify", state="warn", reason_code="notify_failed")]
         self.assertIn("<p>2 things stopped: records updates and storage space. The team fixes them.</p>",
                       page._task_box(two))
+
+    # Owner: the summary counts backup warnings (AGE-3184 #2304 review). Fails if the page says everything is
+    # working while the newest backup failed its check or the backup warnings cannot be read, if an unreadable
+    # backup directory reads as no warning, or if a missing assessment hides an open backup warning.
+    def test_summary_counts_backup_warnings_with_other_checks(self):
+        fine = [dict(check="arrival_backlog", state="ok", reason_code="none_waiting", since=None),
+                dict(check="notify", state="ok", reason_code="notify_ok", since=None)]
+        failed = self.backup_dir("failed")
+        (failed / "health-backup-backup_verify_failed.json").write_text(json.dumps(dict(
+            schema=ph.ALERT_SCHEMA, check="backup", reason_code="backup_verify_failed", state="stop",
+            first_seen="2026-11-04T22:00:00Z", last_seen="2026-11-04T22:30:00Z")))
+        empty = self.backup_dir("empty")
+        real_open = os.open
+
+        def refuse(path, *args, **kwargs):
+            if str(path) == str(failed):
+                raise PermissionError("backup-dir-canary")
+            return real_open(path, *args, **kwargs)
+
+        cases = (("failed", failed, fine, None,
+                  "<h2>Something has stopped</h2><p>1 thing stopped: backups. The team fixes it.</p>",
+                  "What is wrong Backups Stopped since Nov 4, 2:00 PM. The newest backup failed its check."),
+                 ("unreadable", failed, fine, refuse,
+                  "<h2>Some checks could not be read</h2><p>1 check could not be read. This does not mean it is fine.",
+                  "What is wrong Backups Could not be read. We could not read the backup warnings. This does not "
+                  "mean there are none."),
+                 ("no assessment", failed, [], None,
+                  "<h2>Something has stopped</h2><p>1 thing stopped: backups. The team fixes it.</p>",
+                  "What is wrong Backups Stopped since Nov 4, 2:00 PM. The newest backup failed its check. System "
+                  "checks Could not be read. We could not read the system checks."),
+                 ("not set up", None, fine, None,
+                  "<h2>Working, but not everything is set up</h2><p>Every check that is set up is fine. Not set up "
+                  "here: backups.</p>", "Backups Backup warnings are not set up on this console."),
+                 ("no warning", empty, fine, None, "<h2>Everything is working</h2><p>Every check is fine.</p>",
+                  "Backups No backup warning. This does not prove that a backup was made or checked."))
+        for name, directory, checks, opener, box, line in cases:
+            with self.subTest(name), mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=checks)):
+                self.start_health(backups=None if directory is None else str(directory))
+                if opener:
+                    with mock.patch.object(os, "open", side_effect=opener):
+                        html = self.get("/health")
+                else:
+                    html = self.get("/health")
+                self.assertIn(box, html)
+                self.assertIn(line, visible_text(html))
+                self.assertEqual(html.count('class="task-primary"'), int(name in ("failed", "unreadable",
+                                                                                    "no assessment")))
+                self.assertEqual(visible_text(html).count("Backups"), 1)  # once, never repeated under Other checks
+                self.assertEqual(banned_words(html), [])
+                self.assertNotIn("backup-dir-canary", html)
 
     def backup_dir(self, name="backup-alerts"):
         path = self.tmp / name
@@ -263,7 +314,7 @@ class HealthPage(Panel):
                 self.assertEqual(section.count("First seen:"), 1)
                 self.assertEqual("1 entries not shown" in section, directory is failed)  # the non-alert file is counted
                 self.assertNotRegex(section, r"(?i)no open backup alert|backup (passed|is ok)")
-                self.assertIn("Backups " + plain, visible_text(html))
+                self.assertRegex(visible_text(html), r"What is wrong Backups Stopped since [^.]+\. " + re.escape(plain))
                 self.assertNotIn("No backup warning", html)
                 for canary in ("set-path-canary", "d1gest", "not-an-alert-canary", str(self.tmp), "<form"):
                     self.assertNotIn(canary, html)

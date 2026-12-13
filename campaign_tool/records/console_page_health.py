@@ -290,7 +290,15 @@ SAYS = {
     "digests_invalid": "The list of backups could not be read.",
     "backup_verify_failed": "The newest backup failed its check.",
     "backup_stale": "The newest backup is too old.",
+    "backup_alerts_unreadable": "We could not read the backup warnings. This does not mean there are none.",
+    "backup_alerts_not_configured": "Backup warnings are not set up on this console.",
+    "checks_unreadable": "We could not read the system checks.",
 }
+NAMES.update(backup="Backups", system_checks="System checks")
+# Backup warnings are read apart from the engine's checks but count in the summary and the list of problems, so the
+# page never says everything is fine while a backup warning is open or cannot be read (AGE-3184 #2304 review).
+OFF = health.NOT_CONFIGURED | {"backup_alerts_not_configured"}
+UNREAD = dict(check="system_checks", state="unknown", reason_code="checks_unreadable")
 STATE_WORDS = {"stop": "Stopped", "warn": "Needs a look", "unknown": "Could not be read"}
 PLACES = {"runtime": "System storage", "records_root": "Records storage"}
 STYLE = """
@@ -326,11 +334,11 @@ def _problem(check):
 
 def _task_box(checks):
     """The one thing to know: is everything working, and if not, one button to what is not."""
-    states = [_state(c) for c in checks if c.get("reason_code") not in health.NOT_CONFIGURED]
-    off = [_name(c) for c in checks if c.get("reason_code") in health.NOT_CONFIGURED]
+    states = [_state(c) for c in checks if c.get("reason_code") not in OFF]
+    off = [_name(c) for c in checks if c.get("reason_code") in OFF]
     stops, warns, unread = (states.count(s) for s in ("stop", "warn", "unknown"))
     button = '<a class="task-primary" href="#problems">See what is wrong</a>'
-    if not checks:
+    if not checks or (any(c is UNREAD for c in checks) and not (stops or warns)):
         return ('<section class="task"><h2>We cannot tell</h2><p>We could not read the system checks. This does not '
                 "mean everything is fine.</p></section>")
     if stops:
@@ -356,16 +364,16 @@ def _things(n, one="thing", many="things"):
 
 def _names(checks, state):
     """The plain names of the checks in one state, lower case and joined ("a, b and c")."""
-    names = [_name(c).lower() for c in checks if _state(c) == state and c.get("reason_code") not in health.NOT_CONFIGURED]
+    names = [_name(c).lower() for c in checks if _state(c) == state and c.get("reason_code") not in OFF]
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def _plain_checks(checks):
     order = {"stop": 0, "warn": 1, "unknown": 2}
-    wrong = sorted((c for c in checks if _state(c) != "ok" and c.get("reason_code") not in health.NOT_CONFIGURED),
+    wrong = sorted((c for c in checks if _state(c) != "ok" and c.get("reason_code") not in OFF),
                    key=lambda c: order[_state(c)])  # stable: the engine's order within one state
     fine = [c for c in checks if _state(c) == "ok"]
-    off = [c for c in checks if c.get("reason_code") in health.NOT_CONFIGURED]
+    off = [c for c in checks if c.get("reason_code") in OFF]
     out = []
     if wrong:
         out.append('<section id="problems"><h2>What is wrong</h2><ul class="checks">%s</ul></section>'
@@ -377,15 +385,21 @@ def _plain_checks(checks):
     return "".join(out)
 
 
-def _plain_backups(directory):
+def _backup_checks(directory):
+    """Open backup warnings as checks, plus one for a directory that is not set up or cannot be read. No open
+    warning gives no check: the Backups line under Other checks says so and that it proves nothing."""
     if directory is None:
-        return "Backup warnings are not set up on this console."
+        return [dict(check="backup", state="unknown", reason_code="backup_alerts_not_configured")]
     result = read_open_alerts(directory)
     if result["state"] != "ok":
-        return "We could not read the backup warnings. This does not mean there are none."
-    rows = [r for r in result["rows"] if r["check"] == "backup"]
-    if rows:
-        return " ".join(SAYS.get(r["reason_code"], "A backup check failed.") for r in rows)
+        return [dict(check="backup", state="unknown", reason_code="backup_alerts_unreadable")]
+    return [dict(check="backup", state=r["state"], reason_code=r["reason_code"], since=r["first_seen"].isoformat())
+            for r in result["rows"] if r["check"] == "backup"]
+
+
+def _plain_backups(backups):
+    if backups:
+        return None  # listed with the other checks above
     return "No backup warning. This does not prove that a backup was made or checked."
 
 
@@ -441,14 +455,15 @@ def serve(handler):
     places = dict(PLACES, records_root="This console's copy") if pin else PLACES
     report, fault = assessment(options, pin, handler.server.analysis_root, now)
     checks = report.get("checks", [])
-    plain = ["<h1>System health</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE), _task_box(checks),
-             _plain_checks(checks),
+    backups = _backup_checks(handler.server.backup_alerts_dir)
+    rolled = list(checks or [UNREAD]) + backups
+    others = (("Backups", _plain_backups(backups)),
+              ("Storage space", _plain_space(system, ((places["runtime"], runtime), (places["records_root"], root)))),
+              ("This console's data", _plain_data(pin, path, now)))
+    plain = ["<h1>System health</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE), _task_box(rolled),
+             _plain_checks(rolled),
              "<h2>Other checks</h2><ul class=\"checks\">%s</ul>" % "".join(
-                 "<li><strong>%s</strong><span>%s</span></li>" % (esc(k), esc(v)) for k, v in (
-                     ("Backups", _plain_backups(handler.server.backup_alerts_dir)),
-                     ("Storage space", _plain_space(system, ((places["runtime"], runtime),
-                                                            (places["records_root"], root)))),
-                     ("This console's data", _plain_data(pin, path, now))))]
+                 "<li><strong>%s</strong><span>%s</span></li>" % (esc(k), esc(v)) for k, v in others if v)]
     body = [f"<p><strong>Verdict: {verdict(checks)}</strong></p><h2>Pipeline checks</h2>"]
     body.extend(f"<h3>{_label(c.get('check'))}: {_state(c)}</h3><p>{_reason(c.get('reason_code'))}<br>"
                 f"{_details(c, report, roles)}</p>" for c in checks)
