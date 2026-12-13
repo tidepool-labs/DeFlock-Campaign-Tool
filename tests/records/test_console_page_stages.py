@@ -24,11 +24,13 @@ class StagePage(Base):
         self.addCleanup(lambda: (server.shutdown(), thread.join()))
         self.http = Http(server.server_port)
 
-    def archive_report(self, hour, warning=None):
+    def archive_report(self, hour, warning=None, *, mode="scheduled", stub=False):
         report = json.loads(FIXTURE.read_text(encoding="utf-8"))
         run_id = f"run_20260101T{hour:02}0000Z_0a1b2c3d"
-        report.update(run_id=run_id, mode="scheduled", started_at=f"2026-01-01T{hour:02}:00:00Z",
+        report.update(run_id=run_id, mode=mode, started_at=f"2026-01-01T{hour:02}:00:00Z",
                       finished_at=f"2026-01-01T{hour:02}:07:30Z")
+        if stub:
+            report["needs_g"].append(dict(code="STUB_STAGE_BACKEND", stage="sync", severity="info", count=1))
         if warning:
             next(stage for stage in report["stages"] if stage["name"] == "outputs").update(
                 status="warn", error_code=warning)
@@ -145,10 +147,11 @@ class StagePage(Base):
         self.assertNotIn("<script>", html)
 
     def test_plain_words_first(self):
-        # AGE-3184: G reads how many steps the newest update proved and, for each other step, why not in one
-        # sentence, with one button to that list. Fails if a stage number, proof state, run id or warning code shows
-        # outside Technical details, if a step that updates cannot check counts as not proven, or if an unreadable
-        # archive or an unknown update reads as proof.
+        # AGE-3184: G reads how many steps passed their check in the last real update, when that update was, and,
+        # for each other step, why not in one sentence, with one button to that list. Fails if a stage number, proof
+        # state, run id or warning code shows outside Technical details, if a step that updates cannot check counts as
+        # not passed, if a passed check reads as proof that results are right, or if an unreadable archive or an
+        # unknown update reads as proof.
         from campaign_tool.records import console_page_stages as page
 
         self.archive_report(6)
@@ -157,24 +160,29 @@ class StagePage(Base):
         shown = visible_text(html)
         self.assertEqual(banned_words(html), [])
         self.assertEqual(html.count('class="task-primary"'), 1)
-        self.assertRegex(shown, r"Go-live stages Which records steps the newest update proved work\. This page only "
-                                r"shows proof; it starts nothing\. (\d+) of (\d+) proved The newest update proved \1 of "
-                                r"the \2 steps it can check\. The team looks at the rest\. See which are not proven "
-                                r"Not proven ")
-        self.assertIn("Reply drafts for your approval The newest update did not prove it works. Last proved 1 update "
-                      "ago. Follow-up drafts when an agency is late An earlier problem in the same update hid it.", shown)
+        # 07:07:30Z is Dec 31 at 11:07 PM in Pacific time.
+        self.assertRegex(shown, r"Go-live stages Which records steps passed their check in the last real update\. This "
+                                r"page only shows checks; it starts nothing\. (\d+) of (\d+) passed In the last real "
+                                r"update, on Dec 31 at 11:07 PM, \1 of \2 steps passed their check\. Passing means the "
+                                r"update reported no problem, not that anyone checked the results\. The team looks at "
+                                r"the rest\. See which did not pass Did not pass ")
+        self.assertIn("Reply drafts for your approval It did not pass its check in the last real update. Last passed 1 "
+                      "real update ago. Follow-up drafts when an agency is late An earlier problem in the same update "
+                      "hid it.", shown)
         for code in (APPROVAL, "masked", "external", "run_2026", "Stage evidence"):
             self.assertNotIn(code, shown)
         self.assertIn("Checked outside updates", shown)
         rows = [dict(stage="2", state="proven"), dict(stage="A1", state=golive_stages.EXTERNAL),
                 dict(stage="14", state="not proven", last_proven_run="r", runs_since_last_proof=2)]
         plain = page._plain(rows, None)
-        self.assertIn("<h2>1 of 2 proved</h2>", plain)
-        self.assertIn("<strong>Follow-up drafts when an agency is late</strong><span>The newest update did not prove it "
-                      "works. Last proved 2 updates ago.</span>", plain)
-        self.assertIn("<h2>All proved</h2><p>The newest update proved every step it can check.</p></section>",
-                      page._plain(rows[:2], None))
+        self.assertIn("<h2>1 of 2 passed</h2>", plain)
+        self.assertIn("<strong>Follow-up drafts when an agency is late</strong><span>It did not pass its check in the "
+                      "last real update. Last passed 2 real updates ago.</span>", plain)
+        self.assertIn("<h2>All passed</h2><p>In the last real update, on Jan 2 at 9:05 AM, every step that can be "
+                      "checked passed. Passing means the update reported no problem, not that anyone checked the "
+                      "results.</p></section>", page._plain(rows[:2], None, "Jan 2 at 9:05 AM"))
         self.assertNotIn('class="task-primary"', page._plain(rows[:2], None))
+        self.assertIn("<h2>No real update yet</h2>", page._plain([dict(stage="2", state="not reported")], None))
         for path, box in (("/stages?since=nope", "<h2>Update not found</h2>"),):
             self.assertIn(box, self.get(path))
         self.archive.rename(self.archive.with_name("moved"))
@@ -182,3 +190,23 @@ class StagePage(Base):
         self.assertIn("<h2>We cannot tell</h2><p>We could not read the updates. This does not mean that nothing "
                       "works.</p></section>", missing)
         self.assertNotIn('class="task-primary"', missing)
+
+    def test_plain_words_name_the_last_real_update_not_a_newer_test(self):
+        # AGE-3184 review: test and stub runs never count, so the page reads every step from the last real update.
+        # Fails if the box names a newer test or stub run's time for those results, or if only test runs read as a
+        # real update with results.
+        self.archive_report(6)
+        self.archive_report(7, APPROVAL)
+        self.archive_report(8, mode="test")
+        self.archive_report(9, stub=True)
+        shown = visible_text(self.get())
+        self.assertIn("In the last real update, on Dec 31 at 11:07 PM,", shown)
+        for later in ("12:07 AM", "1:07 AM"):  # the test run (08:07Z) and the stub run (09:07Z)
+            self.assertNotIn(later, shown)
+        self.assertIn("Passing means the update reported no problem, not that anyone checked the results.", shown)
+        for name in [path.name for path in self.archive.iterdir()]:
+            if not name.startswith(("run_20260101T08", "run_20260101T09")):
+                (self.archive / name).unlink()
+        shown = visible_text(self.get())
+        self.assertIn("No real update yet Only test runs are recorded, so no step has passed its check.", shown)
+        self.assertNotIn("passed their check", shown.split("Which records steps", 1)[1].split("it starts nothing", 1)[1])
