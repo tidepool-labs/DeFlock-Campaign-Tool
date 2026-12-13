@@ -20,9 +20,25 @@ from .outcomes.reading import esc
 
 ACTION, ROUTE = "redaction_signoff", "/redactions/signoff"
 FIELDS = {"csrf_token", "slug", "sha", "proposal_sha256", "signature"}
-REFUSED = "Refused: a redaction sign-off is taken only from a pinned export with a decision journal and a Flock store. Nothing was saved."
+REFUSED = "This copy of the console cannot take a signature. Nothing was saved."
 NOTE = ("Your pasted signature is recorded here and checked only when an operator runs `flock_redact.py signoff-apply`; "
         "until then the proposal is unsigned. Eligibility is not publication approval. Nothing is sent or published.")
+# Plain words (AGE-3184): what this page is for and what each proposal would cover. Codes, document ids, byte offsets
+# and the tool names above stay under Technical details; the exact text to sign stays byte for byte in its own box.
+PURPOSE = ("Private details we found in documents from agencies, and what we would cover up. Your signature confirms "
+           "the list. Signing does not publish or send anything.")
+KINDS = {"email": ("email address", "email addresses"), "phone": ("phone number", "phone numbers"),
+         "plate": ("license plate", "license plates")}
+PLAIN_NOTE = ("The check finds email addresses, phone numbers and license plates only. Names, home addresses and words "
+              "in pictures still need a person to read the original.")
+LAST = {"SIGNATURE_REFUSED": "Your last signature did not match this text. Sign it again.",
+        "STALE_PROPOSAL": "This list changed after your last signature. Check it and sign again.",
+        "SIGNOFF_CONFLICT": "A different signature was already saved for this list. The team checks it."}
+STYLE = """
+.redaction{border-top:1px solid var(--line);padding:.25rem 0 1rem}.redaction form{display:grid;gap:.4rem;margin-top:1rem}
+.redaction button{width:100%}.redaction pre{font-size:.85rem;background:var(--paper);border-radius:.5rem;padding:.75rem;
+white-space:pre-wrap;overflow-wrap:anywhere}.tech{font-size:.9rem;color:var(--muted)}
+"""
 _TOOL = []
 
 
@@ -183,60 +199,137 @@ def pending(handler, store):
         raise ValueError("redaction_pending_unreadable") from None
 
 
-def _forms(token, row):
+def _count(n, one, many):
+    return "%d %s" % (n, one if n == 1 else many)
+
+
+def _key(row):
+    return (row["agency"] + ":" + row["sha"], row["digest"])
+
+
+def _covers(row):
+    """What the proposal would cover, in words: "We would cover 2 email addresses and 1 phone number." """
+    if not row["proposed"]:
+        return "The check found no email addresses, phone numbers or license plates."
+    counts = {}
+    for p in row["proposed"]:
+        counts[p["category"]] = counts.get(p["category"], 0) + 1
+    parts = [_count(n, *KINDS.get(c, (console_layout.words(c).lower(),) * 2)) for c, n in counts.items()]
+    return "We would cover %s." % (parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1])
+
+
+def _note(row):
+    """The proposal's fixed caveat in plain words; any other caveat is shown as written."""
+    try:
+        known = getattr(tool(), "NOTE", None)
+    except ValueError:
+        known = None
+    return PLAIN_NOTE if row["note"] == known else row["note"]
+
+
+def _task(doc, token, held):
+    """The one thing to know: how many documents wait for G's signature, and one button to the first. A list cut
+    short (a document that could not be opened, or more waiting than shown) never reads as nothing waiting."""
+    rows, refused, overflow = doc["rows"], doc["refused"], doc["overflow"]
+    waiting = [n for n, row in enumerate(rows, 1) if _key(row) not in held]
+    button = ""
+    if token is None:
+        head = "Read-only copy"
+        if rows:
+            text = "%s waiting%s. You cannot sign on this copy." % (
+                _count(len(rows), "document", "documents"), ", and more not shown here" if refused or overflow else "")
+        elif refused:
+            text = "%s could not be opened, so we cannot tell if %s waiting. You cannot sign on this copy." % (
+                _count(refused, "document", "documents"), "it is" if refused == 1 else "they are")
+        else:
+            text = "Nothing is waiting."
+    elif not waiting and (refused or overflow):
+        saved = ("Your signature is saved for %s. " % _count(len(rows), "document", "documents")) if rows else ""
+        if overflow:
+            head = "More waiting"
+            text = saved + "More documents are waiting. They show here once the team checks your signatures."
+        else:
+            head = "Could not open everything"
+            text = saved + "%s could not be opened, so we cannot tell if %s your signature. The team checks %s." % (
+                _count(refused, "document", "documents"), "it needs" if refused == 1 else "they need",
+                "it" if refused == 1 else "them")
+    elif not waiting:
+        head = "Nothing to sign"
+        text = ("Your signature is saved for %s. It counts once the team checks it."
+                % _count(len(rows), "document", "documents") if rows else "No redactions are waiting for you.")
+    else:
+        head = _count(len(waiting), "document", "documents") + " to sign"
+        text = "Check what we would cover, then sign."
+        button = '<a class="task-primary" href="#redaction-%d">%s</a>' % (
+            waiting[0], "Check it" if len(waiting) == 1 else "Check the first one")
+    return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(head), esc(text), button)
+
+
+def _forms(token, row, number):
     hidden = "".join('<input type="hidden" name="%s" value="%s">' % (k, esc(v)) for k, v in
                      (("csrf_token", token), ("slug", row["agency"]), ("sha", row["sha"]), ("proposal_sha256", row["digest"])))
-    key = "%s-%s" % (row["agency"], row["prefix"])
-    return ('<form method="post" action="%s">%s<label for="sig-%s">Pasted signature of the text above</label>'
-            '<textarea id="sig-%s" name="signature" rows="8" required></textarea><button type="submit">Submit sign-off</button></form>'
-            % (ROUTE, hidden, esc(key), esc(key)))
+    return ('<form method="post" action="%s">%s<label for="sig-%d">Sign the text above, then paste your signature here'
+            '</label><textarea id="sig-%d" name="signature" rows="8" required></textarea><button type="submit">Sign'
+            '</button></form>' % (ROUTE, hidden, number, number))
 
 
-def _item(row, token, held, last):
-    key = (row["agency"] + ":" + row["sha"], row["digest"])
+def _tech(row, outcome):
     spans = "".join("<li>%s: line %d, byte offset %d, %d bytes</li>" % (
         esc(p["category"]), p["locator"]["line"], p["locator"]["offset"], p["locator"]["length"]) for p in row["proposed"])
-    out = ['<section class="draft"><h2>%s: document %s</h2><dl><dt>Agency</dt><dd>%s</dd><dt>Document</dt><dd>%s</dd>'
-           "<dt>Redaction required</dt><dd>%s</dd></dl>" % (
-               esc(row["agency"]), esc(row["prefix"]), esc(row["agency"]), esc(row["sha"]), "yes" if row["required"] else "no")]
-    out.append("<h3>Proposed redactions</h3>" + ("<ul>%s</ul>" % spans if spans else "<p>None proposed.</p>"))
-    out.append("<p>%s</p>" % esc(row["note"]))
-    out.append("<h3>Exact text to sign (flock-redaction)</h3><pre>%s</pre>" % esc(row["payload"]))
+    facts = (("Agency", row["agency"]), ("Document", row["sha"]), ("Redaction required", "yes" if row["required"] else "no"),
+             ("Proposal", row["digest"])) + ((("Last sign-off outcome", outcome),) if outcome else ())
+    return ('<details class="tech"><summary>Technical details</summary><dl>%s</dl>%s<p>%s</p></details>' % (
+        "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in facts),
+        "<ul>%s</ul>" % spans if spans else "<p>None proposed.</p>", esc(row["note"])))
+
+
+def _item(row, number, token, held, last):
+    key = _key(row)
+    out = ['<section class="redaction" id="redaction-%d"><h2>Document %d from %s</h2><p>%s</p><p>%s</p>' % (
+        number, number, esc(console_layout.words(row["agency"])), esc(_covers(row)), esc(_note(row)))]
     if key in held:
-        out.append('<p role="status">Sign-off submitted; awaiting signoff-apply. The proposal is still unsigned.</p>')
-    else:
-        if key in last:
-            out.append('<p role="status">The last submitted sign-off was not applied (%s).</p>' % esc(last[key]))
-        if token is not None:
-            out.append(_forms(token, row))
+        out.append('<p role="status">Your signature is saved. It counts once the team checks it.</p>')
+    elif key in last:
+        out.append('<p class="diag" role="status">%s</p>' % esc(LAST.get(last[key], "Your last signature could not be used. Sign it again.")))
+    out.append('<details class="tech sign"><summary>Text to sign</summary><pre>%s</pre></details>' % esc(row["payload"]))
+    if key not in held and token is not None:
+        out.append(_forms(token, row, number))
+    out.append(_tech(row, None if key in held else last.get(key)))
     return "".join(out) + "</section>"
 
 
 def render_body(doc, token, held=frozenset(), last=None):
-    out = ["<h1>Redaction sign-off</h1>"]
+    out = ["<h1>Redactions to sign</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE)]
     if doc is None:
-        out.append('<p class="diag" role="status">Redaction sign-off needs configuration: start the console with --flock-store STORE.</p>')
+        out.append('<section class="task"><h2>Not turned on</h2><p>This console is not set up to show redactions.</p>'
+                   '</section><details class="tech"><summary>Technical details</summary><p>Redaction sign-off needs '
+                   "configuration: start the console with --flock-store STORE.</p></details>")
         return "".join(out)
     if doc["state"] != "ok":
-        out.append(console_layout.sources_banner([], ["Redaction sign-off: unavailable (%s). Nothing is listed; this is not an empty list." % doc["code"]]))
+        out.append('<p class="diag" role="status">We could not load the redactions waiting for you. This does not mean '
+                   "there are none.</p>")
+        out.append('<details class="tech"><summary>Technical details</summary><p>Redaction sign-off: unavailable (%s). '
+                   "Nothing is listed; this is not an empty list.</p></details>" % esc(doc["code"]))
         return "".join(out)
-    out.append('<p role="status">%d proposal%s waiting for a sign-off.</p>' % (len(doc["rows"]), "" if len(doc["rows"]) == 1 else "s"))
-    out.append("<p>%s</p>" % esc(NOTE))
-    if token is None:
-        out.append('<p class="diag" role="status">Read-only: a sign-off can be submitted only from the exported console with a decision journal.</p>')
-    if doc["refused"]:
-        out.append('<p class="diag" role="status">%d proposal%s could not be read safely and %s no form.</p>' % (
-            doc["refused"], "" if doc["refused"] == 1 else "s", "has" if doc["refused"] == 1 else "have"))
-    if doc["overflow"]:
-        out.append('<p class="diag" role="status">More proposals are waiting than are listed here; sign off these first.</p>')
-    if not doc["rows"]:
-        out.append("<p>No redaction proposal is waiting for a sign-off.</p>")
-    out += [_item(r, token, held, last or {}) for r in doc["rows"]]
+    out.append(_task(doc, token, held))
+    # The task box already says why the list is short when there is nothing to sign on it; say it once.
+    waiting = token is not None and any(_key(r) not in held for r in doc["rows"])
+    told_refused = not doc["rows"] if token is None else not waiting and not doc["overflow"]
+    if doc["refused"] and not told_refused:
+        out.append('<p class="diag" role="status">%s could not be opened. The team checks %s.</p>' % (
+            _count(doc["refused"], *(("more document", "more documents") if doc["rows"] else ("document", "documents"))),
+            "it" if doc["refused"] == 1 else "them"))
+    if doc["overflow"] and (waiting or token is None):
+        out.append('<p class="diag" role="status">More documents are waiting than are shown here.%s</p>'
+                   % (" Sign these first." if waiting else ""))
+    out += [_item(r, n, token, held, last or {}) for n, r in enumerate(doc["rows"], 1)]
     return "".join(out)
 
 
 def render_page(doc, token, held=frozenset(), last=None):
-    return console_layout.shell("Redaction sign-off", render_body(doc, token, held, last), active="Redaction sign-off")
+    return (console_layout.start("Redactions to sign", page_style=STYLE, task=True) +
+            render_body(doc, token, held, last) + console_layout.run_details("<p>%s</p>" % esc(NOTE)) +
+            console_layout.END + "\n")
 
 
 def serve(handler):

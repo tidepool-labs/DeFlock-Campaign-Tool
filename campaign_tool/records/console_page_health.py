@@ -225,6 +225,220 @@ def verdict(checks):
     states = {_state(check) for check in checks}
     return next((state for state in STATES if state in states), "unknown")
 
+# Plain words (AGE-3184): what each check watches and what its result means. The check names, states and reason
+# codes, run ids, paths and GiB figures stay under Technical details exactly as before.
+PURPOSE = "Whether the records system is running as it should. The team fixes what shows here."
+NAMES = {"arrival_backlog": "New documents", "mail_poll": "Checking email", "last_run": "Records updates",
+         "run_failures": "Failed updates", "outputs": "Update results", "notify": "Alerts to the team",
+         "schedule": "Update schedule", "analysis": "Document analysis", "console_export": "This console's data",
+         "release_links": "Agency download links", "disk": "Storage space"}
+SAYS = {
+    "arrival_unreadable": "We could not read the list of new documents.",
+    "none_waiting": "No new documents are waiting.",
+    "waiting_within_limit": "New documents are waiting, but not for too long.",
+    "arrival_not_consumed": "New documents have waited too long to be processed.",
+    "mail_poll_not_configured": "Email checking is not set up here.",
+    "mail_poll_never": "Email has never been checked.",
+    "mail_poll_unreadable": "We could not read when email was last checked.",
+    "mail_poll_stale": "Email has not been checked recently.",
+    "mail_poll_recent": "Email was checked recently.",
+    "run_report_invalid": "The record of the last update could not be read.",
+    "run_report_missing": "We found no record of any update.",
+    "run_report_future": "The record of the last update has a finish time in the future.",
+    "no_recent_run": "No update has finished recently, and two or more planned updates have passed.",
+    "run_recent": "An update finished on time.",
+    "repeated_failures": "Several updates in a row failed.",
+    "latest_run_failed": "The last update failed.",
+    "runs_succeeding": "The last update worked.",
+    "outputs_history_short": "There are not enough updates yet to compare their results.",
+    "outputs_ok": "Recent updates made their results normally.",
+    "outputs_degraded": "The last few updates all hit the same problem while making their results.",
+    "notify_ok": "Alerts to the team are working.",
+    "notify_failed": "An alert to the team failed to send, and none has worked since.",
+    "schedule_unreadable": "We could not read the update schedule.",
+    "schedule_ok": "Updates are running on schedule.",
+    "schedule_late": "A planned update is late, but still within its allowed delay.",
+    "schedule_degraded": "Planned updates are only partly working.",
+    "schedule_missed": "A planned update did not start.",
+    "missed_slot": "A planned update did not start.",
+    "schedule_failed": "A planned update failed.",
+    "schedule_stalled": "A planned update has not finished in time.",
+    "schedule_gaps": "Some planned updates are missing.",
+    "schedule_held": "Planned updates are paused.",
+    "schedule_never": "No planned update has run yet.",
+    "analysis_not_configured": "Document analysis is not set up here.",
+    "lane_off": "Document analysis is switched off.",
+    "analysis_stale": "Document analysis has not run recently.",
+    "analysis_error": "Document analysis hit an error, or has work still waiting to be saved.",
+    "analysis_unreadable": "We could not read how document analysis is doing.",
+    "analysis_ticking": "Document analysis ran recently.",
+    "console_export_not_configured": "Copies of the data for this console are not set up here.",
+    "console_export_no_run": "There is no recent update to compare this console's data with.",
+    "console_export_unreadable": "We could not read when this console's data was copied.",
+    "console_export_current": "This console shows the newest update.",
+    "console_export_stale": "This console's data is older than the newest update.",
+    "console_export_pending": "The newest update is still being copied to this console.",
+    "release_links_unavailable": "We could not read the agency download links.",
+    "release_links_ok": "No agency download link is about to expire.",
+    "release_links_expiring": "Some agency download links expire soon.",
+    "release_links_expired": "Some agency download links expired before the records were saved.",
+    "disk_critical": "Storage is almost full.",
+    "disk_low": "Storage is getting low.",
+    "disk_ok": "There is enough storage space.",
+    "disk_unreadable": "We could not read how much storage is free.",
+    "backup_none": "No backup has been recorded yet.",
+    "digests_invalid": "The list of backups could not be read.",
+    "backup_verify_failed": "The newest backup failed its check.",
+    "backup_stale": "The newest backup is too old.",
+    "backup_alerts_unreadable": "We could not read the backup warnings. This does not mean there are none.",
+    "backup_alerts_not_configured": "Backup warnings are not set up on this console.",
+    "checks_unreadable": "We could not read the system checks.",
+}
+NAMES.update(backup="Backups", system_checks="System checks")
+# Backup warnings are read apart from the engine's checks but count in the summary and the list of problems, so the
+# page never says everything is fine while a backup warning is open or cannot be read (AGE-3184 #2304 review).
+OFF = health.NOT_CONFIGURED | {"backup_alerts_not_configured"}
+UNREAD = dict(check="system_checks", state="unknown", reason_code="checks_unreadable")
+STATE_WORDS = {"stop": "Stopped", "warn": "Needs a look", "unknown": "Could not be read"}
+PLACES = {"runtime": "System storage", "records_root": "Records storage"}
+STYLE = """
+.checks{list-style:none;padding:0;margin:.25rem 0}.checks li{padding:.45rem 0;border-bottom:1px solid var(--line)}
+.checks span{display:block;color:var(--muted);font-size:.95rem}.tech{font-size:.9rem;color:var(--muted)}
+"""
+
+
+def _when(stamp):
+    """A Pacific time in words ("Nov 4, 2:30 PM"); None when unknown."""
+    try:
+        local = stamp.astimezone(console_data_age.PACIFIC) if stamp else None
+    except OverflowError:
+        return None
+    return local and "%s %d, %d:%02d %s" % (local.strftime("%b"), local.day, (local.hour % 12) or 12, local.minute,
+                                            "AM" if local.hour < 12 else "PM")
+
+
+def _says(check):
+    code = _token(check.get("reason_code"))
+    return SAYS.get(code, "We do not have a plain description of this result yet; Technical details has its code.")
+
+
+def _name(check):
+    return NAMES.get(_token(check.get("check")) or "", "Another check")
+
+
+def _problem(check):
+    since = _when(_time(check.get("since")))
+    head = STATE_WORDS[_state(check)] + (" since " + since if since else "")
+    return "<li><strong>%s</strong><span>%s. %s</span></li>" % (esc(_name(check)), esc(head), esc(_says(check)))
+
+
+def _task_box(checks):
+    """The one thing to know: is everything working, and if not, one button to what is not."""
+    states = [_state(c) for c in checks if c.get("reason_code") not in OFF]
+    off = [_name(c) for c in checks if c.get("reason_code") in OFF]
+    stops, warns, unread = (states.count(s) for s in ("stop", "warn", "unknown"))
+    button = '<a class="task-primary" href="#problems">See what is wrong</a>'
+    if not checks or (any(c is UNREAD for c in checks) and not (stops or warns)):
+        return ('<section class="task"><h2>We cannot tell</h2><p>We could not read the system checks. This does not '
+                "mean everything is fine.</p></section>")
+    if stops:
+        head, text = "Something has stopped", "%s stopped: %s. The team fixes %s." % (
+            _things(stops), _names(checks, "stop"), "it" if stops == 1 else "them")
+    elif warns:
+        head, text = "Needs a look", "%s %s a look from the team: %s." % (
+            _things(warns), "needs" if warns == 1 else "need", _names(checks, "warn"))
+    elif unread:
+        head, text = "Some checks could not be read", "%s could not be read. This does not mean %s fine." % (
+            _things(unread, "check", "checks"), "it is" if unread == 1 else "they are")
+    elif off:  # an unconfigured check is never read as working (the page keeps the engine's optional checks visible)
+        return ('<section class="task"><h2>Working, but not everything is set up</h2><p>Every check that is set up is '
+                "fine. Not set up here: %s.</p></section>" % esc(", ".join(off).lower()))
+    else:
+        return '<section class="task"><h2>Everything is working</h2><p>Every check is fine.</p></section>'
+    return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(head), esc(text), button)
+
+
+def _things(n, one="thing", many="things"):
+    return "%d %s" % (n, one if n == 1 else many)
+
+
+def _names(checks, state):
+    """The plain names of the checks in one state, lower case and joined ("a, b and c")."""
+    names = [_name(c).lower() for c in checks if _state(c) == state and c.get("reason_code") not in OFF]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _plain_checks(checks):
+    order = {"stop": 0, "warn": 1, "unknown": 2}
+    wrong = sorted((c for c in checks if _state(c) != "ok" and c.get("reason_code") not in OFF),
+                   key=lambda c: order[_state(c)])  # stable: the engine's order within one state
+    fine = [c for c in checks if _state(c) == "ok"]
+    off = [c for c in checks if c.get("reason_code") in OFF]
+    out = []
+    if wrong:
+        out.append('<section id="problems"><h2>What is wrong</h2><ul class="checks">%s</ul></section>'
+                   % "".join(_problem(c) for c in wrong))
+    if fine or off:
+        lines = ["<li><strong>%s</strong><span>%s</span></li>" % (esc(_name(c)), esc(_says(c))) for c in fine + off]
+        out.append('<details><summary>Working or not set up\u00a0·\u00a0%d</summary><ul class="checks">%s</ul></details>'
+                   % (len(fine) + len(off), "".join(lines)))
+    return "".join(out)
+
+
+def _backup_checks(directory):
+    """Open backup warnings as checks, plus one for a directory that is not set up or cannot be read. No open
+    warning gives no check: the Backups line under Other checks says so and that it proves nothing."""
+    if directory is None:
+        return [dict(check="backup", state="unknown", reason_code="backup_alerts_not_configured")]
+    result = read_open_alerts(directory)
+    if result["state"] != "ok":
+        return [dict(check="backup", state="unknown", reason_code="backup_alerts_unreadable")]
+    return [dict(check="backup", state=r["state"], reason_code=r["reason_code"], since=r["first_seen"].isoformat())
+            for r in result["rows"] if r["check"] == "backup"]
+
+
+def _plain_backups(backups):
+    if backups:
+        return None  # listed with the other checks above
+    return "No backup warning. This does not prove that a backup was made or checked."
+
+
+def _plain_space(system, places):
+    from . import admin_panel
+
+    if not system:
+        return "Storage is not checked on this console."
+    parts = []
+    for label, path in places:
+        usage = admin_panel._load_system(path, timers=())["disk"] if path is not None else None
+        parts.append("%s: %s." % (label, "%d%% free" % round(100 * usage["free"] / usage["total"])
+                                  if usage and usage.get("total") else "could not be read"))
+    return " ".join(parts)
+
+
+def _plain_data(pin, path, now):
+    if pin is None:
+        return "This console shows live data."
+    exported = _time(pin.exported_at)
+    if exported is None or exported > now:
+        return "We could not tell when this console's data was copied."
+    hours = (now - exported) // timedelta(hours=1)
+    text = "This console shows data copied %s (%d hour%s ago)." % (_when(exported), hours, "" if hours == 1 else "s")
+    try:
+        reports = console_runs_model.load_history(path, now)["reports"]
+    except (OSError, ValueError):
+        reports = []
+    if not reports:
+        return text + " We could not compare it with the newest update."
+    start = next((_time(r["started_at"]) for r in reports if r["run_id"] == pin.run_id), None)
+    start = start or console_data_age._run_start(pin.run_id) or exported
+    if reports[0]["run_id"] == pin.run_id:
+        return text + " It is the newest update."
+    if datetime.fromisoformat(reports[0]["started_at"]) > start:
+        return text + " A newer update has finished since."
+    return text + " We could not compare it with the newest update."
+
+
 def serve(handler):
     if handler.path != "/health":
         return False
@@ -238,9 +452,19 @@ def serve(handler):
     root = Path(options["project"]) / "processing-v1"
     system = options.get("system", True)
     roles = dict(ROLES, records_root="Mounted export") if pin else ROLES
+    places = dict(PLACES, records_root="This console's copy") if pin else PLACES
     report, fault = assessment(options, pin, handler.server.analysis_root, now)
     checks = report.get("checks", [])
-    body = [f"<h1>System health</h1><p><strong>Verdict: {verdict(checks)}</strong></p><h2>Pipeline checks</h2>"]
+    backups = _backup_checks(handler.server.backup_alerts_dir)
+    rolled = list(checks or [UNREAD]) + backups
+    others = (("Backups", _plain_backups(backups)),
+              ("Storage space", _plain_space(system, ((places["runtime"], runtime), (places["records_root"], root)))),
+              ("This console's data", _plain_data(pin, path, now)))
+    plain = ["<h1>System health</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE), _task_box(rolled),
+             _plain_checks(rolled),
+             "<h2>Other checks</h2><ul class=\"checks\">%s</ul>" % "".join(
+                 "<li><strong>%s</strong><span>%s</span></li>" % (esc(k), esc(v)) for k, v in others if v)]
+    body = [f"<p><strong>Verdict: {verdict(checks)}</strong></p><h2>Pipeline checks</h2>"]
     body.extend(f"<h3>{_label(c.get('check'))}: {_state(c)}</h3><p>{_reason(c.get('reason_code'))}<br>"
                 f"{_details(c, report, roles)}</p>" for c in checks)
     if not checks:
@@ -249,7 +473,10 @@ def serve(handler):
                  "<h2>Free disk space</h2>",
                  "<ul>" + _disk(roles["runtime"], runtime) + _disk(roles["records_root"], root) + "</ul>" if system
                  else "<p>Disk readings: unavailable: Disk checks are disabled.</p>",
-                 "<h2>Console export freshness</h2>", _export(pin, path, now),
-                 '<p><a href="/jobs">Jobs</a> · <a href="/runs">Run history</a></p>'))
-    handler._send(200, console_layout.shell("System health", "\n".join(body)))
+                 "<h2>Console export freshness</h2>", _export(pin, path, now)))
+    plain.append('<details class="tech"><summary>Technical details</summary>%s</details>' % "\n".join(body))
+    plain.append('<p><a href="/jobs">Jobs</a> · <a href="/runs">Run history</a></p>')
+    handler._send(200, console_layout.start("System health", page_style=STYLE, task=True) + "\n".join(plain) + "\n" +
+                  console_layout.run_details("<p>Each check is read when this page opens.</p>") + console_layout.END +
+                  "\n")
     return True
