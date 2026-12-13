@@ -157,8 +157,9 @@ def _count(n):
     return "%d document%s" % (n, "" if n == 1 else "s")
 
 
-def _task(items):
-    """The one thing to know: how many documents are held and whether any waits for G (a scope decision)."""
+def _task(items, outcome=None):
+    """The one thing to know: how many documents are held and whether any waits for G (a scope decision). On a
+    filtered page that hides the documents waiting for G, the button opens the view that shows them."""
     if not items:
         return '<section class="task"><h2>Nothing on hold</h2><p>No documents are on hold.</p></section>'
     yours = [i for i in items if step(i) == SCOPE]
@@ -173,7 +174,12 @@ def _task(items):
         line = "%s on hold. The team is fixing them%s." % (
             _count(len(items)), "; %d %s tried again on the next update" % (retry, "is" if retry == 1 else "are")
             if retry else "")
-    button = '<a class="task-primary" href="#needs-you">See which one</a>' if yours else ""
+    target = "#needs-you"
+    if outcome is not None and all(i["code"] != outcome for i in yours):
+        kinds = {i["code"] for i in yours}
+        target = ("/holds?%s#needs-you" % urllib.parse.urlencode({"outcome": kinds.pop()}) if len(kinds) == 1
+                  else "/holds#needs-you")
+    button = '<a class="task-primary" href="%s">See which one</a>' % esc(target) if yours else ""
     return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(head), esc(line), button)
 
 
@@ -214,7 +220,7 @@ def render(doc, outcome=None):
         out.append('<details class="tech"><summary>Technical details</summary><p>holds: unavailable</p></details>')
     else:
         items = doc["items"]
-        out.append(_task(items))
+        out.append(_task(items, outcome))
         if outcome is not None:
             out.append('<p>Showing only: %s. <a href="/holds">Show all</a></p>' % esc(
                 WHAT.get(outcome, "Held for another reason").lower()))

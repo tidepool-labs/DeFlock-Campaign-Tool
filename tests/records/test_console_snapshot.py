@@ -434,6 +434,18 @@ class HoldsView(Panel):
         self.assertIn("Document 9 It failed 3 times.", visible_text(filtered))  # same numbers as the full page
         self.assertNotIn("Document 11", visible_text(filtered))
         self.assertEqual(banned_words(filtered), [])
+        # The task button must reach the document G decides on from any filtered view, never a missing anchor.
+        for target in ("/holds", "/holds?outcome=EXTRACT_ERROR", "/holds?outcome=PRESERVE_PENDING"):
+            view = self.get(target)
+            href = html.unescape(re.search(r'<a class="task-primary" href="([^"]*)"', view).group(1))
+            path, _, anchor = href.partition("#")
+            self.assertEqual(anchor, "needs-you", target)
+            landing = self.get(path) if path else view
+            if path:
+                self.assertEqual(path, "/holds?outcome=PRESERVE_PENDING", target)
+            block = re.search(r'<details id="needs-you" open>.*?</details>', landing, re.S)
+            self.assertIsNotNone(block, target)
+            self.assertIn("Document 11 You decide whether it belongs in the records.", visible_text(block.group(0)))
         items = [{"sha256_prefix": p, "code": c, "detail_code": d, "attempts": a, "route": "R1" if r else r}
                  for p, c, d, a, r, _ in ROWS]  # the same documents with no scope decision left for G
         task = console_holds._task(items)
