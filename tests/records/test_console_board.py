@@ -134,7 +134,9 @@ class Boards(unittest.TestCase):
             with self.subTest(selected=selected):
                 page = cb.render_board(model, TODAY, selected)
                 self.assertRegex(page, '<strong aria-current="page">%s</strong>' % cb.FILTERS[selected])
-                self.assertEqual(re.findall(r'<span>Request (R-\d+) · ', page), expected)
+                self.assertEqual(re.findall(r'<p>Request reference (R-\d+) / L-R-\d+</p>', page), expected)
+                self.assertEqual(re.findall(r'<span>(Sent [A-Z][a-z]{2} \d\d, \d{4}|Sent date not known) · ', page),
+                                 [{"R-1": "Sent Sep 20, 2026"}.get(r, "Sent date not known") for r in expected])
                 self.assertNotIn("<table", page)
                 if selected == "overdue":
                     for label in ("Where it stands", "Next step", "Answer due", "Last contact", "Records received"):
@@ -152,7 +154,8 @@ class Boards(unittest.TestCase):
         rows = cb.board_rows(self.model(), TODAY)
         self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)">([^<]+)<', cb._board_task(rows)),
                          [("/agency?agency=alpha-pd", "Open ALPHA-PD")])
-        self.assertIn("<h2>Past due</h2><p>ALPHA-PD has not answered request R-1 in time.</p>", cb._board_task(rows))
+        self.assertIn("<h2>Past due</h2><p>ALPHA-PD has not answered in time. You sent the request on Sep 20, 2026.</p>",
+                      cb._board_task(rows))
         not_late = [dict(r, overdue=[]) for r in rows]
         self.assertIn("<h2>Next for you</h2><p>ALPHA-PD: Review the draft: Ask for missing records.</p>",
                       cb._board_task(not_late))
@@ -164,6 +167,44 @@ class Boards(unittest.TestCase):
         self.assertIn("Every request is closed.", cb._board_task(closed))
         self.assertNotIn("task-primary", cb._board_task([]))
 
+    def test_requests_are_named_by_the_day_they_were_sent(self):
+        # AGE-3184: the live board showed "request EMAIL-20260824-ATASCADERO". A request is named by the day it was
+        # first sent; a later follow-up or a replaced send does not move that day; a row from an older caller
+        # without the new field still renders; the reference stays only in the technical box.
+        register = {"as_of": "2026-11-05", "requests": [
+            row("gamma-pd", "EMAIL-20260824-GAMMA", clock(state="past_due_reminder", due="2026-10-20"),
+                ledger_request_id="R010689-073026"),
+            row("gamma-pd", "R-8", clock(), stage="not_started")]}
+        outbox = [{"idempotency_key": "k2", "kind": "send_followup", "agency_id": "gamma-pd", "request_id": "R010689-073026",
+                   "sent_at": "2026-10-25T00:00:00Z", "state": "sent", "message_id": "<m3@example.test>"},
+                  {"idempotency_key": "k1", "kind": "send_request", "agency_id": "gamma-pd",
+                   "request_id": "EMAIL-20260824-GAMMA", "sent_at": "2026-08-24T00:00:00Z", "state": "sent",
+                   "message_id": "<m2@example.test>"}]
+        for order in (outbox, outbox[::-1]):
+            with self.subTest(first=order[0]["idempotency_key"]):
+                put(self.project / "run-outputs" / RUN / "outcomes/timeline.json",
+                    tl.build_timeline(register, {"items": []}, [], order, [], run_id=RUN))
+                rows = cb.board_rows(self.model(), TODAY)
+                self.assertEqual([r["sent"] for r in rows], [date(2026, 8, 24), None])
+                task = cb._board_task(rows)
+                self.assertIn("<p>GAMMA-PD has not answered in time. You sent the request on Aug 24, 2026.</p>", task)
+                page = cb.render_board(self.model(), TODAY)
+                self.assertIn("<span>Sent Aug 24, 2026 · ", page)
+                self.assertIn('aria-label="GAMMA-PD, request sent Aug 24, 2026"', page)
+                self.assertIn('<details class="tech"><summary>Technical details</summary><p>Request reference '
+                              'EMAIL-20260824-GAMMA / R010689-073026</p></details>', page)
+                agency = cb.render_agency(self.model(), "gamma-pd")
+                self.assertIn('<section aria-label="Request 1"><p class="muted">Sent Aug 24, 2026.</p>', agency)
+                self.assertIn('<section aria-label="Request 2"><p class="muted">Not sent yet.</p>', agency)
+                self.assertIn("<p>Request reference EMAIL-20260824-GAMMA / R010689-073026</p>", agency)
+                for shown in (task, page, agency):
+                    self.assertNotIn("Reference EMAIL", shown)
+                    self.assertNotIn(">EMAIL-20260824-GAMMA<", shown)
+        older = {k: v for k, v in rows[0].items() if k != "sent"}  # a row built before this field existed
+        self.assertIn("<span>Sent date not known · ", cb._board_item(dict(older, stage="sent")))
+        self.assertIn("<span>Not sent yet · ", cb._board_item(dict(older, stage="drafted")))
+        self.assertIn("<p>GAMMA-PD has not answered in time.</p>", cb._board_task([older]))
+
     def test_board_task_does_not_say_not_answered_when_only_a_promised_date_passed(self):
         # Terra RETURN on #2274: an office that answered but missed the date it gave must not read as "has not answered".
         register = {"as_of": "2026-11-05", "requests": [
@@ -174,10 +215,10 @@ class Boards(unittest.TestCase):
         rows = cb.board_rows(self.model(), TODAY)
         self.assertEqual(rows[0]["late_kinds"], ["promised_date_passed"])
         task = cb._board_task(rows)
-        self.assertIn("<h2>Past due</h2><p>The date GAMMA-PD gave for request R-9 has passed.</p>", task)
+        self.assertIn("<h2>Past due</h2><p>The date GAMMA-PD gave has passed.</p>", task)
         self.assertNotIn("has not answered", task)
         self.assertIn("has not answered", cb._board_task([dict(rows[0], late_kinds=["statutory_date_passed"])]))
-        self.assertIn("A date we recorded for request R-9 at GAMMA-PD has passed.",
+        self.assertIn("A date we recorded for GAMMA-PD has passed.",
                       cb._board_task([dict(rows[0], late_kinds=["some_new_kind"])]))
 
     def test_plain_step_never_shows_internal_codes(self):
@@ -779,7 +820,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "f28ed2077988d5590985b08fec79f94849a8cf9112aaa4d98dd02e4b1eb3de7b", TRACKER: "b4cd7feec3e7775f238816869312775825e4961769c7f0ebe9b90960f61c9ed0"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
+        digests = {"alpha-pd": "ce83a4159694145446e8d893f4e8763725d5a89cc002cf0ea66dc4895b62c701", TRACKER: "905386cb4b9e605ea27dc21cd277ae047d9e5d7e7522d77e4c94cdf2c363dd36"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)
