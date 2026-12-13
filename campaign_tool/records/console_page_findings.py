@@ -200,7 +200,9 @@ def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True):
             out.append('<p role="status">No findings to show here.</p>')
     out.append("</section>")
     out.append(console_layout.run_details(
-        "<p>%d finding%s in every review state.</p>" % (len(rows), "" if len(rows) == 1 else "s") +
+        ("<p>No findings could be listed from the readable agencies. The total for the analysis root is unknown.</p>"
+         if broken and not rows else
+         "<p>%d finding%s in every review state.</p>" % (len(rows), "" if len(rows) == 1 else "s")) +
         ("<p>%d agency review%s could not be read (finding_inputs_unavailable); its findings are not listed.</p>" % (
             broken, "" if broken == 1 else "s") if broken else "") +
         _counts("By review state", states, lambda k: STATES.get(k, "unknown")) +
