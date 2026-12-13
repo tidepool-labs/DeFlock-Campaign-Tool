@@ -126,9 +126,51 @@ class ListingPage(Redactions):
         self.up_store()
         self.folder.joinpath("PROPOSAL.json").write_bytes(self.proposal + b" ")
         page = self.get("/redactions")
-        self.assertIn("1 document could not be opened. The team checks it.", page)
+        self.assertIn('<section class="task"><h2>Could not open everything</h2><p>1 document could not be opened, so we '
+                      "cannot tell if it needs your signature. The team checks it.</p></section>", page)
+        self.assertNotIn("Nothing to sign", page)
+        self.assertNotIn("No redactions are waiting", page)
+        self.assertEqual(visible_text(page).count("could not be opened"), 1)  # said once, in the task box
         self.assertEqual(banned_words(page), [])
         self.assertNotIn("<form", page)
+
+    def test_a_list_cut_short_never_says_nothing_is_waiting(self):
+        # AGE-3184 #2303 review: a document that could not be opened may be an unsigned proposal, and more documents
+        # wait behind a full list of already signed ones. Fails if either reads as "Nothing to sign" or "Nothing is
+        # waiting", signed or read-only, or if the page tells G to sign documents that are already signed.
+        from campaign_tool.records import console_redactions as cr
+
+        def doc(rows, refused=0, overflow=False):
+            return {"state": "ok", "rows": rows, "refused": refused, "overflow": overflow}
+
+        saved = {"agency": "saved-office", "sha": "a" * 64, "prefix": "a" * 12, "required": False, "note": "",
+                 "proposed": [], "payload": "text", "digest": "c" * 64}
+        held = frozenset({("saved-office:" + "a" * 64, "c" * 64)})
+        cases = (
+            ("unreadable only", doc([], refused=2), "token",
+             "<h2>Could not open everything</h2><p>2 documents could not be opened, so we cannot tell if they need your "
+             "signature. The team checks them.</p></section>"),
+            ("held and unreadable", doc([saved], refused=1), "token",
+             "<h2>Could not open everything</h2><p>Your signature is saved for 1 document. 1 document could not be "
+             "opened, so we cannot tell if it needs your signature. The team checks it.</p></section>"),
+            ("held and overflow", doc([saved], overflow=True), "token",
+             "<h2>More waiting</h2><p>Your signature is saved for 1 document. More documents are waiting. They show "
+             "here once the team checks your signatures.</p></section>"),
+            ("read-only unreadable", doc([], refused=1), None,
+             "<h2>Read-only copy</h2><p>1 document could not be opened, so we cannot tell if it is waiting. You cannot "
+             "sign on this copy.</p></section>"),
+            ("read-only overflow", doc([saved], overflow=True), None,
+             "<h2>Read-only copy</h2><p>1 document waiting, and more not shown here. You cannot sign on this copy.</p>"
+             "</section>"))
+        for name, page_doc, token, box in cases:
+            with self.subTest(name):
+                body = cr.render_body(page_doc, token, held)
+                self.assertIn(box, body)
+                for wrong in ("Nothing to sign", "Nothing is waiting", "No redactions are waiting", "Sign these first"):
+                    self.assertNotIn(wrong, body)
+                self.assertNotIn('class="task-primary"', body)
+                self.assertNotIn("<form", body)
+                self.assertEqual(banned_words(body), [])
 
     def test_a_missing_store_after_start_is_unavailable_not_empty(self):
         self.up_store()

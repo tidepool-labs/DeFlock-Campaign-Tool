@@ -228,14 +228,31 @@ def _note(row):
 
 
 def _task(doc, token, held):
-    """The one thing to know: how many documents wait for G's signature, and one button to the first."""
-    rows = doc["rows"]
+    """The one thing to know: how many documents wait for G's signature, and one button to the first. A list cut
+    short (a document that could not be opened, or more waiting than shown) never reads as nothing waiting."""
+    rows, refused, overflow = doc["rows"], doc["refused"], doc["overflow"]
     waiting = [n for n, row in enumerate(rows, 1) if _key(row) not in held]
     button = ""
     if token is None:
         head = "Read-only copy"
-        text = ("%s waiting. You cannot sign on this copy." % _count(len(rows), "document", "documents")
-                if rows else "Nothing is waiting.")
+        if rows:
+            text = "%s waiting%s. You cannot sign on this copy." % (
+                _count(len(rows), "document", "documents"), ", and more not shown here" if refused or overflow else "")
+        elif refused:
+            text = "%s could not be opened, so we cannot tell if %s waiting. You cannot sign on this copy." % (
+                _count(refused, "document", "documents"), "it is" if refused == 1 else "they are")
+        else:
+            text = "Nothing is waiting."
+    elif not waiting and (refused or overflow):
+        saved = ("Your signature is saved for %s. " % _count(len(rows), "document", "documents")) if rows else ""
+        if overflow:
+            head = "More waiting"
+            text = saved + "More documents are waiting. They show here once the team checks your signatures."
+        else:
+            head = "Could not open everything"
+            text = saved + "%s could not be opened, so we cannot tell if %s your signature. The team checks %s." % (
+                _count(refused, "document", "documents"), "it needs" if refused == 1 else "they need",
+                "it" if refused == 1 else "them")
     elif not waiting:
         head = "Nothing to sign"
         text = ("Your signature is saved for %s. It counts once the team checks it."
@@ -295,12 +312,16 @@ def render_body(doc, token, held=frozenset(), last=None):
                    "Nothing is listed; this is not an empty list.</p></details>" % esc(doc["code"]))
         return "".join(out)
     out.append(_task(doc, token, held))
-    if doc["refused"]:
+    # The task box already says why the list is short when there is nothing to sign on it; say it once.
+    waiting = token is not None and any(_key(r) not in held for r in doc["rows"])
+    told_refused = not doc["rows"] if token is None else not waiting and not doc["overflow"]
+    if doc["refused"] and not told_refused:
         out.append('<p class="diag" role="status">%s could not be opened. The team checks %s.</p>' % (
             _count(doc["refused"], *(("more document", "more documents") if doc["rows"] else ("document", "documents"))),
             "it" if doc["refused"] == 1 else "them"))
-    if doc["overflow"]:
-        out.append('<p class="diag" role="status">More documents are waiting than are shown here. Sign these first.</p>')
+    if doc["overflow"] and (waiting or token is None):
+        out.append('<p class="diag" role="status">More documents are waiting than are shown here.%s</p>'
+                   % (" Sign these first." if waiting else ""))
     out += [_item(r, n, token, held, last or {}) for n, r in enumerate(doc["rows"], 1)]
     return "".join(out)
 
