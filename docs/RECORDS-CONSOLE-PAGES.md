@@ -21,7 +21,7 @@ Home links here for mail drafts ready for review, most overdue first. Routine em
 
 ### [Agencies](/board)
 Every request for every agency, with filters, then one page per agency ([agency page](/agency?agency=AGENCY_ID)) with refusals, stated retention and message ties. Source: export timeline, received items and retention table.
-Button: "Wrong request", on an agency page only when decisions are on; it queues a replacement for review and changes nothing until signed and applied at the next run. Link: "Add a call or note", on every agency request; it opens a form (Type, Date, Summary, optional Corrects event id) with an "Append event" button. It needs `--manual-events DIR` (a private directory) and does not need `--decisions-dir`: saving appends at once to that separate manual-event journal. Nothing is sent or published, and the event shows on the agency timeline only after the next data refresh. Without `--manual-events` the hosted console refuses the save.
+Button: "Wrong request", on an agency page only when decisions are on; it queues a replacement for review and changes nothing until signed and applied at the next run. Link: "Add a call or note", on every agency request; it opens a form (What happened, When, What was said or found, and a folded field to replace an earlier note) with a "Save note" button. It needs `--manual-events DIR` (a private directory) and does not need `--decisions-dir`: saving appends at once to that separate manual-event journal. Nothing is sent or published, and the event shows on the agency timeline only after the next data refresh. Without `--manual-events` the hosted console refuses the save.
 
 ### [Calendar](/calendar)
 One month grid and an agenda of due dates, marked DATED (recorded or stated) or INFERRED (arithmetic), with a Download .ics link. Source: export; `--meetings-dir` adds meetings.
@@ -97,6 +97,6 @@ Every finding in every review state, never marked publishable. The top box count
 | `--analysis-root` | Findings, Finding review, Library citing findings, Home line |
 | `--public-origin`, `--access-config`, `--access-keys` | hosted decisions behind Access |
 | `--meetings-dir`, `--kit-root` | Calendar meetings, Dashboard deadlines |
-| `--manual-events` | the agency page's "Append event" button (works without `--decisions-dir`) |
+| `--manual-events` | the agency page's "Add a call or note" form and its "Save note" button (works without `--decisions-dir`) |
 | `--timer-unit`, `--no-system` | Jobs, Automation, Health disk |
 | `--backup-alerts-dir` | System health Backups section |

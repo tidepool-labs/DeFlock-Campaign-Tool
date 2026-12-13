@@ -12,6 +12,7 @@ from unittest.mock import patch
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import console_manual_events as cm
 from tests.records import test_console_manual_events as fixture
+from tests.records.test_console_copy import banned_words, visible_text
 
 
 class ManualDirectory(unittest.TestCase):
@@ -57,6 +58,11 @@ class ManualDirectory(unittest.TestCase):
             self.assertIn("Recorded (event " + fields["id"] + ")", page)
             self.assertIn("after the next data refresh", page)
             self.assertIn('href="/agency?agency=agency-one"', page)
+            text = visible_text(page)  # AGE-3184: plain words first, the event id only under Technical details
+            self.assertEqual(text[text.index("Note saved"):].strip(),
+                             "Note saved It shows on the agency page after the next update. Nothing is sent. Back to the agency")
+            self.assertEqual(banned_words(page), [])
+            self.assertIn('<a class="task-primary" href="/agency?agency=agency-one">Back to the agency</a>', page)
             original = self.journal.read_bytes()
             self.assertEqual(len(original.splitlines()), 1)
             self.assertEqual(self.request("POST", "/manual-event", fields)[0], 200)
