@@ -148,9 +148,9 @@ def _item(row, token, waiting):
     out = ['<section class="draft"><h2>%s: %s</h2><p class="claim">%s</p>' % (
         esc(console_layout.words(row["agency"])), esc(console_layout.words(row["topic"])), esc(row["claim"]))]
     out.append("<h3>What the records say</h3><ul class=\"quotes\">%s</ul>" % "".join(_fact(f) for f in row["facts"]))
-    out.append('<p class="muted">%s It is not your review.</p>' % esc(
+    out.append('<p class="muted">%s You make the final call.</p>' % esc(
         CHECK_WORDS.get(row["f4_verdict"]) or "The computer check gave another answer (see Technical details)."))
-    out.append('<details class="tech"><summary>Text to sign</summary><pre>%s</pre></details>' % esc(row["payload"]))
+    out.append('<details class="tech"><summary>Text to sign (needed to approve)</summary><pre>%s</pre></details>' % esc(row["payload"]))
     if waiting:
         out.append('<p role="status"><strong>Your decision is saved.</strong> The findings list shows it after the next '
                    'records update.</p>')

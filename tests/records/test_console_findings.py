@@ -103,7 +103,7 @@ class FindingPage(FindingConsole):
         page = self.get(review_target)
         text = html.unescape(page)
         for want in (self.slug, "N1", CLAIM, row["topic"], self.o.digest[:12], "page 2", "confirm", "1 finding waiting",
-                     "The computer check agrees with the records. It is not your review.", "1 finding waits for your review."):
+                     "The computer check agrees with the records. You make the final call.", "1 finding waits for your review."):
             self.assertIn(want, text)
         self.assertEqual(banned_words(page), [])  # codes, hashes and the signing scope stay in the collapsed boxes
         self.assertEqual(html.unescape(re.search(r"<pre>(.*?)</pre>", page, re.S).group(1)), row["payload"])  # the signing string, once escaped
