@@ -216,7 +216,7 @@ def render(model, filters, page_rows=(), total=0):
     out = [console_layout.start("Timeline", "Timeline", task=True, page_style=STYLE), "<h1>What happened</h1>",
            '<p class="purpose">%s</p>' % esc(PURPOSE)]
     if model["timeline"]["state"] != "ok":
-        out.append('<section class="task"><h2>Timeline unavailable</h2><p>The timeline could not be read, so no events '
+        out.append('<section class="task"><h2>Timeline unavailable</h2><p>We could not load the timeline, so no events '
                    'are shown. This does not mean nothing happened.</p></section>')
         out.append('<details class="tech"><summary>Technical details</summary><p>%s</p></details>' % esc(
             UNAVAILABLE + " " + console_layout.unavailable_note("Timeline", model["timeline"].get("code"))))
