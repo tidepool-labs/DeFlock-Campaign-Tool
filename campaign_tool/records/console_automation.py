@@ -26,20 +26,6 @@ CODE = re.compile(r"[a-z][a-z_]{0,63}")
 STALE_HOURS = pipeline_health.LIMITS["run_max_hours"]
 # Plain words (AGE-3184): what G reads first. Unit names, codes and the full tables stay under Technical details.
 PURPOSE = "Whether the jobs that run on their own are working. Nothing here starts, stops or sends anything."
-NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update job",
-         "records-arrival.path": "New mail trigger", "records-analysis.timer": "Document analysis",
-         "records-health.timer": "System health check", "records-console-check.timer": "Console health check",
-         "records-backup-check.timer": "Backup check", "records-console.service": "This console",
-         "deflock-console-hosted.service": "Online console", "deflock-admin-tunnel.service": "Online console connection",
-         "deflock-backup.timer": "Daily backup", "deflock-deadlines.timer": "Deadline check",
-         "deflock-reconcile.timer": "Matching records to requests", "deflock-run-report-review.timer": "Update review",
-         "deflock-site-build.timer": "Website build", "deflock-stale-check.timer": "Old data check",
-         "deflockslo-daily-mail.timer": "Daily mail summary", "flock-daily.timer": "Daily campaign tasks",
-         "inbox-watch.timer": "Inbox watch", "deflock-analysis-cards.timer": "Analysis summaries",
-         "deflock-console-health.timer": "Online console health check"}
-JOB_STATE = {"ok": "Worked last time", "failed": "Failed last time", "skipped": "Skipped last time",
-             "disabled": "Turned off", "never": "Has not run yet", "not_installed": "Not set up",
-             "unknown": "Not confirmed"}
 TIMER_PROBLEM = {"failed": "failed last time", "skipped": "was skipped last time because another run was still going",
                  "disabled": "is turned off, so it will not run on its own", "never": "has not run yet",
                  "not_installed": "is not set up", "unknown": "could not be confirmed as working"}
@@ -67,7 +53,6 @@ ALARMS = {"arrival_not_consumed": "New mail has waited more than %d minutes to b
           "release_links_expired": "Some agency download links have expired.",
           "release_links_expiring": "Some agency download links expire soon.",
           "disk_critical": "The disk is almost full.", "disk_low": "Disk space is running low."}
-SYSTEMD_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})")
 STYLE = """
 .problems{padding-left:1.1rem}.problems li{margin:.45rem 0}.jobs{padding-left:1.1rem}.jobs li{margin:.45rem 0}
 .jobs span{color:var(--muted)}.roster{margin:1rem 0}.tech{font-size:.9rem;color:var(--muted)}
@@ -183,42 +168,17 @@ def _table(caption, headers, rows):
                 "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % esc(v) for v in row) for row in rows))
 
 
-def _name(unit):
-    return NAMES.get(unit) or console_layout.words(unit.rsplit(".", 1)[0])
-
-
-def _moment(value):
-    """A systemd time ("Sat 2026-11-07 03:00:12 PST", the host's own clock) as G reads it; "" when there is none."""
-    found = SYSTEMD_TIME.search(value or "")
-    if found:
-        year, month, day, hour, minute = map(int, found.groups())
-        return runs.when(datetime(year, month, day, hour, minute))
-    return "never" if value == "never" else ""
-
-
-def _job_line(row):
-    facts = []
-    if row["last_trigger"] == "n/a (path unit)":
-        facts.append("Runs when something arrives")
-    else:
-        last, upcoming = _moment(row["last_trigger"]), _moment(row["next_run"])
-        facts += (["Last ran " + last] if last else []) + (["Next " + upcoming] if upcoming else [])
-    return "<li><strong>%s</strong> · %s%s</li>" % (
-        esc(_name(row["unit"])), esc(JOB_STATE[row["state"]]),
-        "<br><span>%s</span>" % esc(" · ".join(facts)) if facts else "")
-
-
 def _service_line(row):
     idle = row["unit"] == "records-run.service" and row["state"] == "INACTIVE"  # it only runs during an update
     state = "Waits for the next update" if idle else SERVICE_STATE.get(row["state"], "Not running")
-    return "<li><strong>%s</strong> · %s</li>" % (esc(_name(row["unit"])), esc(state))
+    return "<li><strong>%s</strong> · %s</li>" % (esc(jobs.name(row["unit"])), esc(state))
 
 
 def _service_problem(row):
     if row["state"] in ("UNKNOWN", "FAILED", "NOT INSTALLED"):
-        return "%s %s." % (_name(row["unit"]), SERVICE_PROBLEM[row["state"]])
+        return "%s %s." % (jobs.name(row["unit"]), SERVICE_PROBLEM[row["state"]])
     if row["unit"] != "records-run.service" and row["state"] != "RUNNING":  # the update job is idle between runs
-        return "%s is not running." % _name(row["unit"])
+        return "%s is not running." % jobs.name(row["unit"])
     return None
 
 
@@ -237,7 +197,7 @@ def problems(model):
         out.append(REPORT_PROBLEM.get(rep["code"], REPORT_PROBLEM["run_report_missing_invalid_or_future"]))
     elif rep["state"] == "stale":
         out.append("No update has finished in the last %d hours." % STALE_HOURS)
-    out += ["%s %s." % (_name(r["unit"]), TIMER_PROBLEM[r["state"]]) for r in model["timers"] if r["state"] != "ok"]
+    out += ["%s %s." % (jobs.name(r["unit"]), TIMER_PROBLEM[r["state"]]) for r in model["timers"] if r["state"] != "ok"]
     out += [text for text in map(_service_problem, model["services"]) if text]
     if data:
         for stage in data["stages"]:
@@ -285,7 +245,7 @@ def render(model):
         body.append("<p>Nothing wrong was found in what could be checked.</p>")
     body.append('<details class="roster"><summary>All automatic jobs (%d)</summary><ul class="jobs">%s</ul>'
                 '<h2>Services that stay on</h2><ul class="jobs">%s</ul></details>' % (
-                    len(model["timers"]), "".join(map(_job_line, sorted(model["timers"], key=lambda r: _name(r["unit"])))),
+                    len(model["timers"]), "".join(map(jobs.job_line, sorted(model["timers"], key=lambda r: jobs.name(r["unit"])))),
                     "".join(map(_service_line, model["services"]))))
     body.append('<details class="tech"><summary>Technical details</summary>%s</details>' % "\n".join(_technical(model)))
     return (console_layout.start("Automation", "Automation", page_style=STYLE, task=True) + "\n".join(body) + "\n" +
