@@ -409,6 +409,14 @@ class Boards(unittest.TestCase):
         self.assertIn("Clock unknown: no date", page)
         self.assertNotIn("<strong>OVERDUE</strong> unknown", page)
 
+    def test_register_only_extension_keeps_its_notice_date_unknown(self):
+        # outcomes/timeline.py dates a tracker-only extension by its new due date; it holds no notice date.
+        page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
+        self.assertIn("<li><strong>Notice date not known</strong><span>They said they need more time. New due date: "
+                      "Nov 23, 2026</span>", page)
+        self.assertNotIn("<strong>Nov 23, 2026</strong><span>They said they need more time", page)
+        self.assertIn("extension recorded in the register (no notice date held)", page)
+
     def test_documents_links_work_for_tracker_keys(self):
         m = self.model()
         plain = cb.render_agency(m, "alpha-pd")
@@ -588,6 +596,16 @@ class AgencySections(unittest.TestCase):
         self.write_retention([flock, dict(policy, data_layer="detections")])
         self.assertIn("longer than the Flock 30-day default", cb.render_agency(self.model(), "alpha-pd"))
 
+    def test_two_same_kind_sources_each_name_their_document(self):
+        first = self.statement()
+        second = dict(first, doc_sha256="b" * 64, stated_period="60 days", period_days="60")
+        self.write_retention([first, second])
+        page = cb.render_agency(self.model(), "alpha-pd")
+        for digest in ("a" * 64, "b" * 64):
+            self.assertIn('<a href="/document?id=%s">Order form, page 2</a>' % digest[:12], page)
+            self.assertIn("<li>ALPR, Order form, page 2: %s</li>" % digest, page)
+        self.assertIn("<summary>Which document each line comes from</summary>", page)
+
     def test_empty_sources_stale_denials_and_invalid_retention_degrade_alone(self):
         page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
         self.assertIn("No refusals on our records.", page)
@@ -631,7 +649,8 @@ class AgencySections(unittest.TestCase):
         self.write_retention([self.statement()])
         section = self.retention_section()
         self.assertNotIn(cb.RETENTION_ABSENT, section)
-        for text in ("<td>ALPR</td>", "<td>flock</td>", "<td>30 days</td>", "<td>Order form, page 2</td>"):
+        for text in ("<td>ALPR</td>", "<td>flock</td>", "<td>30 days</td>",
+                     '<td><a href="/document?id=aaaaaaaaaaaa">Order form, page 2</a></td>'):
             self.assertIn(text, section)
 
     def test_retention_ignores_repo_pilot_file(self):
@@ -779,7 +798,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "f28ed2077988d5590985b08fec79f94849a8cf9112aaa4d98dd02e4b1eb3de7b", TRACKER: "b4cd7feec3e7775f238816869312775825e4961769c7f0ebe9b90960f61c9ed0"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
+        digests = {"alpha-pd": "82d26247631f227323f6dacfe522d90be68cc0468f702cd588f2b84058a14119", TRACKER: "5299e72ee98ff25085b2e0cb17fb82636d6d26f5e10e99c5245a93a0a1dfe39c"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)

@@ -666,6 +666,11 @@ def _event_line(e, docs_href):
         what = "Draft%s, %s" % (": " + kind if kind else "", DRAFT_STATES.get(e.get("draft_status"), "status not known"))
     elif source.get("kind") == "manual" and e.get("summary") and e["summary"] != e["type"]:
         what += ": " + e["summary"]
+    when = _date(e.get("date")) if e.get("date") else "No date"
+    if e["type"] == "extension notice" and source.get("kind") == "register":
+        # The tracker holds only the new due date, not the day of their notice (outcomes/timeline.py).
+        when = "Notice date not known"
+        what += ". New due date: %s" % _date(e.get("date"))
     if e.get("superseded"):
         what += " (replaced by a correction)"
     kind = source.get("kind")
@@ -682,8 +687,7 @@ def _event_line(e, docs_href):
         where = "our request tracker"
     else:
         where = "another record"
-    return '<li><strong>%s</strong><span>%s</span><span class="muted">From %s</span></li>' % (
-        esc(_date(e.get("date")) if e.get("date") else "No date"), esc(what), where)
+    return '<li><strong>%s</strong><span>%s</span><span class="muted">From %s</span></li>' % (esc(when), esc(what), where)
 
 
 def _plain_marks(v):
@@ -792,7 +796,8 @@ def render_agency(model, agency):
         else:
             out.append('<ol class="events" role="list">%s</ol>' % "".join(_event_line(e, docs_href) for e in v["events"]))
             out.append(_tech("Where each event came from", "<ol>%s</ol>" % "".join(
-                "<li>%s · %s: %s</li>" % (esc(e.get("date") or "undated"), esc(e["type"]), _source(e.get("source") or {}, docs_href))
+                "<li>%s · %s: %s · %s</li>" % (esc(e.get("date") or "undated"), esc(e["type"]), esc(e.get("summary") or ""),
+                                              _source(e.get("source") or {}, docs_href))
                 for e in v["events"])))
         if reference:
             query = urllib.parse.urlencode({"agency": agency, "request": reference})
@@ -954,13 +959,25 @@ def _agency_sections(model, agency):
     if selected:
         out.append("<table><caption>What they say they keep</caption><tr><th>System</th><th>Company</th><th>Data</th>"
                    "<th>How long</th><th>Where it says so</th><th>How sure</th></tr>")
+        sources = []
         for group in selected.values():
             for r in group:
-                cells = [r["system"], r["vendor"], console_layout.words(r["data_layer"]), r["stated_period"],
-                         "%s, page %s" % (console_layout.words(r["source_kind"]), r["page"]),
-                         "%s, %s" % (console_layout.words(r["confidence"]), CHECKED_WORDS.get(r["checked"], "not checked"))]
-                out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % esc(c) for c in cells))
+                where = "%s, page %s" % (console_layout.words(r["source_kind"]), r["page"])
+                cells = [esc(c) for c in (r["system"], r["vendor"], console_layout.words(r["data_layer"]),
+                                          r["stated_period"])]
+                digest = str(r.get("doc_sha256") or "").lower()
+                if re.fullmatch(r"[0-9a-f]{64}", digest):
+                    # Two documents of one kind can share a page number: link the exact one.
+                    cells.append('<a href="/document?id=%s">%s</a>' % (digest[:12], esc(where)))
+                    sources.append("<li>%s, %s: %s</li>" % (esc(r["system"]), esc(where), esc(digest)))
+                else:
+                    cells.append(esc(where))
+                cells.append(esc("%s, %s" % (console_layout.words(r["confidence"]),
+                                             CHECKED_WORDS.get(r["checked"], "not checked"))))
+                out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells))
         out.append("</table>")
+        if sources:
+            out.append(_tech("Which document each line comes from", "<ul>%s</ul>" % "".join(sources)))
     out.extend("<p>%s</p>" % esc(line) for line in agency_retention.compare(retention, agency))
     out.append("<p>%s</p></section>" % esc(READING_LABEL))
     return out
