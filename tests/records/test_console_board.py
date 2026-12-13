@@ -10,8 +10,9 @@ import unittest
 from contextlib import closing
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
-from campaign_tool.records import admin_panel as ap
+from campaign_tool.records import admin_panel as ap, approval_queue
 from campaign_tool.records import console_board as cb
 from campaign_tool.records.outcomes import timeline as tl
 
@@ -141,7 +142,110 @@ class Boards(unittest.TestCase):
                     self.assertIn(tl.OVERDUE_LABEL, phone)
                     self.assertIn('<summary>Request details</summary>', phone)
                 self.assertNotIn("<form", page)
-        self.assertNotIn('id="page-style"', cb.render_agency(model, "alpha-pd"))
+        agency = cb.render_agency(model, "alpha-pd")
+        self.assertNotIn(cb.BOARD_STYLE, agency)
+        self.assertIn(cb.AGENCY_STYLE, agency)
+        self.assertNotIn(cb.AGENCY_STYLE, page)
+
+    def test_agency_opens_one_eligible_draft_even_when_the_first_request_is_someone_elses_work(self):
+        # The first request belongs to the coordinator. The timeline's draft id is stale.
+        # Picking either one without consulting the approval queue misdirects the operator.
+        for number, agency in enumerate(("elsewhere", "alpha-pd"), 1):
+            row = approval_queue.add_draft(self.project, item_id=f"{number:064x}", kind="reply-extension",
+                                           agency_id=agency, request_id="R-2", body="Private body sentinel",
+                                           evidence={"why": "Fictional reason"}, source_run_id=RUN)
+        status, page = served_agency(self.project, "alpha-pd")
+        self.assertEqual(status, 200)
+        self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), ["/approve?id=" + row["id"]])
+        self.assertIn("<h1>ALPHA-PD</h1>", page)
+        self.assertIn("Next for you · Request 2", page)
+        self.assertIn("Reply to an extension", page)
+        self.assertNotIn("Private body sentinel", page)
+        self.assertNotIn("<form", page)
+        self.assertLess(page.index("Review draft"), page.index("<h2>Requests</h2>"))
+        self.assertEqual(page.count("<details><summary>Request "), 2)
+        self.assertNotIn("Request R-2", page.split("<details><summary>Request ", 1)[0])
+
+    def test_agency_status_and_references_do_not_masquerade_as_tasks(self):
+        # An unknown date or agency key must not be presented as a verified date or a name.
+        model = self.model()
+        model["agency_draft"] = {}
+        row = cb._requests(model)[0]
+        model["timeline"]["doc"]["requests"] = [row]
+        row.update(agency="a" * 64, clocks=clock(state="unknown"), overdue_marks=[],
+                   next_action={"owner": "agency", "action": "wait"})
+        page = cb.render_agency(model, "alpha-pd")
+        first, details = page.split('<section aria-label="Request 1">')
+        self.assertIn("<h1>Agency requests</h1>", first)
+        self.assertNotIn("a" * 64, first)
+        self.assertNotIn("Estimated due date", first)
+        self.assertIn("Due date unknown", first)
+        self.assertIn("Waiting for the agency", first)
+        self.assertNotIn('class="task-primary"', first)
+        self.assertIn("Agency reference alpha-pd", details)
+        self.assertIn("How we estimated the dates", details)
+        self.assertIn("What the last report said", details)
+        self.assertIn('href="/manual-event?agency=alpha-pd&amp;request=R-1"', details)
+        row.update(agency="Harbor <East> & Bay", closed=True)
+        page = cb.render_agency(model, "alpha-pd")
+        self.assertIn("<h1>Harbor &lt;East&gt; &amp; Bay</h1>", page)
+        self.assertIn("Requests closed", page)
+        self.assertNotIn('class="task-primary"', page)
+        # Older exports may have only the ledger reference. Do not turn a
+        # missing request into a "None" link that cannot open a manual event.
+        row.update(request_id=None, ledger_request_id="case / 7")
+        self.assertIn('href="/manual-event?agency=alpha-pd&amp;request=case+%2F+7"',
+                      cb.render_agency(model, "alpha-pd"))
+        row.update(ledger_request_id=None)
+        self.assertNotIn('href="/manual-event?', cb.render_agency(model, "alpha-pd"))
+
+    def test_timeline_cannot_reoffer_unverified_or_recorded_approvals(self):
+        source = mock.Mock()
+        source.ask_history.return_value = None
+        model = self.model()
+        row = dict(id="e" * 64, agency_id="alpha-pd", request_id="R-2", status="pending", kind="reply-extension")
+        for fields in (dict(approval_unverified=True), dict(pending_apply="pending apply: phone_approve"),
+                       dict(pending_apply="pending apply: approve"), dict(status="approved"),
+                       dict(agency_id="other"), dict(kind="message_link")):
+            with self.subTest(fields=fields):
+                source.queue_rows.return_value = [row | fields]
+                model["agency_draft"] = cb._agency_draft(self.project, source, model, "alpha-pd")
+                page = cb.render_agency(model, "alpha-pd")
+                self.assertNotIn("/approve?id=", page)
+                history = "/drafts" if fields.get("agency_id") == "other" else "/drafts?agency=alpha-pd"
+                self.assertIn('href="%s">Check draft history' % history, page)
+        source.queue_rows.return_value = [row | {"id": 'invalid" href="/unexpected'}]
+        self.assertIsNone(cb._agency_draft(self.project, source, model, "alpha-pd"))
+        source.queue_rows.return_value = [row, row | {"agency_id": "other"}]
+        self.assertIsNone(cb._agency_draft(self.project, source, model, "alpha-pd"))
+        source.queue_rows.side_effect = OSError("private error")
+        model["agency_draft"] = cb._agency_draft(self.project, source, model, "alpha-pd")
+        page = cb.render_agency(model, "alpha-pd")
+        self.assertIn("Draft status unavailable", page)
+        self.assertNotIn("private error", page)
+        self.assertNotIn("/approve?id=", page)
+
+    def test_agency_links_only_to_the_office_that_will_receive_the_draft(self):
+        # Home and draft history share this projection. A filing label alone
+        # must never surface another office's draft after a shared request splits.
+        from campaign_tool.records import console_oversight
+        row = dict(id="e" * 64, agency_id="filing-pd", request_id="R-2", status="pending", kind="reply-extension")
+        state = {"state": "ok", "rows": [row], "mail_offices": {row["id"]: ("alpha-pd", "Alpha Police")}}
+        model = self.model()
+        with mock.patch.object(console_oversight, "_load_queue", return_value=state):
+            def draft(agency):
+                return cb._agency_draft(self.project, None, model, agency)
+            self.assertEqual(draft("alpha-pd")["id"], row["id"])
+            self.assertEqual(draft("filing-pd"), {"history": "/drafts"})
+            row.update(status="approved")
+            self.assertEqual(draft("alpha-pd"), {"history": "/drafts?agency=alpha-pd"})
+            row.update(status="pending")
+            state["mail_offices"][row["id"]] = ("", "Unconfirmed office")
+            for key in ("alpha-pd", "filing-pd"):
+                self.assertEqual(draft(key), {"history": "/drafts"})
+            state["mail_offices"] = None
+            self.assertIsNone(draft("filing-pd"))
+            self.assertEqual(row["agency_id"], "filing-pd")
 
     def test_tier1_status_and_agency_page_clocks_and_marks(self):
         m = self.model()
@@ -219,6 +323,8 @@ class Boards(unittest.TestCase):
         page = cb.render_agency(m, "tracker:beta sheriff / coroner")
         self.assertIn('href="/documents"', page)
         self.assertNotIn("/documents?agency=tracker", page)
+        m["aliases"] = {"state": "ok", "map": {"alias-pd": "alpha-pd"}}
+        self.assertIn('href="/documents?agency=alias-pd"', cb.render_agency(m, "alias-pd"))
 
     def test_last_contact_ignores_promised_dates(self):
         row_ = {"events": [
@@ -279,6 +385,31 @@ class Boards(unittest.TestCase):
         self.assertEqual(get(link.replace("&amp;", "&"))[0], 200)
         self.assertEqual(get("/board", host="evil.test")[0], 403)
         self.assertEqual(get("/documents?agency=alpha-pd")[0], 200)  # Screen C still served
+        # A new agency can have a request before any documents are indexed.
+        path = self.project / "run-outputs" / RUN / "outcomes" / "timeline.json"
+        timeline = json.loads(path.read_text())
+        timeline["requests"][0].update(agency_key="new-pd", agency="New Police")
+        put(path, timeline)
+        self.assertEqual(get("/documents?agency=new-pd")[0], 404)
+        status, body = get("/agency?agency=new-pd")
+        self.assertEqual(status, 200)
+        self.assertNotIn("/documents?agency=new-pd", body)
+        self.assertIn('href="/documents">All documents</a>', body)
+        self.assertEqual(get("/documents")[0], 200)
+        draft = approval_queue.add_draft(self.project, item_id="a" * 64, kind="first-request",
+                                         agency_id="new-pd", request_id="R-1", body="New request fixture",
+                                         evidence={"why": "Request records"}, source_run_id=RUN)
+        before = approval_queue.load_queue(self.project)
+        _, page = get("/agency?agency=new-pd")
+        target, = re.findall(r'class="task-primary" href="([^"]+)"', page)
+        self.assertEqual(target, "/approve?id=" + draft["id"])
+        status, review = get(target)
+        self.assertEqual(status, 200)
+        self.assertIn("New request fixture", review)
+        self.assertEqual(get("/drafts?agency=new-pd")[0], 200)
+        self.assertEqual(get("/drafts?agency=alpha-pd")[0], 400)
+        self.assertIn('href="/drafts">Check draft history', get("/agency?agency=alpha-pd")[1])
+        self.assertEqual(approval_queue.load_queue(self.project), before)
 
 
 class AgencySections(unittest.TestCase):
@@ -555,7 +686,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: unknown</p><p>Policy comparison: unknown</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "a49fd6f98c312f322e9d7e2a339265314ad000828c8415e64ec145170a19ed3e", TRACKER: "398699292fb5f927c058d3aebf91c37c305f83c1fedb5dd07dd855a8744f9c9f"}  # pragma: allowlist secret -- SHA-256 of synthetic main pages outside the summary and tab shell
+        digests = {"alpha-pd": "70585356146e50be732fdb12ad2a7e6fcf0d2e1321a49a94ba70fa6868b4f236", TRACKER: "b363cf8d972212acd41f7a8c642b283ee2e63882d28c320f045d31ad71f92a7f"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)

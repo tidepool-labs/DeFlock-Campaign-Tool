@@ -125,6 +125,10 @@ class AllFindings(AnalysisRoot):
         self.assertEqual(body.count("review required; not publishable"), 5)  # every row but the approved one
         self.assertEqual(body.count("review complete; publication is a separate approval"), 1)
         self.assertEqual(body.count('<a href="/findings/review">review it</a>'), 2)  # only N1 and N6 are what /findings/review lists
+        # The page's one task: open the review page, counting exactly what that page lists (N1, N6), not every held row.
+        self.assertEqual(re.findall(r'<section class="task"><h2>([^<]+)</h2><p>([^<]+)</p><a class="task-primary" href="([^"]+)">',
+                                    body), [("Next for you", "2 findings wait for your review.", "/findings/review")])
+        self.assertEqual(body.count('class="task-primary"'), 1)
         for private in ("PRIVATE-REASON", "PRIVATE-PAYLOAD-TEXT", "SECRET-QUOTE"):
             self.assertNotIn(private, body)
         self.assertEqual(tree_state(self.root), before)  # nothing created, locked or written under the root
@@ -142,7 +146,7 @@ class AllFindings(AnalysisRoot):
         with mock.patch.dict(ROWS, {"gamma-pd": OSError("unreadable agency")}):
             unfiltered = get_findings(self.root)[1]
             totals = r'<h2>By (?:review state|hold)</h2><ul>.*?</ul>'
-            row_pattern = r'<tr><td>[^<]+</td><td>(N\d+)</td>.*?</tr>'
+            row_pattern = r'<details><summary>.*?<p class="muted">Finding (N\d+)</p></section></details>'
             original_rows = {m[1]: m[0] for m in re.finditer(row_pattern, unfiltered)}
             for state, ids in (("unreviewed", ["N1", "N5", "N6"]), ("approved", ["N2"]),
                                ("rejected", ["N3"]), ("deferred", ["N4"])):
@@ -185,6 +189,18 @@ class AllFindings(AnalysisRoot):
         self.assertNotIn(self.root, body)
         full = {"claim": "see /var/lib/x/y and C:\\Users\\a\\b and " + SHA + " end", "agency": "alpha-pd"}
         self.assertEqual(page._text(full["claim"], 200), "see [path withheld] and [path withheld] and [hash withheld] end")
+
+    def test_nothing_waiting_offers_no_review_button_and_repeated_citations_collapse(self):
+        # A held or decided finding must not prompt G to open an empty review page; a page cited by six facts is one line.
+        cited = [{"fact_id": "F%d" % n, "source_sha256": "0a" * 32, "page": 1} for n in range(6)]
+        with mock.patch.dict(ROWS, {"alpha-pd": [row("alpha-pd", "N2", "approved", None, "Approved claim.", facts=cited)],
+                                    "beta-sheriff": ROWS["beta-sheriff"][:1]}):
+            body = get_findings(self.root)[1]
+        self.assertIn('<section class="task"><h2>Nothing to review</h2><p>No finding waits for your review.</p></section>', body)
+        self.assertNotIn('class="task-primary"', body)
+        self.assertNotIn("review it", body)
+        self.assertIn("Records cited: record 0a0a0a0a0a0a, page 1 (cited 6 times)</p>", body)
+        self.assertEqual(body.count("record 0a0a0a0a0a0a"), 1)
 
 
 class SourceStates(AnalysisRoot):

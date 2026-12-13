@@ -90,7 +90,16 @@ class LayoutTests(Base):
                         self.assertEqual(status, 200)
                         parsed = Markup(html)
                         self.assertEqual(parsed.links[0], '#content')  # the skip link comes first
-                        self.assertEqual(parsed.links[1:1 + len(nav_urls)], nav_urls)
+                        if path.startswith("/agency?") or path == "/findings":  # the task-shell pages (AGE-3184)
+                            tabs = html.split('<nav aria-label="Sections" class="tabs">', 1)[1].split('</nav>', 1)[0]
+                            primary, menu = tabs.split('<details class="more">')
+                            self.assertEqual(Markup(primary).links, ["/", "/board", "/approve", "/findings"])
+                            self.assertIn("Agencies</a>", primary)
+                            self.assertIn("System</summary>", menu)
+                            self.assertEqual(Markup(menu).links.count("/timeline"), 1)
+                            self.assertCountEqual(Markup(tabs).links, nav_urls)
+                        else:
+                            self.assertEqual(parsed.links[1:1 + len(nav_urls)], nav_urls)
                         self.assertEqual(parsed.tags.count('main'), 1)
                         self.assertEqual(parsed.ids.count('content'), 1)
                         self.assertIn(layout.STYLE, html)

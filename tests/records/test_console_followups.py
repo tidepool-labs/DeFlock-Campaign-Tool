@@ -280,9 +280,10 @@ class Reading(Panel):
             self.assertIn("Asks withheld</dt><dd>2<", page)
             self.assertIn("Asks not addressed</dt><dd>5<", page)
             self.assertNotIn(ASK_SENTINEL.replace("ASK", "ZZ"), page)
-        self.assertIn(cf.render(reading, "caltrans", "req-1", ledger_request_id="led-1"), agency)
+        # Two reports expanded at once must have distinct landmarks, without exposing ids in labels.
+        self.assertIn(cf.render(reading, "caltrans", "req-1", ledger_request_id="led-1", request_number=1), agency)
         self.assertIn(cf.render(reading, "caltrans", "req-1", draft_run_id=RUN), review)
-        self.assertIn(cf.render(reading, "caltrans", "req-2", ledger_request_id="led-2"), agency)
+        self.assertIn(cf.render(reading, "caltrans", "req-2", ledger_request_id="led-2", request_number=2), agency)
 
     def test_review_notes_a_draft_from_another_run(self):
         reading = cf.read(self.live, RUN)
