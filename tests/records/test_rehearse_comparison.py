@@ -78,6 +78,11 @@ class Fence:
         self.audit_dir, self.children = audit_dir, []
         if audit_dir:
             (Path(audit_dir) / "sitecustomize.py").write_text(AUDIT_HOOK, encoding="utf-8")
+            # Isolated mode (-I) ignores PYTHONPATH, so such a child runs this bootstrap first: it drops its own name
+            # from argv, installs the same hook and then runs the original script with the original arguments.
+            (Path(audit_dir) / "isolated_boot.py").write_text(
+                "import runpy, sys\nsys.argv = sys.argv[1:]\n" + AUDIT_HOOK
+                + "runpy.run_path(sys.argv[0], run_name='__main__')\n", encoding="utf-8")
 
     def child_events(self):
         log = Path(self.audit_dir) / "children.jsonl"
@@ -146,6 +151,9 @@ class Fence:
                     env.update(PYTHONPATH=os.pathsep.join(filter(None, (audited.audit_dir, env.get("PYTHONPATH")))),
                                FENCE_AUDIT=os.path.join(audited.audit_dir, "children.jsonl"))
                     kwargs["env"] = env
+                    if isinstance(args, (list, tuple)) and len(args) > 1 and os.fsdecode(args[1]) == "-I":
+                        script = next(i for i, arg in enumerate(args) if os.fsdecode(arg).endswith(".py"))
+                        args = [*args[:script], os.path.join(audited.audit_dir, "isolated_boot.py"), *args[script:]]
                 super().__init__(args, *rest, **kwargs)
 
         senders = [patch.object(owner, name, side_effect=AssertionError) for owner, name in (
