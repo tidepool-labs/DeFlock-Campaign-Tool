@@ -143,7 +143,8 @@ class FindingPage(FindingConsole):
         self.assertIn("1 agency review could not be read", partial)
         self.assertIn("1 agency could not be read, so this list may be incomplete.", partial)
         self.assertNotIn("No finding waits", partial)
-        self.assertIn("No readable finding waits for your review.", partial)
+        self.assertIn("No readable finding waits for your review. Some agencies could not be read; findings there may "
+                      "still wait.", partial)
         self.assertNotIn("0 findings waiting", partial)
         self.assertIn("Queue incomplete. Readable agencies only: 0 findings listed for human review.", partial)
         self.assertNotIn("<form", partial)
