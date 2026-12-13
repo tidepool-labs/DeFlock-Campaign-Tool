@@ -119,3 +119,7 @@ jobs:
         run: python -B -m campaign_tool.records scan-public --patterns-only
       - name: Pinned files change only together with their pins
         run: python3 -B tools/check_pin_guard.py --base HEAD^1
+      # A PR that changes a requirements pin fails on a new high/critical OSV advisory (AGE-3234 DF-DEP-06).
+      - name: No new Python dependency advisory
+        if: github.event_name == 'pull_request'
+        run: python3 -B tools/python_dependency_audit.py --base HEAD^1

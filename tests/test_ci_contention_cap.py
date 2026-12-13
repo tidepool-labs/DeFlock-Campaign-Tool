@@ -344,6 +344,10 @@ class WorkflowContract(unittest.TestCase):
                                  verdict == 'success')
         self.assertIn('scan-public --patterns-only', blocks['pin-guard'])
         self.assertIn('tools/check_pin_guard.py --base HEAD^1', blocks['pin-guard'])
+        # A required context must carry the Python advisory delta, on pull requests only (AGE-3234 DF-DEP-06).
+        self.assertIn("      - name: No new Python dependency advisory\n"
+                      "        if: github.event_name == 'pull_request'\n"
+                      "        run: python3 -B tools/python_dependency_audit.py --base HEAD^1\n", blocks['pin-guard'])
         self.assertIn('permissions:\n  contents: read\n', text)
         self.assertIn('group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}', text)
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
