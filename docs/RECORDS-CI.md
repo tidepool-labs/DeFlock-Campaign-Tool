@@ -106,10 +106,12 @@ in place, including their deliberately separate scanner implementations.
 
 ## Bounded source-executor candidate (AUDINV-FIX-144)
 
-`affected` and `full` use `ci_affected.py --jobs 2` and
+`affected` uses `ci_affected.py --jobs 2`, `full` uses `--jobs 4` (one executor
+child per CPU of the 4-CPU hosted VM; AGE-4166, was 2), with
 `strategy.max-parallel: 5` / `6` (CI-DF-FANOUT-1, 2026-11-16; was 1, which queued
-PR legs ~50 min). Each leg is its own hosted VM, so at most two source-test
-**executor children per leg** are live at once; AUDINV-FIX-144 bounds per-VM I/O
+PR legs ~50 min). Each leg is its own hosted VM, so at most two (`affected`) or
+four (`full`) source-test **executor children per leg** are live at once;
+AUDINV-FIX-144 bounds per-VM I/O with a fixed count, never `--jobs 0`,
 and does not require serial legs. All five PR shards and all two-shard ×
 three-Python full entries remain and now run in parallel. Parent SERIAL tests run only
 after children finish. Nested subprocesses deliberately launched by individual
