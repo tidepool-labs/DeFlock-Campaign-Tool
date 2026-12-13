@@ -4,7 +4,11 @@ import urllib.parse
 from . import console_board as cb, console_layout, item_tiers
 from .outcomes.reading import esc
 
-LABEL = "Machine reading of the response; review required; not proof that records exist."
+LABEL = "From a machine reading of their replies. Check before relying on it; it does not prove the records exist."
+# Plain words for item_tiers.STATES (AGE-3184); "produced" items are not listed here.
+STATE_WORDS = {"withheld": "Held back", "exemption cited": "Held back, citing an exemption",
+               "no records stated": "They say they have none", "not addressed": "Not answered",
+               "unclear": "Answer unclear", item_tiers.NOT_RATED: "Not checked yet"}
 
 
 def outstanding(model):
@@ -37,27 +41,37 @@ def outstanding(model):
                                        r["agency"] or "", r["agency_key"] or "", r["request_id"] or ""))
 
 
+def _display(name):
+    name = (name or "").strip()
+    if name.casefold().startswith("tracker:"):
+        name = name.split(":", 1)[1].strip()
+    return name or "Unnamed agency"
+
+
 def render_outstanding(model):
-    out = ['<section id="outstanding"><h2>Outstanding information</h2>', '<p>%s</p>' % LABEL]
+    """Home 'Records still owed' (AGE-3184, G 12-12 plain words): the count first, then one folded block per agency
+    with each item and what happened to it. Agencies with a missing logs-and-audits item come first."""
+    out = ['<section id="outstanding"><h2>Records still owed</h2>']
     if model["tiers"]["state"] != "ok":
-        return "\n".join(out + ['<p role="status">%s</p></section>' % esc(console_layout.unavailable_note("Outstanding information", model["tiers"].get("code")))])
+        return "\n".join(out + ['<p role="status">%s</p></section>' % esc(console_layout.unavailable_note("Records still owed", model["tiers"].get("code")))])
     rows = outstanding(model)
     if not rows:
-        out.append("<p>No outstanding items on our records.</p>")
-    for tier in (1, 2, 3, None):
-        group = [r for r in rows if r["tier"] == tier]
-        if not group:
-            continue
-        heading = "Tier %s: %s" % (tier, group[0]["tier_name"]) if tier else "Untiered"
-        out.append("<h3>%s (%d)</h3><table><thead><tr>%s</tr></thead><tbody>" % (
-            esc(heading), len(group), "".join('<th scope="col">%s</th>' % h for h in (
-                "Agency", "Request", "Item", "State", "Request partly answered", "Open"))))
+        return "\n".join(out + ["<p>Nothing is still owed on our records.</p>", '<p class="muted">%s</p>' % LABEL,
+                                "</section>"])
+    groups = {}
+    for row in rows:  # tier order first, so the agency owing a logs or audits item leads
+        groups.setdefault(row["agency_key"], []).append(row)
+    out.append("<p>%d item%s still owed by %d agenc%s.</p>" % (
+        len(rows), "" if len(rows) == 1 else "s", len(groups), "y" if len(groups) == 1 else "ies"))
+    for group in groups.values():
+        name = _display(group[0]["agency"])
+        items = []
         for row in group:
-            request = row["request_id"] or "(no request id)"
+            words = STATE_WORDS.get(row["state"], "Not checked yet")
             if row["closed"]:
-                request += " (closed by agency)"
-            cells = [esc(row["agency"]), esc(request), esc(row["text"][:160]), esc(row["state"]),
-                     "Yes" if row["request_partly_answered"] else "No", '<a href="%s">Open</a>' % esc(row["link"])]
-            out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % cell for cell in cells))
-        out.append("</tbody></table>")
+                words += " (they closed the request)"
+            items.append("<li>%s: %s</li>" % (esc(row["text"][:160]), esc(words)))
+        out.append('<details><summary>%s · %d item%s</summary><ul>%s</ul><p><a href="%s">Open %s</a></p></details>' % (
+            esc(name), len(group), "" if len(group) == 1 else "s", "".join(items), esc(group[0]["link"]), esc(name)))
+    out.append('<p class="muted">%s</p>' % LABEL)
     return "\n".join(out + ["</section>"])

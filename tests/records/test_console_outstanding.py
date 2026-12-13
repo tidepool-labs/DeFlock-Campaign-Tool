@@ -1,4 +1,8 @@
-"""Synthetic Home outstanding items: grouping, partial responses and unavailable inputs."""
+"""Synthetic Home outstanding items: grouping, partial responses and unavailable inputs.
+
+AGE-3184 (G 12-12, plain words): "Records still owed" gives the count, then one folded block per agency with each item
+and what happened to it in words. The believable bug: tier tables, state codes ("not addressed") or request ids in view.
+"""
 import json
 import tempfile
 import unittest
@@ -6,6 +10,7 @@ from pathlib import Path
 
 from campaign_tool.records import console_home as home, console_outstanding as co
 from tests.records.test_console_board import build, put, RUN
+from tests.records.test_console_copy import banned_words
 
 
 class Outstanding(unittest.TestCase):
@@ -38,11 +43,18 @@ class Outstanding(unittest.TestCase):
         self.assertTrue(all(r["closed"] == (r["request_id"] == "L-R-3") for r in rows))
         self.assertEqual(rows[1]["link"], "/agency?agency=tracker%3Abeta%20sheriff%20%2F%20coroner#L-R-3")
         page = co.render_outstanding(model)
-        for heading, count in (("Tier 1:", 2), ("Tier 2:", 1), ("Tier 3:", 2), ("Untiered", 1)):
-            line = next(line for line in page.splitlines() if line.startswith("<h3>" + heading))
-            self.assertIn("(%d)</h3>" % count, line)
-        self.assertLess(page.index("Tier 1:"), page.index("Tier 2:"))
-        for text in ("closed by agency", co.LABEL, 'id="outstanding"'):
+        self.assertIn("<h2>Records still owed</h2>\n<p>6 items still owed by 2 agencies.</p>", page)
+        # Agencies in tier order: alpha's missing logs item (tier 1) comes first; each item says what happened.
+        self.assertLess(page.index("<summary>ALPHA-PD · 2 items</summary>"),
+                        page.index("<summary>BETA SHERIFF / CORONER · 4 items</summary>"))
+        self.assertIn("<li>Search logs: Not answered</li><li>Vendor contract: Held back</li>", page)
+        self.assertIn("<li>Vendor contract: Answer unclear (they closed the request)</li>", page)
+        self.assertIn('<a href="/agency?agency=tracker%3Abeta%20sheriff%20%2F%20coroner#L-R-3">Open BETA SHERIFF / '
+                      'CORONER</a>', page)
+        self.assertEqual(banned_words(page), [])
+        for old in ("Tier 1", "Untiered", "<table", "not addressed", "L-R-3</", "Request partly answered"):
+            self.assertNotIn(old, page)
+        for text in (co.LABEL, 'id="outstanding"'):
             self.assertIn(text, page)
         self.assertNotIn("QUOTE-SENTINEL-1", page)
         self.assertNotIn("<form", page)
@@ -78,7 +90,7 @@ class Outstanding(unittest.TestCase):
                 self.assertEqual(co.outstanding(model), [])
                 page = home.render_home(model, "unused")
                 self.assertIn("<h1>Home</h1>", page)
-                self.assertIn("No outstanding items" if mode == "empty" else "The response items for this run have not been created yet.", page)
+                self.assertIn("Nothing is still owed" if mode == "empty" else "The response items for this run have not been created yet.", page)
 
 
 if __name__ == "__main__":

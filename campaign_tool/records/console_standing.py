@@ -106,31 +106,64 @@ def agency_rows(model, today, roster):
     return sorted(rows, key=lambda x: (RANK[x["rank"]], x["agency"] or x["key"]))
 
 
+STATUS = {"overdue": "Past due", "ours": "Waiting for the team", "waiting": "Waiting for them", "closed": "Closed",
+          "empty": "No request yet"}
+COUNT_WORDS = (("overdue", "past due"), ("you", "waiting for you"), ("ours", "waiting for the team"),
+               ("waiting", "waiting for them"), ("closed", "closed"), ("empty", "with no request yet"))
+
+
+def _display(row):
+    """The agency's name without a tracker prefix (as on Agencies)."""
+    name = (row["agency"] or "").strip()
+    if name.casefold().startswith("tracker:"):
+        name = name.split(":", 1)[1].strip()
+    return name or row["key"]
+
+
+def _group(row):
+    return "you" if row["rank"] == "ours" and row["owner"] == "G" else row["rank"]
+
+
+def _line(row):
+    """One plain sentence per agency (AGE-3184): where it stands and, when someone on our side acts, what is next."""
+    group = _group(row)
+    status = "Waiting for you" if group == "you" else STATUS[row["rank"]]
+    if row["rank"] == "waiting" and row["clock_unknown"]:
+        status = "Due date not known"
+    text = esc(status)
+    if row["rank"] == "overdue":
+        day = cb._day((row["overdue"] or {}).get("date"))
+        text = '<strong class="overdue">Past due</strong>' + (" since " + esc(day.strftime("%b %d")) if day else "")
+        if row["basis"] == "INFERRED":
+            text += " (estimated from the day we sent it)"
+    if row["rank"] in ("overdue", "ours"):
+        text += ". " + esc(cb.plain_step(row["action"], row["owner"]))
+    else:
+        text += "."
+    name = esc(_display(row))
+    if row["requests"]:
+        name = '<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(row["key"], safe="")), name)
+    if row["flag"] == "not in roster":
+        name += " (not on the agency list)"
+    return "<li>%s: %s</li>" % (name, text)
+
+
 def render_standing(model, today):
+    """Home 'Where each agency stands' (AGE-3184, G 12-12 plain words): counts first, one line per agency folded."""
     out = ['<section id="standing"><h2>Where each agency stands</h2>']
     if model["timeline"]["state"] != "ok":
         return out[0] + '<p role="status">%s No agency rows can be shown.</p></section>' % esc(
             console_layout.unavailable_note("The request timeline", model["timeline"].get("code")))
     roster = load_roster(model["project"])
-    if roster["state"] == "absent":
-        out.append("<p>roster not staged; showing register agencies only</p>")
-    elif roster["state"] != "ok":
-        out.append('<p role="status">roster: unavailable (%s).</p>' % esc(roster["code"]))
+    if roster["state"] not in ("ok", "absent"):
+        out.append('<p role="status">The agency list could not be read, so only agencies with a request are shown.</p>')
     rows = agency_rows(model, today, roster)
-    out.append("<table><thead><tr>%s</tr></thead><tbody>" % "".join('<th scope="col">%s</th>' % h for h in (
-        "Agency", "Stage", "Last contact", "Days since", "Overdue (basis)", "Next action", "Owner", "Tier 1")))
-    for r in rows:
-        if r["overdue"]:
-            over = "overdue %s (%s), %s" % (r["overdue"].get("date") or "", r["basis"], NOTE)
-        elif r["clock_unknown"]:
-            over = "clock unknown (UNKNOWN), %s" % NOTE
-        else:
-            over = ""
-        link = '<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(r["key"], safe="")), esc(r["agency"]))
-        name = link if r["requests"] else esc(r["agency"])
-        if r["flag"]:
-            name += " (%s)" % esc(r["flag"])
-        cells = [name, esc(r["stage"]), esc(r["last"].isoformat() if r["last"] else "no contact recorded"),
-                 esc("" if r["days"] is None else r["days"]), esc(over), esc(r["action"]), esc(r["owner"]), esc(r["tier1"])]
-        out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells))
-    return "\n".join(out + ["</tbody></table></section>"])
+    if not rows:
+        return "\n".join(out + ["<p>No agencies yet.</p></section>"])
+    counts = [(sum(1 for r in rows if _group(r) == group), words) for group, words in COUNT_WORDS]
+    out.append('<p class="counts">%s</p>' % " · ".join("%d %s" % (n, words) for n, words in counts if n))
+    out.append('<details><summary>See all %d agenc%s</summary><ul>%s</ul></details>' % (
+        len(rows), "y" if len(rows) == 1 else "ies", "".join(_line(r) for r in rows)))
+    if any(r["rank"] == "overdue" for r in rows):
+        out.append('<p class="muted">Past due is counted from our records. It is not a legal finding.</p>')
+    return "\n".join(out + ["</section>"])

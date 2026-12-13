@@ -19,7 +19,7 @@ from tests.records.test_console_snapshot import Panel, RUN2
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 SECTION = re.compile(r'<section id="system">.*?</section>\n', re.S)
-HOME_REST_SHA256 = "8cfed51b39f9e076035c4163e0b5e330ceb5f0de7b392c5690262ac3e1b364a1"  # pragma: allowlist secret (synthetic Home detail on main)
+HOME_REST_SHA256 = "0893256d5fdb67fd7458b4c26dad529e635be6a23583ae1c7429c082584fc9e9"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain standing and still-owed sections)
 
 
 def put_received(project):
@@ -151,7 +151,7 @@ class Home(unittest.TestCase):
         self.assertIn('<p role="status">6 need your decision · ', page)
         self.assertLess(page.index('6 need your decision'), page.index('<section id="decide">'))
         start = page.index('<details id="more">')
-        end = page.index('</details>', start)
+        end = page.rindex('</details>')  # More detail closes last; its sections may fold their own lists (AGE-3184)
         self.assertLess(page.index('<section id="decide">'), start)
         for text in ('id="standing"', 'id="outstanding"', 'Site draft PR snapshot unavailable', 'CON-REDACT-1', 'CON-FIND-1'):
             self.assertTrue(start < page.index(text) < end, text)
