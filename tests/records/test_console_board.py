@@ -238,7 +238,8 @@ class Boards(unittest.TestCase):
             self.assertEqual(draft("alpha-pd")["id"], row["id"])
             self.assertEqual(draft("filing-pd"), {"history": "/drafts"})
             row.update(status="approved")
-            self.assertEqual(draft("alpha-pd"), {"history": "/drafts?agency=alpha-pd"})
+            # Draft history filters by the filing agency, so a filtered link would miss this draft.
+            self.assertEqual(draft("alpha-pd"), {"history": "/drafts"})
             row.update(status="pending")
             state["mail_offices"][row["id"]] = ("", "Unconfirmed office")
             for key in ("alpha-pd", "filing-pd"):
@@ -246,6 +247,47 @@ class Boards(unittest.TestCase):
             state["mail_offices"] = None
             self.assertIsNone(draft("filing-pd"))
             self.assertEqual(row["agency_id"], "filing-pd")
+
+    def test_reassigned_office_history_link_opens_a_list_that_shows_the_draft(self):
+        # A draft filed under one agency but mailed to another, already approved.
+        # The history link must open, and the list it opens must include that draft.
+        from campaign_tool.records import console_oversight
+        draft = approval_queue.add_draft(self.project, item_id="f" * 64, kind="reply-extension",
+                                         agency_id="filing-pd", request_id="R-2", body="Private body sentinel",
+                                         evidence={"why": "Fictional reason"}, source_run_id=RUN)
+        real = console_oversight._load_queue
+
+        def reassigned(project, source):
+            state = real(project, source)
+            for row in state["rows"]:
+                row["status"] = "approved"
+            return dict(state, mail_offices={draft["id"]: ("alpha-pd", "Alpha Police")})
+
+        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def get(path):
+            with closing(http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)) as conn:
+                conn.request("GET", path)
+                r = conn.getresponse()
+                return r.status, r.read().decode()
+
+        with mock.patch.object(console_oversight, "_load_queue", reassigned):
+            for unrelated in (False, True):
+                if unrelated:  # another alpha-pd draft makes the filtered list valid but missing this draft
+                    approval_queue.add_draft(self.project, item_id="b" * 64, kind="reply-extension",
+                                             agency_id="alpha-pd", request_id="R-1", body="Other body",
+                                             evidence={"why": "Fictional reason"}, source_run_id=RUN)
+                with self.subTest(unrelated=unrelated):
+                    status, page = get("/agency?agency=alpha-pd")
+                    self.assertEqual(status, 200)
+                    target, = re.findall(r'class="task-primary" href="([^"]+)">Check draft history', page)
+                    status, history = get(target.replace("&amp;", "&"))
+                    self.assertEqual(status, 200)
+                    self.assertIn("/review?id=" + draft["id"], history)
+                    self.assertNotIn("Private body sentinel", history)
 
     def test_tier1_status_and_agency_page_clocks_and_marks(self):
         m = self.model()

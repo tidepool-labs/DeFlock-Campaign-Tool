@@ -446,19 +446,25 @@ def _agency_draft(project, source, model, agency):
         offices = state.get("mail_offices", {})
         if not isinstance(offices, dict):
             return None
-        rows = []
+        rows, filed = [], []
         for row in queue:
             # Shared requests can have a resolved office different from the
             # filing agency. An explicitly unconfirmed office matches neither.
             key, _ = offices.get(row["id"], (row["agency_id"], None))
             if key == agency:
                 rows.append(row)
+            if row["agency_id"] == agency:
+                filed.append(row)
         today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
-        pending = console_page_approve.pending(rows, dict(model, mail_offices=offices), today)
+        pending = console_page_approve.pending(
+            rows, dict(model, mail_offices=offices, ready_mail=state.get("ready_mail", ())), today)
         if not pending:
-            # Draft history rejects filters absent from the queue, even for a
-            # real agency in this run's timeline.
-            return {"history": "/drafts?" + urllib.parse.urlencode({"agency": agency}) if rows else "/drafts"}
+            # Draft history filters by the filing agency and rejects a filter
+            # absent from the queue. Link to the filtered list only when it
+            # shows exactly this office's drafts; otherwise show them all.
+            if rows and [r["id"] for r in rows] == [r["id"] for r in filed]:
+                return {"history": "/drafts?" + urllib.parse.urlencode({"agency": agency})}
+            return {"history": "/drafts"}
         row = pending[0]
         # Approve resolves an id across the whole queue. Never deep-link an
         # ambiguous id, even if only one of its entries is for this agency.
