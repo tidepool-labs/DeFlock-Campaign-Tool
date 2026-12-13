@@ -140,6 +140,18 @@ class Ledger(unittest.TestCase):
         self.assertIn("Inspection log", page)
         self.assertIn("Revised permit log", page)
         self.assertIn("Draft &lt;text&gt;", page)
+        # Show the disposition at a glance. Keep the exact source within the
+        # same expandable item, out of the labels the reader scans on a phone.
+        summaries = [part.split("</summary>")[0] for part in page.split("<summary>")[1:]]
+        self.assertEqual(len(summaries), 6)
+        self.assertIn("Records provided", summaries[2])
+        self.assertIn("Outcome unknown", summaries[0])
+        self.assertIn("Received", summaries[3])
+        for ref in ("Sent:5#4", "R1 · F1 p.1", "INBOX:8"):
+            self.assertIn(ref, page)
+            self.assertNotIn(ref, "".join(summaries))
+        self.assertNotIn("revision", page)
+        self.assertNotIn(self.sync["time_utc"], page)
         self.assertNotIn("internal page fact", json.dumps(source.ask_history()))
         self.assertNotIn("a" * 64, json.dumps(source.ask_history()))
         other = console_snapshot.SnapshotSource(pin._replace(source_project_id="other"))

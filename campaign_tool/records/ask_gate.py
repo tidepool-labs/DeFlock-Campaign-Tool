@@ -188,11 +188,11 @@ def first_contact(data, key, row, items=None, details=None):
         if options:
             exceptions[item["number"]] = options
         elif not standard:
-            problems.append("Start with two numbered items, a recent redacted log export and a completed review.")
+            problems.append("Start with two numbered items, a recent log with private details removed and a completed review.")
             break
         elif index == 0:
             if not _log_request(item["text"]):
-                problems.append("Ask first for an existing redacted access or search log export.")
+                problems.append("Ask first for an existing copy of the access or search log with private details removed.")
             if not _recent_log(data, row["body"], item["text"], detail):
                 problems.append("Choose a complete week within the past month for the log.")
         elif not _review_request(item["text"]):
@@ -369,8 +369,8 @@ def gaps(data, key, now=None):
         return problems
     page = data.get("strategy", {})
     if not page.get("questions", {}).get(key):
-        problems.append("All strategy questions for this office are on hold" if page.get("holds", {}).get(key)
-                        else "Load an open question from the current strategy")
+        problems.append("All questions for this office are on hold." if page.get("holds", {}).get(key)
+                        else "Identify an open question for this office in the campaign notes.")
     # A delayed or forwarded message can sort before a previously checked
     # message by its authored date. Use the inbox arrival order for lessons.
     inbound = sorted((m["cite"] for m in data["agencies"][key]["messages"] if m["type"] == "received"),
@@ -378,7 +378,7 @@ def gaps(data, key, now=None):
     lessons = page.get("lessons", {}).get(key, {})
     first = next((i for i, cite in enumerate(inbound) if cite in lessons), 0)
     if any(cite not in lessons for cite in inbound[first:]):
-        problems.append("Record what each new reply settled, opened and left to ask")
+        problems.append("Record what each new reply settled and what to ask next.")
     return problems
 
 
@@ -410,14 +410,14 @@ def check(data, row, receipt, now=None):
     if f"{row['id']}@r{row['revision']}" in data["strategy"].get("superseded", ()):
         problems.append("A later letter replaced this draft. Keep it in history.")
     if row["status"] != "pending" or row.get("edit_pending") or row.get("approval_unverified"):
-        problems.append("Check the recorded decision or pending edit")
+        problems.append("Check the earlier decision or the edit in progress.")
     review.update(verdict="HOLD", gaps=problems)
     try:
         ledger.require(receipt["basis"] == review["basis"] and receipt["verdict"] in ("SEND", "FIX", "HOLD"))
         _independent(receipt)
         reading = screen(data, row, review, receipt["asks"])
     except ledger.ERRORS:
-        problems.append("An independent check of this revision and evidence is required")
+        problems.append("An independent reader needs to check this draft and its sources.")
         return review
     review.update(reviewer=receipt["review_ref"], recommendation=receipt["verdict"])
     if not problems:
@@ -468,7 +468,7 @@ def result(data, row, now=None):
         return {**review, "gaps": gaps, "verdict": "HOLD" if gaps else review["verdict"]}
     except ledger.ERRORS:
         return {"verdict": "HOLD", "items": [], "gaps": [
-            "Check the agency history, question, item numbers and independent review for this revision"]}
+            "Check past messages, item numbers and the independent review of this draft."]}
 
 
 def eligible(data, row):

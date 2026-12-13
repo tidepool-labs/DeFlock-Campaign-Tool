@@ -76,7 +76,12 @@ class Review(unittest.TestCase):
         source = console_snapshot.SnapshotSource(pin)
         doc = source.ask_history()
         self.assertTrue(gate.eligible(doc, self.row))
-        self.assertIn("specificity 4/4", assessment(doc, self.row))
+        card = assessment(doc, self.row)
+        self.assertIn("4 of 4 required details", card)
+        self.assertIn("Ready for your review", card.split("<details")[0])
+        self.assertNotIn("SEND", card.split("<details")[0])
+        self.assertNotIn("test-1", card.split("<details")[0])
+        self.assertIn("Independent review test-1", card)
         self.assertNotIn("drafter", json.dumps(doc))
         # The afternoon export can be a few seconds beyond a 13-hour-old midnight poll.
         afternoon = self.now + timedelta(hours=13, seconds=33)
@@ -674,8 +679,8 @@ class CurrentSource(Apply):
         self.assertIn("Sent:5#4", self.get("/asks?agency=city"))
         ident = self.pending_id
         page = self.get("/review?id=" + ident)
-        for phrase in ("Draft check · SEND", "Independent review test-1", "Sent:5#4", "INBOX:8",
-                       "specificity 4/4", 'id="approval-payload"', 'formaction="/approvals/approve"'):
+        for phrase in ("Ready for your review", "Draft check · SEND", "Independent review test-1", "Sent:5#4", "INBOX:8",
+                       "4 of 4 required details", 'id="approval-payload"', 'formaction="/approvals/approve"'):
             self.assertIn(phrase, page)
         fields = self.approve_fields(ident)
         signature = self.sign(self.exported("queue.json", ident))
@@ -724,8 +729,9 @@ class CurrentSource(Apply):
         self.assertNotIn(old["id"][:12], oversight)
         self.assertIn(old["id"], self.get("/drafts?state=pending"))
         page = self.get("/review?id=" + old["id"])
-        for phrase in ("Draft check · HOLD", "A later letter replaced this draft", "INBOX:8"):
+        for phrase in ("Draft on hold", "Draft check · HOLD", "A later letter replaced this draft", "INBOX:8"):
             self.assertIn(phrase, page)
+        self.assertNotIn("Ready for your review", page)
         self.assertNotIn('id="approval-payload"', page)
         self.assertEqual(self.decide("/approvals/approve", id=old["id"], signature="unused")[0], 409)
         self.assertEqual(self.lines(), [])
@@ -749,7 +755,10 @@ class CurrentSource(Apply):
             self.assertNotIn("/approve?id=" + self.pending_id, page)
             self.assertIn("/drafts?state=pending", page)
         self.get("/approve?id=" + self.pending_id, 404)
-        self.assertIn("Draft check · FIX", self.get("/review?id=" + self.pending_id))
+        page = self.get("/review?id=" + self.pending_id)
+        self.assertIn("Changes needed", page)
+        self.assertIn("Draft check · FIX", page)
+        self.assertNotIn("Ready for your review", page)
         self.assertEqual(self.lines(), [])
 
     def test_arrival_between_review_and_apply_never_approves(self):

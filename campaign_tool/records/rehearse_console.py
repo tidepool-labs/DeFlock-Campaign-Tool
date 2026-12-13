@@ -35,7 +35,7 @@ _PAGES = (
 _NAV_HEADINGS = {
     "/coverage": "Coverage",
     "/facts": "Agency fact sheets",
-    "/asks": "Ask ledger",
+    "/asks": "Review past requests",
     "/changes": "What changed",
 }
 _GOLIVE_NOTICE = b"Go-live evidence is not configured on this console."

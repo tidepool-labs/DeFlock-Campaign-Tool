@@ -1,76 +1,107 @@
 """Private, read-only agency correspondence and the cited questions we have already asked."""
+from datetime import datetime
 from urllib.parse import parse_qs, quote
+from zoneinfo import ZoneInfo
 
 from . import ask_gate, ask_ledger as ledger, console_layout
 from .outcomes.reading import esc
 
 PATHS = ("/asks",)
-NAV = ("Ask ledger", 31)
+NAV = ("Past requests", 31)
+STATUS = {"produced": "Records provided", "answered": "Answered", "denied": "Denied",
+          "no-records": "No records found", "closed": "Closed", "pending": "Waiting for a reply"}
+CHECK = {"SEND": "Ready for your review", "FIX": "Changes needed", "HOLD": "Draft on hold"}
 STYLE = """
+.ask-list{list-style:none;padding:0}.ask-list li{border-top:1px solid var(--line)}
+.ask-list a{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.25rem 1rem;padding:.85rem 0;
+ min-height:44px;overflow-wrap:anywhere}.ask-list small{color:var(--muted)}
 .asks{min-width:0;background:var(--card);border:1px solid var(--line);border-radius:.75rem;padding:1rem}
 .asks h2,.asks h3{margin:.25rem 0 .6rem}.asks h3{font-size:1rem;margin-top:1rem}
-.asks details{border-top:1px solid var(--line);padding:.45rem 0}.asks summary{cursor:pointer}
+.asks details{border-top:1px solid var(--line)}.asks summary{cursor:pointer;min-height:44px;padding:.65rem 0}
 .asks small{color:var(--muted)}.asks p,.ask-text{white-space:pre-wrap}
-.asks,.ask-text{overflow-wrap:anywhere}.ask-gate{margin:1rem 0}.asks summary{padding:.35rem}
+.asks,.ask-text{overflow-wrap:anywhere}.ask-gate{margin:1rem 0}.asks .diag{margin:.5rem 0}
+.asks a,.ask-jump{display:inline-block;min-height:44px;padding:.6rem 0}
 .ask-pair{display:grid;gap:1rem;align-items:start}.ask-pair>*{min-width:0}
 .ask-text{margin:0;line-height:1.6}.ask-pair .asks{font-size:1rem}
 @media(min-width:58rem){
+ .ask-jump{display:none}
  main:has(.ask-pair){max-width:78rem}.ask-pair{grid-template-columns:1.1fr 1fr}
  .ask-pair .asks{position:sticky;top:1rem;max-height:80vh;overflow:auto}}
 """
 
 
+def _checked(stamp):
+    try:
+        checked = datetime.fromisoformat(stamp)
+        if checked.tzinfo:
+            return checked.astimezone(ZoneInfo("America/Los_Angeles")).strftime("Mail checked %b %d, %Y at %I:%M %p %Z")
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return "Last mail check unknown"
+
+
 def panel(data, key):
     agency = data["agencies"][key]
     asks, messages = agency["asks"], agency["messages"]
-    out = ['<section class="asks" aria-label="Prior correspondence" tabindex="0">',
+    out = ['<section class="asks" id="office-history" aria-label="Prior correspondence" tabindex="0">',
            '<a href="/asks">All agencies</a><h2>%s</h2>' % esc(agency["name"]),
-           '<small>Mailbox checked %s</small>' % esc(data["synced"])]
+           '<small>%s</small>' % esc(_checked(data["synced"]))]
     for gap in ledger.gaps(data, key):
         out.append('<p class="diag">%s</p>' % esc(gap))
-    out.append("<h3>Ask ledger · %d</h3>" % len(asks))
+    if asks and messages:
+        out.append('<br><a href="#past-messages">Jump to messages</a>')
+    out.append("<h3>Questions we asked · %d</h3>" % len(asks))
     if not asks:
-        out.append("<p>No numbered asks in the available history.</p>")
+        out.append("<p>No numbered questions in the available history.</p>")
     for ask in reversed(asks):
         refs = " · ".join([ask["id"], *ask["refs"]])
-        out.append('<details><summary><strong>%s · Item %s</strong> · %s<br><small>%s · %s</small></summary>'
-                   '<p>%s</p></details>' % tuple(map(esc, (ask["request"], ask["number"], ask["status"],
-                                                           ask["date"], refs, ask["text"]))))
-    out.append("<h3>Correspondence · %d</h3>" % len(messages))
+        out.append('<details><summary><strong>Item %s</strong> · %s<br><small>%s</small></summary>'
+                   '<small>Request %s · %s</small><p>%s</p></details>' % tuple(map(esc, (
+                       ask["number"], STATUS.get(ask["status"], "Outcome unknown"), ask["date"],
+                       ask["request"], refs, ask["text"]))))
+    out.append('<h3 id="past-messages">Messages · %d</h3>' % len(messages))
     if not messages:
         out.append("<p>No messages in the available history.</p>")
     for msg in reversed(messages):
-        out.append('<details><summary>%s · %s · %s<br><small>%s</small></summary><p>%s</p></details>' %
-                   tuple(map(esc, (msg["date"], msg["type"].capitalize(), msg["request"], msg["cite"], msg["text"]))))
+        label = {"sent context": "Sent", "quoted": "Quoted by the agency"}.get(msg["type"], msg["type"].capitalize())
+        out.append('<details><summary>%s · %s</summary><small>Request %s · %s</small><p>%s</p></details>' %
+                   tuple(map(esc, (msg["date"], label, msg["request"], msg["cite"], msg["text"]))))
     for group, label in (("questions", "Open questions"), ("holds", "Questions on hold")):
         questions = data.get("strategy", {}).get(group, {}).get(key, {})
         if not questions:
             continue
         out.append("<h3>%s · internal only</h3>" % label)
-        for name, question in questions.items():
-            out.append("<p><strong>%s</strong> · %s</p>" % (esc(name), esc(question)))
+        for question in questions.values():
+            out.append("<p>%s</p>" % esc(question))
     return "".join(out) + "</section>"
 
 
 def assessment(data, row):
     result = ask_gate.result(data, row)
-    out = ['<section class="asks ask-gate"><h2>Draft check · %s</h2>' % esc(result["verdict"])]
-    if result.get("reviewer"):
-        out.append("<p>Independent review %s · %s</p>" % (esc(result["reviewer"]), esc(result["recommendation"])))
+    out = ['<section class="asks ask-gate"><h2>%s</h2>' % CHECK.get(result["verdict"], "Draft on hold")]
+    if result["verdict"] == "SEND":
+        out.append("<p>Read the letter before you decide. Approving it does not send it.</p>")
+    elif result["verdict"] == "FIX":
+        out.append("<p>Check the items below. Save any changes for a new review.</p>")
     for gap in result["gaps"]:
         out.append('<p class="diag">%s</p>' % esc(gap))
-    if contact := result.get("first_contact"):
-        out.append("<h3>First contact</h3><p>No earlier correspondence appears for this office.</p>")
+    contact = result.get("first_contact")
+    if contact:
+        out.append("<h3>First contact</h3><p>No earlier messages appear for this office.</p>")
         for problem in contact["problems"]:
             out.append('<p class="diag">%s</p>' % esc(problem))
-        for number, names in contact["exceptions"].items():
-            out.append("<p>Item %s follows a different plan. Check the private reason under %s.</p>" %
-                       (esc(number), esc(", ".join(names))))
     for item in result["items"]:
         refs = item["prior"] + item["answers"] + item["held"]
-        out.append('<details><summary>Item %s · %s · specificity %s/4 · %d possible overlaps</summary>' %
-                   (esc(item["number"]), esc(item.get("verdict", "Unchecked")), esc(item.get("specificity", "–")), len(refs)))
-        for label, field in (("Open question", "purpose"), ("Custodian", "custodian"), ("Record", "record"),
+        title = "Whole letter" if item["number"] == "letter" else "Item " + item["number"]
+        kind = {"NEW": "New question", "FOLLOW-UP": "Follow-up"}.get(item.get("verdict"), "Needs review")
+        if item.get("problems"):
+            kind = "Check this item"
+        if refs:
+            kind += " · 1 possible match" if len(refs) == 1 else " · %d possible matches" % len(refs)
+        out.append('<details><summary>%s · %s</summary>' % (esc(title), kind))
+        if "specificity" in item:
+            out.append('<p>%s of 4 required details · %s</p>' % (esc(item["specificity"]), esc(item.get("verdict", ""))))
+        for label, field in (("Open question", "purpose"), ("Office", "custodian"), ("Record", "record"),
                              ("From", "from"), ("Through", "through"), ("Earlier", "earlier"),
                              ("Remaining gap", "reason"), ("Excluded", "exclude")):
             if item.get(field):
@@ -80,9 +111,18 @@ def assessment(data, row):
         if item.get("paused"):
             out.append('<p class="diag">On hold · %s</p>' % esc(" · ".join(item["paused"])))
         if refs:
-            out.append("<p>Check against %s</p>" % esc(" · ".join(refs)))
+            out.append("<p>Compare with %s</p>" % esc(" · ".join(refs)))
         out.append("</details>")
-    return "".join(out) + "</section>"
+    # SEND is the reviewer's assessment of the text. Never present it as an instruction to send.
+    out.append('<details class="ask-report"><summary>Review details</summary><p>Draft check · %s</p>' %
+               esc(result["verdict"]))
+    if result.get("reviewer"):
+        out.append("<p>Independent review %s · %s</p>" % (esc(result["reviewer"]), esc(result["recommendation"])))
+    if contact:
+        for number, names in contact["exceptions"].items():
+            out.append("<p>Item %s follows a different plan. Check the private reason under %s.</p>" %
+                       (esc(number), esc(", ".join(names))))
+    return "".join(out) + "</details></section>"
 
 
 def beside(row, data):
@@ -92,9 +132,10 @@ def beside(row, data):
         except ledger.ERRORS:
             return '<p class="diag">Verify the office responsible for this request.</p>'
         if key in data["agencies"]:
-            return ('<div class="ask-pair"><section><h2>Draft · revision %s</h2><p class="ask-text">%s</p></section>'
-                    '%s</div>' % (esc(row["revision"]), esc(row["body"]), panel(data, key)))
-    return '<p class="diag">Agency history is missing. <a href="/asks">Check the ask ledger</a>.</p>'
+            return ('<div class="ask-pair"><section><h2>Draft letter</h2>'
+                    '<a class="ask-jump" href="#office-history">Read past requests and replies</a>'
+                    '<p class="ask-text">%s</p></section>%s</div>' % (esc(row["body"]), panel(data, key)))
+    return '<p class="diag">Agency history is missing. <a href="/asks">Check past requests</a>.</p>'
 
 
 def serve(handler):
@@ -103,9 +144,9 @@ def serve(handler):
         handler._fail(400)
         return True
     data = handler.options["source"].ask_history()
-    out = ["<h1>Ask ledger</h1>"]
+    out = ["<h1>Review past requests</h1>"]
     if not data:
-        out.append('<p class="diag">History is unavailable. Refresh the mail and records evidence.</p>')
+        out.append('<p class="diag">History is unavailable. Check for missing messages or files before drafting.</p>')
     elif args:
         key = args["agency"][0]
         if key not in data["agencies"]:
@@ -113,11 +154,12 @@ def serve(handler):
             return True
         out.append(panel(data, key))
     else:
-        out.append("<p>Choose an agency to read its correspondence across all requests.</p><ul>")
+        out.append('<p>Choose an agency to see what we asked and how it replied.</p><ul class="ask-list">')
         for key, agency in sorted(data["agencies"].items(), key=lambda item: item[1]["name"]):
-            out.append('<li><a href="/asks?agency=%s">%s</a> · %d asks · %d messages%s</li>' %
-                       (quote(key, safe=""), esc(agency["name"]), len(agency["asks"]), len(agency["messages"]),
+            n, m = len(agency["asks"]), len(agency["messages"])
+            out.append('<li><a href="/asks?agency=%s"><strong>%s</strong><small>%d question%s · %d message%s%s</small></a></li>' %
+                       (quote(key, safe=""), esc(agency["name"]), n, "" if n == 1 else "s", m, "" if m == 1 else "s",
                         " · Incomplete" if ledger.gaps(data, key) else ""))
         out.append("</ul>")
-    handler._send(200, console_layout.shell("Ask ledger", "".join(out), "Ask ledger", page_style=STYLE))
+    handler._send(200, console_layout.shell(NAV[0], "".join(out), NAV[0], page_style=STYLE))
     return True

@@ -20,9 +20,13 @@ semantic, legal or privacy acceptance. No approval publishes by itself.
 
 ## Agency correspondence
 
-Start at `/asks` and the campaign's private `SOURCE-OF-TRUTH.md`. Read every
+Open **Past requests** (`/asks`) and the campaign's private `SOURCE-OF-TRUTH.md`. Read every
 thread for the office, including other dockets and attachments already indexed.
 Record the specific question and remaining gap in the [private brief](#private-drafting-brief).
+Expand an item to see its exact wording and sources. On a phone, **Read past
+requests and replies** jumps from the draft to this office's history. Open
+**Review details** to see the exact decision and review reference. **Ready
+for your review** means a person can now decide whether to approve the draft.
 Keep the [request](#new-request) neutral.
 Use the [follow-up](#targeted-follow-up) only
 for a cited earlier item with a genuine remaining gap.

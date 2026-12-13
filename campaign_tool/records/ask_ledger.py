@@ -155,7 +155,7 @@ def _evidence(agencies, tables, aliases):
         if not units or str(len(units)) != files[key]["count"]:
             incomplete.add(key[0])
     for name in incomplete:
-        names[name]["gaps"].append("File coverage is incomplete")
+        names[name]["gaps"].append("Some files still need to be checked.")
     answers = {}
     for row in tables["REQUEST-ANSWERS.csv"]:
         agency = names[row["agency"]]
@@ -244,9 +244,9 @@ def build(sync, tables, catalog):
         _message(agencies[item["agency"]], item, item["cite"], "quoted" if item.get("quoted") is True else "submitted", answers)
     for key, agency in agencies.items():
         if missing[key]:
-            agency["gaps"].append("%d messages still need reconciliation" % missing[key])
+            agency["gaps"].append("Messages still to check for this office · %d" % missing[key])
         if key not in catalog["covered"]:
-            agency["gaps"].append("Agency history has not been reconciled")
+            agency["gaps"].append("Check this office’s full message history before drafting.")
         scope = {m["cite"]: m for m in agency["messages"]}
         require(len(scope) == len(agency["messages"]))
         for ask in agency["asks"]:
@@ -324,7 +324,7 @@ def gaps(data, key, now=None):
         return ["Agency correspondence is missing"]
     problems = list(data["agencies"][key]["gaps"])
     if data["healthy"] is not True or not fresh(data["synced"], now):
-        problems.append("Mail sync is incomplete or out of date")
+        problems.append("The mailbox check is incomplete or out of date.")
     return problems
 
 
