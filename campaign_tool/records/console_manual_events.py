@@ -201,35 +201,57 @@ def _agency_name(options, agency, request):
     return "This agency" if re.search(r"[0-9a-fA-F]{12,}", agency) else console_layout.words(agency)
 
 
+def can_save(server):
+    """False exactly when admin_panel refuses POST /manual-event (read_only_export): a pinned export console started
+    without --manual-events. The form is then not offered, so nobody types a note that cannot be kept."""
+    return getattr(server, "pinner", None) is None or bool(getattr(server, "manual_events_dir", None))
+
+
 def render_form(agency, request, name, actor, hidden, back):
     """Plain words first (AGE-3184): what the form is for, who it is about, three fields and one Save button.
-    The agency key, the attribution note and the field for replacing an earlier note sit in collapsed boxes."""
-    from . import console_layout
+    The agency key, the attribution note and the field for replacing an earlier note sit in collapsed boxes.
+    hidden None (this console cannot save notes) shows why and one way back instead of the form."""
     kinds = "".join('<option value="%s">%s</option>' % (esc(k), esc(KIND_WORDS[k])) for k in TYPES)
     body = ["<h1>Add a call or note</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE),
-            '<p class="for"><strong>%s</strong> · Request %s</p>' % (esc(name), esc(request)),
-            '<form method="post" action="/manual-event" class="note-form">',
-            "".join('<input type="hidden" name="%s" value="%s">' % (k, esc(v)) for k, v in hidden.items()),
-            '<label>What happened <select name="type">%s</select></label>' % kinds,
-            '<label>When <input type="date" name="date" required></label>',
-            '<label>What was said or found <input name="summary" maxlength="2000" required></label>',
-            '<details class="tech"><summary>Replace an earlier note</summary><label>Id of the note it replaces, from the '
-            "agency page's details (leave empty for a new note) <input name=\"corrects\" maxlength=\"128\"></label></details>",
-            '<button class="task-primary">Save note</button></form>',
-            '<p><a href="%s">Cancel</a></p>' % esc(back),
-            _tech(["<p>Agency %s; request %s.</p>" % (esc(agency), esc(request)),
-                   "<p>Saved as %s: the name this console was started with (local attribution, not authenticated "
-                   "identity).</p>" % esc(actor)])]
-    return console_layout.start("Add a call or note", "Agencies", page_style=STYLE, task=True) + "\n".join(body) + console_layout.END
+            '<p class="for"><strong>%s</strong> · Request %s</p>' % (esc(name), esc(request))]
+    tech = ["<p>Agency %s; request %s.</p>" % (esc(agency), esc(request))]
+    if hidden is None:
+        body.append('<section class="task"><h2>Notes cannot be saved here yet</h2><p>This console has no place to keep '
+                    'notes. Ask the operator to turn notes on.</p><a class="task-primary" href="%s">Back to the agency</a>'
+                    "</section>" % esc(back))
+        tech.append("<p>This pinned export console was started without --manual-events DIR, so a save would be refused "
+                    "(read_only_export).</p>")
+    else:
+        body += ['<form method="post" action="/manual-event" class="note-form">',
+                 "".join('<input type="hidden" name="%s" value="%s">' % (k, esc(v)) for k, v in hidden.items()),
+                 '<label>What happened <select name="type">%s</select></label>' % kinds,
+                 '<label>When <input type="date" name="date" required></label>',
+                 '<label>What was said or found <input name="summary" maxlength="2000" required></label>',
+                 '<details class="tech"><summary>Replace an earlier note</summary><label>Id of the note it replaces, from '
+                 "the agency page's details (leave empty for a new note) <input name=\"corrects\" maxlength=\"128\"></label>"
+                 "</details>",
+                 '<button class="task-primary">Save note</button></form>',
+                 '<p><a href="%s">Cancel</a></p>' % esc(back)]
+        tech.append("<p>Saved as %s: the name this console was started with (local attribution, not authenticated "
+                    "identity).</p>" % esc(actor))
+    body.append(_tech(tech))
+    return _page("Add a call or note", body)
 
 
 def render_saved(event_id, location):
     """The hosted console's answer after a save: the note is in its own journal and shows after the next update."""
-    from . import console_layout
     body = ["<h1>Note saved</h1>", '<p class="purpose">It shows on the agency page after the next update. Nothing is sent.</p>',
             '<a class="task-primary" href="%s">Back to the agency</a>' % esc(location),
             _tech(["<p>Recorded (event %s). It appears on the agency timeline after the next data refresh.</p>" % esc(event_id)])]
-    return console_layout.start("Note saved", "Agencies", page_style=STYLE, task=True) + "\n".join(body) + console_layout.END
+    return _page("Note saved", body)
+
+
+def _page(title, body):
+    """Task shell; the data-age stamp of a pinned export lands in the folded Run details box, not above the task."""
+    from . import console_layout
+    return (console_layout.start(title, "Agencies", page_style=STYLE, task=True) + "\n".join(body) +
+            console_layout.run_details("<p>Notes go to a private notes file of their own. Saving one sends nothing.</p>") +
+            console_layout.END)
 
 
 def serve(handler):
@@ -244,7 +266,7 @@ def serve(handler):
         ident = secrets.token_hex(16)
         signed = ticket(options["project"], options["run_id"], agency, request, handler.server.manual_event_key, ident)
         back = "/agency?" + urllib.parse.urlencode({"agency": agency})
-        hidden = dict(csrf_token=handler.server.csrf_token, id=ident, ticket=signed)
+        hidden = dict(csrf_token=handler.server.csrf_token, id=ident, ticket=signed) if can_save(handler.server) else None
         handler._send(200, render_form(agency, request, _agency_name(options, agency, request), handler.server.actor,
                                        hidden, back))
     except ManualError as error:

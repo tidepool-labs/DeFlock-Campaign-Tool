@@ -2,6 +2,7 @@
 import contextlib
 import hashlib
 import io
+import json
 import os
 import tempfile
 import threading
@@ -13,6 +14,7 @@ from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import console_manual_events as cm
 from tests.records import test_console_manual_events as fixture
 from tests.records.test_console_copy import banned_words, visible_text
+from tests.records.test_console_snapshot import RUN, Panel
 
 
 class ManualDirectory(unittest.TestCase):
@@ -138,6 +140,43 @@ class ManualDirectory(unittest.TestCase):
             with self.assertRaisesRegex(ap.PanelError, "manual_events_dir_invalid"):
                 ap.build_server(self.project, fixture.RUN, actor="operator", manual_events_dir=self.directory)
 
+
+class PinnedExport(Panel):
+    """AGE-3184: a pinned export console started without --manual-events refuses every save (read_only_export), so its
+    form page offers no form, says why in words and gives one way back; with --manual-events the form is offered."""
+    LINK = "/manual-event?agency=alpha-pd&request=R-1"
+
+    def make_export(self, run=RUN, mutate=None):
+        def add_register(dest):
+            (dest / "run-outputs" / run / "CURRENT-REQUEST-REGISTER.json").write_text(json.dumps({"requests": [
+                {"agency": "Alpha Police Department", "agency_key": "alpha-pd", "request_id": "R-1"}]}))
+        return super().make_export(run, add_register)
+
+    def test_no_form_where_a_note_cannot_be_saved(self):
+        self.make_export()
+        self.up()
+        page = self.get(self.LINK)
+        text = visible_text(page)
+        self.assertIn("Alpha Police Department · Request R-1 Notes cannot be saved here yet This console has no place to "
+                      "keep notes. Ask the operator to turn notes on. Back to the agency", text)
+        for absent in ("<form", "<button", "<input", "Save note"):
+            self.assertNotIn(absent, page)
+        self.assertEqual(page.count('class="task-primary"'), 1)
+        self.assertEqual(banned_words(page), [])
+        self.assertFalse(cm.can_save(self.server))
+        status, refused = self.request("POST", "/manual-event", {"csrf_token": self.server.csrf_token})
+        self.assertEqual((status, "read_only_export" in refused), (503, True))  # the save it no longer offers is refused
+        self.get("/manual-event?agency=alpha-pd&request=R-2", 404)  # an unknown request is still not found
+
+    def test_the_form_is_offered_when_notes_can_be_saved(self):
+        self.make_export()
+        directory = self.tmp / "notes"
+        directory.mkdir(mode=0o700)
+        self.up(manual_events_dir=str(directory))
+        self.assertTrue(cm.can_save(self.server))
+        page = self.get(self.LINK)
+        self.assertIn('<button class="task-primary">Save note</button>', page)
+        self.assertNotIn("Notes cannot be saved", page)
 
 if __name__ == "__main__":
     unittest.main()
