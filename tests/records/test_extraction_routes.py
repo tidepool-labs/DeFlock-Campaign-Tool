@@ -1,5 +1,6 @@
 """Synthetic format, resource and page-coverage acceptance cases."""
 import hashlib
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -102,8 +103,8 @@ class ExtractionRoutesTests(unittest.TestCase):
         self.assertEqual([(p['status'],p['reason']) for p in r],[('blocked','page_not_extracted'),('blocked','no_text_after_ocr')])
         with self.assertRaisesRegex(ValueError,'outside_denominator'):er.page_manifest([],1,'fixture','1',ocr_receipts={2:blocked})
     def test_png_dimensions(self):
-        try:import PIL
-        except ImportError:self.skipTest('Pillow optional parser unavailable')
+        if importlib.util.find_spec("PIL") is None:
+            self.skipTest("Pillow optional parser unavailable")
         def chunk(t,d):return struct.pack('!I',len(d))+t+d+struct.pack('!I',zlib.crc32(t+d)&0xffffffff)
         raw=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!2I5B',1,1,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b'\x00\xff\xff\xff'))+chunk(b'IEND',b'')
         r=self.run_file(raw,'png');self.assertEqual(r['status'],'complete');self.assertEqual(r['units'][0]['data']['width'],1)
