@@ -81,7 +81,10 @@ class Importer(Base):
         self.assertEqual(model["prs"], rows)
         self.assertLessEqual(dest.stat().st_size, site_prs.MAX_BYTES)
         self.assertIn("50 captured open drafts", site_prs.home_card(model))
-        self.assertIn("界" * site_prs.MAX_TEXT, site_prs.render(model, NOW))
+        page = site_prs.render(model, NOW)
+        self.assertIn("界" * site_prs.MAX_TEXT, page)
+        self.assertIn("This list stops at 50, so there may be more on GitHub.", page)  # a full capture may be cut off
+        self.assertNotIn("This list stops", site_prs.render(dict(model, prs=rows[:-1]), NOW))
 
     def test_escaped_surrogates_remain_json_escaped_in_utf8_storage(self):
         rows = [pr(title="Synthetic " + chr(0xD800), headRefName="branch-" + chr(0xDFFF))]
@@ -224,6 +227,11 @@ class Reader(Base):
         self.assertEqual(site_prs.age("2026-11-15T13:00:00Z", NOW), "update age unknown (clock ahead)")
         self.assertEqual(site_prs.age("2026-11-15T09:00:00Z", NOW), "3 hours")
         self.assertEqual(site_prs.age("2026-11-10T12:00:00Z", NOW), "5 days")
+        for stamp, words in (("2026-11-15T13:00:00Z", "last change time not known"),
+                             ("2026-11-15T11:00:01Z", "last changed less than an hour ago"),
+                             ("2026-11-15T11:00:00Z", "last changed 1 hour ago"), ("2026-11-13T12:00:01Z", "last changed 47 hours ago"),
+                             ("2026-11-13T12:00:00Z", "last changed 2 days ago"), ("2026-11-10T12:00:00Z", "last changed 5 days ago")):
+            self.assertEqual(site_prs.ago(stamp, NOW), words, stamp)
 
 
 if __name__ == "__main__":
