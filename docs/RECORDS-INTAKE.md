@@ -191,6 +191,39 @@ complete recorded effective limits, or refresh once if those are unknown. Prior
 blobs, attempts and edges retain the existing preservation/reconciliation rules.
 The updated intake manifest pin binds this reviewed engine revision.
 
+The one-shot worker for folder intake and the runner limits CPU time,
+individual file size and open file descriptors. The CPU limit rounds the
+wall timeout up to a whole second, with a minimum of one. The parent still
+enforces the wall timeout. The file limit starts at 128 MiB and allows for
+larger configured archive members and native mail streams up to the existing
+expansion limits. The combined response limit still applies separately.
+The worker sets its soft and hard descriptor limits to at most 1,024, the
+[standard service soft limit](https://man7.org/linux/man-pages/man5/systemd-system.conf.5.html).
+The worker never raises tighter inherited limits. All three effective
+limits appear in the attempt. Only tighter inherited limits add to the
+budget fingerprint, so the normal rollout can reuse completed work.
+An interrupted process cannot supply new units or child links.
+
+Both this worker and the separate native format decoder lower their own
+soft and hard [Linux process limits](https://man7.org/linux/man-pages/man2/getrlimit.2.html)
+(`RLIMIT_NPROC`) to zero before parsing. Linux counts tasks across the real
+user ID. A fixed zero prevents the unprivileged decoder from starting any
+new process or thread regardless of other jobs. The parent keeps its own
+limits and can still launch OCR. The intake digest records `nproc` in
+`effective_limits`. This fixed setting leaves the budget fingerprint unchanged.
+Use the pinned single-process parsers. Root and certain privileged processes
+are exempt from enforcement. These limits do not isolate files or networks.
+
+Folder intake and the runner now use the same reader for each new response.
+Before writing units or registering a child, the parent checks the original
+identifier, both artifact hashes and every child’s size and hash. It streams
+the checks and reads units from the exact bytes it verified. An incomplete
+report or a mismatched file produces a failed attempt with
+`worker_output_mismatch`. A missing digest retains `missing_worker_digest`.
+Neither failure establishes that an earlier child is absent. The prior
+attempt and its files remain in history. Use the existing `--retry` option
+after correcting a file problem. Previously completed work needs no replay.
+
 Current main's site shell, map controller and agency cards are preserved. Its
 shell CI installs optional records test dependencies only on disposable runners.
 No canonical ledger, host packages, schedule or production site is changed.

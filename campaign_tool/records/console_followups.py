@@ -179,9 +179,10 @@ def _list(values):
     return ", ".join(str(n) for n in values) if values else "none"
 
 
-def render(reading, agency_key, request_id, *, ledger_request_id=None, draft_run_id=None):
+def render(reading, agency_key, request_id, *, ledger_request_id=None, draft_run_id=None, request_number=None):
     """One labelled, read-only section. No form, button or hidden input."""
-    out = ['<section class="machine-reading" aria-label="%s"><h3>%s</h3>' % (esc(LABEL), esc(LABEL)),
+    region = LABEL if request_number is None else "Request %d · %s" % (request_number, LABEL)
+    out = ['<section class="machine-reading" aria-label="%s"><h3>%s</h3>' % (esc(region), esc(LABEL)),
            "<p>Private machine lead for the selected run; our records, not a legal finding. Nothing is approved or sent.</p>"]
     state = reading.get("state") if type(reading) is dict else None
     if state == "not_in_export":

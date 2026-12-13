@@ -117,6 +117,24 @@ class LandmarkAndNavTests(ServerCase):
 class DataAgeTests(snapshots.Panel):
     now = datetime(2026, 11, 11, tzinfo=timezone.utc)
 
+    def test_agency_keeps_the_export_identity_in_details_and_actionable_warnings_in_view(self):
+        name = self.make_export()
+        self.up(as_of=self.now.date().isoformat())
+        for stamp, warn in (("2026-11-10T11:00:00Z", False), ("2026-11-10T10:59:59Z", True),
+                            ("2026-11-11T00:00:01Z", True)):
+            with self.subTest(stamp=stamp):
+                self.stamp_export(stamp)
+                html = self.get("/agency?agency=caltrans")
+                main, extra = html.split('<details class="run-details"><summary>Run details and caveats</summary>')
+                details, end = extra.split("</details>", 1)
+                self.assertEqual('class="freshness" role="status"' in main, warn)
+                self.assertEqual("Check the latest records before acting." in main, warn)
+                self.assertEqual(details.count('class="data-age"'), 1)
+                self.assertIn("export " + name, details)
+                self.assertIn("exported " + stamp, details)
+                self.assertNotIn(name, main + end)
+                self.assertNotIn("<!--run-stamp-->", html)
+
     def stamp_export(self, value):
         path = self.root / "current" / "EXPORT.json"
         manifest = json.loads(path.read_text())

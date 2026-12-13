@@ -347,6 +347,10 @@ class FlockOcrBuildWheelTests(unittest.TestCase):
             build_wheel.check_build_python("py", PINS, run=fake({**good, "setuptools": "68.1.2"}))
 
 
+def _parser_packages():
+    return [{"name": name, "version": version} for name, version in pins(ROOT / "requirements-runner.txt").items()]
+
+
 def _fake_container(overrides=None):
     """Synthetic command responses for a correctly built image."""
     engine = PINS["engine"]
@@ -354,6 +358,8 @@ def _fake_container(overrides=None):
     table["pdftotext -v"] = (0, "", PINS["expected_versions"]["pdftotext -v"] + "\nCopyright\n")
     table["dpkg-query"] = (0, "".join(f"{n}={v}\n" for n, v in PINS["apt"].items()), "")
     table["apt-mark showhold"] = (0, "\n".join(PINS["apt"]) + "\n", "")
+    table["find"] = (0, "".join("Name: " + row["name"] + "\n" for row in _parser_packages()), "")
+    table["list"] = (0, json.dumps(_parser_packages()), "")
     table["cat /opt/campaign-tool/ENGINE_COMMIT"] = (0, engine["commit"] + "\n", "")
     table["version"] = (0, json.dumps({"installation_kind": "installed_wheel", "commit": engine["commit"],
                                        "source_dirty": False, "manifest_sha256": engine["manifest_sha256"],
@@ -364,7 +370,7 @@ def _fake_container(overrides=None):
 
     def run(argv):
         joined = " ".join(argv)
-        for key in ("dpkg-query", "version", "--doctor"):
+        for key in ("dpkg-query", "find", "list", "version", "--doctor"):
             if key in argv:
                 return table[key]
         return table.get(joined, (127, "", "not found"))
@@ -381,6 +387,127 @@ class FlockOcrVerifyTests(unittest.TestCase):
         code, out = self.run_verify()
         self.assertEqual(code, 0, out)
         self.assertNotIn("FAIL", out)
+
+    def test_parser_inventory_is_local_and_reports_only_reviewed_versions(self):
+        packages = _parser_packages() + [{"name": "other-package", "version": "unrelated-marker"}]
+        for row in packages:
+            if row["name"] == "et-xmlfile":
+                row["name"] = "ET._XMLFILE"
+        fake = _fake_container({"list": (0, json.dumps(packages), "")})
+        calls = []
+
+        def run(argv):
+            if "pip" in argv:
+                calls.append(argv)
+            return fake(argv)
+
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(verify.main([], run=run), 0)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "/opt/campaign-tool/venv/bin/python")
+        self.assertLessEqual({"-I", "-B", "-m", "pip", "list", "--local", "--no-index", "--isolated",
+                              "--no-cache-dir", "--exclude-editable", "--format=json"}, set(calls[0]))
+        for row in _parser_packages():
+            self.assertIn(f"PASS  parser {row['name']}: {row['version']}", out.getvalue())
+        self.assertNotIn("unrelated-marker", out.getvalue())
+
+    def test_real_metadata_finds_duplicate_installs_before_pip_deduplication(self):
+        # Pip still reports a single approved version in every case.
+        fake = _fake_container()
+        for target in _parser_packages():
+            for first in (True, False):
+                with self.subTest(package=target["name"], conflicting_first=first), tempfile.TemporaryDirectory() as tmp:
+                    lib = Path(tmp) / "lib"
+                    site = lib / "python3.11" / "site-packages"
+
+                    def add(name, version):
+                        directory = site / f"{name.replace('-', '_')}-{version}.dist-info"
+                        directory.mkdir(parents=True)
+                        (directory / "METADATA").write_text(
+                            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n\nName: example in prose\n"
+                        )
+
+                    def run(argv):
+                        if argv[0] != "find":
+                            return fake(argv)
+                        self.assertEqual(argv[1], "/opt/campaign-tool/venv/lib")
+                        result = subprocess.run(["find", str(lib), *argv[2:]], capture_output=True, text=True, timeout=10)
+                        return result.returncode, result.stdout, result.stderr
+
+                    def accepted():
+                        return all(ok for _, ok, _ in verify.parser_checks(run))
+
+                    if first:
+                        add(target["name"].upper(), "0.0.1")
+                    for row in _parser_packages():
+                        add(row["name"], row["version"])
+                    if not first:
+                        self.assertTrue(accepted())
+                        add(target["name"].upper(), "0.0.1")
+                    self.assertFalse(accepted())
+
+    def test_metadata_inventory_failure_or_missing_name_cannot_pass(self):
+        for response in ((1, "private-marker", ""), (0, "", ""), (0, "private-marker", "")):
+            with self.subTest(response=response[0]):
+                code, out = self.run_verify({"find": response})
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL  parser inventory", out)
+                self.assertNotIn("private-marker", out)
+
+    def test_green_engine_and_doctor_cannot_mask_parser_drift(self):
+        for entry in _parser_packages():
+            for variant in ("missing", "mismatch", "duplicate"):
+                with self.subTest(package=entry["name"], variant=variant):
+                    rows = _parser_packages()
+                    if variant == "missing":
+                        rows.remove(entry)
+                    elif variant == "mismatch":
+                        rows[rows.index(entry)]["version"] = "6.10.0" if entry["name"] == "pypdf" else "0.0"
+                    else:
+                        rows.append(dict(entry, name=entry["name"].upper().replace("-", "_")))
+                    for order in (rows, rows[::-1]):
+                        code, out = self.run_verify({"list": (0, json.dumps(order), "")})
+                        self.assertEqual(code, 1, out)
+                        self.assertIn("FAIL  parser", out)
+                        self.assertNotIn(f"PASS  parser {entry['name']}:", out)
+                        if variant != "duplicate":
+                            self.assertEqual(out.count("PASS  parser "), len(_parser_packages()) - 1)
+                        self.assertIn("PASS  ocr --doctor ready", out)
+                        self.assertIn("PASS  records version dependency_lock_sha256", out)
+
+    def test_unavailable_parser_metadata_fails_without_echoing_tool_output(self):
+        for response in [(1, json.dumps(_parser_packages()), "private-marker"), (0, "private-marker", ""),
+                         (0, "{}", ""), (0, "[null]", ""), (0, '[{"name":"pypdf","version":42}]', "")]:
+            with self.subTest(result=response[0]):
+                code, out = self.run_verify({"list": response})
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL  parser", out)
+                self.assertNotIn("private-marker", out)
+
+    def test_timed_out_package_readback_cannot_pass(self):
+        fake = _fake_container()
+
+        def run(argv):
+            if "pip" in argv:
+                raise subprocess.TimeoutExpired("private-marker", 60)
+            return fake(argv)
+
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(verify.main([], run=run), 1)
+        self.assertIn("FAIL  parser inventory", out.getvalue())
+        self.assertNotIn("private-marker", out.getvalue())
+
+    def test_incomplete_or_ambiguous_parser_lock_never_passes(self):
+        with tempfile.TemporaryDirectory() as temp, unittest.mock.patch.object(verify, "RECIPE", Path(temp)):
+            shutil.copyfile(RECIPE / "pins.json", Path(temp) / "pins.json")
+            path = Path(temp) / "requirements.lock"
+            for lock in [None, "", "# no entries", LOCK + "\ninvalid\n", LOCK + LOCK,
+                         LOCK[LOCK.index("openpyxl=="):], LOCK.replace("--hash=sha256:", "--hash=missing:")]:
+                if lock is not None:
+                    path.write_text(lock)
+                code, out = self.run_verify()
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAIL  parser lock", out)
 
     def test_verify_fails_on_any_drift(self):
         engine = PINS["engine"]

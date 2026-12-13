@@ -13,13 +13,13 @@ import unittest
 
 FOLDER = pathlib.Path(__file__).resolve().parents[1] / "campaign_tool/records/intake/folder.py"
 # The pre-reformat digest at eea34fdb matched through the mechanical reformat.
-# AGE-3234 bounds the worker response. Pin that exact tree on the CI
+# AGE-3234 fixes the one-shot process limit and records it. Pin that exact tree on the CI
 # interpreter because ast.dump output differs between Python minors.
 FROZEN_AST_MINOR = (3, 12)
 # Public reference digest, split into short chunks to avoid credential-scan noise.
 FROZEN_AST_SHA256 = "".join((
-    "d08357ba", "7106de97", "5ca2012c", "e0db1248",
-    "605f5b01", "ac41f1a0", "932f0307", "b6c48e67",
+    "9b8613b3", "39de0cbe", "07106cdc", "3273dd6d",
+    "b4f3002d", "53df4668", "03b59f82", "b9be3802",
 ))
 
 

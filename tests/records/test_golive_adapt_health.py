@@ -141,7 +141,7 @@ class HealthCLITests(unittest.TestCase):
 
     def test_c3_modes_and_source(self):
         """C3: JSON binds saved bytes and basename; text is the sibling summary."""
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "capture.json"
             for state, exit_code, reason, codes in (
                 ("ok", 0, "mail_poll_recent", []),
@@ -167,7 +167,7 @@ class HealthCLITests(unittest.TestCase):
         value = report()
         value["checks"].pop()
         raw = json.dumps(value).encode()
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "partial.json"
             path.write_bytes(raw)
             status, out, err = self.invoke(path, "--json")
@@ -182,7 +182,7 @@ class HealthCLITests(unittest.TestCase):
         with self.subTest(boundary="decoded"):
             with self.assertRaisesRegex(ValueError, "^invalid or duplicate pipeline-health check$"):
                 adapter.records(value, NOW)
-        with self.subTest(boundary="saved JSON"), tempfile.TemporaryDirectory(dir=".") as tmp:
+        with self.subTest(boundary="saved JSON"), tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "capture.json"
             path.write_text(json.dumps(value))
             status, out, err = self.invoke(path, "--json")
@@ -192,7 +192,7 @@ class HealthCLITests(unittest.TestCase):
 
     def test_c3_bad_input(self):
         """C3: Unreadable, ambiguous or oversized input is refused without leaking its path."""
-        with tempfile.TemporaryDirectory(dir=".") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "capture.json"
             refused = (2, "", "HEALTH_EVIDENCE_BAD_INPUT\n")
             inconsistent = report()

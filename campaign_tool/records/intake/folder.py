@@ -23,8 +23,13 @@ LIMITS = dict(
 )
 # One member's worth of derived data per document across all three response files.
 MAX_OUTPUT_BYTES = 128 * 1024**2
+# Linux counts tasks for the real UID. A fixed zero lets an unprivileged
+# one-shot decoder keep running but create no new processes or threads.
+PARSER_NPROC = 0
 OUTPUT_LIMIT = "worker_output_limit"
+OUTPUT_MISMATCH = "worker_output_mismatch"
 OUTPUT_LIMIT_EXIT = 73
+PARSER_LIBRARIES = {"pdf": "pypdf", "xlsx": "openpyxl"}
 SKIP_DIRS = {
     ".git",
     "node_modules",
@@ -542,6 +547,34 @@ def apply_resource_limit(kind, requested):
     return effective
 
 
+def parser_ceilings(form, limits):
+    """Allow an existing output, archive member or native mail stream to fit in one file."""
+    import math
+
+    file_bytes = MAX_OUTPUT_BYTES
+    if form in {"zip", "eml", "msg"}:
+        file_bytes = max(file_bytes, min(limits["member_bytes"], limits["expanded_bytes"]))
+    if form in {"eml", "msg"}:
+        file_bytes = max(file_bytes, min(limits["expanded_bytes"], 512 * 1024**2))
+    # Match the standard systemd soft limit, including on hosts with a higher hard limit.
+    return dict(cpu_seconds=max(1, math.ceil(limits["seconds"])), file_bytes=file_bytes, open_files=1024)
+
+
+def parser_process_limits(form, limits, *, apply=False):
+    """Predict the inherited budget in the parent. Lower ceilings only in the one-shot worker."""
+    import resource
+
+    caps = parser_ceilings(form, limits)
+    limit = apply_resource_limit if apply else inherited_limit
+    return dict(
+        limits,
+        cpu_seconds=limit(resource.RLIMIT_CPU, caps["cpu_seconds"]),
+        file_bytes=limit(resource.RLIMIT_FSIZE, caps["file_bytes"]),
+        open_files=limit(resource.RLIMIT_NOFILE, caps["open_files"]),
+        nproc=limit(resource.RLIMIT_NPROC, PARSER_NPROC),
+    )
+
+
 class OutputLimitError(Exception):
     """Stop parsing, including inside a recoverable page or archive member."""
 
@@ -558,15 +591,28 @@ def response_bytes(dest):
     return sum(path.stat().st_size for path in files if path.exists())
 
 
+def parser_receipt(form, version):
+    """Bound the worker's optional library metadata at both ends of the handoff."""
+    name = PARSER_LIBRARIES.get(form)
+    if name and isinstance(version, str) and re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}", version):
+        return {"name": name, "version": version}
+    return None
+
+
 def worker(src, sha, form, dest, out, limits, depth, config=None):
     config = config if config is not None else load_config()
     import resource
 
-    limits = dict(limits, memory_bytes=apply_resource_limit(resource.RLIMIT_AS, limits["memory_bytes"]))
+    limits = dict(
+        limits,
+        memory_bytes=apply_resource_limit(resource.RLIMIT_AS, limits["memory_bytes"]),
+        nproc=resource.getrlimit(resource.RLIMIT_NPROC)[0],
+    )
     dest.mkdir(mode=0o700, parents=True, exist_ok=True)
     stats = collections.Counter()
     issues = []
     children = []
+    parser = None
     stage = "complete"
     blocked = (
         json.loads((out / "scope-excluded-hashes.json").read_text())
@@ -647,9 +693,10 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
         if hashlib.sha256(raw).hexdigest() != sha:
             raise ValueError("source_hash_mismatch; re-inventory required")
         if form == "pdf":
-            from pypdf import PdfReader
+            import pypdf
 
-            pdf = PdfReader(io.BytesIO(raw), strict=False)
+            parser = parser_receipt(form, getattr(pypdf, "__version__", None))
+            pdf = pypdf.PdfReader(io.BytesIO(raw), strict=False)
             if pdf.is_encrypted:
                 if not pdf.decrypt(""):
                     raise ValueError("encrypted_pdf_requires_user_password; no credentials attempted")
@@ -825,8 +872,9 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
                 if any(n.startswith("word/media/") or n.startswith("word/embeddings/") for n in names):
                     issue("docx_media_or_embeddings_not_visually_reviewed")
         elif form == "xlsx":
-            from openpyxl import load_workbook
+            import openpyxl
 
+            parser = parser_receipt(form, getattr(openpyxl, "__version__", None))
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
                 infos = z.infolist()
                 if (
@@ -855,7 +903,7 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
                             declared_states[node.get("name")] = node.get("state", "visible")
             except Exception:
                 declared_states = {}
-            wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
+            wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=False, keep_links=False)
             try:
                 # Account for every loaded sheet identity in workbook order,
                 # including chartsheets that wb.worksheets omits.
@@ -971,6 +1019,8 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
         children=children,
         seconds=round(time.monotonic() - started, 3),
     )
+    if parser and stage in {"complete", "partial"}:
+        result["parser"] = parser
     result["engine_revision"] = ENGINE_REVISION
     result["extraction_policy_sha256"] = extraction_policy(form, config)
     result["children_inventory_complete"] = stage in {"complete", "partial"} and all(
@@ -1027,6 +1077,10 @@ def extraction_budget(form, limits, depth):
     # Keep prior completed work reusable under the default budget.
     if output_limit(limits) != MAX_OUTPUT_BYTES:
         resources["output_bytes"] = limits["output_bytes"]
+    # Only stricter inherited ceilings need a distinct cache identity.
+    for key, default in parser_ceilings(form, limits).items():
+        if limits.get(key, default) < default:
+            resources[key] = limits[key]
     return dict(
         limits=resources,
         remaining_depth=max(0, limits["depth"] - depth) if form in {"zip", "eml"} else None,
@@ -1111,6 +1165,106 @@ def run_parser(out, source, sha, form, limits, depth, excluded):
     return f"worker_exit_{result.returncode}" if result.returncode else None
 
 
+def failed_response(code):
+    return dict(
+        stage="failed",
+        counts={},
+        issues=[dict(code=code)],
+        children=[],
+        children_inventory_complete=False,
+        version=VERSION,
+        review_status="not_reviewed",
+    )
+
+
+def read_worker_digest(dest, failure, limits):
+    if failure:
+        return failed_response(failure)
+    try:
+        with secure_open(dest / "digest.json") as stream:
+            length = os.fstat(stream.fileno()).st_size
+            if length > output_limit(limits):
+                return failed_response(OUTPUT_LIMIT)
+            raw = stream.read(length + 1)
+        if len(raw) != length:
+            raise ValueError
+        digest = json.loads(raw)
+        if digest["stage"] not in ("complete", "partial", "failed", "unsupported"):
+            raise ValueError
+        if not isinstance(digest["counts"], dict) or not isinstance(digest["issues"], list):
+            raise ValueError
+        if any(not isinstance(issue["code"], str) for issue in digest["issues"]):
+            raise ValueError
+    except FileNotFoundError:
+        return failed_response("missing_worker_digest")
+    except (KeyError, TypeError, OSError, ValueError, RecursionError):
+        return failed_response(OUTPUT_MISMATCH)
+    return digest
+
+
+def checked_artifact(path, expected, limit, *, size=None, retain=False):
+    """Read consumed bytes once. Stream files needed only for verification."""
+    content = None
+    digest = hashlib.sha256()
+    with secure_open(path) as stream:
+        remaining = os.fstat(stream.fileno()).st_size
+        if remaining > limit or (size is not None and remaining != size):
+            raise ValueError
+        if retain:
+            content = stream.read(remaining)
+            if len(content) != remaining:
+                raise ValueError
+            digest.update(content)
+        else:
+            while remaining:
+                block = stream.read(min(1024**2, remaining))
+                if not block:
+                    raise ValueError
+                remaining -= len(block)
+                digest.update(block)
+        if stream.read(1) or digest.hexdigest() != expected:
+            raise ValueError
+    return content
+
+
+def checked_member(out, member, limits, *, retain=False):
+    sha, size = member["sha"], member["bytes"]
+    if not re.fullmatch("[0-9a-f]{64}", sha) or type(size) is not int or size < 0:
+        raise ValueError
+    return checked_artifact(out / "blobs" / sha, sha, limits["member_bytes"], size=size, retain=retain)
+
+
+def read_worker_response(out, sha, failure, limits):
+    """Confirm the same worker inventory before either database writes or uploads."""
+    dest = out / "derived" / sha
+    digest = read_worker_digest(dest, failure, limits)
+    if digest["stage"] not in ("complete", "partial"):
+        return dict(digest, children=[], children_inventory_complete=False), b""
+    try:
+        if digest["sha256"] != sha:
+            raise ValueError
+        members = digest["children"]
+        if not isinstance(members, list) or len(members) > limits["members"]:
+            raise ValueError
+        remaining = limits["expanded_bytes"]
+        for member in members:
+            if not isinstance(member["locator"], dict) or not all(
+                isinstance(member[key], str) for key in ("name", "relation", "format")
+            ):
+                raise ValueError
+            remaining -= member["bytes"]
+            if remaining < 0:
+                raise ValueError
+            checked_member(out, member, limits)
+        artifacts = digest["artifacts"]
+        limit = output_limit(limits)
+        checked_artifact(dest / "text.txt", artifacts["text.txt"], limit)
+        units = checked_artifact(dest / "units.jsonl", artifacts["units.jsonl"], limit, retain=True)
+    except (KeyError, TypeError, ValueError, OSError):
+        return failed_response(OUTPUT_MISMATCH), b""
+    return digest, units
+
+
 def extract(db, out, limits, retry=False, selection=None, config=None):
     import resource
 
@@ -1129,10 +1283,12 @@ def extract(db, out, limits, retry=False, selection=None, config=None):
     done = 0
     todo = [selection] if selection else list(sorted(levels, key=lambda x: (levels[x], x)))
     queued = set(todo)
+    requested = limits
     for sha in todo:
         if sha not in levels:
             continue
         doc = dict(db.execute("SELECT * FROM docs WHERE sha=?", (sha,)).fetchone())
+        limits = parser_process_limits(doc["format"], requested)
         prior_digest = json.loads(doc["digest"] or "{}")
         policy = extraction_policy(doc["format"], config)
         previous_policy = prior_digest.get("extraction_policy_sha256")
@@ -1197,44 +1353,27 @@ def extract(db, out, limits, retry=False, selection=None, config=None):
         db.execute("UPDATE docs SET stage='running' WHERE sha=?", (sha,))
         db.commit()
         failure = run_parser(out, src, sha, doc["format"], limits, levels[sha], config["excluded_path_fragments"])
-        accept_response = failure != OUTPUT_LIMIT
-        digest = (
-            json.loads((dest / "digest.json").read_text())
-            if accept_response and (dest / "digest.json").exists()
-            else dict(
-                stage="failed",
-                counts={},
-                issues=[] if failure else [dict(code="missing_worker_digest")],
-                children=[],
-                version=VERSION,
-                review_status="not_reviewed",
-            )
-        )
+        digest, units = read_worker_response(out, sha, failure, limits)
         digest["engine_revision"] = ENGINE_REVISION
         digest["extraction_policy_sha256"] = policy
         digest["extraction_budget"] = budget
         digest["extraction_budget_sha256"] = budget_hash
         digest["invocation_depth"] = invocation_depth
         digest["effective_limits"] = dict(limits)
-        if failure:
-            digest["children_inventory_complete"] = False
-            digest["stage"] = "failed"
-            digest["issues"].append(dict(code=failure))
         db.execute("DELETE FROM units WHERE sha=?", (sha,))
-        if accept_response and (dest / "units.jsonl").exists():
-            with (dest / "units.jsonl").open() as f:
-                for n, line in enumerate(f, 1):
-                    try:
-                        u = json.loads(line)
-                    except ValueError:
-                        digest["issues"].append(dict(code="truncated_unit", line=n))
-                        digest["stage"] = "partial"
-                        digest["children_inventory_complete"] = False
-                        break
-                    db.execute(
-                        "INSERT INTO units VALUES(?,?,?,?,?,?)",
-                        (sha, n, u["kind"], js(u["locator"]), u["text"], js(u["data"])),
-                    )
+        for n, line in enumerate(io.BytesIO(units), 1):
+            try:
+                u = json.loads(line)
+            except ValueError:
+                digest["issues"].append(dict(code="truncated_unit", line=n))
+                digest["stage"] = "partial"
+                digest["children_inventory_complete"] = False
+                break
+            db.execute(
+                "INSERT INTO units VALUES(?,?,?,?,?,?)",
+                (sha, n, u["kind"], js(u["locator"]), u["text"], js(u["data"])),
+            )
+        del units
         reconcile_edges(db, sha, digest, config, doc["version"])
         for c in digest.get("children", []):
             parent = c.get("parent_sha", sha)
@@ -1482,6 +1621,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     if args.command == "_worker":
         try:
+            limits = parser_process_limits(args.format, limits, apply=True)
             worker(args.source, args.sha, args.format, out / "derived" / args.sha, out, limits, args.depth, config)
         except OutputLimitError:
             raise SystemExit(OUTPUT_LIMIT_EXIT) from None

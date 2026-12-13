@@ -1,4 +1,4 @@
-"""extract: run the sandboxed intake worker on one original and store its text.
+"""extract: run the resource-limited intake worker on one original and store its text.
 
 Reuses ``campaign_tool.records.intake.folder``'s ``_worker`` subprocess
 (resource limits, zip/docx/xlsx safety checks, pypdf/openpyxl parsers) with
@@ -18,38 +18,24 @@ from . import idempotency_key
 MEDIA_TYPE_UNITS = "application/x-ndjson"
 
 
-def extractor_label(form):
-    if form == "pdf":
-        try:
-            import pypdf
-            return "pypdf " + pypdf.__version__
-        except ImportError:
-            return "pypdf (missing)"
-    if form == "xlsx":
-        try:
-            import openpyxl
-            return "openpyxl " + openpyxl.__version__
-        except ImportError:
-            return "openpyxl (missing)"
+def extractor_label(form, digest):
+    name = folder.PARSER_LIBRARIES.get(form)
+    if name:
+        observed = digest.get("parser")
+        if digest.get("stage") in ("complete", "partial") and isinstance(observed, dict):
+            receipt = folder.parser_receipt(form, observed.get("version"))
+            if receipt and receipt == observed:
+                return name + " " + receipt["version"]
+        return name + " (unreported)"
     return {"eml": "eml", "docx": "docx-xml", "zip": "zip", "csv": "csv", "tsv": "csv"}.get(form, "text" if form in {"txt", "md", "json", "jsonl", "xml", "html", "htm", "log", "rst", "yaml", "yml"} else form)
 
 
 def run_worker(out, source, sha, form, limits=None, depth=0):
-    """Invoke folder.py _worker exactly as folder.extract does; returns the digest dict."""
+    """Return the checked digest and the exact unit bytes used by the intake reader."""
     limits = {**folder.LIMITS, **(limits or {})}
-    dest = out / "derived" / sha
-    private_dir(dest)
+    private_dir(out / "derived" / sha)
     failure = folder.run_parser(out, source, sha, form, limits, depth, [])
-    digest_path = dest / "digest.json"
-    if failure != folder.OUTPUT_LIMIT and digest_path.exists():
-        digest = json.loads(digest_path.read_text())
-    else:
-        issues = [] if failure else [{"code": "missing_worker_digest"}]
-        digest = {"stage": "failed", "counts": {}, "issues": issues, "children": []}
-    if failure:
-        digest["stage"] = "failed"
-        digest.setdefault("issues", []).append({"code": failure})
-    return digest, dest
+    return folder.read_worker_response(out, sha, failure, limits)
 
 
 def row_fields(form, digest):
@@ -65,7 +51,7 @@ def row_fields(form, digest):
         page_count = counts.get("workbook_sheet")
     codes = sorted({issue.get("code", "") for issue in digest.get("issues", []) if issue.get("code")})
     return {"status": status, "page_count": page_count, "pages_with_text": pages_with_text,
-            "extractor": extractor_label(form), "notes": "; ".join(codes)[:1000] or None, "units": counts.get("units", 0)}
+            "extractor": extractor_label(form, digest), "notes": "; ".join(codes)[:1000] or None, "units": counts.get("units", 0)}
 
 
 def run(ctx):
@@ -81,19 +67,20 @@ def run(ctx):
     out = private_dir(ctx.dir / "intake")
     private_dir(out / "blobs")
     source = ctx.write("intake/blobs/" + sha, data)
-    digest, dest = run_worker(out, source, sha, form)
+    digest, units = run_worker(out, source, sha, form)
     fields = row_fields(form, digest)
-    text_sha = None
-    units_path = dest / "units.jsonl"
-    if fields["status"] in ("complete", "partial") and units_path.exists() and units_path.stat().st_size:
-        text_sha = ctx.workspace.put_original(units_path.read_bytes(), MEDIA_TYPE_UNITS)["sha256"]
+    text_sha = ctx.workspace.put_original(units, MEDIA_TYPE_UNITS)["sha256"] if units else None
+    del units
     followups = []
     children = []
-    for child in digest.get("children") or []:
-        blob = out / "blobs" / child["sha"]
-        if not blob.exists():
-            continue
-        put = ctx.workspace.put_original(blob.read_bytes(), "application/octet-stream")
+    for child in digest["children"]:
+        # Recheck the bytes being sent if a member changed during delivery.
+        try:
+            payload = folder.checked_member(out, child, folder.LIMITS, retain=True)
+        except (ValueError, OSError):
+            return Result("failed", error=folder.OUTPUT_MISMATCH)
+        put = ctx.workspace.put_original(payload, "application/octet-stream")
+        del payload
         ctx.workspace.post_receipt({"sha256": put["sha256"], "source_id": f"{sha}:{json.dumps(child['locator'], sort_keys=True)}",
                                     "original_name": child["name"], **({"correspondence_id": inputs["correspondence_id"]} if inputs.get("correspondence_id") else {})})
         children.append({"sha256": put["sha256"], "name": child["name"], "relation": child["relation"], "format": child["format"]})

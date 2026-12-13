@@ -3,7 +3,7 @@
 See [hosted path status](STATUS.md#hosted-path-deploy-scheduled-nothing-provisioned-g-2026-11-01) for the decision and remaining work.
 
 The runner is the container that does the engine work the Workers cannot: parsing
-preserved mail, sandboxed PDF/workbook extraction, redaction and digests, follow-up
+preserved mail, resource-limited PDF/workbook extraction, redaction and digests, follow-up
 drafting and the public-site build. It is a poll loop over the runner API in
 [CONTRACTS.md](CONTRACTS.md): lease a job, run the handler for its kind, post the result.
 It holds exactly one bearer token bound to one campaign. It never receives mail, MuckRock
@@ -138,6 +138,17 @@ be loopback or on the tailnet, and the runner refuses to start otherwise.
 | `newsletter_draft` | the campaign directory (`CAMPAIGN_ROOT`): published findings since the last recorded send | `kit/newsletter-draft.{html,txt,json}` under `$RUNNER_WORKDIR/artifacts/<job_id>/` | nothing; draft only, sending needs approval |
 | `backup` | the campaign directory (`CAMPAIGN_ROOT`) | one verified `deflock-backup-<UTC stamp>.tar[.gpg]` under `$RUNNER_WORKDIR/artifacts/<job_id>/` | nothing; local only, no upload |
 
+Before the first extraction upload, the runner matches the worker's digest to the
+requested original. The shared intake reader checks the SHA-256 of the plain
+text and units files. It also checks the length and SHA-256 of each child.
+Only complete or partial results can contribute files.
+A missing artifact or mismatched file fails the job with `worker_output_mismatch`.
+The runner checks each child's bytes again when sending it. If a child changes
+during delivery, earlier verified writes can remain. The ordinary retry reuses
+them by content hash and receipt identity. A matching hash checks consistency
+with the inventory. It cannot establish whether the parser interpreted a document
+correctly or provide operating system isolation.
+
 `newsletter_draft` and `backup` return `done` with the artefact path and a receipt (ids, counts, hashes; no draft or
 record text), or `failed` with one fixed reason: `campaign_root_missing`, `campaign_unreadable`/`campaign_root_unreadable`,
 `no_published_findings`, `draft_refused`, `archive_exists`, `backup_refused`, `write_refused` and a few siblings. A re-run of
@@ -150,10 +161,20 @@ bare acknowledgement into `production`). A configured model may refine the label
 redacted subject/body text only; disagreement lowers the confidence instead of overriding
 the rule, and a model summary that still trips the redactor is dropped.
 
-Extraction reuses `campaign_tool.records.intake.folder`'s `_worker` subprocess (resource
-limits, container safety checks, `pypdf`/`openpyxl`) unchanged; the handler only stages the
-bytes and reads the worker's `digest.json`. Pages with no text are reported as OCR needed,
-not silently skipped.
+Extraction uses the intake worker in a separate Python process with resource limits,
+a private working directory and a minimal environment. The unprivileged Linux worker
+[cannot start new processes or threads](RECORDS-INTAKE.md#effective-extraction-budget-revision)
+while decoding. Run the pinned parsers without optional multithreaded backends.
+Deployment owners still need to isolate the filesystem and network.
+The handler stages the bytes and reads the worker's `digest.json`.
+Pages with no text are reported as needing OCR.
+
+On a complete or partial PDF or workbook extraction, the worker records the library
+name and version it loaded. The existing `extraction.extractor` field reports that pair,
+for example `pypdf 6.21.4`. A missing or malformed version, a different library or a
+failed attempt yields `(unreported)` after the library name. The parent does not import
+a parser to guess the version. This is an observation from the worker. Verify package
+pins separately when installing an image. Existing extractions need no replay.
 
 Digests follow `campaign_tool.digest`: redact every unit with one shared placeholder table,
 run the versioned detectors against the rules in force on the event date, then, only if a

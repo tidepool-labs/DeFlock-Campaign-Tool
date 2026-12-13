@@ -371,11 +371,17 @@ def _tick_one(tool, path, last, dry):
     if not tool.is_file():
         return "ERROR REVIEW_TOOL_MISSING", None, {}
     try:
+        if not ac.SLUG.fullmatch(path.parent.name) or path.resolve() != path or not path.is_file():
+            return "ERROR CONFIG", None, {}
         text = path.read_bytes()
         config, config_sha = json.loads(text), ae._sha(text)
+        review = config["review"]
+        out = path.parent / "review"
+        if review["slug"] != path.parent.name or Path(review["out"]) != out or out.resolve() != out:
+            return "ERROR CONFIG", None, {}
         doc, sha = _status(tool, path)
         key = _key(config, sha, config_sha)
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
         return "ERROR CONFIG", None, {}
     if doc is None:
         return "ERROR CONFIG", None, {}
@@ -398,15 +404,66 @@ def _tick_one(tool, path, last, dry):
     return ("DONE" if stage is None else "WAITING " + stage if row.get("kind") == "wait" else "ADVANCED %s→%s" % (before, stage)), doc, key
 
 
+def _wait_paths(root, tool, slug, c, stage, profile):
+    """Match the mark's full input list against this agency's generated layout, including on UNCHANGED ticks."""
+    base = root / "agencies" / slug
+    out = base / "review"
+    if c["path"] != base / "review-config.json" or c["slug"] != slug or c["out"] != out:
+        raise ValueError("agency")
+    if stage == "fact-drafts":
+        drafts = out / "facts" / "drafts"
+        sources = out / "inputs" / "SOURCES.csv"
+        if c["FO"] != out / "facts" or drafts.resolve() != drafts or sources.resolve() != sources:
+            raise ValueError("draft layout")
+        if drafts.exists() and not drafts.is_dir():
+            raise ValueError("draft directory")
+        files = tool.wait_files(c, stage)
+        if any(p.parent != drafts or not re.fullmatch(r"\w[\w. -]*\.yaml", p.name) or
+               p.is_symlink() or not p.is_file() for p in files):
+            raise ValueError("draft name")
+        return files or [drafts / "*.yaml"]
+
+    files = tool.wait_files(c, stage)
+    if not files or any(not isinstance(p, Path) or p.resolve() != p or not str(p).isprintable() for p in files):
+        raise ValueError("wait path")
+    if stage == "rules-read":
+        ac._validate(profile, slug)
+        if files != tool.wait_files({"cfg": profile}, stage):
+            raise ValueError("profile inputs")
+        # A profile may refer to shared material. Keep the wait visible but never offer a partial
+        # list or hand a shared reference to workers as a writable file.
+        inputs = root / "inputs"
+        for p in files:
+            if inputs not in p.parents or not all(re.fullmatch(r"\w[\w. -]*", part) for part in p.relative_to(inputs).parts):
+                return []
+        return files
+
+    compare = out / "compare"
+    expected = {"assess": [compare / "ASSESSMENTS.yaml"], "f3-findings": [compare / "F3-FINDINGS.yaml"],
+                "verify": [compare / "VERIFY.csv", compare / "VERIFY.md"],
+                "f4": [compare / "store" / "agencies" / slug / "runs" / c["date"] / "VERIFY.csv"]}
+    if files != expected.get(stage):
+        raise ValueError("stage inputs")
+    return files
+
+
 def _entry(root, tool, slug, path, doc, key):
     """One needs-model.json entry for an agency whose next stage is a wait (ids, families and paths only)."""
-    c, stage, rel = tool.context(path), doc["next"], lambda p: str(Path(p).relative_to(root)) if tool.under(Path(p), root) else str(p)
+    c, stage = tool.context(path), doc["next"]
+    if ae._sha(path.read_bytes()) != key["config_sha256"]:
+        raise ValueError("configuration changed during review")
+
+    def rel(p):
+        return p.relative_to(root).as_posix()
+
     marks = {r["id"]: (r["mark"] or {}).get("provider") for r in doc["stages"]}
-    files = [rel(p) for p in tool.wait_files(c, stage)] or [rel(c["FO"] / "drafts" / "*.yaml")] * (stage == "fact-drafts")
+    source = root / "profiles" / (slug + ".json")
     try:
-        agency = json.loads((root / "profiles" / (slug + ".json")).read_text(encoding="utf-8")).get("records_agency_id")
+        profile = ac._read_regular(source) if source.resolve() == source else None
+        agency = profile.get("records_agency_id")
     except (OSError, ValueError, AttributeError):
-        agency = None
+        profile, agency = None, None
+    files = [rel(p) for p in _wait_paths(root, tool, slug, c, stage, profile)]
     row = next(r for r in doc["stages"] if r["id"] == stage)
     return {"agency": slug, "records_agency_id": agency, "stage": stage, "role": "verify" if stage in ("verify", "f4") else "author",
             "author_family": marks.get("f3-findings") or marks.get("assess"), "verify_family": marks.get("verify") if stage == "f4" else None,
@@ -686,15 +743,22 @@ def tick_main(argv=None):
         slug = path.parent.name
         outcome, doc, key = _tick_one(tool, path, last.get(slug), args.dry_run)
         row = next((r for r in doc["stages"] if r["id"] == doc["next"]), {}) if doc else {}
-        waiting = row.get("kind") == "wait"
+        waiting, notice = row.get("kind") == "wait", ""
         if doc and waiting:
-            entries.append(_entry(root, review, slug, path, doc, key))
+            try:
+                entry = _entry(root, review, slug, path, doc, key)
+                if not entry["wait_files"]:
+                    notice = " LOCAL_REVIEW_ONLY"
+                entries.append(entry)
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, review.Fail):
+                if not outcome.startswith("ERROR"):
+                    outcome = "ERROR WAIT_PATH"
         counts["E" if outcome[:5] == "ERROR" else "A" if outcome[:8] == "ADVANCED" else "W" if waiting else "D" if doc and not doc["next"] else "A"] += 1
         hard = hard or (outcome[:5] == "ERROR" and outcome != "ERROR LOCKED")
         if not args.dry_run:
             _log(root, kind="tick", agency=slug, outcome=outcome, **key)
         state = "" if outcome != "UNCHANGED" else " DONE" if not doc["next"] else " %s%s" % ("WAITING " if waiting else "AT ", doc["next"])
-        print("%s %s%s" % (slug, outcome, state))
+        print("%s %s%s%s" % (slug, outcome, state, notice))
         if doc and not doc["next"] and outcome[:5] != "ERROR":
             packet, pkey, name, summary, write = _packets(root, slug, json.loads(path.read_text()))
             if write and not args.dry_run:
