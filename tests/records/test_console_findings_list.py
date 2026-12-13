@@ -6,7 +6,6 @@ view is said, never shown as 'no findings'. Reader states are controlled by repl
 (its real row shape); one test runs the real reader, route and page over the DF2007-06 analysis fixture.
 """
 import html
-import json
 import os
 import re
 import tempfile
@@ -125,6 +124,10 @@ class AllFindings(AnalysisRoot):
         self.assertEqual(body.count("review required; not publishable"), 5)  # every row but the approved one
         self.assertEqual(body.count("review complete; publication is a separate approval"), 1)
         self.assertEqual(body.count('<a href="/findings/review">review it</a>'), 2)  # only N1 and N6 are what /findings/review lists
+        # The page's one task: open the review page, counting exactly what that page lists (N1, N6), not every held row.
+        self.assertEqual(re.findall(r'<section class="task"><h2>([^<]+)</h2><p>([^<]+)</p><a class="task-primary" href="([^"]+)">',
+                                    body), [("Next for you", "2 findings wait for your review.", "/findings/review")])
+        self.assertEqual(body.count('class="task-primary"'), 1)
         for private in ("PRIVATE-REASON", "PRIVATE-PAYLOAD-TEXT", "SECRET-QUOTE"):
             self.assertNotIn(private, body)
         self.assertEqual(tree_state(self.root), before)  # nothing created, locked or written under the root
@@ -142,7 +145,7 @@ class AllFindings(AnalysisRoot):
         with mock.patch.dict(ROWS, {"gamma-pd": OSError("unreadable agency")}):
             unfiltered = get_findings(self.root)[1]
             totals = r'<h2>By (?:review state|hold)</h2><ul>.*?</ul>'
-            row_pattern = r'<tr><td>[^<]+</td><td>(N\d+)</td>.*?</tr>'
+            row_pattern = r'<details><summary>.*?<p class="muted">Finding (N\d+)</p></section></details>'
             original_rows = {m[1]: m[0] for m in re.finditer(row_pattern, unfiltered)}
             for state, ids in (("unreviewed", ["N1", "N5", "N6"]), ("approved", ["N2"]),
                                ("rejected", ["N3"]), ("deferred", ["N4"])):
@@ -185,6 +188,62 @@ class AllFindings(AnalysisRoot):
         self.assertNotIn(self.root, body)
         full = {"claim": "see /var/lib/x/y and C:\\Users\\a\\b and " + SHA + " end", "agency": "alpha-pd"}
         self.assertEqual(page._text(full["claim"], 200), "see [path withheld] and [path withheld] and [hash withheld] end")
+
+    def test_nothing_waiting_offers_no_review_button_and_repeated_citations_collapse(self):
+        # A held or decided finding must not prompt G to open an empty review page; a page cited by six facts is one line.
+        cited = [{"fact_id": "F%d" % n, "source_sha256": "0a" * 32, "page": 1} for n in range(6)]
+        with mock.patch.dict(ROWS, {"alpha-pd": [row("alpha-pd", "N2", "approved", None, "Approved claim.", facts=cited)],
+                                    "beta-sheriff": ROWS["beta-sheriff"][:1]}):
+            body = get_findings(self.root)[1]
+        self.assertIn('<section class="task"><h2>Nothing to review</h2><p>No finding waits for your review.</p></section>', body)
+        self.assertNotIn('class="task-primary"', body)
+        self.assertNotIn("review it", body)
+        self.assertIn("Records cited: record 0a0a0a0a0a0a, page 1 (cited 6 times)</p>", body)
+        self.assertEqual(body.count("record 0a0a0a0a0a0a"), 1)
+
+    def test_a_decided_finding_no_longer_counts_as_waiting(self):
+        # #2273 RETURN: a finding G already decided (saved, applied at the next tick) has no form on the review page,
+        # so it must not be counted or linked as waiting. Mix it with a truly waiting one, in both orders.
+        def key(slug, finding):
+            return (slug + ":" + finding, SHA[:-1] + finding[-1])
+
+        def served(held=frozenset(), error=None):
+            handler = Handler("/findings", self.root)
+            handler.pin, handler.server.decisions_dir = object(), "journal-dir"
+            with mock.patch.object(cf, "pending", side_effect=error, return_value=held) as pending:
+                self.assertTrue(page.serve(handler))
+            pending.assert_called_once_with(handler, self.root)
+            return handler.sent[1]
+
+        task = r'<section class="task"><h2>([^<]+)</h2><p>([^<]+)</p>'
+        for decided, waiting in (("N1", "N6"), ("N6", "N1")):
+            with self.subTest(decided=decided):
+                slug = {"N1": "alpha-pd", "N6": "beta-sheriff"}
+                body = served(frozenset({key(slug[decided], decided)}))
+                self.assertEqual(re.findall(task, body), [("Next for you", "1 finding waits for your review.")])
+                self.assertEqual(body.count('class="task-primary"'), 1)
+                rows = dict((m[1], m[0]) for m in re.finditer(
+                    r'<details><summary>.*?<p class="muted">Finding (N\d+)</p></section></details>', body))
+                self.assertIn(page.DECIDED, rows[decided])
+                self.assertNotIn("review it", rows[decided])
+                self.assertIn('<a href="/findings/review">review it</a>', rows[waiting])
+                self.assertNotIn(page.DECIDED, rows[waiting])
+        body = served(frozenset({key("alpha-pd", "N1"), key("beta-sheriff", "N6")}))
+        self.assertEqual(re.findall(task, body), [("Nothing to review", "No finding waits for your review.")])
+        self.assertNotIn('class="task-primary"', body)
+        self.assertEqual(body.count(page.DECIDED), 2)
+        # A saved decision for an older version of the finding does not hide the current one.
+        stale = served(frozenset({("alpha-pd:N1", "f" * 64)}))
+        self.assertEqual(re.findall(task, stale), [("Next for you", "2 findings wait for your review.")])
+        # Saved decisions that cannot be read: said, and the count is an upper bound, never a guess of zero.
+        unknown = served(error=ValueError("finding_pending_unreadable"))
+        self.assertEqual(re.findall(task, unknown), [(
+            "Next for you", "We could not check which findings you already decided. Up to 2 may wait for your review.")])
+        self.assertEqual(unknown.count('class="task-primary"'), 1)
+        # A read-only console has no saved decisions to read: the reader is not called and nothing is hidden.
+        with mock.patch.object(cf, "pending", side_effect=AssertionError("no journal, no reader")):
+            body = get_findings(self.root)[1]
+        self.assertEqual(re.findall(task, body), [("Next for you", "2 findings wait for your review.")])
 
 
 class SourceStates(AnalysisRoot):
@@ -266,6 +325,19 @@ class RealConsole(FindingConsole):
         self.assertNotIn(str(self.ar), body)
         self.assertIn("1 finding waiting", review)  # the review page is as before
         self.assertEqual(body.count('<a href="/findings/review">review it</a>'), 1)  # only N1 is on it; A1, O1, T1 are held earlier
+
+    def test_after_a_real_approval_the_findings_page_no_longer_asks_for_it(self):
+        # #2273 RETURN, end to end: the real POST journals N1's approval; until the next analysis tick applies it, the
+        # review page shows no form for N1, so /findings must not send G there for it.
+        self.up_findings()
+        self.assertIn("1 finding waits for your review.", self.get("/findings"))
+        self.assertEqual(self.post("approve", signature=self.sign())[:2], (303, "/findings/review"))
+        self.assertNotIn('action="/findings/review/approve"', self.get("/findings/review"))
+        body = self.get("/findings")
+        self.assertIn('<section class="task"><h2>Nothing to review</h2><p>No finding waits for your review.</p></section>', body)
+        self.assertNotIn('class="task-primary"', body)
+        self.assertNotIn('<a href="/findings/review">review it</a>', body)
+        self.assertEqual(body.count(page.DECIDED), 1)
 
 
 if __name__ == "__main__":

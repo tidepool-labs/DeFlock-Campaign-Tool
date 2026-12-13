@@ -85,7 +85,7 @@ Every approval-queue draft in every state, times in Pacific; filter by state, ag
 Every decision this console recorded and its outcome: "Waiting for the next records run", Applied, Refused, or "Outcomes unavailable". Source: the decision journal and the export's apply results. Buttons: none. Without `--decisions-dir`: "not configured on this console".
 
 ### [Findings](/findings)
-Every finding in every review state, with counts by state and hold, never marked publishable; waiting ones link to Finding review. Source: analysis root. Buttons: none. Without `--analysis-root`: "not configured on this console".
+Every finding in every review state, never marked publishable. The top box counts the findings waiting for G and links to Finding review; each finding opens on demand; counts by state and hold sit under "Run details and caveats". Source: analysis root. Buttons: none. Without `--analysis-root`: "not configured on this console".
 
 ## Which option each page needs
 
