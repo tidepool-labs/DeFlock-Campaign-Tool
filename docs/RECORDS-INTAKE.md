@@ -220,6 +220,11 @@ the private derived directory as both its working directory and temporary
 directory. The parent supplies only `TMPDIR` in the launch environment,
 closes inherited descriptors and disconnects standard input. The parent
 keeps its OCR configuration and the existing process group timeout.
+The decoder uses the same CPU and descriptor policy as folder intake.
+The requested wall timeout also bounds CPU seconds. Each native file stays
+limited to 64 MiB, including archive members and mail attachments. Any lower
+inherited limit still applies. New worker digests report the effective limits
+for all three routes, including images and MSG.
 
 Folder intake and the runner now use the same reader for each new response.
 Before writing units or registering a child, the parent checks the original

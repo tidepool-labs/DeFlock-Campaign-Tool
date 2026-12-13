@@ -239,7 +239,7 @@ def vision_entries(results):
              'engine':r['summary']['vision']['engine'],'base_receipt_id':r['summary']['receipt_id']}
             for page,r in sorted(results.items()) if r['summary'].get('vision') is not None]
 
-def _child(source,sha,form,dest,root,wrap_image=False):
+def _child(source,sha,form,dest,root,wrap_image=False,*,limits=None):
     if form in IMAGES or form=='msg':
         raw=_capture(source,sha)
         if form in IMAGES:
@@ -264,6 +264,8 @@ def _child(source,sha,form,dest,root,wrap_image=False):
         metadata={'stage':'partial' if issues else 'complete','counts':{'units':len(units)},
                   'issues':issues,'children':children,'parser':parser,'parser_version':version,
                   'artifacts':{'units.jsonl':hashlib.sha256((dest/'units.jsonl').read_bytes()).hexdigest()},**derived}
+        if limits is not None:
+            metadata["effective_limits"] = limits
         if derived:
             metadata['stage']='partial'
             metadata['counts']['pages_expected']=1
@@ -274,7 +276,7 @@ def _child(source,sha,form,dest,root,wrap_image=False):
                                    'extract-msg':version,'olefile':_version('olefile')})
         _write(dest/'digest.json',metadata)
     else:
-        folder.worker(Path(source),sha,form,dest,root,dict(folder.LIMITS),0)
+        folder.worker(Path(source),sha,form,dest,root,limits if limits is not None else dict(folder.LIMITS),0)
         metadata=json.loads((dest/'digest.json').read_text())
         dependency={'pdf':'pypdf','xlsx':'openpyxl'}.get(form)
         metadata['parser_components']={'intake':folder.VERSION+'/'+folder.ENGINE_REVISION}
@@ -482,7 +484,7 @@ def extract(source,expected_sha,output_root,form=None,timeout=180,ocr_output_roo
     else:
         args = [
             sys.executable, "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()),
-            "_worker", str(pinned), expected_sha, form, str(dest), str(run),
+            "_worker", str(pinned), expected_sha, form, str(dest), str(run), "--timeout", str(timeout),
         ]
         if form in IMAGES and ocr_config is not None:args.append('wrap-image')
         try:
@@ -577,14 +579,31 @@ def _run_page_ocr(result,run,raw,expected_sha,metadata,config,attempt_id,limits,
     blocked=[page for page,p in sorted(effective.items()) if p['status']=='blocked']
     if blocked:result['issues'].append({'code':'ocr_pages_blocked','owner':'runtime','pages':blocked})
 
+def _worker(source, sha, form, dest, root, *options):
+    """Apply the parent's timeout and the native file ceiling before decoding."""
+    import resource
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--timeout", type=int, default=folder.LIMITS["seconds"])
+    parser.add_argument("wrapper", nargs="?", choices=("wrap-image",))
+    args = parser.parse_args(options)
+    if not 1 <= args.timeout <= 600:
+        raise ValueError("timeout bound")
+    os.umask(0o077)
+    memory = folder.apply_resource_limit(resource.RLIMIT_AS, folder.LIMITS["memory_bytes"])
+    # Native output files have a tighter ceiling than ordinary intake members.
+    # The shared policy preserves this and any still lower inherited limits.
+    folder.apply_resource_limit(resource.RLIMIT_FSIZE, MAX_UNIT_BYTES)
+    limits = folder.parser_process_limits(
+        form, dict(folder.LIMITS, seconds=args.timeout, memory_bytes=memory), apply=True,
+    )
+    _child(source, sha, form, Path(dest), Path(root), args.wrapper == "wrap-image", limits=limits)
+
+
 def main():
     if len(sys.argv)>1 and sys.argv[1]=='_worker':
-        import resource
-        folder.apply_resource_limit(resource.RLIMIT_AS, folder.LIMITS['memory_bytes'])
-        folder.apply_resource_limit(resource.RLIMIT_FSIZE, MAX_UNIT_BYTES)
-        folder.apply_resource_limit(resource.RLIMIT_NPROC, folder.PARSER_NPROC)
-        os.umask(0o077)
-        _child(sys.argv[2],sys.argv[3],sys.argv[4],Path(sys.argv[5]),Path(sys.argv[6]),len(sys.argv)>7);return
+        _worker(*sys.argv[2:])
+        return
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--source',required=True);p.add_argument('--sha256',required=True);p.add_argument('--output-root',required=True);p.add_argument('--format')
     p.add_argument('--ocr-output-root',help='private per-page OCR receipt root; enables OCR of non-ok PDF pages')

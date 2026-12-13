@@ -34,12 +34,21 @@ class ExtractionRoutesTests(unittest.TestCase):
         self.assertEqual(er.route('png','inline_branding')['route'],'low-value-proposed')
         self.assertTrue(er.route('png','inline_branding')['review_required'])
     def test_plain_text_real_worker(self):
+        import resource
+        kinds = (resource.RLIMIT_CPU, resource.RLIMIT_FSIZE, resource.RLIMIT_NOFILE, resource.RLIMIT_NPROC)
+        parent = {kind: resource.getrlimit(kind) for kind in kinds}
         with patch.object(er.subprocess, "Popen", wraps=subprocess.Popen) as launch:
             r=self.run_file(b'first line\nsecond line\n','txt')
         self.assertEqual(r['status'],'complete');self.assertEqual(len(r['units']),2)
         self.assertEqual(r['units'][1]['locator'],{'line':2})
         metadata = json.loads((Path(r["run_path"]) / "derived/digest.json").read_text())
-        self.assertEqual(metadata["effective_limits"]["nproc"], 0)
+        limits = metadata["effective_limits"]
+        self.assertEqual(limits["nproc"], 0)
+        self.assertEqual(limits["seconds"], 20)
+        self.assertEqual(limits["cpu_seconds"], er.folder.inherited_limit(resource.RLIMIT_CPU, 20))
+        self.assertEqual(limits["open_files"], er.folder.inherited_limit(resource.RLIMIT_NOFILE, 1024))
+        self.assertEqual(limits["file_bytes"], er.folder.inherited_limit(resource.RLIMIT_FSIZE, er.MAX_UNIT_BYTES))
+        self.assertEqual({kind: resource.getrlimit(kind) for kind in kinds}, parent)
         self.assertEqual(launch.call_count, 1)
         command = launch.call_args.args[0]
         settings = launch.call_args.kwargs
@@ -164,6 +173,9 @@ class ExtractionRoutesTests(unittest.TestCase):
         raw=native.message(attachment=data)
         result = self.run_file(raw, "msg")
         self.assertEqual(result["status"], "complete", result["issues"])
+        metadata = json.loads((Path(result["run_path"]) / "derived/digest.json").read_text())
+        self.assertLessEqual(metadata["effective_limits"]["file_bytes"], er.MAX_UNIT_BYTES)
+        self.assertEqual(metadata["effective_limits"]["nproc"], 0)
         units, children = result["units"], result["children"]
         self.assertEqual((Path(result["run_path"]) / "blobs" / children[0]["sha"]).read_bytes(), data)
         self.assertEqual(children[0]["parent_sha"],hashlib.sha256(raw).hexdigest())
