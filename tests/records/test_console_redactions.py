@@ -4,7 +4,6 @@ Synthetic store and values only. The console verifies nothing: the verifier is p
 (``flock_redact.py signoff-apply``), which is where a signature is checked.
 """
 import contextlib
-import hashlib
 import html
 import http.client
 import io
