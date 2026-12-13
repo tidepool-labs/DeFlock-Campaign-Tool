@@ -38,10 +38,10 @@ HASH_LINE = re.compile(r'\s*"(?:source_sha256|engine_sha256|schema_sha256)": "([
 # update of this digest.
 APPROVED_PIN_FILES = {
     'container/flock-ocr/pins.json': (
-        '4d6bfb1f8c4177fa'  # pragma: allowlist secret
-        'c32a1af502471d5b'  # pragma: allowlist secret
-        'c37230c180751814'  # pragma: allowlist secret
-        'f83c991bf8c0cd10'  # pragma: allowlist secret
+        'fe7336430f496703'  # pragma: allowlist secret
+        '920708663602372a'  # pragma: allowlist secret
+        '0f905805d22b3ad5'  # pragma: allowlist secret
+        'e79778e8b001b270'  # pragma: allowlist secret
     ),
 }
 
