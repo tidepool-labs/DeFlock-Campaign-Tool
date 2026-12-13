@@ -1,6 +1,7 @@
 """Automation page acceptance on synthetic metadata; no real records, network or units."""
 import json
 import os
+import re
 import tempfile
 import threading
 import unittest
@@ -11,6 +12,7 @@ from unittest import mock
 
 from campaign_tool.records import admin_panel as ap, console_automation as ca
 from tests.records.test_console_jobs import fake, timer, service
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records import test_console_manual_events as http_fixture
 from tests.records.test_admin_panel import Base as HttpBase
 from tests.records.test_pipeline_health import NOW, report_for
@@ -189,6 +191,78 @@ class Automation(unittest.TestCase):
         self.assertIn('records-console.service</td><td>INACTIVE', alarms)
         self.assertNotIn('records-run.service</td><td>INACTIVE', alarms)
 
+    # AGE-3184: the visible page. Fails if a problem the old table listed is dropped from the plain list, a unit name,
+    # code or run id shows outside Technical details, the page claims "Everything is working" while saved health
+    # warnings could not be read, or there is not exactly one main button pointing at the last update.
+    def test_visible_page_reads_in_plain_words(self):
+        self.data["stages"][4].update(status="warn", error_code="EXTRACT_NOT_ACCEPTED")
+        self.data["overall_status"] = "warn"
+        self.data["needs_g"] = [{"stage": "extract", "code": "EXTRACT_NOT_ACCEPTED", "count": 2, "severity": "action"}]
+        self.put()
+        page = ca.render(ca.load(self.path, units=["records-run.timer", "records-health.timer", "records-arrival.path"],
+                                 runner=self.runner, now=NOW))
+        self.assertEqual(banned_words(page), [])
+        self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), ["/run?id=" + self.data["run_id"]])
+        self.assertEqual(visible_text(page[page.index("<main"):]).strip(), (
+            "Automation Whether the jobs that run on their own are working. Nothing here starts, stops or sends anything. "
+            "8 things need a look Last update: Nov 4, 2:24 PM · Worked, with a warning in reading documents. "
+            "Checked Nov 4, 2:30 PM. See the last update What needs a look New mail trigger is not set up. "
+            "System health check is not set up. This console is not set up. Online console is not set up. "
+            "Online console connection is not set up. In the last update, reading documents had a warning: A document "
+            "was refused by the extraction rules. 2 waiting for you in reading documents: A document was refused by "
+            "the extraction rules. Saved health warnings could not be read, so some problems may not show here. "
+            "All automatic jobs (3) New mail trigger · Not set up Scheduled update · Worked last time Last ran Nov 7, "
+            "3:00 AM · Next Nov 8, 3:00 AM System health check · Not set up Services that stay on Update job · Waits "
+            "for the next update This console · Not set up Online console · Not set up Online console connection · "
+            "Not set up"))
+        self.assertIn("EXTRACT_NOT_ACCEPTED", page)  # the evidence is kept, under Technical details
+
+        (self.root / "alerts").mkdir()
+        self.data = report_for(NOW - timedelta(minutes=5))
+        self.put()
+        up = service(ActiveState="active")
+        healthy = fake({"records-run.timer": timer(), "records-run.service": service(), "records-console.service": up,
+                        "deflock-console-hosted.service": up, "deflock-admin-tunnel.service": up})
+        shown = visible_text(ca.render(ca.load(self.path, units=["records-run.timer"], runner=healthy, now=NOW)))
+        self.assertIn("Everything is working Last update: Nov 4, 2:24 PM · Worked.", shown)
+        self.assertIn("Nothing wrong was found in what could be checked.", shown)
+        (self.root / "alerts").rmdir()  # monitoring gone: never an all-clear
+        shown = visible_text(ca.render(ca.load(self.path, units=["records-run.timer"], runner=healthy, now=NOW)))
+        self.assertIn("1 thing needs a look", shown)
+        self.assertNotIn("Everything is working", shown)
+        self.path.write_text("bad json")
+        page = ca.render(ca.load(self.path, units=["records-run.timer"], runner=healthy, now=NOW))
+        self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), ["/runs"])
+        self.assertIn("The last update could not be read. Checked Nov 4, 2:30 PM. See all updates What needs a look The "
+                      "last update's report could not be read, so what it did is not known.", visible_text(page))
+
+    # Fails if a failed update's skipped steps are listed one by one, a held lock reads as a pass, or an open alarm or
+    # notify marker loses its plain sentence.
+    def test_failed_update_alarms_and_skipped_job_in_words(self):
+        self.data = report_for(NOW - timedelta(minutes=2), status="fail")
+        self.put()
+        alerts = self.root / "alerts"
+        alerts.mkdir()
+        (alerts / "health-last_run-no_recent_run.json").write_text(json.dumps({
+            "schema": ca.pipeline_health.ALERT_SCHEMA, "check": "last_run", "reason_code": "no_recent_run", "state": "stop"}))
+        (alerts / "health-disk-disk_new.json").write_text(json.dumps({
+            "schema": ca.pipeline_health.ALERT_SCHEMA, "check": "disk", "reason_code": "disk_new", "state": "warn"}))
+        (alerts / "notify-failed-run_1.json").write_text("{}")
+        runner = fake({"records-run.timer": timer(), "records-run.service": service(Result="exit-code", ExecMainStatus="73")})
+        page = ca.render(ca.load(self.path, units=["records-run.timer"], runner=runner, now=NOW))
+        self.assertEqual(banned_words(page), [])
+        shown = visible_text(page)
+        for text in ("Last update: Nov 4, 2:27 PM · Failed at fetching mail and files.",
+                     "Scheduled update was skipped last time because another run was still going.",
+                     "In the last update, fetching mail and files failed: The latest mail could not be fetched.",
+                     "In the last update, 7 later steps did not run.",
+                     "A health check about disk raised a warning.",
+                     "No update has finished in the last 26 hours. This stops the system until it is fixed.",
+                     "The summary message could not be sent once before. It may be fixed now.",
+                     "Scheduled update · Skipped last time"):
+            self.assertIn(text, shown)
+        self.assertNotIn("Everything is working", shown)
+
 
 class AutomationHttp(HttpBase):
     request = http_fixture.ManualEvents.request
@@ -212,6 +286,7 @@ class AutomationHttp(HttpBase):
             self.assertIn("UNKNOWN (not a pass)", page)
             self.assertIn(data["run_id"], page)
             self.assertIn('aria-current="page">Automation', page)
+            self.assertEqual(banned_words(page), [])  # the real route, not only the renderer
 
             self.assertIn("no-store", str(headers))
             path.write_text("invalid")
