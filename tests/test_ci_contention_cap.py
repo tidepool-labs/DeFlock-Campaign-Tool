@@ -303,7 +303,7 @@ class WorkflowContract(unittest.TestCase):
         blocks = dict(re.findall(r'^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)', text, re.M | re.S))
         fast_event = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
         for name, condition, tier, shards, timeout in (
-            ('affected', f'{self.DRAFT_GUARD} && ({fast_event})', 'pr', 5, 20),
+            ('affected', f'{self.DRAFT_GUARD} && ({fast_event})', 'pr --skip-full-tier', 5, 20),
             ('full', self.DRAFT_GUARD, 'full', 3, 35),
         ):
             block = blocks[name]
@@ -312,6 +312,12 @@ class WorkflowContract(unittest.TestCase):
             self.assertIn(f'    strategy:\n      fail-fast: false\n      max-parallel: {shards if name == "affected" else 6}\n      matrix:', block)
             self.assertIn('        shard: ' + str(list(range(shards))), block)
             self.assertIn(f'tools/ci_affected.py --tier {tier} --shard ${{{{ matrix.shard }}}} --shards {shards} --jobs 2\n', block)
+            # --skip-full-tier leaves the full job's modules to it. That holds only while `full` runs wherever
+            # `affected` runs (its `if:` above is the draft guard alone), with these requirements, and with Python 3.12
+            # in its matrix on every event (pinned below). Bug caught: narrowing `full` on PRs, or giving the two
+            # jobs different installs, while the affected shards still skip its modules.
+            self.assertIn('      - run: python -m pip install -r requirements-records-test.txt -r requirements-runner.txt\n', block)
+        self.assertIn("          python-version: '3.12'\n", blocks['affected'])
         offline = blocks['offline']
         # PRs run all full shards on 3.12; dropping 3.11/3.13 from any other event is a regression.
         python_matrix = (
