@@ -213,6 +213,7 @@ def board_rows(model, today):
             "last_contact_days": _last_contact(r, today), "due": (r.get("clocks") or {}).get("due"),
             "basis": (r.get("clocks") or {}).get("basis"), "promised": _promised(r),
             "overdue": [m["label"] for m in r["overdue_marks"] if m.get("kind") != "unknown"],
+            "late_kinds": [m.get("kind") for m in r["overdue_marks"] if m.get("kind") != "unknown"],
             "clock_unknown": any(m.get("kind") == "unknown" for m in r["overdue_marks"]),
             "next_action": r["next_action"].get("action"), "owner": owner, "closed": bool(r.get("closed")),
             "drafts_pending": _pending(r)})
@@ -415,6 +416,17 @@ def _board_item(row):
                 esc(_agency_href(row)), esc(_name(row))))
 
 
+def _late_text(row):
+    """Say which date passed. A missed promise after an answer must not read as 'has not answered'."""
+    request = "request %s" % row["request_id"] if row["request_id"] else "a request"
+    kinds = row.get("late_kinds") or ()
+    if "statutory_date_passed" in kinds:
+        return "%s has not answered %s in time." % (_name(row), request)
+    if "promised_date_passed" in kinds:
+        return "The date %s gave for %s has passed." % (_name(row), request)
+    return "A date we recorded for %s at %s has passed." % (request, _name(row))
+
+
 def _board_task(rows):
     """The one thing to do on this page: open the agency that needs attention first."""
     open_rows = [r for r in rows if not r["closed"]]
@@ -426,8 +438,7 @@ def _board_task(rows):
         (r for r in open_rows if r["owner"] == "G"), None) or open_rows[0]
     if top["overdue"]:
         label = "Past due"
-        text = "%s has not answered %s in time." % (
-            _name(top), "request %s" % top["request_id"] if top["request_id"] else "a request")
+        text = _late_text(top)
     elif top["owner"] in OURS:
         label = "Next for you" if top["owner"] == "G" else "Next for the team"
         text = "%s: %s" % (_name(top), plain_step(top["next_action"], top["owner"]))
