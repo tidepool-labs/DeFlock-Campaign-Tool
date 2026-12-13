@@ -69,7 +69,8 @@ class HealthPage(Panel):
         with (mock.patch.object(os, "open", side_effect=refuse_alerts),
               mock.patch.object(shutil, "disk_usage", side_effect=usage),
               mock.patch.object(ph, "assess") as assess):
-            boxes = {4: "<h2>Something has stopped</h2><p>1 thing stopped: another check. The team fixes it.</p>",
+            boxes = {4: "<h2>Something has stopped</h2><p>1 thing stopped: another check. The team fixes it. 1 thing also "
+                        "needs a look: alerts to the team.</p>",
                      3: "<h2>Needs a look</h2><p>1 thing needs a look from the team: alerts to the team.</p>",
                      2: "<h2>Working, but not everything is set up</h2><p>Every check that is set up is fine. Not set "
                         "up here: document analysis, backups.</p></section>",
@@ -188,8 +189,9 @@ class HealthPage(Panel):
                   dict(check="later_check", state="stop", reason_code="later_reason", since=NOW.isoformat())]
         with mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=checks, waiting=0)):
             html = self.get("/health")
-        self.assertIn('<section class="task"><h2>Something has stopped</h2><p>1 thing stopped: another check. The team fixes it.</p>'
-                      '<a class="task-primary" href="#problems">See what is wrong</a></section>', html)
+        self.assertIn('<section class="task"><h2>Something has stopped</h2><p>1 thing stopped: another check. The team fixes it.'
+                      ' 1 thing also needs a look: alerts to the team. We cannot tell how 1 more thing is doing: '
+                      'checking email.</p><a class="task-primary" href="#problems">See what is wrong</a></section>', html)
         self.assertEqual(html.count('id="problems"'), 1)
         shown = visible_text(html)
         self.assertIn("What is wrong Another check Stopped since Nov 4, 2:30 PM. We do not have a plain description "
@@ -206,8 +208,34 @@ class HealthPage(Panel):
         two = [dict(check="last_run", state="stop", reason_code="no_recent_run"),
                dict(check="disk", state="stop", reason_code="disk_critical"),
                dict(check="notify", state="warn", reason_code="notify_failed")]
-        self.assertIn("<p>2 things stopped: records updates and storage space. The team fixes them.</p>",
-                      page._task_box(two))
+        self.assertIn("<p>2 things stopped: records updates and storage space. The team fixes them. 1 thing also needs "
+                      "a look: alerts to the team.</p>", page._task_box(two))
+
+    # Owner: the box counts every row under "What is wrong" (live readback 12-13: "2 things need a look" sat above
+    # three problems, and a check that is not set up read "Could not be read. ... is not set up here"). Fails if a
+    # less serious problem is left out of the box, or if a counted check that is not set up says it could not be read.
+    def test_box_names_every_problem_and_not_set_up_reads_as_such(self):
+        self.start_health()
+        checks = [dict(check="schedule", state="warn", reason_code="schedule_degraded", since=None),
+                  dict(check="analysis", state="warn", reason_code="analysis_error", since=None),
+                  dict(check="mail_poll", state="unknown", reason_code="mail_poll_not_configured", since=None),
+                  dict(check="notify", state="ok", reason_code="notify_ok", since=None)]
+        with mock.patch.object(ph, "assess", return_value=dict(state="warn", checks=checks, waiting=0)):
+            html = self.get("/health")
+        self.assertIn("<h2>Needs a look</h2><p>2 things need a look from the team: update schedule and document "
+                      "analysis. We cannot tell how 1 more thing is doing: checking email.</p>", html)
+        shown = visible_text(html)
+        self.assertIn("Checking email Not set up. So we cannot tell whether new email is being picked up.", shown)
+        self.assertNotIn("Could not be read", shown)
+        self.assertEqual(html.count('class="task-primary"'), 1)
+        self.assertEqual(banned_words(html), [])
+        from campaign_tool.records import console_page_health as page
+        unread = [dict(check="last_run", state="stop", reason_code="no_recent_run"),
+                  dict(check="mail_poll", state="unknown", reason_code="mail_poll_unreadable"),
+                  dict(check="disk", state="unknown", reason_code="disk_unreadable")]
+        self.assertIn("<p>1 thing stopped: records updates. The team fixes it. We cannot tell how 2 more things are "
+                      "doing: checking email and storage space.</p>", page._task_box(unread))
+        self.assertIn("Could not be read. We could not read when email was last checked.", page._problem(unread[1]))
 
     # Owner: the summary counts backup warnings (AGE-3184 #2304 review). Fails if the page says everything is
     # working while the newest backup failed its check or the backup warnings cannot be read, if an unreadable
@@ -240,7 +268,8 @@ class HealthPage(Panel):
                   "What is wrong Backups Could not be read. We could not read the backup warnings. This does not "
                   "mean there are none."),
                  ("no assessment", failed, [], None,
-                  "<h2>Something has stopped</h2><p>1 thing stopped: backups. The team fixes it.</p>",
+                  "<h2>Something has stopped</h2><p>1 thing stopped: backups. The team fixes it. We cannot tell how 1 "
+                  "more thing is doing: system checks.</p>",
                   "What is wrong Backups Stopped since Nov 4, 2:00 PM. The newest backup failed its check. System "
                   "checks Could not be read. We could not read the system checks."),
                  ("not set up", None, fine, None,
