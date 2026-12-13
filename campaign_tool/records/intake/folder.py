@@ -1234,6 +1234,30 @@ def checked_member(out, member, limits, *, retain=False):
     return checked_artifact(out / "blobs" / sha, sha, limits["member_bytes"], size=size, retain=retain)
 
 
+def checked_worker_artifacts(out, dest, sha, digest, limits, *, has_text=True):
+    """Return the verified units after checking every referenced member and projection."""
+    if digest["sha256"] != sha:
+        raise ValueError
+    members = digest["children"]
+    if not isinstance(members, list) or len(members) > limits["members"]:
+        raise ValueError
+    remaining = limits["expanded_bytes"]
+    for member in members:
+        if not isinstance(member["locator"], dict) or not all(
+            isinstance(member[key], str) for key in ("name", "relation", "format")
+        ):
+            raise ValueError
+        remaining -= member["bytes"]
+        if remaining < 0:
+            raise ValueError
+        checked_member(out, member, limits)
+    artifacts = digest["artifacts"]
+    limit = output_limit(limits)
+    if has_text:
+        checked_artifact(dest / "text.txt", artifacts["text.txt"], limit)
+    return checked_artifact(dest / "units.jsonl", artifacts["units.jsonl"], limit, retain=True)
+
+
 def read_worker_response(out, sha, failure, limits):
     """Confirm the same worker inventory before either database writes or uploads."""
     dest = out / "derived" / sha
@@ -1241,25 +1265,7 @@ def read_worker_response(out, sha, failure, limits):
     if digest["stage"] not in ("complete", "partial"):
         return dict(digest, children=[], children_inventory_complete=False), b""
     try:
-        if digest["sha256"] != sha:
-            raise ValueError
-        members = digest["children"]
-        if not isinstance(members, list) or len(members) > limits["members"]:
-            raise ValueError
-        remaining = limits["expanded_bytes"]
-        for member in members:
-            if not isinstance(member["locator"], dict) or not all(
-                isinstance(member[key], str) for key in ("name", "relation", "format")
-            ):
-                raise ValueError
-            remaining -= member["bytes"]
-            if remaining < 0:
-                raise ValueError
-            checked_member(out, member, limits)
-        artifacts = digest["artifacts"]
-        limit = output_limit(limits)
-        checked_artifact(dest / "text.txt", artifacts["text.txt"], limit)
-        units = checked_artifact(dest / "units.jsonl", artifacts["units.jsonl"], limit, retain=True)
+        units = checked_worker_artifacts(out, dest, sha, digest, limits)
     except (KeyError, TypeError, ValueError, OSError):
         return failed_response(OUTPUT_MISMATCH), b""
     return digest, units
