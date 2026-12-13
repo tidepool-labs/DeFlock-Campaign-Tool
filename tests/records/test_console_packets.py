@@ -212,6 +212,15 @@ class PacketWords(unittest.TestCase):
         for page in (saved, refused, signed):
             self.assertEqual(banned_words(page.replace(html.escape(self.PAYLOAD.decode()), '')), [])
 
+    def test_the_button_goes_to_the_first_packet_that_still_waits_in_either_order(self):
+        saved = self.row(id='p1', title='Saved one', pending_apply='pending apply: packet_reject')
+        waiting = self.row(id='p2', title='Waiting one')
+        for rows, target in (([saved, waiting], 2), ([waiting, saved], 1)):
+            page = self.page(rows)
+            self.assertIn('<h2>1 update to sign</h2>', page)
+            self.assertIn('<a class="task-primary" href="#packet-%d">Read the update</a>' % target, page)
+            self.assertIn('<section class="packet" id="packet-%d"><h2>Waiting one</h2>' % target, page)
+
     def test_a_read_only_page_has_no_button_or_form(self):
         page = self.page([self.row(hours_to_expiry=30)], token=None)
         self.assertIn('<h2>Read-only copy</h2><p>1 update listed. Nothing can be signed on this page.</p>', page)
