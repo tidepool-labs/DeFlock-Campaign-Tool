@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, console_home as home, public_packets as pp
+from campaign_tool.records import approval_queue as aq, console_home as home, mail_send, public_packets as pp
 from campaign_tool.records.console_layout import plain, unavailable_note
 from campaign_tool.records import public_updates as pu, site_prs
 from tests.records import test_admin_panel as panel
@@ -348,9 +348,9 @@ class Home(unittest.TestCase):
             page = home.render_home(model, "")
             self.assertIn(plain([source])[0] + ": unavailable", page)
             self.assertIn("Needs you", page)
-        with mock.patch.object(home.mail_send, "results", side_effect=OSError):
+        with mock.patch.object(mail_send, "results", side_effect=OSError):
             self.assertEqual(self.model(send_config="not-read")["sends"]["state"], "unavailable")
-        (self.project / "approvals" / home.mail_send.RESULTS).write_bytes(b"invalid\n")
+        (self.project / "approvals" / mail_send.RESULTS).write_bytes(b"invalid\n")
         self.assertEqual(self.model(send_config="not-read")["sends"]["state"], "unavailable")
         (self.project / pu.JOURNAL).write_bytes(b"invalid\n")
         self.assertEqual(self.model()["public"]["state"], "unavailable")
