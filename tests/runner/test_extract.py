@@ -5,8 +5,9 @@ import unittest
 from unittest.mock import patch
 
 from runner.client import FakeWorkspace
-from runner.handlers import extract
-from tests.runner.helpers import context, job, tempdir, tiny_pdf, tiny_xlsx, tiny_zip
+from runner.handlers import extract, sha256_hex
+from runner.loop import Runner
+from tests.runner.helpers import Silent, context, job, settings, tempdir, tiny_pdf, tiny_xlsx, tiny_zip
 
 try:
     import pypdf  # noqa: F401
@@ -149,6 +150,109 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(result.status, "failed")
         self.assertEqual(result.error, "worker_output_limit")
         self.assertEqual(set(ws.originals), {sha})
+
+    @staticmethod
+    def replace_member(blob):
+        # Leave the original sealed and stage a different copy of the same length.
+        blob.rename(blob.with_suffix(".original"))
+        blob.write_bytes(b"stale")
+
+    def test_check_worker_outputs_before_sending_any_of_them(self):
+        run = extract.folder.run_parser
+
+        def stale(out, source, sha, *args):
+            self.assertIsNone(run(out, source, sha, *args))
+            dest = out / "derived" / sha
+            path = dest / "digest.json"
+            result = json.loads(path.read_bytes())
+            self.assertEqual(result["stage"], "complete")
+            if case in ("units.jsonl", "text.txt"):
+                artifact = dest / case
+                artifact.write_bytes(artifact.read_bytes().replace(b"alpha", b"bravo"))
+                return
+            if case == "truncated":
+                path.write_bytes(b"{")
+                return
+            if case == "missing hash":
+                result["artifacts"].pop("units.jsonl")
+            elif case == "other input":
+                result["sha256"] = result["children"][0]["sha"]
+            else:
+                member = result["children"][position]
+                if case == "member":
+                    self.replace_member(out / "blobs" / member["sha"])
+                elif case == "length":
+                    member["bytes"] += 1
+                elif case == "missing":
+                    member["sha"] = result["artifacts"]["units.jsonl"]
+                elif case == "incomplete":
+                    member.pop("locator")
+            path.write_text(json.dumps(result))
+
+        archive = tiny_zip({"one.txt": b"alpha", "two.txt": b"bravo"})
+        member_cases = ("member", "length", "missing", "incomplete")
+        for case in ("units.jsonl", "text.txt", "truncated", "missing hash", "other input", *member_cases):
+            for position in ((0, 1) if case in member_cases else (0,)):
+                with self.subTest(case=case, position=position), patch.object(extract.folder, "run_parser", stale):
+                    if case in ("units.jsonl", "text.txt", "missing hash", "truncated"):
+                        ws, sha, result = self.run_on(b"alpha", "note.txt")
+                    else:
+                        ws, sha, result = self.run_on(archive, "two.zip")
+                    self.assertEqual(result.status, "failed")
+                    self.assertEqual(result.error, "worker_output_mismatch")
+                    self.assertEqual(set(ws.originals), {sha})
+                    self.assertFalse(ws.receipts)
+                    self.assertIsNone(result.outputs["text_sha256"])
+                    self.assertEqual(result.outputs["children"], [])
+                    self.assertEqual(result.outputs["followups"], [])
+
+    def test_changed_member_during_delivery_requeues_without_sending_it(self):
+        members = {"one.txt": b"alpha", "two.txt": b"bravo"}
+        for position, changed in enumerate(members.values()):
+            with self.subTest(position=position), tempdir() as tmp:
+                ws, config, log = FakeWorkspace(), settings(tmp), Silent()
+                sha = ws.put_original(tiny_zip(members))["sha256"]
+                parent = ws.enqueue("extract", {"sha256": sha, "original_name": "pair.zip"})
+                runner = Runner(ws, config, {"extract": extract.run}, log)
+                store = ws.put_original
+
+                def change_after_check(data, media):
+                    result = store(data, media)
+                    if media == extract.MEDIA_TYPE_UNITS:
+                        blob, = config.workdir.glob("scratch/*/intake/blobs/" + sha256_hex(changed))
+                        self.replace_member(blob)
+                    return result
+
+                with patch.object(ws, "put_original", side_effect=change_after_check):
+                    self.assertEqual(runner.step(), "failed")
+                self.assertEqual(parent["error"], "worker_output_mismatch")
+                self.assertEqual(parent["state"], "queued")
+                self.assertEqual(len(ws.jobs), 1)
+                self.assertEqual([r["original_name"] for r in ws.receipts.values()], list(members)[:position])
+                self.assertEqual(len(ws.originals), 2 + position)  # Parent, units, verified earlier member.
+                self.assertNotIn(changed, ws.originals.values())
+                self.assertNotIn(b"stale", ws.originals.values())
+                self.assertEqual(runner.step(), "done")
+                self.assertEqual(parent["attempt"], 2)
+                self.assertCountEqual([r["original_name"] for r in ws.receipts.values()], members)
+                self.assertEqual(len(ws.originals), 4)
+                for content in members.values():
+                    self.assertEqual(ws.originals[sha256_hex(content)], content)
+                self.assertCountEqual([row["kind"] for row in ws.jobs.values()],
+                                      ["extract", "extract", "extract", "digest"])
+
+    def test_matching_members_preserve_identical_bytes_at_different_locations_and_empty_files(self):
+        members = {"one.txt": b"same", "two.txt": b"same", "empty.txt": b""}
+        ws, sha, result = self.run_on(tiny_zip(members), "three.zip")
+        self.assertEqual(result.status, "done", result.error)
+        self.assertEqual(len(ws.receipts), 3)
+        self.assertEqual({row["original_name"] for row in ws.receipts.values()}, set(members))
+        self.assertCountEqual([item["kind"] for item in result.outputs["followups"]],
+                              ["extract", "extract", "extract", "digest"])
+        children = result.outputs["children"]
+        self.assertEqual({c["name"]: ws.originals[c["sha256"]] for c in children}, members)
+        self.assertEqual(set(ws.originals), {sha, result.outputs["text_sha256"], *(c["sha256"] for c in children)})
+        self.assertEqual(len(ws.originals), 4)
 
     def test_plain_text_and_unsupported(self):
         ws, sha, result = self.run_on(b"line one\nline two\n", "reply.txt", "text/plain")

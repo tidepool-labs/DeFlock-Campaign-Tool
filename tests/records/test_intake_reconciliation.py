@@ -92,6 +92,73 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(json.loads((self.out / "derived" / sha / "digest.json").read_text()), digest)
         self.assertNotIn("artifacts", digest)
 
+    def test_stale_outputs_never_become_current_units_and_a_clean_retry_recovers(self):
+        data = b"alpha\n"
+        (self.root / "one.txt").write_bytes(data)
+        sha = hashlib.sha256(data).hexdigest()
+        self.cli()
+        db = self.db()
+        original = db.execute("SELECT digest FROM docs").fetchone()[0]
+        run = folder.run_parser
+        dest = self.out / "derived" / sha
+
+        def incomplete(*args):
+            self.assertIsNone(run(*args))
+            path = dest / changed
+            if changed == "digest.json":
+                path.write_bytes(b"{")
+            else:
+                self.assertIn(b"alpha", path.read_bytes())
+                path.write_bytes(path.read_bytes().replace(b"alpha", b"bravo"))
+
+        for changed in ("units.jsonl", "text.txt", "digest.json"):
+            with self.subTest(changed=changed), patch.object(folder, "run_parser", incomplete):
+                folder.extract(db, self.out, folder.LIMITS, retry=True, selection=sha, config=self.settings)
+                result = json.loads(db.execute("SELECT digest FROM docs").fetchone()[0])
+                self.assertEqual(result["stage"], "failed")
+                self.assertEqual(result["issues"], [{"code": "worker_output_mismatch"}])
+                self.assertFalse(result["children_inventory_complete"])
+                self.assertEqual(db.execute("SELECT count(*) FROM units").fetchone()[0], 0)
+                self.assertEqual(json.loads((dest / "digest.json").read_text()), result)
+        self.cli("extract", "--retry", "--sha", sha)
+        self.assertEqual(db.execute("SELECT text FROM units").fetchone()[0], "alpha")
+        attempts = db.execute("SELECT stage, digest FROM extraction_attempts ORDER BY rowid").fetchall()
+        self.assertEqual([r[0] for r in attempts], ["complete", "failed", "failed", "failed", "complete"])
+        self.assertEqual(attempts[0][1], original)
+
+    def test_entire_inventory_checked_before_registering_any_child(self):
+        sha = self.archive("pair.zip", {"one.txt": "alpha", "two.txt": "bravo"})
+        self.cli("inventory")
+        db = self.db()
+        run = folder.run_parser
+        for position, value in enumerate((b"alpha", b"bravo")):
+            blob = self.out / "blobs" / hashlib.sha256(value).hexdigest()
+            kept = blob.with_suffix(".kept")
+
+            def stale(*args):
+                self.assertIsNone(run(*args))
+                blob.rename(kept)
+                blob.write_bytes(b"stale")
+
+            with self.subTest(position=position), patch.object(folder, "run_parser", stale):
+                try:
+                    folder.extract(db, self.out, folder.LIMITS, retry=True, selection=sha, config=self.settings)
+                    row = db.execute("SELECT digest FROM docs WHERE sha=?", (sha,)).fetchone()
+                    result = json.loads(row[0])
+                    self.assertEqual(result["stage"], "failed")
+                    self.assertEqual(result["issues"], [{"code": "worker_output_mismatch"}])
+                    self.assertEqual(result["children"], [])
+                    self.assertEqual(db.execute("SELECT count(*) FROM edges").fetchone()[0], 0)
+                    self.assertEqual(db.execute("SELECT count(*) FROM docs").fetchone()[0], 1)
+                    self.assertEqual(db.execute("SELECT count(*) FROM preservations WHERE sha<>?", (sha,)).fetchone()[0], 0)
+                finally:
+                    if kept.exists():
+                        blob.rename(blob.with_suffix(".stale"))
+                        kept.rename(blob)
+        self.cli("extract", "--retry", "--sha", sha)
+        self.assertCountEqual([r[0] for r in db.execute("SELECT name FROM edges")], ["one.txt", "two.txt"])
+        self.assertEqual(db.execute("SELECT count(*) FROM preservations WHERE sha<>?", (sha,)).fetchone()[0], 2)
+
     def test_only_positive_lower_output_limits_change_the_cached_budget(self):
         default = folder.extraction_budget("txt", folder.LIMITS, 0)
         self.assertNotIn("output_bytes", default["limits"])
