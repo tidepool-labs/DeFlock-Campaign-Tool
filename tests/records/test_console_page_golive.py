@@ -8,7 +8,7 @@ from campaign_tool.records import admin_panel, console_page_golive, console_runs
 from campaign_tool.records import golive_catalog, golive_evidence, golive_ledger, golive_stages
 from tests.records.test_admin_panel import AS_OF, RUN, Base, Http
 from tests.records.test_console_copy import banned_words, visible_text
-from tests.records.test_golive_ledger import NOW, record, report, set_stage
+from tests.records.test_golive_ledger import LATER, NOW, STAMP, record, report, set_stage
 
 
 class GoLivePageTests(Base):
@@ -224,3 +224,38 @@ class GoLivePageTests(Base):
         self.assertIn("<h2>Nothing needs you</h2><p>1 of 2 records steps run for real. The team and the system handle "
                       "the rest.</p></section>", team)
         self.assertNotIn('class="task-primary"', team)
+
+    def test_c5_live_step_with_open_check_still_needs_you(self):
+        """C5 (AGE-3184 review): the ledger lets live proof stand ahead of a missing or failed practice run or check,
+        so a step can run for real and still need its check. Fails if the page hides that open part under "Running
+        for real" and says nothing needs G, or lists a failed check after a step that has not failed."""
+        def add(data, stamp=STAMP):
+            path = self.evidence / f"{stamp.replace('-', '').replace(':', '')}-{data['stage']}-{data['kind']}-cccccccc.json"
+            path.touch(mode=0o600)
+            self.write(path, data)
+
+        add(record("A4", "live"))
+        add(record("A4", "rehearsal"))
+        html = self.get()
+        self.assertIn('<section class="task"><h2>Needs you</h2><p>0 of 22 records steps run for real. 2 steps wait for '
+                      'you: sending requests, console sign-in.</p><a class="task-primary" href="#left">See what is left</a></section>', html)
+        shown = visible_text(html)
+        self.assertIn("Console sign-in Runs for real, but its check is still to do. Who: you.", shown)
+        self.assertIn("Running for real · 1 Console sign-in", shown)
+        self.assertEqual(banned_words(html), [])
+
+        add(record("A4", "gate", "fail", stamp=LATER), LATER)
+        shown = visible_text(self.get())
+        self.assertIn("What is left Console sign-in Runs for real, but its check failed. Who: you. Sending requests "
+                      "Next: its first real run. Who: you.", shown)
+        rows = [dict(stage="A4", label="Access", pipeline=False, state="LIVE", next="gate",
+                     rehearsed=dict(status="pass"), gate=dict(status="missing"))]
+        self.assertNotIn("Nothing needs you", console_page_golive._plain(rows))
+        self.assertNotIn("All done", console_page_golive._plain(rows))
+        # The same for a practice run, owned by the team: listed, but G is not asked for it.
+        rows = [dict(stage="2", label="Mail", pipeline=True, state="LIVE", next="rehearsal",
+                     rehearsed=dict(status="missing"), gate=dict(status="not needed"))]
+        team = console_page_golive._plain(rows)
+        self.assertIn("<h2>Nothing needs you</h2><p>1 of 1 records steps run for real.", team)
+        self.assertIn("<strong>Reading incoming email</strong><span>Runs for real, but its practice run is still to do. "
+                      "Who: the system.</span>", team)

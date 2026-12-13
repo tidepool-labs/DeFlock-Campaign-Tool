@@ -131,11 +131,30 @@ def _who(row):
     return WHO.get(rule.owner if rule else None, "the team")
 
 
+def _failed(row):
+    return row["state"] == "BLOCKED" or "fail" in (row.get("rehearsed", {}).get("status"),
+                                                    row.get("gate", {}).get("status"))
+
+
+def _step(row):
+    """One sentence for a step that is not finished. A step can run for real while its practice run or check is
+    still missing or failed (the ledger lets live proof stand ahead of them); it still needs that part."""
+    if row["state"] == "BLOCKED":
+        return "Blocked: a practice run or check failed."
+    if row["state"] != "LIVE":
+        return NEXT.get(row["next"], "")
+    part = {"rehearsal": "practice run", "gate": "check"}.get(row["next"], "first real run")
+    column = {"rehearsal": "rehearsed", "gate": "gate"}.get(row["next"])
+    done = "failed" if column and row.get(column, {}).get("status") == "fail" else "is still to do"
+    return "Runs for real, but its %s %s." % (part, done)
+
+
 def _plain(rows):
-    """One task box (how many records steps run for real, and what waits for G), then what is left, worst first."""
+    """One task box (how many records steps run for real, and what waits for G), then what is left, worst first.
+    What is left is every step with an open part (row["next"]), including one that already runs for real."""
     pipeline = [row for row in rows if row["pipeline"]]
     live = sum(row["state"] == "LIVE" for row in pipeline)
-    left = [row for row in rows if row["state"] != "LIVE"]
+    left = [row for row in rows if row["state"] != "LIVE" or row["next"] is not None]
     yours = [row for row in left if _who(row) == "you"]
     count = "%d of %d records steps run for real." % (live, len(pipeline))
     if yours:
@@ -147,12 +166,10 @@ def _plain(rows):
         box = _box("Nothing needs you", count + " The team and the system handle the rest.")
     else:
         box = _box("All done", "Every step runs for real.")
-    order = {"BLOCKED": 0}
     lines = []
-    for row in sorted(left, key=lambda row: order.get(row["state"], 1)):  # blocked first, else catalogue order
-        step = "Blocked: a practice run or check failed." if row["state"] == "BLOCKED" else NEXT.get(row["next"], "")
+    for row in sorted(left, key=lambda row: 0 if _failed(row) else 1):  # failed first, else catalogue order
         lines.append("<li><strong>%s</strong><span>%s Who: %s.</span></li>" % (
-            esc(_name(row)), esc(step), esc(_who(row))))
+            esc(_name(row)), esc(_step(row)), esc(_who(row))))
     out = [box]
     if lines:
         out.append('<section id="left"><h2>What is left</h2><ul class="steps">%s</ul></section>' % "".join(lines))
