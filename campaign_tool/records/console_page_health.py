@@ -237,7 +237,7 @@ SAYS = {
     "none_waiting": "No new documents are waiting.",
     "waiting_within_limit": "New documents are waiting, but not for too long.",
     "arrival_not_consumed": "New documents have waited too long to be processed.",
-    "mail_poll_not_configured": "Email checking is not set up here.",
+    "mail_poll_not_configured": "So we cannot tell whether new email is being picked up.",
     "mail_poll_never": "Email has never been checked.",
     "mail_poll_unreadable": "We could not read when email was last checked.",
     "mail_poll_stale": "Email has not been checked recently.",
@@ -326,9 +326,16 @@ def _name(check):
     return NAMES.get(_token(check.get("check")) or "", "Another check")
 
 
+def _state_words(check):
+    """A check the engine counts but that is not set up here reads "Not set up", never "Could not be read"."""
+    if _state(check) == "unknown" and (_token(check.get("reason_code")) or "").endswith("_not_configured"):
+        return "Not set up"
+    return STATE_WORDS[_state(check)]
+
+
 def _problem(check):
     since = _when(_time(check.get("since")))
-    head = STATE_WORDS[_state(check)] + (" since " + since if since else "")
+    head = _state_words(check) + (" since " + since if since else "")
     return "<li><strong>%s</strong><span>%s. %s</span></li>" % (esc(_name(check)), esc(head), esc(_says(check)))
 
 
@@ -355,6 +362,12 @@ def _task_box(checks):
                 "fine. Not set up here: %s.</p></section>" % esc(", ".join(off).lower()))
     else:
         return '<section class="task"><h2>Everything is working</h2><p>Every check is fine.</p></section>'
+    # Every row under "What is wrong" is in the box, so "2 things" never sits above three problems (live 12-13).
+    if stops and warns:
+        text += " %s also %s a look: %s." % (_things(warns), "needs" if warns == 1 else "need", _names(checks, "warn"))
+    if (stops or warns) and unread:
+        text += " We cannot tell how %d more %s doing: %s." % (
+            unread, "thing is" if unread == 1 else "things are", _names(checks, "unknown"))
     return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(head), esc(text), button)
 
 
