@@ -27,7 +27,7 @@ from .outcomes.reading import esc
 from . import console_layout, console_followups
 from . import console_page_comparison as _pc, console_page_facts as _pf
 
-FILTERS = {"all": "All", "overdue": "Overdue", "waiting": "Waiting on agency", "ours": "Ball in our court",
+FILTERS = {"all": "All", "overdue": "Past due", "waiting": "Waiting for them", "ours": "Waiting for us",
            "closed": "Closed"}
 OURS = ("G", "coordinator")
 CONTACT_SOURCES = ("received_item", "outbox_receipt", "manual")
@@ -299,12 +299,11 @@ def _legend(model):
     return OTHER_LEGEND % c.law_package
 
 
-def _head(title, model, *, page_style=""):
-    notes = ['<p class="diag" role="status">%s</p>' % esc(console_layout.unavailable_note(*console_layout.plain([k]), s.get("code")))
-             for k, s in sources(model).items() if s["state"] != "ok"]
-    return [console_layout.start(title, "Requests", page_style=page_style),
-            "<h1>%s</h1>" % esc(title), "<p>Run %s. %s Nothing is fetched, sent or published.</p>" % (
-                esc(model["run_id"]), esc(LABEL))] + _campaign_note(model) + notes
+def _missing_notes(model):
+    """Plain names of the sources that could not be loaded, and their detailed notes for the details box."""
+    missing = {k: s for k, s in sources(model).items() if s["state"] != "ok"}
+    notes = [console_layout.unavailable_note(*console_layout.plain([k]), s.get("code")) for k, s in missing.items()]
+    return console_layout.plain(missing), notes
 
 
 def _documents_href(agency):
@@ -316,90 +315,130 @@ def _documents_href(agency):
 
 def _received_cell(r):
     if r["received"] is None:
-        return "unavailable"
+        return "Not known"
     if not r["received"]:
-        return "0"
-    return '<a href="%s">%d files</a>' % (esc(_documents_href(r["agency_key"])), r["received"])
+        return "None yet"
+    return '<a href="%s">%d %s</a>' % (esc(_documents_href(r["agency_key"])), r["received"],
+                                       "file" if r["received"] == 1 else "files")
 
 
 def _ago(days):
-    return "no contact recorded" if days is None else ("today" if days == 0 else "%d days ago" % days)
+    return "No contact yet" if days is None else ("Today" if days == 0 else "%d days ago" % days)
 
 
-BOARD_STYLE = """
-.board-filters{display:flex;flex-wrap:wrap;gap:.35rem;margin:1rem 0}
-.board-filters a,.board-filters strong{display:inline-flex;align-items:center;min-height:44px;
- padding:.35rem .7rem;border:1px solid #9aafbd;border-radius:.4rem;margin:0}
-.board-filters strong{background:#174b76;color:white}
-.board-cards,.board-cards-heading{display:none}
-@media(max-width:699px){
- main .board-table{display:none}
- .board-cards-heading{display:block;font-size:1.1rem;margin:.8rem 0 .55rem}
- .board-cards{display:grid;gap:.75rem;list-style:none;margin:0;padding:0}
- .board-cards li{padding:.7rem .85rem;border:1px solid #b7c7d3;border-radius:.6rem;background:#f7fafc}
- .board-cards h3{font-size:1.05rem;margin:0}
- .board-cards dl{display:grid;grid-template-columns:minmax(0,6.5rem) minmax(0,1fr);gap:.15rem .6rem;margin:.25rem 0}
- .board-cards dt{font-weight:600}.board-cards dd{margin:0}
- .board-cards summary{cursor:pointer;color:#174b76;font-weight:600}
-}
-"""
+def _count(n, one, many):
+    return "%d %s" % (n, one if n == 1 else many)
 
 
-def _board_cells(row):
-    overdue = "; ".join(row["overdue"]) or ("clock unknown" if row["clock_unknown"] else "")
-    agency = urllib.parse.quote(row["agency_key"] or "", safe="")
-    due = "%s (%s)" % (row["due"], BASIS_WORD.get(row["basis"], "UNKNOWN")) if row["due"] else "unknown"
-    return {
-        "Agency": '<a href="/agency?agency=%s">%s</a>' % (esc(agency), esc(row["agency"])),
-        "Request": esc(row["request_id"]), "Tier 1 (logs / audits)": esc(row["tier1"]),
-        "Stage": esc(row["stage"]), "Received": _received_cell(row), "Last contact": esc(_ago(row["last_contact_days"])),
-        "Statutory due": esc(due), "Promised": esc(row["promised"] or ""), "Overdue": esc(overdue),
-        "Next action": esc(row["next_action"]), "Owner": esc(row["owner"]),
-    }
+# Plain words for the timeline's stage and next-action vocabulary (outcomes/timeline.py).
+STAGE_WORDS = {"not_started": "Not sent yet", "drafted": "Request written", "sent": "Request sent",
+               "acknowledged": "They confirmed it", "extended": "They took more time", "determined": "They answered",
+               "produced": "Records arrived", "denied": "They refused", "no_records": "They have no records",
+               "analysed": "Records checked", "follow_up_drafted": "Follow-up written",
+               "follow_up_sent": "Follow-up sent"}
+STEP_WORDS = {"nothing: recorded closed": "Nothing to do. This request is closed.",
+              "nothing: recorded complete": "Nothing to do. This request is done.",
+              "resolve missing or conflicting scope, identity or dates": "The team checks the request, agency and dates.",
+              "draft a cited follow-up for review": "The team writes a follow-up for you to review.",
+              "establish the clock for this request": "The team works out when the answer is due.",
+              "wait for the agency; the determination period is running": "Wait for their answer."}
+DUE_BASIS = {"recorded_receipt": "counted from the day they got it",
+             "submission_proxy": "estimated from the day we sent it"}
+_REVIEW = re.compile(r"approve, edit or reject the pending (\S+) draft")
 
 
-def _board_card(cells):
-    primary = ("Request", "Stage", "Next action", "Owner", "Statutory due", "Overdue")
-    def fields(keys):
-        return "".join('<dt>%s</dt><dd>%s</dd>' % (esc(label), cells[label] or "&mdash;") for label in keys)
-    return ('<li><h3>%s</h3><dl>%s</dl><details><summary>Request details</summary><dl>%s</dl></details></li>'
-            % (cells["Agency"], fields(primary), fields(k for k in cells if k != "Agency" and k not in primary)))
+def plain_step(action, owner):
+    """One short sentence for a timeline next action; free text the timeline copied from a tracker is not shown."""
+    from .console_home import PLAIN_KINDS
+    review = _REVIEW.fullmatch(action or "")
+    if review:
+        kind = PLAIN_KINDS.get(review.group(1))
+        return "Review the draft: %s." % kind if kind else "Review the draft."
+    if (action or "").startswith("send the approved "):
+        return "Send the approved letter from your own email."
+    if action in STEP_WORDS:
+        return STEP_WORDS[action]
+    if owner == "coordinator":
+        return "The team records the agency's reply."
+    return "Open the agency to see the next step."
 
 
-def render_board(model, today, which="all"):
-    out = _head("Requests", model, page_style=BOARD_STYLE)
-    missing = console_layout.plain(k for k, s in sources(model).items() if s["state"] != "ok")
-    if missing:
-        out.insert(1, console_layout.sources_banner(missing))
-    if model["timeline"]["state"] != "ok":
-        return "\n".join(out + ["<p>No timeline for this run, so no requests can be listed.</p></main></body></html>"]) + "\n"
-    rows = board_rows(model, today)
-    c = counters(model, rows, today)
-    out.append('<p role="status">All requests: %d. Overdue: %d. Drafts pending: %d. Links expiring within %d days: %s.</p>' % (
-        c["requests"], c["overdue"], c["drafts_pending"], EXPIRING_DAYS,
-        "unavailable" if c["links_expiring_14d"] is None else c["links_expiring_14d"]))
-    out.append('<nav class="board-filters" aria-label="Filters">%s</nav>' % " ".join(
-        ('<strong aria-current="page">%s</strong>' % esc(t)) if k == which else
-        '<a href="/board?filter=%s">%s</a>' % (k, esc(t)) for k, t in FILTERS.items()))
-    shown = [_board_cells(r) for r in rows if keep(r, which)]
-    if not shown:
-        out.append("<p>No requests match this filter.</p>")
+def _due(row):
+    day = _day(row["due"])
+    if day is None:
+        return "Not known"
+    return "%s (%s)" % (day.strftime("%b %d, %Y"), DUE_BASIS.get(row["basis"], "start date not known"))
+
+
+def _status(row):
+    if row["closed"]:
+        return "Closed"
+    if row["overdue"]:
+        return '<strong class="overdue">Past due</strong>'
+    if row["owner"] == "G":
+        return "Waiting for you"
+    if row["owner"] == "coordinator":
+        return "Waiting for the team"
+    if row["clock_unknown"]:
+        return "Due date not known"
+    day = _day(row["due"])
+    return "Due " + esc(day.strftime("%b %d, %Y")) if day else "Waiting for them"
+
+
+def _agency_href(row):
+    return "/agency?agency=" + urllib.parse.quote(row["agency_key"] or "", safe="")
+
+
+def _name(row):
+    """The agency's display name without a tracker prefix."""
+    name = (row["agency"] or "").strip()
+    if name.casefold().startswith("tracker:"):
+        name = name.split(":", 1)[1].strip()
+    return name or row["agency_key"] or "Unnamed agency"
+
+
+def _board_item(row):
+    fields = [("Where it stands", esc(STAGE_WORDS.get(row["stage"], "Not known"))),
+              ("Next step", esc(plain_step(row["next_action"], row["owner"]))),
+              ("Answer due", esc(_due(row)))]
+    if row["promised"]:
+        day = _day(row["promised"])
+        fields.append(("They promised", esc(day.strftime("%b %d, %Y") if day else row["promised"])))
+    fields += [("Last contact", esc(_ago(row["last_contact_days"]))), ("Records received", _received_cell(row)),
+               ("Logs and audits", esc("Not known" if row["tier1"] == "not available" else row["tier1"]))]
+    return ('<details><summary>%s<span>Request %s · %s</span></summary><section aria-label="%s, request %s">'
+            '<dl>%s</dl><p><a href="%s">Open %s</a></p></section></details>' % (
+                esc(_name(row)), esc(row["request_id"] or "without a reference"), _status(row),
+                esc(_name(row)), esc(row["request_id"] or ""),
+                "".join("<dt>%s</dt><dd>%s</dd>" % (label, value) for label, value in fields),
+                esc(_agency_href(row)), esc(_name(row))))
+
+
+def _board_task(rows):
+    """The one thing to do on this page: open the agency that needs attention first."""
+    open_rows = [r for r in rows if not r["closed"]]
+    if not rows:
+        return '<section class="task"><h2>Nothing yet</h2><p>No requests are recorded.</p></section>'
+    if not open_rows:
+        return '<section class="task"><h2>All done</h2><p>Every request is closed.</p></section>'
+    top = next((r for r in open_rows if r["overdue"]), None) or next(
+        (r for r in open_rows if r["owner"] == "G"), None) or open_rows[0]
+    if top["overdue"]:
+        label = "Past due"
+        text = "%s has not answered %s in time." % (
+            _name(top), "request %s" % top["request_id"] if top["request_id"] else "a request")
+    elif top["owner"] in OURS:
+        label = "Next for you" if top["owner"] == "G" else "Next for the team"
+        text = "%s: %s" % (_name(top), plain_step(top["next_action"], top["owner"]))
     else:
-        out.append('<h2 class="board-cards-heading" id="board-card-title">Requests, needs action first</h2>')
-        out.append('<ul class="board-cards" aria-labelledby="board-card-title" role="list">')
-        out.extend(_board_card(cells) for cells in shown)
-        out.append("</ul>")
-        out.append('<table class="board-table"><caption>Requests, needs action first</caption><thead><tr>%s</tr></thead><tbody>' % "".join(
-            '<th scope="col">%s</th>' % esc(h) for h in shown[0]))
-        for cells in shown:
-            out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells.values()))
-        out.append("</tbody></table>")
-    return "\n".join(out + ["</main></body></html>"]) + "\n"
+        waiting = sum(1 for r in open_rows if r["owner"] == "agency")
+        return ('<section class="task"><h2>Nothing needs you</h2><p>%s for an answer.</p></section>'
+                % esc(_count(waiting, "request waits", "requests wait")))
+    return '<section class="task"><h2>%s</h2><p>%s</p><a class="task-primary" href="%s">Open %s</a></section>' % (
+        esc(label), esc(text), esc(_agency_href(top)), esc(_name(top)))
 
 
-AGENCY_STYLE = """
-.agency-links{display:flex;flex-wrap:wrap;column-gap:1.2rem}
-.agency-links a{display:inline-flex;align-items:center;font-weight:600}
+ROWS_STYLE = """
 .requests>details>summary{display:grid;grid-template-columns:1fr auto;align-items:center;gap:.12rem .65rem;
     padding:.85rem 0;list-style:none}
 .requests>details>summary::-webkit-details-marker{display:none}
@@ -408,6 +447,60 @@ AGENCY_STYLE = """
 .requests summary span{grid-column:1;font-size:.92rem;font-weight:500;color:var(--muted)}
 .requests summary .overdue{font-weight:650}
 .requests>details>section{padding:0 0 1rem}
+"""
+BOARD_STYLE = ROWS_STYLE + """
+.board-filters{display:flex;flex-wrap:wrap;gap:.35rem;margin:1rem 0}
+.board-filters a,.board-filters strong{display:inline-flex;align-items:center;min-height:44px;padding:.35rem .8rem;
+    border:1px solid var(--line);border-radius:999px;margin:0;font-weight:600;text-decoration:none}
+.board-filters strong{background:var(--ink);color:var(--cream)}
+.counts{font-weight:650}
+.requests dl{display:grid;grid-template-columns:minmax(0,9rem) minmax(0,1fr);gap:.25rem .75rem;margin:0 0 .5rem}
+.requests dt{color:var(--muted)}.requests dd{margin:0}
+"""
+
+
+def render_board(model, today, which="all"):
+    out = [console_layout.start("Agencies", "Agencies", task=True, page_style=BOARD_STYLE), "<h1>Agencies</h1>",
+           '<p class="purpose">See which offices owe you records, and open the one that needs you.</p>']
+    missing, notes = _missing_notes(model)
+    if model["timeline"]["state"] != "ok":
+        out.append('<p class="diag" role="status">We could not load the request list, so no requests are shown.</p>')
+    else:
+        rows = board_rows(model, today)
+        c = counters(model, rows, today)
+        out.append(_board_task(rows))
+        links = c["links_expiring_14d"]
+        counts = [_count(c["requests"], "request", "requests"), "%d past due" % c["overdue"]]
+        if c["drafts_pending"]:
+            counts.append(_count(c["drafts_pending"], "draft to review", "drafts to review"))
+        if links is None:
+            counts.append("download links not known")
+        elif links:
+            counts.append(_count(links, "download link ends", "download links end") + " within %d days" % EXPIRING_DAYS)
+        out.append('<p class="counts" role="status">%s</p>' % esc(" · ".join(counts)))
+        if missing:
+            out.append('<p class="diag" role="status">We could not load %s, so some numbers show as not known.</p>'
+                       % esc(", ".join(missing)))
+        out.append('<nav class="board-filters" aria-label="Show">%s</nav>' % " ".join(
+            ('<strong aria-current="page">%s</strong>' % esc(t)) if k == which else
+            '<a href="/board?filter=%s">%s</a>' % (k, esc(t)) for k, t in FILTERS.items()))
+        shown = [r for r in rows if keep(r, which)]
+        if not shown:
+            out.append("<p>No requests to show here.</p>")
+        else:
+            out.append('<section class="task-list requests"><h2>Requests</h2>')
+            out.extend(_board_item(r) for r in shown)
+            out.append("</section>")
+    out.append(console_layout.run_details("<p>Run %s. %s Nothing is fetched, sent or published.</p><p>%s</p>%s%s" % (
+        esc(model["run_id"]), esc(LABEL), esc(_legend(model)), "".join(_campaign_note(model)),
+        "".join("<p>%s</p>" % esc(note) for note in notes))))
+    return "\n".join(out + ["</main></body></html>"]) + "\n"
+
+
+AGENCY_STYLE = """
+.agency-links{display:flex;flex-wrap:wrap;column-gap:1.2rem}
+.agency-links a{display:inline-flex;align-items:center;font-weight:600}
+""" + ROWS_STYLE + """
 .requests section details{border-block-start:1px solid var(--line);font-size:.93rem}
 .requests section details[open]{padding-bottom:.75rem}
 .requests .events{padding:0;list-style:none}

@@ -2,6 +2,7 @@
 import json
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
 from campaign_tool.records import console_board as cb
@@ -43,20 +44,24 @@ class BoardClockShapeTests(unittest.TestCase):
                 self.assertNotIn("Requests, needs action first", page)
 
     def test_known_and_unrecognized_string_bases_keep_their_badges(self):
-        # Keep known labels and the UNKNOWN fallback rather than imposing a closed vocabulary.
-        for basis, badge in (("recorded_receipt", "DATED"), ("submission_proxy", "INFERRED"),
-                             ("synthetic_future_basis", "UNKNOWN")):
+        # Keep known labels and the not-known fallback rather than imposing a closed vocabulary.
+        due = date.fromisoformat(self.due).strftime("%b %d, %Y")
+        for basis, words in (("recorded_receipt", "counted from the day they got it"),
+                             ("submission_proxy", "estimated from the day we sent it"),
+                             ("synthetic_future_basis", "start date not known")):
             with self.subTest(basis=basis):
                 self.request["clocks"]["basis"] = basis
                 model, page = self.load_and_render()
                 self.assertEqual(model["timeline"]["state"], "ok")
-                self.assertIn(f"<td>{self.due} ({badge})</td>", page)
+                self.assertIn(f"<dt>Answer due</dt><dd>{due} ({words})</dd>", page)
+                self.assertNotIn(basis, page.split('class="run-details"', 1)[0])
 
     def test_null_and_omitted_basis_keep_the_fallback(self):
         # Legacy rows with an optional basis still render a due date.
+        due = date.fromisoformat(self.due).strftime("%b %d, %Y")
         for clocks in ({"due": self.due, "basis": None}, {"due": self.due}):
             with self.subTest(clocks=clocks):
                 self.request["clocks"] = clocks
                 model, page = self.load_and_render()
                 self.assertEqual(model["timeline"]["state"], "ok")
-                self.assertIn(f"<td>{self.due} (UNKNOWN)</td>", page)
+                self.assertIn(f"<dt>Answer due</dt><dd>{due} (start date not known)</dd>", page)
