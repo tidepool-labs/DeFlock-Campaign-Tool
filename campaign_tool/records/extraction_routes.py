@@ -13,9 +13,14 @@ import subprocess
 import sys
 import tempfile
 import time
-from .intake import folder
-from .extract import ocr as page_ocr
-from .extract import vision as page_vision
+
+# The isolated child runs this file from its own output directory. Import
+# the project alongside the script independently of the caller's directory.
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from campaign_tool.records.intake import folder
+from campaign_tool.records.extract import ocr as page_ocr
+from campaign_tool.records.extract import vision as page_vision
 
 VERSION = 'format-routes-1'
 SUPPORTED = {'pdf','eml','csv','tsv','docx','xlsx','zip','txt','md','json','jsonl','xml','html','htm','log','rst','yaml','yml'}
@@ -105,7 +110,7 @@ def image_pdf_wrapper(raw):
 
 
 def _msg(source,raw,root):
-    from .intake import mail_wire
+    from campaign_tool.records.intake import mail_wire
     plan=mail_wire.prepare(raw,"msg",max_total_bytes=min(folder.LIMITS["expanded_bytes"],512*1024**2),
                            max_parts=min(1000,folder.LIMITS["members"]),
                            max_captures=min(100,folder.LIMITS["members"]),max_depth=min(32,folder.LIMITS["depth"]))
@@ -234,7 +239,7 @@ def vision_entries(results):
              'engine':r['summary']['vision']['engine'],'base_receipt_id':r['summary']['receipt_id']}
             for page,r in sorted(results.items()) if r['summary'].get('vision') is not None]
 
-def _child(source,sha,form,dest,root,wrap_image=False):
+def _child(source,sha,form,dest,root,wrap_image=False,*,limits=None):
     if form in IMAGES or form=='msg':
         raw=_capture(source,sha)
         if form in IMAGES:
@@ -259,6 +264,8 @@ def _child(source,sha,form,dest,root,wrap_image=False):
         metadata={'stage':'partial' if issues else 'complete','counts':{'units':len(units)},
                   'issues':issues,'children':children,'parser':parser,'parser_version':version,
                   'artifacts':{'units.jsonl':hashlib.sha256((dest/'units.jsonl').read_bytes()).hexdigest()},**derived}
+        if limits is not None:
+            metadata["effective_limits"] = limits
         if derived:
             metadata['stage']='partial'
             metadata['counts']['pages_expected']=1
@@ -269,7 +276,7 @@ def _child(source,sha,form,dest,root,wrap_image=False):
                                    'extract-msg':version,'olefile':_version('olefile')})
         _write(dest/'digest.json',metadata)
     else:
-        folder.worker(Path(source),sha,form,dest,root,dict(folder.LIMITS),0)
+        folder.worker(Path(source),sha,form,dest,root,limits if limits is not None else dict(folder.LIMITS),0)
         metadata=json.loads((dest/'digest.json').read_text())
         dependency={'pdf':'pypdf','xlsx':'openpyxl'}.get(form)
         metadata['parser_components']={'intake':folder.VERSION+'/'+folder.ENGINE_REVISION}
@@ -279,9 +286,13 @@ def _child(source,sha,form,dest,root,wrap_image=False):
         with folder.private_file(dest/'digest.json') as stream:
             stream.write(json.dumps(metadata,sort_keys=True,ensure_ascii=True)+'\n')
 
-def run_bounded(args,timeout):
+def run_bounded(args, timeout, *, workdir):
     """Private diagnostics are discarded; timeout terminates the whole child group."""
-    proc=subprocess.Popen(args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+    proc = subprocess.Popen(
+        args, cwd=workdir, env={"TMPDIR": str(workdir)}, close_fds=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
     try:
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -471,10 +482,13 @@ def extract(source,expected_sha,output_root,form=None,timeout=180,ocr_output_roo
     if form not in SUPPORTED|IMAGES|{'msg'}:
         result['issues']=[{'code':'decoder_needed','owner':'runtime'}]
     else:
-        args=[sys.executable,'-B','-m',__name__,'_worker',str(pinned),expected_sha,form,str(dest),str(run)]
+        args = [
+            sys.executable, "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()),
+            "_worker", str(pinned), expected_sha, form, str(dest), str(run), "--timeout", str(timeout),
+        ]
         if form in IMAGES and ocr_config is not None:args.append('wrap-image')
         try:
-            child=run_bounded(args,timeout)
+            child=run_bounded(args, timeout, workdir=dest)
             if child.returncode:
                 result['issues']=[{'code':'decoder_unavailable_or_failed','owner':'runtime','exit_code':child.returncode}]
                 if form in IMAGES and (dest/'failure.json').is_file():
@@ -502,7 +516,7 @@ def extract(source,expected_sha,output_root,form=None,timeout=180,ocr_output_roo
     return result
 
 def _run_image_ocr(result,run,metadata,config,attempt_id,timeout,page_timeout,vision_timeout,budget,started,clock,runner):
-    from .extraction_ledger import store_blob,private_dir,read_file
+    from campaign_tool.records.extraction_ledger import store_blob,private_dir,read_file
     record=metadata['derived'];pdf=read_file(run/'wrapped.pdf',MAX_UNIT_BYTES)
     intake=config['root']/'derived-pdf-v1';intake.mkdir(mode=0o700,exist_ok=True);private_dir(intake)
     blobs=intake/'blobs';blobs.mkdir(mode=0o700,exist_ok=True);private_dir(blobs)
@@ -565,14 +579,31 @@ def _run_page_ocr(result,run,raw,expected_sha,metadata,config,attempt_id,limits,
     blocked=[page for page,p in sorted(effective.items()) if p['status']=='blocked']
     if blocked:result['issues'].append({'code':'ocr_pages_blocked','owner':'runtime','pages':blocked})
 
+def _worker(source, sha, form, dest, root, *options):
+    """Apply the parent's timeout and the native file ceiling before decoding."""
+    import resource
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--timeout", type=int, default=folder.LIMITS["seconds"])
+    parser.add_argument("wrapper", nargs="?", choices=("wrap-image",))
+    args = parser.parse_args(options)
+    if not 1 <= args.timeout <= 600:
+        raise ValueError("timeout bound")
+    os.umask(0o077)
+    memory = folder.apply_resource_limit(resource.RLIMIT_AS, folder.LIMITS["memory_bytes"])
+    # Native output files have a tighter ceiling than ordinary intake members.
+    # The shared policy preserves this and any still lower inherited limits.
+    folder.apply_resource_limit(resource.RLIMIT_FSIZE, MAX_UNIT_BYTES)
+    limits = folder.parser_process_limits(
+        form, dict(folder.LIMITS, seconds=args.timeout, memory_bytes=memory), apply=True,
+    )
+    _child(source, sha, form, Path(dest), Path(root), args.wrapper == "wrap-image", limits=limits)
+
+
 def main():
     if len(sys.argv)>1 and sys.argv[1]=='_worker':
-        import resource
-        folder.apply_resource_limit(resource.RLIMIT_AS, folder.LIMITS['memory_bytes'])
-        folder.apply_resource_limit(resource.RLIMIT_FSIZE, MAX_UNIT_BYTES)
-        folder.apply_resource_limit(resource.RLIMIT_NPROC, folder.PARSER_NPROC)
-        os.umask(0o077)
-        _child(sys.argv[2],sys.argv[3],sys.argv[4],Path(sys.argv[5]),Path(sys.argv[6]),len(sys.argv)>7);return
+        _worker(*sys.argv[2:])
+        return
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--source',required=True);p.add_argument('--sha256',required=True);p.add_argument('--output-root',required=True);p.add_argument('--format')
     p.add_argument('--ocr-output-root',help='private per-page OCR receipt root; enables OCR of non-ok PDF pages')
