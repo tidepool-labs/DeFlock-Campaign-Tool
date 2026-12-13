@@ -89,8 +89,9 @@ billable usage from job wall time or claim pending/skipped checks are green test
 
 Existing workflows also run nightly at 07:17 UTC. Full source coverage runs on
 Python 3.11–3.13 through the offline owner plus the existing integration owners;
-the offline owner runs it as two disjoint `full (<python>, <shard>)` jobs per
-Python, and each `offline (<python>)` check fails unless every full shard
+the offline owner runs it as five disjoint `full (<python>, <shard>)` jobs per
+Python (three until AGE-4166; a PR waits for the slowest shard), and each
+`offline (<python>)` check fails unless every full shard
 succeeded (one 4-CPU job took 20–35 minutes and hit its 35-minute timeout);
 native MSG, runner and campaign installation keep their existing 3.12-only
 specialized environments. Container builds, source-bound records wheel builds,
@@ -110,7 +111,7 @@ in place, including their deliberately separate scanner implementations.
 `strategy.max-parallel: 5` / `6` (CI-DF-FANOUT-1, 2026-11-16; was 1, which queued
 PR legs ~50 min). Each leg is its own hosted VM, so at most two source-test
 **executor children per leg** are live at once; AUDINV-FIX-144 bounds per-VM I/O
-and does not require serial legs. All five PR shards and all two-shard ×
+and does not require serial legs. All five PR shards and all five-shard ×
 three-Python full entries remain and now run in parallel. Parent SERIAL tests run only
 after children finish. Nested subprocesses deliberately launched by individual
 tests are outside this executor-child bound. The selector's general jobs API,
