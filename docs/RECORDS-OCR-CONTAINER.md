@@ -30,7 +30,7 @@ Files in `container/flock-ocr/`:
 | tesseract-ocr / -eng / -osd | 5.3.0-2 / 1:4.1.0-2 | Per-page OCR (`docs/RECORDS-OCR.md`) |
 | poppler-utils | 22.12.0-2+deb12u3 | `pdftoppm` rasterising, `pdftotext` |
 | qpdf, libqpdf29 | 11.3.0-1+deb12u1 | Structural PDF checks (`qpdf --version`) |
-| ocrmypdf, python3-pikepdf, ghostscript | 14.0.1+dfsg1-1, 6.0.0+dfsg-1+b2, 10.0.0~dfsg-11+deb12u8 | Operator acceptance check only; the engine no longer calls OCRmyPDF |
+| ocrmypdf, python3-pikepdf, ghostscript | 14.0.1+dfsg1-1, 6.0.0+dfsg-1+b2, 10.0.0~dfsg-11+deb12u9 | OCR stage tier 1 (`ocr_stage.OcrmypdfBackend`); OCRmyPDF 14 rasterizes pages with Ghostscript |
 | python3-venv | 3.11.2-1+b1 | Isolated engine venv |
 | pypdf, openpyxl, et_xmlfile | `requirements.lock` (sha256) | Parser bundle; versions must equal `requirements-runner.txt` |
 | campaign_tool wheel | `pins.json` `engine.commit` de3563f2854f9b5b7633356632774800684e38b9 and `engine.manifest_sha256` 42573a28...2932 | Built by `build_wheel.py` with setuptools==84.0.0 and wheel==0.48.0 (`requirements-build.txt`) |
@@ -42,6 +42,15 @@ apt source. When Debian publishes a newer `+deb12uN` update, the old version
 leaves the mirror and the build fails closed. Update `pins.json` and the
 Dockerfile together in a reviewed PR; never drop a pin. Installed pins are
 `apt-mark hold`.
+
+ghostscript moved from `+deb12u8` to `+deb12u9` on 2026-12-13 for
+[DLA-4914-1](https://security-tracker.debian.org/tracker/DLA-4914-1) (four
+CVEs, including the crafted-PDF JPEG 2000 heap overflow CVE-2026-39919).
+`ghostscript` depends on the same exact `libgs10` version, so update the pin
+rather than holding either package back. `ocr_stage.OcrmypdfBackend` runs
+OCRmyPDF on queued documents, and OCRmyPDF 14 rasterizes their pages with
+Ghostscript, so Ghostscript reads untrusted PDF content in this image.
+`tests/test_flock_ocr_container.py` keeps the pin at or above that release.
 
 ### Wheel provenance
 
