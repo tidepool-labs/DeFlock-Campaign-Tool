@@ -442,11 +442,14 @@ def _header(receipt, name):
     return ""
 
 
-def _to_and_subject(receipt):
-    """(recipient addresses, subject) as the mailbox stored them; None when either is missing."""
-    to = frozenset(a.casefold() for _, a in getaddresses([_header(receipt, "to")]) if _ADDR.fullmatch(a))
+def _recipients_and_subject(receipt):
+    """(To, Cc and Bcc address sets, subject) as the mailbox stored them; None without a To address or subject.
+    Each header is compared on its own, so an added, dropped or moved Cc/Bcc address is a different message."""
+    def addresses(name):
+        return frozenset(a.casefold() for _, a in getaddresses([_header(receipt, name)]) if _ADDR.fullmatch(a))
+    to, cc, bcc = addresses("to"), addresses("cc"), addresses("bcc")
     subject = " ".join(_header(receipt, "subject").split()).casefold()
-    return (to, subject) if to and subject else None
+    return (to, cc, bcc, subject) if to and subject else None
 
 
 def _filed(receipt):
@@ -461,7 +464,7 @@ def sent_from_mail(project, rows):
     organizer sent from a mail program, read from the synced mail history. Reads only; writes and sends nothing.
 
     The draft we placed is found in the history by our own Message-ID. A Sent-folder copy filed after the placement
-    matches it when it keeps that Message-ID, or has exactly the same recipients and subject (mail programs give a
+    matches it when it keeps that Message-ID, or has exactly the same To, Cc, Bcc and subject (mail programs give a
     sent message a new Message-ID). A Sent copy that matches more than one draft marks none of them. Missing or
     unreadable history leaves the rows unchanged."""
     receipts = _receipts(project)
@@ -473,7 +476,7 @@ def sent_from_mail(project, rows):
     for r in receipts:
         if not r["folder"].lower().startswith("sent"):
             for mid in _MSGID.findall(_header(r, "message-id")):
-                ours.setdefault(mid, set()).add(_to_and_subject(r))
+                ours.setdefault(mid, set()).add(_recipients_and_subject(r))
     claims = {}
     for index, row in enumerate(rows):
         mid = row.get("message_id")
@@ -486,7 +489,7 @@ def sent_from_mail(project, rows):
         keys = ours.get(mid, set()) - {None}
         for receipt, at in sent:
             if at >= placed_at and (mid in _MSGID.findall(_header(receipt, "message-id"))
-                                    or (len(keys) == 1 and _to_and_subject(receipt) in keys)):
+                                    or (len(keys) == 1 and _recipients_and_subject(receipt) in keys)):
                 claims.setdefault((receipt["folder"], str(receipt.get("uid"))), []).append((index, receipt, at))
     found = {}
     for matches in claims.values():

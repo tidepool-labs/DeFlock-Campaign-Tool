@@ -615,17 +615,24 @@ def _mailbox_cell(model, d):
         return "<dt>Mailbox</dt><dd>Placement state unavailable: %s</dd>" % esc(mb.get("code", "unknown"))
     mine = {r["revision"]: r for r in mb["rows"] if r["queue_id"] == d["id"]}
     now = mine.get(d["revision"])
+    sent = {rev: mail_drafts.sent_note(r) for rev, r in mine.items() if mail_drafts.sent_note(r)}
+    sent_lines = ["Revision %s: %s" % (esc(rev), esc(note)) for rev, note in sorted(sent.items())]
     if d["status"] != "approved":
-        earlier = [r for r in mine.values() if r["state"] in ("placed", "found_existing")]
-        if not earlier:
+        earlier = [r for r in mine.values() if r["state"] in ("placed", "found_existing") and r["revision"] not in sent]
+        if not earlier and not sent:
             return ""
-        return ("<dt>Mailbox</dt><dd>Earlier revision %s is in Drafts; the edited text is not placed until it is "
-                "approved. Draft only. Nothing has been sent.</dd>" % esc(max(r["revision"] for r in earlier)))
+        lines = ["Earlier revision %s is in Drafts; the edited text is not placed until it is approved."
+                 % esc(max(r["revision"] for r in earlier))] if earlier else []
+        lines += sent_lines or ["Draft only. Nothing has been sent."]
+        return "<dt>Mailbox</dt><dd>%s</dd>" % "<br>".join(lines)
     lines = []
     if now is None:
         lines.append("Not placed yet")
     elif now["state"] == "failed":
         lines.append("Placement failed: %s" % esc(now.get("code", "unknown")))
+    elif d["revision"] in sent:
+        mid = str(now.get("message_id") or "")
+        lines.append("Message-ID <code>%s</code>" % esc(mid))
     else:
         mid = str(now.get("message_id") or "")
         lines.append("In Drafts (%s)" % ("threaded" if now.get("threaded")
@@ -636,7 +643,7 @@ def _mailbox_cell(model, d):
     for r in sorted(mine.values(), key=lambda r: r["revision"]):
         if r["state"] == "superseded":
             lines.append("Revision %s superseded by revision %s" % (esc(r["revision"]), esc(r.get("superseded_by"))))
-    lines.append(esc(mail_drafts.sent_note(now)) if mail_drafts.sent_note(now) else "Draft only. Nothing has been sent.")
+    lines += sent_lines or ["Draft only. Nothing has been sent."]
     return "<dt>Mailbox</dt><dd>%s</dd>" % "<br>".join(lines)
 
 

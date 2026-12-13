@@ -29,8 +29,10 @@ class SentFromMail(unittest.TestCase):
         self.receipts.mkdir(parents=True)
 
     def receipt(self, name, folder, uid, *, to=TO, subject=SUBJECT, message_id=None,
-                internaldate="13-Dec-2026 08:09:28 -0800"):
+                internaldate="13-Dec-2026 08:09:28 -0800", cc=None):
         headers = {"To": [to], "Subject": [subject], "Message-ID": [message_id or "<%s-%d@mail.example>" % (folder, uid)]}
+        if cc:
+            headers["Cc"] = [cc]
         Path(self.receipts, name + ".json").write_text(json.dumps(
             {"folder": folder, "uid": uid, "internaldate": internaldate, "headers": headers}))
 
@@ -50,6 +52,8 @@ class SentFromMail(unittest.TestCase):
             "sent before the placement (an older letter)": dict(internaldate="12-Dec-2026 14:00:00 -0800"),
             "another office at the same agency domain": dict(to="clerk@agency.example"),
             "another subject": dict(subject="Re: " + SUBJECT),
+            "an added Cc": dict(cc="counsel@agency.example"),
+            "the To address moved to Cc": dict(to="clerk@agency.example", cc=TO),
             "no filing time": dict(internaldate=None),
         }
         for label, sent in cases.items():
@@ -59,6 +63,39 @@ class SentFromMail(unittest.TestCase):
                 self.drafts_copy()
                 self.receipt("sent-65", "Sent", 65, **sent)
                 self.assertNotIn("sent_from_mail", md.sent_from_mail(self.project, [row()])[0])
+
+    def test_same_cc_matches(self):
+        self.drafts_copy(cc="Counsel <counsel@agency.example>")
+        self.receipt("sent-65", "Sent", 65, cc="COUNSEL@agency.example")
+        self.assertEqual(md.sent_from_mail(self.project, [row()])[0]["sent_from_mail"]["uid"], 65)
+
+    def test_a_different_cc_copy_beside_the_real_one_is_ignored_in_either_order(self):
+        for first, second in (("a", "b"), ("b", "a")):
+            with self.subTest(first=first):
+                for name in os.listdir(self.receipts):
+                    os.unlink(Path(self.receipts, name))
+                self.drafts_copy()
+                self.receipt(first + "-sent-64", "Sent", 64, cc="counsel@agency.example")
+                self.receipt(second + "-sent-65", "Sent", 65, internaldate="13-Dec-2026 08:10:00 -0800")
+                self.assertEqual(md.sent_from_mail(self.project, [row()])[0]["sent_from_mail"]["uid"], 65)
+
+    def test_mailbox_cell_never_says_drafts_or_unsent_for_a_sent_copy(self):
+        sent = dict(row(revision=2), sent_from_mail={"folder": "Sent", "uid": 65, "at": "2026-12-13T16:09:28Z"})
+        model = {"mail_drafts": {"state": "ok", "rows": [sent]}}
+        draft = {"id": "q" * 64, "revision": 2, "status": "approved"}
+        cell = admin_panel._mailbox_cell(model, draft)
+        self.assertIn("Revision 2: Sent from your mail on Dec 13, 2026 at 8:09 AM.", cell)
+        self.assertNotIn("In Drafts", cell)
+        self.assertNotIn("Nothing has been sent", cell)
+        edited = dict(draft, revision=3, status="pending")
+        cell = admin_panel._mailbox_cell(model, edited)
+        self.assertIn("Revision 2: Sent from your mail on Dec 13, 2026 at 8:09 AM.", cell)
+        self.assertNotIn("in Drafts", cell)
+        self.assertNotIn("Nothing has been sent", cell)
+        unsent = {"mail_drafts": {"state": "ok", "rows": [row(revision=2)]}}
+        cell = admin_panel._mailbox_cell(unsent, edited)
+        self.assertIn("Earlier revision 2 is in Drafts", cell)
+        self.assertIn("Nothing has been sent", cell)
 
     def test_sent_copy_matching_two_drafts_marks_neither(self):
         other = "<rec-fedcba9876543210fedcba9876543210@campaign.example>"

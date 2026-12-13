@@ -261,7 +261,7 @@ there is no SMTP call in `campaign_tool/records/mail_drafts.py`. Sending is a se
 - A placed draft sent from the organizer's own mail program shows as "Sent from your mail on <date>" (console
   pages and the `mail-drafts.json` export carry `sent_from_mail` {folder, uid, at}). It is read from the synced
   `mail-history/receipts`, never written: a Sent-folder copy filed after the placement matches when it keeps our
-  Message-ID, or has exactly the recipients and subject of our own Drafts copy (found there by our Message-ID).
+  Message-ID, or has exactly the To, Cc, Bcc and subject of our own Drafts copy (found there by our Message-ID).
   A Sent copy that fits two drafts marks neither; no history leaves the draft shown as unsent.
 
 ## Records console: Approve and send
