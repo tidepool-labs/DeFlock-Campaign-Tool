@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from campaign_tool.records import console_findings as cf, console_page_findings as page, finding_review as fr
+from tests.records.test_console_copy import banned_words
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_findings import FindingConsole
 
@@ -116,8 +117,8 @@ class AllFindings(AnalysisRoot):
         self.assertEqual(status, 200)
         for claim in ("Waiting claim.", "Approved claim.", "Rejected claim.", "Deferred claim.", "<script>alert(1)</script>"):
             self.assertIn(claim, text)
-        for want in ("6 findings in every review state", "approved (human review complete): 1", "rejected by a human: 1",
-                     "review deferred (journal or trust anchor unavailable): 1", "waiting for a human review: 3",
+        for want in ("6 findings in every review state", "approved by you: 1", "rejected by you: 1",
+                     "on hold: the review record could not be read: 1", "waiting for your review: 3",
                      "held for another reason (EVIDENCE_SOURCE_UNKNOWN): 1", "no hold: 1", "N5", "alpha-pd", "topic of N2",
                      "record 020202020202, page 3", "record unknown, page unknown", "unknown"):
             self.assertIn(want, text)
@@ -145,7 +146,7 @@ class AllFindings(AnalysisRoot):
         with mock.patch.dict(ROWS, {"gamma-pd": OSError("unreadable agency")}):
             unfiltered = get_findings(self.root)[1]
             totals = r'<h2>By (?:review state|hold)</h2><ul>.*?</ul>'
-            row_pattern = r'<details><summary>.*?<p class="muted">Finding (N\d+)</p></section></details>'
+            row_pattern = r'<details><summary>.*?<p>Finding (N\d+) · agency .*?</section></details>'
             original_rows = {m[1]: m[0] for m in re.finditer(row_pattern, unfiltered)}
             for state, ids in (("unreviewed", ["N1", "N5", "N6"]), ("approved", ["N2"]),
                                ("rejected", ["N3"]), ("deferred", ["N4"])):
@@ -199,7 +200,42 @@ class AllFindings(AnalysisRoot):
         self.assertNotIn('class="task-primary"', body)
         self.assertNotIn("review it", body)
         self.assertIn("Records cited: record 0a0a0a0a0a0a, page 1 (cited 6 times)</p>", body)
+        self.assertIn("Based on 1 page of records.", body)
         self.assertEqual(body.count("record 0a0a0a0a0a0a"), 1)
+
+    def test_review_page_opens_one_undecided_finding_and_counts_only_those(self):
+        # One decision at a time: the first finding without a saved decision is open; every other one is folded.
+        # A finding G already decided is neither counted nor offered first, whatever its position.
+        doc = cf.load(self.root)
+        self.assertEqual([r["finding_id"] for r in doc["rows"]], ["N1", "N6"])
+        keys = {r["finding_id"]: (r["agency"] + ":" + r["finding_id"], r["finding_sha256"]) for r in doc["rows"]}
+        task = r'<section class="task"><h2>([^<]+)</h2><p>([^<]+)</p>'
+        for decided, open_one in (("N1", "N6"), ("N6", "N1")):
+            with self.subTest(decided=decided):
+                body = cf.render_body(doc, "token", frozenset({keys[decided]}))
+                self.assertEqual(re.findall(task, body), [("Next for you", "1 finding waits for your review.")])
+                top = body.split('<details class="later">')[0]  # what is open before any folded finding
+                self.assertEqual(top.count('<section class="draft">'), 1 if open_one == "N1" else 0)
+                self.assertEqual(body.count('<details class="later">'), 1)
+                folded = re.findall(r'<details class="later"><summary>([^<]+)</summary>', body)
+                self.assertEqual(len(folded), 1)
+                self.assertTrue(folded[0].endswith(" · decision saved"), folded)  # the decided one is the folded one
+                self.assertEqual(body.count('action="/findings/review/approve"'), 1)  # only the undecided one has forms
+        body = cf.render_body(doc, "token", frozenset(keys.values()))
+        self.assertEqual(re.findall(task, body), [("Nothing to review",
+                                                    "Your decisions are saved. Nothing else waits for you.")])
+        self.assertNotIn("<form", body)
+        # Terra RETURN on #2276: with an unreadable agency the same saved decisions never mean nothing else waits
+        partial = {**doc, "broken": 1}
+        more = " Some agencies could not be read; findings there may still wait."
+        self.assertEqual(re.findall(task, cf.render_body(partial, "token", frozenset(keys.values()))), [(
+            "Nothing to review", "Your decisions on the findings we could read are saved." + more)])
+        self.assertEqual(re.findall(task, cf.render_body(partial, "token", frozenset({keys["N1"]}))), [(
+            "Next for you", "1 finding waits for your review." + more)])
+        body = cf.render_body(doc, "token")
+        self.assertEqual(re.findall(task, body), [("Next for you", "2 findings wait for your review.")])
+        self.assertEqual(re.findall(r'<details class="later"><summary>([^<]+)</summary>', body),
+                         ["Beta sheriff: Topic of N6"])
 
     def test_a_decided_finding_no_longer_counts_as_waiting(self):
         # #2273 RETURN: a finding G already decided (saved, applied at the next tick) has no form on the review page,
@@ -223,7 +259,7 @@ class AllFindings(AnalysisRoot):
                 self.assertEqual(re.findall(task, body), [("Next for you", "1 finding waits for your review.")])
                 self.assertEqual(body.count('class="task-primary"'), 1)
                 rows = dict((m[1], m[0]) for m in re.finditer(
-                    r'<details><summary>.*?<p class="muted">Finding (N\d+)</p></section></details>', body))
+                    r'<details><summary>.*?<p>Finding (N\d+) · .*?</section></details>', body))
                 self.assertIn(page.DECIDED, rows[decided])
                 self.assertNotIn("review it", rows[decided])
                 self.assertIn('<a href="/findings/review">review it</a>', rows[waiting])
@@ -254,7 +290,7 @@ class SourceStates(AnalysisRoot):
         status, body = get_findings(removed)  # a configured root that cannot be read is not 'no findings'
         self.assertIn("finding_inputs_unavailable", body)
         self.assertIn("not an empty list", body)
-        self.assertNotIn("holds no findings", body)
+        self.assertNotIn("no findings yet", body)
         self.assertEqual(cf.load_all(removed), {"state": "unavailable", "code": "finding_inputs_unavailable"})
         with mock.patch.object(Path, "glob", side_effect=OSError):  # glob failing is unavailable too
             self.assertEqual(cf.load_all(self.root)["state"], "unavailable")
@@ -270,7 +306,7 @@ class SourceStates(AnalysisRoot):
     def test_a_valid_root_with_no_agency_files_is_empty_not_unavailable(self):
         empty = tempfile.mkdtemp(dir=self.root)
         self.assertEqual(cf.load_all(empty), {"state": "ok", "rows": [], "broken": 0})
-        self.assertIn("holds no findings", get_findings(empty)[1])
+        self.assertIn("There are no findings yet.", get_findings(empty)[1])
 
     def test_a_real_broken_agency_file_is_unavailable_through_the_real_reader(self):
         with mock.patch.object(fr, "list_findings", REAL), tempfile.TemporaryDirectory() as tmp:  # the genuine reader, an unparsable config
@@ -287,7 +323,7 @@ class SourceStates(AnalysisRoot):
             status, body = get_findings(self.root, path)
             # A selection with no readable matches must not hide that other findings exist or that an agency failed.
             self.assertEqual(status, 200)
-            self.assertIn("No readable findings match this review state", body)
+            self.assertIn("No findings to show here.", body)
             self.assertIn("2 findings in every review state", body)
             self.assertIn("1 agency review could not be read", body)
             self.assertNotIn("<table", body)
@@ -295,7 +331,7 @@ class SourceStates(AnalysisRoot):
                 unavailable = get_findings(self.root, path)[1]
             # A filter must not turn total input failure into a successful zero-match view.
             self.assertIn("not an empty list", unavailable)
-            self.assertNotIn("No readable findings match", unavailable)
+            self.assertNotIn("No findings to show here", unavailable)
 
     def test_invalid_findings_queries_are_refused_before_loading(self):
         # Catch first/last-wins, blank-as-default or accepted foreign parameters, without loading on a bad query.
@@ -313,9 +349,10 @@ class RealConsole(FindingConsole):
         review = self.get("/findings/review")
         body = self.get("/findings")
         text = html.unescape(body)
-        for want in (self.slug, "N1", self.frow()["claim"], "4 findings in every review state", "waiting for a human review: 4",
+        for want in (self.slug, "N1", self.frow()["claim"], "4 findings in every review state", "waiting for your review: 4",
                      "record %s, page 2" % self.o.digest[:12], "review required; not publishable", 'href="/findings/review"'):
             self.assertIn(want, text)
+        self.assertEqual(banned_words(body), [])  # agency keys, topics, record ids and codes stay out of plain view
         self.assertIn('href="/findings"', self.get("/"))  # the registered navigation link
         self.assertNotIn("<form", body)
         self.assertNotIn("<textarea", body)

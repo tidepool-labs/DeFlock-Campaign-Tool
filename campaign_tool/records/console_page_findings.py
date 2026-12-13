@@ -16,13 +16,15 @@ PATHS = ("/findings",)
 NAV = ("Findings", 50)
 CLAIM_CHARS, MAX_FACTS = 200, 20
 NOT_PUBLISHABLE = "review required; not publishable"
+APPROVED_NOTICE = "review complete; publication is a separate approval"
 DECIDED = "your decision is saved and shows after the next update"
 NOT_CONFIGURED = "findings: not configured on this console"
-STATES = {"unreviewed": "waiting for a human review", "approved": "approved (human review complete)",
-          "rejected": "rejected by a human", "deferred": "review deferred (journal or trust anchor unavailable)"}
-HOLDS = {None: "no hold", "FINDING_UNREVIEWED": "waiting for a human review", "FINDING_REJECTED": "rejected by a human",
-         "FINDING_REVIEW_DEFERRED": "review deferred (journal or trust anchor unavailable)",
-         "EVIDENCE_FINDING_MISSING": "the finding row is missing from the analysis"}
+STATES = {"unreviewed": "waiting for your review", "approved": "approved by you",
+          "rejected": "rejected by you", "deferred": "on hold: the review record could not be read"}
+FILTER_WORDS = {"unreviewed": "Waiting", "approved": "Approved", "rejected": "Rejected", "deferred": "On hold"}
+HOLDS = {None: "no hold", "FINDING_UNREVIEWED": "waiting for your review", "FINDING_REJECTED": "rejected by you",
+         "FINDING_REVIEW_DEFERRED": "on hold: the review record could not be read",
+         "EVIDENCE_FINDING_MISSING": "the finding is missing from the records check"}
 _HEX64, _HEX64_FOUND = re.compile(r"[0-9a-f]{64}"), re.compile(r"(?i)[0-9a-f]{64}")
 _PATH = re.compile(r"(?<![\w:])/(?:[\w.~@+-]+/)+[\w.~@+-]*|\b[A-Za-z]:\\\S*|(?<![\w:/])~/\S*")
 _CODE = re.compile(r"[A-Z][A-Z0-9_]{0,59}")
@@ -57,12 +59,12 @@ def _state(row):
 
 
 def _hold(row):
-    """(hold key for counting, plain words)."""
+    """(hold key for counting, plain words); a code the page does not know stays out of the words."""
     code = row.get("hold_code")
     if code is None or (isinstance(code, str) and code in HOLDS):
         return code, HOLDS[code]
     if isinstance(code, str) and _CODE.fullmatch(code):
-        return code, "held for another reason (%s)" % code
+        return code, "held for another reason"
     return "unknown", "held for an unknown reason"
 
 
@@ -103,7 +105,7 @@ def _row(row, held=frozenset()):
     """One finding, collapsed to agency, topic and review state; the claim and its sources open on demand."""
     agency = row.get("agency") if isinstance(row.get("agency"), str) and ac.SLUG.fullmatch(row["agency"]) else None
     state = _state(row)
-    notice = "review complete; publication is a separate approval" if state == "approved" else NOT_PUBLISHABLE
+    notice = APPROVED_NOTICE if state == "approved" else NOT_PUBLISHABLE
     if cf.reviewable(row) and _decided(row, held):
         notice = "%s · %s" % (esc(notice), esc(DECIDED))
     elif cf.reviewable(row):
@@ -111,14 +113,19 @@ def _row(row, held=frozenset()):
     else:
         notice = esc(notice)
     code, hold = _hold(row)
-    cited = _cited(_records(row))
+    records = _records(row)
+    facts = row.get("facts") if isinstance(row.get("facts"), list) else []
+    pages = len({(f.get("source_sha256"), str(f.get("page"))) for f in facts if isinstance(f, dict)})
     return ('<details><summary>%s · %s<span>%s</span></summary><section>'
-            '<p>%s</p><p class="muted">Records cited: %s</p>%s<p class="muted">%s</p>'
-            '<p class="muted">Finding %s</p></section></details>' % (
-                esc(agency or "unknown"), _text(row.get("topic"), 120), esc(STATES.get(state, "unknown")),
-                _text(row.get("claim"), CLAIM_CHARS), "; ".join(esc(r) for r in cited) or "none cited",
-                "" if code is None else '<p class="muted">Hold: %s</p>' % esc(hold), notice,
-                _text(row.get("finding_id"), 80)))
+            '<p>%s</p><p class="muted">%s</p>%s<p class="muted">%s</p>'
+            '<details class="tech"><summary>Technical details</summary><p>Finding %s · agency %s · topic %s</p>'
+            '<p>Records cited: %s</p></details></section></details>' % (
+                esc(console_layout.words(agency) or "Unknown agency"), console_layout.words(_text(row.get("topic"), 120)),
+                esc(STATES.get(state, "unknown")), _text(row.get("claim"), CLAIM_CHARS),
+                "Based on %d page%s of records." % (pages, "" if pages == 1 else "s") if pages else "No records cited.",
+                "" if code is None or hold == STATES.get(state) else '<p class="muted">%s</p>' % esc(hold.capitalize() + "."), notice,
+                _text(row.get("finding_id"), 80), esc(agency or "unknown"), _text(row.get("topic"), 120),
+                "; ".join(esc(r) for r in _cited(records)) or "none cited"))
 
 
 def _filter_links(selected_state):
@@ -126,7 +133,7 @@ def _filter_links(selected_state):
     for state in STATES:
         current = ' aria-current="page"' if state == selected_state else ""
         query = urllib.parse.urlencode({"state": state})
-        links.append('<a href="/findings?%s"%s>%s</a>' % (esc(query), current, esc(state.capitalize())))
+        links.append('<a href="/findings?%s"%s>%s</a>' % (esc(query), current, esc(FILTER_WORDS[state])))
     if selected_state is not None:
         links.append('<a href="/findings">Clear filter</a>')
     return '<nav class="finding-filter" aria-label="Finding state filter"><p>Show only: %s</p></nav>' % " · ".join(links)
@@ -139,35 +146,44 @@ def _next(rows, broken, held=frozenset(), pending_ok=True):
     When the saved decisions cannot be read, the count is not known and the box says so instead of guessing.
     """
     reviewable = [row for row in rows if cf.reviewable(row)]
+    more = " Some agencies could not be read; findings there may still wait." if broken else ""
     if not pending_ok and reviewable:
         return ('<section class="task"><h2>Next for you</h2><p>We could not check which findings you already decided. '
-                'Up to %d may wait for your review.</p><a class="task-primary" href="/findings/review">Review findings</a>'
-                '</section>' % len(reviewable))
+                'Up to %d%s may wait for your review.%s</p><a class="task-primary" href="/findings/review">Review findings</a>'
+                '</section>' % (len(reviewable), " of the findings we could read" if broken else "", more))
     waiting = sum(1 for row in reviewable if not _decided(row, held))
     if waiting:
-        return ('<section class="task"><h2>Next for you</h2><p>%d finding%s wait%s for your review.</p>'
+        return ('<section class="task"><h2>Next for you</h2><p>%d finding%s wait%s for your review.%s</p>'
                 '<a class="task-primary" href="/findings/review">Review findings</a></section>' % (
-                    waiting, "" if waiting == 1 else "s", "s" if waiting == 1 else ""))
-    action = "No readable finding waits for your review." if broken else "No finding waits for your review."
+                    waiting, "" if waiting == 1 else "s", "s" if waiting == 1 else "", more))
+    action = "No readable finding waits for your review." + more if broken else "No finding waits for your review."
     return '<section class="task"><h2>Nothing to review</h2><p>%s</p></section>' % action
+
+
+def _broken_line(broken):
+    return '<p class="diag" role="status">%s could not be read, so this list may be incomplete.</p>' % (
+        "1 agency" if broken == 1 else "%d agencies" % broken)
 
 
 def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True):
     out = ["<h1>All findings</h1>", '<p class="purpose">Check what the records show. Nothing here is published.</p>']
     if doc is None:
-        return "".join(out) + '<p class="diag" role="status">%s.</p>' % esc(NOT_CONFIGURED)
+        return "".join(out) + ('<p class="diag" role="status">This page is not set up yet. Ask the operator to connect '
+                               'the findings folder.</p>') + console_layout.run_details("<p>%s.</p>" % esc(NOT_CONFIGURED))
     if doc["state"] != "ok":
-        return "".join(out) + console_layout.sources_banner(
-            [], ["Findings: unavailable (%s). Nothing is listed; this is not an empty list." % doc["code"]])
+        return "".join(out) + ('<p class="diag" role="status">We could not read the findings, so none are shown. '
+                               'This does not mean there are none.</p>') + console_layout.run_details(
+            "<p>Findings: unavailable (%s). Nothing is listed; this is not an empty list.</p>" % esc(doc["code"]))
     rows, broken = doc["rows"], doc["broken"]
     if broken:
-        out.append('<p class="diag" role="status">%d agency review%s could not be read (finding_inputs_unavailable); its findings are not listed.</p>' % (
-            broken, "" if broken == 1 else "s"))
+        out.append(_broken_line(broken))
     out.append(_next(rows, broken, held, pending_ok))
     if broken and not rows:
-        summary = "No findings could be listed from the readable agencies. The total for the analysis root is unknown."
+        summary = "No findings could be read. The total is not known."
+    elif broken:
+        summary = "%d finding%s could be read. The total is not known." % (len(rows), "" if len(rows) == 1 else "s")
     else:
-        summary = "%d finding%s in every review state." % (len(rows), "" if len(rows) == 1 else "s")
+        summary = "%d finding%s in all." % (len(rows), "" if len(rows) == 1 else "s")
     states, holds = {}, {}
     for row in rows:
         states[_state(row)] = states.get(_state(row), 0) + 1
@@ -175,18 +191,25 @@ def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True):
     out.append('<section class="task-list findings"><h2>Findings</h2><p role="status">%s</p>' % summary)
     if not rows:
         if not broken:
-            out.append("<p>The analysis root holds no findings.</p>")
+            out.append("<p>There are no findings yet.</p>")
         if selected_state is not None:
             out.append(_filter_links(selected_state))
-        return "".join(out) + "</section>"
-    out.append(_filter_links(selected_state))
-    shown = rows if selected_state is None else [row for row in rows if _state(row) == selected_state]
-    if shown:
-        out += [_row(r, held) for r in shown]
     else:
-        out.append('<p role="status">No readable findings match this review state.</p>')
+        out.append(_filter_links(selected_state))
+        shown = rows if selected_state is None else [row for row in rows if _state(row) == selected_state]
+        if shown:
+            out += [_row(r, held) for r in shown]
+        else:
+            out.append('<p role="status">No findings to show here.</p>')
     out.append("</section>")
     out.append(console_layout.run_details(
+        ("<p>No findings could be listed from the readable agencies. The total for the analysis root is unknown.</p>"
+         if broken and not rows else
+         "<p>%d finding%s in every review state from the readable agencies only. The total for the analysis root is "
+         "unknown.</p>" % (len(rows), "" if len(rows) == 1 else "s") if broken else
+         "<p>%d finding%s in every review state.</p>" % (len(rows), "" if len(rows) == 1 else "s")) +
+        ("<p>%d agency review%s could not be read (finding_inputs_unavailable); its findings are not listed.</p>" % (
+            broken, "" if broken == 1 else "s") if broken else "") +
         _counts("By review state", states, lambda k: STATES.get(k, "unknown")) +
         _counts("By hold", holds, lambda k: HOLDS.get(k) or ("held for an unknown reason" if k == "unknown" else
                                                              "held for another reason (%s)" % k)) +

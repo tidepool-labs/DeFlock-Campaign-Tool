@@ -17,9 +17,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from campaign_tool.records import admin_panel as ap
-from campaign_tool.records import console_findings, console_journal as cj, finding_review as fr, finding_review_apply as fa
+from campaign_tool.records import console_journal as cj, finding_review as fr, finding_review_apply as fa
 from tests.records import test_analysis_packet_outbox as to, test_analysis_tick as tt
 from tests.records.test_console_apply import Apply
+from tests.records.test_console_copy import banned_words
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_model import RUN
 from tests.records.test_console_phone_journey import WIDTH, Phone, find_browser, submit_of
@@ -101,8 +102,10 @@ class FindingPage(FindingConsole):
         self.assertEqual(review_target, "/findings/review")
         page = self.get(review_target)
         text = html.unescape(page)
-        for want in (self.slug, "N1", CLAIM, row["topic"], self.o.digest[:12], "page 2", "confirm", "1 finding waiting", "not a human review"):
+        for want in (self.slug, "N1", CLAIM, row["topic"], self.o.digest[:12], "page 2", "confirm", "1 finding waiting",
+                     "The computer check agrees with the records. You make the final call.", "1 finding waits for your review."):
             self.assertIn(want, text)
+        self.assertEqual(banned_words(page), [])  # codes, hashes and the signing scope stay in the collapsed boxes
         self.assertEqual(html.unescape(re.search(r"<pre>(.*?)</pre>", page, re.S).group(1)), row["payload"])  # the signing string, once escaped
         self.assertEqual(sorted(self.forms()), ["/findings/review/approve", "/findings/review/reject"])
         self.assertEqual(self.forms()["/findings/review/approve"]["finding_sha256"], row["finding_sha256"])
@@ -130,7 +133,7 @@ class FindingPage(FindingConsole):
         self.up_findings()
         empty = self.get("/findings/review")
         self.assertIn("0 findings waiting for a human review.", empty)
-        self.assertIn("No finding is waiting for a human review.", empty)
+        self.assertIn("No finding waits for your review.", empty)
         self.assertNotIn("Queue incomplete", empty)
         self.assertNotIn("<form", empty)
         self.all_findings_target(empty)
@@ -138,7 +141,10 @@ class FindingPage(FindingConsole):
         self.add_unreadable_agency()
         partial = self.get("/findings/review")
         self.assertIn("1 agency review could not be read", partial)
-        self.assertNotIn("No finding is waiting", partial)
+        self.assertIn("1 agency could not be read, so this list may be incomplete.", partial)
+        self.assertNotIn("No finding waits", partial)
+        self.assertIn("No readable finding waits for your review. Some agencies could not be read; findings there may "
+                      "still wait.", partial)
         self.assertNotIn("0 findings waiting", partial)
         self.assertIn("Queue incomplete. Readable agencies only: 0 findings listed for human review.", partial)
         self.assertNotIn("<form", partial)
@@ -148,6 +154,7 @@ class FindingPage(FindingConsole):
         self.up()
         page = self.get("/findings/review")
         self.assertIn("needs configuration", page)
+        self.assertIn("This page is not set up yet.", page)
         self.assertNotIn("<form", page)
         self.assertIn("configuration required", self.get("/"))
         self.assertIn("CON-FIND-1", self.get("/"))
@@ -163,7 +170,8 @@ class FindingPage(FindingConsole):
         config.write_text("{broken")
         page = self.get("/findings/review")
         self.assertIn("Finding review: unavailable (finding_inputs_unavailable). Nothing is listed; this is not an empty list.", page)
-        self.assertNotIn("No finding is waiting", page)
+        self.assertIn("We could not read the findings, so none are shown. This does not mean there are none.", page)
+        self.assertNotIn("No finding waits", page)
         self.assertNotIn("Queue incomplete", page)
         self.assertNotIn("0 findings waiting", page)
         self.assertNotIn("<form", page)
@@ -173,7 +181,7 @@ class FindingPage(FindingConsole):
         journal.write_text("not json\n")
         os.chmod(journal, 0o600)
         page = self.get("/findings/review")
-        self.assertIn("deferred", page)
+        self.assertIn("cannot be reviewed right now", page)
         self.assertNotIn("<form", page)  # a deferred finding is no longer FINDING_UNREVIEWED: nothing to decide
 
     def test_unsafe_roots_are_refused_before_the_server_starts(self):
@@ -217,7 +225,7 @@ class FindingPost(FindingConsole):
         self.assertEqual(cj.parse(self.journal.read_bytes())[0]["entry_id"], entry["entry_id"])
         self.assertEqual(tree_state(self.ar), before)  # the review journal, receipts and packets are untouched
         page = self.get("/findings/review")
-        self.assertIn("applied at the next analysis tick", page)
+        self.assertIn("Your decision is saved.", page)
         self.assertNotIn('action="/findings/review/approve"', page)
         self.assertEqual(self.post_again("approve")[0], 409)  # a pending decision for the same finding is refused
         self.assertEqual(len(self.lines()), 1)
@@ -271,7 +279,7 @@ class FindingPost(FindingConsole):
         Panel.up(self, analysis_root=str(self.ar))  # a pinned export without a journal
         page = self.get("/findings/review")
         self.assertNotIn("<form", page)
-        self.assertIn("Read-only", page)
+        self.assertIn("View only", page)
         before = tree_state(self.ar)
         self.assertEqual(self.decide("/findings/review/reject", agency=self.slug, finding_id="N1",
                                      finding_sha256=self.frow()["finding_sha256"], reason="x")[0], 503)
