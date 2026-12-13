@@ -117,6 +117,40 @@ class ScreenC(unittest.TestCase):
         self.assertNotIn("<b>q</b>", page)
         self.assertIn("not fetched", page)
 
+    def test_plain_words_one_block_per_office_and_one_button(self):
+        """AGE-3184: G reads each office's documents, answers and leads in plain words; codes stay in the boxes.
+
+        Believable bug: the page prints run_1, a kind code (policy_gap) or a raw state to G again."""
+        from tests.records.test_console_copy import banned_words
+        build(self.project)
+        page = cd.render(self.model(), NOW, detail_links=True)
+        self.assertEqual(banned_words(page), [])
+        self.assertEqual(page.count('class="task-primary"'), 1)
+        self.assertIn('<h2>1 scanned document to check</h2><p>2 documents from 2 offices.', page)
+        self.assertIn('href="/ocr-review">Check scanned pages</a>', page)
+        for line in ('<summary><strong>Alpha pd</strong> · 1 document · 2 possible findings</summary>',
+                     'Records, received Aug 31, 2026</a> · for request R-1 · scanned, not checked yet · answers 1 of our '
+                     'questions · 1 possible finding</li>',
+                     '<summary><strong>Beta so</strong> · 1 document</summary>', 'Denial, received Sep 30, 2026',
+                     'Request R-1: 1 of 2 questions answered.', '<li>Search logs for January · sent</li>',
+                     '<li>The vendor contract · not answered</li>', '<li>files.example.test · expired</li>',
+                     '<li>other.example.test · no end date given</li>'):
+            self.assertIn(line, page)
+        self.assertLess(page.index("Strong lead."), page.index("Weak lead."))  # high confidence first
+        self.assertNotIn('<details class="office" open', page)  # several offices: all folded
+        one = cd.render(self.model(), NOW, "beta-so")
+        self.assertEqual((banned_words(one), one.count('<details class="office" open>')), ([], 1))
+        self.assertIn('<h2>Documents received</h2><p>1 document from 1 office. Nothing to check.</p>', one)
+        self.assertNotIn('class="task-primary"', one)
+        self.assertNotIn("Not linked to an office", one)
+        for code in ("run_1", "policy_gap", "misuse_lead"):  # still there for checking, folded away
+            self.assertIn(code, page.split('class="tech"', 1)[1] + page.split('class="run-details"', 1)[1])
+        build(self.project, drop=("outcomes/received-items.json",))
+        (self.project / "run-outputs" / RUN / "outcomes" / "received-items.json").unlink()
+        empty = cd.render(self.model(), NOW)
+        self.assertIn("<h2>No documents yet</h2>", empty)
+        self.assertIn("received documents: unavailable", empty)
+
     def test_each_missing_source_is_named_not_empty_success(self):
         build(self.project, drop=("outcomes/gap-proposals.json", "outcomes/release-links.json"))
         m = self.model()
