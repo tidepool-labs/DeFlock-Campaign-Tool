@@ -258,14 +258,21 @@ def _task(result):
     """The one task box: how many changes, and one button to the first agency whose request changed."""
     counted = [(name, _items(result[name])) for name, _ in PLAIN_SECTIONS if not isinstance(result[name], str)]
     total = sum(len(items) for _, items in counted)
+    # A part that could not be compared is not an unchanged part (AGE-3184 self-review).
+    partial = len(counted) < len(PLAIN_SECTIONS)
+    if not counted:
+        return ('<section class="task"><h2>Could not compare</h2><p>We could not compare this update with the last one.'
+                '</p></section>')
     if not total:
-        return '<section class="task"><h2>Nothing new</h2><p>No changes since the last records update.</p></section>'
+        return ('<section class="task"><h2>Nothing new</h2><p>%s</p></section>'
+                % ("No changes in the parts we could compare. Some parts were not compared." if partial else
+                   "No changes since the last records update."))
     first = next((row["agency_id"] for kind, row in _items(result["register"]) if row.get("agency_id") is not None),
                  None) if not isinstance(result["register"], str) else None
     button = "" if first is None else '<a class="task-primary" href="/agency?agency=%s">Open %s</a>' % (
         esc(urllib.parse.quote(first, safe="")), esc(console_layout.words(first) or first))
-    return '<section class="task"><h2>Since the last update</h2><p>%d change%s to check.</p>%s</section>' % (
-        total, "" if total == 1 else "s", button)
+    return '<section class="task"><h2>Since the last update</h2><p>%d change%s to check.%s</p>%s</section>' % (
+        total, "" if total == 1 else "s", " Some parts were not compared." if partial else "", button)
 
 
 def render_pair(result, sides):
