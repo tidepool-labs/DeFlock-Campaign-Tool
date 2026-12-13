@@ -1195,24 +1195,28 @@ def read_worker_digest(dest, failure, limits):
 
 
 def checked_artifact(path, expected, limit, *, size=None, retain=False):
-    """Stream the inventory check. Keep only bytes the caller is about to consume."""
-    content = io.BytesIO() if retain else None
+    """Read consumed bytes once. Stream files needed only for verification."""
+    content = None
     digest = hashlib.sha256()
     with secure_open(path) as stream:
         remaining = os.fstat(stream.fileno()).st_size
         if remaining > limit or (size is not None and remaining != size):
             raise ValueError
-        while remaining:
-            block = stream.read(min(1024**2, remaining))
-            if not block:
+        if retain:
+            content = stream.read(remaining)
+            if len(content) != remaining:
                 raise ValueError
-            remaining -= len(block)
-            digest.update(block)
-            if retain:
-                content.write(block)
+            digest.update(content)
+        else:
+            while remaining:
+                block = stream.read(min(1024**2, remaining))
+                if not block:
+                    raise ValueError
+                remaining -= len(block)
+                digest.update(block)
         if stream.read(1) or digest.hexdigest() != expected:
             raise ValueError
-    return content.getvalue() if retain else None
+    return content
 
 
 def checked_member(out, member, limits, *, retain=False):
