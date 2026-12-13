@@ -41,6 +41,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import site
 import sqlite3
 import stat
@@ -87,8 +88,10 @@ STEP_NAMES = ("replay_reply", "reply_draft_queued", "followup_due", "followup_dr
 _JOURNAL = Path("approvals") / "queue.jsonl"
 _SEND_LOG = Path("approvals") / "mail-send.jsonl"
 _ENGINE = Path(__file__).resolve().parents[2]  # the directory holding campaign_tool/ and schemas/
-_WORKER = ("-B", "-m", "campaign_tool.records.extraction_routes", "_worker")
+# The engine's own bounded launch (extraction_routes.extract) and the rehearsal's replacement for it.
+_WORKER = ("-I", "-B", "-X", "utf8", str(Path(__file__).resolve().with_name("extraction_routes.py")), "_worker")
 _ISOLATED_WORKER = ("-I", "-B", str(Path(__file__).resolve()), "_worker")
+_TIMEOUT = re.compile(r"[1-9][0-9]{0,2}")  # extraction_routes bounds the child timeout to 1..600 s
 _LOOPBACK = ("127.0.0.1", "::1", "localhost")
 _REFUSED = ("os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty", "pty.spawn",
             "ctypes.dlsym", "ctypes.dlsym/handle", "ctypes.call_function", "smtplib.connect", "smtplib.send",
@@ -240,9 +243,11 @@ class _Boundary:
         if not isinstance(argv, (list, tuple)) or not all(isinstance(a, (str, bytes, os.PathLike)) for a in argv):
             return False
         argv = [os.fsdecode(a) for a in argv]
-        return (len(argv) in (10, 11) and argv[0] == sys.executable and tuple(argv[1:5]) == prefix
-                and all(self.in_sandbox(argv[i]) for i in (5, 8, 9))
-                and argv[10:] in ([], ["wrap-image"]))
+        tail = argv[1 + len(prefix):]  # source, sha, form, dest, run, --timeout, seconds[, wrap-image]
+        return (len(tail) in (7, 8) and argv[0] == sys.executable and tuple(argv[1:1 + len(prefix)]) == prefix
+                and all(self.in_sandbox(tail[i]) for i in (0, 3, 4))
+                and tail[5] == "--timeout" and _TIMEOUT.fullmatch(tail[6]) is not None
+                and tail[7:] in ([], ["wrap-image"]))
 
     def worker_allowed(self, executable, argv, cwd, env):
         """Require the isolated launch contract at both Popen and native exec, never an inherited environment."""
@@ -410,11 +415,16 @@ def _guarded(sandbox):
     real_popen = subprocess.Popen.__init__
 
     def start_worker(process, args, *positional, **kwargs):
-        # Adapt the existing bounded launch only. Popen's audit event and fork_exec both judge the final request.
-        if (positional or any(key in kwargs for key in ("executable", "cwd", "env", "shell"))
-                or not guard.worker_argv(sys.executable, args, _WORKER)):
+        # Adapt the engine's bounded launch only: its private output directory as cwd and TMPDIR, nothing else.
+        # The rehearsal then substitutes its own startup; Popen's audit event and fork_exec judge the final request.
+        cwd, env = kwargs.pop("cwd", None), kwargs.pop("env", None)
+        if (positional or any(key in kwargs for key in ("executable", "shell"))
+                or not guard.worker_argv(sys.executable, args, _WORKER)
+                or not isinstance(cwd, (str, os.PathLike))
+                or os.fspath(cwd) != os.fsdecode(args[1 + len(_WORKER) + 3])  # the worker's dest argument
+                or env != {"TMPDIR": os.fspath(cwd)}):
             guard.refuse("subprocess")
-        argv = [sys.executable, *_ISOLATED_WORKER, *args[5:]]
+        argv = [sys.executable, *_ISOLATED_WORKER, *args[1 + len(_WORKER):]]
         return real_popen(process, argv, env=dict(guard.worker_env), **kwargs)
 
     def open_at(path, flags, mode=0o777, *, dir_fd=None):
