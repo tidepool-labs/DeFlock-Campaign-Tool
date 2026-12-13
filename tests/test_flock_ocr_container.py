@@ -249,6 +249,13 @@ class FlockOcrPinsTests(unittest.TestCase):
     def test_dockerfile_apt_pins_equal_pins_json(self):
         self.assertEqual(dict(spec.split("=", 1) for spec in apt_install_specs()), PINS["apt"])
 
+    def test_ghostscript_pin_excludes_dla_4914_1_releases(self):
+        # DLA-4914-1 fixed four Ghostscript CVEs (for example the crafted-PDF
+        # JPEG 2000 heap overflow CVE-2026-39919) in 10.0.0~dfsg-11+deb12u9.
+        version = PINS["apt"]["ghostscript"]
+        self.assertRegex(version, r"^10\.0\.0~dfsg-11\+deb12u\d+$")
+        self.assertGreaterEqual(int(version.rsplit("deb12u", 1)[1]), 9)
+
     def test_wheel_build_tools_match_repository_build_pins(self):
         self.assertEqual(sorted(PINS["wheel_build"]["requirements"]),
                          sorted(f"{n}=={v}" for n, v in pins(ROOT / "requirements-build.txt").items()))
