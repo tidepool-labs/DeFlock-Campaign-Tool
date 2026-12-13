@@ -11,7 +11,7 @@
     "module": "campaign_tool.records.extraction_routes",
     "qualname": "_image",
     "top": "PIL",
-    "fingerprint": "sha256:0e1bf999a165ecdd",
+    "fingerprint": "sha256:d5b7866bff9cc711",
     "when_missing": "bounded parse child decoder_unavailable_or_failed becomes CORRUPT_DOCUMENT",
     "proof": "tests.records.test_preswitch.ProofTests.test_image_child_missing_dependency"
   },
@@ -19,7 +19,7 @@
     "module": "campaign_tool.records.extraction_routes",
     "qualname": "image_pdf_wrapper",
     "top": "PIL",
-    "fingerprint": "sha256:85cd02919123bbaf",
+    "fingerprint": "sha256:5b78df9bbec5a0b2",
     "when_missing": "bounded parse child decoder_unavailable_or_failed becomes CORRUPT_DOCUMENT",
     "proof": "tests.records.test_preswitch.ProofTests.test_image_child_missing_dependency"
   },
@@ -27,7 +27,7 @@
     "module": "campaign_tool.records.extraction_routes",
     "qualname": "_child",
     "top": "PIL",
-    "fingerprint": "sha256:186e525aadb39bcb",
+    "fingerprint": "sha256:4a90833e3888973d",
     "when_missing": "bounded parse child decoder_unavailable_or_failed becomes CORRUPT_DOCUMENT",
     "proof": "tests.records.test_preswitch.ProofTests.test_image_child_missing_dependency"
   },

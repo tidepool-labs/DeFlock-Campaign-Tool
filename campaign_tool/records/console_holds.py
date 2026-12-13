@@ -124,33 +124,119 @@ def _table(title, head, rows, *, outcome_links=False):
         return "<td>%s</td>" % esc(value)
 
     cells = "".join("<tr>%s</tr>" % "".join(cell(n, c) for n, c in enumerate(row)) for row in rows)
-    return ('<h2>%s</h2><div class="scroll"><table><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>'
+    return ('<h3>%s</h3><div class="scroll"><table><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>'
             % (esc(title), "".join('<th scope="col">%s</th>' % esc(h) for h in head), cells))
 
 
-def render(doc, outcome=None):
-    out = ["<h1>Held documents</h1>", "<p>%s. Counts are the listing captured at export time (the current listing on a "
-           "live console); the release itself is an attended step outside this console.</p>" % esc(LABEL)]
-    if outcome is not None:
-        out.append('<p>Showing %s. <a href="/holds">Clear filter</a></p>' % esc(outcome))
-    if doc.get("state") != "ok":
-        out.append('<p role="status">holds: unavailable</p>')
-    elif not doc["items"]:
-        out.append('<p role="status">No held documents.</p>')
+# Plain words (AGE-3184): what each hold means and who does the next step. The codes stay under Technical details.
+PURPOSE = "Documents an office sent that we could not read or save yet. The team fixes these; this page only shows them."
+WHAT = {ne.AWAITING_OCR: "Scanned pages waiting to be read", ne.CORRUPT: "The file is damaged or would not open",
+        ne.INCOMPLETE: "Only part of the text could be read", ne.WORKBOOK_HELD: "A spreadsheet to check before reading",
+        ne.PARSER_MISSING: "The reader for this file type is missing", ne.DECODER_NEEDED: "A file type we cannot read yet",
+        ne.TIMEOUT: "Reading took too long", ne.NOT_ACCEPTED: "The text failed our checks",
+        ne.ERROR: "Something went wrong while reading", ne.PRESERVE_PENDING: "Not saved to the archive yet",
+        ne.DEFERRED: "Left for the next update"}
+NEXT = {"review OCR readiness": "The team checks the scanned-page reader.",
+        "operator checks parser availability": "The team installs the missing reader.",
+        WAIT: "It is tried again on the next update.",
+        RETRY: "It failed 3 times. The team decides whether to try again.",
+        "review required": "The team checks it by hand.",
+        "coordinator reviews mail-copy adoption": "The team checks the copy saved from the email.",
+        "coordinator reviews legacy source": "The team checks the older copy.",
+        "prepare approved supplement source": "The team prepares an approved extra copy.",
+        "custodian trusted validation required": "Someone who holds the original must confirm it.",
+        SCOPE: "You decide whether it belongs in the records.",
+        "route evidence unavailable": "We could not tell how to save it. The team checks."}
+STYLE = """
+.holds{list-style:none;padding:0;margin:.25rem 0}.holds li{padding:.45rem 0;border-bottom:1px solid var(--line)}
+.holds span{display:block;color:var(--muted);font-size:.95rem}.tech{font-size:.9rem;color:var(--muted)}
+"""
+
+
+def _count(n):
+    return "%d document%s" % (n, "" if n == 1 else "s")
+
+
+def _task(items, outcome=None):
+    """The one thing to know: how many documents are held and whether any waits for G (a scope decision). On a
+    filtered page that hides the documents waiting for G, the button opens the view that shows them."""
+    if not items:
+        return '<section class="task"><h2>Nothing on hold</h2><p>No documents are on hold.</p></section>'
+    yours = [i for i in items if step(i) == SCOPE]
+    retry = sum(1 for i in items if step(i) == WAIT)
+    if yours:
+        head = "Needs your decision"
+        line = "%s on hold. %s need%s you to decide whether %s in the records. Tell the team." % (
+            _count(len(items)), _count(len(yours)), "s" if len(yours) == 1 else "",
+            "it belongs" if len(yours) == 1 else "they belong")
     else:
-        out.append(_table("Totals", ("Outcome", "Held", "Detail codes"), [
-            (c, n, ", ".join("%s %d" % kv for kv in doc["detail_counts"][c].items()))
-            for c, n in doc["counts"].items()], outcome_links=True))
-        if outcome is not None and outcome not in doc["counts"]:
-            out.append('<p role="status">No held documents for this outcome.</p>')
-        for code in doc["counts"]:
-            if outcome is not None and code != outcome:
-                continue
+        head = "Nothing needs you"
+        line = "%s on hold. The team is fixing them%s." % (
+            _count(len(items)), "; %d %s tried again on the next update" % (retry, "is" if retry == 1 else "are")
+            if retry else "")
+    target = "#needs-you"
+    if outcome is not None and all(i["code"] != outcome for i in yours):
+        kinds = {i["code"] for i in yours}
+        target = ("/holds?%s#needs-you" % urllib.parse.urlencode({"outcome": kinds.pop()}) if len(kinds) == 1
+                  else "/holds#needs-you")
+    button = '<a class="task-primary" href="%s">See which one</a>' % esc(target) if yours else ""
+    return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(head), esc(line), button)
+
+
+def _group(code, items, start):
+    """One collapsed block per kind of hold: what it means, then one line per document with its next step."""
+    lines = []
+    for n, i in enumerate(items, start):
+        tried = " Tried %d time%s." % (i["attempts"], "" if i["attempts"] == 1 else "s") if i["attempts"] else ""
+        lines.append("<li>Document %d<span>%s%s</span></li>" % (n, esc(NEXT.get(step(i), "The team checks it by hand.")),
+                                                              esc(tried)))
+    yours = any(step(i) == SCOPE for i in items)  # the block G must act on is open and is the task button's target
+    return '<details%s><summary>%s\u00a0·\u00a0%d</summary><ul class="holds">%s</ul></details>' % (
+        ' id="needs-you" open' if yours else "", esc(WHAT.get(code, "Held for another reason")), len(items), "".join(lines))
+
+
+def _tech(doc, outcome):
+    """The old tables (codes, 12-character prefixes, attempts, routes), kept for checking."""
+    out = [_table("Totals", ("Outcome", "Held", "Detail codes"), [
+        (c, n, ", ".join("%s %d" % kv for kv in doc["detail_counts"][c].items()))
+        for c, n in doc["counts"].items()], outcome_links=True)]
+    for code in doc["counts"]:
+        if outcome is None or code == outcome:
             out.append(_table(code, ("Document", "Detail code", "Attempts", "Route", "Next step"),
                               [(i["sha256_prefix"], i["detail_code"], i["attempts"], i["route"] or "-", step(i))
                                for i in doc["items"] if i["code"] == code]))
-    out.append('<p><a href="/documents">Documents and findings</a> <a href="/oversight">Oversight</a></p>')
-    return console_layout.shell("Held documents", "\n".join(out))
+    return '<details class="tech"><summary>Technical details</summary>%s</details>' % "".join(out)
+
+
+def render(doc, outcome=None):
+    """Plain words first (AGE-3184): how many documents are on hold and whether one needs G, then one folded block per
+    kind of hold with one line per document; codes, prefixes and the old tables sit under Technical details."""
+    out = ["<h1>Documents on hold</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE)]
+    caveat = ("<p>%s. Counts are the listing captured at export time (the current listing on a live console); the "
+              "release itself is an attended step outside this console.</p>" % esc(LABEL))
+    if doc.get("state") != "ok":
+        out.append('<p role="status" class="diag">We could not load the list of documents on hold. This does not mean '
+                   "there are none.</p>")
+        out.append('<details class="tech"><summary>Technical details</summary><p>holds: unavailable</p></details>')
+    else:
+        items = doc["items"]
+        out.append(_task(items, outcome))
+        if outcome is not None:
+            out.append('<p>Showing only: %s. <a href="/holds">Show all</a></p>' % esc(
+                WHAT.get(outcome, "Held for another reason").lower()))
+        number = 1
+        for code in doc["counts"]:
+            held = [i for i in items if i["code"] == code]
+            if outcome is None or code == outcome:
+                out.append(_group(code, held, number))
+            number += len(held)
+        if outcome is not None and outcome not in doc["counts"]:
+            out.append('<p role="status">No documents on hold of this kind.</p>')
+        if items:
+            out.append(_tech(doc, outcome))
+    out.append('<p><a href="/documents">Documents</a> <a href="/oversight">Oversight</a></p>')
+    return (console_layout.start("Documents on hold", page_style=STYLE, task=True) + "\n".join(out) + "\n" +
+            console_layout.run_details(caveat) + console_layout.END + "\n")
 
 
 def serve(handler):
