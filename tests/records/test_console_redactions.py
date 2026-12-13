@@ -170,6 +170,17 @@ class ListingPage(Redactions):
                 self.assertNotIn('class="task-primary"', body)
                 self.assertNotIn("<form", body)
                 self.assertEqual(banned_words(body), [])
+        # A waiting document beside a signed one, in both orders, on a list cut short both ways: the box counts the
+        # waiting one with one button to it, and the page says once each why the list is short.
+        waiting = dict(saved, agency="waiting-office", sha="b" * 64, digest="d" * 64)
+        for rows, number in (([saved, waiting], 2), ([waiting, saved], 1)):
+            with self.subTest(order=number):
+                body = cr.render_body(doc(rows, refused=1, overflow=True), "token", held)
+                self.assertIn('<h2>1 document to sign</h2><p>Check what we would cover, then sign.</p><a '
+                              'class="task-primary" href="#redaction-%d">Check it</a></section>' % number, body)
+                self.assertEqual(body.count("1 more document could not be opened. The team checks it."), 1)
+                self.assertEqual(body.count("More documents are waiting than are shown here. Sign these first."), 1)
+                self.assertEqual(re.findall(r'name="slug" value="([^"]*)"', body), ["waiting-office"])
 
     def test_a_missing_store_after_start_is_unavailable_not_empty(self):
         self.up_store()
