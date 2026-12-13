@@ -11,6 +11,7 @@ from pathlib import Path
 
 from campaign_tool.records import console_export as ce, console_page_changes as page, console_pages, console_snapshot as snap
 from campaign_tool.records.outcomes import analysis_ready
+from tests.records.test_console_copy import banned_words
 from tests.records.test_outcome_changes import NEW_ID, OLD_ID, write_files
 
 PID = "0123456789abcdef"
@@ -88,14 +89,30 @@ class Hosted(Base):
         self.assertIn("(exported 00:05 PT, 2030-01-02)", text)  # 08:05Z in January is PST
         self.assertIn("(exported 12:30 PT, 2030-01-09)", text)
         self.assertLess(text.index(NEW_ID), text.index(OLD_ID))  # newest first
-        self.assertIn("New %s: vendor, document aaaaaaaaaaaa page 4" % '<a href="/facts?agency=a1">a1</a>', text)
-        self.assertIn("Previous run only a1: vendor, document aaaaaaaaaaaa page 2", text)  # a removed source is not linked
-        self.assertIn('<a href="/comparison?agency=a1">a1</a>: retention: unknown (missing_or_unqualified_evidence) now gap', text)
-        self.assertIn('<a href="/agency?agency=a1">a1</a>: request R1: state: running due: 2030-01-10 determination_at: - now state: past_due_reminder', text)
-        self.assertIn("unassigned: request T1", text)
+        # AGE-3184: plain lines for G, each section's raw rows in its collapsed technical box
+        for line in ('<a href="/agency?agency=a1">A1</a>: request R1 is now past due (was waiting for their answer).',
+                     '<a href="/agency?agency=a1">A1</a>: request R2 is now answered (was waiting for their answer).',
+                     "No agency on record: request T1 is now past due (was waiting for their answer).",
+                     "A2: a new document arrived.",
+                     '<a href="/facts?agency=a1">A1</a>: a new statement about vendor on page 4 of a document.',
+                     "A1: the statement about vendor on page 2 of a document is no longer in the records.",  # not linked
+                     '<a href="/comparison?agency=a1">A1</a>: the Retention check is now missing (was not known).',
+                     '<a href="/comparison?agency=a1">A1</a>: the Audits check has new reasons.',
+                     "A1: a suggested follow-up for request R1 was added.", "A1: a suggested follow-up is gone."):
+            self.assertIn("<li>%s</li>" % line, text)
+        self.assertIn('<section class="task"><h2>Since the last update</h2><p>15 changes to check.</p>'
+                      '<a class="task-primary" href="/agency?agency=a1">Open A1</a></section>', text)
+        self.assertEqual(text.count('class="task-primary"'), 1)
+        self.assertIn("<li>New a1: vendor, document aaaaaaaaaaaa page 4</li>", text)
+        self.assertIn("<li>Previous run only a1: vendor, document aaaaaaaaaaaa page 2</li>", text)
+        self.assertIn("<li>Changed a1: retention: unknown (missing_or_unqualified_evidence) now gap", text)
+        self.assertIn("<li>Changed a1: request R1: state: running due: 2030-01-10 determination_at: - now state: "
+                      "past_due_reminder", text)
+        self.assertIn("<li>Changed unassigned: request T1", text)
         self.assertNotIn('agency=unassigned', text)
-        self.assertIn("a2: item ", text)
-        self.assertIn("a1: request R1 proposal ", text)
+        self.assertIn("<li>New a2: item ", text)
+        self.assertIn("<li>New a1: request R1 proposal ", text)
+        self.assertEqual(banned_words(text), [])
         for tag in ("<form", "<button", "SECRET", "QUOTE"):
             self.assertNotIn(tag, text)
 
@@ -103,9 +120,11 @@ class Hosted(Base):
         self.export(NEW_NAME, True, "2030-01-02T08:05:00Z")
         (self.root / "exports" / ".staging-x").mkdir()
         text = self.get()
-        self.assertIn("first export: nothing to compare", text)
+        self.assertIn("This is the first records update, so there is nothing to compare yet.", text)
+        self.assertIn("first export: nothing to compare", text.split('<details class="tech">', 1)[1])
         self.assertNotIn("<li>", text)
         self.assertNotIn("New statements", text)
+        self.assertEqual(banned_words(text), [])
 
     def test_broken_older_export_is_unavailable_and_never_skipped(self):
         self.export("20300101T000000Z-" + OLDER_ID, False, "2030-01-01T00:00:00Z")  # a valid, earlier export
@@ -113,16 +132,23 @@ class Hosted(Base):
         self.export(NEW_NAME, True, "2030-01-02T08:05:00Z")
         (top / "run-outputs" / OLD_ID / "comparison.json").write_text("{}")  # corrupted after install
         text = self.get()
-        self.assertIn("Changes: unavailable: previous_export_invalid", text)
+        self.assertIn("The previous records update could not be read, so nothing is compared.", text)
+        self.assertIn("Changes: unavailable: previous_export_invalid", text.split('<details class="tech">', 1)[1])
         self.assertNotIn("New statements", text)
         self.assertNotIn("first export", text)
+        self.assertEqual(banned_words(text), [])
 
     def test_missing_artifact_makes_only_that_section_unavailable(self):
         self.export(OLD_NAME, False, "2030-01-03T00:00:00Z", mutate=lambda run: (run / "comparison.json").unlink())
         self.export(NEW_NAME, True, "2030-01-02T08:05:00Z")
         text = self.get()
+        self.assertIn('<p role="status" class="diag">Not compared this time: Policy checks.</p>', text)
+        self.assertNotIn("<summary>Policy checks", text)  # never shown as zero changes
+        self.assertNotIn("No changes to: Policy checks", text)
         self.assertIn("<li>Comparison rows changed: unavailable: previous_missing</li>", text)
         self.assertIn("<li>New statements: 2</li>", text)
+        self.assertIn("<p>11 changes to check.</p>", text)  # the unavailable section adds nothing to the count
+        self.assertEqual(banned_words(text), [])
 
     def test_unlistable_or_foreign_history_is_unavailable(self):
         self.export(NEW_NAME, True, "2030-01-02T08:05:00Z")
@@ -191,10 +217,24 @@ class Links(unittest.TestCase):
         parser = Hrefs()
         parser.feed(body)
         quoted = "a%26b%22%3Ci%3E%3Fx%3D1%23y"
-        self.assertEqual(parser.found, ["/facts?agency=" + quoted, "/comparison?agency=" + quoted, "/agency?agency=" + quoted])
+        # the task button, then the plain lines' own links: Requests, Statements, Policy checks (AGE-3184 order)
+        self.assertEqual(parser.found, ["/agency?agency=" + quoted, "/agency?agency=" + quoted, "/facts?agency=" + quoted,
+                                        "/comparison?agency=" + quoted])
         self.assertNotIn("<i>", body)
         self.assertNotIn("<b>f", body)
-        self.assertEqual(len(re.findall(r"<a ", body)), 3)  # the unbound tracker row has no link
+        self.assertEqual(len(re.findall(r"<a ", body)), 4)  # the unbound tracker row has no link
+
+
+class Plain(unittest.TestCase):
+    def test_every_register_state_reads_as_words_and_an_unknown_code_falls_back_to_the_dates(self):
+        def row(before, after, due="2030-01-10", new_due="2030-01-10"):
+            return {"before": {"state": before, "due": due, "determination_at": None},
+                    "after": {"state": after, "due": new_due, "determination_at": None}}
+        self.assertEqual(page._clock(row("unknown", "not_started")), "is now not started yet (was due date not known)")
+        self.assertEqual(page._clock(row("running", "determined")), "is now answered (was waiting for their answer)")
+        # a state code this page does not know never shows raw: the date change, else "changed"
+        self.assertEqual(page._clock(row("running", "on_hold", new_due="2030-02-01")), "has a new answer date: Feb 01, 2030")
+        self.assertEqual(page._clock(row("running", "on_hold")), "changed")
 
 
 class Registered(unittest.TestCase):
