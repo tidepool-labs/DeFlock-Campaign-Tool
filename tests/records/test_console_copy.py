@@ -5,7 +5,9 @@ internal term, code, hash or run id. The believable bug this catches: a renderer
 ("follow_up_drafted", "followup-missing-records"), a run id, a digest or a word such as "queue" straight from the
 data files. Add each page family to PAGES as its plain-English redesign lands.
 """
+import csv
 import http.client
+import json
 import re
 import tempfile
 import threading
@@ -14,8 +16,9 @@ from contextlib import closing
 from html.parser import HTMLParser
 from pathlib import Path
 
-from campaign_tool.records import admin_panel as ap
-from tests.records.test_console_board import RUN, build
+from campaign_tool.records import admin_panel as ap, agency_retention
+from campaign_tool.records.outcomes import unmatched
+from tests.records.test_console_board import RUN, build, put
 
 BANNED = re.compile(
     r"\b(?:queue[sd]?|revisions?|export(?:ed|s)?|snapshots?|tie[sd]?|UTC|run id|sha256|hash(?:es)?|digests?"
@@ -24,7 +27,7 @@ BANNED = re.compile(
     r"|\b[a-z]+(?:-[a-z]+){2,}\b"  # kebab-case kinds such as followup-missing-records
     r"|\b[0-9a-f]{12,}\b", re.I)  # digests and ids
 PAGES = ("/board", "/board?filter=overdue", "/board?filter=waiting", "/board?filter=ours", "/board?filter=closed",
-         "/findings", "/findings/review")
+         "/findings", "/findings/review", "/agency?agency=alpha-pd", "/agency?agency=tracker%3Abeta%20sheriff%20%2F%20coroner")
 _VOID = {"br", "input", "meta", "img", "hr", "link", "wbr", "source", "col"}
 
 
@@ -78,21 +81,55 @@ class PlainWords(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             build(project)
-            server = ap.build_server(project, RUN, actor="op", system=False)
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            try:
-                for path in PAGES:
-                    with self.subTest(path=path):
-                        with closing(http.client.HTTPConnection("127.0.0.1", server.server_address[1],
-                                                                timeout=10)) as conn:
-                            conn.request("GET", path)
-                            response = conn.getresponse()
-                            page = response.read().decode()
-                        self.assertEqual(response.status, 200)
-                        self.assertEqual(banned_words(page), [])
-            finally:
-                server.shutdown()
-                server.server_close()
+            for path, (status, page) in served(project, PAGES).items():
+                with self.subTest(path=path):
+                    self.assertEqual(status, 200)
+                    self.assertEqual(banned_words(page), [])
+
+    def test_agency_page_with_refusals_retention_and_matched_emails_uses_plain_words(self):
+        # The fuller agency page: a refusal table, a retention table and matched emails with their correction button.
+        # Internal codes, digests and the email fingerprints may only sit in the collapsed technical boxes.
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            build(project)
+            items = project / "run-outputs" / RUN / "outcomes" / "response-items.json"
+            doc = json.loads(items.read_text())
+            for n, ask in enumerate(doc["requests"][0]["asks"], 1):
+                ask.update(ask_id="ask-%d" % n, rating="withheld", evidence=[{"item_id": "i-%d" % n, "page": n,
+                           "quote": "Withheld under Government Code section 9999."}])
+            put(items, doc)
+            with (project / "agency-retention.csv").open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, agency_retention.HEADER)
+                writer.writeheader()
+                writer.writerow(dict(agency="alpha-pd", system="ALPR", vendor="flock", data_layer="detections",
+                                     stated_period="30 days", period_days="30", bound="exact", source_kind="order_form",
+                                     quote="Synthetic retention statement.", doc_sha256="a" * 64, page="2",
+                                     confidence="high", checked="VERIFIED-ORIGINAL"))
+            unmatched.append_link(project, "11" * 32, "alpha-pd", "L-R-1", "t")
+            (status, page), = served(project, ["/agency?agency=alpha-pd"]).values()
+        self.assertEqual(status, 200)
+        for shown in ("<th>The law they cited (we have not checked it)</th>", "<td>Order form, page 2</td>",
+                      ">Wrong request</button>", "Email 1 is on request L-R-1."):
+            self.assertIn(shown, page)
+        self.assertIn("11" * 6, page)  # the fingerprint is kept for checking, in the technical box only
+        self.assertEqual(banned_words(page), [])
+
+
+def served(project, paths):
+    """GET each path from the real console over loopback: {path: (status, body)}."""
+    server = ap.build_server(project, RUN, actor="op", system=False)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    out = {}
+    try:
+        for path in paths:
+            with closing(http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)) as conn:
+                conn.request("GET", path)
+                response = conn.getresponse()
+                out[path] = (response.status, response.read().decode())
+    finally:
+        server.shutdown()
+        server.server_close()
+    return out
 
 
 if __name__ == "__main__":

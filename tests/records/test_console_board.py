@@ -325,9 +325,14 @@ class Boards(unittest.TestCase):
         page = cb.render_agency(m, "alpha-pd")
         for text in ("recorded_receipt", "OVERDUE", tl.OVERDUE_LABEL, "extension total exceeds 14 days on our records",
                      "2026-12-20", "Stage", "Next action", 'href="mid:m1@example.test"', "tier"):
-            self.assertIn(text, page)
+            self.assertIn(text, page)  # the raw report stays in the collapsed technical boxes
+        for text in ("<strong>Past due.</strong> The legal deadline passed on Oct 20, 2026.",
+                     "<strong>Their extensions add up to more than 14 days</strong>",
+                     "<dt>Where it stands</dt><dd>They took more time</dd>", "From our <a href=\"mid:m1@example.test\">"):
+            self.assertIn(text, page)  # and the same facts in plain words
         self.assertNotIn("tracker:beta sheriff / coroner", page.replace('href="/documents?agency=alpha-pd"', ""))
         self.assertLess(page.index("2026-09-20"), page.index("2026-10-01"))  # oldest first
+        self.assertLess(page.index("Sep 20, 2026"), page.index("Oct 01, 2026"))
 
     def test_escaping_and_no_action_forms(self):
         page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
@@ -526,7 +531,7 @@ class AgencySections(unittest.TestCase):
         self.assertEqual(len(model["refusals"]["entries"]), 2)
         page = cb.render_agency(model, "alpha-pd")
         section = page.split("<h2>Refusals</h2>")[1].split("</section>")[0]
-        for text in ("R-1", "p.1", "p.2", "UNVERIFIED by us", "Draft ready",
+        for text in ("R-1", "(page 1)", "(page 2)", "we have not checked it", "Draft ready",
                      'href="/review?id=draft-1"', "Not drafted", "&lt;script&gt;Withheld&lt;/script&gt;"):
             self.assertIn(text, section)
         self.assertNotIn("<script>", section)
@@ -560,7 +565,8 @@ class AgencySections(unittest.TestCase):
         self.write_retention([flock, policy, other])
         page = cb.render_agency(self.model(), "alpha-pd")
         for text in ("30 days", "minimum 365 days", "differ in scope", "motorola-vigilant", "90 days",
-                     "order_form, p.2, doc aaaaaaaaaaaa", "policy, p.3", "high, VERIFIED-ORIGINAL", "medium, UNVERIFIED"):
+                     "Order form, page 2", "Policy, page 3", "High, checked against the original",
+                     "Medium, not checked against the original"):
             self.assertIn(text, page)
         self.assertIn("No retention statement on file.", cb.render_agency(self.model(), "Alpha-PD"))
         self.write_retention([flock, dict(policy, data_layer="detections")])
@@ -587,11 +593,11 @@ class AgencySections(unittest.TestCase):
         self.write_retention([self.statement(), self.statement()])
         model = self.model()
         self.assertEqual(len(model["retention"]["rows"]), 1)
-        self.assertIn("1 validation problem(s)", cb.render_agency(model, "alpha-pd"))
+        self.assertIn("1 problem in the retention list", cb.render_agency(model, "alpha-pd"))
         self.retention_path.unlink()
         page = cb.render_agency(self.model(), "alpha-pd")
         self.assertIn(cb.RETENTION_ABSENT, page)
-        self.assertNotIn("validation problem(s)", page.split("<h2>Retention</h2>")[1])
+        self.assertNotIn("in the retention list", page.split("<h2>Retention</h2>")[1])
 
     def retention_section(self, agency="alpha-pd"):
         return cb.render_agency(self.model(), agency).split("<h2>Retention</h2>")[1].split("</section>")[0]
@@ -600,9 +606,8 @@ class AgencySections(unittest.TestCase):
         self.retention_path.unlink()
         self.assertEqual(self.model()["retention"], {"state": "absent"})
         section = self.retention_section()
-        self.assertIn("No retention statements recorded for this campaign (agency-retention.csv in the project folder).",
-                      section)
-        self.assertNotIn("validation problem", section)
+        self.assertIn("No statements yet on how long agencies keep data.", section)
+        self.assertNotIn("in the retention list", section)
         self.assertNotIn("<table", section)
         self.assertNotIn("No retention statement on file.", section)
 
@@ -610,7 +615,7 @@ class AgencySections(unittest.TestCase):
         self.write_retention([self.statement()])
         section = self.retention_section()
         self.assertNotIn(cb.RETENTION_ABSENT, section)
-        for text in ("<td>ALPR</td>", "<td>flock</td>", "<td>30 days</td>", "order_form, p.2, doc aaaaaaaaaaaa"):
+        for text in ("<td>ALPR</td>", "<td>flock</td>", "<td>30 days</td>", "<td>Order form, page 2</td>"):
             self.assertIn(text, section)
 
     def test_retention_ignores_repo_pilot_file(self):
@@ -633,14 +638,14 @@ class AgencySections(unittest.TestCase):
         self.assertEqual(model["retention"]["state"], "ok")
         self.assertEqual(model["retention"]["rows"], [])
         section = self.retention_section()
-        self.assertIn("1 validation problem(s)", section)
+        self.assertIn("1 problem in the retention list", section)
         self.assertNotIn("<table", section)
         self.assertNotIn(cb.RETENTION_ABSENT, section)
 
     def test_retention_bad_header_counts_one_problem(self):
         self.retention_path.write_text("agency,system\nalpha-pd,ALPR\n")
         section = self.retention_section()
-        self.assertIn("1 validation problem(s)", section)
+        self.assertIn("1 problem in the retention list", section)
         self.assertNotIn("<table", section)
 
     def test_retention_text_is_escaped(self):
@@ -725,7 +730,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.put_cmp([cmp_row("alpha-pd", "meets"), cmp_row("alpha-pd", "gap"), cmp_row("alpha-pd", "unknown"),
                       cmp_row("alpha-pd", "unknown", request="R-1"), cmp_row(TRACKER, "gap")], input_status="fact_sheets_missing")
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: 2 of 10 fields have supported statements</p><p>Policy comparison: meets 1, gap 1, unknown 2</p>"
+                         "<p>Fact sheets: 2 of 10 questions answered from the records</p><p>Policy comparison: 1 met, 1 missing, 2 not known</p>"
                          "<p>No reviewed comparison input is installed; every row is unknown</p>" + self.links("alpha-pd"))
 
     def test_facts_and_policy_golden_agency_in_one_file(self):
@@ -733,32 +738,32 @@ class FactsAndPolicy(unittest.TestCase):
         self.put_facts([tf.sheet("alpha-pd")])  # present, nothing supported: a real zero
         self.put_cmp([cmp_row(TRACKER, "gap")], input_status="fact_sheets_missing")
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: 0 of 10 fields have supported statements</p><p>Policy comparison: not in this run&#x27;s file</p>"
+                         "<p>Fact sheets: 0 of 10 questions answered from the records</p><p>Policy comparison: none yet for this agency</p>"
                          "<p>No reviewed comparison input is installed; every row is unknown</p>" + self.links("alpha-pd"))
         self.put_facts([tf.sheet(TRACKER, {"cost": [tf.statement("Cost: $2.")]})])
         self.put_cmp([cmp_row(TRACKER, "gap"), cmp_row("alpha-pd-extra", "meets")])
         self.assertEqual(self.section(TRACKER), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: 1 of 10 fields have supported statements</p><p>Policy comparison: meets 0, gap 1, unknown 0</p>"
+                         "<p>Fact sheets: 1 of 10 questions answered from the records</p><p>Policy comparison: 0 met, 1 missing, 0 not known</p>"
                          + self.links(TRACKER))
         self.assertIn("/facts?agency=tracker%3Abeta%20sheriff%20%2F%20coroner", self.links(TRACKER))
-        self.assertIn("not in this run&#x27;s file", self.section())  # alpha-pd is in neither: exact match, no aliasing
+        self.assertIn("none yet for this agency", self.section())  # alpha-pd is in neither: exact match, no aliasing
 
     def test_facts_and_policy_golden_comparison_unavailable(self):
         from tests.records import test_console_facts as tf
         self.put_facts([tf.sheet("alpha-pd", {"cost": [tf.statement("Cost: $2.")]})])
         self.put_cmp([cmp_row("alpha-pd", "gap")], run="other-run")  # refused: wrong run
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: 1 of 10 fields have supported statements</p><p>Policy comparison: unknown</p>" + self.links("alpha-pd"))
+                         "<p>Fact sheets: 1 of 10 questions answered from the records</p><p>Policy comparison: could not be loaded</p>" + self.links("alpha-pd"))
         self.put_facts([tf.sheet("alpha-pd")], run="other-run")  # swapped: facts refused, comparison fine
         self.put_cmp([cmp_row("alpha-pd", "gap")])
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: unknown</p><p>Policy comparison: meets 0, gap 1, unknown 0</p>" + self.links("alpha-pd"))
+                         "<p>Fact sheets: could not be loaded</p><p>Policy comparison: 0 met, 1 missing, 0 not known</p>" + self.links("alpha-pd"))
         (self.project / "run-outputs" / RUN / "comparison.json").unlink()  # both missing
         (self.project / "run-outputs" / RUN / "agency-factsheets.json").unlink()
-        self.assertIn("<p>Fact sheets: unknown</p><p>Policy comparison: unknown</p>", self.section())
+        self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "70585356146e50be732fdb12ad2a7e6fcf0d2e1321a49a94ba70fa6868b4f236", TRACKER: "b363cf8d972212acd41f7a8c642b283ee2e63882d28c320f045d31ad71f92a7f"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
+        digests = {"alpha-pd": "f28ed2077988d5590985b08fec79f94849a8cf9112aaa4d98dd02e4b1eb3de7b", TRACKER: "b4cd7feec3e7775f238816869312775825e4961769c7f0ebe9b90960f61c9ed0"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)

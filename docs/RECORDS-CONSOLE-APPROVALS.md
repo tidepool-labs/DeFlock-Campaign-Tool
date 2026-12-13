@@ -22,8 +22,8 @@ semantic, legal or privacy acceptance. No approval publishes by itself.
 
 A tie is never edited or deleted. A reply tied to the wrong request is corrected with a second, signed decision:
 
-1. On the agency timeline (`/agency?agency=…`), the **Message ties** section lists each message tied by an approved link
-   with the current request. **This tie is wrong** (POST `/message-links/relink`, CSRF-protected, fields `message_sha256`
+1. On the agency page (`/agency?agency=…`), the **Which request each email belongs to** section lists each email matched
+   to a request by an approved link. **Wrong request** (POST `/message-links/relink`, CSRF-protected, fields `message_sha256`
    and `supersedes`) only queues one new `message_link` decision for that message. It changes no link and approves
    nothing. In a hosted journal the action is the queue-only `message_link_relink` entry; the page then says
    "queued for next apply", not that the tie changed. A read-only export shows no control; an export taken before this
