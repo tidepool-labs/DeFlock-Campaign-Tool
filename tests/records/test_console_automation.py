@@ -111,6 +111,8 @@ class Automation(unittest.TestCase):
         self.assertIn("Saved health alarms: 1.", page)
         self.assertIn("<td>last_run</td><td>no_recent_run (warn)</td>", page)
         self.assertIn("<td>Notify failure markers</td><td>1 (historical; resolution unknown)</td>", page)
+        self.assertIn("<li>No update has finished in the last 26 hours.</li>", page)
+        self.assertIn("<li>The summary message could not be sent once before. It may be fixed now.</li>", page)
         self.assertNotIn("CANARY-private-body", page)
         self.assertEqual(before, {p.name: p.read_bytes() for p in alerts.iterdir()})
 
@@ -127,7 +129,8 @@ class Automation(unittest.TestCase):
         gaps = page.split('<h2>Stages</h2>')[0]
         self.assertIn("<td>extract</td><td>EXTRACT_NOT_ACCEPTED</td>", gaps)
         self.assertIn("<td>records-health.timer</td><td>NOT INSTALLED", gaps)
-        self.assertEqual([label for label in ("last_run", "no_recent_run", "Notify failure markers")
+        self.assertEqual([label for label in ("last_run", "no_recent_run", "Notify failure markers",
+                                              "No update has finished", "summary message could not be sent")
                           if label in page], [], "refused scan rendered partial alarm evidence")
         self.assertEqual(model["alarms"], {"state": "unknown", "rows": [], "notify_markers": 0})
 
