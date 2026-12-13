@@ -233,6 +233,19 @@ class Reader(Base):
                              ("2026-11-13T12:00:00Z", "last changed 2 days ago"), ("2026-11-10T12:00:00Z", "last changed 5 days ago")):
             self.assertEqual(site_prs.ago(stamp, NOW), words, stamp)
 
+    def test_the_one_button_opens_the_change_waiting_longest_in_either_order(self):
+        """A tie goes to the lower number; a row stamped after now (clock ahead) is never taken as the oldest."""
+        rows = [pr(5), pr(2), pr(1, updatedAt="2026-11-15T13:00:00Z")]
+        model = {"state": "ok", "repository": REPO, "captured_at": "2026-11-15T12:00:00Z", "seconds": 0, "hours": 0,
+                 "stale": False}
+        for order in (rows, rows[::-1]):
+            page = site_prs.render(dict(model, prs=order), NOW)
+            self.assertEqual(page.count('class="task-primary"'), 1)
+            self.assertIn('class="task-primary" href="https://github.com/%s/pull/2"' % REPO, page)
+        page = site_prs.render(dict(model, prs=rows[2:]), NOW)  # only the clock-ahead row: still one button, to it
+        self.assertIn('class="task-primary" href="https://github.com/%s/pull/1"' % REPO, page)
+        self.assertIn("last change time not known", page)
+
 
 if __name__ == "__main__":
     unittest.main()
