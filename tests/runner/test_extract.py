@@ -112,6 +112,8 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(options["stdin"], subprocess.DEVNULL)
         self.assertTrue(options["close_fds"])
         self.assertEqual((options["cwd"] / "stderr.log").stat().st_mode & 0o777, 0o600)
+        digest = json.loads((options["cwd"] / "digest.json").read_text())
+        self.assertEqual(digest["effective_limits"]["nproc"], 0)
 
     def test_stopped_worker_cannot_forward_partial_units_or_child_receipts(self):
         for data, name in ((b"row\n" * 24, "rows.txt"), (tiny_zip({"one.txt": b"a"}), "one.zip")):
