@@ -81,7 +81,9 @@ def validate_envelope(envelope):
     """One literal address and subject, with an explicit thread-or-new-recipient basis. A new (unthreaded) letter to
     a custodian may instead name a list of 2..MAX_TO distinct literal addresses (AGE-746: G asked for two); the
     returned envelope then carries them as one To header value, "a@x, b@y"."""
-    _need(isinstance(envelope, dict) and set(envelope) == {"to", "subject", "thread_item_id", "recipient_basis"},
+    _need(isinstance(envelope, dict) and set(envelope) in (
+        {"to", "subject", "thread_item_id", "recipient_basis"},
+        {"to", "cc", "subject", "thread_item_id", "recipient_basis"}),
           "envelope_invalid")
     to = envelope["to"]
     many = isinstance(to, list)
@@ -94,7 +96,13 @@ def validate_envelope(envelope):
           and all(_bounded_text(basis[k], 1024) for k in ("source_id", "locator")), "thread_provenance_invalid")
     _need(not many or (envelope["thread_item_id"] is None and 2 <= len(to) <= MAX_TO
                        and len({a.lower() for a in to}) == len(to)), "recipient_invalid")
-    for value in addresses:
+    cc = envelope.get("cc", [])
+    _need(isinstance(cc, list) and len(cc) <= MAX_TO and all(_text(a) for a in cc), "recipient_invalid")
+    if "cc" in envelope:
+        _need(bool(cc) and envelope["thread_item_id"] is None and basis["source_type"] == "custodian",
+              "recipient_invalid")
+    _need(len({a.lower() for a in addresses + cc}) == len(addresses) + len(cc), "recipient_invalid")
+    for value in addresses + cc:
         _need(ADDRESS.fullmatch(value) is not None, "recipient_invalid")
         try:
             address = Address(addr_spec=value)
@@ -109,7 +117,10 @@ def validate_envelope(envelope):
         if basis["source_type"] == "source-header":
             _need(basis["source_id"] == ident and basis["locator"] in ("Reply-To", "From"),
                   "thread_provenance_invalid")
-    return dict(envelope, to=", ".join(to)) if many else envelope
+    normalized = dict(envelope, to=", ".join(to)) if many else dict(envelope)
+    if cc:
+        normalized["cc"] = ", ".join(cc)
+    return normalized
 
 
 def identity(doc):

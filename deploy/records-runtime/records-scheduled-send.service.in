@@ -1,0 +1,12 @@
+[Unit]
+Description=Claim due console sends and pass them to the records container
+
+[Service]
+Type=oneshot
+UMask=0077
+WorkingDirectory=@ENGINE_DIR@
+ExecStart=@HOST_PYTHON@ -B -m campaign_tool.records scheduled-host-runner --decisions-dir @DECISIONS_DIR@ --export-root @CONSOLE_EXPORT_ROOT@ --docker @DOCKER@ --container @CONTAINER@ --user @CONTAINER_USER@ --engine @CONTAINER_ENGINE_DIR@ --python @CONTAINER_PYTHON@ --project @CONTAINER_PROJECT_DIR@
+TimeoutStartSec=150
+NoNewPrivileges=yes
+StandardOutput=journal
+StandardError=journal

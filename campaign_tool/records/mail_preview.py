@@ -57,6 +57,7 @@ def preview(project, row, drafts_config_path=None):
         subject = envelope["subject"] if envelope else None
     return {
         "to": to,
+        "cc": envelope.get("cc") if envelope else None,
         "to_note": to_note, "from": from_addr, "from_note": from_note,
         "subject": subject,
         "threaded": thread is not None,
@@ -127,7 +128,7 @@ def review_context(project, row):
     target = evidence.get("target")
     return {"source_project_id": approval_queue._project_id(project), "queue_id": row["id"],
             "revision": row["revision"], "evidence_sha256": evidence_sha256(row),
-            "recipient": prepared["to"], "target": target, "subject": prepared["subject"],
+            "recipient": prepared["to"], "cc": prepared.get("cc"), "target": target, "subject": prepared["subject"],
             "citations": evidence.get("citations"),
             "received_source": received_source(evidence, row.get("item_id")),
             "why": evidence.get("why") or " ".join(str(evidence.get(k) or "") for k in
@@ -148,6 +149,7 @@ def context_html(context):
     target = context.get("target")
     fields = [("Target " + k, v) for k, v in target.items()] if target else [
         ("Recipient", context.get("recipient") or "Unknown"),
+        ("Cc", context.get("cc") or "None"),
         ("Recipient context", "Resolved (not send authorization)" if context.get("send_ready") else "Not send-ready")]
     fields += [("Subject", context.get("subject") or "Not supplied"), ("Context note", context.get("reason")),
                ("Purpose", context.get("why") or "Not supplied")]

@@ -1703,9 +1703,18 @@ class RendererTests(unittest.TestCase):
         wrapper = (self.tmp / "match" / "run-records.sh").read_text()
         self.assertEqual(re.findall(r"^DECISIONS_DIR=(\S+)$", wrapper, re.M), ["/srv/decisions"])
         self.assertIn('[ -f "$DECISIONS_DIR/decisions.jsonl" ]', wrapper)
+        send = (self.tmp / "match" / "records-scheduled-send.service").read_text()
+        self.assertIn("scheduled-host-runner --decisions-dir /srv/decisions", send)
+        self.assertIn("--project /srv/project", send)
+        self.assertNotIn("--send-config", start)
+        timer = (self.tmp / "match" / "records-scheduled-send.timer").read_text()
+        self.assertIn("OnUnitActiveSec=1min", timer)
+        self.assertIn("Unit=records-scheduled-send.service", timer)
         # Either side alone stays as before (staged roll-out: journal first, apply later, or the reverse).
         self.do_render({**base, "console_decisions_dir": "/srv/decisions"}, out=self.tmp / "panel-only")
         self.do_render({**base, "DECISIONS_DIR": "/srv/decisions"}, out=self.tmp / "wrapper-only")
+        self.assertFalse((self.tmp / "panel-only" / "records-scheduled-send.timer").exists())
+        self.assertFalse((self.tmp / "wrapper-only" / "records-scheduled-send.timer").exists())
 
     def test_console_port_equal_to_another_rendered_listener_is_refused(self):
         # Owner: listener-clash validator, exercised on a synthetic plan (no current template listens).

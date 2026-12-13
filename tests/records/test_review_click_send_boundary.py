@@ -18,7 +18,7 @@ class ClickSendBoundaryTests(SendBase):
         ident = json.loads(out.getvalue())['id']
         claims = {'sub': 'test', 'email': 'test@example.invalid', 'iat': 123, 'token_sha256': 'a' * 64}
         approved = aq.edit_and_click_approve(self.project, ident, 'test via Access', 'Synthetic edited draft', claims,
-                                              expected_revision=0)
+                                              expected_revision=0, placement_date='2026-12-10T12:00:00Z')
         self.assertEqual(approved['status'], 'approved')
         self.place()
         self.on()

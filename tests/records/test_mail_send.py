@@ -1,5 +1,6 @@
 """records mail-send: the console send path against a fake IMAP mailbox and an SMTP stub. No network, no real send."""
 import contextlib
+import fcntl
 import io
 import json
 import multiprocessing
@@ -147,6 +148,36 @@ class SendBase(DraftsBase):
 
 
 class SwitchTests(SendBase):
+    def test_send_reloads_context_under_send_lock(self):
+        self.on()
+        info = self.prepared()
+        signature = self.signer.sign(info['payload'].encode())
+        original = ms._context
+        lock_states = []
+
+        def context(*args, **kwargs):
+            path = self.project / 'approvals' / ms.LOCK
+            if path.exists():
+                fd = os.open(path, os.O_RDWR)
+                try:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        lock_states.append(True)
+                    else:
+                        lock_states.append(False)
+                finally:
+                    os.close(fd)
+            else:
+                lock_states.append(False)
+            return original(*args, **kwargs)
+
+        with mock.patch.object(ms, '_context', side_effect=context):
+            result = self.click(sign=False, signature=signature, fingerprint=info['fingerprint'])
+        self.assertEqual(result['state'], 'sent')
+        self.assertEqual(lock_states, [False, True])
+        self.assertEqual(len(self.smtp.messages), 1)
+
     def test_ships_switched_off(self):
         config = json.loads(self.send_path.read_text())
         self.assertIs(config["enabled"], False)

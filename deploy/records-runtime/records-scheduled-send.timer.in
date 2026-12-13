@@ -1,0 +1,11 @@
+[Unit]
+Description=Check due console sends every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=1s
+Unit=records-scheduled-send.service
+
+[Install]
+WantedBy=timers.target

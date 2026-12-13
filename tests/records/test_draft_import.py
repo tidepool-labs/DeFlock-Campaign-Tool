@@ -312,6 +312,24 @@ class ImportTests(Base):
         self.assertEqual(self.cli(apply=True)[0], 2)
         self.assertEqual(tree(self.project), before)
 
+    def test_new_letter_cc_is_visible_and_placed_and_invalid_cc_is_refused(self):
+        self.doc["envelope"]["cc"] = ["copy@agency.example"]
+        row = self.imported()
+        self.assertEqual(mail_preview.preview(self.project, row)["cc"], "copy@agency.example")
+        self.assertIn("copy@agency.example", mail_preview.context_html(mail_preview.review_context(self.project, row)))
+        self.approve(row["id"])
+        self.assertEqual(self.place()["placed"], 1)
+        msg = email.message_from_bytes(self.fake.messages[0]["raw"], policy=policy.default)
+        self.assertEqual([a.addr_spec for a in msg["Cc"].addresses], ["copy@agency.example"])
+        before = tree(self.project)
+        for bad in ([], "copy@agency.example", [None], ["custodian@agency.example"],
+                    ["a@b.example\r\nBcc: x@y.example"], ["a@b.example"] * 2,
+                    ["a@b.example", "b@b.example", "c@b.example", "d@b.example"]):
+            doc = copy.deepcopy(self.doc)
+            doc["draft_key"], doc["envelope"]["cc"] = "other-letter", bad
+            self.assertEqual(self.cli(doc, apply=True)[0], 2, bad)
+            self.assertEqual(tree(self.project), before)
+
     def test_thread_proof_round_trip_and_stale_source_refusal(self):
         self.build_ledger()
         self.thread_envelope()

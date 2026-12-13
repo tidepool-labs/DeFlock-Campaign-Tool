@@ -48,9 +48,10 @@ REASONS = {
 
 
 class MailSendError(Exception):
-    def __init__(self, code):
+    def __init__(self, code, *, address=None):
         super().__init__(code)
         self.code = code
+        self.address = address
 
 
 def _need(condition, code):
@@ -320,6 +321,8 @@ def _fetch_draft(imap_config, jrow, factory):
 
 def _recipient(msg, jrow, form_to, agency_addresses):
     """(address, known). ``known`` = on the thread (placed with a To) or in the agency list."""
+    _need(not any(msg.get_all(name) for name in ('Cc', 'Bcc', 'Resent-To', 'Resent-Cc', 'Resent-Bcc')),
+          "recipient_ambiguous")  # the legacy signed payload binds only one To, never silently drop recipients
     tos = [a for _, a in getaddresses([str(msg.get("To") or "")]) if a]
     if len(tos) > 1:
         raise MailSendError("recipient_ambiguous")
@@ -336,7 +339,7 @@ def _recipient(msg, jrow, form_to, agency_addresses):
     return address, known
 
 
-def _context(project, config, queue_id, *, page_fingerprint, form_to, imap_factory):
+def _context(project, config, queue_id, *, page_fingerprint, form_to, imap_factory, scheduled=False):
     """Everything a send is built from, after every check that reads the draft. Sends and writes nothing."""
     rows = {r["id"]: r for r in approval_queue.load_queue(project)}
     row = rows.get(queue_id)
@@ -360,14 +363,27 @@ def _context(project, config, queue_id, *, page_fingerprint, form_to, imap_facto
     except Exception:
         raise MailSendError("draft_unparseable") from None
     _need(bool(subject) and len(parents) <= 1, "draft_unparseable")
-    address, known = _recipient(msg, jrow, form_to, config["agency_addresses"])
+    to, cc = (), ()
+    if scheduled:
+        # The delayed path has no typed-confirm escape hatch: every displayed
+        # recipient must be independently known and match the verified copy.
+        from . import scheduled_recipients
+        try:
+            to, cc = scheduled_recipients.validate(msg, config["agency_addresses"], live=config["live"],
+                                                   test_recipient=config["test_recipient"])
+        except scheduled_recipients.RecipientError as error:
+            raise MailSendError(str(error), address=error.address) from None
+        address, known = ", ".join(to), True
+    else:
+        address, known = _recipient(msg, jrow, form_to, config["agency_addresses"])
     draft = outbox.RequestDraft(
         request_id=row["request_id"], agency_id=row["agency_id"], scope_version=row["revision"], channel="email",
         subject=subject, body=row["body"], to=address, from_addr=from_addr, kind="send_followup",
-        in_reply_to=parents[0] if parents else "", intent_id="recq-" + queue_id[:40])
+        in_reply_to=parents[0] if parents else "", intent_id="recq-" + queue_id[:40], cc=cc)
     key = outbox.idempotency_key(draft.kind, draft.request_id, draft.scope_version, draft.intent_id)
     return {"row": row, "jrow": jrow, "draft": draft, "key": key, "address": address, "known": known,
-            "fingerprint": jrow["fingerprint"]}
+            "fingerprint": jrow["fingerprint"], "scheduled_recipients": (to, cc) if scheduled else None,
+            "scheduled_message": msg if scheduled else None}
 
 
 def _test_recipient(config, address):
@@ -406,7 +422,7 @@ def _refuse(project, state, code, **fields):
 
 
 def send_one(project, path, queue_id, *, actor, page_fingerprint, signature, to="", confirm="",
-             imap_factory=mail_poll.default_connect, smtp_factory=None, now=None):
+             imap_factory=mail_poll.default_connect, smtp_factory=None, now=None, evidence=None, attestor=None):
     """One click, one message. Returns {"state": sent|refused|failed|unknown, "code": ...}; never raises on refusal."""
     now = now or datetime.now(timezone.utc)
     base = {"queue_id": queue_id, "actor": actor, "now": now}
@@ -414,32 +430,46 @@ def send_one(project, path, queue_id, *, actor, page_fingerprint, signature, to=
         config = load_config(path)
         _need(config["enabled"], "send_disabled")
         _need(not killed(project, config), "kill_switch")
-        _need(isinstance(signature, str) and signature.strip(), "signature_required")
+        scheduled = evidence is not None
+        if scheduled:
+            _need(isinstance(evidence, dict) and evidence.get("kind") == "gateway" and callable(attestor),
+                  "approval_refused")
+        else:
+            _need(isinstance(signature, str) and signature.strip(), "signature_required")
         zone = campaign_timezone(project)  # resolved here, never taken from the preview or the posted form
         ctx = _context(project, config, queue_id, page_fingerprint=page_fingerprint or "", form_to=to,
-                       imap_factory=imap_factory)
-        _test_recipient(config, ctx["address"])
+                       imap_factory=imap_factory, scheduled=scheduled)
+        if not scheduled:
+            _test_recipient(config, ctx["address"])
     except MailSendError as error:
         return _refuse(project, "refused", error.code, **base)
     except approval_queue.ApprovalQueueError:
         return _refuse(project, "refused", "queue_unavailable", **base)
-    base.update(revision=ctx["row"]["revision"], fingerprint=ctx["fingerprint"], recipient_known=ctx["known"])
-    if not ctx["known"] and confirm != ctx["address"]:
-        return _refuse(project, "refused", "confirmation_required", **base)
-    draft, key = ctx["draft"], ctx["key"]
-    base["outbox_key"] = key
     try:
         with _Dir(project, lock=True):
-            box = outbox.Outbox(config["outbox_path"], clock=(lambda: _stamp(now)) if now else None)
+            ctx = _context(project, config, queue_id, page_fingerprint=page_fingerprint or "", form_to=to,
+                           imap_factory=imap_factory, scheduled=scheduled)
+            if not scheduled:
+                _test_recipient(config, ctx["address"])
+            base.update(revision=ctx["row"]["revision"], fingerprint=ctx["fingerprint"], recipient_known=ctx["known"])
+            if not ctx["known"] and confirm != ctx["address"]:
+                return _refuse(project, "refused", "confirmation_required", **base)
+            draft, key = ctx["draft"], ctx["key"]
+            base["outbox_key"] = key
+            box = outbox.Outbox(config["outbox_path"], clock=(lambda: _stamp(now)) if now else None,
+                                attestor=attestor if scheduled else None)
             try:
-                return _send_locked(project, config, box, draft, key, signature, base, smtp_factory, now, zone)
+                proof = evidence if scheduled else {"kind": "ssh", "signature": signature}
+                return _send_locked(project, config, box, draft, key, proof, base, smtp_factory, now, zone)
             finally:
                 box.close()
     except MailSendError as error:
         return _refuse(project, "refused", error.code, **base)
+    except approval_queue.ApprovalQueueError:
+        return _refuse(project, "refused", "queue_unavailable", **base)
 
 
-def _send_locked(project, config, box, draft, key, signature, base, smtp_factory, now, zone):
+def _send_locked(project, config, box, draft, key, evidence, base, smtp_factory, now, zone):
     existing = box.propose(draft)
     state = existing["state"]
     if existing["draft_json"] != draft.to_json():  # the key omits the recipient: never send a stored text that is not the one reviewed
@@ -460,7 +490,6 @@ def _send_locked(project, config, box, draft, key, signature, base, smtp_factory
     # The decision record comes first: no approval step or SMTP happens unless this row is durably written.
     if not _log(project, state="attempt", code=None, **base):
         return _refuse(project, "refused", "audit_log_unwritable", **base)
-    evidence = {"kind": "ssh", "signature": signature}
     if state == "proposed":
         try:
             approved = box.approve(key, evidence)

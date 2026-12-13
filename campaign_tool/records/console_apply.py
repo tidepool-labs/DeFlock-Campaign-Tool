@@ -18,7 +18,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from . import approval_queue as aq, console_journal as cj, console_ocr, draft_templates, ocr_review, public_packets as pp, public_updates as pu
+from . import approval_queue as aq, console_journal as cj, console_ocr, draft_templates, host_send_claim, ocr_review, public_packets as pp, public_updates as pu
 from .run_stages import LedgerBusy, ledger_ro
 from .console_oversight import _journal_actor
 from .outcomes import unmatched
@@ -287,6 +287,7 @@ def _landed(project, entry, base):
     if base is None:
         return False
     if action == "edit_click_approve":
+        date = None
         data = aq._strict_load(value.encode(), "click_entry_invalid")
         if not isinstance(data, dict) or set(data) != {"body", "claims"} or revision != base:
             return False
@@ -296,7 +297,8 @@ def _landed(project, entry, base):
         proof = row.get("approval_evidence") or {}
         return (row["status"] == "approved" and row["revision"] == base + 2
                 and row["body"] == data["body"] and row.get("approved_by") == actor
-                and proof.get("signed_revision") == base + 1 and proof.get("click") == data["claims"])
+                and proof.get("signed_revision") == base + 1 and proof.get("click") == data["claims"]
+                and proof.get("placement_date") == date)
     if action in QUEUE_ACTIONS:
         with aq._Store(project, False) as store:
             raw = store.raw()
@@ -417,6 +419,8 @@ def main(argv=None):
                 result = "ANALYSIS_TICK_REQUIRED"  # DF2007-06: left for `records analysis-tick --from-journal`; never receipted here
             elif entry.get("kind") == cj.MODEL_LINK_KIND:
                 result = "MODEL_LINK_DEFERRED"  # compatibility reader only; do not write an intent or final receipt
+            elif entry.get("action") in (host_send_claim.SCHEDULE, host_send_claim.CANCEL, host_send_claim.CLAIM, host_send_claim.REFUSAL):
+                result = "SCHEDULE_CONTROL"  # host journal owns these transitions; they are not queue decisions
             elif entry.get("action") == cj.REDACTION_ACTION:
                 result = "SIGNOFF_APPLY_REQUIRED"  # DF2007-08: left for `tools/flock_redact.py signoff-apply`; never receipted here
             elif entry["entry_id"] in done:
