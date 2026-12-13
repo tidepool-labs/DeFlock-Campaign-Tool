@@ -517,7 +517,7 @@ def render(model, now, agency=..., *, detail_links=False):
     # Material linked to no office shows only when there is some; one office opens on its own.
     shown = [v for v in views if v["agency_id"] is not None or v["items"] or v["release_links"] or v["findings"]]
     body = [render_agency(v, proposal_ids=proposal_ids, opened=len(shown) == 1) for v in shown]
-    head = [console_layout.start("Documents and findings", "Library", task=True, page_style=STYLE),
+    head = [console_layout.start("Documents and findings", "Documents", task=True, page_style=STYLE),
             "<h1>Documents and findings</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE), _task(views)]
     details = "<p>Run %s. %s Nothing is fetched, sent or published.</p>%s" % (
         esc(model["run_id"]), esc(LABEL), '<p><a href="/holds">Holds</a></p>' if detail_links else "")
