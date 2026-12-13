@@ -194,18 +194,19 @@ class StagePage(Base):
     def test_plain_words_name_the_last_real_update_not_a_newer_test(self):
         # AGE-3184 review: test and stub runs never count, so the page reads every step from the last real update.
         # Fails if the box names a newer test or stub run's time for those results, or if only test runs read as a
-        # real update with results.
+        # real update with results. An older test run (05:07Z, Dec 31 at 9:07 PM) comes first: order does not matter.
+        self.archive_report(5, mode="test")
         self.archive_report(6)
         self.archive_report(7, APPROVAL)
         self.archive_report(8, mode="test")
         self.archive_report(9, stub=True)
         shown = visible_text(self.get())
         self.assertIn("In the last real update, on Dec 31 at 11:07 PM,", shown)
-        for later in ("12:07 AM", "1:07 AM"):  # the test run (08:07Z) and the stub run (09:07Z)
+        for later in ("9:07 PM", "12:07 AM", "1:07 AM"):  # the test runs (05:07Z, 08:07Z) and the stub run (09:07Z)
             self.assertNotIn(later, shown)
         self.assertIn("Passing means the update reported no problem, not that anyone checked the results.", shown)
         for name in [path.name for path in self.archive.iterdir()]:
-            if not name.startswith(("run_20260101T08", "run_20260101T09")):
+            if not name.startswith(("run_20260101T05", "run_20260101T08", "run_20260101T09")):
                 (self.archive / name).unlink()
         shown = visible_text(self.get())
         self.assertIn("No real update yet Only test runs are recorded, so no step has passed its check.", shown)

@@ -252,3 +252,10 @@ class GoLivePageTests(Base):
                      rehearsed=dict(status="pass"), gate=dict(status="missing"))]
         self.assertNotIn("Nothing needs you", console_page_golive._plain(rows))
         self.assertNotIn("All done", console_page_golive._plain(rows))
+        # The same for a practice run, owned by the team: listed, but G is not asked for it.
+        rows = [dict(stage="2", label="Mail", pipeline=True, state="LIVE", next="rehearsal",
+                     rehearsed=dict(status="missing"), gate=dict(status="not needed"))]
+        team = console_page_golive._plain(rows)
+        self.assertIn("<h2>Nothing needs you</h2><p>1 of 1 records steps run for real.", team)
+        self.assertIn("<strong>Reading incoming email</strong><span>Runs for real, but its practice run is still to do. "
+                      "Who: the system.</span>", team)
