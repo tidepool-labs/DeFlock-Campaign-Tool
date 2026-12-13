@@ -164,6 +164,22 @@ class Boards(unittest.TestCase):
         self.assertIn("Every request is closed.", cb._board_task(closed))
         self.assertNotIn("task-primary", cb._board_task([]))
 
+    def test_board_task_does_not_say_not_answered_when_only_a_promised_date_passed(self):
+        # Terra RETURN on #2274: an office that answered but missed the date it gave must not read as "has not answered".
+        register = {"as_of": "2026-11-05", "requests": [
+            row("gamma-pd", "R-9", clock(state="determined", determination_at="2026-10-20"),
+                promised={"state": "passed", "date": "2026-11-01"})]}
+        put(self.project / "run-outputs" / RUN / "outcomes/timeline.json",
+            tl.build_timeline(register, {"items": []}, [], [], [], run_id=RUN))
+        rows = cb.board_rows(self.model(), TODAY)
+        self.assertEqual(rows[0]["late_kinds"], ["promised_date_passed"])
+        task = cb._board_task(rows)
+        self.assertIn("<h2>Past due</h2><p>The date GAMMA-PD gave for request R-9 has passed.</p>", task)
+        self.assertNotIn("has not answered", task)
+        self.assertIn("has not answered", cb._board_task([dict(rows[0], late_kinds=["statutory_date_passed"])]))
+        self.assertIn("A date we recorded for request R-9 at GAMMA-PD has passed.",
+                      cb._board_task([dict(rows[0], late_kinds=["some_new_kind"])]))
+
     def test_plain_step_never_shows_internal_codes(self):
         for action, owner, words in (
                 ("approve, edit or reject the pending followup-missing-records draft", "G",
