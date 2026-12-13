@@ -96,7 +96,7 @@ class Hosted(Base):
                      "A2: a new document arrived.",
                      '<a href="/facts?agency=a1">A1</a>: a new statement about vendor on page 4 of a document.',
                      "A1: the statement about vendor on page 2 of a document is no longer in the records.",  # not linked
-                     '<a href="/comparison?agency=a1">A1</a>: the Retention check is now missing (was not known).',
+                     '<a href="/comparison?agency=a1">A1</a>: the Retention check changed from not known to gap found.',
                      '<a href="/comparison?agency=a1">A1</a>: the Audits check has new reasons.',
                      "A1: a suggested follow-up for request R1 was added.", "A1: a suggested follow-up is gone."):
             self.assertIn("<li>%s</li>" % line, text)

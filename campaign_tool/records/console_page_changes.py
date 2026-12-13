@@ -178,7 +178,8 @@ PLAIN_SECTIONS = (("register", "Requests"), ("received", "Documents received"), 
 # Every state outcomes/register.py deadline() can write; an unknown code falls back to the dates, then "changed".
 CLOCK_WORDS = {"running": "waiting for their answer", "due_today": "answer due today", "past_due_reminder": "past due",
                "determined": "answered", "not_started": "not started yet", "unknown": "due date not known"}
-CHECK_WORDS = {"meets": "met", "gap": "missing", "unknown": "not known"}
+# "gap" stays the word: the comparison means a documented difference from the rule, never a violation.
+CHECK_WORDS = {"meets": "matches", "gap": "gap found", "unknown": "not known"}
 TECH_KIND = {"added": "New", "changed": "Changed", "removed": "Previous run only"}
 DIAG_WORDS = {"history_unavailable": "The earlier records updates could not be listed.",
               "previous_export_invalid": "The previous records update could not be read, so nothing is compared.",
@@ -241,7 +242,7 @@ def _plain(name, kind, row):
         return "%s: a new statement %s." % (_agency("/facts" if linked else None, agency), esc(what))
     if name == "comparison":
         before, after = (CHECK_WORDS.get(row[side]["status"]) for side in ("before", "after"))
-        change = "is now %s (was %s)" % (after, before) if before and after and before != after else "has new reasons"
+        change = "changed from %s to %s" % (before, after) if before and after and before != after else "has new reasons"
         return "%s: the %s check%s %s." % (_agency("/comparison", agency), esc(console_layout.words(row["field"])),
                                           esc(request), esc(change))
     return "%s: a suggested follow-up%s %s." % (_agency(None, agency), esc(request),
