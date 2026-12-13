@@ -92,6 +92,26 @@ by the full draft ID and revision together in backticks (for example,
 page. This withholds that exact revision even after a positive review.
 It leaves the original history, other replies and the request clock intact.
 
+**Meeting claims.** Before drafting, compare what officials said in each
+meeting with the office's records. Add one `- [MEETING]` line per meeting
+naming its transcript, minutes, staff report and row count, then one table row
+per claim with its question IDs, date, locator, speaker, statement, finding
+(`SUPPORTED`, `CONTRADICTED` or `UNSUPPORTED`), evidence and comparison.
+A missing or extra row holds the office. Each reviewed item cites the claims
+it tests. Keep the claim IDs out of the letter.
+
+**Plate-reader vendor.** Record each office's vendor once, from records we
+hold (its own or another custodian's, such as a payment or permit), for example
+``- [VENDOR] `office` motorola-vigilant | Motorola Solutions (Vigilant) | R1 p.3``.
+Use `flock`, `motorola-vigilant`, `axon` or `other`, the name the letter
+uses, and held record locators joined by ` + `. An office that changed
+systems gets one line per vendor, and a letter may name any of them. If the records do not show
+the vendor, write ``- [VENDOR] `office` unknown | - | NO RECORDS`` as its only line.
+A letter that describes the cameras or their data must name the recorded
+vendor. Naming any other vendor, such as Flock for a Vigilant office, needs
+changes and stops `draft-import` with `vendor_mismatch`. Without a valid line
+for the office, a letter that describes the system cannot clear.
+
 ```sh
 python3 -B -m campaign_tool.records.ask_gate --project PROJECT --agency OFFICE
 python3 -B -m campaign_tool.records.ask_gate --project PROJECT --agency OFFICE --id DRAFT_ID
