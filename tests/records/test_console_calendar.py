@@ -12,6 +12,7 @@ from unittest import mock
 from campaign_tool.records import console_calendar as cc
 from campaign_tool.records import followup_clock as fc
 from campaign_tool.records.outcomes import timeline as tl
+from tests.records.test_console_copy import banned_words
 
 RUN = "run_1"
 TODAY = date(2026, 11, 5)
@@ -190,38 +191,53 @@ class Calendar(unittest.TestCase):
             self.assertTrue(got[key]["source"], key)
         self.assertFalse([k for k in got if k[2] == "R-3"], "unknown clock yields no entry")
         self.assertIn("no clock: 1 open requests", " ".join(notes))
-        self.assertIn('<div role="status" class="diag">1 requests have no usable date.</div>', html)
-        self.assertNotIn("could not be loaded", html)
+        self.assertIn('<p role="status" class="diag">1 open request has no usable date, so it is not on this calendar.</p>',
+                      html)
+        self.assertNotIn("could not load", html)
         self.assertIn("no stated expiry for 1 release links", " ".join(notes))
         self.assertIn("follow-up drafting is off for this agency", " ".join(notes))
-        self.assertRegex(html, r"<td>17<br>Link expiry")
-        self.assertRegex(html, r"<td>8<br>Publication step")
-        self.assertIn("draft only, sends after your approval", html)
-        self.assertLess(html.index("OVERDUE"), html.index("2026-11-09 &mdash;"))
+        self.assertRegex(html, r'<td>17<span>Download link expires</span>')
+        self.assertRegex(html, r'<td>8<span>Public update decision due</span>')
+        self.assertIn("draft only, sends after your approval", html)  # the planner's words, in Details
+        self.assertIn("<span>Only a draft. Nothing goes out without your approval.</span>", html)
+        # The one task: the past-due request, with one button to its agency (AGE-3184).
+        self.assertIn('<section class="task"><h2>Past due</h2><p>1 date has passed.</p>'
+                      '<a class="task-primary" href="/agency?agency=alpha-pd">Open ALPHA-PD</a></section>', html)
+        self.assertEqual(html.count('class="task-primary"'), 1)
+        self.assertEqual(banned_words(html), [])
         self.model_ics(model)
         agenda = self.assert_calendar_jumps(html)
-        expiry_rows = re.findall(r"<li>(\d{4}-\d{2}-\d{2}) &mdash; Link expiry: .*\((\w+); source: release-link register\)</li>", agenda)
-        self.assertEqual(expiry_rows, [("2026-11-17", "DATED"), ("2026-11-27", "INFERRED")])
+        self.assertLess(agenda.index("<h3>Past due</h3>"), agenda.index('<span class="when">Oct 20</span>'))
+        self.assertLess(agenda.index('<span class="when">Oct 20</span>'), agenda.index("<h3>Coming up</h3>"))
+        self.assertLess(agenda.index("<h3>Coming up</h3>"), agenda.index('<span class="when">Nov 9</span>'))
+        expiry_rows = re.findall(r'<span class="when">(\w+ \d+)</span><span>[^<]*Download link expires</span>'
+                                 r'<details class="tech"><summary>Details</summary><p>[^<]*</p>'
+                                 r'<p>Date type: [^(<]*\((\w+)\)\. Source: release-link register\.</p>', agenda)
+        self.assertEqual(expiry_rows, [("Nov 17", "DATED"), ("Nov 27", "INFERRED")])
 
     def assert_calendar_jumps(self, html):
-        # C1: a phone user can reach the agenda and get back without scrolling,
-        # even if an empty agenda would otherwise omit its destination.
-        self.assertIn('<a href="#calendar-agenda">Jump to agenda</a>', html)
-        self.assertIn('<a href="#calendar-month">Back to month grid</a>', html)
+        # C1: a phone user can reach the month grid and get back to the dates without scrolling,
+        # even if an empty list would otherwise omit its destination. The list of dates now comes first.
+        self.assertIn('<a href="#calendar-month">Month view</a>', html)
+        self.assertIn('<a href="#calendar-agenda">Back to the list of dates</a>', html)
         for target in ("calendar-month", "calendar-agenda"):
             self.assertEqual(html.count(f'id="{target}"'), 1, target)
-        month, agenda = html.split('<section id="calendar-agenda"', 1)
-        self.assertRegex(month, r'<section id="calendar-month"[^>]* aria-label="Month grid"')
-        self.assertRegex(agenda, r'^[^>]* aria-label="Calendar agenda"')
-        self.assertRegex(month, r'/calendar\?month=[^\n]*<a href="#calendar-agenda">')
+        agenda, month = html.split('<section id="calendar-month"', 1)
+        self.assertRegex(agenda, r'<section id="calendar-agenda"[^>]* aria-label="Calendar agenda"')
+        self.assertRegex(month, r'^[^>]* aria-label="Month grid"')
+        self.assertRegex(agenda, r'/calendar\?month=[^\n]*\n<section id="calendar-agenda"')
         self.assertIn("<table", month)
-        self.assertRegex(agenda, r'<h2>Agenda</h2>\s*<p><a href="#calendar-month">')
-        return agenda
+        self.assertRegex(agenda, r'<h2>Dates</h2><p><a href="#calendar-month">')
+        self.assertRegex(month, r'<h2>Month view</h2><p><a href="#calendar-agenda">')
+        return agenda.split('<section id="calendar-agenda"', 1)[1]
 
     def test_agenda_jumps_in_empty_month(self):
         html = cc.render(self.model([]), TODAY, date(2026, 12, 1))
         self.assertIn("<caption>December 2026</caption>", html)
         self.assertIn("Nothing dated in this window.", html)
+        self.assertIn('<section class="task"><h2>Nothing coming up</h2>', html)
+        self.assertNotIn('class="task-primary"', html)
+        self.assertEqual(banned_words(html), [])
         self.assert_calendar_jumps(html)
 
     def model_ics(self, model):
@@ -337,7 +353,7 @@ class Calendar(unittest.TestCase):
 
     def test_malformed_register_rows_degrade_only_followup(self):
         rows = [row("alpha-pd", "R-1")]
-        model = self.model(rows, links=[link("2026-11-17")])
+        self.model(rows, links=[link("2026-11-17")])
         for bad in ("junk", {"agency_key": "alpha-pd"}, {**rows[0], "deadline": "oops"}, {**rows[0], "request_id": 7}):
             put(self.project / "run-outputs" / RUN / fc.REGISTER_NAME, register(rows + [bad]))
             items, notes = cc.build(cc.load(str(self.project), RUN, NOW), TODAY)
@@ -393,6 +409,9 @@ class Calendar(unittest.TestCase):
         html, ics = cc.render(model, TODAY, TODAY.replace(day=1)), cc.to_ics(items, NOW)
         self.assertIn("awaiting your approval (Home)", html)
         self.assertIn("approved; sending is yours", html)
+        self.assertIn("<span>Waiting for your approval.</span>", html)
+        self.assertIn("<span>Approved. You send it yourself.</span>", html)
+        self.assertEqual(banned_words(html), [])
         self.assertEqual(ics.count("BEGIN:VEVENT"), 2)
         self.assertIn("DTSTART;VALUE=DATE:20261112", ics)
         self.assertIn("DTSTART;VALUE=DATE:20261113", ics)
@@ -479,6 +498,10 @@ class Calendar(unittest.TestCase):
         self.assertIn("time unknown", items[1]["label"])
         self.assertIn("legistar agenda via kit/meetings.json (generated 2026-11-05)", html)
         self.assertIn("manual agenda via kit/meetings-manual.json (generated unknown)", html)
+        self.assertIn("<span>Comment kit ready. Check the official agenda.</span>", html)
+        self.assertIn("<span>Cancelled. Time not known. Check the official agenda.</span>", html)
+        self.assertNotIn('class="task-primary"', html)  # a meeting has no agency page to open
+        self.assertEqual(banned_words(html), [])
         self.model_ics(model)
         ics = cc.to_ics(items, NOW).replace("\r\n ", "")
         self.assertEqual(ics.count("SUMMARY:Meeting: Alpha Council Département (DATED)"), 3)

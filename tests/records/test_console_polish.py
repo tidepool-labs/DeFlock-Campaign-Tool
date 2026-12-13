@@ -271,8 +271,9 @@ class CalendarSummaryTests(ServerCase):
             page = cc.render({"run_id": "r"}, date(2026, 11, 5), date(2026, 11, 1))
         self.assertNotIn("follow-up drafting is off for this agency", page)
         self.assertEqual(page.count("Follow-up drafting is off for 3 agencies"), 1)
-        details = re.search(r"<details[^>]*><summary>[^<]*</summary><ul>(.*?)</ul></details>", page, re.S).group(1)
-        self.assertEqual(re.findall(r"<li>(.*?)</li>", details), ["ALPHA", "BETA", "GAMMA"])
+        # Calendar redesign (AGE-3184): the names sit on that one line inside Run details, not in their own list.
+        self.assertIn("<p>Follow-up drafting is off for 3 agencies: ALPHA, BETA, GAMMA.</p>",
+                      page.split('class="run-details"', 1)[1])
         self.assertIn("something else", page)
 
 
