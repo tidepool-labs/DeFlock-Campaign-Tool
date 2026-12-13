@@ -314,7 +314,8 @@ def classify_form(pipeline, subject, *, missing, diagnostics=None):
                 return form, PARSER_MISSING  # the image OCR route needs Pillow; not held, retried once installed
             from PIL import Image
             try:
-                with Image.open(pipeline._original(subject)['storage_path']) as image:
+                with Image.open(pipeline._original(subject)['storage_path'],
+                                formats=extraction_routes.IMAGE_FORMATS) as image:
                     if getattr(image, 'n_frames', 1) == 1:
                         return form, None
             except (ValueError, OSError, Image.DecompressionBombError):

@@ -475,7 +475,7 @@ class ReadOutputTests(unittest.TestCase):
             def seek(self,frame):pass
             def load(self):pass
         image=Image()
-        module=types.SimpleNamespace(Image=types.SimpleNamespace(open=lambda _:image))
+        module=types.SimpleNamespace(Image=types.SimpleNamespace(open=lambda _,formats:image))
         with patch.dict(sys.modules,{'PIL':module}):units,_,_=er._image(None,b'fixture')
         self.assertEqual([x['locator']['frame'] for x in units],[1,2,3])
         self.assertTrue(all(x['data']['visual_review']=='not_done' for x in units))
