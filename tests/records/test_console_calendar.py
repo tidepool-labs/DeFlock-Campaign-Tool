@@ -12,7 +12,7 @@ from unittest import mock
 from campaign_tool.records import console_calendar as cc
 from campaign_tool.records import followup_clock as fc
 from campaign_tool.records.outcomes import timeline as tl
-from tests.records.test_console_copy import banned_words
+from tests.records.test_console_copy import banned_words, visible_text
 
 RUN = "run_1"
 TODAY = date(2026, 11, 5)
@@ -441,6 +441,35 @@ class Calendar(unittest.TestCase):
             self.assertEqual(cc.entries(stub(register([]), [bad]), TODAY), [])
         self.assertEqual(cc.entries(stub(register([]), [self.engine_row(kind="first-request")]), TODAY), [])
 
+    def test_unresolved_delivery_is_said_not_a_plain_send_prompt(self):
+        # AGE-3184 self-review: an approved follow-up whose earlier send is unknown or mid-attempt must not read as
+        # "You send it yourself"; the planner's do-not-retry warning has to be visible, not only in Details.
+        q = self.engine_row("approved")
+        for state, unresolved in (("unknown", True), ("attempt", True), ("failed", False)):
+            with self.subTest(state=state):
+                model = stub(register([]), [q])
+                model["sends"] = {"state": "ok", "configured": True,
+                                  "rows": [{"queue_id": q["id"], "revision": 2, "state": state}]}
+                shown = visible_text(cc.render(model, TODAY, TODAY.replace(day=1)))
+                warning = "Approved, but we cannot tell if it already went out. Check your sent mail before you send"
+                self.assertEqual(warning in shown, unresolved)
+                self.assertEqual("Approved. You send it yourself." in shown, not unresolved)
+
+    def test_next_date_button_opens_the_named_entry_only(self):
+        # AGE-3184 self-review: the box names the next date; its button must open that entry's agency, never a later
+        # one. A meeting has no agency page, so a meeting first means no button.
+        def entry(day, kind, key, name):
+            return {"date": day, "kind": kind, "agency_key": key, "agency": name, "request": "", "label": "",
+                    "basis": "DATED", "source": ""}
+
+        meeting = entry(date(2026, 12, 14), "meeting", "council", "City Council")
+        due = entry(date(2026, 12, 15), "statutory_due", "sheriff", "County Sheriff")
+        box = cc._task(([], [], [meeting, due], []), {"sheriff"})
+        self.assertIn("Dec 14: Meeting, City Council.", box)
+        self.assertNotIn("task-primary", box)
+        box = cc._task(([], [], [due, meeting], []), {"sheriff"})
+        self.assertIn('<a class="task-primary" href="/agency?agency=sheriff">Open County Sheriff</a>', box)
+
     def test_engine_send_source_loading_and_fail_closed(self):
         self.model([])
         with mock.patch.object(cc.mail_send, "results", return_value=[]) as results:
@@ -544,6 +573,15 @@ class Calendar(unittest.TestCase):
         path.unlink()
         os.mkfifo(path)
         self.assertIn("unavailable (meetings): meetings.json", cc._load_meetings(campaign)[1])
+        # AGE-3184 self-review: an unreadable meetings file is said up front, and an empty calendar is not complete.
+        path.unlink()
+        put(path, None, raw="{broken")
+        put(campaign / "kit/meetings-manual.json", {"schema_version": 1, "meetings": []})
+        model = cc.load(str(self.project), RUN, NOW, meetings_dir=campaign)
+        shown = visible_text(cc.render(model, TODAY, TODAY.replace(day=1)))
+        self.assertIn("We could not load the meeting dates, so some dates may be missing.", shown)
+        self.assertIn("Nothing we could load No dates ahead among the ones we could load.", shown)
+        self.assertNotIn("Nothing coming up", shown)
 
     def test_meetings_panel_option_and_route(self):
         from campaign_tool.records import admin_panel
