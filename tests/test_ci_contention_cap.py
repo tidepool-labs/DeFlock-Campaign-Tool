@@ -304,7 +304,7 @@ class WorkflowContract(unittest.TestCase):
         fast_event = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
         for name, condition, tier, shards, timeout in (
             ('affected', f'{self.DRAFT_GUARD} && ({fast_event})', 'pr --skip-full-tier', 5, 20),
-            ('full', self.DRAFT_GUARD, 'full', 3, 35),
+            ('full', self.DRAFT_GUARD, 'full', 5, 35),
         ):
             block = blocks[name]
             self.assertIn('    if: ' + condition, block.splitlines())
