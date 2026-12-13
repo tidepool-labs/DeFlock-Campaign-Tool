@@ -3,12 +3,15 @@ import html
 import json
 import threading
 import time
+import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from campaign_tool.records import admin_panel as ap, public_packets as pp
+from campaign_tool.records import admin_panel as ap, console_packets, public_packets as pp
 from tests.records import test_console_manual_events as http_fixture
 from tests.records import test_console_snapshot as snapshot_fixture
+from tests.records.test_console_copy import banned_words
 from tests.records.test_public_packets import Base, doc
 
 
@@ -51,7 +54,7 @@ class Packets(Base):
         pp.decide(self.project, self.ident, 'cancelled', 'operator')
         status, page, _ = self.request('GET', '/packets')
         self.assertEqual(status, 200)
-        self.assertIn('No packets pending.', page)
+        self.assertIn('<h2>Nothing to sign</h2><p>No update waits for you.</p>', page)
         self.assertNotIn('pinned export', page)
         self.assertNotIn('could not be read', page)
 
@@ -81,10 +84,10 @@ class Packets(Base):
                 self.assertEqual(files(), before)
                 self.assertFalse((project / pp.OUT).exists())
                 for hidden in ('fixture-', self.ident, later, 'Policy released', 'Second policy',
-                               'Exact signature payload', html.escape(exact_payload.decode()),
-                               '<form', 'No packets pending.', self.server.csrf_token):
+                               'Text to sign', html.escape(exact_payload.decode()),
+                               '<form', 'Nothing to sign', self.server.csrf_token):
                     self.assertNotIn(hidden, page)
-                self.assertIn('Pending packet evidence could not be read. This does not mean the queue is empty.', page)
+                self.assertIn('The update packets could not be read. This does not mean there are none.', page)
                 self.assertIn('<h1>Update packets</h1>', page)
                 self.assertIn('<main id="content"', page)
 
@@ -145,6 +148,77 @@ class Packets(Base):
         for fn, args in ((pp.approve, (self.fields['signature'],)), (pp.decide, ('rejected', 'operator'))):
             self.assertEqual(self.code(fn, self.project, self.ident, *args, revision=0), 'packet_stale')
 
+    def test_plain_words_one_task_and_the_exact_text_to_sign(self):
+        # AGE-3184 contract: G reads what the update says and the task in plain words; the exact text to sign
+        # stays visible word for word, and the ids, keys and codes sit only under Technical details.
+        # Believable bug: raw field names (agency_key, age_hours), the run's switch wording or the payload's
+        # hash lines printed as the page's own words.
+        status, page, _ = self.request('GET', '/packets')
+        self.assertEqual(status, 200)
+        exact = html.escape(pp.payload(self.project, self.ident).decode())
+        self.assertEqual(page.count('<pre>%s</pre>' % exact), 1)
+        self.assertEqual(banned_words(page.replace(exact, '')), [])
+        self.assertIn('<h2>1 update to sign</h2>', page)
+        self.assertEqual(page.count('class="task-primary"'), 1)
+        self.assertIn('<p>Read it, then sign it or say why not.</p><a class="task-primary" href="#packet-1">'
+                      'Read the update</a>', page)
+        self.assertIn('<section class="packet" id="packet-1"><h2>Policy released</h2>'
+                      '<p>Document about Alpha pd, request r1. Proposed ', page)
+        self.assertRegex(page, r'sign within 1[34] days\.')
+        self.assertIn('<h3>What it says</h3><p class="says">Example PD released its ALPR policy on 2026-11-03.</p>', page)
+        self.assertIn('To approve: sign the text above and paste your signature here', page)
+        self.assertIn('To reject: say why (only you see this)', page)
+        tech = page.split('<summary>Technical details</summary>', 1)[1].split('</details>', 1)[0]
+        self.assertIn('<dt>id</dt><dd>%s</dd>' % self.ident, tech)
+        self.assertNotIn(self.ident, page.replace(tech, '').replace(exact, '').replace(
+            'value="%s"' % self.ident, ''))  # the id appears only in the box, the text to sign and the forms
+        self.assertIn('Packets switch: OFF.', page.split('<summary>Run details and caveats</summary>', 1)[1])
+
+
+class PacketWords(unittest.TestCase):
+    """The task box and status lines over rows the live reader never produces (older exports, saved decisions)."""
+
+    PAYLOAD = (b'header\n--- exact text being approved ---\nproject: p\nid: x\nkind: summary\nagency: beta-so\nrequest: \n'
+               b'title: Beta summary\ntext:\nLine one.\ndocuments:\nfake\ndocuments:\n[]\ncitations:\n[]')
+
+    def page(self, rows, token='T'):
+        source = SimpleNamespace(packets_pending=lambda: rows, packets_status=lambda: {'switch': 'OFF'},
+                                 packet_payload=lambda _: self.PAYLOAD)
+        return console_packets.render('/nonexistent', token, source)
+
+    def row(self, **extra):
+        return {'id': 'p1', 'revision': 0, 'status': 'proposed', 'kind': 'summary', 'agency_key': 'beta-so',
+                'title': 'Beta summary', 'request_id': '', 'source': 's', 'proposed_at': '2026-12-01T20:00:00Z',
+                'age_hours': 1, 'expires_at': '2026-12-15T20:00:00Z', **extra}
+
+    def test_an_older_row_without_hours_left_reads_its_end_day(self):
+        # Failure a live fixture hides: an export written before hours_to_expiry existed must not 503 the page.
+        page = self.page([self.row()])
+        self.assertIn('<p>Summary about Beta so. Proposed Dec 01; sign by Dec 15.</p>', page)
+        # The update's text runs to the last "documents:" label, so its own lines are kept whole.
+        self.assertIn('<p class="says">Line one.\ndocuments:\nfake</p>', page)
+        self.assertEqual(banned_words(page.replace(html.escape(self.PAYLOAD.decode()), '')), [])
+
+    def test_saved_and_refused_decisions(self):
+        saved = self.page([self.row(pending_apply='pending apply: packet_approve')])
+        self.assertIn('<h2>Nothing to sign</h2><p>No update waits for you.</p>', saved)
+        self.assertIn('<p role="status">Your decision is saved. It takes effect after the next records update.</p>', saved)
+        refused = self.page([self.row(pending_apply='not applied: packet_stale')])
+        self.assertIn('<h2>1 update to sign</h2>', refused)
+        self.assertIn('Your last decision could not be used. Technical details say why.', refused)
+        signed = self.page([self.row(status='approved', hours_to_expiry=5)])
+        self.assertIn('<p>You signed 1 update. It is not on the site yet.</p>', signed)
+        self.assertNotRegex(signed, r'sign (within|by|today)')
+        for page in (saved, refused, signed):
+            self.assertEqual(banned_words(page.replace(html.escape(self.PAYLOAD.decode()), '')), [])
+
+    def test_a_read_only_page_has_no_button_or_form(self):
+        page = self.page([self.row(hours_to_expiry=30)], token=None)
+        self.assertIn('<h2>Read-only copy</h2><p>1 update listed. Nothing can be signed on this page.</p>', page)
+        self.assertIn('sign within 1 day.', page)
+        for absent in ('<form', 'class="task-primary"', '<button'):
+            self.assertNotIn(absent, page)
+
 
 class PinnedPackets(snapshot_fixture.Panel):
     def test_packet_list_describes_the_pinned_export_not_the_live_queue(self):
@@ -163,18 +237,19 @@ class PinnedPackets(snapshot_fixture.Panel):
         self.make_export(snapshot_fixture.RUN, pending_list(None))
         self.up()
         unreadable = self.get('/packets', 503)
-        self.assertIn('Pending packet evidence could not be read.', unreadable)
-        self.assertNotIn('No pending packets were listed', unreadable)
+        self.assertIn('The update packets could not be read.', unreadable)
+        self.assertNotIn('when this copy was saved', unreadable)
 
         self.make_export(snapshot_fixture.RUN2, pending_list([]))
         empty = self.get('/packets')
         self.assertNotIn(self.proposed, empty)
         self.assertIn('Pending packets from the pinned export', empty)
-        self.assertIn('No pending packets were listed in this export.', empty)
-        self.assertNotIn('No packets pending.', empty)
+        self.assertIn('Nothing was waiting when this copy was saved.', empty)
+        self.assertNotIn('No update waits for you.', empty)
 
         self.make_export(snapshot_fixture.RUN3)
         populated = self.get('/packets')
         self.assertIn(self.proposed, populated)
         self.assertIn('Pending packets from the pinned export', populated)
-        self.assertNotIn('No pending packets were listed', populated)
+        self.assertRegex(populated, r'\d+ updates? (was|were) waiting when this copy was saved\.')
+        self.assertNotIn('Nothing was waiting', populated)

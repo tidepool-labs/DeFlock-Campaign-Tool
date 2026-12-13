@@ -52,6 +52,9 @@ Buttons: Turn auto-post OFF, Kill switch, Undo or Veto a line, Record line appro
 
 ### [Packets](/packets)
 Update packets awaiting G, with the exact text to sign. Source: export packets file.
+One task box first ("N updates to sign" and one button to the first, or "Nothing to sign"); each packet then says
+what it is, who it is about, when it ends and what it says, with the exact text to sign shown word for word. Ids,
+keys and the packets switch sit under Technical details and Run details.
 Buttons: Approve (pasted signature) and Reject (reason). Recorded only; nothing is sent, published or written to the site.
 
 ### [OCR pages](/ocr-review)
