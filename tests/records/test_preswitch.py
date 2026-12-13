@@ -1,12 +1,9 @@
 """Synthetic inventory, flag and executed-classifier acceptance (DFB-02b)."""
-import builtins
 import contextlib
 import hashlib
-import importlib.util
 import io
 import json
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -209,22 +206,23 @@ class ProofTests(unittest.TestCase):
                             with mock.patch.dict(sys.modules, {"PIL": None, "PIL.Image": None}):
                                 return originals[name](*args)
                         return call
-                    def child(args, timeout):
-                        dest, run = Path(args[8]), Path(args[9])
+                    def child(args, timeout, *, workdir):
+                        pinned, digest, form, dest, run = args[args.index("_worker") + 1:][:5]
+                        dest, run = Path(dest), Path(run)
                         try:
                             if site == "_child":
                                 visited.append(site)
                                 with mock.patch.dict(sys.modules, {"PIL": None, "PIL.Image": None}):
-                                    routes._child(args[5], args[6], args[7], dest, run, True)
+                                    routes._child(pinned, digest, form, dest, run, True)
                             else:
                                 # Earlier imports succeed; only the exact reviewed import fails.
-                                from PIL import Image
+                                from PIL import Image  # noqa: F401 - the real module must load first
                                 with mock.patch.object(routes, site, side_effect=block_call(site)):
                                     if site == "image_pdf_wrapper":
                                         with mock.patch.object(routes, "_image", return_value=([{}], "pillow", "test")):
-                                            routes._child(args[5], args[6], args[7], dest, run, True)
+                                            routes._child(pinned, digest, form, dest, run, True)
                                     else:
-                                        routes._child(args[5], args[6], args[7], dest, run, True)
+                                        routes._child(pinned, digest, form, dest, run, True)
                         except ModuleNotFoundError:
                             return SimpleNamespace(returncode=1)
                         self.fail("missing dependency did not execute")
@@ -249,9 +247,10 @@ class ProofTests(unittest.TestCase):
                     root = Path(directory)
                     source = root / "synthetic.msg"
                     source.write_bytes(native_msg.MAGIC)
-                    def child(args, timeout):
+                    def child(args, timeout, *, workdir):
+                        pinned, digest, form, dest, run = args[args.index("_worker") + 1:][:5]
                         try:
-                            routes._child(args[5], args[6], args[7], Path(args[8]), Path(args[9]))
+                            routes._child(pinned, digest, form, Path(dest), Path(run))
                         except ValueError:
                             return SimpleNamespace(returncode=1)
                         self.fail("missing MSG decoder did not refuse")

@@ -146,16 +146,17 @@ def _next(rows, broken, held=frozenset(), pending_ok=True):
     When the saved decisions cannot be read, the count is not known and the box says so instead of guessing.
     """
     reviewable = [row for row in rows if cf.reviewable(row)]
+    more = " Some agencies could not be read; findings there may still wait." if broken else ""
     if not pending_ok and reviewable:
         return ('<section class="task"><h2>Next for you</h2><p>We could not check which findings you already decided. '
-                'Up to %d may wait for your review.</p><a class="task-primary" href="/findings/review">Review findings</a>'
-                '</section>' % len(reviewable))
+                'Up to %d%s may wait for your review.%s</p><a class="task-primary" href="/findings/review">Review findings</a>'
+                '</section>' % (len(reviewable), " of the findings we could read" if broken else "", more))
     waiting = sum(1 for row in reviewable if not _decided(row, held))
     if waiting:
-        return ('<section class="task"><h2>Next for you</h2><p>%d finding%s wait%s for your review.</p>'
+        return ('<section class="task"><h2>Next for you</h2><p>%d finding%s wait%s for your review.%s</p>'
                 '<a class="task-primary" href="/findings/review">Review findings</a></section>' % (
-                    waiting, "" if waiting == 1 else "s", "s" if waiting == 1 else ""))
-    action = "No readable finding waits for your review." if broken else "No finding waits for your review."
+                    waiting, "" if waiting == 1 else "s", "s" if waiting == 1 else "", more))
+    action = "No readable finding waits for your review." + more if broken else "No finding waits for your review."
     return '<section class="task"><h2>Nothing to review</h2><p>%s</p></section>' % action
 
 
@@ -179,6 +180,8 @@ def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True):
     out.append(_next(rows, broken, held, pending_ok))
     if broken and not rows:
         summary = "No findings could be read. The total is not known."
+    elif broken:
+        summary = "%d finding%s could be read. The total is not known." % (len(rows), "" if len(rows) == 1 else "s")
     else:
         summary = "%d finding%s in all." % (len(rows), "" if len(rows) == 1 else "s")
     states, holds = {}, {}
@@ -202,6 +205,8 @@ def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True):
     out.append(console_layout.run_details(
         ("<p>No findings could be listed from the readable agencies. The total for the analysis root is unknown.</p>"
          if broken and not rows else
+         "<p>%d finding%s in every review state from the readable agencies only. The total for the analysis root is "
+         "unknown.</p>" % (len(rows), "" if len(rows) == 1 else "s") if broken else
          "<p>%d finding%s in every review state.</p>" % (len(rows), "" if len(rows) == 1 else "s")) +
         ("<p>%d agency review%s could not be read (finding_inputs_unavailable); its findings are not listed.</p>" % (
             broken, "" if broken == 1 else "s") if broken else "") +

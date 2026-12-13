@@ -35,3 +35,20 @@ class FindingsSourceCoverageTests(unittest.TestCase):
         self.assertNotIn("There are no findings yet.", body)
         self.assertNotIn("No findings could be read", body)
         self.assertNotIn("No findings could be listed", body)
+        # Terra RETURN on #2276: a readable count is never called the total, on the page or in the details box
+        self.assertNotIn("in all.", body)
+        self.assertNotIn("1 finding in every review state.", body)
+        self.assertIn("1 finding could be read. The total is not known.", body)
+        self.assertIn("1 finding in every review state from the readable agencies only. The total for the analysis root "
+                      "is unknown.", body)
+        self.assertIn("Some agencies could not be read; findings there may still wait.", body)  # the task box
+
+    def test_partial_with_every_readable_finding_decided_never_says_nothing_waits(self):
+        row = {"agency": "example-agency", "finding_id": "N1", "claim": "Synthetic readable finding.",
+               "review_state": "approved", "hold_code": "FINDING_APPROVED"}
+        for broken, wanted in ((1, "No readable finding waits for your review. Some agencies could not be read; "
+                                   "findings there may still wait."), (0, "No finding waits for your review.")):
+            with self.subTest(broken=broken):
+                body = render_body({"state": "ok", "rows": [row], "broken": broken})
+                self.assertIn(wanted, body)
+                self.assertEqual("may still wait" in body, bool(broken))

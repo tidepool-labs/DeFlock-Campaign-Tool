@@ -160,17 +160,21 @@ def _item(row, token, waiting):
 
 
 def _task(doc, token, held=frozenset()):
-    """The one job on this page, in one box: how many findings still need a decision, or why none can be decided."""
+    """The one job on this page, in one box: how many findings still need a decision, or why none can be decided.
+
+    With an unreadable agency every count covers only the readable agencies and the box says more may wait."""
     count = sum(1 for r in doc["rows"] if (r["agency"] + ":" + r["finding_id"], r["finding_sha256"]) not in held)
+    more = " Some agencies could not be read; findings there may still wait." if doc["broken"] else ""
     if not count:
         if doc["rows"]:
-            title, text = "Nothing to review", "Your decisions are saved. Nothing else waits for you."
+            title, text = "Nothing to review", ("Your decisions on the findings we could read are saved." + more
+                                                if doc["broken"] else "Your decisions are saved. Nothing else waits for you.")
         else:
-            title, text = ("Nothing to review", "No readable finding waits for your review." if doc["broken"]
+            title, text = ("Nothing to review", "No readable finding waits for your review." + more if doc["broken"]
                            else "No finding waits for your review.")
     else:
         title = "Next for you" if token is not None else "Waiting for review"
-        text = "%s for your review." % _plural(count, "finding waits", "findings wait")
+        text = "%s for your review.%s" % (_plural(count, "finding waits", "findings wait"), more)
     return '<section class="task"><h2>%s</h2><p>%s</p></section>' % (esc(title), esc(text))
 
 
