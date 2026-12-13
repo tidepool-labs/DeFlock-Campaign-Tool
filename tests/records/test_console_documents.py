@@ -139,16 +139,54 @@ class ScreenC(unittest.TestCase):
         self.assertNotIn('<details class="office" open', page)  # several offices: all folded
         one = cd.render(self.model(), NOW, "beta-so")
         self.assertEqual((banned_words(one), one.count('<details class="office" open>')), ([], 1))
-        self.assertIn('<h2>Documents received</h2><p>1 document from 1 office. Nothing to check.</p>', one)
-        self.assertNotIn('class="task-primary"', one)
+        self.assertIn('<h2>Documents received</h2><p>1 document from 1 office. We could not tell whether 1 document '
+                      'needs checking.</p>', one)  # beta-so's record is missing from text-state
+        self.assertEqual(one.count('class="task-primary"'), 1)
         self.assertNotIn("Not linked to an office", one)
         for code in ("run_1", "policy_gap", "misuse_lead"):  # still there for checking, folded away
             self.assertIn(code, page.split('class="tech"', 1)[1] + page.split('class="run-details"', 1)[1])
         build(self.project, drop=("outcomes/received-items.json",))
         (self.project / "run-outputs" / RUN / "outcomes" / "received-items.json").unlink()
         empty = cd.render(self.model(), NOW)
-        self.assertIn("<h2>No documents yet</h2>", empty)
+        self.assertIn("<h2>Documents could not be loaded</h2><p>We cannot say what arrived.", empty)
+        self.assertNotIn("No documents yet", empty)
         self.assertIn("received documents: unavailable", empty)
+
+    def test_task_box_never_claims_clear_from_a_missing_or_unknown_source(self):
+        """Terra RETURN at 0c29f8ab: an unread list is not an empty or checked one.
+
+        Believable bug: received-items or text-state is missing and the box still says "No documents yet"
+        or "Nothing to check"."""
+        build(self.project)
+        state = self.project / "run-outputs" / RUN / "text-state.json"
+        doc = json.loads(state.read_text())
+        known = [{"sha256": H1, "state": "text_reviewed", "words": "x"}, {"sha256": H2, "state": "text_reviewed", "words": "x"}]
+        put(state, dict(doc, records=known))
+        self.assertIn("<p>2 documents from 2 offices. Nothing to check.</p>", cd.render(self.model(), NOW))
+        put(state, dict(doc, records=[known[0], {"sha256": H2, "state": "something_new", "words": "x"}]))
+        unknown = cd.render(self.model(), NOW)
+        self.assertIn("<p>2 documents from 2 offices. We could not tell whether 1 document needs checking.</p>", unknown)
+        self.assertNotIn("Nothing to check", unknown)
+        state.unlink()
+        missing = cd.render(self.model(), NOW)
+        self.assertIn("We could not tell whether 2 documents need checking.", missing)
+        self.assertNotIn("Nothing to check", missing)
+        self.assertEqual(missing.count('<a class="task-primary" href="/ocr-review">Check scanned pages</a>'), 1)
+
+    def test_unlinked_answers_show_with_their_caveat(self):
+        """Terra RETURN at 0c29f8ab: answers for a request linked to no office stay visible, and every
+        answer list says a computer sorted it (item_tiers ratings need review and are not legal findings)."""
+        build(self.project)
+        path = self.project / "run-outputs" / RUN / "outcomes" / "response-items.json"
+        doc = json.loads(path.read_text())
+        doc["requests"].append({"agency_key": None, "request_id": "R-9", "flags": [], "asks": [
+            {"ask_id": "a9", "text": "Unlinked ask", "rating": "answered", "evidence": [], "flags": []}]})
+        put(path, doc)
+        page = cd.render(self.model(), NOW)
+        unlinked = page.split("<strong>Not linked to an office</strong>", 1)[1]
+        self.assertIn("Request R-9: 1 of 1 question answered.", unlinked)
+        self.assertIn("<li>Unlinked ask · sent</li>", unlinked)
+        self.assertEqual(page.count("<h3>What they answered</h3><p>%s</p>" % cd.ANSWERS_CAVEAT), 2)
 
     def test_each_missing_source_is_named_not_empty_success(self):
         build(self.project, drop=("outcomes/gap-proposals.json", "outcomes/release-links.json"))
