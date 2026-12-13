@@ -163,6 +163,8 @@ def approval_status(project, row, switches, source=None, delivery_block=None):
                       if (r["queue_id"], r["revision"]) == (row["id"], row["revision"])), {})
     if not placement:
         return "Approved, not sent. No copy in Drafts has been confirmed."
+    if mail_drafts.sent_note(placement):
+        return esc(mail_drafts.sent_note(placement))
     if placement.get("state") not in ("placed", "found_existing"):
         return esc("Approved, not sent. Not in the Drafts mailbox yet: %s." % (
             placement.get("code") or placement.get("state") or "not_placed"))
@@ -221,6 +223,8 @@ def delivery_context(source, row):
             raise ValueError("delivery_context_invalid")
     if any(r.get("state") == "sent" for r in results):
         return False, "Already delivered: revision cannot recall the old delivery. No resend is offered here."
+    if any(r.get("sent_from_mail") for r in placements):
+        return False, "Already sent from your mail: a revision cannot recall it. No resend is offered here."
     if any(r.get("state") not in ("sent", "failed", "refused") for r in results):
         return False, "Delivery unresolved; reconcile in the outbox before any retry or revision."
     if any(r["state"] not in ("placed", "found_existing", "superseded", "failed", "refused") for r in placements):
