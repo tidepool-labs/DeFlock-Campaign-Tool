@@ -11,6 +11,6 @@
   },
   "dependencies": {
     "@deflock/shared": "*",
-    "hono": "^4.13.0"
+    "hono": "^4.13.24"
   }
 }
