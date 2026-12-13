@@ -31,10 +31,11 @@ REASONS = {
     "incomplete_or_contradictory_evidence": "The evidence is incomplete or contradicted.",
     "documentary_criteria_match": "The supplied cited documents match every documentary criterion.",
     "documentary_criterion_discrepancy": "The supplied cited documents show a discrepancy from at least one criterion.",
-    "supplied_policy_shall_match": "Observed practice matches the supplied policy's required (shall) bounds.",
-    "supplied_policy_shall_discrepancy": "Observed practice differs from the supplied policy's required (shall) bounds.",
-    "supplied_policy_should_match": "Observed practice matches the supplied policy's recommended (should) bounds.",
-    "supplied_policy_should_discrepancy": "Observed practice differs from the supplied policy's recommended (should) bounds.",
+    "supplied_policy_shall_match": "What they do matches what their own policy requires.",
+    "supplied_policy_shall_discrepancy": "What they do differs from what their own policy requires.",
+    "supplied_policy_should_match": "What they do matches what their own policy recommends.",
+    "supplied_policy_should_discrepancy": "What they do differs from what their own policy recommends. Their policy "
+                                          "recommends it; it does not require it.",
     "documentary_timing_match": "The documented determination date is within the computed due date.",
     "documentary_timing_discrepancy": "The documented timing differs from the computed due date.",
     "determination_still_pending": "The determination is still pending and not yet past the computed due date.",
@@ -151,8 +152,9 @@ def _citation(c):
 
 
 # ---- plain words for G (AGE-3184) ---------------------------------------------------------------------------
-PURPOSE = ("How each agency's records compare with the law on plate-reading cameras and records requests. "
-           "It is a screening for a lawyer to check, not a legal conclusion.")
+PURPOSE = ("How each agency's records compare with the law and with the agency's own written policy on "
+           "plate-reading cameras and records requests. It is a screening for a lawyer to check, not a legal "
+           "conclusion.")
 # "gap" stays the word: a documented difference from the rule, never a violation (see the disclaimer).
 STATUS_WORDS = {"meets": "Matches", "gap": "Gap found", "unknown": "Not known"}
 FILTER_WORDS = (("gap", "Gaps"), ("meets", "Matches"), ("unknown", "Not known"))
@@ -178,6 +180,8 @@ def _label(r):
     field = FIELDS.get(r["field"]) or console_layout.words(r["field"])
     if r["field"] == "cpra_response_deadline":
         field += " (request %s)" % (r["request_id"] or "none recorded")
+    if str(r.get("reason", "")).startswith("supplied_policy_"):  # measured against their own policy, not the law
+        field += " (their own policy)"
     return field
 
 

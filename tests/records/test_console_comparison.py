@@ -73,7 +73,8 @@ class Comparison(Panel):
         self.assertLess(mesa.index("Gap found"), mesa.index("Not known"))  # a gap is listed before the unknowns
         self.assertIn("CPRA response deadline (request synthetic-request-77)", html)
         self.assertIn("CPRA response deadline (request none recorded)", html)
-        self.assertIn("Observed practice matches the supplied policy&#x27;s required (shall) bounds.", html)
+        self.assertIn("What they do matches what their own policy requires.", html)
+        self.assertIn("(their own policy): <strong", html)
         self.assertEqual(html.count(page.REVIEW), 31)
         self.assertEqual(len(re.findall(r'href="https?://', html)), 31)
         self.assertEqual(len(re.findall(r'<a href="https://leginfo[^"]*" rel="noreferrer">', html)), 31)
@@ -84,6 +85,19 @@ class Comparison(Panel):
         self.assertEqual(filtered.count(page.REVIEW), 1)
         self.assertNotIn('class="task-primary"', filtered)  # the gaps are already shown
         self.assertIn("No gaps for this agency.", self.live_get("/comparison?agency=" + HARBOR + "&status=gap"))
+
+    def test_a_gap_against_their_own_policy_is_never_called_the_law(self):
+        # AGE-3184 self-review: a row measured against the agency's own written policy (supplied_policy_*) counts in
+        # the gap total, so the purpose names both kinds and the row says which kind it is before it is opened.
+        # Fails if the purpose only names the law, or a should-gap reads like a legal requirement.
+        self.assertIn("with the law and with the agency's own written policy", page.PURPOSE)
+        row = {"field": "retention_practice", "request_id": None, "status": "gap", "expected": "Keep at most 30 days.",
+               "reason": "supplied_policy_should_discrepancy", "evidence": [], "observed": None,
+               "citation": {"label": "Civ. Code 1798.90.51", "url": "https://example.invalid/"}}
+        html = page._row(row)
+        self.assertIn("<summary>Retention practice (their own policy): <strong class=\"st-gap\">Gap found</strong>", html)
+        self.assertIn("Their policy recommends it; it does not require it.", html)
+        self.assertNotIn("(their own policy)", page._row(dict(row, reason="documentary_criterion_discrepancy")))
 
     # Owner: the missing-input case. Fails if a writer-shaped fact_sheets_missing artifact is shown as empty/unavailable,
     # or a missing artifact is shown as a table.
