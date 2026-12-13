@@ -4,7 +4,6 @@ Synthetic policy data and a throwaway project only; real approval journal APIs, 
 """
 import csv
 import io
-import os
 import tempfile
 import unicodedata
 from tests.records.reviewed_mail import reviewed_mail

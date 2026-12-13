@@ -5,7 +5,7 @@ import unittest
 from html import unescape
 from urllib.parse import urlencode
 
-from campaign_tool.records import admin_panel as ap, approval_queue as aq, console_page_drafts as drafts, draft_templates
+from campaign_tool.records import admin_panel as ap, approval_queue as aq, console_page_drafts as drafts
 from campaign_tool.records import ask_ledger, console_oversight, console_page_approve
 from campaign_tool.records.console_home import PLAIN_KINDS
 from tests.records.test_admin_panel import AS_OF, Http

@@ -15,7 +15,6 @@ turns the switch ON, advances or posts a line, fetches, sends or publishes. Agen
 campaign are data. Overdue marks and "stuck" are arithmetic on our records, not a legal finding.
 """
 import hmac
-import json
 import os
 import re
 import urllib.parse
@@ -27,7 +26,7 @@ from .. import approval
 from . import public_updates as pu
 from . import console_board as cb
 from .outcomes import release_links as _rl
-from .outcomes.reading import BANNER, esc
+from .outcomes.reading import esc
 from . import console_journal, console_layout, console_snapshot
 
 STUCK_HOURS = 72

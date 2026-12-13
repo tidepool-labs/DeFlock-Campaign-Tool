@@ -2,8 +2,8 @@
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
-from . import console_board as cb, console_oversight as co, console_outstanding, console_standing, mail_send, public_packets
-from .outcomes.reading import BANNER, esc
+from . import console_board as cb, console_oversight as co, console_outstanding, console_standing, public_packets
+from .outcomes.reading import esc
 from . import approval_anchor_status, console_calendar, console_layout, console_not_working, console_snapshot, followup_clock, site_prs
 
 GROUPS = ("request", "follow-up", "send", "site-update", "social-post", "status-line", "packet")
