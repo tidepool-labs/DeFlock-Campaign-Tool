@@ -34,6 +34,28 @@ class ExtractionRoutesTests(unittest.TestCase):
         r=self.run_file(b'first line\nsecond line\n','txt')
         self.assertEqual(r['status'],'complete');self.assertEqual(len(r['units']),2)
         self.assertEqual(r['units'][1]['locator'],{'line':2})
+        metadata = json.loads((Path(r["run_path"]) / "derived/digest.json").read_text())
+        self.assertEqual(metadata["effective_limits"]["nproc"], 0)
+
+    def test_native_decoder_does_not_start_if_process_limit_fails(self):
+        import resource
+
+        def apply(kind, pair):
+            if kind == resource.RLIMIT_NPROC:
+                self.assertEqual(pair, (0, 0))
+                raise OSError("process limit unavailable")
+
+        args = ["routes", "_worker", "input", "sha", "png", "derived", "run"]
+        with (
+            patch.object(er.sys, "argv", args),
+            patch.object(resource, "setrlimit", side_effect=apply),
+            patch.object(er.os, "umask"),
+            patch.object(er, "_child") as decode,
+        ):
+            with self.assertRaisesRegex(OSError, "process limit unavailable"):
+                er.main()
+            decode.assert_not_called()
+
     def test_csv_empty_redacted_and_na_preserved(self):
         r=self.run_file(b'reason,value\n,1\n[redacted],2\nn/a,3\n','csv')
         self.assertEqual(r['status'],'complete')

@@ -75,9 +75,10 @@ class ExtractionBudgetTests(unittest.TestCase):
         source = self.f.root / "small.txt"
         source.write_bytes(b"synthetic line")
         sha = hashlib.sha256(source.read_bytes()).hexdigest()
-        limits = dict(folder.LIMITS, seconds=20.25)
+        # A caller cannot enlarge the fixed one-shot process budget.
+        limits = dict(folder.LIMITS, seconds=20.25, nproc=1000)
         cpu, size, files = resource.RLIMIT_CPU, resource.RLIMIT_FSIZE, resource.RLIMIT_NOFILE
-        parent = {kind: resource.getrlimit(kind) for kind in (cpu, size, files)}
+        parent = {kind: resource.getrlimit(kind) for kind in (cpu, size, files, resource.RLIMIT_NPROC)}
         for lower in (False, True):
             with self.subTest(lower=lower):
                 out = self.f.base / str(lower)
@@ -93,6 +94,7 @@ class ExtractionBudgetTests(unittest.TestCase):
                 expected = 4 * 1024**2 if lower else folder.MAX_OUTPUT_BYTES
                 self.assertEqual(actual["file_bytes"], folder.inherited_limit(size, expected))
                 self.assertEqual(actual["open_files"], folder.inherited_limit(files, 64 if lower else 1024))
+                self.assertEqual(actual["nproc"], 0)
                 self.assertEqual({kind: resource.getrlimit(kind) for kind in parent}, parent)
 
     def test_default_budget_stays_reusable_and_tighter_process_caps_retry_once(self):
@@ -103,6 +105,8 @@ class ExtractionBudgetTests(unittest.TestCase):
         budget = json.loads(before)["extraction_budget"]["limits"]
         self.assertNotIn("cpu_seconds", budget)
         self.assertNotIn("file_bytes", budget)
+        self.assertNotIn("nproc", budget)
+        self.assertEqual(json.loads(before)["effective_limits"]["nproc"], 0)
         with patch.object(support.subprocess, "run", launch_with_caps):
             for count in (1, 0):
                 self.assertEqual(json.loads(self.f.cli("extract").stdout.splitlines()[-1])["processed"], count)
