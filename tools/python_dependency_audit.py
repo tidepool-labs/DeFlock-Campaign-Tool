@@ -115,8 +115,32 @@ def affected_ids(pins):
         for pair, result in zip(chunk, results):
             if not isinstance(result, dict) or result.get("next_page_token"):
                 raise Unavailable(f"OSV result for {pair[0]} {pair[1]} is paged or malformed")
-            found[pair] = {v["id"] for v in result.get("vulns") or []}
+            found[pair] = result_ids(result, pair)
     return found
+
+
+def result_ids(result, pair):
+    """Advisory ids of one querybatch result. OSV omits ``vulns`` when none apply; any other shape fails closed."""
+    if "vulns" not in result:
+        return set()
+    vulns = result["vulns"]
+    if not isinstance(vulns, list) or not all(
+            isinstance(v, dict) and isinstance(v.get("id"), str) and v["id"] for v in vulns):
+        raise Unavailable(f"OSV result for {pair[0]} {pair[1]} has a malformed vulns field")
+    return {v["id"] for v in vulns}
+
+
+def fetch_record(vid, cache):
+    """The OSV record for vid; a reply whose fields this audit reads have the wrong type fails closed."""
+    if vid not in cache:
+        record = get_json(f"{OSV}/vulns/{vid}")
+        aliases = record.get("aliases", []) if isinstance(record, dict) else None
+        if not isinstance(record, dict) \
+                or not isinstance(aliases, list) or not all(isinstance(a, str) for a in aliases) \
+                or not isinstance(record.get("database_specific") or {}, dict):
+            raise Unavailable(f"OSV record {vid} is malformed")
+        cache[vid] = record
+    return cache[vid]
 
 
 def by_package(found):
@@ -131,9 +155,7 @@ def severity(record, cache):
     for candidate in [record.get("id", "")] + sorted(record.get("aliases") or []):
         if not candidate.startswith("GHSA-"):
             continue
-        rec = record if candidate == record.get("id") else cache.get(candidate)
-        if rec is None:
-            rec = cache[candidate] = get_json(f"{OSV}/vulns/{candidate}")
+        rec = record if candidate == record.get("id") else fetch_record(candidate, cache)
         level = (rec.get("database_specific") or {}).get("severity")
         if level:
             return str(level).upper()
@@ -148,8 +170,7 @@ def new_blocking(base, head):
     cache, rows = {}, []
     for (name, version), ids in sorted(head_found.items()):
         for vid in sorted(ids - base_ids.get(name, set())):
-            record = cache.get(vid) or get_json(f"{OSV}/vulns/{vid}")
-            cache[vid] = record
+            record = fetch_record(vid, cache)
             if record.get("withdrawn"):
                 continue
             aliases = set(record.get("aliases") or [])
