@@ -26,6 +26,7 @@ from campaign_tool.records.outcomes import received_items as ri
 from campaign_tool.records.outcomes import textstate as ts
 from tests.records import test_outcome_factsheets as _fs
 from tests.records.test_console_apply import Apply
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import RUN2
@@ -93,7 +94,9 @@ class OcrBase(Apply):
         (outputs / "outcomes" / "gap-proposals.json").write_text(json.dumps(gaps))
 
     def order(self, listing):
-        return re.findall(r'/ocr-review\?id=([0-9a-f]{64}-1)"', listing)
+        """The pages in list order (the task button and Technical details are not the list)."""
+        listed = listing.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0] if '<ul class="pages">' in listing else ""
+        return re.findall(r'/ocr-review\?id=([0-9a-f]{64}-1)"', listed)
 
     def model(self):
         return json.loads((self.root / "current" / "console-model" / "ocr-pages.json").read_text())
@@ -134,6 +137,40 @@ class OcrBase(Apply):
 
 
 class ListAndPage(OcrBase):
+    def test_plain_words_one_task_and_who_sent_each_page(self):
+        # AGE-3184 contract: the list and one page speak plain English (tests/records/test_console_copy) with one
+        # button to the first page that waits; the item id, file hash, confidence band and raw dates sit only
+        # under Technical details. Believable bug: a file hash or item code shown as the page's name.
+        self.make_export()
+        self.up()
+        listing = self.get("/ocr-review")
+        self.assertEqual(banned_words(listing), [])
+        self.assertIn("<h1>Check scanned pages</h1>", listing)
+        self.assertIn('<a href="/ocr-review" aria-current="page">Check scanned pages</a>', listing)
+        self.assertIn("<h2>2 pages to check</h2><p>2 awaiting confirmation, 0 confirmed, 0 rejected.</p>", listing)
+        self.assertEqual(listing.count('class="task-primary"'), 1)
+        listed = listing.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0]
+        for hidden in (self.sha_a[:12], "item-alpha", "item-bravo"):  # the page id stays in the link target only
+            self.assertNotIn(hidden, visible_text(listed))
+        self.assertIn(", received Nov 02, 2026, page 1</a>", listed)
+        page = self.get("/ocr-review?id=" + self.id_a)
+        self.assertEqual(banned_words(page), [])
+        self.assertRegex(page, r"<h2>What the computer read</h2>\s*<pre>Alpha scan text: 12 cameras")
+        tech = page.split("<summary>Technical details</summary>", 1)[1].split("</details>", 1)[0]
+        for raw in ("item-alpha", self.sha_a[:12], "2026-11-02T18:00:00Z", "spot check"):
+            self.assertIn(raw, tech)
+        self.assertNotIn(self.sha_a[:12], visible_text(page.replace(tech, "")))
+
+    def test_a_page_from_an_older_or_unknown_item_still_has_a_plain_name(self):
+        # Believable bug: a page whose item is missing from the received items, or whose time has no zone, falls back
+        # to the file hash as its name. It reads "A document" and leaves the day out instead.
+        sha = "c" * 64
+        row = {"original_sha256": sha, "page_no": 3}
+        self.assertEqual(console_ocr._name(row, {}), "A document, page 3")
+        self.assertEqual(console_ocr._name(row, {sha: {"agency_id": "alpha-pd", "received_at": "2026-11-02T18:00:00"}}),
+                         console_ocr._name(row, {sha: {"agency_id": "alpha-pd"}}))
+        self.assertNotIn(sha[:12], console_ocr._name(row, {sha: {"received_at": "not a time"}}))
+
     def test_the_list_and_one_page_show_text_confidence_and_source_item(self):
         self.make_export()
         self.up()
@@ -194,6 +231,7 @@ class ListAndPage(OcrBase):
         self.up()
         listing = self.get("/ocr-review")
         self.assertEqual(self.order(listing), [cited, uncited])
+        self.assertIn('<a class="task-primary" href="/ocr-review?id=%s">Check the next page</a>' % cited, listing)
         self.assertEqual(re.findall(r"cited by[:\w ]*?(?=<)", listing), ["cited by 3", "cited by 0"])
         self.assertIn("cited by 3", self.get("/ocr-review?id=" + cited))
         self.assertIn("cited by 0", self.get("/ocr-review?id=" + uncited))

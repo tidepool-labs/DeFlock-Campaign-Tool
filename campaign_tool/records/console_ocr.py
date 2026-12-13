@@ -275,7 +275,47 @@ def _confidence(row):
     return "not recorded" if value is None else ("%g" % value)
 
 
+def _sure(row):
+    """The reading confidence (0 to 100) as G reads it."""
+    return ("computer confidence not recorded" if row["confidence"] is None
+            else "computer %s%% sure" % _confidence(row))
+
+
+# ---- plain words for G (AGE-3184) ---------------------------------------------------------------------------
+TITLE = "Check scanned pages"
+ACTIVE = "Check scanned pages"  # the System menu's name for this page
+PURPOSE = ("A computer read these scanned pages. Compare its text with the original document, then confirm or reject "
+           "each page.")
+CORRECTED = "Corrected by computer (you allowed this on Dec 10)"
+STYLE = """
+.pages{padding-left:1.1rem}.pages li{margin:.45rem 0}.tech{font-size:.9rem;color:var(--muted)}
+.decide{display:grid;gap:.75rem;margin-top:1rem}.decide form{display:grid;gap:.4rem}.decide button{width:100%}
+"""
+
+
+def _day(value):
+    """An ISO time as a Pacific calendar day ("Nov 02, 2026"); None when it is not a time."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return None if moment.tzinfo is None else moment.astimezone(ZoneInfo("America/Los_Angeles")).strftime("%b %d, %Y")
+
+
+def _name(row, items):
+    """The page as G knows it: who sent it and when, never a file hash ("Alpha pd, received Nov 02, 2026, page 1")."""
+    item = items.get(row["original_sha256"]) or {}
+    parts = [console_layout.words(item.get("agency_id")) or "A document"]
+    day = _day(item.get("received_at"))
+    if day:
+        parts.append("received " + day)
+    return "%s, page %d" % (", ".join(parts), row["page_no"])
+
+
 def _label(row, items):
+    """The item id (or the file's short hash) for Technical details."""
     item = items.get(row["original_sha256"]) or {}
     return str(item.get("item_id") or "document " + row["original_sha256"][:12])
 
@@ -287,13 +327,13 @@ def status_words(row):
     if row["state"] == "rejected":
         return "Rejected (stays not ready)"
     if row["state"] == "corrected":
-        return "Model-corrected (G-authorized 12-10)"
+        return CORRECTED
     if note.startswith("pending apply: ocr_confirm"):
         return "Confirm recorded; applies at the next records run"
     if note.startswith("pending apply: ocr_reject"):
         return "Reject recorded; applies at the next records run"
     if note:
-        return "Awaiting confirmation (%s)" % note
+        return "Awaiting confirmation (your last choice could not be used; Technical details say why)"
     return "Awaiting confirmation"
 
 
@@ -314,78 +354,101 @@ def _form(path, token, row, button, extra=""):
         esc(button)))
 
 
+def _shell(title, body):
+    return (console_layout.start(title, ACTIVE, page_style=STYLE, task=True) + "\n".join(body) + "\n" +
+            console_layout.run_details("<p>Each choice is saved here and applied at the next records run.</p>") +
+            console_layout.END + "\n")
+
+
+def _task(counts, first, form_ok):
+    tally = "%d awaiting confirmation, %d confirmed, %d rejected." % (
+        counts["pending"], counts["confirmed"], counts["rejected"])
+    if not form_ok:
+        return ('<section class="task"><h2>Read-only copy</h2><p>%s Pages can be confirmed or rejected only on the '
+                'console that saves your decisions.</p></section>' % tally)
+    if first is None:
+        return '<section class="task"><h2>Nothing to check</h2><p>%s</p></section>' % tally
+    waiting = counts["pending"]
+    return ('<section class="task"><h2>%d page%s to check</h2><p>%s</p><a class="task-primary" '
+            'href="/ocr-review?id=%s">Check the next page</a></section>' % (
+                waiting, "" if waiting == 1 else "s", tally, esc(first["id"])))
+
+
 def render_list(doc, items, form_ok, error=None, cites=None):
-    out = ["<h1>OCR pages to confirm</h1>"]
+    out = ["<h1>%s</h1>" % TITLE, '<p class="purpose">%s</p>' % esc(PURPOSE)]
     if error:
-        out.append(console_layout.sources_banner([], [console_layout.unavailable_note("OCR pages", error)]))
-        return console_layout.shell("OCR pages to confirm", "\n".join(out), active="OCR pages")
-    counts = doc["counts"]
-    out.append('<p role="status">%d awaiting confirmation, %d confirmed, %d rejected.</p>' % (
-        counts["pending"], counts["confirmed"], counts["rejected"]))
+        out.append('<div role="status" class="diag">The scanned pages could not be read. This is not a count of '
+                   'zero. Try again after the next records update.</div>')
+        out.append('<details class="tech"><summary>Technical details</summary><p>%s</p></details>' % esc(
+            console_layout.unavailable_note("OCR pages", error)))
+        return _shell(TITLE, out)
+    rows = _ranked(doc["rows"], cites)
+    out.append(_task(doc["counts"], next((r for r in rows if _open(r)), None), form_ok))
     corrected = sum(1 for row in doc["rows"] if row.get("state") == "corrected")
     if corrected:
-        out.append("<p>%d of the confirmed pages are %s.</p>" % (corrected, esc(ocr_review.CORRECTED_LABEL)))
-    out.append("<p>%s</p>" % esc(NOTE))
-    if not form_ok:
-        out.append('<p class="diag" role="status">Read-only: a page can be decided only from the exported console with a '
-                   "decision journal.</p>")
+        out.append("<p>%d of the confirmed pages were corrected by computer (you allowed this on Dec 10).</p>" % corrected)
     if doc["truncated"]:
-        out.append('<p class="diag" role="status">Only the first %d waiting pages are listed; the rest follow after these are '
-                   "decided and the console is exported again.</p>" % MAX_ROWS)
-    rows = _ranked(doc["rows"], cites)
-    if not rows:
-        out.append("<p>No OCR pages need a person's confirmation.</p>")
-    else:
-        out.append('<div class="scroll"><table><thead><tr><th scope="col">Page</th><th scope="col">Confidence</th>'
-                   '<th scope="col">Cited by</th><th scope="col">Status</th></tr></thead><tbody>')
+        out.append('<p class="diag" role="status">Only the first %d waiting pages are listed; the rest appear after these are '
+                   "decided and the records update again.</p>" % MAX_ROWS)
+    if rows:  # with no rows the task box already says "Nothing to check"
+        out.append('<ul class="pages">')
         for row in rows:
-            out.append('<tr><td><a href="/ocr-review?id=%s">%s, page %d</a></td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
-                esc(row["id"]), esc(_label(row, items)), row["page_no"], esc(_confidence(row)), _cited(row, cites),
-                esc(status_words(row))))
-        out.append("</tbody></table></div>")
-    return console_layout.shell("OCR pages to confirm", "\n".join(out), active="OCR pages")
+            out.append('<li><a href="/ocr-review?id=%s">%s</a><br>%s · %s · %s</li>' % (
+                esc(row["id"]), esc(_name(row, items)), esc(status_words(row)), esc(_sure(row)), _cited(row, cites)))
+        out.append("</ul>")
+        out.append('<details class="tech"><summary>Technical details</summary><ul>%s</ul></details>' % "".join(
+            "<li>%s: %s, page %d</li>" % (esc(_name(row, items)), esc(_label(row, items)), row["page_no"]) for row in rows))
+    return _shell(TITLE, out)
 
 
 def render_page(row, items, token, cites=None):
-    """token None: read-only (no form). One page: its source item, confidence, text and the two decisions."""
+    """token None: read-only (no form). One page: who sent it, its text and the two decisions."""
     item = items.get(row["original_sha256"]) or {}
-    title = "OCR page %d of %s" % (row["page_no"], _label(row, items))
-    out = ["<h1>%s</h1>" % esc(title), '<p role="status">%s</p>' % esc(status_words(row)), "<p>%s</p>" % _cited(row, cites),
-           "<dl>"]
-    for name, value in (("Item", item.get("item_id") or "not in this run's received items"), ("Agency", item.get("agency_id")),
-                        ("Request", item.get("request_id")), ("Received", item.get("received_at")),
-                        ("Document", row["original_sha256"][:12]), ("Page", row["page_no"]),
-                        ("Confidence", _confidence(row)), ("Queue", BUCKET_WORDS[row["bucket"]])):
-        if value is not None:
-            out.append("<dt>%s</dt><dd>%s</dd>" % (esc(name), esc(value)))
-    out.append("</dl>")
+    title = _name(row, items)
+    facts = [status_words(row)] + (["request " + str(item["request_id"])] if item.get("request_id") else [])
+    out = ["<h1>%s</h1>" % esc(title), '<p role="status">%s</p>' % esc(" · ".join(facts)),
+           '<p class="purpose">Compare the text below with page %d of the original document. Confirm it if it matches; '
+           "reject it if it does not.</p>" % row["page_no"],
+           "<p>%s · %s</p>" % (esc(_sure(row)).capitalize(), _cited(row, cites))]
     if row["state"] == "corrected":
         out.append("<h2>Corrected text</h2><p>%s</p><pre>%s</pre>" % (esc(
-            "%s: transcribed from the page image by %s and checked against the image by a different model, %s. The "
-            "analysis reads this text for the page." % (ocr_review.CORRECTED_LABEL, row.get("corrector_model"),
-                                                        row.get("verifier_model"))), esc(row.get("corrected_text") or "")))
-        out.append("<h2>Original OCR text (kept unchanged)</h2>")
+            "Corrected by computer: one model read the page image and a different model checked it against the image. "
+            "The research reads this text for the page."), esc(row.get("corrected_text") or "")))
+        out.append("<h2>What the computer first read (kept unchanged)</h2>")
     else:
-        out.append("<h2>OCR text</h2>")
+        out.append("<h2>What the computer read</h2>")
     if row["text"] is not None:
         out.append("<pre>%s</pre>" % esc(row["text"]))
         if row["text_truncated"]:
             out.append('<p class="diag" role="alert">Text shortened after %d characters. Do not confirm this page: the whole '
                        "text is not shown. It can be rejected.</p>" % MAX_PAGE_TEXT)
     elif row["state"] == "pending":
-        out.append('<p class="diag" role="alert">The text could not be shown (%s). Do not confirm this page.</p>' % esc(
-            row["text_code"] or "unavailable"))
+        out.append('<p class="diag" role="alert">The text could not be shown. Do not confirm this page.</p>')
     else:
         out.append("<p>The text is shown only while a page is waiting.</p>")
-    out.append("<p>%s</p>" % esc(NOTE))
     if _open(row) and token is not None:
+        forms = []
         if complete_text(row):  # no Confirm form unless the whole text is on the page; Reject stays available
-            out.append(_form("/ocr-review/confirm", token, row, "Confirm this page",
-                             '<label><input type="checkbox" name="read" value="1" required> '
-                             "I compared this text with the page and it matches.</label>"))
-        out.append(_form("/ocr-review/reject", token, row, "Reject this page"))
-    out.append('<p><a href="/ocr-review">Back to the OCR pages</a></p>')
-    return console_layout.shell(title, "\n".join(out), active="OCR pages")
+            forms.append(_form("/ocr-review/confirm", token, row, "Confirm this page",
+                               '<label><input type="checkbox" name="read" value="1" required> '
+                               "I compared this text with the page and it matches.</label>"))
+        forms.append(_form("/ocr-review/reject", token, row, "Reject this page"))
+        out.append('<div class="decide">%s</div>' % "".join(forms))
+    tech = [("Item", item.get("item_id") or "not in this run's received items"), ("Agency key", item.get("agency_id")),
+            ("Received at", item.get("received_at")), ("Document", row["original_sha256"][:12]),
+            ("Confidence", _confidence(row)), ("Queue", BUCKET_WORDS[row["bucket"]])]
+    if row["state"] == "corrected":
+        tech += [("Label", ocr_review.CORRECTED_LABEL), ("Read by", row.get("corrector_model")),
+                 ("Checked by", row.get("verifier_model"))]
+    if row["text"] is None and row["state"] == "pending":
+        tech.append(("Text", row["text_code"] or "unavailable"))
+    if row.get("pending_apply"):
+        tech.append(("Saved choice", row["pending_apply"]))
+    out.append('<details class="tech"><summary>Technical details</summary><dl>%s</dl></details>' % "".join(
+        "<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in tech if v is not None))
+    out.append("<p>%s</p>" % esc(NOTE))
+    out.append('<p><a href="/ocr-review">Back to scanned pages</a></p>')
+    return _shell(title, out)
 
 
 def serve(handler):
