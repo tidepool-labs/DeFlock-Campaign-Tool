@@ -220,6 +220,11 @@ class HealthPage(Panel):
             schema=ph.ALERT_SCHEMA, check="backup", reason_code="backup_verify_failed", state="stop",
             first_seen="2026-11-04T22:00:00Z", last_seen="2026-11-04T22:30:00Z")))
         empty = self.backup_dir("empty")
+        warned = self.backup_dir("warned")
+        (warned / "health-backup-backup_stale.json").write_text(json.dumps(dict(
+            schema=ph.ALERT_SCHEMA, check="backup", reason_code="backup_stale", state="warn",
+            first_seen="2026-11-04T22:00:00Z", last_seen="2026-11-04T22:30:00Z")))
+        stopped = [dict(check="last_run", state="stop", reason_code="no_recent_run", since=None)] + fine
         real_open = os.open
 
         def refuse(path, *args, **kwargs):
@@ -242,7 +247,14 @@ class HealthPage(Panel):
                   "<h2>Working, but not everything is set up</h2><p>Every check that is set up is fine. Not set up "
                   "here: backups.</p>", "Backups Backup warnings are not set up on this console."),
                  ("no warning", empty, fine, None, "<h2>Everything is working</h2><p>Every check is fine.</p>",
-                  "Backups No backup warning. This does not prove that a backup was made or checked."))
+                  "Backups No backup warning. This does not prove that a backup was made or checked."),
+                 ("warning", warned, fine, None,
+                  "<h2>Needs a look</h2><p>1 thing needs a look from the team: backups.</p>",
+                  "What is wrong Backups Needs a look since Nov 4, 2:00 PM. The newest backup is too old."),
+                 ("with another stop", failed, stopped, None,
+                  "<h2>Something has stopped</h2><p>2 things stopped: records updates and backups. The team fixes "
+                  "them.</p>", "What is wrong Records updates Stopped. No update has finished recently, and two or "
+                  "more planned updates have passed. Backups Stopped since Nov 4, 2:00 PM."))
         for name, directory, checks, opener, box, line in cases:
             with self.subTest(name), mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=checks)):
                 self.start_health(backups=None if directory is None else str(directory))
@@ -253,8 +265,7 @@ class HealthPage(Panel):
                     html = self.get("/health")
                 self.assertIn(box, html)
                 self.assertIn(line, visible_text(html))
-                self.assertEqual(html.count('class="task-primary"'), int(name in ("failed", "unreadable",
-                                                                                    "no assessment")))
+                self.assertEqual(html.count('class="task-primary"'), int(name not in ("not set up", "no warning")))
                 self.assertEqual(visible_text(html).count("Backups"), 1)  # once, never repeated under Other checks
                 self.assertEqual(banned_words(html), [])
                 self.assertNotIn("backup-dir-canary", html)
