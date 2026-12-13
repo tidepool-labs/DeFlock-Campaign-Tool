@@ -26,7 +26,7 @@ from . import item_tiers
 from . import playbook as _pb
 from .outcomes import release_links as _rl
 from .outcomes import received_items as _ri
-from .outcomes.reading import BANNER, esc
+from .outcomes.reading import esc
 from . import console_layout
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
