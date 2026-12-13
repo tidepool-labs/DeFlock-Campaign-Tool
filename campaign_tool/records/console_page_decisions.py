@@ -1,4 +1,9 @@
-"""Read-only history of journaled decisions and receipts from the request's pinned export."""
+"""Read-only history of journaled decisions and receipts from the request's pinned export.
+
+AGE-3184: the page speaks plain words. One task box says what needs G (a refused decision), else what is
+waiting; each decision is one line (when, what, which item, did it take effect). Journal codes and the
+model's actor/job sit in collapsed Technical details. The join (_status, _read_outcomes) is unchanged.
+"""
 import os
 import re
 from datetime import datetime
@@ -13,14 +18,15 @@ NAV = ("Decisions", 40)
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
-WAITING = "Waiting for the next records run"
-UNAVAILABLE = "Outcomes unavailable"
+WAITING = "Waiting for the next records update"
+UNAVAILABLE = "Not known yet"
+APPLIED = "Done"
 REFUSALS = {
-    "DEFERRED": "Deferred. The records run did not apply this decision yet.",
-    "STALE_REVISION": "Refused. The item changed after this decision was recorded.",
-    "SIGNATURE_REFUSED": "Refused. The records run could not verify the approval signature.",
-    "INVALID_TRANSITION": "Refused. The item's state did not allow this decision.",
-    "REFUSED phone_expired": "Refused. The phone approval expired before the records run applied it. Tap again.",
+    "DEFERRED": "Not done yet. The records update left it for later.",
+    "STALE_REVISION": "Refused. The item changed after you decided.",
+    "SIGNATURE_REFUSED": "Refused. Your approval signature could not be checked.",
+    "INVALID_TRANSITION": "Refused. The item could no longer take this decision.",
+    "REFUSED phone_expired": "Refused. The phone approval ran out before the update. Tap again.",
     "REFUSED phone_replay": "Refused. This phone approval was already used. Tap again.",
 }
 GENERIC_REFUSAL = re.compile(r"REFUSED [a-z_]{1,64}")  # console_apply.outcome's generic refusal envelope
@@ -35,14 +41,24 @@ ACTIONS = {
     "finding_reject": ("Reject finding", "Finding review", "/findings/review"),
     "off": ("Turn off public updates", "Public-update switch", "/public-updates"),
     "kill": ("Stop public updates immediately", "Public-update switch", "/public-updates"),
-    "retract": ("Retract public update", "Public update", "/public-updates"),
+    "retract": ("Take back a public update", "Public update", "/public-updates"),
     console_journal.LINE_APPROVAL_ACTION: ("Approve public update", "Public update", "/public-updates"),
-    "message_link_relink": ("Relink message", "Message link", "/board"),
-    aq.TIE_BATCH: ("Tie messages (G batch approval)", "Message links", "/board"),
-    "ocr_confirm": ("Confirm OCR page", "OCR page", "/ocr-review"),
-    "ocr_reject": ("Reject OCR page", "OCR page", "/ocr-review"),
-    console_journal.REDACTION_ACTION: ("Sign off on redaction", "Redaction", "/redactions"),
+    "message_link_relink": ("Move an email to another request", "Email", "/board"),
+    aq.TIE_BATCH: ("Match emails to requests (all at once)", "Emails", "/board"),
+    "ocr_confirm": ("Confirm a scanned page", "Scanned page", "/ocr-review"),
+    "ocr_reject": ("Reject a scanned page", "Scanned page", "/ocr-review"),
+    console_journal.REDACTION_ACTION: ("Sign off on hidden text", "Hidden text", "/redactions"),
 }
+MODEL_WORDS = {"LINK": "The computer matched an email to a request",
+               "NONE": "The computer found no request for an email"}
+STYLE = """
+.decisions{list-style:none;padding:0;margin:.5rem 0}.decisions li{display:grid;gap:.1rem;padding:.7rem 0;
+    border-bottom:1px solid var(--line)}
+.decisions .when{font-size:.9rem;color:var(--muted)}.decisions .what{font-weight:650}
+.decisions .refused{color:var(--coral);font-weight:650}
+"""
+PURPOSE = ("Each decision you made here, newest first, and whether it took effect. Decisions take effect at the next "
+           "records update.")
 
 
 def _timestamp(value):
@@ -88,7 +104,7 @@ def _status(at, cutoff, ident, evidence):
         return UNAVAILABLE
     applied, outcomes = evidence
     if ident in applied:
-        return "Applied" if outcomes.get(ident) == {"outcome": "APPLIED"} else UNAVAILABLE
+        return APPLIED if outcomes.get(ident) == {"outcome": "APPLIED"} else UNAVAILABLE
     if ident not in outcomes:
         return WAITING
     receipt = outcomes[ident]
@@ -100,34 +116,92 @@ def _status(at, cutoff, ident, evidence):
     if code in REFUSALS:
         return REFUSALS[code]
     if GENERIC_REFUSAL.fullmatch(code):
-        return "Refused. The records run did not apply this decision."
+        return "Refused. The records update did not apply it."
     return UNAVAILABLE
 
 
 def _item(entry):
+    """(what, item html, link or None, technical text or "", item word). Model entries name their actor/job only in
+    the details."""
     if entry.get("kind") == console_journal.MODEL_LINK_KIND:
         verdict = entry["value"] if entry["value"] in ("LINK", "NONE") else "Unknown"
-        return "Model verdict: %s (recorded actor/job: %s)" % (verdict, entry["actor"]), "Message link"
+        return (MODEL_WORDS.get(verdict, "The computer checked an email"), "Email", None,
+                "Model verdict: %s (recorded actor/job: %s)" % (verdict, entry["actor"]), "Email")
     action = entry.get("action")
     label, kind, link = ACTIONS.get(action if isinstance(action, str) else "", ("Unknown action", "Unknown item", None))
     if link == "/review":
         target = entry.get("target_id")
         link = link + "?" + urlencode({"id": target}) if _entry_id(target) else None
-    return label, '<a href="%s">%s</a>' % (esc(link), esc(kind)) if link else esc(kind)
+    return label, '<a href="%s">%s</a>' % (esc(link), esc(kind)) if link else esc(kind), link, "", kind
+
+
+def _when(local):
+    return "%s at %d:%s %s" % (local.strftime("%b %d, %Y"), local.hour % 12 or 12, local.strftime("%M"),
+                               local.strftime("%p"))
+
+
+def _line(local, what, item, status, technical):
+    refused = status.startswith("Refused")
+    return ('<li class="decision"><span class="when">%s</span><span class="what">%s</span><span>%s</span>'
+            '<span class="%s">%s</span>%s</li>' % (
+                esc(_when(local)), esc(what), item, "refused" if refused else "outcome", esc(status),
+                '<details class="tech"><summary>Technical details</summary><p>%s</p></details>' % esc(technical)
+                if technical else ""))
+
+
+def _task(lines, evidence):
+    """The one box: refused decisions first (one button to the first one), else what is waiting or not known.
+    "All done" only when every decision took effect."""
+    refused = [line for line in lines if line[2].startswith("Refused")]
+    waiting = sum(1 for line in lines if line[2] in (WAITING, REFUSALS["DEFERRED"]))
+    unknown = sum(1 for line in lines if line[2] == UNAVAILABLE)
+    if refused:
+        what, link, status, kind = refused[0]  # newest first
+        why = status.partition(". ")[2]
+        text = ("%s: not applied. %s" % (what, why) if len(refused) == 1 else
+                "%d decisions were not applied. The newest: %s. %s" % (len(refused), what, why))
+        button = ('<a class="task-primary" href="%s">Open the %s</a>' % (esc(link), esc(kind.lower()))
+                  if link else "")
+        return ('<section class="task"><h2>Needs you</h2><p>%s Decide again if you still want it.</p>%s</section>'
+                % (esc(text), button))
+    if evidence is None:
+        return ('<section class="task"><h2>Not known yet</h2><p>We cannot tell yet which decisions took effect. Check '
+                'again after the next records update.</p></section>')
+    if waiting or unknown:
+        text = []
+        if waiting:
+            text.append("%s at the next records update." % (
+                "1 decision takes effect" if waiting == 1 else "%d decisions take effect" % waiting))
+        if unknown:
+            text.append("We cannot tell yet what happened to %s." % (
+                "1 decision" if unknown == 1 else "%d decisions" % unknown))
+        return '<section class="task"><h2>Waiting</h2><p>%s</p></section>' % esc(" ".join(text))
+    return '<section class="task"><h2>All done</h2><p>Every decision you made here has taken effect.</p></section>'
+
+
+def _page(content, technical=""):
+    """h1 "Decisions" stays: the loopback rehearsal (rehearse_console) checks that exact heading. The export stamp,
+    the footer and any technical line go in the collapsed Run details box."""
+    return ("<h1>Decisions</h1><p class=\"purpose\">%s</p>%s" % (esc(PURPOSE), content)
+            + console_layout.run_details("<p>%s</p>" % esc(technical) if technical else ""))
 
 
 def serve(handler):
     title = NAV[0]
 
     def send(status, content):
-        handler._send(status, console_layout.shell(title, "<h1>Decisions</h1>" + content, active=title))
+        handler._send(status, console_layout.start(title, title, task=True, page_style=STYLE) + content
+                      + console_layout.END + "\n")
         return True
 
     directory, pin = handler.server.decisions_dir, handler.pin
     if directory is None:
-        return send(200, "<p>Decisions: not configured on this console</p>")
+        return send(200, _page('<section class="task"><h2>Not turned on</h2><p>This console does not record decisions, '
+                               'so there are none to show.</p></section>', "Decisions: not configured on this console"))
     if pin is None:
-        return send(503, "<p>Outcomes unavailable. No export is available for this request.</p>")
+        return send(503, _page('<section class="task"><h2>Not available</h2><p>The latest records copy is missing, so '
+                               'we cannot show your decisions right now.</p></section>',
+                               "Outcomes unavailable. No export is available for this request."))
     try:
         records = []
         for entry in console_journal.read(directory):
@@ -136,24 +210,25 @@ def serve(handler):
                 records.append((at, entry["entry_id"], at.astimezone(PACIFIC), entry))
         records.sort(key=lambda record: record[:2], reverse=True)
     except (OSError, ValueError, KeyError, OverflowError, console_journal.JournalError, console_snapshot.SnapshotError):
-        return send(503, "<p>Decision journal unavailable. The recorded decisions could not be read.</p>")
+        return send(503, _page('<section class="task"><h2>Not available</h2><p>Your recorded decisions could not be '
+                               'read right now.</p></section>',
+                               "Decision journal unavailable. The recorded decisions could not be read."))
     try:
         cutoff = _timestamp(pin.exported_at)
     except ValueError:
         cutoff = None
     evidence = _read_outcomes(pin) if cutoff is not None else None
-    body = ["<p>Outcomes unavailable. This export does not have readable decision results.</p>"] if evidence is None else []
+    technical = "Outcomes unavailable. This export does not have readable decision results." if evidence is None else ""
     if not records:
-        return send(200, "".join(body) + "<p>No decisions recorded for this project.</p>")
-    body.append('<div class="scroll"><table><thead><tr><th scope="col">Recorded (Pacific)</th>'
-                '<th scope="col">Action</th><th scope="col">Item</th><th scope="col">Outcome</th>'
-                '</tr></thead><tbody>')
+        return send(200, _page('<section class="task"><h2>Nothing yet</h2><p>You have not made any decisions here yet.'
+                               '</p></section>', technical))
+    lines, html = [], []
     for at, ident, local, entry in records:
-        action, item = _item(entry)
+        what, item, link, detail, kind = _item(entry)
         status = _status(at, cutoff, ident, evidence)
-        if status == "Applied" and entry.get("kind") == console_journal.MODEL_LINK_KIND and entry["value"] == "LINK":
-            status = "Linked automatically"
-        body.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-            esc(local.strftime("%Y-%m-%d %H:%M:%S %Z")), esc(action), item, esc(status)))
-    body.append("</tbody></table></div>")
-    return send(200, "".join(body))
+        if status == APPLIED and entry.get("kind") == console_journal.MODEL_LINK_KIND and entry["value"] == "LINK":
+            status = "Matched automatically"
+        lines.append((what, link, status, kind))
+        html.append(_line(local, what, item, status, detail))
+    return send(200, _page(_task(lines, evidence) + '<ol class="decisions" role="list" aria-label="Decisions">%s</ol>'
+                           % "".join(html), technical))

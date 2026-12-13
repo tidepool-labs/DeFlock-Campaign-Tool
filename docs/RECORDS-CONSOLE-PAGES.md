@@ -82,7 +82,7 @@ A verdict (worst of stop, warn, unknown, ok), the pipeline checks, open alerts, 
 Every approval-queue draft in every state, times in Pacific; filter by state, agency or kind, for instance [pending](/drafts?state=pending). No body, no controls. Source: export queue. A draft opens in the [review page](/review?id=DRAFT_ID) with its full text and Save edit, Approve and Reject with reason (recorded only; read-only without decisions).
 
 ### [Decisions](/decisions)
-Every decision this console recorded and its outcome: "Waiting for the next records run", Applied, Refused, or "Outcomes unavailable". Source: the decision journal and the export's apply results. Buttons: none. Without `--decisions-dir`: "not configured on this console".
+Every decision this console recorded, newest first, one line each in plain words: when, what, which item, and whether it took effect ("Done", "Waiting for the next records update", "Not done yet", "Refused. <why>" or "Not known yet"). One task box first: a refused decision is named with its reason and one "Open the <item>" button; else how many are waiting; "All done" only when every one took effect. Source: the decision journal and the export's apply results; the model's actor/job and the export stamp sit in collapsed boxes. Buttons: none. Without `--decisions-dir`: "Not turned on" (Technical: "not configured on this console").
 
 ### [Findings](/findings)
 Every finding in every review state, never marked publishable. The top box counts the findings waiting for G and links to Finding review; each finding opens on demand; counts by state and hold sit under "Run details and caveats". Source: analysis root. Buttons: none. Without `--analysis-root`: "not configured on this console".

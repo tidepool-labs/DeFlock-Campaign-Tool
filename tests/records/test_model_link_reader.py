@@ -47,8 +47,8 @@ class MixedJournal(unittest.TestCase):
         directory = Path(self.root)
         pin = SimpleNamespace(path=directory, run_id='test', source_project_id=self.legacy['source_project_id'], exported_at='2090-01-02T00:00:00Z')
         for value, listed, receipt, expected in (
-            ('LINK', False, None, page.WAITING), ('NONE', True, {'outcome':'APPLIED'}, 'Applied'),
-            ('LINK', True, {'outcome':'APPLIED'}, 'Linked automatically'),
+            ('LINK', False, None, page.WAITING), ('NONE', True, {'outcome':'APPLIED'}, page.APPLIED),
+            ('LINK', True, {'outcome':'APPLIED'}, 'Matched automatically'),
             ('LINK', False, {'outcome':'APPLIED'}, page.UNAVAILABLE),
             ('LINK', True, {'outcome':'APPLIED','refusal':'APPLIED'}, page.UNAVAILABLE)):
             with self.subTest(value=value, listed=listed, receipt=receipt):
@@ -58,8 +58,10 @@ class MixedJournal(unittest.TestCase):
                 rendered=[]; page.serve(SimpleNamespace(pin=pin, server=SimpleNamespace(decisions_dir=directory), _send=lambda code,html:rendered.append((code,html))))
                 self.assertEqual(rendered[0][0],200); html=rendered[0][1]
                 self.assertIn('Reject draft',html); self.assertNotIn('Unknown action',html)
-                self.assertIn(f'Model verdict: {value} (recorded actor/job: model:m1/j1)</td><td>Message link</td><td>{expected}</td>', html)
-                self.assertEqual(html.count('Linked automatically'), int(expected=='Linked automatically'))
+                words = page.MODEL_WORDS[value]
+                self.assertIn(f'<span class="what">{words}</span><span>Email</span><span class="outcome">{expected}</span>', html)
+                self.assertIn(f'Model verdict: {value} (recorded actor/job: model:m1/j1)</p></details>', html)  # details only
+                self.assertEqual(html.count('Matched automatically'), int(expected=='Matched automatically'))
 
     def test_typed_first(self): self.replay(True)
     def test_typed_last(self): self.replay(False)

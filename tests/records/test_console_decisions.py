@@ -6,13 +6,14 @@ from contextlib import redirect_stderr
 from datetime import datetime
 from unittest import mock
 
-from campaign_tool.records import console_journal as journal, console_pages, console_snapshot
+from campaign_tool.records import console_journal as journal, console_page_decisions as decisions_page, console_pages, console_snapshot
+from tests.records.test_console_copy import banned_words
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_journal import Journal, set_manifest
 from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import RUN2, OpenSpy, Panel
 
-WAITING = "Waiting for the next records run"
+WAITING = "Waiting for the next records update"
 CUTOFF = "2026-07-14T06:06:00Z"
 APPLIED = {"outcome": "APPLIED"}
 
@@ -22,7 +23,16 @@ def refusal(code):
 
 
 def rows(page):
-    return re.findall(r"<tr><td>(.*?)</tr>", page)
+    return re.findall(r'<li class="decision">(.*?)</li>', page)
+
+
+def line(what, item, outcome, css="outcome"):
+    """The plain part of one decision: what, which item, and whether it took effect."""
+    return f'<span class="what">{what}</span><span>{item}</span><span class="{css}">{outcome}</span>'
+
+
+def task(html):
+    return re.findall(r'<section class="task"><h2>([^<]*)</h2><p>([^<]*)</p>(.*?)</section>', html)
 
 
 class DecisionHistory(Journal):
@@ -61,20 +71,51 @@ class DecisionHistory(Journal):
             self.assertNotIn(secret, page)
         review = "/review?id=" + self.pending_id
         expected = [
-            (7, "Relink message", "/board", "Message link", WAITING),
+            (7, "Move an email to another request", "/board", "Email", WAITING),
             (6, "Turn off public updates", "/public-updates", "Public-update switch",
-             "Refused. The records run did not apply this decision."),
+             "Refused. The records update did not apply it."),
             (4, "Reject finding", "/findings/review", "Finding review", WAITING),
             (3, "Approve packet", "/packets", "Packet", WAITING),
-            (2, "Edit draft", review, "Draft", "Deferred. The records run did not apply this decision yet."),
-            (1, "Reject draft", review, "Draft", "Refused. The item changed after this decision was recorded."),
-            (0, "Approve draft", review, "Draft", "Applied"),
+            (2, "Edit draft", review, "Draft", "Not done yet. The records update left it for later."),
+            (1, "Reject draft", review, "Draft", "Refused. The item changed after you decided."),
+            (0, "Approve draft", review, "Draft", "Done"),
         ]
         self.assertEqual(len(rows(page)), len(expected))
         for row, (minute, action, href, kind, outcome) in zip(rows(page), expected):
             with self.subTest(action=action):
-                self.assertIn(f"2026-07-13 23:{minute:02d}:00 PDT", row)
-                self.assertIn(f'<td>{action}</td><td><a href="{href}">{kind}</a></td><td>{outcome}</td>', row)
+                self.assertIn(f'<span class="when">Jul 13, 2026 at 11:{minute:02d} PM</span>', row)
+                css = "refused" if outcome.startswith("Refused") else "outcome"
+                self.assertIn(line(action, f'<a href="{href}">{kind}</a>', outcome, css), row)
+        # The one task: two refused decisions need G; the button opens the newest refused one that has a page.
+        self.assertEqual(task(page), [(
+            "Needs you", "2 decisions were not applied. The newest: Turn off public updates. The records update did not "
+                         "apply it. Decide again if you still want it.",
+            '<a class="task-primary" href="/public-updates">Open the public-update switch</a>')])
+        self.assertEqual(banned_words(page), [])
+
+    def test_task_box_counts_waiting_and_unknown_and_says_all_done_only_when_every_decision_took_effect(self):
+        # A deferred or unknown result must never read as "All done"; a refusal always comes first.
+        done, other = self.record("approve", 0), self.record("reject", 1)
+        name = self.make_export(mutate=set_manifest(exported_at=CUTOFF))
+        self.up()
+        path = self.root / "exports" / name / "EXPORT.json"
+        manifest = json.loads(path.read_text())
+        path.chmod(0o600)  # synthetic owner rewrite of the outcome claims, as in the invalid-outcome test below
+        for outcome, expected in (
+                ("DEFERRED", [("Waiting", "1 decision takes effect at the next records update.", "")]),
+                ("UNKNOWN", [("Waiting", "We cannot tell yet what happened to 1 decision.", "")]),
+                ("APPLIED", [("All done", "Every decision you made here has taken effect.", "")]),
+                ("STALE_REVISION", [("Needs you", "Reject draft: not applied. The item changed after you decided. "
+                                                  "Decide again if you still want it.",
+                                     '<a class="task-primary" href="/review?id=%s">Open the draft</a>'
+                                     % self.pending_id)])):
+            with self.subTest(outcome=outcome):
+                applied = [done, other] if outcome == "APPLIED" else [done]
+                receipt = APPLIED if outcome == "APPLIED" else refusal(outcome)
+                path.write_text(json.dumps({**manifest, "applied_journal_ids": applied,
+                                            "apply_outcomes": {done: APPLIED, other: receipt}}))
+                self.assertEqual(task(self.get("/decisions")), expected)
+        self.assertIn("Not known yet", decisions_page._task([("Approve draft", None, decisions_page.UNAVAILABLE)], None))
 
     def test_invalid_outcome_does_not_claim_applied_or_echo_values(self):
         ident = self.record("reject", 0, 'https://example.invalid/unsafe-target')
@@ -100,8 +141,8 @@ class DecisionHistory(Journal):
                 path.write_text(json.dumps({**manifest, **claims}))
                 page = self.get("/decisions")
                 newer, older = rows(page)
-                self.assertIn(f"<td>Unknown action</td><td>Unknown item</td><td>{WAITING}</td>", newer)
-                self.assertIn("<td>Draft</td><td>Outcomes unavailable</td>", older)
+                self.assertIn(line("Unknown action", "Unknown item", WAITING), newer)
+                self.assertIn(line("Reject draft", "Draft", "Not known yet"), older)  # an unsafe target gets no link
                 self.assertNotIn("sentinel", page)
                 self.assertNotIn("unsafe-target", page)
 
@@ -127,7 +168,7 @@ class DecisionHistory(Journal):
 
         with mock.patch.object(console_pages, "serve", after_pin):
             self.assertIn(WAITING, rows(self.get("/decisions"))[0])
-        self.assertIn("<td>Applied</td>", rows(self.get("/decisions"))[0])
+        self.assertIn('<span class="outcome">Done</span>', rows(self.get("/decisions"))[0])
 
     def test_unreadable_journal_is_not_empty_history(self):
         self.make_export()
@@ -147,5 +188,7 @@ class UnconfiguredDecisions(Panel):
         self.make_export()
         self.up()
         page = self.get("/decisions")
-        self.assertIn("Decisions: not configured on this console", page)
+        self.assertIn("<h2>Not turned on</h2><p>This console does not record decisions, so there are none to show.</p>", page)
+        self.assertIn("Decisions: not configured on this console", page)  # Technical details
+        self.assertEqual(banned_words(page), [])
         self.assertNotIn("<form", page)
