@@ -17,7 +17,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from campaign_tool.records import admin_panel as ap
-from campaign_tool.records import console_findings, console_journal as cj, finding_review as fr, finding_review_apply as fa
+from campaign_tool.records import console_journal as cj, finding_review as fr, finding_review_apply as fa
 from tests.records import test_analysis_packet_outbox as to, test_analysis_tick as tt
 from tests.records.test_console_apply import Apply
 from tests.records.test_console_copy import banned_words
