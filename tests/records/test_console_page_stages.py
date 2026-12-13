@@ -7,6 +7,7 @@ from unittest import mock
 
 from campaign_tool.records import admin_panel, console_pages, console_runs_model, golive_stages
 from tests.records.test_admin_panel import AS_OF, RUN, Base, Http
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_golive_stages import APPROVAL, CLOCK, FIXTURE
 
 
@@ -48,7 +49,7 @@ class StagePage(Base):
         # A nav link alone does not explain the difference to someone opening an old bookmark.
         main = html.split("<main ", 1)[1].split("</main>", 1)[0]
         links = re.findall(r'<a href="/golive">([^<]+)</a>', main)
-        self.assertEqual(links, ["Go-live ledger"])
+        self.assertEqual(links, ["All go-live progress", "Go-live ledger"])  # the plain link, then the old one
         self.assertIn("Archived run-report proof only.", main)
         self.assertIn("pipeline live count", main)
         self.assertLess(main.index('href="/golive"'), main.index(before))
@@ -142,3 +143,42 @@ class StagePage(Base):
         self.assertIn("Basis &lt;script&gt;", html)
         self.assertIn("<td>0</td>", html)
         self.assertNotIn("<script>", html)
+
+    def test_plain_words_first(self):
+        # AGE-3184: G reads how many steps the newest update proved and, for each other step, why not in one
+        # sentence, with one button to that list. Fails if a stage number, proof state, run id or warning code shows
+        # outside Technical details, if a step that updates cannot check counts as not proven, or if an unreadable
+        # archive or an unknown update reads as proof.
+        from campaign_tool.records import console_page_stages as page
+
+        self.archive_report(6)
+        self.archive_report(7, APPROVAL)
+        html = self.get()
+        shown = visible_text(html)
+        self.assertEqual(banned_words(html), [])
+        self.assertEqual(html.count('class="task-primary"'), 1)
+        self.assertRegex(shown, r"Go-live stages Which records steps the newest update proved work\. This page only "
+                                r"shows proof; it starts nothing\. (\d+) of (\d+) proved The newest update proved \1 of "
+                                r"the \2 steps it can check\. The team looks at the rest\. See which are not proven "
+                                r"Not proven ")
+        self.assertIn("Reply drafts for your approval The newest update did not prove it works. Last proved 1 update "
+                      "ago. Follow-up drafts when an agency is late An earlier problem in the same update hid it.", shown)
+        for code in (APPROVAL, "masked", "external", "run_2026", "Stage evidence"):
+            self.assertNotIn(code, shown)
+        self.assertIn("Checked outside updates", shown)
+        rows = [dict(stage="2", state="proven"), dict(stage="A1", state=golive_stages.EXTERNAL),
+                dict(stage="14", state="not proven", last_proven_run="r", runs_since_last_proof=2)]
+        plain = page._plain(rows, None)
+        self.assertIn("<h2>1 of 2 proved</h2>", plain)
+        self.assertIn("<strong>Follow-up drafts when an agency is late</strong><span>The newest update did not prove it "
+                      "works. Last proved 2 updates ago.</span>", plain)
+        self.assertIn("<h2>All proved</h2><p>The newest update proved every step it can check.</p></section>",
+                      page._plain(rows[:2], None))
+        self.assertNotIn('class="task-primary"', page._plain(rows[:2], None))
+        for path, box in (("/stages?since=nope", "<h2>Update not found</h2>"),):
+            self.assertIn(box, self.get(path))
+        self.archive.rename(self.archive.with_name("moved"))
+        missing = self.get()
+        self.assertIn("<h2>We cannot tell</h2><p>We could not read the updates. This does not mean that nothing "
+                      "works.</p></section>", missing)
+        self.assertNotIn('class="task-primary"', missing)
