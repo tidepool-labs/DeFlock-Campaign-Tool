@@ -109,9 +109,11 @@ report written by a run reads the file; an existing `comparison.json` does not c
    Resolve every `gap` and `unknown` by review of the cited page, not by this page.
 
 `GET /facts` (nav label "Agency fact sheets", read-only), with `?agency=<agency id>` for one agency: the per-run source-excerpt report
-(`agency-factsheets.json`). It shows page-cited excerpts marked "REVIEW REQUIRED". It is **not** the compiled input and not a legal
-assessment. `NOT FOUND` means no supported page-cited statement was found; it does not mean the conduct is absent.
-If either page says "unavailable", that is not an all-clear.
+(`agency-factsheets.json`). It is **not** the compiled input and not a legal assessment. Plain words since AGE-3184: the list
+gives one line per agency with its quote count by topic; one agency shows each quote word for word with its page and an "Open the
+document" link, then the topics with no quote under "No quote found yet" ("none was found in the records read so far; it does
+not mean it did not happen", the file's `NOT FOUND` basis). Agency keys, document short ids and gap codes are under "Technical details".
+If the page says the fact sheets "could not be read", that is not an all-clear.
 
 ## 6. What stays human
 
