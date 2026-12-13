@@ -25,6 +25,8 @@ _STYLE = """
     grid-template-columns:6rem minmax(0,1fr);gap:.5rem}
   .golive-table td[data-label]::before{content:attr(data-label) / "";font-weight:600}
 }
+.steps{list-style:none;padding:0;margin:.25rem 0}.steps li{padding:.45rem 0;border-bottom:1px solid var(--line)}
+.steps span{display:block;color:var(--muted);font-size:.95rem}.tech{font-size:.9rem;color:var(--muted)}
 """
 # Match only the loader's file diagnostics, not its directory, run ID, or schema details.
 _REPORT_FILE = re.compile(r'''(['"])([^/\\\r\n]+\.json)\1: (?:invalid report|unreadable report|duplicate run ID \w+)''')
@@ -70,34 +72,104 @@ def _reports(directory, now):
 
 
 def _evidence(run_report_path):
+    """(plain words, Technical details) for the page: the plain progress first, the old ledger kept for checking."""
     from .console_oversight import _target  # Use the same target without a registry import cycle.
 
     target = _target(run_report_path)
     if target is None:
-        return _status("Go-live evidence is not configured on this console")
+        return (_box("Not set up", "Progress is not recorded on this console."),
+                _status("Go-live evidence is not configured on this console"))
     now = datetime.now(timezone.utc)
     try:
         reports = _reports(target / "reports", now)
     except (OSError, ValueError, RecursionError) as exc:
         match = _REPORT_FILE.fullmatch(str(exc))
-        return _status("Go-live reports unavailable", match[2] if match and match[2].isprintable() else None)
+        return UNREAD, _status("Go-live reports unavailable", match[2] if match and match[2].isprintable() else None)
     try:
         evidence = golive_evidence.load(target / "golive-evidence")
     except (OSError, ValueError) as exc:
         match = _EVIDENCE_FILE.match(str(exc))
-        return _status("Go-live evidence unavailable", match[1] if match and match[1].isprintable() else None)
+        return UNREAD, _status("Go-live evidence unavailable", match[1] if match and match[1].isprintable() else None)
 
     rows = golive_ledger.build(reports, evidence, now)
-    return (f'<p role="status">{esc(golive_ledger._summary(rows))}</p>'
-            + f'<p>{esc(golive_ledger.proof_summary(golive_ledger.proven_count(rows)))}. Human acceptance is separate.</p>'
-            + _table("Pipeline stages", (row for row in rows if row["pipeline"]))
-            + _table("Console stages", (row for row in rows if not row["pipeline"])))
+    return _plain(rows), (f'<p role="status">{esc(golive_ledger._summary(rows))}</p>'
+                          + f'<p>{esc(golive_ledger.proof_summary(golive_ledger.proven_count(rows)))}. Human acceptance '
+                          "is separate.</p>"
+                          + _table("Pipeline stages", (row for row in rows if row["pipeline"]))
+                          + _table("Console stages", (row for row in rows if not row["pipeline"])))
+
+
+# Plain words (AGE-3184): what each step is and who does its next part. Stage numbers, states, run ids and the
+# evidence columns stay in the old tables under Technical details.
+PURPOSE = "Which parts of the records system already run for real. This page only shows progress; it starts nothing."
+UNREAD = ('<p role="status" class="diag">We could not read the progress. This does not mean that nothing runs for '
+          "real.</p>")
+NAMES = {"1": "Sending requests", "2": "Reading incoming email", "3": "Starting work when documents arrive",
+         "4": "Downloading from agency portals", "5": "Saving documents and reading their text",
+         "6": "Reading scanned pages", "7": "Filing documents", "8": "Checks before results",
+         "9": "Agency fact sheets", "10": "Policy comparison", "11": "Suggesting what is still missing",
+         "12": "Received documents and timeline", "13": "Reply drafts for your approval",
+         "14": "Follow-up drafts when an agency is late", "15": "Automatic follow-ups", "16": "Findings",
+         "17": "Website updates on the test site", "17b": "Public website", "18": "Schedules and monitoring",
+         "19": "Backups", "20": "Signing keys for approvals", "A1": "This console", "A2": "Copying data to the console",
+         "A3": "New console", "A4": "Console sign-in", "A5": "Applying your decisions", "A6": "Signing on your phone",
+         "A7": "Online console"}
+WHO = {"G": "you", "operator": "the team", "pipeline": "the system", "flock-coordinator": "the records coordinator"}
+NEXT = {"rehearsal": "Next: a practice run.", "gate": "Next: its check.", "live": "Next: its first real run."}
+
+
+def _box(head, text, button=""):
+    return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(head), esc(text), button)
+
+
+def _name(row):
+    return NAMES.get(row["stage"], row["label"])
+
+
+def _who(row):
+    rule = golive_catalog.STAGES.get(row["stage"])
+    return WHO.get(rule.owner if rule else None, "the team")
+
+
+def _plain(rows):
+    """One task box (how many records steps run for real, and what waits for G), then what is left, worst first."""
+    pipeline = [row for row in rows if row["pipeline"]]
+    live = sum(row["state"] == "LIVE" for row in pipeline)
+    left = [row for row in rows if row["state"] != "LIVE"]
+    yours = [row for row in left if _who(row) == "you"]
+    count = "%d of %d records steps run for real." % (live, len(pipeline))
+    if yours:
+        box = _box("Needs you", "%s %d %s for you: %s." % (
+            count, len(yours), "step waits" if len(yours) == 1 else "steps wait",
+            ", ".join(_name(row).lower() for row in yours)),
+            '<a class="task-primary" href="#left">See what is left</a>')
+    elif left:
+        box = _box("Nothing needs you", count + " The team and the system handle the rest.")
+    else:
+        box = _box("All done", "Every step runs for real.")
+    order = {"BLOCKED": 0}
+    lines = []
+    for row in sorted(left, key=lambda row: order.get(row["state"], 1)):  # blocked first, else catalogue order
+        step = "Blocked: a practice run or check failed." if row["state"] == "BLOCKED" else NEXT.get(row["next"], "")
+        lines.append("<li><strong>%s</strong><span>%s Who: %s.</span></li>" % (
+            esc(_name(row)), esc(step), esc(_who(row))))
+    out = [box]
+    if lines:
+        out.append('<section id="left"><h2>What is left</h2><ul class="steps">%s</ul></section>' % "".join(lines))
+    done = [row for row in rows if row["state"] == "LIVE"]
+    if done:
+        out.append('<details><summary>Running for real\u00a0·\u00a0%d</summary><ul class="steps">%s</ul></details>' % (
+            len(done), "".join("<li>%s</li>" % esc(_name(row)) for row in done)))
+    return "".join(out)
 
 
 def serve(handler):
     if handler.path.partition("?")[0] not in PATHS:
         return False
-    body = ("<h1>Go-live</h1><p>Read-only. Evidence shows recorded progress; it does not authorize a stage to run.</p>"
-            + _evidence(handler.options.get("run_report_path")))
-    handler._send(200, console_layout.shell("Go-live", body, page_style=_STYLE))
+    plain, tech = _evidence(handler.options.get("run_report_path"))
+    body = ('<h1>Go-live</h1><p class="purpose">%s</p>%s<details class="tech"><summary>Technical details</summary>'
+            "<p>Read-only. Evidence shows recorded progress; it does not authorize a stage to run.</p>%s</details>"
+            % (esc(PURPOSE), plain, tech))
+    handler._send(200, console_layout.start("Go-live", page_style=_STYLE, task=True) + body +
+                  console_layout.run_details("<p>Progress is read when this page opens.</p>") + console_layout.END + "\n")
     return True

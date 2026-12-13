@@ -7,6 +7,7 @@ from xml.etree import ElementTree
 from campaign_tool.records import admin_panel, console_page_golive, console_runs_model
 from campaign_tool.records import golive_catalog, golive_evidence, golive_ledger, golive_stages
 from tests.records.test_admin_panel import AS_OF, RUN, Base, Http
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_golive_ledger import NOW, record, report, set_stage
 
 
@@ -41,6 +42,12 @@ class GoLivePageTests(Base):
     def main(html):
         return ElementTree.fromstring(html[html.index('<main '):html.index('</main>') + len('</main>')])
 
+    @classmethod
+    def tech(cls, html):
+        """The old ledger page, kept whole under Technical details (AGE-3184)."""
+        (tech,) = cls.main(html).findall("./details[@class='tech']")
+        return tech
+
     def test_c1_ledger_projection(self):
         """C1: Registry GET projects every ledger cell and counts only pipeline LIVE rows."""
         # Catch a report-only view, dropped evidence details, or incorrect splitting/counting.
@@ -64,7 +71,7 @@ class GoLivePageTests(Base):
         self.assertEqual({row["live"]["status"] for row in rows}, {"report", "evidence", "missing"})
         html = self.get("/golive?view=fixture")
         self.assertIn('<h1>Go-live</h1>', html)
-        main = self.main(html)
+        main = self.tech(html)
         self.assertEqual(main.findtext("./p[@role='status']"), "2 of 22 pipeline stages live")
         # Only stage 1 is LIVE with no remaining step; sync has no rehearsal.
         self.assertIn("1 pipeline stage machine-proven", html)
@@ -95,9 +102,15 @@ class GoLivePageTests(Base):
 
     def assert_diagnostic(self, expected, client=None):
         html = self.get(client=client)
-        main = self.main(html)
+        main = self.tech(html)
         self.assertEqual([(node.tag, node.attrib, node.text) for node in main.findall("./*[@role='status']")],
                          [("p", {"class": "diag", "role": "status"}, expected)])
+        # In plain words an unreadable source never reads as "nothing runs for real" and has no button.
+        shown = visible_text(html)
+        self.assertIn("Progress is not recorded on this console." if "not configured" in expected else
+                      "We could not read the progress. This does not mean that nothing runs for real.", shown)
+        self.assertNotIn('class="task-primary"', html)
+        self.assertEqual(banned_words(html), [])
         self.assertNotIn("<table", html)
         for private in (str(self.target), "synthetic-target", "Traceback", "SECRET_PAYLOAD", "<script>"):
             self.assertNotIn(private, html)
@@ -162,7 +175,7 @@ class GoLivePageTests(Base):
         html = self.get()
         self.assertIn('name="viewport" content="width=device-width, initial-scale=1"', html)
         self.assertIn('<style id="page-style">' + console_page_golive._STYLE + '</style>', html)
-        main = self.main(html)
+        main = self.tech(html)
         self.assertEqual(main.findtext("./p[@role='status']"), "0 of 22 pipeline stages live")
         regions = main.findall("./div[@role='region']")
         self.assertEqual([region.attrib for region in regions], [
@@ -171,7 +184,7 @@ class GoLivePageTests(Base):
         ])
         self.assertEqual([len(region.findall("table[@class='golive-table'][@role='table']")) for region in regions],
                          [1, 1])
-        self.assertEqual(main.findall(".//form"), [])
+        self.assertEqual(self.main(html).findall(".//form"), [])
         self.assertEqual(self.http.post("/golive", {})[0], 404)
         self.assertEqual(self.http.send("PUT", "/golive")[0], 405)
         self.assertEqual(self.http.send("GET", "/golive/")[0], 404)
@@ -179,3 +192,35 @@ class GoLivePageTests(Base):
         self.assertIs(console_page_golive.serve(unrelated), False)
         self.assertEqual(unrelated.mock_calls, [])
         self.assertEqual(snapshot(), before)
+
+    def test_c4_plain_words_first(self):
+        """C4 (AGE-3184): G reads how many records steps run for real and what waits for him, in words, with one
+        button; stage numbers, states, run ids and evidence columns stay under Technical details. Fails if a code or
+        state shows outside Technical details, a blocked step is listed after one that is not, a step owned by the
+        team reads as waiting for G, or a finished ledger still shows a button."""
+        for data in (record("1", "live"), record("A1", "live"), record("4", "gate", "fail"), record("3", "rehearsal")):
+            stamp = str(data["recorded_at"]).replace("-", "").replace(":", "")
+            path = self.evidence / f"{stamp}-{data['stage']}-{data['kind']}-cccccccc.json"
+            path.touch(mode=0o600)
+            self.write(path, data)
+        html = self.get()
+        self.assertIn('<section class="task"><h2>Needs you</h2><p>1 of 22 records steps run for real. 1 step waits for '
+                      'you: console sign-in.</p><a class="task-primary" href="#left">See what is left</a></section>', html)
+        self.assertEqual(html.count('class="task-primary"'), 1)
+        self.assertEqual(html.count('id="left"'), 1)
+        shown = visible_text(html)
+        self.assertIn("What is left Downloading from agency portals Blocked: a practice run or check failed. Who: the "
+                      "team. Reading incoming email Next: a practice run. Who: the system.", shown)
+        self.assertIn("Running for real · 2 Sending requests This console", shown)
+        self.assertEqual(banned_words(html), [])
+        before_tech = html.split('<details class="tech">', 1)[0]
+        for code in ("BLOCKED", "LIVE", "REHEARSED", "machine-proven", "(operator)", "Stage"):
+            self.assertNotIn(code, before_tech.split("<main", 1)[1])
+        rows = [dict(stage="1", label="Send", pipeline=True, state="LIVE", next=None),
+                dict(stage="A1", label="Console", pipeline=False, state="LIVE", next=None)]
+        self.assertIn("<h2>All done</h2><p>Every step runs for real.</p></section>", console_page_golive._plain(rows))
+        rows.append(dict(stage="2", label="Mail", pipeline=True, state="BUILT", next="live"))
+        team = console_page_golive._plain(rows)
+        self.assertIn("<h2>Nothing needs you</h2><p>1 of 2 records steps run for real. The team and the system handle "
+                      "the rest.</p></section>", team)
+        self.assertNotIn('class="task-primary"', team)
