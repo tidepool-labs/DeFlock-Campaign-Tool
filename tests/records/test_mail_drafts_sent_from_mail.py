@@ -1,0 +1,119 @@
+"""A placed draft the organizer sent from a mail program shows as sent (AGE-893). Synthetic receipts only."""
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from campaign_tool.records import admin_panel, console_export, console_review, console_snapshot
+from campaign_tool.records import mail_drafts as md
+from campaign_tool.records.console_page_approve import receipt
+
+MID = "<rec-0123456789abcdef0123456789abcdef@campaign.example>"
+TO, SUBJECT = "Records Desk <records-desk@agency.example>", "Public Records Act request: camera logs"
+PLACED_AT = "2026-12-12T22:30:42Z"
+
+
+def row(queue_id="q" * 64, revision=2, state="placed", message_id=MID, at=PLACED_AT):
+    return {"schema": md.SCHEMA, "queue_id": queue_id, "revision": revision, "state": state, "at": at,
+            "message_id": message_id, "folder": "Drafts", "fingerprint": "f" * 64, "threaded": False}
+
+
+class SentFromMail(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="sentmail-")
+        self.addCleanup(self.tmp.cleanup)
+        self.project = self.tmp.name
+        self.receipts = Path(self.project, md.MAIL_HISTORY, "receipts")
+        self.receipts.mkdir(parents=True)
+
+    def receipt(self, name, folder, uid, *, to=TO, subject=SUBJECT, message_id=None,
+                internaldate="13-Dec-2026 08:09:28 -0800"):
+        headers = {"To": [to], "Subject": [subject], "Message-ID": [message_id or "<%s-%d@mail.example>" % (folder, uid)]}
+        Path(self.receipts, name + ".json").write_text(json.dumps(
+            {"folder": folder, "uid": uid, "internaldate": internaldate, "headers": headers}))
+
+    def drafts_copy(self, message_id=MID, **kw):
+        self.receipt("draft-%d" % len(os.listdir(self.receipts)), "Drafts", 23, message_id=message_id,
+                     internaldate="12-Dec-2026 14:30:45 -0800", **kw)
+
+    def test_same_recipients_and_subject_after_placement_is_sent(self):
+        self.drafts_copy()
+        self.receipt("sent-65", "Sent", 65, to="records-desk@AGENCY.example", subject="  Public Records Act  request: camera logs")
+        [out] = md.sent_from_mail(self.project, [row()])
+        self.assertEqual(out["sent_from_mail"], {"folder": "Sent", "uid": 65, "at": "2026-12-13T16:09:28Z"})
+        self.assertEqual(md.sent_note(out), "Sent from your mail on Dec 13, 2026 at 8:09 AM.")
+
+    def test_no_match_leaves_the_draft_unsent(self):
+        cases = {
+            "sent before the placement (an older letter)": dict(internaldate="12-Dec-2026 14:00:00 -0800"),
+            "another office at the same agency domain": dict(to="clerk@agency.example"),
+            "another subject": dict(subject="Re: " + SUBJECT),
+            "no filing time": dict(internaldate=None),
+        }
+        for label, sent in cases.items():
+            with self.subTest(label):
+                for name in os.listdir(self.receipts):
+                    os.unlink(Path(self.receipts, name))
+                self.drafts_copy()
+                self.receipt("sent-65", "Sent", 65, **sent)
+                self.assertNotIn("sent_from_mail", md.sent_from_mail(self.project, [row()])[0])
+
+    def test_sent_copy_matching_two_drafts_marks_neither(self):
+        other = "<rec-fedcba9876543210fedcba9876543210@campaign.example>"
+        self.drafts_copy()
+        self.drafts_copy(message_id=other)
+        self.receipt("sent-65", "Sent", 65)
+        out = md.sent_from_mail(self.project, [row(), row(queue_id="p" * 64, message_id=other)])
+        self.assertEqual([r.get("sent_from_mail") for r in out], [None, None])
+
+    def test_without_our_drafts_copy_only_a_kept_message_id_counts(self):
+        self.receipt("sent-65", "Sent", 65)
+        self.assertNotIn("sent_from_mail", md.sent_from_mail(self.project, [row()])[0])
+        self.receipt("sent-66", "Sent", 66, to="someone@else.example", subject="changed", message_id=MID)
+        self.assertEqual(md.sent_from_mail(self.project, [row()])[0]["sent_from_mail"]["uid"], 66)
+
+    def test_superseded_and_failed_rows_are_never_marked(self):
+        self.drafts_copy()
+        self.receipt("sent-65", "Sent", 65)
+        for state in ("superseded", "failed"):
+            self.assertNotIn("sent_from_mail", md.sent_from_mail(self.project, [row(state=state)])[0])
+
+    def test_missing_or_unreadable_history_changes_nothing(self):
+        rows = [row()]
+        Path(self.receipts, "bad.json").write_text("{not json")
+        os.symlink("/etc/hostname", Path(self.receipts, "link.json"))
+        self.assertIs(md.sent_from_mail(self.project, rows), rows)
+        self.assertIs(md.sent_from_mail(os.path.join(self.project, "absent"), rows), rows)
+        self.assertIsNone(md.sent_note(row()))
+
+    def test_live_source_and_export_carry_it_and_every_page_says_sent(self):
+        with md._Journal(self.project, True) as journal:
+            journal.append([row()])
+        self.drafts_copy()
+        self.receipt("sent-65", "Sent", 65)
+        live = console_snapshot.LiveSource(self.project).mail_drafts()
+        self.assertEqual(live[0]["sent_from_mail"]["uid"], 65)
+        self.assertEqual(console_export._model_mail_drafts(self.project, None)["rows"], live)
+        draft = {"id": "q" * 64, "revision": 2, "status": "approved", "kind": "reply-extension",
+                 "agency_id": "agency-1", "request_id": "req-1"}
+        cell = admin_panel._mailbox_cell({"mail_drafts": {"state": "ok", "rows": live}}, draft)
+        self.assertIn("Sent from your mail on Dec 13, 2026 at 8:09 AM.", cell)
+        self.assertNotIn("Nothing has been sent", cell)
+        source = mock.Mock()
+        source.send_results.return_value = []
+        source.mail_drafts.return_value = live
+        self.assertEqual(receipt(source, draft), "Sent from your mail on Dec 13, 2026 at 8:09 AM.")
+        self.assertEqual(console_review.approval_status(self.project, draft, {"can_send": True}, source=source),
+                         "Sent from your mail on Dec 13, 2026 at 8:09 AM.")
+        self.assertEqual(console_review.delivery_context(source, draft)[0], False)
+        source.mail_drafts.return_value = [row()]
+        self.assertIn("Nothing has been sent", admin_panel._mailbox_cell(
+            {"mail_drafts": {"state": "ok", "rows": [row()]}}, draft))
+        self.assertIn("In Drafts", receipt(source, draft))
+        self.assertEqual(console_review.delivery_context(source, draft)[0], True)
+
+
+if __name__ == "__main__":
+    unittest.main()

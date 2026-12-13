@@ -6,6 +6,8 @@ message it answers when the ledger links the received item to a stored message. 
 UID SEARCH by our own deterministic Message-ID, APPEND and LOGOUT: nothing is stored, flagged, moved, copied or
 deleted, and there is no SMTP or HTTP call. Credentials stay in the mailbox config's password_file, read only by
 ``mail_poll`` at connect time. Journal: ``<project>/approvals/mail-drafts.jsonl`` (append-only, 0600).
+``sent_from_mail`` only reads ``<project>/mail-history/receipts`` to show a placed draft the organizer sent from a
+mail program.
 Refusals are stable, content-free codes.
 """
 import argparse
@@ -17,9 +19,11 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import sys
 import time
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -399,6 +403,114 @@ def placements(project):
     with _Journal(project, False) as journal:
         latest = _latest(journal.rows())
     return [latest[k] for k in sorted(latest)]
+
+
+# ---- sent from the organizer's own mail program (read-only) --------------------------------
+
+MAIL_HISTORY = "mail-history"
+MAX_RECEIPT = 1024 * 1024
+PACIFIC = "America/Los_Angeles"
+
+
+def _receipts(project):
+    """Every readable mail-history receipt; a link, special, oversized or malformed one is skipped."""
+    root = os.path.join(project, MAIL_HISTORY, "receipts")
+    try:
+        names = sorted(n for n in os.listdir(root) if n.endswith(".json"))
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        path = os.path.join(root, name)
+        try:
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_RECEIPT:
+                continue
+            with open(path, "rb") as handle:
+                data = json.loads(handle.read())
+        except (OSError, ValueError, RecursionError):
+            continue
+        if isinstance(data, dict) and isinstance(data.get("headers"), dict) and isinstance(data.get("folder"), str):
+            out.append(data)
+    return out
+
+
+def _header(receipt, name):
+    for key, value in receipt["headers"].items():
+        if isinstance(key, str) and key.lower() == name:
+            return " ".join(v for v in (value if isinstance(value, list) else [value]) if isinstance(v, str))
+    return ""
+
+
+def _to_and_subject(receipt):
+    """(recipient addresses, subject) as the mailbox stored them; None when either is missing."""
+    to = frozenset(a.casefold() for _, a in getaddresses([_header(receipt, "to")]) if _ADDR.fullmatch(a))
+    subject = " ".join(_header(receipt, "subject").split()).casefold()
+    return (to, subject) if to and subject else None
+
+
+def _filed(receipt):
+    try:
+        return datetime.strptime(receipt.get("internaldate"), "%d-%b-%Y %H:%M:%S %z").astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def sent_from_mail(project, rows):
+    """``rows`` (from ``placements``) with ``sent_from_mail`` {folder, uid, at} on each placed draft that the
+    organizer sent from a mail program, read from the synced mail history. Reads only; writes and sends nothing.
+
+    The draft we placed is found in the history by our own Message-ID. A Sent-folder copy filed after the placement
+    matches it when it keeps that Message-ID, or has exactly the same recipients and subject (mail programs give a
+    sent message a new Message-ID). A Sent copy that matches more than one draft marks none of them. Missing or
+    unreadable history leaves the rows unchanged."""
+    receipts = _receipts(project)
+    sent = [(r, _filed(r)) for r in receipts if r["folder"].lower().startswith("sent")]
+    sent = [(r, at) for r, at in sent if at is not None]
+    if not sent:
+        return rows
+    ours = {}
+    for r in receipts:
+        if not r["folder"].lower().startswith("sent"):
+            for mid in _MSGID.findall(_header(r, "message-id")):
+                ours.setdefault(mid, set()).add(_to_and_subject(r))
+    claims = {}
+    for index, row in enumerate(rows):
+        mid = row.get("message_id")
+        if row.get("state") not in ("placed", "found_existing") or not isinstance(mid, str):
+            continue
+        try:
+            placed_at = datetime.strptime(row["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except (KeyError, TypeError, ValueError):
+            continue
+        keys = ours.get(mid, set()) - {None}
+        for receipt, at in sent:
+            if at >= placed_at and (mid in _MSGID.findall(_header(receipt, "message-id"))
+                                    or (len(keys) == 1 and _to_and_subject(receipt) in keys)):
+                claims.setdefault((receipt["folder"], str(receipt.get("uid"))), []).append((index, receipt, at))
+    found = {}
+    for matches in claims.values():
+        if len(matches) == 1:
+            index, receipt, at = matches[0]
+            if index not in found or at < found[index][1]:
+                found[index] = (receipt, at)
+    return [dict(row, sent_from_mail={"folder": found[i][0]["folder"], "uid": found[i][0].get("uid"),
+                                      "at": _stamp(found[i][1])}) if i in found else row
+            for i, row in enumerate(rows)]
+
+
+def sent_note(row):
+    """Plain words for a draft sent from the mail program, or None."""
+    sent = row.get("sent_from_mail") if isinstance(row, dict) else None
+    if not isinstance(sent, dict):
+        return None
+    try:
+        when = datetime.strptime(sent["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (KeyError, TypeError, ValueError):
+        return None
+    local = when.astimezone(ZoneInfo(PACIFIC))
+    return "Sent from your mail on %s %d, %d at %d:%02d %s." % (
+        local.strftime("%b"), local.day, local.year, local.hour % 12 or 12, local.minute, local.strftime("%p"))
 
 
 # ---- placement -----------------------------------------------------------------------------

@@ -636,7 +636,7 @@ def _mailbox_cell(model, d):
     for r in sorted(mine.values(), key=lambda r: r["revision"]):
         if r["state"] == "superseded":
             lines.append("Revision %s superseded by revision %s" % (esc(r["revision"]), esc(r.get("superseded_by"))))
-    lines.append("Draft only. Nothing has been sent.")
+    lines.append(esc(mail_drafts.sent_note(now)) if mail_drafts.sent_note(now) else "Draft only. Nothing has been sent.")
     return "<dt>Mailbox</dt><dd>%s</dd>" % "<br>".join(lines)
 
 
