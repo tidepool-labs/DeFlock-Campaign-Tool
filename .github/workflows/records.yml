@@ -16,7 +16,9 @@ permissions:
   contents: read
 jobs:
   affected:
-    # Only the merge clock; the full source set runs separately below.
+    # The full job below runs on every event this job runs on, on the same commit, Python and requirements, and the
+    # offline roll-up requires both. --skip-full-tier leaves that job's modules to it: these five required checks run
+    # the selected modules only this tier owns on a PR, and a shard with none runs the smoke contract.
     if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
     runs-on: ubuntu-latest
     # Shards 2/3 run up to ~10 min; 20 leaves headroom (AUD-DF3, 2026-10-31).
@@ -38,7 +40,7 @@ jobs:
       - name: Changed-area source tests (disjoint shards)
         env:
           TMPDIR: /var/tmp
-        run: python -B -W error::ResourceWarning tools/ci_affected.py --tier pr --shard ${{ matrix.shard }} --shards 5 --jobs 2
+        run: python -B -W error::ResourceWarning tools/ci_affected.py --tier pr --skip-full-tier --shard ${{ matrix.shard }} --shards 5 --jobs 2
   full:
     # R12.2 / HOSTED-DIET-DFPY (t_afa433cb): all full shards run on 3.12 on PRs, and on 3.11–3.13 otherwise.
     # One 4-CPU job ran 20-35 min and hit the old 35-minute offline timeout on slow runners

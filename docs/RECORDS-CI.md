@@ -64,6 +64,15 @@ an empty successful suite. Very narrow selections broaden if needed to populate
 all five shards. `--list` prints the exact planned module set without running it.
 Shard packing is deterministic largest-source-first, not a claimed duration model.
 
+The hosted `affected` shards pass `--skip-full-tier`. The `full` job runs the
+whole offline source set on every pull request and merge group, on the same
+commit, Python 3.12 and requirements, and `offline (3.12)` requires both jobs.
+With the flag the five shards run only the selected modules that `full` does
+not own (the integration owners' source modules listed above), a shard with none
+runs the smoke contract, and nothing is broadened. The modules run by `affected`
+or `full` together are the same as without the flag. A local pre-push run does
+not pass the flag and selects as described above.
+
 WP5/recovery/runner source checks run for unknown paths too. Existing required
 package/image check names still report on PRs, but artifact steps do not run.
 There are no PR wheel builds, Docker image builds or rootless daemon rehearsals.
