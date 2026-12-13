@@ -29,7 +29,8 @@ _VOID = {"br", "input", "meta", "img", "hr", "link", "wbr", "source", "col"}
 
 
 class _Visible(HTMLParser):
-    """Visible text, leaving out styles, scripts and the collapsed details box kept for debugging."""
+    """Visible text, leaving out styles, scripts and the collapsed boxes kept for debugging: "Run details and
+    caveats" (run-details) and "Technical details" / "Text to sign" (tech)."""
     def __init__(self):
         super().__init__()
         self.stack, self.hidden, self.parts = [], 0, []
@@ -39,7 +40,7 @@ class _Visible(HTMLParser):
         if tag in _VOID:
             return
         hide = tag in ("style", "script", "title") or (
-            tag == "details" and "run-details" in (dict(attrs).get("class") or "").split())
+            tag == "details" and bool({"run-details", "tech"} & set((dict(attrs).get("class") or "").split())))
         self.stack.append(hide)
         self.hidden += hide
 
@@ -63,12 +64,14 @@ def banned_words(page):
 
 
 class PlainWords(unittest.TestCase):
-    def test_checker_flags_internal_words_and_skips_only_the_details_box(self):
+    def test_checker_flags_internal_words_and_skips_only_the_debug_boxes(self):
         page = ('<style>.a_b{}</style><p>Stage follow_up_drafted, kind followup-missing-records, run run_1, '
                 'id %s, in the queue.</p><details class="run-details"><summary>Run details</summary>'
-                '<p>Run run_2 sha256</p></details><p>Shown again: snapshot</p>' % ("ab" * 32))
+                '<p>Run run_2 sha256</p></details><details class="tech"><summary>Technical details</summary>'
+                '<pre>finding-review-v1 %s</pre></details><details><summary>Open</summary><p>run_3</p></details>'
+                '<p>Shown again: snapshot</p>' % ("ab" * 32, "cd" * 32))
         self.assertEqual(banned_words(page), sorted(["follow_up_drafted", "followup-missing-records", "run_1",
-                                                     "ab" * 32, "queue", "snapshot"]))
+                                                     "ab" * 32, "queue", "snapshot", "run_3"]))
         self.assertEqual(banned_words("<p>Wait for their answer. Past due · 4 requests. Follow-up sent.</p>"), [])
 
     def test_g_facing_pages_use_plain_words(self):

@@ -175,6 +175,12 @@ def plain(keys):
     return list(dict.fromkeys(PLAIN.get(key, key) for key in keys))
 
 
+def words(code):
+    """A data code such as an agency key or topic ("sample-city-police", "na_search") read as words; "" stays ""."""
+    text = " ".join(str(code or "").replace("_", " ").replace("-", " ").split())
+    return text[:1].upper() + text[1:]
+
+
 def sources_banner(unavailable, notes=()):
     """Top-of-page notice naming each source that could not be loaded; "" when nothing is missing."""
     text = []

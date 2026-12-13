@@ -97,10 +97,38 @@ def pending(handler, root):
         raise ValueError("finding_pending_unreadable") from None
 
 
+def _plural(n, one, many):
+    return "%d %s" % (n, one if n == 1 else many)
+
+
+# The model's own check of a finding (the F4 verdict column) in plain words; it is never the human review.
+CHECK_WORDS = {"confirm": "The computer check agrees with the records.",
+               "challenge": "The computer check questions this finding. Read the records closely.",
+               "unavailable": "No computer check is on file."}
+STYLE = """
+.claim{font-size:1.12rem;font-weight:600;line-height:1.4}
+.quotes{padding-left:1.1rem}.quotes li{margin:.4rem 0}
+.decide{display:grid;gap:.75rem;margin-top:1rem}.decide form{display:grid;gap:.4rem}
+.decide button{width:100%}.tech{font-size:.9rem;color:var(--muted)}
+.later{border-top:1px solid var(--line)}.later>summary{padding:.75rem 0}
+"""
+
+
 def _fact(fact):
-    sha = fact.get("source_sha256") or ""
-    return "<li>%s<br><span class=\"muted\">record %s, page %s (%s)</span></li>" % (
-        esc(fact.get("quote") or "(no quote on file)"), esc(sha[:12] or "unknown"), esc(fact.get("page") or "unknown"), esc(fact["fact_id"]))
+    """One cited fact: the quote and its page; the record reference stays under Technical details."""
+    return "<li><q>%s</q><br><span class=\"muted\">Page %s</span></li>" % (
+        esc(fact.get("quote") or "(no quote on file)"), esc(fact.get("page") or "not known"))
+
+
+def _tech(row):
+    """Reference numbers kept for checking a problem, collapsed."""
+    refs = "".join("<li>%s: record %s, page %s</li>" % (
+        esc(f["fact_id"]), esc((f.get("source_sha256") or "")[:12] or "unknown"), esc(f.get("page") or "unknown"))
+        for f in row["facts"])
+    return ('<details class="tech"><summary>Technical details</summary><p>Agency %s · topic %s · finding %s · '
+            'computer check %s · finding hash %s</p><ul>%s</ul></details>' % (
+                esc(row["agency"]), esc(row["topic"]), esc(row["finding_id"]), esc(row["f4_verdict"]),
+                esc(row["finding_sha256"][:12]), refs))
 
 
 def _forms(token, row):
@@ -108,59 +136,91 @@ def _forms(token, row):
                      (("csrf_token", token), ("agency", row["agency"]), ("finding_id", row["finding_id"]),
                       ("finding_sha256", row["finding_sha256"])))
     key = "%s-%s" % (row["agency"], row["finding_sha256"][:12])
-    return ('<form method="post" action="/findings/review/approve">%s<label for="sig-%s">Pasted signature of the text above</label>'
-            '<textarea id="sig-%s" name="signature" rows="8" required></textarea><button type="submit">Record approval</button></form>'
-            '<form method="post" action="/findings/review/reject">%s<label for="why-%s">Reason for rejecting (private)</label>'
-            '<textarea id="why-%s" name="reason" rows="3" maxlength="%d" required></textarea><button type="submit">Record rejection</button></form>'
+    return ('<div class="decide"><form method="post" action="/findings/review/approve">%s<label for="sig-%s">'
+            'To approve: sign the “Text to sign” above and paste your signature here</label>'
+            '<textarea id="sig-%s" name="signature" rows="8" required></textarea><button type="submit">Approve</button></form>'
+            '<form method="post" action="/findings/review/reject">%s<label for="why-%s">To reject: say why (only you see this)</label>'
+            '<textarea id="why-%s" name="reason" rows="3" maxlength="%d" required></textarea><button type="submit">Reject</button></form></div>'
             % (hidden, esc(key), esc(key), hidden, esc(key), esc(key), fr.MAX_REASON))
 
 
 def _item(row, token, waiting):
-    out = ['<section class="draft"><h2>%s: %s</h2><dl><dt>Topic</dt><dd>%s</dd><dt>Claim</dt><dd>%s</dd>'
-           '<dt>F4 verdict (model check, not a human review)</dt><dd>%s</dd><dt>Finding hash</dt><dd>%s</dd></dl>' % (
-               esc(row["agency"]), esc(row["finding_id"]), esc(row["topic"]), esc(row["claim"]), esc(row["f4_verdict"]),
-               esc(row["finding_sha256"][:12]))]
-    out.append("<h3>Cited facts</h3><ul>%s</ul>" % "".join(_fact(f) for f in row["facts"]))
-    out.append("<h3>Exact text to sign (finding-review-v1)</h3><pre>%s</pre>" % esc(row["payload"]))
+    out = ['<section class="draft"><h2>%s: %s</h2><p class="claim">%s</p>' % (
+        esc(console_layout.words(row["agency"])), esc(console_layout.words(row["topic"])), esc(row["claim"]))]
+    out.append("<h3>What the records say</h3><ul class=\"quotes\">%s</ul>" % "".join(_fact(f) for f in row["facts"]))
+    out.append('<p class="muted">%s It is not your review.</p>' % esc(
+        CHECK_WORDS.get(row["f4_verdict"]) or "The computer check gave another answer (see Technical details)."))
+    out.append('<details class="tech"><summary>Text to sign</summary><pre>%s</pre></details>' % esc(row["payload"]))
     if waiting:
-        out.append('<p role="status">Decision recorded; it is applied at the next analysis tick.</p>')
+        out.append('<p role="status"><strong>Your decision is saved.</strong> The findings list shows it after the next '
+                   'records update.</p>')
     elif token is not None:
         out.append(_forms(token, row))
-    return "".join(out) + "</section>"
+    return "".join(out) + _tech(row) + "</section>"
+
+
+def _task(doc, token, held=frozenset()):
+    """The one job on this page, in one box: how many findings still need a decision, or why none can be decided."""
+    count = sum(1 for r in doc["rows"] if (r["agency"] + ":" + r["finding_id"], r["finding_sha256"]) not in held)
+    if not count:
+        if doc["rows"]:
+            title, text = "Nothing to review", "Your decisions are saved. Nothing else waits for you."
+        else:
+            title, text = ("Nothing to review", "No readable finding waits for your review." if doc["broken"]
+                           else "No finding waits for your review.")
+    else:
+        title = "Next for you" if token is not None else "Waiting for review"
+        text = "%s for your review." % _plural(count, "finding waits", "findings wait")
+    return '<section class="task"><h2>%s</h2><p>%s</p></section>' % (esc(title), esc(text))
 
 
 def render_body(doc, token, held=frozenset()):
     """The page fragment. token None: the read-only list (no form, button, token or submit URL)."""
-    out = ["<h1>Finding review</h1>", '<p><a href="/findings">All findings</a></p>']
+    out = ["<h1>Review findings</h1>",
+           '<p class="purpose">Check each finding against the records it cites. Then approve or reject it.</p>',
+           '<p><a href="/findings">All findings</a></p>']
     if doc is None:
-        out.append('<p class="diag" role="status">Finding review needs configuration: start the console with --analysis-root ROOT.</p>')
-        return "".join(out)
+        out.append('<p class="diag" role="status">This page is not set up yet. Ask the operator to connect the '
+                   'findings folder.</p>')
+        return "".join(out) + console_layout.run_details(
+            "<p>Finding review needs configuration: start the console with --analysis-root ROOT.</p>")
     if doc["state"] != "ok":
-        out.append(console_layout.sources_banner([], ["Finding review: unavailable (%s). Nothing is listed; this is not an empty list." % doc["code"]]))
-        return "".join(out)
-    count = len(doc["rows"])
-    findings = "%d finding%s" % (count, "" if count == 1 else "s")
-    status = ("Queue incomplete. Readable agencies only: %s listed for human review." % findings if doc["broken"]
-              else "%s waiting for a human review." % findings)
-    out.append('<p role="status">%s %d rejected, %d deferred, %d held for another reason.</p>' % (
-        status, doc["rejected"], doc["deferred"], doc["other"]))
-    out.append("<p>%s</p>" % esc(NOTE))
-    if token is None:
-        out.append('<p class="diag" role="status">Read-only: a finding can be decided only from the exported console with a decision journal.</p>')
-    if doc["deferred"]:
-        out.append('<p class="diag" role="status">%d finding%s deferred: the review journal or trust anchor is unavailable.</p>' % (
-            doc["deferred"], "" if doc["deferred"] == 1 else "s"))
+        out.append('<p class="diag" role="status">We could not read the findings, so none are shown. '
+                   'This does not mean there are none.</p>')
+        return "".join(out) + console_layout.run_details(
+            "<p>Finding review: unavailable (%s). Nothing is listed; this is not an empty list.</p>" % esc(doc["code"]))
     if doc["broken"]:
-        out.append('<p class="diag" role="status">%d agency review%s could not be read (finding_inputs_unavailable); its findings are not listed.</p>' % (
-            doc["broken"], "" if doc["broken"] == 1 else "s"))
-    elif not doc["rows"]:
-        out.append("<p>No finding is waiting for a human review.</p>")
-    out += [_item(r, token, (r["agency"] + ":" + r["finding_id"], r["finding_sha256"]) in held) for r in doc["rows"]]
+        out.append('<p class="diag" role="status">%s could not be read, so this list may be incomplete.</p>' % (
+            "1 agency" if doc["broken"] == 1 else "%d agencies" % doc["broken"]))
+    out.append(_task(doc, token, held))
+    if token is None:
+        out.append('<p class="diag" role="status">View only. Decisions can be saved only on the console that '
+                   'keeps your decisions.</p>')
+    if doc["deferred"]:
+        out.append('<p class="diag" role="status">%s cannot be reviewed right now: the review record or the '
+                   'signature check could not be read.</p>' % _plural(doc["deferred"], "finding", "findings"))
+    keys = [(r["agency"] + ":" + r["finding_id"], r["finding_sha256"]) for r in doc["rows"]]
+    shown = next((i for i, key in enumerate(keys) if key not in held), 0)
+    for i, (r, key) in enumerate(zip(doc["rows"], keys)):
+        item = _item(r, token, key in held)
+        if i != shown:  # one decision at a time: every other finding stays folded until G opens it
+            item = '<details class="later"><summary>%s: %s%s</summary>%s</details>' % (
+                esc(console_layout.words(r["agency"])), esc(console_layout.words(r["topic"])),
+                " · decision saved" if key in held else "", item)
+        out.append(item)
+    count = len(doc["rows"])
+    status = ("Queue incomplete. Readable agencies only: %s listed for human review." % _plural(count, "finding", "findings")
+              if doc["broken"] else "%s waiting for a human review." % _plural(count, "finding", "findings"))
+    out.append(console_layout.run_details("<p>%s %d rejected, %d deferred, %d held for another reason.</p><p>%s</p>%s" % (
+        status, doc["rejected"], doc["deferred"], doc["other"], esc(NOTE),
+        "<p>%d agency review%s could not be read (finding_inputs_unavailable).</p>" % (
+            doc["broken"], "" if doc["broken"] == 1 else "s") if doc["broken"] else "")))
     return "".join(out)
 
 
 def render_page(doc, token, held=frozenset()):
-    return console_layout.shell("Finding review", render_body(doc, token, held), active="Finding review")
+    return console_layout.start("Review findings", "Findings", task=True, page_style=STYLE) + \
+        render_body(doc, token, held) + console_layout.END + "\n"
 
 
 def serve(handler):
