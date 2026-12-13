@@ -636,7 +636,9 @@ def _request_summary(view, number):
     return '<summary>%s<span>%s</span></summary>' % (esc(title), status)
 
 
-def render_agency(model, agency):
+def render_agency(model, agency, request=None):
+    """``request`` (its tracker or ledger reference, from Home's links) opens that one request; each request's
+    block has the id ``request-<number>`` in the order shown here."""
     views = agency_view(model, agency)
     name = agency_title(next((r["agency"] for r in _requests(model)
                               if r.get("agency_key") == agency and r.get("agency")), None), agency)
@@ -665,7 +667,8 @@ def render_agency(model, agency):
     for number, v in enumerate(views, 1):
         c = v["clocks"]
         reference = v["request_id"] or v.get("ledger_request_id")
-        out.append("<details>" + _request_summary(v, number))
+        chosen = request is not None and request in (v["request_id"], v.get("ledger_request_id"))
+        out.append('<details id="request-%d"%s>' % (number, " open" if chosen else "") + _request_summary(v, number))
         out.append('<section aria-label="Request %d"><p class="muted">Reference %s</p>' %
                    (number, esc(reference or "unavailable")))
         if v["promised"]:
@@ -933,5 +936,9 @@ def serve(handler):
         except Exception:
             model["followups"] = None
         model["facts_policy"] = facts_policy(options)
-    handler._send(200, render_board(model, today, which) if parts.path == "/board" else render_agency(model, agency))
+    request = query.get("request", [None])[0] if parts.path == "/agency" else None
+    if request is not None and not (0 < len(request) <= 256 and request.isprintable()):
+        request = None  # an odd value opens nothing; the page still shows every request
+    handler._send(200, render_board(model, today, which) if parts.path == "/board"
+                  else render_agency(model, agency, request))
     return True

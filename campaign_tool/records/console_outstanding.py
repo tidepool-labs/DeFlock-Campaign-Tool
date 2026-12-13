@@ -1,5 +1,6 @@
 """Read-only Home summary of asked items not produced; machine reading, not a finding."""
 import urllib.parse
+from collections import Counter
 
 from . import console_board as cb, console_layout, item_tiers
 from .outcomes.reading import esc
@@ -22,15 +23,21 @@ def outstanding(model):
     """Non-produced asks, ordered by tier, agency, request and source document order."""
     if model["tiers"]["state"] != "ok":
         return []
-    requests = {}
+    requests, places = {}, Counter()
     for req in cb._requests(model):
+        # The agency page numbers an agency's requests in this order and gives each block the id request-<number>.
+        places[req.get("agency_key")] += 1
         for ident in (req.get("request_id"), req.get("ledger_request_id")):
             if ident is not None:
-                requests[(req.get("agency_key"), ident)] = req
+                requests[(req.get("agency_key"), ident)] = (req, places[req.get("agency_key")])
     rows = []
     for req in model["tiers"]["doc"]["requests"]:
         agency, ident = req.get("agency_key"), req.get("request_id")
-        timeline = requests.get((agency, ident), {})
+        timeline, number = requests.get((agency, ident), ({}, None))
+        link = "/agency?agency=%s" % urllib.parse.quote(agency or "", safe="")
+        if number:  # opens this request on the agency page, whichever reference (tracker or ledger) Home holds
+            link += "&request=%s#request-%d" % (urllib.parse.quote(
+                timeline.get("request_id") or timeline.get("ledger_request_id"), safe=""), number)
         asks = req["asks"]
         partly = any(a["state"] in item_tiers.DONE for a in asks) and any(
             a["state"] not in item_tiers.DONE for a in asks)
@@ -41,9 +48,7 @@ def outstanding(model):
                          "request_id": ident, "ask_id": ask["ask_id"], "tier": ask["tier"],
                          "tier_name": ask["tier_name"], "state": ask["state"], "text": ask["text"],
                          "request_partly_answered": partly, "closed": bool(timeline.get("closed")),
-                         "sent": _sent_day(timeline),
-                         "link": "/agency?agency=%s#%s" % (
-                             urllib.parse.quote(agency or "", safe=""), urllib.parse.quote(ident or "", safe=""))})
+                         "sent": _sent_day(timeline), "number": number, "link": link})
     # Stable sort preserves document order within each request and tier.
     return sorted(rows, key=lambda r: (r["tier"] if r["tier"] is not None else 4,
                                        r["agency"] or "", r["agency_key"] or "", r["request_id"] or ""))
@@ -66,10 +71,10 @@ def _items(rows):
     return "<ul>%s</ul>" % "".join(items)
 
 
-def _request_words(number, total, row):
-    """A request named by its place and the day it was sent, never by its reference code."""
-    sent = ("sent " + row["sent"].strftime("%b %d, %Y")) if row["sent"] else "sent date not known"
-    return "Request %d of %d · %s" % (number, total, sent)
+def _request_words(row):
+    """A request named as the agency page numbers it and by the day it was sent, never by its reference code."""
+    sent = (", sent " + row["sent"].strftime("%b %d, %Y")) if row["sent"] else ", sent date not known"
+    return ("Request %d" % row["number"] if row["number"] else "A request not in our tracker") + sent
 
 
 def render_outstanding(model):
@@ -92,14 +97,15 @@ def render_outstanding(model):
         name = _display(group[0]["agency"])
         requests = {}
         for row in group:
-            requests.setdefault(row["link"], []).append(row)
+            requests.setdefault(row["request_id"], []).append(row)
         if len(requests) == 1:
             body = '%s<p><a href="%s">Open %s</a></p>' % (_items(group), esc(group[0]["link"]), esc(name))
-        else:  # ordered by the day each request was sent; one without a date last
-            ordered = sorted(requests.values(), key=lambda rs: (rs[0]["sent"] is None, rs[0]["sent"] or 0))
-            body = "".join('<p class="request">%s</p>%s<p><a href="%s">Open request %d</a></p>' % (
-                esc(_request_words(n, len(ordered), rs[0])), _items(rs), esc(rs[0]["link"]), n)
-                for n, rs in enumerate(ordered, 1))
+        else:  # in the agency page's own order, so "Request 2" here is Request 2 there; one not in the tracker last
+            ordered = sorted(requests.values(), key=lambda rs: (rs[0]["number"] is None, rs[0]["number"] or 0))
+            body = "".join('<p class="request">%s</p>%s<p><a href="%s">%s</a></p>' % (
+                esc(_request_words(rs[0])), _items(rs), esc(rs[0]["link"]),
+                esc("Open request %d" % rs[0]["number"] if rs[0]["number"] else "Open %s" % name))
+                for rs in ordered)
         out.append('<details><summary>%s · %d item%s</summary>%s</details>' % (
             esc(name), len(group), "" if len(group) == 1 else "s", body))
     out.append('<p class="muted">%s</p>' % LABEL)
