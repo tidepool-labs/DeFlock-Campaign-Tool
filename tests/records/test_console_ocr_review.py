@@ -508,6 +508,25 @@ class WaitingCap(OcrBase):
             self.assertEqual(model["counts"], {"pending": 1, "confirmed": 0, "rejected": 1})
             self.assertIn("Awaiting confirmation", self.get("/ocr-review?id=" + second))
 
+    # #2291 review: the list is cut at its limit and every listed page has a saved choice. Fails if the box says there
+    # is simply nothing to check while more pages wait beyond the list, or offers a button to a page with no choices.
+    def test_a_full_list_with_every_choice_saved_names_the_pages_still_waiting(self):
+        first = min(self.id_a, self.id_b)
+        with mock.patch.object(console_ocr, "MAX_ROWS", 1):
+            self.make_export()
+            self.up()
+            self.assertEqual(self.post("reject", first)[:2], (303, "/ocr-review"))
+            listing = self.get("/ocr-review")
+            self.assertIn("<h2>Nothing to check until the next records update</h2><p>1 more page is waiting. It shows "
+                          "here after the next records update. 1 choice saved; it counts at the next records update. "
+                          "2 awaiting confirmation, 0 confirmed, 0 rejected.</p>", listing)
+            self.assertNotIn("<h2>Nothing to check</h2>", listing)
+            self.assertNotIn('class="task-primary"', listing)
+            self.assertEqual(banned_words(listing), [])
+        self.make_export(RUN2)  # within the limit with nothing open and nothing left over: still plain "Nothing to check"
+        self.post("confirm", max(self.id_a, self.id_b))
+        self.assertIn("<h2>Nothing to check</h2><p>2 choices saved;", self.get("/ocr-review"))
+
     def test_decided_pages_do_not_count_against_the_cap_at_scale(self):
         flagged = [{"original_sha256": "%064x" % n, "page_no": 1, "confidence": 91.0, "derivative_sha256": "%064x" % (n + 7)}
                    for n in range(console_ocr.MAX_ROWS + 3)]

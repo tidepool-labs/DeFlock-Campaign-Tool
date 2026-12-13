@@ -372,6 +372,12 @@ def _task(counts, rows, form_ok):
         tally = "%d choice%s saved; %s count%s at the next records update. %s" % (
             saved, "" if saved == 1 else "s", "it" if saved == 1 else "they", "s" if saved == 1 else "", tally)
     if first is None:
+        later = counts["pending"] - saved  # waiting pages past the list's limit: shown after the next update
+        if later > 0:
+            return ('<section class="task"><h2>Nothing to check until the next records update</h2><p>%d more page%s '
+                    "%s waiting. %s here after the next records update. %s</p></section>" % (
+                        later, "" if later == 1 else "s", "is" if later == 1 else "are",
+                        "It shows" if later == 1 else "They show", tally))
         return '<section class="task"><h2>Nothing to check</h2><p>%s</p></section>' % tally
     waiting = max(counts["pending"] - saved, 1)
     return ('<section class="task"><h2>%d page%s to check</h2><p>%s</p><a class="task-primary" '
