@@ -393,6 +393,24 @@ class Decisions(OcrBase):
         self.assertEqual(self.state(self.sha_b, "run_20261110T160000Z_aaaaaaaa")[0::2], ("ocr_unreviewed", "TEXT_NOT_READY"))
         self.assertEqual([r["original_sha256"] for r in self.review_lines()], [self.sha_a])
 
+    def test_the_button_skips_a_page_already_decided_in_either_order(self):
+        # Believable bug: "Check the next page" opens a page whose choice is saved but not yet applied, so G is sent to
+        # a page with no buttons. Deciding the second page keeps the button on the first; deciding the first moves it.
+        self.make_export()
+        self.up()
+        first, second = self.order(self.get("/ocr-review"))
+        button = '<a class="task-primary" href="/ocr-review?id=%s">Check the next page</a>'
+        self.post("reject", second)
+        listing = self.get("/ocr-review")
+        self.assertIn(button % first, listing)
+        self.assertIn("<h2>1 page to check</h2><p>1 choice saved; it counts at the next records update.", listing)
+        self.assertIn("Reject recorded; applies at the next records run", listing)
+        self.post("confirm", first)
+        listing = self.get("/ocr-review")
+        self.assertNotIn('class="task-primary"', listing)
+        self.assertIn("<h2>Nothing to check</h2><p>2 choices saved; they count at the next records update.", listing)
+        self.assertEqual(banned_words(listing), [])
+
     def test_refusals_journal_nothing(self):
         self.make_export()
         self.up()

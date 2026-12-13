@@ -360,15 +360,21 @@ def _shell(title, body):
             console_layout.END + "\n")
 
 
-def _task(counts, first, form_ok):
+def _task(counts, rows, form_ok):
+    """One box: how many pages still need G and one button to the first; saved choices are not counted as waiting."""
     tally = "%d awaiting confirmation, %d confirmed, %d rejected." % (
         counts["pending"], counts["confirmed"], counts["rejected"])
     if not form_ok:
         return ('<section class="task"><h2>Read-only copy</h2><p>%s Pages can be confirmed or rejected only on the '
                 'console that saves your decisions.</p></section>' % tally)
+    first = next((r for r in rows if _open(r)), None)
+    saved = sum(1 for r in rows if r["state"] == "pending" and not _open(r))
+    if saved:
+        tally = "%d choice%s saved; %s count%s at the next records update. %s" % (
+            saved, "" if saved == 1 else "s", "it" if saved == 1 else "they", "s" if saved == 1 else "", tally)
     if first is None:
         return '<section class="task"><h2>Nothing to check</h2><p>%s</p></section>' % tally
-    waiting = counts["pending"]
+    waiting = max(counts["pending"] - saved, 1)
     return ('<section class="task"><h2>%d page%s to check</h2><p>%s</p><a class="task-primary" '
             'href="/ocr-review?id=%s">Check the next page</a></section>' % (
                 waiting, "" if waiting == 1 else "s", tally, esc(first["id"])))
@@ -383,7 +389,7 @@ def render_list(doc, items, form_ok, error=None, cites=None):
             console_layout.unavailable_note("OCR pages", error)))
         return _shell(TITLE, out)
     rows = _ranked(doc["rows"], cites)
-    out.append(_task(doc["counts"], next((r for r in rows if _open(r)), None), form_ok))
+    out.append(_task(doc["counts"], rows, form_ok))
     corrected = sum(1 for row in doc["rows"] if row.get("state") == "corrected")
     if corrected:
         out.append("<p>%d of the confirmed pages were corrected by computer (you allowed this on Dec 10).</p>" % corrected)
