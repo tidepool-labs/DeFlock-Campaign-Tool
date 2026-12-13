@@ -184,7 +184,12 @@ class DataAgeTests(snapshots.Panel):
             self.assertEqual(self.status_strip(self.get("/")), strip)  # the last-good export
         current.symlink_to(target)
         for path in ("/", "/board", "/documents", "/calendar", "/settings", "/next-steps"):
-            self.assertEqual(self.status_strip(self.get(path)), strip, path)
+            page = self.get(path)
+            if path == "/board":  # a task-shell page keeps the same stamp inside Run details (AGE-3184)
+                self.assertEqual(page.count('class="data-age"'), 1)
+                self.assertIn("<summary>Run details and caveats</summary>" + strip, page)
+                continue
+            self.assertEqual(self.status_strip(page), strip, path)
         status, headers, calendar = http.send("GET", "/calendar.ics")
         self.assertEqual((status, headers["content-type"]), (200, "text/calendar; charset=utf-8"))
         self.assertTrue(calendar.startswith("BEGIN:VCALENDAR\r\n"))

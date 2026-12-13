@@ -1,6 +1,4 @@
 """CDATA-BOARD-RECV-1: Board 'Received' column (alias-aware) and the clock-basis word, via the real load path."""
-import json
-import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,7 +43,7 @@ class BoardReceived(unittest.TestCase):
         self.assertEqual(model["aliases"]["state"], "ok")
         self.assertEqual((rows["R-1"]["received"], rows["R-2"]["received"]), (3, 1))
         self.assertIn('<a href="/documents?agency=alpha-pd">3 files</a>', html)
-        self.assertIn('<a href="/documents?agency=alpha-pd">1 files</a>', html)
+        self.assertIn('<a href="/documents?agency=alpha-pd">1 file</a>', html)
 
     def test_alias_absent(self):
         model, rows, html = self.run_board()
@@ -59,14 +57,14 @@ class BoardReceived(unittest.TestCase):
         model, rows, html = self.run_board()
         self.assertEqual(rows["R-1"]["received"], 2)
         self.assertIn("aliases: unavailable", html)
-        self.assertIn("Statutory due", html)
+        self.assertIn("Answer due", html)
         self.assertIn("R-4", html)
 
     def test_received_missing(self):
         (self.project / "run-outputs" / RUN / "outcomes" / "received-items.json").unlink()
         model, rows, html = self.run_board()
         self.assertTrue(all(r["received"] is None for r in rows.values()))
-        self.assertEqual(html.count("<td>unavailable</td>"), 4)
+        self.assertEqual(html.count("<dt>Records received</dt><dd>Not known</dd>"), 4)
         self.assertIn("received documents: unavailable", html)
         self.assertIn("R-4", html)
 
@@ -76,13 +74,14 @@ class BoardReceived(unittest.TestCase):
         self.assertEqual(spy.call_count, 1)
 
     def test_basis_words(self):
-        for basis, word in (("recorded_receipt", "DATED"), ("submission_proxy", "INFERRED"), ("unknown", "UNKNOWN")):
+        for basis, word in (("recorded_receipt", "counted from the day they got it"),
+                            ("submission_proxy", "estimated from the day we sent it"), ("unknown", "start date not known")):
             with self.subTest(basis=basis):
                 register = {"as_of": "2026-11-05", "requests": [row("alpha-pd", "R-1", clock(basis=basis))]}
                 doc = tl.build_timeline(register, {"items": []}, [], [], [], run_id=RUN)
                 put(self.project / "run-outputs" / RUN / "outcomes" / "timeline.json", doc)
                 html = cb.render_board(cb.load(self.project, RUN), TODAY)
-                self.assertIn("2026-11-09 (%s)" % word, html)
+                self.assertIn("Nov 09, 2026 (%s)" % word, html)
                 self.assertNotIn("recorded_receipt", html)
                 self.assertNotIn("submission_proxy", html)
 

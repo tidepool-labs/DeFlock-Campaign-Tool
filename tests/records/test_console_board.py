@@ -110,11 +110,12 @@ class Boards(unittest.TestCase):
 
     def test_banner_names_unavailable_sources_and_complete_run_has_none(self):
         page = cb.render_board(self.model(), TODAY)
-        self.assertIn('<div role="status" class="diag">Some information could not be loaded: received documents. '
-                      'Counts that depend on it show as unknown.</div>', page)  # build() writes no received-items.json
+        self.assertIn('<p class="diag" role="status">We could not load received documents, so some numbers show as '
+                      'not known.</p>', page)  # build() writes no received-items.json
+        self.assertIn("received documents: unavailable", page.split('class="run-details"', 1)[1])
         put(self.project / "run-outputs" / RUN / "outcomes/received-items.json",
             {"schema": "records-received-item-v1", "run_id": RUN, "items": []})
-        self.assertNotIn("could not be loaded", cb.render_board(self.model(), TODAY))
+        self.assertNotIn("could not load", cb.render_board(self.model(), TODAY))
 
     def test_filters(self):
         rows = cb.board_rows(self.model(), TODAY)
@@ -125,27 +126,72 @@ class Boards(unittest.TestCase):
         self.assertNotIn("R-3", ids("ours"))
         self.assertEqual(len(ids("all")), 4)
 
-    def test_phone_requests_keep_the_desktop_order_fields_and_filter(self):
-        # A separate phone list must not drop a row, bypass the selected filter or lose its next action.
+    def test_one_request_list_keeps_order_fields_and_filter(self):
+        # One list serves phone and desktop. It must not drop a row, bypass the selected filter or lose its next step.
         model = self.model()
         for selected, expected in (("all", ["R-1", "R-2", "R-4", "R-3"]), ("overdue", ["R-1"]),
                                    ("closed", ["R-3"])):
             with self.subTest(selected=selected):
                 page = cb.render_board(model, TODAY, selected)
-                phone, desktop = page.split('class="board-table"', 1)
-                self.assertRegex(phone, '<strong aria-current="page">%s</strong>' % cb.FILTERS[selected])
-                self.assertEqual(re.findall(r'<dt>Request</dt><dd>(R-\d+)</dd>', phone), expected)
-                self.assertEqual(re.findall(r'<td>(R-\d+)</td>', desktop), expected)
+                self.assertRegex(page, '<strong aria-current="page">%s</strong>' % cb.FILTERS[selected])
+                self.assertEqual(re.findall(r'<span>Request (R-\d+) · ', page), expected)
+                self.assertNotIn("<table", page)
                 if selected == "overdue":
-                    for label in ("Stage", "Statutory due", "Overdue", "Next action", "Owner"):
-                        self.assertIn(f"<dt>{label}</dt><dd>", phone)
-                    self.assertIn(tl.OVERDUE_LABEL, phone)
-                    self.assertIn('<summary>Request details</summary>', phone)
+                    for label in ("Where it stands", "Next step", "Answer due", "Last contact", "Records received"):
+                        self.assertIn(f"<dt>{label}</dt><dd>", page)
+                    self.assertIn('<strong class="overdue">Past due</strong>', page)
+                    self.assertIn("<dd>The team writes a follow-up for you to review.</dd>", page)
                 self.assertNotIn("<form", page)
         agency = cb.render_agency(model, "alpha-pd")
         self.assertNotIn(cb.BOARD_STYLE, agency)
         self.assertIn(cb.AGENCY_STYLE, agency)
         self.assertNotIn(cb.AGENCY_STYLE, page)
+
+    def test_board_task_opens_the_agency_that_needs_attention_first(self):
+        # One main button. Past due beats a draft for G; with nothing open there is no button at all.
+        rows = cb.board_rows(self.model(), TODAY)
+        self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)">([^<]+)<', cb._board_task(rows)),
+                         [("/agency?agency=alpha-pd", "Open ALPHA-PD")])
+        self.assertIn("<h2>Past due</h2><p>ALPHA-PD has not answered request R-1 in time.</p>", cb._board_task(rows))
+        not_late = [dict(r, overdue=[]) for r in rows]
+        self.assertIn("<h2>Next for you</h2><p>ALPHA-PD: Review the draft: Ask for missing records.</p>",
+                      cb._board_task(not_late))
+        waiting = [r for r in not_late if r["owner"] not in cb.OURS]
+        self.assertNotIn("task-primary", cb._board_task(waiting))
+        self.assertIn("1 request waits for an answer.", cb._board_task(waiting))
+        closed = [dict(r, closed=True) for r in rows]
+        self.assertNotIn("task-primary", cb._board_task(closed))
+        self.assertIn("Every request is closed.", cb._board_task(closed))
+        self.assertNotIn("task-primary", cb._board_task([]))
+
+    def test_board_task_does_not_say_not_answered_when_only_a_promised_date_passed(self):
+        # Terra RETURN on #2274: an office that answered but missed the date it gave must not read as "has not answered".
+        register = {"as_of": "2026-11-05", "requests": [
+            row("gamma-pd", "R-9", clock(state="determined", determination_at="2026-10-20"),
+                promised={"state": "passed", "date": "2026-11-01"})]}
+        put(self.project / "run-outputs" / RUN / "outcomes/timeline.json",
+            tl.build_timeline(register, {"items": []}, [], [], [], run_id=RUN))
+        rows = cb.board_rows(self.model(), TODAY)
+        self.assertEqual(rows[0]["late_kinds"], ["promised_date_passed"])
+        task = cb._board_task(rows)
+        self.assertIn("<h2>Past due</h2><p>The date GAMMA-PD gave for request R-9 has passed.</p>", task)
+        self.assertNotIn("has not answered", task)
+        self.assertIn("has not answered", cb._board_task([dict(rows[0], late_kinds=["statutory_date_passed"])]))
+        self.assertIn("A date we recorded for request R-9 at GAMMA-PD has passed.",
+                      cb._board_task([dict(rows[0], late_kinds=["some_new_kind"])]))
+
+    def test_plain_step_never_shows_internal_codes(self):
+        for action, owner, words in (
+                ("approve, edit or reject the pending followup-missing-records draft", "G",
+                 "Review the draft: Ask for missing records."),
+                ("approve, edit or reject the pending some-new-kind draft", "G", "Review the draft."),
+                ("send the approved reply-extension draft yourself (sending stays manual)", "G",
+                 "Send the approved letter from your own email."),
+                ("wait for the agency; the determination period is running", "agency", "Wait for their answer."),
+                ("tracker note: call Sgt_Smith re R-9", "coordinator", "The team records the agency's reply."),
+                (None, "agency", "Open the agency to see the next step.")):
+            with self.subTest(action=action):
+                self.assertEqual(cb.plain_step(action, owner), words)
 
     def test_agency_opens_one_eligible_draft_even_when_the_first_request_is_someone_elses_work(self):
         # The first request belongs to the coordinator. The timeline's draft id is stale.
@@ -327,7 +373,7 @@ class Boards(unittest.TestCase):
                 self.assertEqual(m["timeline"]["code"], code)
                 page = cb.render_board(m, TODAY)
                 self.assertIn("the request timeline: unavailable", page)
-                self.assertIn("No timeline", page)
+                self.assertIn("We could not load the request list", page)
                 self.assertIn("the request timeline: unavailable", cb.render_agency(m, "alpha-pd"))
 
     def test_other_source_missing_degrades_alone(self):
@@ -393,7 +439,7 @@ class Boards(unittest.TestCase):
                 put(path, doc)
                 m = self.model()
                 self.assertEqual(m["timeline"], {"state": "unavailable", "code": "shape_invalid"})
-                self.assertIn("No timeline", cb.render_board(m, TODAY))
+                self.assertIn("We could not load the request list", cb.render_board(m, TODAY))
                 self.assertIn("the request timeline: unavailable", cb.render_agency(m, "alpha-pd"))
 
     def test_panel_routes(self):
