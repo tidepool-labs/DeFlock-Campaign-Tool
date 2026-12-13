@@ -14,11 +14,20 @@ from unittest.mock import patch
 
 from campaign_tool.records import admin_panel as ap, console_board as cb, console_export, console_layout as layout
 from campaign_tool.records.outcomes import timeline as tl
+from tests.records.test_console_copy import banned_words
 from tests.records.test_console_export import unlock
 
 RUN = "run_1"
 ALPHA, BETA, GAMMA = "alpha-pd", "beta-sheriff", "tracker:gamma / coroner"
-ROW = re.compile(r"<tr><td>.*?</tr>")
+ROW = re.compile(r'<li class="event".*?</li>')  # one event; its day and date basis sit in data-day / data-basis
+
+
+def day_of(row):
+    return re.search(r'data-day="([^"]*)"', row)[1]
+
+
+def basis_of(row):
+    return re.search(r'data-basis="([^"]*)"', row)[1]
 
 
 def event(kind, day, summary=None, source="manual", **extra):
@@ -89,26 +98,52 @@ class TimelinePage(Base):
         get = self.live()
         rows, body = self.rows(get, "/timeline")
         self.assertEqual(len(rows), sum(len(r["events"]) for r in mixed()))
-        for kind in tl.EVENT_TYPES:
-            self.assertIn("<td>%s</td>" % kind, "".join(rows))
-        dates = [re.match(r"<tr><td>([^<]*)</td>", r)[1] for r in rows]
+        for kind in tl.EVENT_TYPES:  # every kind in plain words, never its code
+            self.assertIn('<span class="what">%s' % ("Draft" if kind == "draft" else cb.EVENT_WORDS[kind]), "".join(rows))
+        dates = [day_of(r) for r in rows]
         self.assertEqual(dates, sorted(dates[:-1], reverse=True) + ["undated"])  # newest first, undated last
-        self.assertIn("2026-11-01</td>", "".join(rows))  # 2026-11-02T03:30Z is the evening of 11-01 in Pacific
-        self.assertIn("2026-10-31</td><td>%s" % '<a href="/agency?agency=alpha-pd">ALPHA-PD</a>', "".join(rows))
+        evening = next(r for r in rows if "evening Nov 1 in Pacific" in r)
+        self.assertEqual(day_of(evening), "2026-11-01")  # 2026-11-02T03:30Z is the evening of 11-01 in Pacific
+        self.assertIn('<time datetime="2026-11-01">Nov 01, 2026</time>', evening)
+        late = next(r for r in rows if "late Oct 31 in Pacific" in r)
+        self.assertEqual(day_of(late), "2026-10-31")
+        self.assertIn('<a href="/agency?agency=alpha-pd">ALPHA-PD</a> · request R-1', late)
         same = [r for r in rows if "same day" in r]  # a tie keeps input order
-        self.assertEqual([("same day</td>" in r) for r in same], [True, False])
-        self.assertIn('href="/agency?agency=tracker%3Agamma%20%2F%20coroner"', body)  # encoded key, admitted agency only
-        # Labels: recorded, stated and computed dates are told apart; the disclaimer survives.
-        self.assertIn("<td>INFERRED</td>", next(r for r in rows if "promised date" in r and "2026-11-20" in r))
-        self.assertIn("<td>COMPUTED</td>", next(r for r in rows if "extension limit" in r))
-        self.assertIn("<td>UNKNOWN</td>", next(r for r in rows if "undated" in r))
-        self.assertIn("<td>DATED</td>", next(r for r in rows if "same day</td>" in r))
-        self.assertIn("arithmetic on our records, not a legal finding", body)
-        self.assertIn("OVERDUE (COMPUTED, basis DATED): " + tl.OVERDUE_LABEL, body)
-        self.assertEqual(re.findall(r'aria-current="page">([^<]*)<', body), ["Messages"])
-        self.assertIn('<a href="/timeline" aria-current="page">Messages</a>', body)
+        self.assertEqual([("same day</span>" in r) for r in same], [True, False])
+        self.assertIn('href="/agency?agency=tracker%3Agamma%20%2F%20coroner">Gamma Coroner</a>', body)  # encoded key
+        # Recorded, stated and computed dates are told apart, in words for G and as a code for checking.
+        promised = next(r for r in rows if "They gave a date to reply by" in r and day_of(r) == "2026-11-20")
+        self.assertEqual((basis_of(promised), "This is the date they gave.</span>" in promised), ("INFERRED", True))
+        computed = next(r for r in rows if day_of(r) == "2026-11-23")
+        self.assertEqual((basis_of(computed), "Latest reply date with the extra time, by our count." in computed), ("COMPUTED", True))
+        self.assertNotIn("extension limit", computed)  # a machine sentence is not shown; only a person's words are
+        self.assertEqual(basis_of(rows[-1]), "UNKNOWN")
+        self.assertIn("<span>No date</span>", rows[-1])
+        self.assertEqual(basis_of(next(r for r in rows if "same day</span>" in r)), "DATED")
+        # The one task: the past-due request, with one button to the past-due list; the caveat stays visible.
+        task = re.search(r'<section class="task">(.*?)</section>', body)[1]
+        self.assertEqual(re.findall(r"<h2>([^<]*)</h2><p>([^<]*)</p>", task),
+                         [("Past due", "1 open request is past due on our records.")])
+        self.assertEqual(re.findall(r'<a class="task-primary" href="([^"]*)">([^<]*)</a>', body),
+                         [("/board?filter=overdue", "See past-due requests")])
+        self.assertIn("<li>ALPHA-PD, request R-1: A deadline passed on Oct 20, 2026.</li>", body)
+        self.assertIn("They are not a legal finding.", body)
+        # The raw marks, run id and legend stay for checking, in the collapsed run details box only.
+        details = body.split('<details class="run-details">', 1)[1]
+        self.assertIn("arithmetic on our records, not a legal finding", details)
+        self.assertIn("OVERDUE (COMPUTED, basis DATED): " + tl.OVERDUE_LABEL, details)
+        self.assertEqual(banned_words(body), [])
+        self.assertEqual(re.findall(r'aria-current="page">([^<]*)<', body), ["Timeline"])
+        self.assertIn('<a href="/timeline" aria-current="page">Timeline</a>', body)
+        self.assertNotIn('<details class="filters" open>', body)  # no filter in use: the filters stay folded
         # Each filter on its own, then together.
-        self.assertEqual(len(self.rows(get, "/timeline?agency=" + urllib.parse.quote(GAMMA, safe=""))[0]), 2)
+        rows, body = self.rows(get, "/timeline?agency=" + urllib.parse.quote(GAMMA, safe=""))
+        self.assertEqual(len(rows), 2)
+        self.assertIn('<details class="filters" open>', body)
+        self.assertIn("<h2>Nothing past due</h2>", body)  # the task box follows the chosen agency
+        rows, body = self.rows(get, "/timeline?agency=alpha-pd")
+        self.assertEqual(re.findall(r'<a class="task-primary" href="([^"]*)">([^<]*)</a>', body),
+                         [("/agency?agency=alpha-pd", "Open ALPHA-PD")])
         self.assertEqual(len(self.rows(get, "/timeline?kind=call")[0]), 4)
         self.assertEqual(len(self.rows(get, "/timeline?month=2026-10")[0]), 9 + 1)  # the Pacific Oct 31 call counts as October
         rows, body = self.rows(get, "/timeline?month=2026-11&agency=alpha-pd&kind=sent")
@@ -150,13 +185,13 @@ class TimelinePage(Base):
             with self.subTest(page=page):
                 rows, body = self.rows(get, path + ("&page=%d" % page if page > 1 else ""))
                 self.assertEqual(len(rows), count)  # catches paging before filtering or a changed page size
-                before, _, after = body.partition("<table>")
+                before, _, after = body.partition('<ol class="events"')
                 # Footer-only navigation, missing page context or replacing rather than retaining the footer must fail.
-                header = re.search(r'<nav aria-label="Timeline pagination">(.*?)</nav>', before, re.S)
+                header = re.search(r'<nav class="pager" aria-label="Timeline pagination">(.*?)</nav>', before, re.S)
                 if header is None:
                     self.fail("labelled pagination must precede the rows")
                 self.assertIn("Page %d of 4." % page, header[1])
-                footer = re.search(r'<nav aria-label="Pages">(.*?)</nav>', after, re.S)
+                footer = re.search(r'<nav class="pager" aria-label="Pages">(.*?)</nav>', after, re.S)
                 if footer is None:
                     self.fail("retain the existing pagination below the rows")
                 anchors = r'<a href="([^"]+)">([^<]+)</a>'
@@ -168,7 +203,7 @@ class TimelinePage(Base):
                     # drops any active filter could put a newer nonmatching event first.
                     newest, _ = self.rows(get, unescape(header_links[0][0]))
                     self.assertEqual(len(newest), 100)
-                    self.assertIn("<td>newest matching call</td>", newest[0])
+                    self.assertIn("newest matching call</span>", newest[0])
         self.assertEqual(get(path + "&page=5")[0], 400)
 
         for query, count in (("kind=sent", 100), ("month=2025-01", 0)):
@@ -223,9 +258,11 @@ class TimelinePage(Base):
                 rows, body = self.rows(self.live(), "/timeline")
                 self.assertEqual(rows, [])
                 self.assertIn("Timeline unavailable", body)
+                self.assertIn("This does not mean nothing happened.", body)
                 self.assertNotIn("First page", body)
                 self.assertNotIn("No events", body)
-                self.assertNotIn("<table", body)
+                self.assertNotIn('<ol class="events"', body)
+                self.assertEqual(banned_words(body), [])  # the code and file wording sit in the technical box
         self.assertEqual(self.live()("/timeline?kind=bogus")[0], 400)  # still validated while unavailable
 
     def test_promised_date_labels_tell_recorded_event_days_from_stated_deadlines(self):
@@ -235,9 +272,11 @@ class TimelinePage(Base):
             event("promised date", "2026-12-01", "register promise", source="register", new_dates=["2026-12-01"]),
             event("promised date", "2026-11-15", "stated in a letter", source="received_item", new_dates=["2026-11-15"])])])
         rows, _ = self.rows(self.live(), "/timeline")
-        basis = {re.search(r"<td>([^<]*)</td></tr>$", r)[1] + "|" + re.search(r"<td>(manual promise noted|register promise|stated in a letter)</td>", r)[1]
-                 for r in rows}
-        self.assertEqual(basis, {"DATED|manual promise noted", "INFERRED|register promise", "INFERRED|stated in a letter"})
+        self.assertEqual({(day_of(r), basis_of(r)) for r in rows},
+                         {("2026-11-01", "DATED"), ("2026-12-01", "INFERRED"), ("2026-11-15", "INFERRED")})
+        manual = next(r for r in rows if day_of(r) == "2026-11-01")
+        self.assertIn("They gave a date to reply by: manual promise noted</span>", manual)  # a person's own words
+        self.assertNotIn("the date they gave", manual)
 
     def test_nav_timeline_link_points_at_the_page_and_home_keeps_its_section(self):
         self.assertIn(("Messages", "/timeline"), layout.LINKS)

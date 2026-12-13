@@ -656,8 +656,8 @@ def _date(value):
     return day.strftime("%b %d, %Y") if day else "date not known"
 
 
-def _event_line(e, docs_href):
-    """One event in plain words: when, what, and where we learned it. Free text is shown only when a person wrote it."""
+def event_words(e):
+    """What happened, in plain words (not escaped). Free text is shown only when a person wrote it."""
     from .console_home import PLAIN_KINDS
     what = EVENT_WORDS.get(e["type"], "Event")
     source = e.get("source") or {}
@@ -668,6 +668,13 @@ def _event_line(e, docs_href):
         what += ": " + e["summary"]
     if e.get("superseded"):
         what += " (replaced by a correction)"
+    return what
+
+
+def _event_line(e, docs_href):
+    """One event in plain words: when, what, and where we learned it."""
+    what = event_words(e)
+    source = e.get("source") or {}
     kind = source.get("kind")
     if kind == "outbox_receipt" and source.get("message_id"):
         mid = str(source["message_id"])

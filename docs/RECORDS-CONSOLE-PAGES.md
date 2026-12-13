@@ -28,8 +28,8 @@ One task box first: past-due deadlines, else what is due today, else the next da
 Buttons: "Open <agency>" (a link; month arrows are links). Dates are not legal deadlines.
 
 ### [Timeline](/timeline)
-Every agency's events, newest first, 100 per page, with overdue marks. Source: the pinned run's timeline in the export.
-Button: "Show" only applies the Agency, Kind and Month filters (a read). Needs nothing extra.
+"What happened": every agency's events, newest first, 100 per page, in plain words (when, what happened, agency and request). One task box first: how many open requests are past due on our records, with one "See past-due requests" button (or "Open <agency>" when one agency is chosen); "Which deadlines passed" lists them in a collapsed box with the not-a-legal-finding caveat. A person's own words show for calls and notes; machine sentences do not. Run id, legend, date-basis codes and the raw overdue marks sit under Run details. Source: the pinned run's timeline in the export.
+Button: "Show", in the collapsed "Pick an agency, type or month" box, only applies the filters (a read). Needs nothing extra.
 
 ### [Library](/documents)
 Received documents and finding proposals per agency, all "review required, not publishable" ([one agency](/documents?agency=AGENCY_ID)). A document opens a detail page by the first 12 characters of its hash ([document](/document?id=DOCUMENT_PREFIX)): pages, OCR state, asked items, link expiry; citing findings need `--analysis-root`. Source: export. Buttons: none.

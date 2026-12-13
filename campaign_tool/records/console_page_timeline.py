@@ -3,7 +3,9 @@
 Read-only projection of the pinned run's validated ``outcomes/timeline.json``, read through
 ``console_board.load`` (live or pinned export alike). Filters are checked against what the timeline
 holds (unknown, duplicate or extra parameters are 400), applied before paging at 100 rows. Nothing is
-fetched, written, sent or published; record text is limited to the existing event sentence.
+fetched, written, sent or published. AGE-3184: the page speaks plain words (what happened, which agency,
+when); free text is shown only when a person wrote it, and run ids, date-basis codes and the raw past-due
+marks sit in the collapsed run details box.
 """
 import math
 import re
@@ -63,7 +65,7 @@ def rows(model):
                         "agency": request.get("agency") or request.get("agency_key") or "unknown",
                         "request": request.get("request_id") or "", "kind": event["type"],
                         "summary": event.get("summary") or "", "superseded": bool(event.get("superseded")),
-                        "basis": _basis(event, day)})
+                        "what": cb.event_words(event), "basis": _basis(event, day)})
     order = sorted(range(len(out)), key=lambda i: (out[i]["day"] is None, -(out[i]["day"].toordinal() if out[i]["day"] else 0),
                                                    str(out[i]["agency_key"]), out[i]["request"], out[i]["kind"], i))
     return [out[i] for i in order]
@@ -101,42 +103,131 @@ def _href(filters, page=None):
 
 
 def _controls(model, filters):
-    def select(name, label, options):
-        return '<label>%s <select name="%s"><option value="">All</option>%s</select></label>' % (esc(label), name, "".join(
-            '<option value="%s"%s>%s</option>' % (esc(v), " selected" if v == filters[name] else "", esc(t)) for v, t in options))
+    """The filters, collapsed unless one is in use: most visits only read the newest events."""
+    def select(name, label, everything, options):
+        return '<label>%s <select name="%s"><option value="">%s</option>%s</select></label>' % (
+            esc(label), name, esc(everything), "".join('<option value="%s"%s>%s</option>' % (
+                esc(v), " selected" if v == filters[name] else "", esc(t)) for v, t in options))
     keys = cb.agencies(model)
     names = {r.get("agency_key"): r.get("agency") or r.get("agency_key") for r in cb._requests(model)}
-    return ('<form method="get" action="/timeline" aria-label="Timeline filters">%s%s <label>Month <input type="month" name="month" '
-            'value="%s"></label> <button type="submit">Show</button> <a href="/timeline">Clear filters</a></form>' % (
-                select("agency", "Agency", [(k, names[k]) for k in keys]),
-                select("kind", "Kind", [(k, k) for k in _tl.EVENT_TYPES]), esc(filters["month"] or "")))
+    used = any(filters[k] for k in PARAMS[:3])
+    return ('<details class="filters"%s><summary>Pick an agency, type or month</summary>'
+            '<form method="get" action="/timeline" aria-label="Timeline filters">%s%s<label>Month <input type="month" '
+            'name="month" value="%s"></label><button type="submit">Show</button><a href="/timeline">Show everything</a>'
+            '</form></details>' % (
+                " open" if used else "", select("agency", "Agency", "All agencies", [(k, names[k]) for k in keys]),
+                select("kind", "What happened", "Everything", [(k, cb.EVENT_WORDS.get(k, k)) for k in _tl.EVENT_TYPES]),
+                esc(filters["month"] or "")))
 
 
-def _marks(model, agency):
-    """Overdue marks of the requests in scope, each with the 'arithmetic, not a legal finding' wording from the timeline."""
-    out = []
-    for r in cb._requests(model):
-        if agency is None or r.get("agency_key") == agency:
-            for m in r["overdue_marks"]:
-                text = ("clock unknown: " if m.get("kind") == "unknown" else "OVERDUE (COMPUTED, basis %s): " % (
-                    cb.BASIS_WORD.get(m.get("basis"), "UNKNOWN"))) + (m.get("label") or "")
-                out.append('<li class="%s">%s %s: %s</li>' % ("muted" if m.get("kind") == "unknown" else "overdue",
-                                                              esc(r.get("agency") or r.get("agency_key")), esc(r.get("request_id")), esc(text)))
-    return ["<h2>Overdue marks</h2><ul>%s</ul>" % "".join(out)] if out else []
+def _late(r):
+    """True when a request is open and one of its dates has passed: the same test as the Agencies 'Past due' list."""
+    return not r.get("closed") and any(m.get("kind") != "unknown" for m in r["overdue_marks"])
+
+
+def _who(r):
+    """An agency's display name, as on the Agencies list (no tracker prefix)."""
+    return cb._name({"agency": r.get("agency") or "", "agency_key": r.get("agency_key")})
+
+
+def _scope(model, agency):
+    return [r for r in cb._requests(model) if agency is None or r.get("agency_key") == agency]
+
+
+def _task(model, agency):
+    """The one box: how many open requests are past due, and one button to them (or to the chosen agency)."""
+    late = [r for r in _scope(model, agency) if _late(r)]
+    if not late:
+        return '<section class="task"><h2>Nothing past due</h2><p>No open request is past due.</p></section>'
+    if agency is not None:
+        href, button = "/agency?agency=" + urllib.parse.quote(agency, safe=""), "Open %s" % _who(late[0])
+    else:
+        href, button = "/board?filter=overdue", "See past-due requests"
+    return ('<section class="task"><h2>Past due</h2><p>%s past due on our records.</p><a class="task-primary" '
+            'href="%s">%s</a></section>' % (
+                "1 open request is" if len(late) == 1 else "%d open requests are" % len(late), esc(href), esc(button)))
+
+
+def _dates_passed(model, agency):
+    """Which deadlines passed, one plain sentence per request; collapsed. The 'not a legal finding' caveat stays visible."""
+    lines = []
+    for r in _scope(model, agency):
+        for m in r["overdue_marks"]:
+            if m.get("kind") == "unknown":
+                text = "We do not know when their answer is due."
+            else:
+                text = cb.MARK_WORDS.get(m.get("kind"), "A deadline passed on %s.") % cb._date(m.get("date"))
+            lines.append("<li>%s, request %s: %s</li>" % (esc(_who(r)), esc(r.get("request_id") or "without a reference"),
+                                                         esc(text)))
+    if not lines:
+        return ""
+    return ('<details class="passed"><summary>Which deadlines passed</summary><ul>%s</ul><p class="muted">These dates are '
+            'counted from our records. They are not a legal finding.</p></details>' % "".join(lines))
+
+
+# How a date was found, when it is not simply the day it happened (DATED). The code stays in data-basis for checks.
+BASIS_NOTE = {"INFERRED": "This is the date they gave.",
+              "COMPUTED": "Latest reply date with the extra time, by our count.", "UNKNOWN": ""}
+
+
+def _event(r):
+    """One event: when, what happened, and which agency and request."""
+    agency = esc(_who({"agency": r["agency"], "agency_key": r["agency_key"]}))
+    if isinstance(r["agency_key"], str) and r["agency_key"]:
+        agency = '<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(r["agency_key"], safe="")), agency)
+    when = ('<time datetime="%s">%s</time>' % (r["day"].isoformat(), esc(r["day"].strftime("%b %d, %Y")))
+            if r["day"] else "<span>No date</span>")
+    note = BASIS_NOTE.get(r["basis"], "")
+    return ('<li class="event" data-day="%s" data-basis="%s">%s<span class="what">%s</span><span class="who">%s · '
+            'request %s</span>%s</li>' % (
+                r["day"].isoformat() if r["day"] else "undated", r["basis"], when, esc(r["what"]), agency,
+                esc(r["request"] or "without a reference"), '<span class="muted">%s</span>' % esc(note) if note else ""))
+
+
+def _technical(model, filters):
+    """Run, legend and the raw past-due marks, for checking; collapsed in the run details box."""
+    marks = []
+    for r in _scope(model, filters["agency"]):
+        for m in r["overdue_marks"]:
+            text = ("clock unknown: " if m.get("kind") == "unknown" else "OVERDUE (COMPUTED, basis %s): " % (
+                cb.BASIS_WORD.get(m.get("basis"), "UNKNOWN"))) + (m.get("label") or "")
+            marks.append("<li>%s %s: %s</li>" % (esc(r.get("agency") or r.get("agency_key")), esc(r.get("request_id")),
+                                                esc(text)))
+    return console_layout.run_details(
+        "<p>Run %s. %s Nothing is fetched, sent or published.</p><p>%s</p>%s<p>Dates are Pacific days. Basis per event: "
+        "DATED (the day it happened), INFERRED (a date the agency stated), COMPUTED (an extension limit), UNKNOWN (no "
+        "date held).</p>" % (esc(model["run_id"]), esc(cb.LABEL), esc(cb._legend(model)),
+                             "<ul>%s</ul>" % "".join(marks) if marks else ""))
+
+
+PURPOSE = "Every letter, answer and call with the agencies, newest first."
+STYLE = """
+.filters,.passed{border:1px solid var(--line);border-radius:1rem;padding:0 1rem;background:var(--card)}
+.filters form{display:grid;gap:.6rem;padding-bottom:1rem}.filters label{display:grid;gap:.2rem}
+.filters select,.filters input{font:inherit;min-height:44px}
+.events{list-style:none;padding:0;margin:.5rem 0}.events li{display:grid;gap:.1rem;padding:.7rem 0;
+    border-bottom:1px solid var(--line)}
+.events time,.events li>span:first-child{font-size:.9rem;color:var(--muted)}.events .what{font-weight:650}
+.pager p{margin:.5rem 0 0}
+"""
 
 
 def render(model, filters, page_rows=(), total=0):
-    out = [console_layout.start("Timeline: every agency", "Messages"), "<h1>Timeline: every agency</h1>",
-           "<p>Run %s. %s Nothing is fetched, sent or published.</p>" % (esc(model["run_id"]), esc(cb.LABEL))]
+    out = [console_layout.start("Timeline", "Timeline", task=True, page_style=STYLE), "<h1>What happened</h1>",
+           '<p class="purpose">%s</p>' % esc(PURPOSE)]
     if model["timeline"]["state"] != "ok":
-        out.append('<p class="diag" role="status">%s</p>' % esc(UNAVAILABLE + " " + console_layout.unavailable_note(
-            "Timeline", model["timeline"].get("code"))))
+        out.append('<section class="task"><h2>Timeline unavailable</h2><p>The timeline could not be read, so no events '
+                   'are shown. This does not mean nothing happened.</p></section>')
+        out.append('<details class="tech"><summary>Technical details</summary><p>%s</p></details>' % esc(
+            UNAVAILABLE + " " + console_layout.unavailable_note("Timeline", model["timeline"].get("code"))))
+        out.append(_technical(model, filters))
         return "\n".join(out + [console_layout.END])
     pages = max(1, math.ceil(total / PAGE_SIZE))
-    out += ["<p>%s</p>" % esc(cb._legend(model)), _controls(model, filters)] + _marks(model, filters["agency"])
+    out += [_task(model, filters["agency"]), _dates_passed(model, filters["agency"]), _controls(model, filters)]
     if not total:
         out.append("<p>%s</p>" % ("No events match these filters." if any(filters[k] for k in PARAMS[:3])
-                                  else "No events are recorded in this run's timeline."))
+                                  else "No events are recorded yet."))
+        out.append(_technical(model, filters))
         return "\n".join(out + [console_layout.END])
     page = filters["page"]
     destinations = [(page - 1, "Previous page"), (page + 1, "Next page")]
@@ -144,19 +235,13 @@ def render(model, filters, page_rows=(), total=0):
         destinations.insert(0, (1, "First page"))
     links = " ".join('<a href="%s">%s</a>' % (esc(_href(filters, n)), text)
                      for n, text in destinations if 1 <= n <= pages)
-    out.append('<nav aria-label="Timeline pagination"><p role="status">%d events, newest first (dates in Pacific time). '
-               'Page %d of %d.</p>%s</nav>' % (total, page, pages, links))
-    out.append("<table><caption>Events across agencies</caption><thead><tr>%s</tr></thead><tbody>" % "".join(
-        '<th scope="col">%s</th>' % esc(h) for h in ("Date (Pacific)", "Agency", "Request", "Kind", "What happened", "Basis")))
-    for r in page_rows:
-        agency = esc(r["agency"])
-        if isinstance(r["agency_key"], str) and r["agency_key"]:
-            agency = '<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(r["agency_key"], safe="")), agency)
-        summary = r["summary"] + (" (superseded by a correction)" if r["superseded"] else "")
-        out.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-            esc(r["day"].isoformat() if r["day"] else "undated"), agency, esc(r["request"]), esc(r["kind"]), esc(summary), r["basis"]))
-    out.append("</tbody></table>")
-    out.append('<nav aria-label="Pages">%s</nav>' % links)
+    out.append('<nav class="pager" aria-label="Timeline pagination"><p role="status">%d event%s, newest first.%s</p>%s'
+               '</nav>' % (total, "" if total == 1 else "s", " Page %d of %d." % (page, pages) if pages > 1 else "",
+                           links))
+    out.append('<ol class="events" role="list" aria-label="Events">%s</ol>' % "".join(_event(r) for r in page_rows))
+    if links:
+        out.append('<nav class="pager" aria-label="Pages">%s</nav>' % links)
+    out.append(_technical(model, filters))
     return "\n".join(out + [console_layout.END])
 
 
