@@ -60,6 +60,25 @@ class Outstanding(unittest.TestCase):
         self.assertNotIn("<form", page)
         self.assertIn(page, home.render_home(model, "unused"))
 
+    # #2312 review 2: one agency owing items on two requests. Each request gets its own list, named by its place and
+    # the day it was sent (never its reference), and its own link to that request on the agency page.
+    def test_two_requests_for_one_agency_each_keep_their_link(self):
+        self.doc["requests"][1] = {"agency_key": "alpha-pd", "request_id": "R-2", "asks": [
+            {"ask_id": "b0", "text": "Audit trail", "rating": "missing", "evidence": []}]}
+        put(self.path, self.doc)
+        page = co.render_outstanding(self.model())
+        self.assertIn("<summary>ALPHA-PD · 3 items</summary>", page)
+        self.assertIn('<p class="request">Request 1 of 2 · sent Sep 20, 2026</p><ul><li>Search logs: Not answered</li>'
+                      '<li>Vendor contract: Held back</li></ul><p><a href="/agency?agency=alpha-pd#R-1">Open request 1'
+                      '</a></p><p class="request">Request 2 of 2 · sent date not known</p><ul><li>Audit trail: Not '
+                      'answered</li></ul><p><a href="/agency?agency=alpha-pd#R-2">Open request 2</a></p>', page)
+        self.assertNotIn("Open ALPHA-PD", page)
+        self.assertIn('<a href="/agency?agency=tracker%3Abeta%20sheriff%20%2F%20coroner#L-R-3">Open BETA SHERIFF / '
+                      'CORONER</a>', page)  # one request: one link, as before
+        self.assertEqual(banned_words(page), [])
+        for code in ("R-1<", "R-2<", "L-R-3<"):
+            self.assertNotIn(code, page)
+
     def test_source_order_escaping_truncation_and_readonly(self):
         asks = self.doc["requests"][2]["asks"]
         asks += [dict(asks[0], ask_id="a-last", text="Search logs <script>" + "x" * 200)]

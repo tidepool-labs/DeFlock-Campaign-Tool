@@ -11,6 +11,13 @@ STATE_WORDS = {"withheld": "Held back", "exemption cited": "Held back, citing an
                "unclear": "Answer unclear", item_tiers.NOT_RATED: "Not checked yet"}
 
 
+def _sent_day(request):
+    """The day the request itself was first sent, from its timeline 'sent' events; None when none is dated."""
+    days = [cb._day(e.get("date")) for e in cb._live(request) if e.get("type") == "sent"] if request else []
+    days = [d for d in days if d]
+    return min(days) if days else None
+
+
 def outstanding(model):
     """Non-produced asks, ordered by tier, agency, request and source document order."""
     if model["tiers"]["state"] != "ok":
@@ -34,6 +41,7 @@ def outstanding(model):
                          "request_id": ident, "ask_id": ask["ask_id"], "tier": ask["tier"],
                          "tier_name": ask["tier_name"], "state": ask["state"], "text": ask["text"],
                          "request_partly_answered": partly, "closed": bool(timeline.get("closed")),
+                         "sent": _sent_day(timeline),
                          "link": "/agency?agency=%s#%s" % (
                              urllib.parse.quote(agency or "", safe=""), urllib.parse.quote(ident or "", safe=""))})
     # Stable sort preserves document order within each request and tier.
@@ -48,9 +56,26 @@ def _display(name):
     return name or "Unnamed agency"
 
 
+def _items(rows):
+    items = []
+    for row in rows:
+        words = STATE_WORDS.get(row["state"], "Not checked yet")
+        if row["closed"]:
+            words += " (they closed the request)"
+        items.append("<li>%s: %s</li>" % (esc(row["text"][:160]), esc(words)))
+    return "<ul>%s</ul>" % "".join(items)
+
+
+def _request_words(number, total, row):
+    """A request named by its place and the day it was sent, never by its reference code."""
+    sent = ("sent " + row["sent"].strftime("%b %d, %Y")) if row["sent"] else "sent date not known"
+    return "Request %d of %d · %s" % (number, total, sent)
+
+
 def render_outstanding(model):
     """Home 'Records still owed' (AGE-3184, G 12-12 plain words): the count first, then one folded block per agency
-    with each item and what happened to it. Agencies with a missing logs-and-audits item come first."""
+    with each item and what happened to it. Agencies with a missing logs-and-audits item come first. When one agency
+    owes items on more than one request, each request gets its own short list and its own link (#2312 review)."""
     out = ['<section id="outstanding"><h2>Records still owed</h2>']
     if model["tiers"]["state"] != "ok":
         return "\n".join(out + ['<p role="status">%s</p></section>' % esc(console_layout.unavailable_note("Records still owed", model["tiers"].get("code")))])
@@ -65,13 +90,17 @@ def render_outstanding(model):
         len(rows), "" if len(rows) == 1 else "s", len(groups), "y" if len(groups) == 1 else "ies"))
     for group in groups.values():
         name = _display(group[0]["agency"])
-        items = []
+        requests = {}
         for row in group:
-            words = STATE_WORDS.get(row["state"], "Not checked yet")
-            if row["closed"]:
-                words += " (they closed the request)"
-            items.append("<li>%s: %s</li>" % (esc(row["text"][:160]), esc(words)))
-        out.append('<details><summary>%s · %d item%s</summary><ul>%s</ul><p><a href="%s">Open %s</a></p></details>' % (
-            esc(name), len(group), "" if len(group) == 1 else "s", "".join(items), esc(group[0]["link"]), esc(name)))
+            requests.setdefault(row["link"], []).append(row)
+        if len(requests) == 1:
+            body = '%s<p><a href="%s">Open %s</a></p>' % (_items(group), esc(group[0]["link"]), esc(name))
+        else:  # ordered by the day each request was sent; one without a date last
+            ordered = sorted(requests.values(), key=lambda rs: (rs[0]["sent"] is None, rs[0]["sent"] or 0))
+            body = "".join('<p class="request">%s</p>%s<p><a href="%s">Open request %d</a></p>' % (
+                esc(_request_words(n, len(ordered), rs[0])), _items(rs), esc(rs[0]["link"]), n)
+                for n, rs in enumerate(ordered, 1))
+        out.append('<details><summary>%s · %d item%s</summary>%s</details>' % (
+            esc(name), len(group), "" if len(group) == 1 else "s", body))
     out.append('<p class="muted">%s</p>' % LABEL)
     return "\n".join(out + ["</section>"])

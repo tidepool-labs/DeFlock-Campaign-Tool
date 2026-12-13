@@ -120,14 +120,17 @@ def _display(row):
     return name or row["key"]
 
 
-def _group(row):
-    return "you" if row["rank"] == "ours" and row["owner"] == "G" else row["rank"]
+def _groups(row):
+    """The count groups an agency falls in. A past-due agency whose next step is G's counts as past due and as
+    waiting for you, so neither the lateness nor G's action drops out of the counts (#2312 review)."""
+    if row["owner"] == "G" and row["rank"] in ("overdue", "ours"):
+        return {"you", "overdue"} if row["rank"] == "overdue" else {"you"}
+    return {row["rank"]}
 
 
 def _line(row):
     """One plain sentence per agency (AGE-3184): where it stands and, when someone on our side acts, what is next."""
-    group = _group(row)
-    status = "Waiting for you" if group == "you" else STATUS[row["rank"]]
+    status = "Waiting for you" if row["rank"] == "ours" and "you" in _groups(row) else STATUS[row["rank"]]
     if row["rank"] == "waiting" and row["clock_unknown"]:
         status = "Due date not known"
     text = esc(status)
@@ -155,15 +158,20 @@ def render_standing(model, today):
         return out[0] + '<p role="status">%s No agency rows can be shown.</p></section>' % esc(
             console_layout.unavailable_note("The request timeline", model["timeline"].get("code")))
     roster = load_roster(model["project"])
-    if roster["state"] not in ("ok", "absent"):
+    partial = roster["state"] != "ok"  # without a readable agency list only agencies with a request are known
+    if roster["state"] == "absent":
+        out.append('<p role="status">Only agencies with a request are shown. The full agency list is not set up '
+                   'here.</p>')
+    elif partial:
         out.append('<p role="status">The agency list could not be read, so only agencies with a request are shown.</p>')
     rows = agency_rows(model, today, roster)
     if not rows:
-        return "\n".join(out + ["<p>No agencies yet.</p></section>"])
-    counts = [(sum(1 for r in rows if _group(r) == group), words) for group, words in COUNT_WORDS]
+        return "\n".join(out + ["<p>%s</p></section>" % ("No agency has a request yet." if partial else "No agencies yet.")])
+    counts = [(sum(1 for r in rows if group in _groups(r)), words) for group, words in COUNT_WORDS]
     out.append('<p class="counts">%s</p>' % " · ".join("%d %s" % (n, words) for n, words in counts if n))
-    out.append('<details><summary>See all %d agenc%s</summary><ul>%s</ul></details>' % (
-        len(rows), "y" if len(rows) == 1 else "ies", "".join(_line(r) for r in rows)))
+    out.append('<details><summary>See %s %d agenc%s%s</summary><ul>%s</ul></details>' % (
+        "the" if partial else "all", len(rows), "y" if len(rows) == 1 else "ies", " with a request" if partial else "",
+        "".join(_line(r) for r in rows)))
     if any(r["rank"] == "overdue" for r in rows):
         out.append('<p class="muted">Past due is counted from our records. It is not a legal finding.</p>')
     return "\n".join(out + ["</section>"])

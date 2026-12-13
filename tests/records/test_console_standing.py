@@ -51,7 +51,7 @@ class Standing(unittest.TestCase):
         self.assertEqual(rows["alpha-pd"]["open"], 2)
         page = self.page()
         self.assertIn('<p class="counts">1 past due · 1 waiting for them</p>', page)
-        self.assertIn("<summary>See all 2 agencies</summary>", page)
+        self.assertIn("<summary>See the 2 agencies with a request</summary>", page)
         self.assertEqual(lines(page), ["ALPHA-PD: Past due since Oct 20. The team writes a follow-up for you to review.",
                                        "BETA SHERIFF / CORONER: Waiting for them."])
         self.assertIn('<a href="/agency?agency=alpha-pd">ALPHA-PD</a>', page)
@@ -104,6 +104,41 @@ class Standing(unittest.TestCase):
         self.assertEqual(lines(page)[0], "ALPHA-PD: Waiting for you. Send the approved letter from your own email.")
         self.assertNotIn("legal finding", page)
 
+    # #2312 review 3: a past-due agency whose next step is G's must still count as waiting for G, and stay past due.
+    def test_past_due_agency_waiting_for_you_counts_in_both(self):
+        def late_and_mine(doc):
+            for r in doc["requests"]:
+                if r["agency_key"] == "alpha-pd":
+                    r["next_action"] = {"owner": "G", "action": "send the approved follow-up"}
+        self.edit(late_and_mine)
+        rows, _ = self.rows()
+        self.assertEqual(rows["alpha-pd"]["rank"], "overdue")
+        page = self.page()
+        self.assertIn('<p class="counts">1 past due · 1 waiting for you · 1 waiting for them</p>', page)
+        self.assertEqual(lines(page)[0], "ALPHA-PD: Past due since Oct 20. Send the approved letter from your own email.")
+        self.assertIn("It is not a legal finding.", page)
+        self.assertEqual(banned_words(page), [])
+
+    # #2312 review 1: without the agency list only agencies with a request are known, and the page says so.
+    def test_no_agency_list_says_only_agencies_with_a_request_show(self):
+        note = "Only agencies with a request are shown. The full agency list is not set up here."
+        self.assertIn(note, self.page())
+        self.assertIn("<summary>See the 2 agencies with a request</summary>", self.page())
+
+        def empty(doc):
+            doc["requests"] = []
+        self.edit(empty)
+        page = self.page()
+        self.assertIn(note, page)
+        self.assertIn("<p>No agency has a request yet.</p>", page)
+        self.assertNotIn("No agencies yet", page)
+        (self.project / cs.ROSTER).write_text("agency_key\tagency\nalpha-pd\tAlpha PD\n")
+        page = self.page()
+        self.assertNotIn(note, page)
+        self.assertIn("<summary>See all 1 agency</summary>", page)
+        self.assertEqual(lines(page), ["Alpha PD: No request yet."])
+        self.assertEqual(banned_words(page), [])
+
     def test_tier1_and_missing_items(self):
         rows, model = self.rows()
         self.assertIn("R-1: ", rows["alpha-pd"]["tier1"])
@@ -131,6 +166,8 @@ class Standing(unittest.TestCase):
         self.assertIn("Gamma Clerk: No request yet.", lines(page))
         self.assertIn("BETA SHERIFF / CORONER (not on the agency list): Waiting for them.", lines(page))
         self.assertIn("2 with no request yet", page)
+        self.assertIn("<summary>See all 4 agencies</summary>", page)
+        self.assertNotIn("full agency list is not set up", page)
         self.assertEqual(page.count("<li>"), 4)
         self.assertNotIn('<a href="/agency?agency=none-yet"', page)  # nothing to open without a request
         self.assertEqual(banned_words(page), [])
