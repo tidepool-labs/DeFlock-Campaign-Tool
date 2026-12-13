@@ -1,7 +1,5 @@
 """Private, read-only agency correspondence and the cited questions we have already asked."""
-from datetime import datetime
 from urllib.parse import parse_qs, quote
-from zoneinfo import ZoneInfo
 
 from . import ask_gate, ask_ledger as ledger, console_layout
 from .outcomes.reading import esc
@@ -32,12 +30,9 @@ STYLE = """
 
 def _checked(stamp):
     try:
-        checked = datetime.fromisoformat(stamp)
-        if checked.tzinfo:
-            return checked.astimezone(ZoneInfo("America/Los_Angeles")).strftime("Mail checked %b %d, %Y at %I:%M %p %Z")
+        return ledger.mailbox_time(stamp).strftime("Mail checked %b %d, %Y at %I:%M %p %Z")
     except (ValueError, TypeError, OverflowError):
-        pass
-    return "Last mail check unknown"
+        return "Last mail check unknown"
 
 
 def panel(data, key):

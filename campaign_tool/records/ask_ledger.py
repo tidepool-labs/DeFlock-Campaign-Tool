@@ -63,6 +63,14 @@ def numbered(body):
     return out
 
 
+def mailbox_time(stamp):
+    """Use the register's calendar for both the displayed time and completed log days."""
+    from .followup_clock import REGISTER_ZONE
+    moment = datetime.fromisoformat(stamp)
+    require(moment.tzinfo is not None)
+    return moment.astimezone(REGISTER_ZONE)
+
+
 def fresh(stamp, now=None):
     try:
         cutoff = datetime.fromisoformat(stamp)

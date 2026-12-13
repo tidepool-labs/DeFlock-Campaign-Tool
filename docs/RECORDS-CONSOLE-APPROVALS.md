@@ -57,8 +57,8 @@ Approval always requires current evidence and independent review.
 **First contact.** Check every request and alias for the office. If the
 reconciled history has no letters, use [the first letter](#new-request).
 Use one verified records desk and a new thread. The default log period is
-seven consecutive complete days within the 31 days before the mailbox
-check. For the second item, use the office's applicable review cycle or the
+seven consecutive complete days within the 31 days before the Pacific date
+of the mailbox check. For the second item, use the office's applicable review cycle or the
 preceding year if the cycle is unknown. Give both items inclusive dates.
 Save questions about a particular sharing entry or a narrower set of
 administrative fields for a follow-up.
@@ -70,10 +70,17 @@ In this case `first-request --queue` prints a private preview and returns
 source and locator. The reader must verify the desk, dates, redactions
 and actual wording against that evidence.
 
-If the office holds different records or a different period is justified,
-document why on each affected open strategy question. For example,
+If the default week would duplicate public records, choose the earlier
+week on the open log question. For example, add
+`[FIRST-CONTACT WEEK 2026-02-02] The newer weeks are already public.`
+after the question. Submit the letter through `draft-import`. This allows
+only February 2–8 in addition to the usual dates. The log still needs
+redaction, and the second item must still ask for a completed review.
+
+If the office holds different records, document why on each affected
+open strategy question. For example,
 ``- `office/site` Which signed agreement covers the site? [FIRST-CONTACT EXCEPTION] This office owns the land. The operator holds the logs.``
-The item must match that question and the independent reader must cite its
+In either case the item must match that question and the independent reader must cite its
 ID. The check shows the ID. The reason stays on the private strategy page.
 An exception cannot waive a hold, a verified desk, complete history or review.
 

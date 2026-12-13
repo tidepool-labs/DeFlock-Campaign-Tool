@@ -15,6 +15,7 @@ QUESTION = re.compile(r"^- \x60([a-z0-9-]+)/([a-z0-9-]+)\x60 ([^\n?]+\?)([^\n]*)
 LESSON = re.compile(r"^- \x60([a-z0-9-]+)@(INBOX:\d+)\x60 (.+)$", re.M)
 SUPERSEDED = re.compile(r"^- \[SUPERSEDED\] `([a-f0-9]{64}@r(?:0|[1-9]\d*))`(?: |$)", re.M)
 EXCEPTION = "[FIRST-CONTACT EXCEPTION] "
+WEEK = re.compile(r"\[FIRST-CONTACT WEEK (\d{4}-\d\d-\d\d)\] (.+)")
 COMMON = set("existing please supply provided provide copy produced responsive electronic dated date dates "
              "city police county department office search original period available maintained sufficient "
              "showing each following information alpr include limited only identify".split())
@@ -42,7 +43,7 @@ RECORD = re.compile(r"\b(?:records?|information|documents?|materials?|items?|dat
 
 def strategy(text):
     """Read questions and reply lessons from the one private strategy page, never from a draft."""
-    questions, holds, lessons, exceptions = {}, {}, {}, {}
+    questions, holds, lessons, exceptions, weeks = {}, {}, {}, {}, {}
     for key, name, question, note in QUESTION.findall(text):
         active, paused = questions.setdefault(key, {}), holds.setdefault(key, {})
         ledger.require(name not in active and name not in paused)
@@ -50,9 +51,12 @@ def strategy(text):
         # following the question or deriving instructions from free-form prose.
         target = paused if "[hold]" in note.casefold() else active
         target[name] = question
-        # Bind private reasons through the page digest. Only their question IDs leave the page.
+        # The digest binds the private reason. Only a question ID and any permitted date leave the page.
         if target is active and note.strip().startswith(EXCEPTION) and _meaningful(note.strip()[len(EXCEPTION):]):
             exceptions.setdefault(key, []).append(name)
+        week = WEEK.fullmatch(note.strip())
+        if target is active and week and _meaningful(week[2]):
+            weeks.setdefault(key, {})[name] = week[1]
     for key, cite, entry in LESSON.findall(text):
         parts = entry.split(" | ")
         ledger.require(len(parts) == 3 and all(p.strip() for p in parts)
@@ -61,7 +65,7 @@ def strategy(text):
     superseded = SUPERSEDED.findall(text)
     ledger.require(questions and len(superseded) == len(re.findall(r"(?im)^\s*-\s*\[superseded\]", text)))
     return {"sha256": ledger.digest(text), "questions": questions, "holds": holds,
-            "lessons": lessons, "superseded": superseded, "exceptions": exceptions}
+            "lessons": lessons, "superseded": superseded, "exceptions": exceptions, "weeks": weeks}
 
 
 def terms(text):
@@ -177,7 +181,8 @@ def first_contact(data, key, row, items=None, details=None):
     except ledger.ERRORS:
         problems.append("Use one verified records desk and cite its source.")
     allowed = data["strategy"].get("exceptions", {}).get(key, ())
-    reasons = [q for q in _topics(data, key, "questions") if q["id"] in allowed]
+    weeks = data["strategy"].get("weeks", {}).get(key, {})
+    reasons = [q for q in _topics(data, key, "questions") if q["id"] in allowed or q["id"] in weeks]
     standard = [item["number"] for item in items] == ["1", "2"]
     office = terms(data["agencies"][key]["name"])
     for index, item in enumerate(items):
@@ -185,16 +190,21 @@ def first_contact(data, key, row, items=None, details=None):
         options = matches(item["text"], reasons, office_terms=office)
         if detail is not None:
             options = [name for name in options if detail.get("question") == name]
-        if options:
-            exceptions[item["number"]] = options
+        if different := [name for name in options if name in allowed]:
+            exceptions[item["number"]] = different
         elif not standard:
             problems.append("Start with two numbered items, a recent log with private details removed and a completed review.")
             break
         elif index == 0:
             if not _log_request(item["text"]):
                 problems.append("Ask first for an existing copy of the access or search log with private details removed.")
-            if not _recent_log(data, row["body"], item["text"], detail):
-                problems.append("Choose a complete week within the past month for the log.")
+            if not _log_period(data, row["body"], item["text"], detail):
+                earlier = [q for q in options if q in weeks and
+                           _log_period(data, row["body"], item["text"], detail, weeks[q])]
+                if earlier:
+                    exceptions[item["number"]] = earlier
+                else:
+                    problems.append("Choose a complete week within the past month or document the earlier week.")
         elif not _review_request(item["text"]):
             problems.append("Ask second for a completed audit or review report or a signed checklist.")
     return {"problems": problems, "exceptions": exceptions}
@@ -202,18 +212,25 @@ def first_contact(data, key, row, items=None, details=None):
 
 def recent_weeks(data):
     """Seven complete, inclusive days in the 31 days before the checked mailbox date."""
-    cutoff = datetime.fromisoformat(data["synced"]).date()
+    cutoff = ledger.mailbox_time(data["synced"]).date()
     for days in range(7, 32):
         start = cutoff - timedelta(days=days)
         yield start, start + timedelta(days=6)
 
 
-def _recent_log(data, body, text, detail):
+def _log_period(data, body, text, detail, earlier=None):
     try:
+        windows = recent_weeks(data)
+        if earlier:
+            start = date.fromisoformat(earlier)
+            end = start + timedelta(days=6)
+            if end >= ledger.mailbox_time(data["synced"]).date():
+                return False
+            windows = [(start, end)]
         if detail is not None:  # _item checks this exact range against the letter.
-            return (date.fromisoformat(detail["from"]), date.fromisoformat(detail["through"])) in recent_weeks(data)
+            return (date.fromisoformat(detail["from"]), date.fromisoformat(detail["through"])) in windows
         scope = body[:ledger.NUMBER.search(body).start()] + text
-        return any(_period(start, end, scope) for start, end in recent_weeks(data))
+        return any(_period(start, end, scope) for start, end in windows)
     except ledger.ERRORS:
         return False
 

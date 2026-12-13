@@ -452,6 +452,38 @@ class Review(unittest.TestCase):
         self.assertEqual(self._recheck()["verdict"], "FIX")
         self.assertTrue(gate.check(self.data, self.row, None)["first_contact"]["problems"])
 
+    def test_evening_check_cannot_include_the_unfinished_local_day(self):
+        # The same check is December 13 in UTC but still December 12 in the office.
+        for stamp in ("2026-12-13T04:22:00.175Z", "2026-12-12T20:22:00.175-08:00"):
+            weeks = list(gate.recent_weeks({"synced": stamp}))
+            self.assertEqual((str(weeks[0][1]), str(weeks[-1][0])), ("2026-12-11", "2026-11-11"))
+            self.assertEqual(len(weeks), 25)
+
+    def test_documented_earlier_week_changes_only_the_log_dates_for_that_question(self):
+        # The newest logs may already be public. The note permits one earlier week,
+        # not any other period or less careful redaction.
+        self._first(age=35)
+        start = self.receipt["asks"][0]["from"]
+        reason = "Newer logs are already in the public download."
+        marker = f" [FIRST-CONTACT WEEK {start}] "
+        page = self.path.read_text().replace("show?", "show?" + marker + reason)
+        self.assertEqual(self.outcome(), "FIX")
+        self.data["strategy"] = gate.strategy(page)
+        self.assertEqual(self._recheck()["verdict"], "SEND")
+        self.assertEqual(gate.packet(self.data, self.row)["first_contact"], {"problems": [], "exceptions": {"1": ["use"]}})
+        self.assertNotIn(reason, json.dumps(self.data["strategy"]))
+        self.receipt["asks"][0]["question"] = "review"
+        self.assertEqual(self.outcome(), "FIX")
+        self.receipt["asks"][0]["question"] = "use"
+        for source, replacement in (("redacted", "unredacted"), ("completed", "proposed")):
+            with mock.patch.dict(self.row, body=self.row["body"].replace(source, replacement)):
+                self.assertEqual(self._recheck()["verdict"], "FIX")
+        self.data["strategy"] = gate.strategy(page.replace(reason, ""))
+        self.assertEqual(self._recheck()["verdict"], "FIX")
+        self._first(age=36)
+        self.data["strategy"] = gate.strategy(page)
+        self.assertEqual(self._recheck()["verdict"], "FIX")
+
     def test_first_contact_exception_is_private_specific_and_cannot_override_holds(self):
         self._first()
         self.row.update(body=BODY)
