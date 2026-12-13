@@ -27,7 +27,7 @@
     "module": "campaign_tool.records.extraction_routes",
     "qualname": "_child",
     "top": "PIL",
-    "fingerprint": "sha256:48c6d4f92de22333",
+    "fingerprint": "sha256:186e525aadb39bcb",
     "when_missing": "bounded parse child decoder_unavailable_or_failed becomes CORRUPT_DOCUMENT",
     "proof": "tests.records.test_preswitch.ProofTests.test_image_child_missing_dependency"
   },
