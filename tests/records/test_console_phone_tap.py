@@ -20,6 +20,7 @@ from campaign_tool.records import approval_queue as aq, console_journal, console
 from campaign_tool.records.outcomes import unmatched
 from tests.phone_signing import Phone
 from tests.records.test_console_apply import Apply
+from tests.records.test_console_copy import banned_words
 from tests.records.test_console_model import RUN
 
 ROUTE = console_phone.ROUTE
@@ -98,7 +99,12 @@ class PhoneTap(Apply):
         text = html.unescape(page)
         self.assertIn(payload.decode(), text)  # the full text being approved
         self.assertIn('id="phone-payload-sha256">%s<' % hashlib.sha256(payload).hexdigest()[:12], page)
-        self.assertRegex(page, r'id="phone-expires">\d{4}-\d\d-\d\d \d\d:\d\d P[SD]T<')
+        self.assertRegex(page, r'id="phone-expires">[A-Z][a-z]{2} \d{1,2} at \d{1,2}:\d\d [AP]M P[SD]T<')
+        # AGE-3184 copy check: the phone box reads in words; the envelope and the text fingerprint above stay whole
+        # in its closed Technical details box.
+        section = re.search(r'<section id="phone-approval">.*?</section>', page, re.S)[0]
+        self.assertEqual(banned_words(section), [])
+        self.assertIn('<details class="tech"><summary>Technical details</summary>', section)
         self.assertNotEqual(self.offered("/review?id=" + self.pending_id)[0], envelope)  # a fresh nonce per page
         self.assertIn('<script src="/phone-approve.js"></script>', page)
         self.assertEqual(page.count("<script"), 1)  # no inline script

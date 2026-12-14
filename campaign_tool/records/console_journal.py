@@ -20,7 +20,7 @@ from .console_ocr import OcrPagesError, complete_text
 SCHEMA, FILE, LOCK, MAX_JOURNAL = "records-console-decision-v1", "decisions.jsonl", "decisions.lock", 64 * 1024 * 1024
 LATER = ("takes effect at the next apply (records run); for an immediate stop use the attended command "
          "in docs/RECORDS-ADMIN-PANEL.md")
-NOTE = "Journal mode: a decision is recorded here and applied to the live project at the next records run."
+NOTE = "Your decision is saved here and takes effect at the next records update."
 
 
 class JournalError(Exception):

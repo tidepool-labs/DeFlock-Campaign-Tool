@@ -125,11 +125,11 @@ class ServedExport(Panel):
             self.assertIn(aq.approval_payload(self.live, self.pending_id).decode(), pending)
             self.assertIn("\nproject: " + self.pid + "\n", pending)
             approved = self.get("/review?id=" + self.approved_id)
-            self.assertIn("Approved by owner@example.invalid: signature verified on the live project (%s)" % self.pid,
-                          approved)
+            self.assertIn("Approved by owner@example.invalid. The signature was checked.", approved)
+            self.assertIn("<dt>Project</dt><dd>%s</dd>" % self.pid, approved)  # kept in Technical details
             self.assertIn(self.signer.principal, approved)
             evidence = next(r for r in aq.load_queue(self.live) if r["id"] == self.approved_id)["approval_evidence"]
-            self.assertIn("signature sha256 " + evidence["signature_sha256"][:12], approved)
+            self.assertIn("<dt>Signature fingerprint</dt><dd>" + evidence["signature_sha256"][:12], approved)
             self.assertIn("Approved, not sent", approved)  # the mail kind reads the exported send results
             for page in (pending, approved):
                 for tag in ("<form", "<button", "csrf_token", 'href="#draft-editor"'):

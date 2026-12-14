@@ -14,6 +14,7 @@ from tests.approval_signing import Signer
 
 from campaign_tool.records import admin_panel as ap, approval_queue as aq, mail_preview, mail_send as ms, mail_drafts as md, draft_templates
 from tests.records.test_admin_panel import ServerCase, RUN, journal, tree_state
+from tests.records.test_console_copy import banned_words, visible_text
 
 
 class ReviewTests(ServerCase):
@@ -45,9 +46,9 @@ class ReviewTests(ServerCase):
         self.assertEqual(unescape(body), self.row()["body"])
         payload = re.search(r'<pre id="approval-payload">(.*?)</pre>', page, re.S)[1]
         self.assertEqual(unescape(payload).encode(), aq.approval_payload(self.project, self.draft_row["id"]))
-        for text in ("clerk@example.test", "owner@example.test", "Synthetic subject", "<dd>yes</dd>",
+        for text in ("clerk@example.test", "owner@example.test", "Synthetic subject", "<dd>It answers their last email</dd>",
                      "Attachments</dt><dd>None", "[EDIT ME] placeholder left", "Lines 2, 3:",
-                     "&lt;why&gt;&amp;", "&lt;limit&gt;", "No edits", 'href="/">Back'):
+                     "&lt;why&gt;&amp;", "&lt;limit&gt;", "Not changed since it was written.", 'href="/">Back'):
             self.assertIn(text, page)
         self.assertNotIn("<script>", page)
         self.assertEqual(page.count('name="return" value="review"'), 2)
@@ -91,7 +92,7 @@ class ReviewTests(ServerCase):
         self.assertEqual((status, headers["location"]), (303, "/review?id=" + self.draft_row["id"]))
         page = self.get()[2]
         digest = hashlib.sha256(new_body.encode()).hexdigest()
-        for text in ("Pending", "1 edits", "Last by operator-1", "--- original", "+Edited &lt;b&gt;&amp;", digest):
+        for text in ("Pending", "Changed once. Last change by Operator 1 on ", "Change 1: ", "--- original", "+Edited &lt;b&gt;&amp;", digest):
             self.assertIn(text, page)
         before = journal(self.project)
         self.assertEqual(self.post("approve", signature=old_signature)[0], 403)
@@ -107,13 +108,13 @@ class ReviewTests(ServerCase):
         status, _, page = self.get()
         self.assertEqual(journal(self.project), before)
         self.assertEqual(status, 200)
-        shown = unescape(re.search(r"<h2>Edit history</h2>.*?<pre>(.*?)</pre>", page, re.S)[1])
+        shown = unescape(re.search(r"<h2>Changes to this draft</h2>.*?<pre>(.*?)</pre>", page, re.S)[1])
         self.assertEqual(shown.splitlines(), history["diff"])
         for text in ("-&lt;script&gt;&amp;", "+&lt;script&gt;&amp;", "\\ Line ending: CRLF",
                      "\\ No newline at end of file"):
             self.assertIn(text, page)
         self.assertNotIn("<script>&", page)
-        self.assertNotIn("\r", page.split("<h2>Edit history</h2>")[1].split("</pre>")[0])
+        self.assertNotIn("\r", page.split("<h2>Changes to this draft</h2>")[1].split("</pre>")[0])
         body = re.search(r'<textarea id="body"[^>]*>\n(.*?)</textarea>', page, re.S)[1]
         self.assertEqual(unescape(body), "<script>&\r\nSecond")
         self.assertEqual(self.row()["body"], "<script>&\r\nSecond")
@@ -121,6 +122,39 @@ class ReviewTests(ServerCase):
         aq.edit(self.project, self.draft_row["id"], "operator-1", "<script>&\nSecond\n")
         self.assertEqual(aq.history(self.project, self.draft_row["id"])["diff"], [])
         self.assertNotIn("Line ending", self.get()[2])
+
+    def test_review_controls_and_changes_read_in_plain_words(self):
+        # AGE-3184 copy check (G 12-12): what this page itself says around one draft - the draft count and links,
+        # the envelope, the changes, why, the signing box and the turn-down form - has no internal term, code or
+        # hash outside its closed boxes. The believable bug: a version number, fingerprint, "queue" link or a raw
+        # address note such as "placement will be unthreaded" back in the words G reads. The exact text to sign,
+        # the fingerprints and the line-by-line comparison stay whole in their closed boxes.
+        aq.edit(self.project, self.draft_row["id"], "deflock-owner-agent", "Edited <b>&\ncomplete body")
+        other = self.draft(2)
+        status, _, page = self.get()
+        self.assertEqual(status, 200)
+        own = page.split('<nav aria-label="Draft navigation">', 1)[1]
+        own = re.sub(r'<section class="machine-reading".*?</section>', "", own, flags=re.S)
+        # The email's own subject is shown exactly as it will be sent (here it names the request), so it is not ours
+        # to reword.
+        own = re.sub(r"<dt>Subject</dt><dd>.*?</dd>", "", own)
+        self.assertEqual(banned_words(own), [])
+        for text in (" of 2</p>", ">Skip for now</a>", ">Next draft</a>", '<a href="/">All drafts</a>',
+                     "<dt>From</dt><dd>Your Drafts mailbox&#x27;s address</dd>",
+                     "Changed once. Last change by Deflock owner agent on ",
+                     "<li><strong>Added:</strong> Edited &lt;b&gt;&amp;</li>",
+                     '<details class="tech"><summary>Text to sign</summary><pre id="approval-payload">',
+                     '<label for="signature">Your signature over the words in "Text to sign"</label>',
+                     '<label for="reason">Why not? (required)</label>', ">Turn down</button>"):
+            self.assertIn(text, own)
+        # Kept for checking, inside the closed boxes only.
+        payload = re.search(r'<pre id="approval-payload">(.*?)</pre>', page, re.S)[1]
+        self.assertEqual(unescape(payload).encode(), aq.approval_payload(self.project, self.draft_row["id"]))
+        digest = hashlib.sha256("Edited <b>&\ncomplete body".encode()).hexdigest()
+        for kept in (digest, "--- original", "deflock-owner-agent", "Address note"):
+            self.assertIn(kept, page)
+            self.assertNotIn(kept, visible_text(own))
+        self.assertIn(other["id"], page)  # the next draft's link still names it exactly
 
     def test_current_signed_approval_terminal_and_duplicate(self):
         signature = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
@@ -177,7 +211,7 @@ class ReviewTests(ServerCase):
                            request_id="req-2", body="Clean body", evidence={"clock_kind": "DATED", "clock_date": "2026-11-06",
                            "attachments": [{"name": "<report>.pdf"}]}, source_run_id=RUN)
         page = self.get("/review?id=" + row["id"])[2]
-        for text in ("&lt;report&gt;.pdf", "<dd>Unknown</dd>", "<dd>no</dd>", "DATED 2026-11-06"):
+        for text in ("&lt;report&gt;.pdf", "<dd>Not known yet</dd>", "<dd>It starts a new email conversation</dd>", "DATED 2026-11-06"):
             self.assertIn(text, page)
         self.assertNotIn("<h2>Warnings</h2>", page)
 
@@ -232,7 +266,7 @@ class ReviewTests(ServerCase):
         self.assertIsNone(block(self.get()[2]))  # a console send path exists: never two ways to send one draft
 
     def test_button_tracks_real_switches_and_cap_without_writes(self):
-        self.assertIn(ms.REASONS["not_configured"], self.get()[2])
+        self.assertIn(">Approve. It is not sent. Sending is not set up on this console.</button>", self.get()[2])
         self.configure_send(enabled=False)
         self.assertIn(ms.REASONS["send_disabled"], self.get()[2])
         config = self.configure_send()
@@ -316,7 +350,7 @@ class ReviewTests(ServerCase):
                 with mock.patch.object(approval, "_require_root", side_effect=approval.TrustUnavailable("missing")):
                     status, _, page = self.get()
                 self.assertEqual(status, 200)
-                self.assertIn("Approval verification unavailable", page)
+                self.assertIn("We cannot check this approval right now", page)
                 self.assertIn('action="/approvals/edit"', page)
                 self.assertNotIn('formaction="/approvals/approve"', page)
                 self.assertNotIn('action="/approvals/reject"', page)
@@ -396,8 +430,8 @@ class ReviewTests(ServerCase):
         self.addCleanup(new.close)
         with new.trust():
             page = self.get()[2]
-            for text in ("Approval recorded but unverified", "may no longer be trusted", "Restoring the same trust",
-                         "fresh export", "current key", 'action="/approvals/edit"'):
+            for text in ("Approval recorded but unverified", "may no longer be trusted", "If the same key is trusted again",
+                         "wait for the next records update", "current key", 'action="/approvals/edit"'):
                 self.assertIn(text, page)
             for control in ('id="approval-payload"', 'formaction="/approvals/approve"', 'action="/approvals/reject"'):
                 self.assertNotIn(control, page)
@@ -421,7 +455,7 @@ class ReviewTests(ServerCase):
         row, before = self.row(), journal(self.project)
         with mock.patch.object(approval, "_require_root", side_effect=approval.TrustUnavailable("missing")):
             page = self.get()[2]
-            self.assertIn("Approval verification unavailable; this is not a final signature refusal", page)
+            self.assertIn("We cannot check this approval right now. It has not been turned down.", page)
             self.assertNotIn("may no longer be trusted", page)
             self.assertNotIn('id="approval-payload"', page)
             self.assertNotIn('action="/approvals/reject"', page)
@@ -429,20 +463,24 @@ class ReviewTests(ServerCase):
         self.assertEqual(journal(self.project), before)
 
     def test_snapshot_age_is_point_in_time_not_current_trust(self):
+        # AGE-3184: the age reads in words (Pacific time and how long ago); an unreadable or future time says the
+        # age is not known, never a guessed age.
         now = datetime(2026, 11, 16, 12, tzinfo=timezone.utc)
-        cases = (("2026-11-13T10:59:00Z", "3 days, 1 hours, 1 minutes old"),
-                 ("2026-11-16T11:59:00Z", "0 days, 0 hours, 1 minutes old"),
-                 ("2026-11-17T00:00:00Z", "clock skew"), ("<bad>&", "age unknown"),
-                 (None, "age unknown"), ("2026-11-16", "age unknown"))
+        unknown = "When these records were last updated is not known"
+        cases = (("2026-11-13T10:59:00Z", "as of Nov 13, 2:59 AM (3 days ago)"),
+                 ("2026-11-16T11:59:00Z", "as of Nov 16, 3:59 AM (less than an hour ago)"),
+                 ("2026-11-17T00:00:00Z", unknown), ("<bad>&", unknown),
+                 (None, unknown), ("2026-11-16", unknown))
         with mock.patch.object(review, "datetime", wraps=datetime) as clock:
             clock.now.return_value = now
             for stamp, expected in cases:
                 page = review.export_note(SimpleNamespace(exported_at=stamp))
                 self.assertIn(expected, page)
-                self.assertIn("as of export; not proof of current trust or delivery", page)
+                self.assertIn("It does not show whether this draft was approved or sent since.", page)
                 self.assertNotIn("<bad>", page)
+                self.assertEqual(banned_words(page), [])
             self.assertEqual(clock.now.call_count, len(cases))
-        self.assertNotIn("Snapshot export", self.get()[2])
+        self.assertNotIn("records as of", self.get()[2])
 
     def test_sent_or_unresolved_any_revision_withholds_revise_and_resend(self):
         self.approve_review()
