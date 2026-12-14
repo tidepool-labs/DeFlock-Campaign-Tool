@@ -58,13 +58,13 @@ class ReceiptCapTests(unittest.TestCase):
     def assess(self):
         return self.b.assess_bundle(self.store, self.identity, authority=self.authority)
 
-    def write(self, kind, index):
+    def write(self, kind, index, assessment=None):
         if kind == "reviews":
             return self.b.record_review(self.store, self.identity,
                 dict(self.review_payload, rationale="Synthetic review " + str(index)),
                 authority=self.authority, auth_context=self.contexts["factual"])
         # Rebind to a genuine current assessment when reviews have changed.
-        assessment = self.assess()
+        assessment = assessment or self.assess()
         payload = dict(self.owner_payload, rationale="Synthetic reject " + str(index))
         payload.update({key: assessment[key] for key in
             ("bundle_id", "finding_digest", "public_content_sha256", "review_set_sha256")})
@@ -75,9 +75,13 @@ class ReceiptCapTests(unittest.TestCase):
         # Setup only: the bulk fill skips the fsync durability barrier (55% of module wall time).
         # Receipts bind absolute store paths, so a copied template store would be invalid.
         # Every write a test asserts on runs after this block, with the real fsync.
+        # An owner receipt moves none of the four values an owner decision binds, so one assessment serves
+        # the fill (the second one per write was half the module's time). record_owner_decision still
+        # assesses under its lock on every write and refuses a stale binding.
         with mock.patch.object(self.b.os, "fsync"):
+            assessment = self.assess() if kind == "owners" else None
             for index in range(count):
-                self.assertFalse(self.write(kind, index)["reused"])
+                self.assertFalse(self.write(kind, index, assessment)["reused"])
         self.assertEqual(len(list((self.directory / kind).glob("*.json"))), count)
 
     def snapshot(self, kind):

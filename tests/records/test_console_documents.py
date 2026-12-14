@@ -2,7 +2,6 @@
 import hashlib
 import http.client
 import json
-import os
 import shutil
 import sqlite3
 import tempfile
@@ -116,6 +115,132 @@ class ScreenC(unittest.TestCase):
         self.assertIn("&lt;b&gt;q&lt;/b&gt;", page)
         self.assertNotIn("<b>q</b>", page)
         self.assertIn("not fetched", page)
+
+    def test_plain_words_one_block_per_office_and_one_button(self):
+        """AGE-3184: G reads each office's documents, answers and leads in plain words; codes stay in the boxes.
+
+        Believable bug: the page prints run_1, a kind code (policy_gap) or a raw state to G again."""
+        from tests.records.test_console_copy import banned_words
+        build(self.project)
+        page = cd.render(self.model(), NOW, detail_links=True, request_numbers={"alpha-pd": {"R-1": 1}})
+        self.assertEqual(banned_words(page), [])
+        self.assertEqual(page.count('class="task-primary"'), 1)
+        self.assertIn('<h2>1 scanned document to check</h2><p>2 documents from 2 offices.', page)
+        self.assertIn('href="/ocr-review">Check scanned pages</a>', page)
+        for line in ('<summary><strong>Alpha pd</strong> · 1 document · 2 possible findings</summary>',
+                     'Records, received Aug 31, 2026</a> · for request 1 · scanned, not checked yet · answers 1 of our '
+                     'questions · 1 possible finding</li>',
+                     '<summary><strong>Beta so</strong> · 1 document</summary>', 'Denial, received Sep 30, 2026',
+                     'Request 1: 1 of 2 questions answered.', '<li>Search logs for January · sent</li>',
+                     '<li>The vendor contract · not answered</li>', '<li>files.example.test · expired</li>',
+                     '<li>other.example.test · no end date given</li>'):
+            self.assertIn(line, page)
+        # Main's copy check bans request codes (R-1): G reads "request 1"; the code stays in Technical details.
+        self.assertIn("<p>Request 1 = R-1</p>", page.split('<details class="tech">', 1)[1])
+        self.assertLess(page.index("Strong lead."), page.index("Weak lead."))  # high confidence first
+        self.assertNotIn('<details class="office" open', page)  # several offices: all folded
+        one = cd.render(self.model(), NOW, "beta-so")
+        self.assertEqual((banned_words(one), one.count('<details class="office" open>')), ([], 1))
+        self.assertIn('<h2>Documents received</h2><p>1 document from 1 office. We could not tell whether 1 document '
+                      'needs checking.</p>', one)  # beta-so's record is missing from text-state
+        self.assertEqual(one.count('class="task-primary"'), 1)
+        self.assertNotIn("Not linked to an office", one)
+        for code in ("run_1", "policy_gap", "misuse_lead"):  # still there for checking, folded away
+            self.assertIn(code, page.split('class="tech"', 1)[1] + page.split('class="run-details"', 1)[1])
+        build(self.project, drop=("outcomes/received-items.json",))
+        (self.project / "run-outputs" / RUN / "outcomes" / "received-items.json").unlink()
+        empty = cd.render(self.model(), NOW)
+        self.assertIn("<h2>Documents could not be loaded</h2><p>We cannot say what arrived.", empty)
+        self.assertNotIn("No documents yet", empty)
+        self.assertIn("received documents: unavailable", empty)
+
+    def test_task_box_never_claims_clear_from_a_missing_or_unknown_source(self):
+        """Terra RETURN at 0c29f8ab: an unread list is not an empty or checked one.
+
+        Believable bug: received-items or text-state is missing and the box still says "No documents yet"
+        or "Nothing to check"."""
+        build(self.project)
+        state = self.project / "run-outputs" / RUN / "text-state.json"
+        doc = json.loads(state.read_text())
+        known = [{"sha256": H1, "state": "text_reviewed", "words": "x"}, {"sha256": H2, "state": "text_reviewed", "words": "x"}]
+        put(state, dict(doc, records=known))
+        self.assertIn("<p>2 documents from 2 offices. Nothing to check.</p>", cd.render(self.model(), NOW))
+        put(state, dict(doc, records=[known[0], {"sha256": H2, "state": "something_new", "words": "x"}]))
+        unknown = cd.render(self.model(), NOW)
+        self.assertIn("<p>2 documents from 2 offices. We could not tell whether 1 document needs checking.</p>", unknown)
+        self.assertNotIn("Nothing to check", unknown)
+        state.unlink()
+        missing = cd.render(self.model(), NOW)
+        self.assertIn("We could not tell whether 2 documents need checking.", missing)
+        self.assertNotIn("Nothing to check", missing)
+        self.assertEqual(missing.count('<a class="task-primary" href="/ocr-review">Check scanned pages</a>'), 1)
+
+    def test_unlinked_answers_show_with_their_caveat(self):
+        """Terra RETURN at 0c29f8ab: answers for a request linked to no office stay visible, and every
+        answer list says a computer sorted it (item_tiers ratings need review and are not legal findings)."""
+        build(self.project)
+        path = self.project / "run-outputs" / RUN / "outcomes" / "response-items.json"
+        doc = json.loads(path.read_text())
+        doc["requests"].append({"agency_key": None, "request_id": "R-9", "flags": [], "asks": [
+            {"ask_id": "a9", "text": "Unlinked ask", "rating": "answered", "evidence": [], "flags": []}]})
+        doc["requests"].append({"agency_key": None, "request_id": "R-8", "flags": [], "asks": [
+            {"ask_id": "a8", "text": "Second ask", "rating": "answered", "evidence": [], "flags": []}]})
+        put(path, doc)
+        page = cd.render(self.model(), NOW)
+        unlinked = page.split("<strong>Not linked to an office</strong>", 1)[1]
+        self.assertIn("Request 1: 1 of 1 question answered.", unlinked)
+        self.assertIn("Request 2: 1 of 1 question answered.", unlinked)  # two requests in one block: 1, then 2
+        self.assertLess(unlinked.index("Unlinked ask"), unlinked.index("Second ask"))
+        self.assertIn("<p>Request 1 = R-9; Request 2 = R-8</p>", unlinked)  # codes only inside Technical details
+        self.assertIn("<li>Unlinked ask · sent</li>", unlinked)
+        self.assertEqual(page.count("<h3>What they answered</h3><p>%s</p>" % cd.ANSWERS_CAVEAT), 2)
+
+    def test_requests_carry_the_agency_page_numbers(self):
+        """RETURN #2289 at 8a058d70: Documents numbered requests by their order in its own view, so a document
+        for only an office's second request read "for request 1" while the Agency page called it Request 2.
+
+        Synthetic board run: alpha-pd has tracker requests R-1 then R-2; the only document and the first answers
+        listed are for R-2. Both served pages must give R-2 the same number; an unread request list gives none."""
+        from campaign_tool.records import console_board as cb
+        from tests.records import test_console_board as tcb
+        tcb.build(self.project)
+        out = self.project / "run-outputs" / RUN / "outcomes"
+        put(out / "received-items.json", {"schema": "records-received-item-v1", "run_id": RUN, "items": [
+            {"item_id": "i-2", "original_sha256": H2, "agency_id": "alpha-pd", "request_id": "R-2",
+             "received_at": "2026-10-01T00:00:00Z", "kind": "records", "findings": [], "ocr_review_status": None}]})
+        put(out / "response-items.json", {"schema": "records-response-items-v1", "run_id": RUN, "requests": [
+            {"agency_key": "alpha-pd", "request_id": "R-2", "flags": [], "asks": [
+                {"ask_id": "b1", "text": "Second request ask", "rating": "answered", "evidence": [], "flags": []}]},
+            {"agency_key": "alpha-pd", "request_id": "R-1", "flags": [], "asks": [
+                {"ask_id": "a1", "text": "First request ask", "rating": "missing", "evidence": [], "flags": []}]}]})
+        self.assertEqual(cb.request_numbers(cb.agency_view(cb.load(self.project, RUN), "alpha-pd"))["R-2"], 2)
+        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        pages = {}
+        try:
+            for path in ("/agency?agency=alpha-pd", "/documents?agency=alpha-pd"):
+                with closing(http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)) as conn:
+                    conn.request("GET", path)
+                    r = conn.getresponse()
+                    pages[path.split("?")[0]] = (r.status, r.read().decode())
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(pages["/agency"][0], 200)
+        self.assertIn('<section aria-label="Request 2">', pages["/agency"][1])
+        status, docs = pages["/documents"]
+        self.assertEqual(status, 200)
+        self.assertIn("Records, received Sep 30, 2026</a> · for request 2", docs)  # Oct 1 UTC is Sep 30 Pacific
+        self.assertNotIn("for request 1", docs)
+        self.assertIn("<p>Request 2: 1 of 1 question answered.</p><ul><li>Second request ask", docs)
+        self.assertIn("<p>Request 1: 0 of 1 question answered.</p><ul><li>First request ask", docs)
+        self.assertIn("<p>Request 1 = R-1; Request 2 = R-2</p>", docs.split('<details class="tech">', 1)[1])
+        (out / "timeline.json").unlink()  # the Agency page's list cannot be read: no guessed number
+        self.assertIsNone(cd.agency_page_numbers(self.project, RUN))
+        unread = cd.render(self.model(), NOW, "alpha-pd", request_numbers=cd.agency_page_numbers(self.project, RUN))
+        self.assertNotIn("for request", unread)
+        self.assertEqual(unread.count("<p>A request: "), 2)
+        self.assertNotIn("Request 1", unread)
 
     def test_each_missing_source_is_named_not_empty_success(self):
         build(self.project, drop=("outcomes/gap-proposals.json", "outcomes/release-links.json"))

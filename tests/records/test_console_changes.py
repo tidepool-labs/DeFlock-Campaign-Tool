@@ -8,10 +8,12 @@ import tempfile
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
+from unittest import mock
 
-from campaign_tool.records import console_export as ce, console_page_changes as page, console_pages, console_snapshot as snap
+from campaign_tool.records import console_export as ce, console_layout as layout, console_page_changes as page, console_pages
+from campaign_tool.records import console_snapshot as snap
 from campaign_tool.records.outcomes import analysis_ready
-from tests.records.test_console_copy import banned_words
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_outcome_changes import NEW_ID, OLD_ID, write_files
 
 PID = "0123456789abcdef"
@@ -90,16 +92,18 @@ class Hosted(Base):
         self.assertIn("(exported 12:30 PT, 2030-01-09)", text)
         self.assertLess(text.index(NEW_ID), text.index(OLD_ID))  # newest first
         # AGE-3184: plain lines for G, each section's raw rows in its collapsed technical box
-        for line in ('<a href="/agency?agency=a1">A1</a>: request R1 is now past due (was waiting for their answer).',
-                     '<a href="/agency?agency=a1">A1</a>: request R2 is now answered (was waiting for their answer).',
-                     "No agency on record: request T1 is now past due (was waiting for their answer).",
+        for line in ('<a href="/agency?agency=a1">A1</a>: a request is now past due (was waiting for their answer).',
+                     '<a href="/agency?agency=a1">A1</a>: a request is now answered (was waiting for their answer).',
+                     "No agency on record: a request is now past due (was waiting for their answer).",
                      "A2: a new document arrived.",
                      '<a href="/facts?agency=a1">A1</a>: a new statement about vendor on page 4 of a document.',
                      "A1: the statement about vendor on page 2 of a document is no longer in the records.",  # not linked
                      '<a href="/comparison?agency=a1">A1</a>: the Retention check changed from not known to gap found.',
                      '<a href="/comparison?agency=a1">A1</a>: the Audits check has new reasons.',
-                     "A1: a suggested follow-up for request R1 was added.", "A1: a suggested follow-up is gone."):
+                     "A1: a suggested follow-up for a request was added.", "A1: a suggested follow-up is gone."):
             self.assertIn("<li>%s</li>" % line, text)
+        # this export has no request list, so no request gets a number and none shows its reference (RETURN #2281)
+        self.assertNotRegex(visible_text(text), r"request (R|T)\d")
         self.assertIn('<section class="task"><h2>Since the last update</h2><p>15 changes to check.</p>'
                       '<a class="task-primary" href="/agency?agency=a1">Open A1</a></section>', text)
         self.assertEqual(text.count('class="task-primary"'), 1)
@@ -113,6 +117,7 @@ class Hosted(Base):
         self.assertIn("<li>New a2: item ", text)
         self.assertIn("<li>New a1: request R1 proposal ", text)
         self.assertEqual(banned_words(text), [])
+        self.assertIn(layout.TASK_STYLE, text)  # the redesigned page keeps the task shell
         for tag in ("<form", "<button", "SECRET", "QUOTE"):
             self.assertNotIn(tag, text)
 
@@ -200,6 +205,22 @@ class Live(unittest.TestCase):
         self.assertIn("first run: nothing to compare", self.get(OLD_ID))
         self.assertIn("unavailable: run_unavailable", self.get("run_20300103T000000Z_eeeeeeee"))
 
+    def test_requests_read_as_the_agency_page_numbers_them(self):
+        """RETURN #2281: the served page names each request by the number the Agency page of this same run gives it."""
+        asked = []
+        def numbers(project, run):
+            asked.append((project, run))
+            return {"a1": {"R1": 3, "R2": 1}}
+        with mock.patch.object(page.console_documents, "agency_page_numbers", numbers):
+            text = self.get()
+        self.assertEqual(asked, [(str(self.project), NEW_ID)])
+        for line in ('<a href="/agency?agency=a1">A1</a>: request 3 is now past due (was waiting for their answer).',
+                     '<a href="/agency?agency=a1">A1</a>: request 1 is now answered (was waiting for their answer).',
+                     "No agency on record: a request is now past due (was waiting for their answer).",
+                     "A1: a suggested follow-up for request 3 was added."):
+            self.assertIn("<li>%s</li>" % line, text)
+        self.assertIn("<li>Changed a1: request R1: state: running", text)  # the reference stays in the technical box
+
 
 class Links(unittest.TestCase):
     def test_change_links_quote_query_values_and_escape_markup(self):
@@ -247,6 +268,38 @@ class Plain(unittest.TestCase):
         # a state code this page does not know never shows raw: the date change, else "changed"
         self.assertEqual(page._clock(row("running", "on_hold", new_due="2030-02-01")), "has a new answer date: Feb 01, 2030")
         self.assertEqual(page._clock(row("running", "on_hold")), "changed")
+
+    def test_real_shaped_request_references_never_show_outside_the_technical_box(self):
+        """RETURN #2281: requests, policy checks and suggested follow-ups name a request by its agency-page number, else
+        'a request'; real-shaped references (R-1, EMAIL-...) stay in Technical details and pass the copy check."""
+        state = {"state": "running", "due": None, "determination_at": None}
+        sides = (("/x/o", OLD_ID, "old"), ("/x/n", NEW_ID, "new"))
+        for refs, numbers in ((("R-1", "EMAIL-20260824-ATASCADERO"), {"a1": {"R-1": 2}}),  # numbered one first,
+                              (("EMAIL-20260824-ATASCADERO", "R-1"), {"a1": {"R-1": 2}}),  # then second
+                              (("R-1", "EMAIL-20260824-ATASCADERO"), None)):  # request list unread
+            register = {"changed": [{"agency_id": "a1", "request_id": ref, "before": state,
+                                     "after": dict(state, state="past_due_reminder")} for ref in refs]}
+            comparison = {"changed": [{"agency_id": "a1", "field": "retention", "request_id": ref,
+                                       "before": {"status": "gap", "reason": "r"},
+                                       "after": {"status": "meets", "reason": "r"}} for ref in refs]}
+            proposals = {"added": [{"agency_id": "a1", "request_id": ref, "proposal_prefix": "b" * 12} for ref in refs],
+                         "removed": []}
+            result = {"facts": {"added": [], "removed": []}, "comparison": comparison, "register": register,
+                      "received": {"added": []}, "proposals": proposals}
+            body = html.unescape(page.render_pair(result, sides, numbers))
+            shown = visible_text(body)
+            self.assertEqual(banned_words(body), [])
+            for ref in refs:
+                self.assertNotIn(ref, shown)
+                self.assertIn(ref, body)  # kept for debugging, inside Technical details
+            first = "request 2" if numbers else "a request"
+            for line in ("A1: %s is now past due (was waiting for their answer)." % first,
+                         "A1: a request is now past due (was waiting for their answer).",
+                         "A1: the Retention check for %s changed from gap found to matches." % first,
+                         "A1: the Retention check for a request changed from gap found to matches.",
+                         "A1: a suggested follow-up for %s was added." % first,
+                         "A1: a suggested follow-up for a request was added."):
+                self.assertIn(line, shown)
 
 
 class Registered(unittest.TestCase):

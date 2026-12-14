@@ -82,7 +82,7 @@ def rows(model):
                         "request": request.get("request_id") or "", "kind": event["type"],
                         "request_words": _request_words(numbers, request.get("agency_key"), request.get("request_id")),
                         "summary": event.get("summary") or "", "superseded": bool(event.get("superseded")),
-                        "what": cb.event_words(event), "basis": _basis(event, day)})
+                        "notice": cb._register_notice(event), "what": cb.event_words(event), "basis": _basis(event, day)})
     order = sorted(range(len(out)), key=lambda i: (out[i]["day"] is None, -(out[i]["day"].toordinal() if out[i]["day"] else 0),
                                                    str(out[i]["agency_key"]), out[i]["request"], out[i]["kind"], i))
     return [out[i] for i in order]
@@ -197,18 +197,20 @@ def _dates_passed(model, agency):
 
 
 # How a date was found, when it is not simply the day it happened (DATED). The code stays in data-basis for checks.
-BASIS_NOTE = {"INFERRED": "This is the date they gave.",
-              "COMPUTED": "Latest reply date with the extra time, by our count.", "UNKNOWN": ""}
+# A COMPUTED date (the tracker's extension limit) is explained in the event's own words (_what), under "Notice date
+# not known", because the tracker holds no date for their notice.
+BASIS_NOTE = {"INFERRED": "This is the date they gave.", "UNKNOWN": ""}
 
 
 def _event(r):
-    """One event: when, what happened, and which agency and request."""
+    """One event: when, what happened, and which agency and request. Its day stays in data-day for order and filters."""
     agency = esc(_who({"agency": r["agency"], "agency_key": r["agency_key"]}))
     if isinstance(r["agency_key"], str) and r["agency_key"]:
         agency = '<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(r["agency_key"], safe="")), agency)
-    when = ('<time datetime="%s">%s</time>' % (r["day"].isoformat(), esc(r["day"].strftime("%b %d, %Y")))
+    when = ("<span>Notice date not known</span>" if r.get("notice") else
+            '<time datetime="%s">%s</time>' % (r["day"].isoformat(), esc(r["day"].strftime("%b %d, %Y")))
             if r["day"] else "<span>No date</span>")
-    note = BASIS_NOTE.get(r["basis"], "")
+    note = "" if r.get("notice") else BASIS_NOTE.get(r["basis"], "")
     return ('<li class="event" data-day="%s" data-basis="%s">%s<span class="what">%s</span><span class="who">%s · '
             '%s</span>%s</li>' % (
                 r["day"].isoformat() if r["day"] else "undated", r["basis"], when, esc(r["what"]), agency,
