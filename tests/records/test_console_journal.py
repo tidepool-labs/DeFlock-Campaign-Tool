@@ -288,6 +288,33 @@ class Decisions(Journal):
         self.assertFalse(console_journal.pending_edit(self.server, self.pending_id))
         self.assertIn('id="approval-payload"', self.get("/review?id=" + self.pending_id))
 
+    def test_a_saved_edit_keeps_the_drafts_own_status_and_never_promises_it_takes_effect(self):
+        # AGE-3184 RETURN at e8b96a37: a saved edit replaced the status line with "It takes effect after the next records
+        # update", hiding that the copy was already approved, and promising an edit that apply may defer or refuse.
+        from campaign_tool.records import console_review
+        from tests.records.test_console_copy import visible_text
+        import re
+        self.make_export()
+        self.up()
+        status = lambda: re.search(r'<p role="status">(.*?)</p>', self.get("/review?id=" + self.approved_id), re.S)[1]
+        before = status()
+        self.assertTrue(before)
+        pin = console_snapshot.Pinner(str(self.root)).pin()
+        console_journal.append(str(self.j), pin, "operator", "/approvals/edit", "edit", self.approved_id, 0, "new words")
+        edit = self.lines()[0]["entry_id"]
+        for run, outcomes in ((None, None), (RUN2, {edit: {"outcome": "DEFERRED"}})):
+            if run:
+                self.make_export(run, set_manifest(apply_outcomes=outcomes))
+            line = status()
+            self.assertTrue(line.startswith(before), line)  # the draft's own status first, unchanged
+            self.assertIn(console_review.SAVED_WAITING, html.unescape(line))
+            self.assertNotIn("takes effect", visible_text(self.get("/review?id=" + self.approved_id)))
+        self.make_export(RUN3, set_manifest(apply_outcomes={edit: {"outcome": "STALE_REVISION", "refusal": "stale_revision"}}))
+        line = html.unescape(status())
+        self.assertTrue(line.startswith(html.unescape(before)), line)
+        self.assertIn("Your last choice here could not be used.", line)
+        self.assertNotIn(console_review.SAVED_WAITING, line)
+
     def test_an_unreadable_journal_fails_closed(self):
         self.make_export()
         self.up()

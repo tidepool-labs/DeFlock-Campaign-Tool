@@ -55,7 +55,7 @@ def find_browser():
     return next(filter(None, map(shutil.which, BROWSERS)), None)
 
 # AGE-3184: a choice saved on the phone, as G reads it (the saved note itself is in Technical details).
-SAVED = "Your choice is saved. It takes effect after the next records update."
+SAVED = "Your choice is saved but not used yet. The next records update uses it, or this page says why it could not."
 
 
 class CdpError(Exception):

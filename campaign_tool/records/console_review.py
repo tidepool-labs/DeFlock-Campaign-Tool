@@ -347,15 +347,20 @@ def machine_reading(project, row, run_id, source, export):
                 "".join("<li>%s</li>" % esc(line) for line in lines), raw))
 
 
+SAVED_WAITING = "Your choice is saved but not used yet. The next records update uses it, or this page says why it could not."
+
+
 def saved_status(row, status):
-    """The status line (escaped HTML) with a choice saved on this console but not used yet, in words. The saved note
-    itself (\"pending apply: approve\", \"not applied: <reason>\") is kept in Technical details (saved_tech)."""
+    """The status line (escaped HTML) with a choice saved on this console but not used yet, in words. The draft's own
+    status always stays first: a saved choice can still be deferred or refused (a stale revision), so it is never
+    promised to take effect. The saved note itself (\"pending apply: edit\", \"not applied: <reason>\") is kept in
+    Technical details (saved_tech)."""
     note = str(row.get("pending_apply") or "")
     if not note:
         return status
     if note.startswith("not applied"):
         return status + esc(" Your last choice here could not be used. Technical details say why.")
-    return esc("Your choice is saved. It takes effect after the next records update.")
+    return status + esc(" " + SAVED_WAITING)
 
 
 def saved_tech(row):
