@@ -414,7 +414,7 @@ class Pipeline:
                     break
                 try:
                     result = getattr(self, "stage_" + name)(subject, stage)
-                except Exception as error:
+                except Exception:
                     outcome["stages"][name] = "error:stage_failed"
                     break
                 outcome["stages"][name] = result.get("status", "pending")
