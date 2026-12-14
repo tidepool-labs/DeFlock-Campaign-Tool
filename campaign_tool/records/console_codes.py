@@ -47,7 +47,9 @@ CODES = {
     "ADOPTION_FAILED": "Adding new mail to our records failed.",
     "ADOPTION_CODED_GAPS": "Some emails could not be added to our records. Each one is noted with the reason.",
     "ADOPTION_IDENTITY_CONFLICT": "An email looks like one we already have, but does not match it.",
-    "ADOPTION_UNACCEPTED_GAP": "An email that could not be added has not been looked at by a person yet.",
+    # Accepted = in the classes G agreed to report and move past (mail_adoption.ACCEPTED_GAP_CODES), never a review status.
+    "ADOPTION_UNACCEPTED_GAP": "An email could not be added for a reason that is not on the list you agreed to accept. "
+                               "Someone still needs to accept that reason or fix the email.",
     "ADOPTION_RECEIPT_GAPS": "Some notes about received mail are incomplete.",
     # portal
     "PORTAL_ALLOWLIST_MISSING": "The list of approved records websites is missing, so none was visited.",

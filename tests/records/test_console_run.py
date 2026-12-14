@@ -91,7 +91,8 @@ MISSING = "breakdown not recorded by this engine"
 NO_GAPS = "No coded adoption gaps."
 ITEM = "%s (%s): needs action, %d"
 CODED = "Some emails could not be added to our records. Each one is noted with the reason."
-UNACCEPTED = "An email that could not be added has not been looked at by a person yet."
+UNACCEPTED = ("An email could not be added for a reason that is not on the list you agreed to accept. Someone still "
+              "needs to accept that reason or fix the email.")
 TABLE = "Adoption gaps | Gap | Messages | Disposition ; "
 # Recorded gap partitions per stage: GA_ accepted, GB_ blocking, GAP_NONE the receipts without a coded gap.
 GAPS = {

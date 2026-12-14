@@ -32,6 +32,24 @@ class PlainRunMessages(unittest.TestCase):
             with self.subTest(old=old):
                 self.assertTrue(INTERNAL.findall(old))
 
+    def test_an_unaccepted_gap_names_acceptance_not_a_review(self):
+        # Terra RETURN on #2362: "accepted" is G's list of gap reasons to report and move past
+        # (mail_adoption.ACCEPTED_GAP_CODES), not whether a person looked. A gap a person already examined but whose
+        # reason is still off that list blocks just the same, so the words may not claim nobody looked at it.
+        from campaign_tool.records import mail_adoption, run_stages
+        code = "synthetic_unlisted_reason"
+        self.assertNotIn(code, mail_adoption.ACCEPTED_GAP_CODES)
+        report = {"coded_gap_messages": 1, "coded_gaps": {code: 1}, "unaccepted_coded_gaps": {code: 1},
+                  "examined_by": "a person"}  # reviewed, still unaccepted: the reader has no such field to go by
+        _, unaccepted, needs = run_stages._adoption_needs(report)
+        self.assertEqual(unaccepted, 1)
+        shown = [codes.plain(n["code"]) for n in needs if n["code"] == "ADOPTION_UNACCEPTED_GAP"]
+        self.assertEqual(len(shown), 1)
+        self.assertIn("agreed to accept", shown[0])
+        self.assertIn("still needs to accept that reason or fix the email", shown[0])
+        for claim in ("looked at", "not been seen", "reviewed", "checked by"):
+            self.assertNotIn(claim, shown[0])
+
     def test_plain_and_explain_keep_their_shape(self):
         # plain() never shows a code; explain() keeps the code for Technical details and never echoes an unsafe one.
         self.assertEqual(codes.plain("ADOPTION_CODED_GAPS"), codes.CODES["ADOPTION_CODED_GAPS"])
