@@ -66,7 +66,7 @@ class ScreenE(Base):
         self.assertEqual([x["host"] for x in co.expiring_links(m)], ["files.example.test"])
         page = co.render_oversight(m)
         for text in ("<h1>What needs attention</h1>", "<h2>1 request is past due</h2>", "Past due: 1",
-                     "has not answered request R-1 in time.", "Requests waiting on you: 1",
+                     "has not answered in time. You sent the request on Sep 20, 2026.", "Requests waiting on you: 1",
                      "Stuck on our side for 3 days or more: 2", "nothing new for 35 days.",
                      "files.example.test (Alpha pd): the download link expires Nov 12, in 7 days.",
                      "The newest finished Nov 5, 2:00 AM and worked.", "2 documents are on hold.",
