@@ -12,6 +12,7 @@ from unittest import mock
 from campaign_tool.records import console_calendar as cc
 from campaign_tool.records import followup_clock as fc
 from campaign_tool.records.outcomes import timeline as tl
+from tests.records.test_console_copy import banned_words, visible_text
 
 RUN = "run_1"
 TODAY = date(2026, 11, 5)
@@ -110,8 +111,9 @@ class Calendar(unittest.TestCase):
         self.assertIn("COMPUTED = date arithmetic from the law package", cc.render(model, TODAY, TODAY.replace(day=1)))
         home = console_home.load(self.project, RUN, now=NOW)
         page = console_home.render_home(home, "synthetic-token")
-        self.assertIn("COMPUTED", page)
-        self.assertIn(digest, page)
+        week = page.split('<section id="week">')[1].split("</section>")[0]
+        self.assertIn("Answer due · request 1 · worked out from the law", week)  # Home in plain words (AGE-3184)
+        self.assertNotIn(digest, page)  # the law package's name stays on the calendar's own details
 
     def test_mismatch_missing_package_and_stale_timeline_are_unverified(self):
         from campaign_tool import law
@@ -155,7 +157,9 @@ class Calendar(unittest.TestCase):
         page = home.render_home(home.load(self.project, RUN, now=NOW), "")
         self.assertNotIn("Nothing due in the next 7 days", page)
         self.assertIn("1 due in the next 7 days", page)
-        self.assertIn("R-only-due", page.split('<section id="week">')[1])
+        week = page.split('<section id="week">')[1].split("</section>")[0]
+        self.assertIn("Sun, Nov 8 · BETA-SO · Answer due · request 1 · not yet checked against the law", week)
+        self.assertNotIn("R-only-due", week)  # named by its number, never by its code (AGE-3184)
 
     def test_each_kind_with_basis_source_and_month_day(self):
         rows = [row("alpha-pd", "R-1"),
@@ -190,39 +194,79 @@ class Calendar(unittest.TestCase):
             self.assertTrue(got[key]["source"], key)
         self.assertFalse([k for k in got if k[2] == "R-3"], "unknown clock yields no entry")
         self.assertIn("no clock: 1 open requests", " ".join(notes))
-        self.assertIn('<div role="status" class="diag">1 requests have no usable date.</div>', html)
-        self.assertNotIn("could not be loaded", html)
+        self.assertIn('<p role="status" class="diag">1 open request has no usable date, so it is not on this calendar.</p>',
+                      html)
+        self.assertNotIn("could not load", html)
         self.assertIn("no stated expiry for 1 release links", " ".join(notes))
         self.assertIn("follow-up drafting is off for this agency", " ".join(notes))
-        self.assertRegex(html, r"<td>17<br>Link expiry")
-        self.assertRegex(html, r"<td>8<br>Publication step")
-        self.assertIn("draft only, sends after your approval", html)
-        self.assertLess(html.index("OVERDUE"), html.index("2026-11-09 &mdash;"))
+        self.assertRegex(html, r'<td>17<span>Download link expires</span>')
+        self.assertRegex(html, r'<td>8<span>Public update decision due</span>')
+        self.assertIn("draft only, sends after your approval", html)  # the planner's words, in Details
+        self.assertIn("<span>Only a draft. Nothing goes out without your approval.</span>", html)
+        # The one task: the past-due request, with one button to its agency (AGE-3184).
+        self.assertIn('<section class="task"><h2>Past due</h2><p>1 date has passed.</p>'
+                      '<a class="task-primary" href="/agency?agency=alpha-pd">Open ALPHA-PD</a></section>', html)
+        self.assertEqual(html.count('class="task-primary"'), 1)
+        self.assertEqual(banned_words(html), [])
+        # A request is named by its number on the agency page; its reference code stays in Details (AGE-3184).
+        numbers = cc._request_numbers(model)
+        self.assertIn('<span>ALPHA-PD · %s · request %d</span>' % (cc.PLAIN_KINDS["overdue"], numbers[("alpha-pd", "R-4")]),
+                      html)
+        self.assertIn("<p>Request reference R-4.</p>", html)
+        self.assertEqual(cc._request_numbers({**model, "timeline": {"state": "unavailable"}}), {})
         self.model_ics(model)
         agenda = self.assert_calendar_jumps(html)
-        expiry_rows = re.findall(r"<li>(\d{4}-\d{2}-\d{2}) &mdash; Link expiry: .*\((\w+); source: release-link register\)</li>", agenda)
-        self.assertEqual(expiry_rows, [("2026-11-17", "DATED"), ("2026-11-27", "INFERRED")])
+        self.assertLess(agenda.index("<h3>Past due</h3>"), agenda.index('<span class="when">Oct 20</span>'))
+        self.assertLess(agenda.index('<span class="when">Oct 20</span>'), agenda.index("<h3>Coming up</h3>"))
+        self.assertLess(agenda.index("<h3>Coming up</h3>"), agenda.index('<span class="when">Nov 9</span>'))
+        expiry_rows = re.findall(r'<span class="when">(\w+ \d+)</span><span>[^<]*Download link expires</span>'
+                                 r'<details class="tech"><summary>Details</summary><p>[^<]*</p>'
+                                 r'<p>Date type: [^(<]*\((\w+)\)\. Source: release-link register\.</p>', agenda)
+        self.assertEqual(expiry_rows, [("Nov 17", "DATED"), ("Nov 27", "INFERRED")])
 
     def assert_calendar_jumps(self, html):
-        # C1: a phone user can reach the agenda and get back without scrolling,
-        # even if an empty agenda would otherwise omit its destination.
-        self.assertIn('<a href="#calendar-agenda">Jump to agenda</a>', html)
-        self.assertIn('<a href="#calendar-month">Back to month grid</a>', html)
+        # C1: a phone user can reach the month grid and get back to the dates without scrolling,
+        # even if an empty list would otherwise omit its destination. The list of dates now comes first.
+        self.assertIn('<a href="#calendar-month">Month view</a>', html)
+        self.assertIn('<a href="#calendar-agenda">Back to the list of dates</a>', html)
         for target in ("calendar-month", "calendar-agenda"):
             self.assertEqual(html.count(f'id="{target}"'), 1, target)
-        month, agenda = html.split('<section id="calendar-agenda"', 1)
-        self.assertRegex(month, r'<section id="calendar-month"[^>]* aria-label="Month grid"')
-        self.assertRegex(agenda, r'^[^>]* aria-label="Calendar agenda"')
-        self.assertRegex(month, r'/calendar\?month=[^\n]*<a href="#calendar-agenda">')
+        agenda, month = html.split('<section id="calendar-month"', 1)
+        self.assertRegex(agenda, r'<section id="calendar-agenda"[^>]* aria-label="Calendar agenda"')
+        self.assertRegex(month, r'^[^>]* aria-label="Month grid"')
+        self.assertRegex(agenda, r'/calendar\?month=[^\n]*\n<section id="calendar-agenda"')
         self.assertIn("<table", month)
-        self.assertRegex(agenda, r'<h2>Agenda</h2>\s*<p><a href="#calendar-month">')
-        return agenda
+        self.assertRegex(agenda, r'<h2>Dates</h2><p><a href="#calendar-month">')
+        self.assertRegex(month, r'<h2>Month view</h2><p><a href="#calendar-agenda">')
+        return agenda.split('<section id="calendar-agenda"', 1)[1]
 
     def test_agenda_jumps_in_empty_month(self):
         html = cc.render(self.model([]), TODAY, date(2026, 12, 1))
         self.assertIn("<caption>December 2026</caption>", html)
         self.assertIn("Nothing dated in this window.", html)
+        self.assertIn('<section class="task"><h2>Nothing coming up</h2>', html)
+        self.assertNotIn('class="task-primary"', html)
+        self.assertEqual(banned_words(html), [])
         self.assert_calendar_jumps(html)
+
+    def test_reminder_plan_that_fails_mid_read_is_shown_and_never_complete(self):
+        """RETURN #2280 at 3fde5c60: the follow-up projection staged a date, then raised; its source still said ok, so
+        the failure note sat in the folded Run details and the task box said "Nothing coming up"."""
+        model = self.model([])
+        model["followup"] = dict(model.get("followup") or {}, state="ok")
+
+        def fails_after_staging(model, today, add, notes):
+            add(TODAY + timedelta(days=3), "followup_draft_due", "alpha-pd", "ALPHA-PD", "R-1", "staged", "INFERRED",
+                "planner")
+            raise ValueError("register_invalid")
+        with mock.patch.object(cc, "_projection", fails_after_staging):
+            html = cc.render(model, TODAY, TODAY.replace(day=1))
+        shown = visible_text(html.split('class="run-details"', 1)[0])
+        self.assertIn("We could not load the reminder plans, so some dates may be missing.", shown)
+        self.assertIn("Nothing we could load No dates ahead among the ones we could load.", shown)
+        self.assertNotIn("Nothing coming up", html)
+        self.assertNotIn("Reminder draft due", shown)  # the half-read plan adds no date
+        self.assertEqual(banned_words(html), [])
 
     def model_ics(self, model):
         items = cc.entries(model, TODAY)
@@ -337,7 +381,7 @@ class Calendar(unittest.TestCase):
 
     def test_malformed_register_rows_degrade_only_followup(self):
         rows = [row("alpha-pd", "R-1")]
-        model = self.model(rows, links=[link("2026-11-17")])
+        self.model(rows, links=[link("2026-11-17")])
         for bad in ("junk", {"agency_key": "alpha-pd"}, {**rows[0], "deadline": "oops"}, {**rows[0], "request_id": 7}):
             put(self.project / "run-outputs" / RUN / fc.REGISTER_NAME, register(rows + [bad]))
             items, notes = cc.build(cc.load(str(self.project), RUN, NOW), TODAY)
@@ -393,6 +437,9 @@ class Calendar(unittest.TestCase):
         html, ics = cc.render(model, TODAY, TODAY.replace(day=1)), cc.to_ics(items, NOW)
         self.assertIn("awaiting your approval (Home)", html)
         self.assertIn("approved; sending is yours", html)
+        self.assertIn("<span>Waiting for your approval.</span>", html)
+        self.assertIn("<span>Approved. You send it yourself.</span>", html)
+        self.assertEqual(banned_words(html), [])
         self.assertEqual(ics.count("BEGIN:VEVENT"), 2)
         self.assertIn("DTSTART;VALUE=DATE:20261112", ics)
         self.assertIn("DTSTART;VALUE=DATE:20261113", ics)
@@ -421,6 +468,35 @@ class Calendar(unittest.TestCase):
             bad = self.engine_row(evidence={"pattern": "partial", "planned_send_date": day})
             self.assertEqual(cc.entries(stub(register([]), [bad]), TODAY), [])
         self.assertEqual(cc.entries(stub(register([]), [self.engine_row(kind="first-request")]), TODAY), [])
+
+    def test_unresolved_delivery_is_said_not_a_plain_send_prompt(self):
+        # AGE-3184 self-review: an approved follow-up whose earlier send is unknown or mid-attempt must not read as
+        # "You send it yourself"; the planner's do-not-retry warning has to be visible, not only in Details.
+        q = self.engine_row("approved")
+        for state, unresolved in (("unknown", True), ("attempt", True), ("failed", False)):
+            with self.subTest(state=state):
+                model = stub(register([]), [q])
+                model["sends"] = {"state": "ok", "configured": True,
+                                  "rows": [{"queue_id": q["id"], "revision": 2, "state": state}]}
+                shown = visible_text(cc.render(model, TODAY, TODAY.replace(day=1)))
+                warning = "Approved, but we cannot tell if it already went out. Check your sent mail before you send"
+                self.assertEqual(warning in shown, unresolved)
+                self.assertEqual("Approved. You send it yourself." in shown, not unresolved)
+
+    def test_next_date_button_opens_the_named_entry_only(self):
+        # AGE-3184 self-review: the box names the next date; its button must open that entry's agency, never a later
+        # one. A meeting has no agency page, so a meeting first means no button.
+        def entry(day, kind, key, name):
+            return {"date": day, "kind": kind, "agency_key": key, "agency": name, "request": "", "label": "",
+                    "basis": "DATED", "source": ""}
+
+        meeting = entry(date(2026, 12, 14), "meeting", "council", "City Council")
+        due = entry(date(2026, 12, 15), "statutory_due", "sheriff", "County Sheriff")
+        box = cc._task(([], [], [meeting, due], []), {"sheriff"})
+        self.assertIn("Dec 14: Meeting, City Council.", box)
+        self.assertNotIn("task-primary", box)
+        box = cc._task(([], [], [due, meeting], []), {"sheriff"})
+        self.assertIn('<a class="task-primary" href="/agency?agency=sheriff">Open County Sheriff</a>', box)
 
     def test_engine_send_source_loading_and_fail_closed(self):
         self.model([])
@@ -479,6 +555,10 @@ class Calendar(unittest.TestCase):
         self.assertIn("time unknown", items[1]["label"])
         self.assertIn("legistar agenda via kit/meetings.json (generated 2026-11-05)", html)
         self.assertIn("manual agenda via kit/meetings-manual.json (generated unknown)", html)
+        self.assertIn("<span>Comment kit ready. Check the official agenda.</span>", html)
+        self.assertIn("<span>Cancelled. Time not known. Check the official agenda.</span>", html)
+        self.assertNotIn('class="task-primary"', html)  # a meeting has no agency page to open
+        self.assertEqual(banned_words(html), [])
         self.model_ics(model)
         ics = cc.to_ics(items, NOW).replace("\r\n ", "")
         self.assertEqual(ics.count("SUMMARY:Meeting: Alpha Council Département (DATED)"), 3)
@@ -497,6 +577,9 @@ class Calendar(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertIn("stale source", items[0]["label"])
         self.assertIn("undated meetings skipped: 2 (meetings.json)", notes)
+        # RETURN #2280: skipped undated meetings are said up front, not only in the collapsed Run details
+        shown = visible_text(cc.render(model, TODAY, TODAY.replace(day=1)).split('class="run-details"', 1)[0])
+        self.assertIn("2 meetings have no date, so they are not on this calendar. Check the official agenda.", shown)
         self.assertEqual(cc.to_ics(items, NOW).count("BEGIN:VEVENT"), 1)
         self.assertEqual(len(cc.entries(model, TODAY, since=date(2026, 11, 1))), 2)
 
@@ -521,6 +604,15 @@ class Calendar(unittest.TestCase):
         path.unlink()
         os.mkfifo(path)
         self.assertIn("unavailable (meetings): meetings.json", cc._load_meetings(campaign)[1])
+        # AGE-3184 self-review: an unreadable meetings file is said up front, and an empty calendar is not complete.
+        path.unlink()
+        put(path, None, raw="{broken")
+        put(campaign / "kit/meetings-manual.json", {"schema_version": 1, "meetings": []})
+        model = cc.load(str(self.project), RUN, NOW, meetings_dir=campaign)
+        shown = visible_text(cc.render(model, TODAY, TODAY.replace(day=1)))
+        self.assertIn("We could not load the meeting dates, so some dates may be missing.", shown)
+        self.assertIn("Nothing we could load No dates ahead among the ones we could load.", shown)
+        self.assertNotIn("Nothing coming up", shown)
 
     def test_meetings_panel_option_and_route(self):
         from campaign_tool.records import admin_panel

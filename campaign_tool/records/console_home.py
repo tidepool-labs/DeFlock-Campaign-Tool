@@ -18,7 +18,22 @@ PLAIN_KINDS = {
     "next-site-update": "Suggested site update", "next-followup-probe": "Suggested follow-up",
     "message_link": "Tie this message to a request",
 }
-DISCONNECTED = (("redaction", "CON-REDACT-1"), ("finding", "CON-FIND-1"))
+# Pages Home links to only when the console was started with their source (AGE-3184: said in words, never by code).
+OPTIONAL_PAGES = (("redactions_configured", "/redactions", "Redactions to sign", "redactions to sign"),
+                  ("findings_configured", "/findings/review", "Findings to review", "findings to review"))
+PAST_DUE_NOTE = "Past due is counted from our records. It is not a legal finding."
+# Reminder status lines (followup_clock.reminder_status reasons) as G reads them on Home (AGE-3184).
+REMINDER_WORDS = {
+    "No reminder draft queued": "No reminder drafted yet.", "Request closed": "Request closed.",
+    "Reminders are off for this agency (see Settings)": "Reminders are off for this agency (see Settings).",
+    "Request needs checking before a reminder can be drafted": "This request needs a check before a reminder can be drafted.",
+    "Draft ready": "Reminder draft ready", "Approved": "Reminder approved.", "Rejected": "Reminder turned down.",
+    followup_clock.RECORD_FIRST: "A reply arrived. Record it first.",
+    followup_clock.CHECK_REPLY_STATUS: "Not clear whether they replied. Check the email first.",
+    followup_clock.TIE_PENDING: "A reply may belong to this request. Decide that first.",
+    followup_clock.TIE_EVIDENCE_UNAVAILABLE: "Could not check for replies that may belong to this request.",
+    followup_clock.TRACKER_ALIAS: "This request is listed twice in our records. Fix that before a reminder.",
+}
 NEXT = {"next-site-update": ("site-update", "site"), "next-social-post": ("social-post", "social"),
         "next-followup-probe": ("follow-up", "followup")}
 HOME_STYLE = """
@@ -47,6 +62,7 @@ HOME_STYLE = """
     border-left:5px solid #c9a227}
 #more{margin-block:1.5rem}#more>summary{padding:.75rem 1rem;border:1px solid var(--line);border-radius:.75rem;
     background:var(--card)}
+.waiting{padding-left:1.1rem}.waiting li{margin:.5rem 0}
 @media(max-width:699px){main h1{margin:.1rem 0 .5rem}.decision-cards{grid-template-columns:minmax(0,1fr)}
     #decide .decision-action,#decide .approve-all{width:100%}}
 @media(max-width:360px){.decision-cards li{padding:.5rem;line-height:1.35}}
@@ -225,47 +241,75 @@ def waiting_rows(board, today):
                                       r["agency_key"] or "", r["request_id"] or ""))
 
 
-def render_waiting(state, today):
+def _days(count):
+    return "%d day%s" % (count, "" if count == 1 else "s")
+
+
+def _full_day(day):
+    return "%s, %d" % (console_calendar._short(day), day.year)
+
+
+def _waiting_item(r, today, numbers, reminders):
+    """One request waiting on an agency in plain words: who, which request, where it stands, then its dates."""
+    number = numbers.get((r["agency_key"], r["request_id"]))
+    head = '<strong><a href="/agency?agency=%s">%s</a></strong>%s' % (
+        esc(urllib.parse.quote(r["agency_key"] or "", safe="")), esc(cb._name(r)),
+        " · request %d" % number if number else "")
+    if r["overdue"]:
+        status = '<span class="overdue">%s</span>' % esc(
+            "Past due %s, since %s" % (_days(r["days"]), console_calendar._short(r["since"]))
+            if r["days"] is not None else "Past due")
+    else:
+        days = (r["due_day"] - today).days if r["due_day"] else None
+        status = esc("Answer due date not known" if days is None else "Answer due today" if days == 0 else
+                     "Answer due in %s" % _days(days) if days > 0 else
+                     "The answer date has passed, but it is not marked past due yet")
+    facts = ["Sent " + _full_day(r["asked"]) if r["asked"] else "Sent date not known"]
+    if r["due_day"]:
+        basis = cb.BASIS_WORD.get(r["basis"])
+        facts.append("Answer %s %s%s" % ("was due" if r["due_day"] < today else "due", _full_day(r["due_day"]),
+                                         "" if basis == "DATED" else " (%s)" % (
+                                             console_calendar.PLAIN_BASIS.get(basis) or "how this date was set is not known")))
+    notes = []
+    for reminder in reminders.get("rows", []):
+        if (reminder["agency_key"], reminder["request_id"]) != (r["agency_key"], r["request_id"]):
+            continue
+        reason = reminder["reason"]
+        day = cb._day(reason[len("Reminder due "):]) if reason.startswith("Reminder due ") else None
+        text = esc("Reminder due %s." % _when(day, today) if day else REMINDER_WORDS.get(reason, reason))
+        if reminder["state"] == "drafted":
+            text += ' - <a href="/review?id=%s">Review</a>' % esc(urllib.parse.quote(reminder["queue_id"], safe=""))
+        notes.append(text)
+    if reminders["state"] != "ok":
+        notes = ["Reminder status not known."]
+    return '<li>%s · %s<br><span class="muted">%s</span>%s</li>' % (
+        head, status, esc(" · ".join(facts)), "".join("<br>" + n for n in notes))
+
+
+def render_waiting(state, today, numbers=None):
+    """Requests waiting on agencies, past due first (AGE-3184: a list that reads on a phone, no codes or date labels).
+    ``numbers`` names each request by its number on the agency page; without it no number is shown."""
     out = ['<section id="waiting"><h2>Waiting on agencies</h2>']
     if state["state"] != "ok":
         return "\n".join(out + ['<p role="status">%s</p></section>' % esc(
             console_layout.unavailable_note("Waiting on agencies", state.get("code")))])
     rows = state["rows"]
-    out.append('<table><thead><tr>' + ''.join('<th scope="col">%s</th>' % h for h in
-               ("Agency", "Request", "Asked on", "Due (basis)", "Status", "Reminder")) + '</tr></thead><tbody>')
-    for r in rows[:40]:
-        if r["overdue"]:
-            status = ('<span class="overdue">OVERDUE %d days</span> since %s' % (r["days"], esc(r["since"]))
-                      if r["days"] is not None else '<span class="overdue">OVERDUE</span> since unknown')
-            status += ' (on our records; not a legal finding)'
-        else:
-            days = (r["due_day"] - today).days if r["due_day"] else None
-            status = "due date unknown" if days is None else ("due in %d days" % days if days >= 0 else "due date passed; no overdue mark recorded")
-        reminders = state.get("reminders", {"state": "ok", "rows": []})
-        notes = []
-        for reminder in reminders.get("rows", []):
-            if (reminder["agency_key"], reminder["request_id"]) != (r["agency_key"], r["request_id"]):
-                continue
-            text = esc(reminder["reason"])
-            if reminder["state"] == "drafted":
-                text += ' - <a href="/review?id=%s">Review</a>' % esc(urllib.parse.quote(reminder["queue_id"], safe=""))
-            notes.append(text)
-        reminder_text = '<br>'.join(notes) if reminders["state"] == "ok" else "Reminder status unavailable"
-        cells = ['<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(r["agency_key"] or "", safe="")), esc(r["agency"])),
-                 esc(r["request_id"]), esc(str(r["asked"]) + " (DATED)" if r["asked"] else "unknown (UNKNOWN)"),
-                 esc('%s (%s; %s)' % (r["due_day"], cb.BASIS_WORD.get(r["basis"], "UNKNOWN"), r["basis"] or "unknown")
-                     if r["due_day"] else "unknown (UNKNOWN)"), status, reminder_text]
-        out.append('<tr>%s</tr>' % ''.join('<td>%s</td>' % c for c in cells))
-    out.append('</tbody></table>')
+    reminders = state.get("reminders", {"state": "ok", "rows": []})
+    if rows:
+        out.append('<ul class="waiting">%s</ul>' % "".join(
+            _waiting_item(r, today, numbers or {}, reminders) for r in rows[:40]))
+    if any(r["overdue"] for r in rows[:40]):
+        out.append('<p class="muted">%s</p>' % PAST_DUE_NOTE)
     if not rows:
         out.append('<p>No requests waiting on agencies.</p>' if state.get("received", "ok") == "ok"
-                   else '<p>Not known: received documents not loaded.</p>')
+                   else '<p>Not known: the list of records received could not be loaded.</p>')
     if len(rows) > 40:
         out.append('<p>and <a href="/board?filter=waiting">%d more on the Agencies page</a></p>' % (len(rows) - 40))
     return "\n".join(out + ['</section>'])
 
 
 def timeline_rows(model, today):
+    """Per agency: its last three events and the next date we expect, each next date as (day, plain words)."""
     groups = {}
     for request in cb._requests(model):
         groups.setdefault(request.get("agency_key") or "(no key)", []).append(request)
@@ -285,33 +329,43 @@ def timeline_rows(model, today):
             day = cb._day(due)
             if day and day >= today and clock.get("state") != "determined":
                 extended = clock.get("extended_due") == due
-                label, source, _ = cb.computed_clock(model, request, "extension_limit" if extended else "determination_due", due)
+                label, _, _ = cb.computed_clock(model, request, "extension_limit" if extended else "determination_due", due)
                 kind = "extension_limit" if extended else "statutory_due"
-                dates.append((day, "%s (%s; %s)" % (console_calendar.KINDS[kind], label, source)))
+                dates.append((day, "%s (%s)" % (console_calendar.PLAIN_KINDS[kind],
+                                                console_calendar.PLAIN_BASIS.get(label, "how this date was set is not known"))))
             for event in cb._live(request):
                 if event["type"] == "promised date":
-                    dates += [(day, "promised date (DATED)") for value in event.get("new_dates") or []
+                    dates += [(day, console_calendar.PLAIN_KINDS["expected_window"]) for value in event.get("new_dates") or []
                               if (day := cb._day(value)) and day >= today]
         events.sort(key=lambda e: (cb._day(e.get("date")) or datetime.min.date(), e["type"]), reverse=True)
-        rows.append({"key": key, "agency": next((r["agency"] for r in requests if r.get("agency")), key),
+        rows.append({"key": key, "agency": next((cb._name(r) for r in requests if r.get("agency")), key),
                      "events": events[:3], "latest": cb._day(events[0].get("date")) if events else None,
                      "next": min(dates) if dates else None})
     return sorted(rows, key=lambda r: (-(r["latest"] or datetime.min.date()).toordinal(), r["key"]))
 
 
+def _when(day, today):
+    """A date as G reads it: "Oct 20", with the year only when it is not this year."""
+    return console_calendar._short(day) if day.year == today.year else _full_day(day)
+
+
+def _event_words(event, today):
+    day = cb._day(event.get("date"))
+    what = cb.EVENT_WORDS.get(event["type"]) or console_layout.words(event["type"])
+    return "%s: %s" % (_when(day, today) if day else "Date not known", what)
+
+
 def render_progress(model, today):
-    out = ['<section id="timeline"><h2>Timeline (all agencies)</h2>']
+    out = ['<section id="timeline"><h2>Latest from each agency</h2>']
     available = model["timeline"]["state"] == "ok"
     if not available:
         out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note("Timeline", model["timeline"].get("code"))))
     else:
         rows = timeline_rows(model, today)
         for row in rows[:30]:
-            events = " · ".join("%s %s" % (str(cb._day(e.get("date"))) + " (DATED)" if cb._day(e.get("date")) else "unknown date (UNKNOWN)",
-                                {"sent": "request sent", "received": "reply received"}.get(e["type"], e["type"]))
-                                for e in row["events"]) or "No events recorded."
-            expected = "%s %s" % row["next"] if row["next"] else "unknown (UNKNOWN)"
-            out.append('<p>%s: %s. Next: %s. <a href="/agency?agency=%s">Full timeline</a></p>' % (
+            events = "; ".join(_event_words(e, today) for e in row["events"]) or "Nothing recorded yet"
+            expected = "%s, %s" % (_when(row["next"][0], today), row["next"][1]) if row["next"] else "not known"
+            out.append('<p><strong>%s</strong>. %s. Next: %s. <a href="/agency?agency=%s">Full timeline</a></p>' % (
                 esc(row["agency"]), esc(events), esc(expected), esc(urllib.parse.quote(row["key"], safe=""))))
         if not rows:
             out.append('<p>No agency events recorded.</p>')
@@ -323,9 +377,9 @@ def render_progress(model, today):
     for row in actions[:9 if drafts else 10]:
         out.append('<p>%s: %s</p>' % (esc(row["agency"]), esc(row["action"] or "No next action recorded")))
     if drafts:
-        out.append('<p><a href="/next-steps">%d suggested drafts waiting</a></p>' % len(drafts))
+        out.append('<p><a href="/next-steps">%d suggested draft%s waiting</a></p>' % (len(drafts), "" if len(drafts) == 1 else "s"))
     if not available:
-        out.append('<p role="status">Next actions: unavailable until the request timeline loads.</p>')
+        out.append('<p role="status">Next steps: not known until the list of requests loads.</p>')
     if model["queue"]["state"] != "ok":
         out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note("Suggested drafts", model["queue"].get("code"))))
     refusals = model.get("refusals", {"state": "unavailable"})
@@ -355,15 +409,15 @@ def _guard(read, *args):
 
 
 def _last_run(options):
-    from . import console_page_run, console_page_runs, console_runs_model
+    """The newest update in words ("Nov 12, 3:00 AM. Worked.") and its page; None when there is none to read."""
+    from . import console_page_runs, console_runs_model
     history = console_runs_model.load_history(options.get("run_report_path"))
     if history["state"] != "ok" or not history["reports"]:
         return None
     report = history["reports"][0]
     finished = datetime.strptime(report["finished_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    code = next((s["error_code"] for s in report["stages"] if s["error_code"]), None)
-    text = "%s, %s. %s" % (finished.astimezone(console_page_runs.ZONE).strftime("%Y-%m-%d %H:%M %Z"),
-                           report["overall_status"], console_page_run.sentence(code) if code else "No stage code reported.")
+    text = "%s. %s" % (console_page_runs.when(finished.astimezone(console_page_runs.ZONE)),
+                       console_page_runs.summary(report))
     return esc(text), "/run?id=" + urllib.parse.quote(report["run_id"])
 
 
@@ -378,20 +432,36 @@ def _pending_drafts(queue):
         return None
 
 
+def approval_words(model):
+    """The approval check in the words Settings uses (AGE-3184); never the internal anchor or export wording."""
+    from . import console_settings
+    if not model.get("approval_anchor_pinned", True):
+        return console_settings._UNPINNED
+    return console_settings._APPROVALS.get(model.get("approval_anchor"),
+                                           console_settings._APPROVALS[approval_anchor_status.UNKNOWN])
+
+
 def render_system(model):
     drafts = _pending_drafts(model.get("queue") or {})
-    items = (("Last run", model.get("last_run") or (None, "/runs")),
+    items = (("Last update", model.get("last_run") or (None, "/runs")),
              ("Drafts waiting for a decision", (drafts, "/drafts?state=pending")))
-    return '<section id="system"><h2>System</h2><ul>%s</ul></section>' % "".join(
-        '<li><a href="%s">%s</a>: %s</li>' % (esc(link), esc(label), "unknown" if value is None else value)
-        for label, (value, link) in items)
+    lines = ['<li><a href="%s">%s</a>: %s</li>' % (esc(link), esc(label), "unknown" if value is None else value)
+             for label, (value, link) in items]
+    lines.append('<li id="approval-anchor">Approvals: %s</li>' % esc(approval_words(model)))
+    pages = [(link, label) for flag, link, label, _ in OPTIONAL_PAGES if model.get(flag)]
+    lines += ['<li><a href="%s">%s</a></li>' % (link, label) for link, label in pages]
+    missing = [words for flag, _, _, words in OPTIONAL_PAGES if not model.get(flag)]
+    if missing:
+        lines.append("<li>Not set up on this console: %s.</li>" % " and ".join(missing))
+    return '<section id="system"><h2>System</h2><ul>%s</ul></section>' % "".join(lines)
 
 
 def render_overview(overdue, waiting=None):
     """Overdue agencies (AGE-894): one card per agency, most overdue first, each opening its timeline in one tap."""
     out = ['<section id="home-overview"><h2>Overdue agencies</h2>']
     if overdue is None:
-        out.append('<p role="status">%s</p>' % esc('Overdue requests: unknown — request data is incomplete'))
+        out.append('<p role="status">%s</p>' % esc(
+            'Not known which agencies are overdue: some request information could not be loaded.'))
         return "".join(out + ['</section>'])
     if not overdue:
         out.append('<p>No agency is overdue on our records.</p>')
@@ -446,8 +516,9 @@ def render_home(model, token):
     out = ["<h1>Home</h1>"]
     if missing:
         out.append(console_layout.sources_banner(console_layout.plain(missing)))
-    out.append('<p role="status" id="approval-anchor">%s</p>' % esc(approval_anchor_status.paragraph(
-        model.get("approval_anchor", "unknown"), model.get("approval_anchor_pinned", True))))
+    if model.get("approval_anchor_pinned", True) and model.get("approval_anchor") == approval_anchor_status.UNAVAILABLE:
+        # Only a state that changes what G should expect is said up here; More detail > System always says it.
+        out.append('<p role="status" class="approval-wait">%s</p>' % esc(approval_words(model)))
     out += ['<p role="status">%s need your decision · %s due in the next 7 days · %s</p>' % (decision_count, week_count, waiting_count)
            + ('<p role="status" class="diag">%d open request%s no usable due date, so the 7-day count may be low.</p>' % (
               no_clock, " has" if no_clock == 1 else "s have") if no_clock else ""),
@@ -514,11 +585,11 @@ def render_home(model, token):
     # AGE-894: Home shows three sections (Needs you, Overdue agencies, Not working yet); the rest sits under More detail.
     out.extend(('</section>', render_overview(overdue, waiting), console_not_working.render(model.get("not_working", {})),
                 '<details id="more"><summary>More detail</summary>', '<section id="week"><h2>Next 7 days</h2>'))
-    out.append("<p>%s</p>" % esc(cb.COMPUTED_LEGEND))
+    numbers = console_calendar._request_numbers(model)  # each request named by its number on the agency page
     if calendar["state"] != "ok":
         out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note("Calendar", calendar.get("code"))))
     elif not known:
-        out.append('<p role="status">Next 7 days: unknown, because the request timeline could not be loaded.</p>')
+        out.append('<p role="status">Next 7 days: not known, because the list of requests could not be loaded.</p>')
     elif not week:
         out.append('<p>Nothing due in the next 7 days.</p>' if not no_clock else
                    '<p>Nothing dated in the next 7 days (%d open request%s no usable due date).</p>' % (
@@ -526,31 +597,36 @@ def render_home(model, token):
     else:
         out.append('<ul>')
         for entry in week[:20]:
-            text = " · ".join((entry["date"].strftime("%a %b %d"), console_calendar.KINDS[entry["kind"]],
-                               entry["agency"], entry["request"], entry["basis"]))
-            if entry["kind"] in ("statutory_due", "extension_limit"):
-                text += " · " + entry["source"] + " · " + entry["label"]
-            if entry["kind"] == "meeting":
-                text += " · " + entry["label"]
             out.append('<li><a href="/calendar?month=%s">%s</a></li>' % (
-                entry["date"].strftime("%Y-%m"), esc(text)))
-        out.append('</ul>')
+                entry["date"].strftime("%Y-%m"), esc(_week_line(entry, numbers))))
+        out.append('</ul><p class="muted">Due dates come from our records and the public records law. '
+                   'They are not a legal finding.</p>')
     out.append('</section>')
-    out.append(render_waiting(waiting, model["now"].date()))
+    out.append(render_waiting(waiting, model["now"].date(), numbers))
     out.append(render_progress(model, model["now"].date()))
     out.append(render_system(model))
     out.append(console_standing.render_standing(model, model["now"].date()))
     out.append(console_outstanding.render_outstanding(model))
     if "site_prs" in model:  # DF2007-09: read from the operator-captured sidecar, never a count of zero when unavailable
         out.append(site_prs.home_card(model["site_prs"]))
-    for kind, code in DISCONNECTED:
-        if kind == "finding":
-            out.append('<p><a href="/findings/review">Finding review</a>: connected (%s).</p>' % code if model.get("findings_configured")
-                       else "<p>finding: configuration required, start the console with --analysis-root (%s).</p>" % code)
-        else:
-            out.append("<p>%s: source not connected yet (%s).</p>" % (kind, code))
     out.append('</details>')
     return console_layout.shell("Home", "\n".join(out), "Home", page_style=HOME_STYLE)
+
+
+def _week_line(entry, numbers):
+    """One date in the next 7 days as G reads it: "Sun, Dec 20 · Alpha PD · Answer due · request 1 · worked out from
+    the law", then the calendar's own plain status (a follow-up's approval, a meeting's flags)."""
+    number = numbers.get((entry["agency_key"], entry["request"])) if entry["request"] else None
+    parts = ["%s, %s" % (entry["date"].strftime("%a"), console_calendar._short(entry["date"])),
+             console_calendar._who(entry), console_calendar.PLAIN_KINDS[entry["kind"]]]
+    if number:
+        parts.append("request %d" % number)
+    if entry["basis"] != "DATED" and entry["kind"] != "meeting":
+        parts.append(console_calendar.PLAIN_BASIS.get(entry["basis"]) or "how this date was set is not known")
+    status = console_calendar._status(entry)
+    if entry["kind"] == "meeting" and "(stale source)" in entry["label"]:
+        status = "The meeting list may be out of date. " + status
+    return " · ".join(parts) + (". " + status if status else "")
 
 
 
@@ -566,6 +642,7 @@ def serve(handler):
         handler._fail(503)
         return True
     model["findings_configured"] = getattr(handler.server, "analysis_root", None) is not None
+    model["redactions_configured"] = getattr(handler.server, "flock_store", None) is not None
     model["site_prs"] = site_prs.read(handler)  # independent of the timeline and queue
     model["last_run"] = _guard(_last_run, options)
     model["not_working"] = _guard(console_not_working.load, options.get("run_report_path")) or {"state": "unavailable"}

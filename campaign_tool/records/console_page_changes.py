@@ -9,7 +9,7 @@ import os
 import urllib.parse
 from datetime import datetime, timezone
 
-from . import approval_queue as aq, console_export as ce, console_layout, console_snapshot as snap
+from . import approval_queue as aq, console_documents, console_export as ce, console_layout, console_snapshot as snap
 from .console_data_age import _pacific
 from .outcomes import analysis_ready, changes
 from .outcomes.reading import esc
@@ -19,8 +19,6 @@ NAV = ("Changes", 40)
 SCAN_CAP = 2000
 FIRST = "first export: nothing to compare"
 FIRST_LIVE = "first run: nothing to compare"
-SECTIONS = (("facts", "Statements"), ("comparison", "Policy comparison"), ("register", "Requests"),
-            ("received", "Received items"), ("proposals", "Gap proposals"))
 DIAG = {"history_unavailable": "The installed exports could not be listed safely.",
         "previous_export_invalid": "The nearest older export is not valid, so nothing is compared.",
         "run_not_chronological": "This run's id or install time does not say when it started, so no earlier run can be named.",
@@ -156,20 +154,168 @@ def _ba(row):
 
 
 def _rows(name, kind, row):
-    """(html) of one change row; links only go to this run's own pages, never for a removed source."""
-    agency, linked = row.get("agency_id"), kind != "removed"
+    """(html) of one change row in the data's own terms, for the technical box; no links (the plain line links)."""
+    agency = row.get("agency_id")
     if name == "facts":
         what = "%s, document %s page %s" % (row["field"], row["document_prefix"], row["page"])
-        return "%s: %s" % (_who("/facts" if linked else None, agency), esc(what))
+        return "%s: %s" % (_who(None, agency), esc(what))
     if name == "comparison":
         what = "%s%s: %s (%s) now %s (%s)" % (row["field"], "" if row["request_id"] is None else " request " + row["request_id"],
                                               row["before"]["status"], row["before"]["reason"], row["after"]["status"], row["after"]["reason"])
-        return "%s: %s" % (_who("/comparison", agency), esc(what))
+        return "%s: %s" % (_who(None, agency), esc(what))
     if name == "register":
-        return "%s: %s" % (_who("/agency", agency), esc("request %s: %s now %s" % (row["request_id"], _ba(row["before"]), _ba(row["after"]))))
+        return "%s: %s" % (_who(None, agency), esc("request %s: %s now %s" % (row["request_id"], _ba(row["before"]), _ba(row["after"]))))
     if name == "received":
         return "%s: %s" % (_who(None, agency), esc("item " + row["item_prefix"]))
     return "%s: %s" % (_who(None, agency), esc("request %s proposal %s" % (row["request_id"], row["proposal_prefix"])))
+
+
+# ---- plain words for G (AGE-3184) ---------------------------------------------------------------------------
+PURPOSE = "What is new since the last records update. A change is something to check, not a finding."
+# The order G reads them in: his requests first, then what arrived, then what the records say.
+PLAIN_SECTIONS = (("register", "Requests"), ("received", "Documents received"), ("facts", "Statements in the records"),
+                  ("comparison", "Policy checks"), ("proposals", "Suggested follow-ups"))
+# Every state outcomes/register.py deadline() can write; an unknown code falls back to the dates, then "changed".
+CLOCK_WORDS = {"running": "waiting for their answer", "due_today": "answer due today", "past_due_reminder": "past due",
+               "determined": "answered", "not_started": "not started yet", "unknown": "due date not known"}
+# "gap" stays the word: the comparison means a documented difference from the rule, never a violation.
+CHECK_WORDS = {"meets": "matches", "gap": "gap found", "unknown": "not known"}
+TECH_KIND = {"added": "New", "changed": "Changed", "removed": "Previous run only"}
+DIAG_WORDS = {"history_unavailable": "The earlier records updates could not be listed.",
+              "previous_export_invalid": "The previous records update could not be read, so nothing is compared.",
+              "run_not_chronological": "We cannot tell when this records update started, so there is nothing to compare "
+                                       "it with.",
+              "run_unavailable": "This records update could not be read.",
+              "run_unsettled": "This records update is still being written. Check again in a few minutes.",
+              "runs_unavailable": "The records updates could not be listed.",
+              "run_directory_unavailable": "One of the two records updates could not be read.",
+              "run_order_invalid": "The two records updates are out of order, so nothing is compared."}
+STYLE = """
+.changes>details{border-top:1px solid var(--line)}.changes>details>summary{padding:.75rem 0}
+.changes ul{padding-left:1.1rem;margin:.25rem 0 .75rem}.changes li{margin:.35rem 0}
+.tech{font-size:.9rem;color:var(--muted)}
+"""
+
+
+def _agency(path, agency):
+    """The agency as words, linked to this run's page when there is one; a request with no agency says so."""
+    if agency is None:
+        return "No agency on record"
+    name = console_layout.words(agency) or agency
+    return _link(path, agency, name) if path else esc(name)
+
+
+def _day(value):
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").strftime("%b %d, %Y")
+    except (TypeError, ValueError):
+        return None
+
+
+def _clock(row):
+    """One request's change as a sentence: the new standing, else the new due date or answer date."""
+    before, after = row["before"], row["after"]
+    if before.get("state") != after.get("state") and after.get("state") in CLOCK_WORDS:
+        text = "is now %s" % CLOCK_WORDS[after["state"]]
+        if before.get("state") in CLOCK_WORDS:
+            text += " (was %s)" % CLOCK_WORDS[before["state"]]
+        return text
+    if before.get("due") != after.get("due"):
+        return "has a new answer date: %s" % (_day(after.get("due")) or "not known")
+    if before.get("determination_at") != after.get("determination_at") and _day(after.get("determination_at")):
+        return "has an answer recorded on %s" % _day(after["determination_at"])
+    return "changed"
+
+
+def _numbers(handler):
+    """{agency: {request reference: its number on that agency's page}} for the run this page shows, or None when the
+    request list cannot be read (RETURN #2281: a request reads as the Agency page numbers it, never by its code)."""
+    project, run = handler.options.get("project"), handler.options.get("run_id")
+    return console_documents.agency_page_numbers(project, run) if project and run else None
+
+
+def _request(row, numbers):
+    """'request 2', the number the agency page gives it; 'a request' when that page does not list it or is unread."""
+    number = ((numbers or {}).get(row.get("agency_id")) or {}).get(row.get("request_id"))
+    return "request %d" % number if number else "a request"
+
+
+def _plain(name, kind, row, numbers=None):
+    """(html) of one change in plain words; links only go to this run's own pages, never for a removed source.
+    A request is named by its agency-page number (numbers: _numbers()); its reference stays in the technical box."""
+    agency, linked = row.get("agency_id"), kind != "removed"
+    request = "" if row.get("request_id") is None else " for " + _request(row, numbers)
+    if name == "register":
+        return "%s: %s %s." % (_agency("/agency", agency), esc(_request(row, numbers)), esc(_clock(row)))
+    if name == "received":
+        return "%s: a new document arrived." % _agency(None, agency)
+    if name == "facts":
+        what = "about %s on page %s of a document" % (console_layout.words(row["field"]).lower(), row["page"])
+        if kind == "removed":
+            return "%s: the statement %s is no longer in the records." % (_agency(None, agency), esc(what))
+        return "%s: a new statement %s." % (_agency("/facts" if linked else None, agency), esc(what))
+    if name == "comparison":
+        before, after = (CHECK_WORDS.get(row[side]["status"]) for side in ("before", "after"))
+        change = "changed from %s to %s" % (before, after) if before and after and before != after else "has new reasons"
+        return "%s: the %s check%s %s." % (_agency("/comparison", agency), esc(console_layout.words(row["field"])),
+                                          esc(request), esc(change))
+    return "%s: a suggested follow-up%s %s." % (_agency(None, agency), esc(request),
+                                               "was added" if kind == "added" else "is gone")
+
+
+def _items(section):
+    """Current-side additions and transitions first, then what only the previous run had."""
+    return [(kind, row) for kind in ("added", "changed", "removed") for row in section.get(kind, ())]
+
+
+def _task(result):
+    """The one task box: how many changes, and one button to the first agency whose request changed."""
+    counted = [(name, _items(result[name])) for name, _ in PLAIN_SECTIONS if not isinstance(result[name], str)]
+    total = sum(len(items) for _, items in counted)
+    # A part that could not be compared is not an unchanged part (AGE-3184 self-review).
+    partial = len(counted) < len(PLAIN_SECTIONS)
+    if not counted:
+        return ('<section class="task"><h2>Could not compare</h2><p>We could not compare this update with the last one.'
+                '</p></section>')
+    if not total:
+        return ('<section class="task"><h2>Nothing new</h2><p>%s</p></section>'
+                % ("No changes in the parts we could compare. Some parts were not compared." if partial else
+                   "No changes since the last records update."))
+    first = next((row["agency_id"] for kind, row in _items(result["register"]) if row.get("agency_id") is not None),
+                 None) if not isinstance(result["register"], str) else None
+    button = "" if first is None else '<a class="task-primary" href="/agency?agency=%s">Open %s</a>' % (
+        esc(urllib.parse.quote(first, safe="")), esc(console_layout.words(first) or first))
+    return '<section class="task"><h2>Since the last update</h2><p>%d change%s to check.%s</p>%s</section>' % (
+        total, "" if total == 1 else "s", " Some parts were not compared." if partial else "", button)
+
+
+def render_pair(result, sides, numbers=None):
+    """The page body for one admitted pair; sides = ((dir, run_id, time text) older, newer); numbers: _numbers()."""
+    (_, old_id, old_time), (_, new_id, new_time) = sides
+    out = ["<h1>What changed</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE), _task(result)]
+    broken = [label for name, label in PLAIN_SECTIONS if isinstance(result[name], str)]
+    if broken:
+        out.append('<p role="status" class="diag">Not compared this time: %s.</p>' % esc(", ".join(broken)))
+    quiet = [label for name, label in PLAIN_SECTIONS if not isinstance(result[name], str) and not _items(result[name])]
+    out.append('<section class="task-list changes" aria-label="Changes">')
+    for name, label in PLAIN_SECTIONS:
+        items = [] if isinstance(result[name], str) else _items(result[name])
+        if not items:
+            continue
+        out.append('<details%s><summary>%s: %d</summary><ul>%s</ul><details class="tech"><summary>Technical details'
+                   '</summary><ul>%s</ul></details></details>' % (
+                       " open" if name == "register" else "", esc(label), len(items),
+                       "".join("<li>%s</li>" % _plain(name, kind, row, numbers) for kind, row in items),
+                       "".join("<li>%s %s</li>" % (TECH_KIND[kind], _rows(name, kind, row)) for kind, row in items)))
+    if quiet:
+        out.append("<p>No changes to: %s.</p>" % esc(", ".join(quiet)))
+    out.append("</section>")
+    counts = "".join("<li>%s: %s</li>" % (esc(label), esc(result[name]) if isinstance(result[name], str)
+                                          else len(result[name][kind])) for name, kind, label in COUNTS)
+    out.append(console_layout.run_details(
+        "<p>Current run %s (%s). Previous run %s (%s).</p><p>Private; identities only, compared by run id.</p>"
+        "<ul>%s</ul>" % (esc(new_id), esc(new_time), esc(old_id), esc(old_time), counts)))
+    return "".join(out)
 
 
 COUNTS = (("facts", "added", "New statements"), ("facts", "removed", "Statements no longer present"),
@@ -178,50 +324,36 @@ COUNTS = (("facts", "added", "New statements"), ("facts", "removed", "Statements
           ("proposals", "removed", "Gap proposals removed"))
 
 
-def render_pair(result, sides):
-    """The page body for one admitted pair; sides = ((dir, run_id, time text) older, newer)."""
-    (_, old_id, old_time), (_, new_id, new_time) = sides
-    out = ["<h1>What changed</h1><p>Read-only. Private; identities only, compared by run id. A difference is a lead to check, not a finding.</p>",
-           "<p>Current run %s (%s). Previous run %s (%s).</p>" % (esc(new_id), esc(new_time), esc(old_id), esc(old_time)),
-           "<h2>Counts</h2><ul>"]
-    for name, kind, label in COUNTS:
-        section = result[name]
-        out.append("<li>%s: %s</li>" % (esc(label), esc(section) if isinstance(section, str) else len(section[kind])))
-    out.append("</ul>")
-    for name, label in SECTIONS:
-        section = result[name]
-        out.append("<h2>%s</h2>" % esc(label))
-        if isinstance(section, str):
-            out.append('<p role="status" class="diag">%s</p>' % esc(section))
-            continue
-        # current-side additions and transitions first, then what only the previous run had
-        items = [(kind, row) for kind in ("added", "changed", "removed") for row in section.get(kind, ())]
-        out.append("<ul>%s</ul>" % "".join("<li>%s %s</li>" % (
-            {"added": "New", "changed": "Changed", "removed": "Previous run only"}[kind], _rows(name, kind, row)) for kind, row in items)
-            if items else "<p>no changes</p>")
-    return "".join(out)
+def _not_compared(sentence, technical):
+    """A plain sentence for G; the code and the old wording stay in the technical box."""
+    return ('<h1>What changed</h1><p class="purpose">%s</p><section class="task"><h2>Nothing to compare</h2><p>%s</p>'
+            '</section><details class="tech"><summary>Technical details</summary><p>%s</p></details>' % (
+                esc(PURPOSE), esc(sentence), esc(technical)))
 
 
 def build(handler):
     """(status, body html) for the page; never raises."""
-    head = "<h1>What changed</h1>"
     try:
         sides = _hosted(handler) if handler.pin is not None else _live(handler)
         if sides is None:
-            return 200, head + '<p role="status">%s.</p>' % esc(FIRST if handler.pin is not None else FIRST_LIVE)
+            return 200, _not_compared("This is the first records update, so there is nothing to compare yet.",
+                                      (FIRST if handler.pin is not None else FIRST_LIVE) + ".")
         try:
             result = changes.diff(sides[0][0], sides[1][0])
         except changes.ChangesError as error:
-            return 200, head + '<p role="status" class="diag">Changes: unavailable: %s. %s</p>' % (
-                esc(error.code), esc(DIAG.get(error.code, "The two runs could not be compared.")))
-        return 200, render_pair(result, sides)
+            return 200, _not_compared(DIAG_WORDS.get(error.code, "The two records updates could not be compared."),
+                                      "Changes: unavailable: %s. %s" % (
+                                          error.code, DIAG.get(error.code, "The two runs could not be compared.")))
+        return 200, render_pair(result, sides, _numbers(handler))
     except _Unavailable as error:
-        return 200, head + '<p role="status" class="diag">Changes: unavailable: %s. %s</p>' % (esc(error.code), esc(DIAG.get(error.code, "")))
+        return 200, _not_compared(DIAG_WORDS.get(error.code, "The two records updates could not be compared."),
+                                  "Changes: unavailable: %s. %s" % (error.code, DIAG.get(error.code, "")))
 
 
 def serve(handler):
     if handler.path != "/changes":
         return False
     status, body = build(handler)
-    handler._send(status, console_layout.shell("What changed", body, active=NAV[0]))
+    handler._send(status, console_layout.start("What changed", NAV[0], task=True, page_style=STYLE) + body
+                  + console_layout.END + "\n")
     return True

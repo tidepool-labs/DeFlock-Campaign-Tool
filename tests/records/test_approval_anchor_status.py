@@ -25,6 +25,12 @@ SNAPSHOTS = {
 }
 
 
+PLAIN = {"ok": "Your approvals can be checked and take effect.",
+         "unavailable": "Your approvals are saved, but they wait until the approval check works again.",
+         # an old export without the field is not proof the check is broken
+         "unknown": "Not known. This saved copy does not show whether the approval check works."}
+
+
 class FakePinned:
     snapshot = True
 
@@ -89,19 +95,19 @@ class Served(Panel):
             if key != "ok":
                 self.export_with(anchor, run)  # `current` now pins the newer export; the next request follows
             home, settings = self.get("/"), self.get("/settings")
-            self.assertIn(SNAPSHOTS[key], home)
             self.assertIn(SNAPSHOTS[key], settings)
-            self.assertLess(home.index("<h1>Home</h1>"), home.index(SNAPSHOTS[key]))
-            # The overview repeats the wording; the separator identifies the existing rollup.
+            # Home says it in Settings' plain words (AGE-3184), in System; only "approvals wait" also goes on top.
+            self.assertIn('<li id="approval-anchor">Approvals: %s</li>' % PLAIN[key], home)
+            self.assertNotIn(SNAPSHOTS[key], home)
+            wait = '<p role="status" class="approval-wait">%s</p>' % PLAIN["unavailable"]
+            self.assertEqual(wait in home, key == "unavailable")
             rollup = home.index(" need your decision · ")
-            self.assertLess(home.index(SNAPSHOTS[key]), rollup)
+            if key == "unavailable":
+                self.assertLess(home.index("<h1>Home</h1>"), home.index(wait))
+                self.assertLess(home.index(wait), rollup)
             self.assertLess(rollup, home.index('<section id="decide">'))
             self.assertLess(settings.index('<details class="run-details">'), settings.index(SNAPSHOTS[key]))
-            self.assertIn("<h2>Your approvals</h2><p>%s</p>" % {  # the plain line G reads (AGE-3184)
-                "ok": "Your approvals can be checked and take effect.",
-                "unavailable": "Your approvals are saved, but they wait until the approval check works again.",
-                # an old export without the field is not proof the check is broken
-                "unknown": "Not known. This saved copy does not show whether the approval check works."}[key], settings)
+            self.assertIn("<h2>Your approvals</h2><p>%s</p>" % PLAIN[key], settings)  # the plain line G reads (AGE-3184)
             if key == "unknown":
                 self.assertNotIn("wait until the approval check works again", settings)
             for page in (home, settings):
