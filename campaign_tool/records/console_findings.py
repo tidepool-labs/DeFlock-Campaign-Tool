@@ -22,7 +22,7 @@ ROUTES = {"/findings/review/approve": "finding_approve", "/findings/review/rejec
 FIELDS = {"finding_approve": {"csrf_token", "agency", "finding_id", "finding_sha256", "signature"},
           "finding_reject": {"csrf_token", "agency", "finding_id", "finding_sha256", "reason"}}
 HEX64 = re.compile(r"[0-9a-f]{64}")
-REFUSED = "Refused: a finding is reviewed only from a pinned export with a decision journal and an analysis root. Nothing was saved or decided."
+REFUSED = "This copy of the console cannot save finding reviews"
 NOTE = ("The checks below are a model's (F4); only your signature or rejection is the human review. Approve records your pasted "
         "signature and Reject your reason; either is recorded here and applied at the next analysis tick. Nothing is sent or published.")
 

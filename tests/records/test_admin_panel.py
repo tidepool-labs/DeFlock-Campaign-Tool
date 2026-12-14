@@ -775,7 +775,7 @@ class MailboxPanelTests(ServerCase):
             status, headers, page = self.approve(server)
         self.assertEqual((status, calls), (503, ["dir"]))
         self.assertNotIn("location", headers)
-        self.assertIn("Approved, Drafts placement not yet confirmed", page)
+        self.assertIn("Approved. The copy in Drafts is not confirmed yet", page)
         self.assertIn("Nothing was sent.", page)
         self.assertEqual(self.row()["status"], "approved")
         self.assertEqual(len(self.appended), 1)
