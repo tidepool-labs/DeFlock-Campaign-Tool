@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import admin_panel as ap, console_page_comparison as page
+from campaign_tool.records import admin_panel as ap, console_layout as layout, console_page_comparison as page
 from campaign_tool.records.outcomes import comparison as cmp
 from tests.records.test_console_copy import banned_words
 from tests.records.test_console_runs import fetch
@@ -80,6 +80,7 @@ class Comparison(Panel):
         self.assertEqual(len(re.findall(r'href="https?://', html)), 31)
         self.assertEqual(len(re.findall(r'<a href="https://leginfo[^"]*" rel="noreferrer">', html)), 31)
         self.assertEqual(banned_words(html), [])
+        self.assertIn(layout.TASK_STYLE, html)  # the redesigned page keeps the task shell
         filtered = flat(self.live_get("/comparison?status=gap&agency=" + MESA))
         self.assertIn(": 1 gap, 0 matching, 15 not known</li>", filtered)  # full unknown count survives the status filter
         self.assertNotIn(HARBOR, filtered)

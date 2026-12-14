@@ -38,12 +38,13 @@ class ProposalNavigation(unittest.TestCase):
                                          'review_required': True, 'evidence_kind': 'document',
                                          'item_id': 'i-a', 'page': 2}]))
         page = self.page('alpha-pd')
-        self.assertIn('id="proposal-' + P1 + '"', page)
-        self.assertIn('href="#proposal-' + P1 + '">' + P1 + '</a>', page)
-        row = page.split('id="proposal-' + P1 + '"', 1)[1].split('</tr>', 1)[0]
+        self.assertEqual(page.count('id="proposal-' + P1 + '"'), 1)
+        row = page.split('id="proposal-' + P1 + '"', 1)[1].split('</li>', 1)[0]  # the plain line G reads
         self.assertIn('First review question?', row)
-        self.assertIn('review required, not publishable', row)
+        self.assertIn('Not proven: review required.', row)
         self.assertIn(f'href="/page?doc={H1[:12]}&amp;p=2"', row)
+        self.assertNotIn(P1, row)  # the id itself stays in the technical box
+        self.assertIn('review required, not publishable', page.split('class="tech"', 1)[1])
         self.assertIn('id="proposal-' + P1 + '"', self.page())
 
     def test_duplicate_ids_are_text_only_even_after_agency_filtering(self):
