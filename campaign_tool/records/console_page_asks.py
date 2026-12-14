@@ -1,7 +1,7 @@
 """Private, read-only agency correspondence and the cited questions we have already asked."""
 from urllib.parse import parse_qs, quote
 
-from . import ask_gate, ask_ledger as ledger, console_layout
+from . import ask_gate, ask_ledger as ledger, console_layout, meeting_claims
 from .outcomes.reading import esc
 
 PATHS = ("/asks",)
@@ -37,6 +37,8 @@ def _checked(stamp):
 
 
 def _claim(ref, claim):
+    if "finding" not in claim:  # A recorded search of the meetings that found no claim.
+        return "<p>%s</p>" % esc(" · ".join((ref, "No meeting claim found", "Searched through " + claim["date"])))
     return "<p>%s</p>" % esc(" · ".join((ref, claim["date"], claim["source"], claim["locator"],
                                          claim["finding"].capitalize())))
 
@@ -81,7 +83,7 @@ def panel(data, key):
         out.append("<h3>%s · internal only</h3>" % label)
         for name, question in questions.items():
             out.append("<p>%s</p>" % esc(question))
-            for ref, claim in data["strategy"].get("claims", {}).get(key, {}).items():
+            for ref, claim in meeting_claims.registry(data["strategy"], key).items():
                 if name in claim["questions"]:
                     out.append(_claim(ref, claim))
     return "".join(out) + "</section>"
@@ -121,7 +123,7 @@ def assessment(data, row):
                 out.append("<p><strong>%s</strong> %s</p>" % (label, esc(item[field])))
         if item.get("claims"):
             out.append("<strong>Meeting claims this item tests</strong>")
-            claims = data["strategy"].get("claims", {}).get(result["agency"], {})
+            claims = meeting_claims.registry(data["strategy"], result["agency"])
             out.extend(_claim(ref, claims[ref]) for ref in item["claims"] if ref in claims)
         for problem in item.get("problems", []):
             out.append('<p class="diag">%s</p>' % esc(problem))
