@@ -107,9 +107,13 @@ Python (three until AGE-4166; a PR waits for the slowest shard), and each
 `offline (<python>)` check fails unless every full shard
 succeeded (one 4-CPU job took 20–35 minutes and hit its 35-minute timeout);
 on a main push, a `full (3.11, <shard>)` or `full (3.13, <shard>)` job whose
-commit is no longer main's newest when the job starts ends green with a notice
-and no test run (`tools/ci_main_tip.py`, AGE-4166): the newer commit's run holds
-the same changes. Python 3.12 runs on every merge; the nightly run, a dispatch
+commit was followed on main within two minutes ends green with a notice and no
+test run (`tools/ci_main_tip.py`, AGE-4166): one pass of the merge driver merges
+several pull requests seconds apart, and the last commit of that burst holds the
+same changes and runs its own jobs. When the job starts does not count: the 3.13
+jobs start 11 to 44 minutes after the push, and a rule that asked "is this still
+main's newest commit now" left 3.13 unrun on every push of a busy hour.
+Python 3.12 runs on every merge; the nightly run, a dispatch
 and a re-run are never skipped, and an unreadable remote runs the tests. A break
 only 3.11 or 3.13 shows is therefore found on the last merge of a burst, not on
 the one that caused it: read the notices of the runs before a red one;
