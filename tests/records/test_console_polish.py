@@ -11,6 +11,7 @@ from campaign_tool.records import approval_queue as aq, console_calendar as cc, 
 from campaign_tool.records import console_pages
 from tests.records import test_console_snapshot as snapshots
 from tests.records.test_admin_panel import Http, ServerCase, journal, tree_state
+from tests.records.test_console_layout import TASK_SHELL
 from tests.records.test_pipeline_health import report_for
 
 TYPED = '<b>typed</b> & "quoted"'
@@ -89,7 +90,11 @@ class LandmarkAndNavTests(ServerCase):
             body = page.split("<body>", 1)[1]
             self.assertTrue(body.startswith('<a class="skip" href="#content">Skip to content</a><header>'), path)
             self.assertRegex(body, r"<header><p class=\"notice\">PRIVATE[^<]*</p></header>")
-            self.assertRegex(body, r'</header><div class="data-age"[^>]*>Live project data</div>')
+            if path in TASK_SHELL:  # the task shell keeps the same strip inside Run details (AGE-3184)
+                self.assertRegex(body, r'<summary>Run details and caveats</summary><div class="data-age"[^>]*>'
+                                       r'Live project data</div>')
+            else:
+                self.assertRegex(body, r'</header><div class="data-age"[^>]*>Live project data</div>')
             self.assertEqual(body.count('class="data-age"'), 1, path)
             self.assertEqual(page.count("<main"), 1, path)
 
@@ -186,7 +191,7 @@ class DataAgeTests(snapshots.Panel):
         current.symlink_to(target)
         for path in ("/", "/board", "/documents", "/calendar", "/settings", "/next-steps"):
             page = self.get(path)
-            if path == "/board":  # a task-shell page keeps the same stamp inside Run details (AGE-3184)
+            if path in TASK_SHELL:  # a task-shell page keeps the same stamp inside Run details (AGE-3184)
                 self.assertEqual(page.count('class="data-age"'), 1)
                 self.assertIn("<summary>Run details and caveats</summary>" + strip, page)
                 continue
