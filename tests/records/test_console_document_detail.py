@@ -13,6 +13,7 @@ import threading
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 from campaign_tool.records import admin_panel as ap, console_export, console_page_document as doc
 from tests.records.test_console_copy import banned_words, visible_text
@@ -94,6 +95,38 @@ class DocumentPlainWords(unittest.TestCase):
         self.assertIn("It does not answer any of our questions that we know of.", shown)
         self.assertNotIn("Findings that cite it", visible_text("".join(
             doc._plain([], meta, [], None, "Unknown", None, "", [], [], None, False))))  # no analysis on this console
+
+    # RETURN #2297: a review list cut short in the export, or one that could not be read, is not an empty list. For a
+    # scanned document whose pages are not checked yet G is told so and keeps the one button; a native one gets neither.
+    def test_cut_short_or_unreadable_review_list_keeps_the_check_button(self):
+        meta = {("alpha-pd", "R-1", "x", "records"): None}
+        button = '<a class="task-primary" href="/ocr-review">Check scanned pages</a>'
+        for ocr, note, sentence in (
+                ([], doc.TRUNCATED, "Only some scanned pages are listed here, so there may be more to check."),
+                ([(1, "80 or above", "Confirmed")], doc.TRUNCATED,
+                 "Only some scanned pages are listed here, so there may be more to check."),
+                (None, doc.UNREADABLE, "We could not read which scanned pages still need checking.")):
+            with self.subTest(ocr=ocr, note=note):
+                body = "".join(doc._plain([], meta, [], "ocr_unreviewed", TEXT_ROUTE, ocr, note, [], [], None, False))
+                shown = visible_text(body)
+                self.assertIn("Its scanned text is not checked yet", shown)
+                self.assertIn(sentence, shown)
+                self.assertEqual(body.count(button), 1)
+                self.assertEqual(banned_words(body), [])
+        native = "".join(doc._plain([], meta, [], "text_reviewed", "Native", [], doc.TRUNCATED, [], [], None, False))
+        self.assertNotIn("task-primary", native)
+        self.assertNotIn("scanned pages", visible_text(native))
+        # Served: the review list cannot be read, so the page says so, keeps the button and the technical note.
+        with mock.patch.object(doc, "_live_ocr_rows", side_effect=OSError("unreadable")):
+            status, page = self.get("/document?id=" + H1[:12])
+        self.assertEqual(status, 200)
+        self.assertIn("We could not read which scanned pages still need checking.", visible_text(page))
+        self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), ["/ocr-review"])
+        self.assertIn(doc.UNREADABLE, page.split('<details class="tech">', 1)[1])
+        self.assertEqual(banned_words(page), [])
+
+
+TEXT_ROUTE = doc.TEXT_ROUTES["ocr_unreviewed"]
 
 
 if __name__ == "__main__":
