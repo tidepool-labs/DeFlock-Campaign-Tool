@@ -68,7 +68,7 @@ class HomeNeverReadsAllClear(unittest.TestCase):
             page = home.render_home(home.load(project, RUN, now=NOW), "")
         self.assertIn("Some information could not be loaded", page)
         self.assertIn("unknown due in the next 7 days", page)
-        self.assertIn("Next 7 days: unknown", page)
+        self.assertIn("Next 7 days: not known", page)
         for all_clear in ("Nothing due in the next 7 days", "No requests waiting on agencies", "No agency events recorded"):
             self.assertNotIn(all_clear, page)
         for raw in ("(missing)", "(board_unreadable)", "(no_response_items)", "(timeline)"):

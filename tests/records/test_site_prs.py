@@ -80,7 +80,7 @@ class Importer(Base):
         self.assertEqual(model["state"], "ok")
         self.assertEqual(model["prs"], rows)
         self.assertLessEqual(dest.stat().st_size, site_prs.MAX_BYTES)
-        self.assertIn("50 captured open drafts", site_prs.home_card(model))
+        self.assertIn("50 waiting for your approval on GitHub", site_prs.home_card(model))
         page = site_prs.render(model, NOW)
         self.assertIn("界" * site_prs.MAX_TEXT, page)
         self.assertIn("This list stops at 50, so there may be more on GitHub.", page)  # a full capture may be cut off
