@@ -20,4 +20,10 @@ missing, stale, symlinked or wrong-schema source is named as unavailable rather 
 | findings and gap proposals (quote, page, policy section, confidence, review state), high confidence first | `outcomes/gap-proposals.json` |
 
 Agencies, requests and the playbook are data from those files. Material not linked to any agency is shown in its own
-section.
+section, only when there is some.
+
+On the page (AGE-3184, plain words): the task box counts documents and offices and, while a scanned document waits for
+a check, offers one button, Check scanned pages (`/ocr-review`). Each office is one folded block (open when it is the
+only one) with plain lines; the tables above, the raw office key and every code stay in its Technical details box,
+and the run id in Run details. Requests are named by number within each office ("for request 1"); Technical
+details maps each number to its reference code, which the page never shows outside that box.
