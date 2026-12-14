@@ -1,6 +1,5 @@
 """DFGL-12: records backup-check through the real CLI on sets made by records backup (DFGL-12A)."""
 import json
-import os
 import shutil
 import sqlite3
 import subprocess

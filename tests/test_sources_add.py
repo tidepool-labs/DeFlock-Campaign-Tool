@@ -1,7 +1,6 @@
 """`sources add`: register one ingested record in content/sources.json (synthetic campaign only)."""
 import hashlib
 import json
-import os
 import shutil
 import sqlite3
 import subprocess
