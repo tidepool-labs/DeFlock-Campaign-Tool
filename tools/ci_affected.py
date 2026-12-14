@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -182,19 +183,27 @@ def finalizer_leaks():
     moment: the leak is in that test or an earlier one of the same process. One collection when the block ends makes
     the count independent of when the collector ran. What is still referenced then (a module global) is finalized at
     interpreter shutdown, after the verdict, and is not counted.
+    For the same reason such a warning is written to the stream that was sys.stderr when the block began (the run's
+    log), not to the one in place when the collector ran: a test that captures stderr would get the text of an earlier
+    test's leak in its capture and fail in its place. Any other exception in a finalizer is printed as before.
     """
-    found, previous, was = [], sys.unraisablehook, RUNNING[0]
+    found, previous, was, log = [], sys.unraisablehook, RUNNING[0], sys.stderr
     # A selector test can run a shard inside this interpreter: its block counts its own leaks and the outer one does
     # not. The outer block is the CI run itself, this file started as a script, so another module object than the one
     # the test imported: the printer travels on the hook, where both copies find it.
     show = getattr(previous, 'finalizer_leaks_printer', previous)
 
     def hook(unraisable):
-        if (isinstance(unraisable.exc_value, ResourceWarning)
-                and not str(unraisable.exc_value).startswith(MAIN_ONLY_LEAK)):
+        if not isinstance(unraisable.exc_value, ResourceWarning):
+            return show(unraisable)
+        if not str(unraisable.exc_value).startswith(MAIN_ONLY_LEAK):
             text = ' '.join(str(unraisable.exc_value).split())  # one line: it goes into a record and an ::error:: line
             found.append(f'ResourceWarning in a finalizer while {RUNNING[0]} ran: {text}'[:240])
-        show(unraisable)
+        # Python's own wording, without putting sys.stderr aside for it: another thread may be writing there.
+        where = '' if unraisable.object is None else f' {unraisable.object!r}'
+        lines = traceback.format_exception(unraisable.exc_type, unraisable.exc_value, unraisable.exc_traceback)
+        log.write(f'{unraisable.err_msg or "Exception ignored in"}:{where}\n{"".join(lines)}')
+        log.flush()
 
     hook.finalizer_leaks_printer = show
     sys.unraisablehook = hook

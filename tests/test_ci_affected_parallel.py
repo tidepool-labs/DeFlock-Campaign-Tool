@@ -17,6 +17,15 @@ from tools import ci_affected
 
 HEAD = 'import gc, os, signal, sys, unittest\n\n\nclass Case(unittest.TestCase):\n'
 GREEN = HEAD + '    def test_a(self):\n        pass\n\n    def test_b(self):\n        pass\n'
+QUIET = ('import contextlib, io, sqlite3\n' + HEAD
+         + '    def test_a_leaves(self):\n        gc.disable()\n        box = [%s]\n        box.append(box)\n\n'
+         '    def test_b_captures(self):\n        seen = io.StringIO()\n'
+         '        with contextlib.redirect_stderr(seen):\n            gc.collect()\n'
+         '        self.assertEqual(seen.getvalue(), "")\n\n'
+         '    def test_c_other(self):\n        class Loud:\n            def __del__(self):\n'
+         '                raise ValueError("not a leak")\n        seen = io.StringIO()\n'
+         '        with contextlib.redirect_stderr(seen):\n            Loud()\n'
+         '        self.assertIn("ValueError: not a leak", seen.getvalue())\n')
 BODIES = {
     'fail': HEAD + '    def test_bad(self):\n        self.fail("synthetic failure")\n',
     'skip': HEAD + '    def test_skip(self):\n        self.skipTest("n/a")\n',
@@ -36,6 +45,10 @@ BODIES = {
     # Another exception a finalizer cannot raise; not a leak.
     'del': HEAD + '    def test_del(self):\n        class Loud:\n            def __del__(self):\n'
            '                raise ValueError("not a leak")\n        Loud()\n',
+    # Child only (the collector is off): test_a leaves garbage, test_b collects it while it captures stderr and
+    # expects silence, test_c expects another finalizer exception in its own capture.
+    'quietfile': QUIET % 'open(__file__)',
+    'quietdb': QUIET % 'sqlite3.connect(":memory:")',  # warned about by Python 3.13 and later only
     # Exits 0 silently, but only in a child given this synthetic package (never in the loading parent).
     'exit0': 'import os, sys\nif any(a.startswith(__name__.split(".")[0] + ".") for a in sys.argv):\n    os._exit(0)\n'
              + GREEN,
@@ -168,6 +181,7 @@ class ParallelShardTest(unittest.TestCase):
             code, text, _ = self.shard(['green', 'drop'], 1)
             self.assertEqual(code, 1, text)
             self.assertIn('::error::' + leak % 1, text)
+            self.assertIn('\nResourceWarning: unclosed file', text)  # written where this run's output went
             code, text, _ = self.shard(['drop', 'green'], 1)  # the other order: the leaking test is named, not the last
             self.assertEqual(code, 1, text)
             self.assertIn('::error::' + leak % 0, text)
@@ -186,6 +200,24 @@ class ParallelShardTest(unittest.TestCase):
         self.assertEqual((code, 'ResourceWarning: unclosed database' in text), (0, sys.version_info >= (3, 13)), text)
         code, text, _ = self.shard(['green', 'del'], 2)  # any other exception in a finalizer is printed, as before
         self.assertEqual((code, 'ValueError: not a leak' in text), (0, True), text)
+
+    def test_a_finalizer_warning_goes_to_the_log_not_into_a_later_tests_capture(self):
+        # Contract: garbage an earlier test left is finalized whenever the collector runs, so its warning belongs to
+        # the run's log. A later test that captures stderr sees nothing of it and keeps its own verdict; any other
+        # exception in a finalizer still reaches the capture. Bug caught: main runs 49310305229 and 49320544504,
+        # 'full (3.13, 2)': a connection another module left open was finalized inside a test comparing its
+        # captured stderr, the warning was printed into that capture and the test failed on Python 3.13 only.
+        victim = self.package + '.test_1_%s.Case.test_b_captures'
+        code, text, summary = self.shard(['green', 'quietfile'], 2)
+        self.assertEqual((code, summary['expected'], summary['ran']), (1, 5, 5), text)
+        # The leak is still red and named; the capturing test is not among the failures.
+        self.assertRegex(text, r'::error::chunk \d: exit 1, ok false; failed: ResourceWarning in a finalizer while '
+                         + re.escape(victim % 'quietfile') + ' ran: unclosed file')
+        self.assertRegex(text, r'CI_CHUNK_RESULT \{"errors": 0, .*"failures": 0, "ok": false, "ran": 3, ')
+        self.assertRegex(text, r'Exception ignored .*<_io\.FileIO .*\n(.*\n)*?ResourceWarning: unclosed file .*\nok\n')
+        code, text, summary = self.shard(['green', 'quietdb'], 2)
+        self.assertEqual((code, summary['ran'], 'ResourceWarning: unclosed database' in text),
+                         (0, 5, sys.version_info >= (3, 13)), text)
 
     def test_skips_count_and_stay_green(self):
         code, text, summary = self.shard(['green', 'skip'], 2)
