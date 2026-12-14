@@ -252,7 +252,11 @@ class ModuleSuite(unittest.TestSuite):
 # (run 41399248333, shard 0: tearDownModule A6).
 # tests.records.test_host_check: NoMutation.test_real_host_class_runs_only_fixed_readonly_commands snapshots the whole
 # repo and saw a sibling chunk's build/outcome-comparison/ writes (PR #1035, 'affected (4)', head 25b3b925).
-SERIAL = frozenset({'tests.test_fa21_report_finite', 'tests.test_fa24_notice_href', 'tests.records.test_host_check'})
+# tests.records.test_fa97: its whole-repo copy lost a sibling chunk's scratch directory in the middle of the copy
+# (run 49179822137, 'full (3.12, 3)'; run 48690400519, 'full (3.12, 0)' and 'full (3.11, 0)': shutil.Error,
+# No such file or directory: <checkout>/tmp????????).
+SERIAL = frozenset({'tests.test_fa21_report_finite', 'tests.test_fa24_notice_href', 'tests.records.test_host_check',
+                    'tests.records.test_fa97'})
 RESULT = 'CI_CHUNK_RESULT '
 
 
