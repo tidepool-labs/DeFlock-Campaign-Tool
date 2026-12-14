@@ -37,9 +37,10 @@ lines, the source address, the attachment hash, the file section, a received ite
 id and the address-check code sit in the box's closed Technical details.
 Source text is escaped; no original hash, date or verification
 is invented. The complete draft body remains available at the existing size cap.
-**Leave pending** and **Next** follow sorted stable pending ids (wrapping to the
+**Skip for now** and **Next draft** follow sorted stable pending ids (wrapping to the
 first remaining id). They are GET navigation only: no decision, snooze, deletion
 or bulk action. Rejection changes only that row and leaves others reachable.
+**All drafts** returns Home.
 
 ## Per-ask machine reading (FLK-REC-8)
 
@@ -287,11 +288,16 @@ residue warnings and body-header line warnings. Attachment names are evidence
 metadata, not a promise that placement attaches files. Unknown headers stay Unknown.
 The reason and evidence limits are escaped text, never document-provided links.
 
-**Save edit** returns to this page with the journal's edit history, actor/time,
-SHA-256 hashes and bounded unified diff. **Reject with reason** records the reason;
-**Approve** requires the existing detached signature over the exact current payload.
+**Save edit** returns to this page. **Changes to this draft** says, in words, how many
+times it changed, who changed it and when, and lists each removed and added line; the
+SHA-256 fingerprints, version numbers and the bounded unified diff stay in its closed
+**Technical details** box. **Turn down** (with "Why not?") records the reason;
+**Approve** requires the existing detached signature over the exact current payload,
+which is shown whole in the closed **Text to sign** box with the signing command.
 A signature from before an edit is refused. No key is held here and approval does
 not send or publish. Approved/rejected drafts have a read-only body and no forms.
+Raw address and sender notes, the approval's project, update time, version and
+signature fingerprint also sit in closed **Technical details** boxes (AGE-3184).
 **Back** returns Home. These forms use the existing decision routes and CSRF/Origin
 checks; only the literal `return=review` adds a new success redirect. Static
 `--render` output is unchanged and includes no editor.
@@ -438,10 +444,14 @@ existing project journal and immediate timeline refresh remain unchanged.
 ## Navigation
 
 Every console page shares a plain left navigation: Home, Approvals, Agencies,
-Calendar, Timeline and Library. The small More line retains Dashboard, Oversight,
+Calendar, Timeline and Library. The small More line retains Oversight,
 Public updates, Packets, and Drafts and next steps. On narrow screens the nav
 stacks above the page; overdue notices are bold red (on our records, not a legal finding).
 A short phone guide to every page, its sources, buttons and options is in [RECORDS-CONSOLE-PAGES.md](RECORDS-CONSOLE-PAGES.md). More: Changes (`GET /changes`) shows what is new in the selected run against the newest older installed export (or, live, the previous settled run), read-only. It opens on one count of changes with one "Open <agency>" button for the first agency whose request changed, then one collapsed box per section in plain words (Requests, Documents received, Statements in the records, Policy checks, Suggested follow-ups) with the raw rows under Technical details; a request is named by its number on that agency's page ("a request" when that page does not list it); run ids, times and counts sit under Run details.
+
+The old all-in-one `GET /dashboard` is retired from the navigation (AGE-3184 audit). It still answers 200 for old
+links, forms and `records e2e`: one box with one button to Home, and the old view folded whole, byte for byte, under
+Technical details for debugging. The static `--render` file keeps the old layout.
 
 ## Jobs
 

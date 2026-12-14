@@ -1,5 +1,6 @@
 """Private page viewer: one cited page's checked source text at GET /page?doc=<12 hex>&p=N (DF2307-08)."""
 import re
+from datetime import date
 from urllib.parse import parse_qsl
 
 from . import console_documents as cd, console_layout
@@ -44,22 +45,75 @@ def _query(path):
         return None
 
 
+# ---- plain words for G (AGE-3184) ---------------------------------------------------------------------------
+PURPOSE = "The text of one page our notes quote, so you can check the quote against it. Nothing here is public."
+STATE_HEAD = {"not_applicable": "Its text came straight from the file", "pending": "Its scanned text is not checked yet",
+              "confirmed": "Its scanned text was checked", "rejected": "Its scanned text was rejected, so do not rely on it",
+              "model_corrected": "The model corrected its scanned text. This is the text the analysis reads."}
+QUALITY = {"below_80": "hard to read", "at_least_80": "easy to read", "not_recorded": "reading quality not known"}
+MISSING = {"page_bytes": "The page is too large to copy to this console.",
+           "page_count": "Too many pages were quoted to copy them all to this console.",
+           "total_bytes": "The quoted pages together are too large to copy to this console."}
+QUOTE_KINDS = {"fact": "A fact", "gap": "A possible gap", "deadline": "A deadline"}
+STYLE = """
+.facts{padding-left:1.1rem}.facts li{margin:.4rem 0}main>pre{background:var(--card);border:1px solid var(--line);
+    border-radius:.5rem;padding:.75rem}.tech{font-size:.9rem;color:var(--muted)}
+"""
+
+
+def _quote_label(label):
+    try:
+        day = date.fromisoformat(label)
+        return "%s %d, %d" % (day.strftime("%b"), day.day, day.year)
+    except (TypeError, ValueError):
+        return console_layout.words(label)
+
+
+def _plain(prefix, page, row, omitted):
+    esc = console_layout.esc
+    office = cd._name(None if row is None or _label(row["agency"]) == "Unknown" else row["agency"])
+    out = ["<h1>Page %d of a document from %s</h1>" % (page, esc(office)) if row is not None else
+           "<h1>Page %d of a document</h1>" % page,
+           '<p class="purpose">%s</p><p><a href="/document?id=%s">Back to this document</a> '
+           '<a href="/documents">Back to documents</a></p>' % (esc(PURPOSE), prefix)]
+    if row is None:
+        out.append('<section class="task"><h2>This page\'s text is not shown here</h2><p>%s</p></section>'
+                   % esc(MISSING[omitted]))
+        return out
+    pending = row["route"] == "ocr" and row["review_state"] == "pending"
+    day = cd._day(row["received_at"])
+    facts = ["Received " + day if day else "Date received not known"]
+    if row["route"] == "ocr" and row["confidence_band"] in QUALITY:
+        facts.append(QUALITY[row["confidence_band"]])
+    out.append('<section class="task"><h2>%s</h2><p>%s.</p>%s</section>' % (
+        esc(STATE_HEAD[row["review_state"]] if row["route"] == "ocr" or row["review_state"] != "not_applicable"
+            else STATE_HEAD["not_applicable"]), esc(" · ".join(facts)),
+        '<a class="task-primary" href="/ocr-review">Check scanned pages</a>' if pending else ""))
+    out.append('<h2>Page text</h2><pre>%s</pre>' % esc(_clean(row["text"])))
+    if row["citations"]:
+        out.append('<h2>What quotes it</h2><ul class="facts">%s</ul>' % "".join(
+            "<li>%s: %s</li>" % (QUOTE_KINDS[c["kind"]], esc(_quote_label(_label(c["label"], SHORT))))
+            for c in row["citations"]))
+    return out
+
+
 def _render(prefix, page, row, omitted):
     esc = console_layout.esc
-    out = [f"<h1>{BANNER}</h1>", f"<h2>Document {prefix}, page {page}</h2>",
-           f'<p><a href="/document?id={prefix}">Back to this document</a> '
-           '<a href="/documents">Back to documents</a></p>']
+    # Technical details: the page as it read before AGE-3184, unchanged apart from the heading levels.
+    tech = [f"<p>{BANNER}</p>", f"<p>Document {prefix}, page {page}</p>"]
     if row is None:
-        out.append(f"<p>This page's text is not in the console export: {REASONS[omitted]}.</p>")
+        tech.append(f"<p>This page's text is not in the console export: {REASONS[omitted]}.</p>")
     else:
         meta = (("Agency", _label(row["agency"])), ("Received (Pacific)", _received(row["received_at"])),
                 ("Text route", ROUTES[row["route"]]), ("OCR confidence", BANDS[row["confidence_band"]]),
                 ("Review state", REVIEWS[row["review_state"]]))
-        out.append("<dl>" + "".join(f"<dt>{name}</dt><dd>{esc(value)}</dd>" for name, value in meta) + "</dl>")
-        out.append("<h3>Page text</h3><pre>%s</pre>" % esc(_clean(row["text"])))
-        out.append("<h3>Cited by</h3><ul>" + "".join(
+        tech.append("<dl>" + "".join(f"<dt>{name}</dt><dd>{esc(value)}</dd>" for name, value in meta) + "</dl>")
+        tech.append("<h3>Cited by</h3><ul>" + "".join(
             "<li>%s: %s</li>" % (KINDS[c["kind"]], esc(_label(c["label"], SHORT))) for c in row["citations"]) + "</ul>")
-    return console_layout.shell("Cited page", "\n".join(out), active="Library")
+    body = _plain(prefix, page, row, omitted)
+    body.append('<details class="tech"><summary>Technical details</summary>%s</details>' % "\n".join(tech))
+    return (console_layout.start("Cited page", "Documents", page_style=STYLE, task=True) + "\n".join(body) + "\n" +
+            console_layout.run_details("") + console_layout.END + "\n")
 
 
 def serve(handler):

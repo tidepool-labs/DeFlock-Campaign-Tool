@@ -8,7 +8,7 @@ from . import approval_queue, console_followups, console_journal, console_layout
 from .outcomes.reading import esc
 from . import ask_gate, ask_ledger, denial_log, denial_reply_check, followup_clock
 
-READ_ONLY = "Read-only export: decisions are unavailable here."
+READ_ONLY = "This copy of the console is read-only. Decide on the main console."
 EDITOR_STYLE = """
 main a.draft-editor-link{display:inline-flex;align-items:center;min-height:44px;padding:.5rem .85rem;
     border-radius:.6rem;background:var(--ink);color:var(--cream);font-weight:650;text-decoration:none}
@@ -130,6 +130,7 @@ def correspondence_subtitle(row, model, today, agency):
 RESIDUE = {"edit_placeholder": "[EDIT ME] placeholder left", "draft_heading": "Draft heading left",
            "draft_banner": "Draft banner left", "reviewer_notes": "Notes for the reviewer left",
            "before_sending": "BEFORE SENDING instructions left", "draft_footer": "Template footer left"}
+NOT_SENT = {"not_configured": "Sending is not set up on this console."}
 
 
 def approval_label(row, switches):
@@ -139,8 +140,11 @@ def approval_label(row, switches):
         return "Approve (records the decision only; nothing is posted or sent)"
     if switches["can_send"]:
         return "Approve and send"
+    # AGE-3184: the button says what happens and why it is not sent, in words (the console's own start-up option
+    # is not named).
     reason = switches["reason"]
-    return "Approve - sending is off (%s). This marks it Approved, not sent." % mail_send.REASONS.get(reason, reason)
+    why = NOT_SENT.get(reason) or mail_send.REASONS.get(reason, reason)
+    return "Approve. It is not sent. %s" % why
 
 
 def approval_status(project, row, switches, source=None, delivery_block=None):
@@ -175,36 +179,83 @@ def approval_status(project, row, switches, source=None, delivery_block=None):
     return esc("Approved, not sent. Sending is off: %s." % mail_send.REASONS.get(reason, reason))
 
 
+def _tech(pairs):
+    """A closed Technical details box (AGE-3184): codes and ids kept for checking, out of the words G reads."""
+    rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in pairs if v not in (None, ""))
+    return '<details class="tech"><summary>Technical details</summary><dl>%s</dl></details>' % rows if rows else ""
+
+
+def _who(actor):
+    """A person or agent name in words; an email address is shown as it is."""
+    text = str(actor or "")
+    return text if "@" in text else console_layout.words(text) or "Unknown"
+
+
+def _at(stamp):
+    """An ISO time in Pacific words ("Dec 13, 2026, 7:03 PM"); anything else is shown as given."""
+    try:
+        moment = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        if moment.tzinfo is None:
+            raise ValueError("missing timezone")
+        local = moment.astimezone(ZoneInfo(mail_send.TZ))
+    except (ValueError, TypeError, OverflowError):
+        return str(stamp)
+    return "%s %d, %d, %d:%s %s" % (local.strftime("%b"), local.day, local.year, local.hour % 12 or 12,
+                                     local.strftime("%M"), "AM" if local.hour < 12 else "PM")
+
+
+def _changes(diff):
+    """The edit comparison in words: each removed and added line of the draft, never the comparison's own markers.
+
+    Only the first two lines are file headers ("--- original", "+++ revision N"); a draft line that itself begins
+    "-- " or "++ " reads "--- " or "+++ " once marked as removed or added, so it is a change, not a header."""
+    notes = {"\\ No newline at end of file": " (no line break at the end)"}
+    items = []
+    for number, line in enumerate(diff):
+        if (number < 2 and line.startswith(("--- ", "+++ "))) or line.startswith("@@"):
+            continue
+        if line.startswith("\\ ") and items:
+            items[-1][1] += notes.get(line, " (line ending: %s)" % line.partition(": ")[2] if ": " in line else "")
+        elif line[:1] in ("-", "+"):
+            items.append(["Removed" if line[0] == "-" else "Added", line[1:]])
+    if not items:
+        return ""
+    return '<ul class="changes">%s</ul>' % "".join(
+        "<li><strong>%s:</strong> %s</li>" % (kind, esc(text)) for kind, text in items)
+
+
 def export_note(pin):
-    """Age of this exact snapshot, not the historical run's as-of date."""
+    """Age of this exact snapshot, not the historical run's as-of date, in plain words (AGE-3184)."""
+    from .console_data_age import _ago, _when
+
+    # A key trusted when the records were updated may since have been withdrawn without any new approval or send,
+    # so "signature checked" on this page is history, never proof the key is trusted now.
+    since = ("It does not show whether this draft was approved or sent since. A signature checked then may no "
+             "longer be trusted now.")
     now = datetime.now(timezone.utc)
     try:
         stamp = datetime.fromisoformat(pin.exported_at.replace("Z", "+00:00"))
         if stamp.tzinfo is None:
             raise ValueError("missing timezone")
-        seconds = (now - stamp).total_seconds()
-        if seconds < 0:
-            age = "clock skew: export timestamp is in the future; refresh needed"
-        else:
-            minutes = int(seconds // 60)
-            age = "%d days, %d hours, %d minutes old" % (minutes // 1440, minutes // 60 % 24, minutes % 60)
+        if stamp > now:
+            raise ValueError("clock skew")
+        when = "%s (%s)" % (_when(stamp), _ago(now - stamp))
     except (ValueError, TypeError, AttributeError, OverflowError):
-        age = "age unknown; refresh needed"
-    return "<p>Snapshot export %s — %s. Status is as of export; not proof of current trust or delivery.</p>" % (
-        esc(pin.exported_at), esc(age))
+        return ("<p>When these records were last updated is not known, so this page may be out of date. "
+                "%s</p>" % since)
+    return "<p>This page shows the records as of %s. %s</p>" % (esc(when), since)
 
 
 def recovery_note(marker):
     if marker == "unavailable":
-        text = "Approval verification unavailable; this is not a final signature refusal."
+        text = "We cannot check this approval right now. It has not been turned down."
     elif marker == "untrusted":
-        text = ("Approval recorded but not verified under the live project's trust at this read/export; "
-                "the signing key may no longer be trusted.")
+        text = "Your approval is saved, but the key that signed it may no longer be trusted here."
     else:
-        text = "Approval recorded but unverified; decisions are withheld."
-    return "<p role=\"status\">%s Restoring the same trust may restore the old decision without an edit. " \
-           "To deliberately revise: Edit, save, wait for a fresh export, review, then Approve with a current key. " \
-           "A second Approve or Reject cannot replace the recorded approval.</p>" % esc(text)
+        text = "Your approval is saved but not checked yet, so no decision can be made here."
+    return "<p role=\"status\">%s If the same key is trusted again, the approval may come back without an edit. " \
+           "To change the draft instead: edit it, save, wait for the next records update, check it, then approve " \
+           "with a current key. Approving or turning it down again cannot replace the saved approval.</p>" % esc(text)
 
 
 def delivery_context(source, row):
@@ -407,7 +458,7 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
                            "The signature ties this message to that request only, from the next run on. Nothing is sent or published.</p>")
                 out.append(ap._form("/approvals/approve", token, row["id"], "",
                                     '<input type="hidden" name="choice" value="%s">' % esc(choice) +
-                                    '<label for="signature">Detached SSH signature</label>'
+                                    '<label for="signature">Your signature over the text above</label>'
                                     '<textarea id="signature" name="signature" required>%s</textarea>' % esc(
                                         typed if field_name == "signature" else ""),
                                     "Approve: tie to the chosen request", back="review"))
@@ -433,7 +484,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     source = source or console_snapshot.LiveSource(project)
     prior = source.ask_history() if row["kind"] in MAIL_KINDS else None
     office, name = ask_ledger.display_office(prior, row)
-    title = "Review: %s for %s / %s" % (row["kind"].replace("-", " "), name or office, row["request_id"])
+    title = "%s for %s" % (console_layout.words(row["kind"]), name or console_layout.words(office))
     simple = row["kind"] == approval_queue.CORRESPONDENCE and review_model is not None and today is not None
     if simple:
         timeline_row = dict(row, agency_id=office)
@@ -480,7 +531,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                        '<p>Approval is for Drafts placement only. Nothing is sent; you send from Drafts.</p></form>' %
                        (esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"])))
         elif decisions and not click_available:
-            out.append('<p>Access sign-in is required to approve with one click.</p>')
+            out.append('<p>Sign in first to approve with one tap.</p>')
         out.append('<details%s><summary>Review notes and other actions</summary>' %
                    (" open" if pending and not decisions else ""))
     in_queue = queue_header is not None
@@ -496,35 +547,40 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     if unverified:
         out.append(recovery_note(unverified))
     if row["kind"] in draft_templates.REVIEW_COPY_KINDS + draft_templates.NEXT_STEP_KINDS:
-        out.append("<p>Revision changes the copy decision only; it does not undo any prior mail or site use.</p>")
+        out.append("<p>Changing this text changes only this decision. It does not undo any email or website use "
+                   "so far.</p>")
     if delivery:
         out.append("<p>%s</p>" % esc(delivery))
     revise = row["status"] == "approved" and unsent
     editable = live and unsent and (pending or revise)
     if row.get("edit_pending"):
-        out.append('<p role="status">Waiting for edit to apply. Wait for a fresh live-derived export; '
-                   'live approval has not been cleared by this hosted page.</p>')
+        out.append('<p role="status">Waiting for edit to apply. It shows after the next records update. '
+                   'This page has not cleared any approval.</p>')
     if revise or unverified:
-        out.append("<p>Saving appends an edit, retains the original and approval event, clears approval for the new "
-                   "revision, and requires a fresh review and signature. Save, wait for a fresh export, then approve again.</p>")
+        out.append("<p>Saving keeps the original and the earlier approval on record. The changed draft needs a new "
+                   "check and a new approval: save, wait for the next records update, then approve it again.</p>")
     if export is not None and row["status"] == "approved":
+        # AGE-3184: who approved and how, in words; the project, update time, version and signature fingerprint
+        # are kept for checking in a closed Technical details box.
         proof = row.get("approval_evidence") or {}
+        tech = [("Project", export.source_project_id), ("Records update", export.exported_at)]
         if proof.get("click"):
             out.append("<p>Approved for Drafts placement, not sent. Send it yourself from Drafts.</p>")
+            tech = []
         elif proof.get("payload_sha256"):  # AGE-746: a letter approved for Drafts on G's chat approval
-            out.append("<p>Approved for the Drafts folder by %s on G's chat approval %s (no per-item signature; nothing is "
-                       "sent: G sends it from the Drafts folder) on the live project (%s) at export %s (revision %s).</p>"
-                       % (esc(row.get("approved_by")), esc(proof["delegation"]), esc(export.source_project_id),
-                          esc(export.exported_at), esc(proof.get("signed_revision"))))
+            out.append("<p>Approved for the Drafts folder by %s on G's chat approval, with no separate signature. "
+                       "Nothing is sent: G sends it from the Drafts folder.</p>" % esc(row.get("approved_by")))
+            tech += [("Chat approval", proof["delegation"]), ("Version approved", proof.get("signed_revision"))]
         elif proof.get("delegation"):  # AGE-2432: a message tie filed on G's batch approval, not a per-item signature
-            out.append("<p>Tied by %s on G's batch approval %s (no per-item signature) on the live project (%s) at export %s "
-                       "(revision %s).</p>" % (esc(row.get("approved_by")), esc(proof["delegation"]),
-                                               esc(export.source_project_id), esc(export.exported_at), esc(proof.get("revision"))))
+            out.append("<p>Matched to its request by %s on G's batch approval, with no separate signature.</p>"
+                       % esc(row.get("approved_by")))
+            tech += [("Batch approval", proof["delegation"]), ("Version", proof.get("revision"))]
         else:
-            out.append("<p>Approved by %s: signature verified on the live project (%s) at export %s (signed revision %s, "
-                       "signature sha256 %s).</p>" % (esc(row.get("approved_by")), esc(export.source_project_id),
-                                                      esc(export.exported_at), esc(proof.get("signed_revision")),
-                                                      esc(str(proof.get("signature_sha256"))[:12])))
+            out.append("<p>Approved by %s. The signature was checked.</p>" % esc(row.get("approved_by")))
+            tech += [("Version signed", proof.get("signed_revision")),
+                     ("Signature fingerprint", str(proof.get("signature_sha256"))[:12])]
+        if tech:
+            out.append(_tech(tech))
     # The journal can know about a revision before the served export does.
     manual_handoff = (row["status"] == "approved" and not unverified and unsent and row["kind"] in MAIL_KINDS
                       and not row.get("edit_pending")
@@ -546,11 +602,17 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         out.append(navigation(row, pending_rows))
     out.append("<dl>")
     copy = row["kind"] in draft_templates.REVIEW_COPY_KINDS
-    for label, value in [] if copy or (export is not None and context is None) else (("To", preview["to"] or "Unknown"), ("To note", preview["to_note"]),
-                         ("From", preview["from"] or "Unknown"), ("From note", preview["from_note"]),
-                         ("Subject", preview["subject"]),
-                         ("Reply in the agency's thread", "yes" if preview["threaded"] else "no"),
-                         ("Attachments", ", ".join(a["name"] for a in preview["attachments"]) or "None")):
+    # AGE-3184: the envelope in words; the raw address and sender notes (codes such as "placement will be
+    # unthreaded") follow in a closed Technical details box.
+    mailbox = preview["from_note"] == "set by the Drafts mailbox config"
+    header = [] if copy or (export is not None and context is None) else [
+        ("To", preview["to"] or "Not known yet"),
+        ("From", preview["from"] or ("Your Drafts mailbox's address" if mailbox else "Not known yet")),
+        ("Subject", preview["subject"] or "Not given"),
+        ("Email conversation", "It answers their last email" if preview["threaded"] else
+         "It starts a new email conversation"),
+        ("Attachments", ", ".join(a["name"] for a in preview["attachments"]) or "None")]
+    for label, value in header:
         out.append("<dt>%s</dt><dd>%s</dd>" % (esc(label), esc(value)))
     if copy:
         evidence = row["evidence"]
@@ -568,11 +630,13 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                    "No mail placement or send is available.</p>")
     else:
         out.append("</dl>")
+        if header:
+            out.append(_tech([("Address note", preview["to_note"]), ("Sender note", preview["from_note"])]))
     out.append(refusal_panel(project, row, run_id or row["source_run_id"]))
     out.append(machine_reading(project, row, run_id, source, export))
     warnings = [RESIDUE[code] for code in preview["residue"]]
     if not copy and preview["body_header_lines"]:
-        warnings.append("Lines %s: the body has its own To/Subject/From lines; the real headers are shown above" %
+        warnings.append("Lines %s: the draft text has its own To, Subject or From lines. The real ones are shown above" %
                         ", ".join(map(str, preview["body_header_lines"])))
     warning_html = ""
     if warnings:
@@ -594,51 +658,61 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                    '<p id="draft-editor-help">%s Saving does not approve, send, or publish this draft.</p>%s'
                    '<button type="submit">%s</button>' %
                    (esc(token), esc(row["id"]), ap.revision_field(row), warning_html,
-                    "A changed draft needs a fresh signature." if revise else "Save your changes before signing.",
+                    "A changed draft needs a new approval." if revise else "Save your changes before you approve.",
                     field, "Revise; clears approval" if revise else "Save edit"))
     else:
         out.extend((warning_html, field))
     edits = history["edits"]
-    out.append("<h2>Edit history</h2><p>Original sha256 %s, current sha256 %s, %d edits</p>" % (
-        esc(history["original"]["sha256"][:12]), esc(history["current"]["sha256"][:12]), len(edits)))
+    # AGE-3184: the changes in words (what was removed and added); fingerprints, version numbers and the exact
+    # line-by-line comparison stay in closed Technical details boxes for checking.
+    out.append("<h2>Changes to this draft</h2>")
     if edits:
         last = edits[-1]
-        out.append("<p>Last by %s at %s</p><ul>" % (esc(last["actor"]), esc(last["at"])))
-        for edit in edits:
-            out.append("<li>Revision %s, %s, %s, sha256 %s</li>" % tuple(
-                esc(edit[k]) for k in ("revision", "at", "actor", "sha256")))
-        out.append("</ul><pre>%s</pre>" % esc("\n".join(history["diff"])))
+        out.append("<p>Changed %s. Last change by %s on %s.</p><ul>" % (
+            "once" if len(edits) == 1 else "%d times" % len(edits), esc(_who(last["actor"])), esc(_at(last["at"]))))
+        for number, edit in enumerate(edits, 1):
+            out.append("<li>Change %d: %s, by %s</li>" % (number, esc(_at(edit["at"])), esc(_who(edit["actor"]))))
+        out.append("</ul>%s" % (_changes(history["diff"]) or "<p>The text is now the same as the original.</p>"))
         if history["diff_truncated"]:
-            out.append("<p>Diff truncated after 400 lines.</p>")
+            out.append("<p>Only the first 400 changed lines are shown.</p>")
+        out.append('<details class="tech"><summary>Technical details</summary><dl><dt>Original fingerprint</dt>'
+                   '<dd>%s</dd><dt>Current fingerprint</dt><dd>%s</dd>%s</dl><pre>%s</pre></details>' % (
+                       esc(history["original"]["sha256"][:12]), esc(history["current"]["sha256"][:12]),
+                       "".join("<dt>Version %s</dt><dd>%s, %s, sha256 %s</dd>" % tuple(
+                           esc(edit[k]) for k in ("revision", "at", "actor", "sha256")) for edit in edits),
+                       esc("\n".join(history["diff"]))))
     else:
-        out.append("<p>No edits</p>")
+        out.append("<p>Not changed since it was written.</p>")
     evidence = row.get("evidence") or {}
     why = evidence.get("why") or " ".join(str(evidence.get(k) or "") for k in ("clock_kind", "clock_date")).strip()
-    out.append("<h2>Why this draft</h2><p>%s</p>" % esc(why or "Draft awaiting decision"))
+    out.append("<h2>Why this draft</h2><p>%s</p>" % esc(why or "Waiting for your decision."))
     limits = evidence.get("limits") or []
     for limit in limits if isinstance(limits, list) else [limits]:
         out.append("<p>%s</p>" % esc(limit))
     if editable and not decisions:
         out.append("</form>")
+    # AGE-3184: the exact words to sign stay whole and unchanged, folded in a "Text to sign" box (as on Next steps).
+    sign_box = '<details class="tech"><summary>Text to sign</summary><pre id="approval-payload">%s</pre>%s</details>'
+    command = ("<p>Sign these exact words with your approval key (<code>ssh-keygen -Y sign -n deflock-approval</code>) "
+               "and paste the signature below. The console holds no key and never signs.</p>")
     if decisions and not live:
-        out.append('<h2>Approve</h2><pre id="approval-payload">%s</pre><p>%s</p>' % (esc(payload.decode("utf-8")), READ_ONLY))
+        out.append('<h2>Approve</h2>%s<p>%s</p>' % (sign_box % (esc(payload.decode("utf-8")), ""), READ_ONLY))
     elif decisions and row.get("edit_pending"):
         out.append('<h2>Approve</h2><p role="status">Waiting for edit to apply. '
-                   'Wait for the refreshed export, then review and approve.</p></form>')
+                   'It shows after the next records update. Then check it and approve.</p></form>')
         if in_queue:
-            out.append('<p>Save or discard your edit first. If you already saved it, wait for the refreshed records.</p>')
+            out.append('<p>Save or discard your edit first. If you already saved it, wait for the next records '
+                       'update.</p>')
     elif decisions:
-        out.append('<h2>Approve</h2><pre id="approval-payload">%s</pre>' % esc(payload.decode("utf-8")))
+        out.append('<h2>Approve</h2>' + sign_box % (esc(payload.decode("utf-8")), command))
         if journal:
             out.append("<p>%s</p>" % esc(console_journal.NOTE))
-        out.append("<p>Sign this text with your approval key "
-                   "(<code>ssh-keygen -Y sign -n deflock-approval</code>) and paste the signature. "
-                   "The console holds no key and never signs. Approval does not send or publish. "
-                   + ("This is a draft-copy decision only.</p>" if copy else
-                      "Check Drafts after approval.</p>" if in_queue else
-                      "For mail, continue to the separate send check after approval.</p>"))
+        out.append("<p>Approving does not send or publish anything. "
+                   + ("It decides this copy only.</p>" if copy else
+                      "Check Drafts after you approve.</p>" if in_queue else
+                      "For email, the send check comes next.</p>"))
         approve = ("Approve with pasted signature" if phone else "Approve") if in_queue else approval_label(row, switches)
-        out.append('<label for="signature">Detached SSH signature</label>'
+        out.append('<label for="signature">Your signature over the words in "Text to sign"</label>'
                    '<textarea id="signature" name="signature">%s</textarea>'
                    '<button type="submit" formaction="/approvals/approve">%s</button></form>' %
                    (esc(typed if field_name == "signature" else ""), esc(approve)))
@@ -647,10 +721,10 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
             out.append('<p>Nothing is sent. Check Drafts and continue after approval.</p>')
     if pending and not unverified and live and not in_queue:
         out.append(ap._form("/approvals/reject", token, row["id"], "",
-                            '<label for="reason">Rejection reason</label>'
+                            '<label for="reason">Why not? (required)</label>'
                             '<input id="reason" name="reason" required maxlength="2000" value="%s">' % esc(
                                 typed if field_name == "reason" else ""),
-                            "Reject with reason", back="review"))
+                            "Turn down", back="review"))
     if simple:
         out.append('</details>')
     out.append('<p><a href="/">Back</a></p>')
@@ -677,14 +751,14 @@ def navigation(row, rows):
             nav += '<p>Draft %d of %d</p>' % (index + 1, len(ids))
             if index > 0:
                 previous_url = esc("/review?id=" + urllib.parse.quote(ids[index - 1], safe=""))
-                nav += '<a href="%s">Previous pending draft</a> · ' % previous_url
+                nav += '<a href="%s">Previous draft</a> · ' % previous_url
         ids.pop(index)
     if not ids:
-        return nav + '<a href="/">Queue index</a> · No other pending drafts.</nav>'
+        return nav + '<a href="/">All drafts</a> · No other drafts wait for you.</nav>'
     ident = next((i for i in ids if i > current), ids[0])
     url = esc("/review?id=" + urllib.parse.quote(ident, safe=""))
-    leave = '<a href="%s">Leave pending</a> · ' % url if row["status"] == "pending" else ""
-    return nav + '%s<a href="%s">Next</a> · <a href="/">Queue index</a></nav>' % (leave, url)
+    leave = '<a href="%s">Skip for now</a> · ' % url if row["status"] == "pending" else ""
+    return nav + '%s<a href="%s">Next draft</a> · <a href="/">All drafts</a></nav>' % (leave, url)
 
 
 def serve(handler):

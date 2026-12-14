@@ -833,8 +833,28 @@ def _drafts_section(model, token):
     return "".join(out)
 
 
-def render_dashboard(model, *, csrf_token=None):
-    """Same model, same bytes. csrf_token=None renders the static, non-actionable snapshot."""
+OLD_PAGE_PURPOSE = "This page used to show everything at once. Each part now has its own, simpler page."
+
+
+def render_dashboard(model, *, csrf_token=None, served=False):
+    """Same model, same bytes. csrf_token=None renders the static, non-actionable snapshot.
+
+    served=True is the console's /dashboard (AGE-3184 audit: retired, Home has what G needs): one plain box with one
+    button to Home, the old all-in-one view folded whole under Technical details for debugging. Its sections, forms
+    and headings stay byte-for-byte inside that box. The static file (records panel --render) keeps served=False."""
+    if served:
+        return "\n".join([
+            console_layout.start("Old overview page", task=True), "<h1>Old overview page</h1>",
+            '<p class="purpose">%s</p>' % esc(OLD_PAGE_PURPOSE),
+            '<section class="task"><h2>Nothing to do here</h2><p>Home shows what needs you.</p>'
+            '<a class="task-primary" href="/">Go to Home</a></section>',
+            '<details class="tech"><summary>Technical details</summary>%s</details>' % _dashboard_body(model, csrf_token),
+            console_layout.run_details("<p>The old view is kept only to help find problems.</p>"),
+        ]) + console_layout.END + "\n"
+    return console_layout.shell("Private records dashboard", _dashboard_body(model, csrf_token))
+
+
+def _dashboard_body(model, csrf_token):
     live = csrf_token is not None
     mode = ("Live: approvals mark approved-to-send only; nothing is sent." if live
             else "Static snapshot — decisions unavailable")
@@ -856,7 +876,7 @@ def render_dashboard(model, *, csrf_token=None):
         out.append('<section id="%s"><h2>%s</h2>%s</section>' % (ident, esc(title), sections[ident]))
     if not live:
         out.append(_next_sections(model, None))
-    return console_layout.shell("Private records dashboard", "\n".join(out))
+    return "\n".join(out)
 
 
 # ---- static writer -----------------------------------------------------------------------------------
@@ -983,8 +1003,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         """Plain error page: the reason, one sentence on what happened and what to do, and a way back."""
         text = text or REASONS.get(status, "Error")
         detail = detail or DETAIL.get(text) or DETAIL.get(status) or NOTHING
-        self._send(status, console_layout.shell(text, "<h1>%s</h1><p>%s</p><p><a href=\"/\">Back to Home</a> "
-                   "<a href=\"/dashboard\">Dashboard</a></p>" % (esc(text), esc(detail))))
+        self._send(status, console_layout.shell(text, "<h1>%s</h1><p>%s</p><p><a href=\"/\">Back to Home</a></p>" % (
+            esc(text), esc(detail))))
 
     def _stale(self, ident):
         """409 for an edit made from an older page: nothing was saved; the submitted text is not echoed."""
@@ -1103,8 +1123,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 model = load_dashboard(**self.options)
         except PanelError:
             return self._fail(503)
-        render = render_next_steps if route == "/next-steps" else render_dashboard
-        self._send(200, render(model, csrf_token=self.csrf_token()))
+        if route == "/next-steps":
+            return self._send(200, render_next_steps(model, csrf_token=self.csrf_token()))
+        self._send(200, render_dashboard(model, csrf_token=self.csrf_token(), served=route == "/dashboard"))
 
     def _prepare_send(self, query):
         """Review page behind Approve and send: read-only, contacts the Drafts mailbox only when sending is on."""

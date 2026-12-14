@@ -442,12 +442,12 @@ class PhoneJourney(Journal):
         self.phone.tap(link_to(path), settle=True)
         self.at(path)
         before = self.entries()
-        self.phone.type_into(by_label("Rejection reason"), "   ")  # spaces pass the phone's own check, not the server's
+        self.phone.type_into(by_label("Why not?"), "   ")  # spaces pass the phone's own check, not the server's
         self.phone.tap(submit_of("/approvals/reject"), settle=True)
         self.assertEqual(self.entries(), before)
         self.assertIn("Say why you are rejecting", self.phone.text())
         self.fits("refused reject")
-        self.phone.type_into(by_label("Rejection reason"), "Not our request: wrong agency")
+        self.phone.type_into(by_label("Why not?"), "Not our request: wrong agency")
         self.phone.tap(submit_of("/approvals/reject"), settle=True)
         entry = self.only_new_entry(len(before), action="reject", target_id=self.reject_id, route="/approvals/reject",
                                     value="Not our request: wrong agency", revision_seen=0)
@@ -495,7 +495,7 @@ class PhoneJourney(Journal):
         self.assertIsNone(self.phone.js("document.getElementById('approval-payload')"), "signable text before a selection")
         self.phone.tap(link_choice("req-b"), settle=True)  # step two: the exact text for this one request
         self.assertIn("choice: req-b (agency caltrans)", self.phone.text())
-        self.phone.type_into(by_label("Detached SSH signature"), SIGNATURE)
+        self.phone.type_into(by_label("Your signature"), SIGNATURE)
         self.phone.tap(submit_of("/approvals/approve"), settle=True)
         entry = self.only_new_entry(len(before), action="approve", target_id=self.tie_id, route="/approvals/approve",
                                     value=SIGNATURE, revision_seen=0, choice="req-b")
@@ -507,7 +507,7 @@ class PhoneJourney(Journal):
     def test_approve_with_a_signature(self):
         self.start_at(self.approve_id)
         before = self.entries()
-        self.phone.type_into(by_label("Detached SSH signature"), SIGNATURE)
+        self.phone.type_into(by_label("Your signature"), SIGNATURE)
         self.phone.tap(submit_of("/approvals/approve"), settle=True)
         entry = self.only_new_entry(len(before), action="approve", target_id=self.approve_id, route="/approvals/approve",
                                     value=SIGNATURE, revision_seen=0)

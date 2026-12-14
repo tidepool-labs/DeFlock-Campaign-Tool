@@ -115,7 +115,7 @@ class Outcomes(Apply):
         self.assertEqual(manifest["applied_journal_ids"], [second])
         self.assertEqual(manifest["apply_outcomes"][first], {"outcome": "SIGNATURE_REFUSED", "refusal": "SIGNATURE_REFUSED"})
         page = self.get("/review?id=" + self.pending_id)
-        self.assertIn("signature verified on the live project", page)
+        self.assertIn("The signature was checked.", page)
         self.assertNotIn("pending apply", page)
 
     def test_an_edit_after_another_edit_is_stale_and_changes_nothing(self):
