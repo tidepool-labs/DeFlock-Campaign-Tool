@@ -155,7 +155,7 @@ class OcrEvidenceTests(unittest.TestCase):
     def test_t3_altered_cas_byte_is_unverified(self):
         self.enroll_ocr()
         path, _ = self.around(self.created()[0])
-        with sqlite3.connect(self.database) as con:
+        with contextlib.closing(sqlite3.connect(self.database)) as con:
             manifest = json.loads(con.execute("SELECT manifest_json FROM extraction_adapter_imports").fetchone()[0])
         copy = self.root / "evidence-copy"
         shutil.copytree(self.evidence, copy)

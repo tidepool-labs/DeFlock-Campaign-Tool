@@ -1,12 +1,12 @@
 """DFGL-12: records backup-check through the real CLI on sets made by records backup (DFGL-12A)."""
 import json
-import os
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -35,7 +35,7 @@ class BackupCheckCli(unittest.TestCase):
         message.write_bytes(synthetic_email())
         assert e2e_proof.replay(message, base / "out", base / "campaign")["result"] == "PASS"
         cls.project = base / "out" / "replay" / "project"
-        with sqlite3.connect(cls.project / "processing-v1" / "ledger.sqlite") as con:  # what a polled mailbox adds
+        with closing(sqlite3.connect(cls.project / "processing-v1" / "ledger.sqlite")) as con, con:  # what a polled mailbox adds
             con.executescript(imap_intake.CHECKPOINTS_SQL)
             con.execute("INSERT INTO mail_checkpoints VALUES('local','inbox',1,7,NULL,'2026-11-01T00:00:00+00:00')")
         con.close()

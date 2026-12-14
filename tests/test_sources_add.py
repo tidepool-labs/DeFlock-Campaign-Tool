@@ -1,13 +1,13 @@
 """`sources add`: register one ingested record in content/sources.json (synthetic campaign only)."""
 import hashlib
 import json
-import os
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -124,7 +124,7 @@ class SourcesAddTests(unittest.TestCase):
     def test_ambiguous_prefix_refused_longer_prefix_resolves(self):
         self.ingest()
         twin = DIGEST[:12] + ("0" if DIGEST[12] != "0" else "1") * 52
-        with sqlite3.connect(self.ledger) as db:
+        with closing(sqlite3.connect(self.ledger)) as db, db:
             db.execute("INSERT INTO objects VALUES (?, ?, ?)", (twin, 1, "2026-02-01T00:00:00+00:00"))
         db.close()
         self.assertRefused("ambiguous prefix (2 matches)", sha=DIGEST[:12])

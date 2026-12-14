@@ -2,6 +2,7 @@
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 import re
 from html import unescape
@@ -290,7 +291,7 @@ class ReviewTests(ServerCase):
         self.assertIn(ms.REASONS["kill_switch"], self.get()[2])
         stop.unlink()
         self.assertIn(">Approve and send</button>", self.get()[2])
-        with sqlite3.connect(config["outbox_path"]) as con:
+        with closing(sqlite3.connect(config["outbox_path"])) as con, con:
             con.execute("CREATE TABLE outbox(kind, state, draft_json, sent_at, sending_at)")
             con.execute("INSERT INTO outbox VALUES(?,?,?,?,?)", ("send_followup", "sent",
                         '{"intent_id":"recq-synthetic"}', datetime.now(timezone.utc).isoformat(), None))
