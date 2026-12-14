@@ -24,8 +24,8 @@ Every request for every agency, with filters, then one page per agency ([agency 
 Button: "Wrong request", on an agency page only when decisions are on; it queues a replacement for review and changes nothing until signed and applied at the next run. Link: "Add a call or note", on every agency request; it opens a form (What happened, When, What was said or found, and a folded field to replace an earlier note) with a "Save note" button. It needs `--manual-events DIR` (a private directory) and does not need `--decisions-dir`: saving appends at once to that separate manual-event journal. Nothing is sent or published, and the event shows on the agency timeline only after the next data refresh. Without `--manual-events` the hosted console refuses the save.
 
 ### [Calendar](/calendar)
-One month grid and an agenda of due dates, marked DATED (recorded or stated) or INFERRED (arithmetic), with a Download .ics link. Source: export; `--meetings-dir` adds meetings.
-Buttons: none (month arrows are links). Dates are not legal deadlines.
+One task box first: past-due deadlines, else what is due today, else the next date, with one "Open <agency>" button when the date belongs to a request. Then the dates in plain words, grouped Past due, Today, Coming up and Earlier (each with a collapsed Details box holding the planner's wording, the DATED/INFERRED/COMPUTED/UNVERIFIED type and the source), then the month grid and a download link for calendar apps (.ics, unchanged). Run id, legend and source notes sit under Run details. Source: export; `--meetings-dir` adds meetings.
+Buttons: "Open <agency>" (a link; month arrows are links). Dates are not legal deadlines.
 
 ### [Timeline](/timeline)
 Every agency's events, newest first, 100 per page, with overdue marks. Source: the pinned run's timeline in the export.
