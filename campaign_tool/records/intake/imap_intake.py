@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import ssl
 import stat
 
 from . import eml_export, mail_delta
@@ -173,6 +174,9 @@ def load_config(path):
         if not isinstance(config.get(key), str) or not config[key].strip():
             raise IntakeError("mail_config_field_required:" + key)
     limit = _message_limit(config)
+    if not config.get("ssl", True):
+        # Refused before any password source is opened: a plaintext login would send the password in the clear.
+        raise IntakeError("mail_config_plaintext_refused")
     if "password_source" in config:
         if any(key in config for key in ("password", "password_file", "password_env")):
             raise IntakeError("mail_password_source_ambiguous")
@@ -218,10 +222,14 @@ def redacted(config):
 
 
 def default_client_factory(config):
-    if config["ssl"]:
-        client = imaplib.IMAP4_SSL(config["host"], config["port"], timeout=config["timeout"])
-    else:
-        client = imaplib.IMAP4(config["host"], config["port"], timeout=config["timeout"])
+    """Implicit TLS with the certificate and host name checked; there is no plaintext or STARTTLS path.
+
+    imaplib.IMAP4_SSL without ``ssl_context`` uses an unverified context, so the context is always passed.
+    """
+    if not config["ssl"]:
+        raise IntakeError("mail_config_plaintext_refused")
+    client = imaplib.IMAP4_SSL(config["host"], config["port"], ssl_context=ssl.create_default_context(),
+                               timeout=config["timeout"])
     client.login(config["username"], config["password"])
     return client
 

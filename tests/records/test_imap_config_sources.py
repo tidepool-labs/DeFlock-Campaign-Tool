@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import ssl
 from types import SimpleNamespace
 import tempfile
 import traceback
@@ -214,6 +215,26 @@ class CredentialSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(imap.IntakeError, "owner_only"):
             imap.load_config(self.config_path)
 
+    def test_plaintext_config_is_refused_before_any_password_source_is_opened(self):
+        with_tls = imap.fingerprint(self.load())  # no `ssl` key: TLS, as before
+        for value in (False, 0, None, "", [], {}):
+            with self.subTest(ssl=value):
+                self.settings["ssl"] = value
+                self.reject("^mail_config_plaintext_refused$")
+        # The refusal comes first: with the source gone, a later check would report the source instead.
+        self.source.unlink()
+        self.reject("^mail_config_plaintext_refused$")
+        self.settings["ssl"] = True
+        self.reject("mail_password_source")
+        # Accepted configs are unchanged: TLS stays on and the run identity is the same with or without the key.
+        self.write_source({"MAIL_PASSWORD": self.marker})
+        for value in (True, 1, "false"):  # any truthy value has always meant TLS, including the string
+            with self.subTest(ssl=value):
+                self.settings["ssl"] = value
+                config = self.load()
+                self.assertIs(config["ssl"], True)
+                self.assertEqual(imap.fingerprint(config), with_tls)
+
     def test_default_and_valid_message_limits(self):
         self.assertEqual(self.load()["max_messages_per_run"], 200)
         for limit in (1, 2, 200):
@@ -225,6 +246,47 @@ class CredentialSourceTests(unittest.TestCase):
             with self.subTest(limit=limit):
                 self.settings["max_messages_per_run"] = limit
                 self.reject("max_messages_per_run_invalid")
+
+
+class DefaultConnectionTests(unittest.TestCase):
+    """The connection every production caller gets when it passes no client_factory."""
+
+    MARKER = "synthetic-credential-marker"
+    CONFIG = {"host": "imap.example.invalid", "port": 993, "ssl": True, "timeout": 5,
+              "username": "synthetic-user", "password": MARKER}
+
+    def test_tls_context_checks_the_certificate_and_the_host_name(self):
+        opened = []
+
+        class Recorder:
+            def __init__(self, host, port, **kwargs):
+                opened.append((host, port, kwargs))
+                self.logins = []
+
+            def login(self, user, password):
+                self.logins.append((user, password))
+
+        with patch.object(imap.imaplib, "IMAP4_SSL", Recorder), \
+                patch.object(imap.imaplib, "IMAP4", side_effect=AssertionError("plaintext IMAP opened")):
+            client = imap.default_client_factory(dict(self.CONFIG))
+        (host, port, kwargs), = opened
+        self.assertEqual((host, port, kwargs["timeout"]), ("imap.example.invalid", 993, 5))
+        # imaplib falls back to an unverified context when none is passed, so its absence is the failure.
+        context = kwargs.get("ssl_context")
+        self.assertIsInstance(context, ssl.SSLContext)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+        self.assertEqual(client.logins, [("synthetic-user", self.CONFIG["password"])])
+
+    def test_plaintext_is_refused_before_any_connection(self):
+        for value in (False, 0, None):
+            with self.subTest(ssl=value), \
+                    patch.object(imap.imaplib, "IMAP4_SSL", side_effect=AssertionError("TLS opened")) as tls, \
+                    patch.object(imap.imaplib, "IMAP4", side_effect=AssertionError("plaintext IMAP opened")) as plain:
+                with self.assertRaisesRegex(imap.IntakeError, "^mail_config_plaintext_refused$"):
+                    imap.default_client_factory({**self.CONFIG, "ssl": value})
+                tls.assert_not_called()
+                plain.assert_not_called()
 
 
 class TrackingIMAP(FakeIMAP):
