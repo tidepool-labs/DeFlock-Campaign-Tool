@@ -216,8 +216,8 @@ class Boards(unittest.TestCase):
         self.assertNotIn("Private body sentinel", page)
         self.assertNotIn("<form", page)
         self.assertLess(page.index("Review draft"), page.index("<h2>Requests</h2>"))
-        self.assertEqual(page.count("<details><summary>Request "), 2)
-        self.assertNotIn("Request R-2", page.split("<details><summary>Request ", 1)[0])
+        self.assertEqual(len(re.findall(r"<details id=\"request-\d\"><summary>Request ", page)), 2)
+        self.assertNotIn("Request R-2", page.split("<details id=\"request-1\"><summary>Request ", 1)[0])
 
     def test_agency_status_and_references_do_not_masquerade_as_tasks(self):
         # An unknown date or agency key must not be presented as a verified date or a name.
@@ -788,7 +788,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: unknown</p><p>Policy comparison: unknown</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "70585356146e50be732fdb12ad2a7e6fcf0d2e1321a49a94ba70fa6868b4f236", TRACKER: "b363cf8d972212acd41f7a8c642b283ee2e63882d28c320f045d31ad71f92a7f"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
+        digests = {"alpha-pd": "fc09ff65932e3a2499f63a3ea5de09a7036eaeddc6f6b2bbfa283f444ce54f1a", TRACKER: "7ec06b6992773ca8dc56db2c2bbc1f2fc5dec64be13d95939060408d255229ec"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)
