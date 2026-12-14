@@ -141,8 +141,8 @@ class PhoneTap(Apply):
         done = '/approve?done=' + self.pending_id
         self.assertIn(f'href="{done}"', recorded)
         continued = self.get(done)
-        self.assertIn('No Drafts placement confirmed', continued)
-        self.assertNotIn('In Drafts ✓', continued)
+        self.assertIn('The system has not checked it yet, and it is not in your mail Drafts yet.', continued)
+        self.assertNotIn('In your mail Drafts ✓', continued)
         self.assertNotIn(path, continued)
         self.assertEqual(self.get(path, status=404).count('phone-approve-button'), 0)
         self.assertEqual(len(self.lines()), 1)
