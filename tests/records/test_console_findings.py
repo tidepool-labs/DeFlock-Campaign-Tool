@@ -17,7 +17,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from campaign_tool.records import admin_panel as ap
-from campaign_tool.records import console_journal as cj, finding_review as fr, finding_review_apply as fa
+from campaign_tool.records import ask_gate, console_journal as cj, finding_review as fr, finding_review_apply as fa
 from tests.records import test_analysis_packet_outbox as to, test_analysis_tick as tt
 from tests.records.test_console_apply import Apply
 from tests.records.test_console_copy import banned_words
@@ -35,7 +35,8 @@ class FindingConsole(Apply):
     def setUp(self):
         super().setUp()
         self.o = to.PacketOutboxTests("test_empty_received_at_holds_the_finding_as_date_unavailable")
-        self.o.start()
+        # The base set-up answers ask_gate.evaluated for this test's own project; the hand-off must not ask it.
+        self.o.start(uncalled=[(ask_gate, "evaluated")])
         self.addCleanup(self.o.doCleanups)
         self.ar, self.slug = self.o.root, tt.SLUG
         os.chmod(self.ar / ".analysis", 0o700)

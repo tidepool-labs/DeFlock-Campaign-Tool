@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, followup_engine as fe, followup_findings as ff
+from campaign_tool.records import approval_queue as aq, ask_gate, followup_engine as fe, followup_findings as ff
 from campaign_tool.records import followup_route as fr, finding_review
 from campaign_tool.records.outcomes import received_items, timeline
 from tests.approval_signing import Signer
@@ -33,7 +33,8 @@ class ContradictionTests(tmd.Base):
     def setUp(self):
         super().setUp()
         self.o = to.PacketOutboxTests("test_empty_received_at_holds_the_finding_as_date_unavailable")
-        self.o.start()
+        # The base set-up answers ask_gate.evaluated for this test's own project; the hand-off must not ask it.
+        self.o.start(uncalled=[(ask_gate, "evaluated")])
         self.addCleanup(self.o.doCleanups)
         self.analysis = self.o.root
         os.chmod(self.analysis / ".analysis", 0o700)

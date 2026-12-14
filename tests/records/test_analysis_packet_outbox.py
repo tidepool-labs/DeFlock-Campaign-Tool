@@ -1,4 +1,5 @@
 """DFGL-07g: the analysis tick turns each PUBLIC-OK finding of a DONE review into a finding packet in the host outbox."""
+import contextlib
 import copy
 import csv
 import datetime
@@ -15,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from campaign_tool import law
-from campaign_tool.records import analysis_bridge as bridge, finding_review as fr, public_packets as pp
+from campaign_tool.records import analysis_bridge as bridge, ask_gate, finding_review as fr, public_packets as pp
 from tests.approval_signing import Signer
 from tests.flock import test_review as tr
 from tests.records import test_analysis_bridge as tb, test_analysis_tick as tt
@@ -76,8 +77,16 @@ def seams():
     return [(owner, key, value) for owner in owners for key, value in list(vars(owner).items()) if not key.startswith("__")]
 
 
+def refusal(owner, key, called):
+    """What stands in for a function the caller listed as uncalled while a hand-off is built: it notes the call and fails."""
+    def refuse(*args, **kwargs):
+        called.append("%s.%s" % (owner.__name__, key))
+        raise AssertionError("the hand-off called %s.%s, which its caller listed as uncalled" % (owner.__name__, key))
+    return refuse
+
+
 class PacketOutboxTests(unittest.TestCase):
-    def start(self, claim=None, at="2026-11-02T18:00:00Z"):
+    def start(self, claim=None, at="2026-11-02T18:00:00Z", uncalled=()):
         """A tick fixture whose facts cite the real received document (its sha) and whose fact ids are recomputed for it.
 
         The hand-off to DONE starts about 45 child processes. The last one this process built for (claim, at) is kept in
@@ -85,7 +94,18 @@ class PacketOutboxTests(unittest.TestCase):
         instead of replaying it. A call replays it when the day or the environment has changed, when a project name is
         patched differently than at that build (see seams), when either directory exists (another fixture is alive) or when
         RECORDS_FRESH_HANDOFF is set. test_analysis_tick owns the hand-off and always replays it.
+
+        Two kinds of names are left out of that comparison, because a build never sees the caller's value of them. The
+        approver's names: start() puts its own approver in place before the first build step. And the functions a caller
+        lists in `uncalled`, (owner, name) pairs it has replaced for its own project: while a build runs each is replaced
+        by one that fails, and a build that called one fails here.
         """
+        for owner, key in uncalled:
+            self.assertTrue(callable(vars(owner)[key]), "%s.%s: only a call can be refused, not a value that is read" % (owner.__name__, key))
+        with contextlib.ExitStack() as refusing:  # ends with start(): the caller's own functions are back for its test
+            self._start(claim, at, uncalled, refusing)
+
+    def _start(self, claim, at, uncalled, refusing):
         mark = {"day": (datetime.date.today(), datetime.datetime.now(datetime.timezone.utc).date()), "environ": dict(os.environ),
                 "seams": seams()}
         fresh = bool(os.environ.get("RECORDS_FRESH_HANDOFF"))
@@ -94,6 +114,17 @@ class PacketOutboxTests(unittest.TestCase):
                      or any(vars(owner).get(key) is not value for owner, key, value in kept["seams"])):
             kept = None
         self.t = tt.AnalysisTickTests("test_command_is_registered_and_lane_off_writes_nothing")
+        self.signer = Signer()  # the throwaway human approver of findings; trusted in this process only
+        self.addCleanup(self.signer.close)
+        trust = self.signer.trust()
+        trust.__enter__()
+        self.addCleanup(trust.__exit__, None, None, None)
+        called = []
+        if not kept:
+            for owner, key in uncalled:
+                refusing.enter_context(patch.object(owner, key, refusal(owner, key, called)))
+        # From here to the end of the build these names are start()'s, whatever the caller had there.
+        mark["seams"] = [seam for seam in mark["seams"] if vars(seam[0]).get(seam[1]) is seam[2]]
         if kept:
             home, digest = kept["home"], kept["digest"]
             home.mkdir(mode=0o700)
@@ -127,11 +158,6 @@ class PacketOutboxTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         with patch.object(tb.AnalysisBridgeTests, "TMP", kept and kept["tmp"]):
             self.t.setUp()
-        self.signer = Signer()  # the throwaway human approver of findings; trusted in this process only
-        self.addCleanup(self.signer.close)
-        trust = self.signer.trust()
-        trust.__enter__()
-        self.addCleanup(trust.__exit__, None, None, None)
         rows = "request,doc_id,title,sha256,analysis_only\nREQ-101,1,doc.pdf,%s,no\n" % digest
         tr.write_stub(self.t.method, "inventory", "Path(a[1]).mkdir(parents=True, exist_ok=True); (Path(a[1]) / 'INVENTORY.csv').write_text(%r); sys.exit(0)" % rows)
         self.addCleanup(self.t.doCleanups)
@@ -148,6 +174,7 @@ class PacketOutboxTests(unittest.TestCase):
             self.out = kept["out"]
         else:
             self.out = self.t.handoff()
+            self.assertEqual(called, [], "the hand-off called a name its caller listed as uncalled")
             tree, held = read_tree(self.t.b.tmp), read_tree(home)
             known = {id(owner) for owner, _, _ in mark["seams"]}
             mark["seams"] += [seam for seam in seams() if id(seam[0]) not in known]  # modules the hand-off itself loaded
@@ -327,20 +354,37 @@ class PacketOutboxTests(unittest.TestCase):
         self.assertEqual(outcome, "PACKET_ALL_HELD")
 
 
+class Reached(Exception):
+    """Raised in place of a hand-off by KeptHandoffTests when a check only needs to know that a start() got that far."""
+
+
 class KeptHandoffTests(unittest.TestCase):
     """The copy PacketOutboxTests.start keeps: the same build comes back, and a caller with a patch gets its own hand-off."""
 
-    def test_a_second_start_puts_the_same_build_back_and_a_start_under_a_patch_replays(self):
-        calls, real, document = [], tt.AnalysisTickTests.handoff, tb.AnalysisBridgeTests.document
+    def counting(self, stop=()):
+        """-> a list that grows by one per hand-off. No kept build has seen this patch, so the first start() has to build.
+        While `stop` holds anything a hand-off is counted and then abandoned (Reached)."""
+        calls, real = [], tt.AnalysisTickTests.handoff
         before = dict(BUILT)
         self.addCleanup(lambda: (BUILT.clear(), BUILT.update(before)))  # the builds made under this test's patches end with it
         environ = patch.dict(os.environ)
         environ.start()
         self.addCleanup(environ.stop)
         os.environ.pop("RECORDS_FRESH_HANDOFF", None)
-        counting = patch.object(tt.AnalysisTickTests, "handoff", lambda case: (calls.append(1), real(case))[1])
-        counting.start()  # a patch no kept build has seen: the first start below has to build
+
+        def handoff(case):
+            calls.append(1)
+            if stop:
+                raise Reached()
+            return real(case)
+
+        counting = patch.object(tt.AnalysisTickTests, "handoff", handoff)
+        counting.start()
         self.addCleanup(counting.stop)
+        return calls
+
+    def test_a_second_start_puts_the_same_build_back_and_a_start_under_a_patch_replays(self):
+        calls, document = self.counting(), tb.AnalysisBridgeTests.document
 
         def started():
             fixture = PacketOutboxTests("test_empty_received_at_holds_the_finding_as_date_unavailable")
@@ -366,6 +410,52 @@ class KeptHandoffTests(unittest.TestCase):
         with patch.object(tb.AnalysisBridgeTests, "document", lambda case, *a, **k: document(case, *a, **k)):
             started()
         self.assertEqual(len(calls), 2)  # that build was made without this caller's patch
+
+    def test_a_caller_with_its_own_approver_and_a_listed_function_gets_the_kept_build(self):
+        stop, listed = [], [(ask_gate, "evaluated")]
+        calls = self.counting(stop)
+
+        def started(**kw):
+            fixture = PacketOutboxTests("test_empty_received_at_holds_the_finding_as_date_unavailable")
+            self.addCleanup(fixture.doCleanups)
+            try:
+                fixture.start(**kw)
+            except BaseException:
+                fixture.doCleanups()  # what a start() that failed had put in place must not reach the next one
+                raise
+            return fixture
+
+        @contextlib.contextmanager
+        def caller():  # what a console or follow-up test has in place when it starts the fixture, new for each test
+            signer = Signer()
+            self.addCleanup(signer.close)
+            with signer.trust(), patch.object(ask_gate, "evaluated", lambda *a, **k: "the caller's answer"):
+                yield ask_gate.evaluated
+
+        with caller() as own:
+            first = started(uncalled=listed)
+            self.assertIs(ask_gate.evaluated, own)  # the caller's function is back for its test
+            built = read_tree(first.t.b.tmp)
+            first.doCleanups()
+        self.assertEqual(len(calls), 1)
+
+        def asks(case):  # a hand-off that asks the listed function and hides the failure
+            with contextlib.suppress(AssertionError):
+                ask_gate.evaluated(case.root)
+
+        with caller(), patch.object(tt.AnalysisTickTests, "handoff", asks):
+            with self.assertRaisesRegex(AssertionError, "called a name its caller listed as uncalled"):
+                started(uncalled=listed)
+        with caller(), self.assertRaisesRegex(AssertionError, "only a call can be refused"):
+            started(uncalled=[(tr, "FIX")])
+        with caller():  # the next test of such a module: another approver, another function
+            second = started(uncalled=listed)
+            self.assertEqual((len(calls), read_tree(second.t.b.tmp)), (1, built))  # not replayed, and the refused build was not kept
+            second.doCleanups()
+        stop.append("at the hand-off")
+        with caller(), patch.object(tr, "FIX", Path(str(tr.FIX))), self.assertRaises(Reached):
+            started(uncalled=listed)  # a build copies the caller's FIX before start() puts its own there: still compared
+        self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__":
