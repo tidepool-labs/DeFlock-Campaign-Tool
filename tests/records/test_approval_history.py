@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import tempfile
+from tests.records.reviewed_mail import reviewed_mail
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,6 +22,7 @@ class HistoryTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        reviewed_mail(self, self.root)
         self.body = "Original café\nKeep this line.\n"
         self.id = aq.add_draft(self.root, item_id="item-1", kind="reply-extension", agency_id="alpha-pd",
                                request_id="request-1", body=self.body, evidence={}, source_run_id="run-1")["id"]

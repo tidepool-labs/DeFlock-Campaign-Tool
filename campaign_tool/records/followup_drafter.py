@@ -4,8 +4,8 @@ Input is one small "case" (a JSON file): the agency, the request, the type of re
 came back, the asked items with their ratings, what was asked before, and which agency policy
 section to quote. The module picks the playbook follow-up pattern for the response type,
 orders the open asks tier 1 first (audit and search/use logs, then policy, retention, access
-and sharing, then contracts), drops anything already produced or already pending (the
-prior-asks check), quotes the agency's own policy section from the policy register
+and sharing, then contracts), drops questions already asked even if the answer is
+unknown, quotes the agency's own policy section from the policy register
 (REC-POL-1), marks every playbook citation verified or unverified and keeps the unverified
 ones out of the letter body, and runs the banned-phrase lint. A draft that fails the lint or
 still has an open placeholder is marked "needs edit".
@@ -46,8 +46,12 @@ RESPONSE_TYPES = {
 }
 _SLOT = re.compile(r"\[([^\[\]]+)\]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-_DONE_PRIOR = frozenset({"produced", "answered"})
-_PENDING_PRIOR = frozenset({"pending", "sent", "open"})
+PRIOR_REASONS = {
+    "produced": "already produced", "answered": "already answered", "closed": "earlier request closed",
+    "denied": "earlier request denied", "no-records": "agency reported no records",
+    "unknown": "already asked, outcome unknown",
+    **dict.fromkeys(("pending", "sent", "open"), "already asked, still pending"),
+}
 
 
 def _need(condition, code, detail=""):
@@ -124,7 +128,7 @@ def _validate(case):
         displayed_numbers.add(displayed)
     prior = case.get("prior_asks", [])
     _need(isinstance(prior, list) and all(isinstance(p, dict) and isinstance(p.get("text") or p.get("ask_id"), str)
-                                          and p.get("status") in _DONE_PRIOR | _PENDING_PRIOR for p in prior),
+                                          and p.get("status") in PRIOR_REASONS for p in prior),
           "case_invalid", "prior_asks")
     recv = case.get("received_asks", [])
     _need(isinstance(recv, list) and all(isinstance(a, dict) and isinstance(a.get("text"), str) and a["text"].strip()
@@ -145,10 +149,9 @@ def _tiered(book, case):
     open_asks, dropped = [], []
     for row in rows:
         earlier = _is_prior(row, prior)
-        if row["state"] in _it.DONE or earlier in _DONE_PRIOR:
-            dropped.append({"number": row["number"], "text": row["text"], "reason": "already produced"})
-        elif earlier in _PENDING_PRIOR:
-            dropped.append({"number": row["number"], "text": row["text"], "reason": "already asked, still pending"})
+        if row["state"] in _it.DONE or earlier:
+            reason = PRIOR_REASONS[earlier] if earlier else "already produced"
+            dropped.append({"number": row["number"], "text": row["text"], "reason": reason})
         else:
             open_asks.append(row)
     last = len(book["tiers"]) + 1
@@ -287,7 +290,7 @@ def draft(book, case, policy_rows=(), *, signoff=SIGNOFF):
         lines.append("Please:")
         lines += [f"{n}. {q}" for n, q in enumerate(questions, 1)]
     else:
-        lines.append("Nothing further is asked in this letter: every item is already produced or already pending.")
+        lines.append("Nothing further is asked in this letter.")
         unfilled.append("no open asks remain; nothing to request, do not send")
     lines.append("")
 

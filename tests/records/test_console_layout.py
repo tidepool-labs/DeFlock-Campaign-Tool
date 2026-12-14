@@ -6,6 +6,9 @@ from campaign_tool.records import admin_panel as ap, console_layout as layout
 from campaign_tool.records.outcomes.reading import BANNER
 from tests.records.test_admin_panel import Base, Http, RUN, AS_OF, tree_state
 
+# Pages already in the approved task shell (AGE-3184): grouped System menu, icon tabs. Each redesign adds its path.
+TASK_SHELL = ("/findings", "/board", "/findings/review", "/facts", "/ocr-review")
+
 
 class Markup(HTMLParser):
     def __init__(self, text):
@@ -90,7 +93,7 @@ class LayoutTests(Base):
                         self.assertEqual(status, 200)
                         parsed = Markup(html)
                         self.assertEqual(parsed.links[0], '#content')  # the skip link comes first
-                        if path.startswith("/agency?") or path in ("/findings", "/board", "/findings/review"):  # the task-shell pages (AGE-3184)
+                        if path.startswith("/agency?") or path in TASK_SHELL:  # the task-shell pages (AGE-3184)
                             tabs = html.split('<nav aria-label="Sections" class="tabs">', 1)[1].split('</nav>', 1)[0]
                             primary, menu = tabs.split('<details class="more">')
                             self.assertEqual(Markup(primary).links, ["/", "/board", "/approve", "/findings"])
