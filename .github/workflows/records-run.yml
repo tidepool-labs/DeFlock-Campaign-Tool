@@ -32,6 +32,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Local OCR tools (disposable CI runner only)
         run: |
+          # A 403 from packages.microsoft.com ended this step on run 49218141107; nothing here installs from it.
+          sudo bash tools/ci_skip_unused_apt_sources.sh /etc/apt/sources.list.d
           sudo apt-get update -qq
           sudo apt-get install -y -qq tesseract-ocr poppler-utils >/dev/null
           tesseract --version | head -1
