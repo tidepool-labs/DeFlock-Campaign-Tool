@@ -151,6 +151,53 @@ class PreviewTests(Base):
         self.assertIn("so it will start a new conversation.", unthreaded)
         self.assertEqual(banned_words(unthreaded), [])
 
+    def test_our_working_references_in_letter_notes_read_as_plain_words(self):
+        # AGE-3184 live census 12-14: the Why line, record places and limits written with a letter carried task
+        # numbers, file fingerprints, saved-mail ids and note file names. They read as plain stand-ins; every other
+        # word and caveat stays; the note as written is kept in Technical details. A plain note is left alone.
+        digest = "0123456789abcdef" * 4
+        why = ("First contact per the owner's correction (AGE-1111 0e53a66c) and research-0101/FIRST-OUTREACH.md; "
+               "replaces d3f2527c r0, which is rejected for scope.")
+        cites = [{"source_type": "timeline", "locator": "AGE-1234 §6, scope and prior requests; supersedes %s r0" % digest,
+                  "verification": "verified", "as_of": "2026-12-12"},
+                 {"source_type": "public", "locator": "Policy 3, page 5", "verification": "verified",
+                  "as_of": "2026-12-12", "limits": "PDF sha256 %s; posted policy, not proof of current practice." % digest},
+                 {"source_type": "timeline", "locator": "NOTES.md sha256 %s" % digest, "verification": "verified"}]
+        limits = ["No prior letter for this office in export run_20260101T000000Z_4c369bd4.", "sha256 " + digest,
+                  "Partial text only."]
+        context = {"recipient": "custodian@agency.example", "send_ready": True, "subject": "Records request",
+                   "why": why, "citations": cites, "limits": limits}
+        rendered = mail_preview.context_html(context)
+        visible, tech = rendered.split('<details class="tech"><summary>Technical details</summary>', 1)
+        tech, after = tech.split("</details>", 1)
+        visible += after
+        self.assertEqual(banned_words(rendered), [])
+        for shown in ("<dt>Why</dt><dd>First contact per the owner&#x27;s correction and our research notes; replaces "
+                      "one of our references, which is rejected for scope.</dd>",
+                      "<li>Our task notes, scope and prior requests; supersedes one of our references. Our own notes. "
+                      "Checked, as of Dec 12, 2026.</li>",
+                      "<li>Policy 3, page 5. Public record. Checked, as of Dec 12, 2026. Posted policy, not proof of "
+                      "current practice.</li>",
+                      "<li>Our research notes. Our own notes. Checked.</li>",
+                      "<p>No prior letter for this office in our saved mail.</p>",
+                      "<p>A limit of this letter is under Technical details.</p>", "<p>Partial text only.</p>"):
+            self.assertIn(shown, visible)
+        for hidden in (digest, "AGE-", "run_", ".md", "0e53a66c", "d3f2527c", "sha256"):
+            self.assertNotIn(hidden, visible)
+        for kept in ("<dt>Why, as written</dt><dd>First contact per the owner&#x27;s correction (AGE-1111 0e53a66c)",
+                     "<dt>Limit 1, as written</dt><dd>No prior letter for this office in export run_2026",
+                     "<dt>Limit 2, as written</dt><dd>sha256 " + digest, "supersedes %s r0" % digest):
+            self.assertIn(kept, tech)
+        self.assertNotIn("Limit 3, as written", tech)  # a plain limit is shown as written, with no copy
+        plain = mail_preview.context_html({**context, "why": "Ask for the closeout report.", "citations": None,
+                                           "limits": ["Partial text only."]})
+        self.assertIn("<dt>Why</dt><dd>Ask for the closeout report.</dd>", plain)
+        self.assertNotIn("as written", plain)
+        self.assertNotIn('class="tech"', plain)
+        # The custodian's own email or web address is never read as one of our references.
+        address = "Ask records_unit@agency.example or see https://agency.example/policy_v2/rules.md for the form."
+        self.assertEqual(mail_preview.plain_note(address), (address, False))
+
     def test_playbook_uses_same_provenance_as_placement(self):
         self.build_ledger()
         row = self.row(kind="followup-playbook", item_id="route:synthetic", evidence={

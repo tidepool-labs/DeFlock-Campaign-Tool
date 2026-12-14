@@ -155,6 +155,47 @@ def _words(text):
     return str(text).replace("_", " ").replace("-", " ")
 
 
+# Notes written with a letter (why it is sent, where a record sits, its limits) may carry our own working references:
+# task numbers, file fingerprints, saved-mail ids and note file names. On G's page they read as plain stand-ins or
+# are left out; every other word, caveat included, stays as written, and the note as written sits in Technical
+# details whenever anything was changed (AGE-3184, G 12-12).
+_HEX = r"\b(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b"
+_REF = r"(?:AGE-\d+(?:\s?§\s?\d+)?|%s(?:\s+r\d+)?|run_\w+)" % _HEX
+_NOTE_SWAPS = (
+    (re.compile(r"(?:\b(?:PDF|file)\s+)?\bsha256[:\s]+[0-9a-f]{16,}\b", re.I), ""),
+    (re.compile(r"\bin (?:the )?(?:mail )?export run_\w+"), "in our saved mail"),
+    (re.compile(r"\s*\(\s*%s(?:[\s,;]+%s)*\s*\)" % (_REF, _REF)), ""),
+    (re.compile(r"(?<![\w.@/:-])(?:[\w.-]+/)*[\w.-]+\.(?:md|json|jsonl|csv|tsv|txt|yaml|py)\b(?![@/])"),
+     "our research notes"),
+    (re.compile(r"\bAGE-\d+(?:\s?§\s?\d+)?"), "our task notes"),
+    (re.compile(r"\bKB \d+\b"), "our research notes"),
+)
+# An email address or web address is the custodian's, not ours: an underscore or dot inside one is left alone.
+_LEFT_IN = re.compile(r"(?:%s|\brun_\w+)(?:\s+r\d+\b)?|(?<![\w.@/-])[A-Za-z]+_[A-Za-z0-9_]+\b(?![@.]\w|/)" % _HEX)
+
+
+def plain_note(text):
+    """(text in plain words, True when that differs from the note as written). No word is dropped: a code left after
+    the stand-ins reads "one of our references", so every caveat stays; a note of codes only is None."""
+    original = str(text)
+    out = original
+    for pattern, words in _NOTE_SWAPS:
+        out = pattern.sub(words, out)
+    out = _LEFT_IN.sub("one of our references", out)
+    out = re.sub(r"\s+([,;.])", r"\1", re.sub(r"\s{2,}", " ", out))
+    out = re.sub(r"[;,]\s*(?=[.;]|$)", "", out)
+    out = re.sub(r"^[\s;,.]+", "", out).strip()
+    changed = out != original.strip()
+    out = out[:1].upper() + out[1:] if changed else out
+    return (out or None), changed
+
+
+def _plain(text, fallback):
+    """The note in plain words; ``fallback`` only when nothing but our own references was in it."""
+    words, changed = plain_note(text)
+    return words or (fallback if changed else str(text))
+
+
 def _date_words(value):
     try:
         day = date.fromisoformat(str(value)[:10])
@@ -184,18 +225,21 @@ def _note(reason):
 
 
 def _citation_line(citation):
-    """One record the letter relies on, in words. Every caveat stays visible; unknown fields are shown as given."""
-    parts = [str(citation.get("locator") or "Place in the record not given")]
+    """One record the letter relies on, in words. Every caveat stays visible; unknown fields are shown as given,
+    our own working references in them as plain stand-ins (plain_note; the exact line is in Technical details)."""
+    parts = [_plain(citation["locator"], "Place in the record is under Technical details") if citation.get("locator")
+             else "Place in the record not given"]
     kind = citation.get("source_type")
     parts.append(TYPE_WORDS.get(kind, _words(kind).capitalize()) if kind else "Kind of record not given")
     check = citation.get("verification")
     check = CHECK_WORDS.get(check, _words(check).capitalize()) if check else "Not checked"
     parts.append(check + (", as of " + _date_words(citation["as_of"]) if citation.get("as_of") else
                           ", date not given" if "as_of" in citation else ""))
-    if citation.get("limits"):
-        parts.append(str(citation["limits"]).rstrip("."))
+    limits = _plain(citation["limits"], "") if citation.get("limits") else None
+    if limits:
+        parts.append(limits.rstrip("."))
     # A file fingerprint (original_sha256 and the like) is a code, not words: it stays in Technical details only.
-    parts += ["%s: %s" % (_words(k).capitalize(), v if v is not None else "not given")
+    parts += ["%s: %s" % (_words(k).capitalize(), _plain(v, "see Technical details") if v is not None else "not given")
               for k, v in citation.items() if k not in CITE_KNOWN and not str(k).endswith("sha256")]
     return ". ".join(parts) + "."
 
@@ -216,12 +260,14 @@ def context_html(context):
         ("To", context.get("recipient") or "Not known yet"),
         ("Email address", "Found. You still send it yourself." if context.get("send_ready") else "Not ready to email")]
     note, note_code = _note(context.get("reason"))
+    why, why_changed = plain_note(context["why"]) if context.get("why") else ("Not given", False)
     fields += [("Subject", context.get("subject") or "Not given")] + ([("Note", note)] if note else [])
-    fields += [("Why", context.get("why") or "Not given")]
+    fields += [("Why", why or "It is under Technical details.")]
     for label, value in fields:
         out.append('<dt>%s</dt><dd>%s</dd>' % (esc(label), esc(value)))
     out.append('</dl><h3>Records it relies on</h3>')
     tech = [("Address note", note_code)] if note_code else []
+    tech += [("Why, as written", context["why"])] if why_changed else []
     tech += [(key, context[key]) for key in ("source_attachment_sha256", "source_section") if context.get(key)]
     source = context.get("received_source")
     if source is not None:
@@ -240,13 +286,17 @@ def context_html(context):
         out.append('<ul>')
         for citation in citations:
             # Preserve typed provenance and all caveats, including missing-original/tracker-only facts.
-            out.append('<li>%s</li>' % esc(_citation_line(citation) if isinstance(citation, dict) else str(citation)))
+            out.append('<li>%s</li>' % esc(_citation_line(citation) if isinstance(citation, dict) else
+                                           _plain(citation, "Under Technical details.")))
         out.append('</ul>')
         tech += [("Record %d" % n, _raw_citation(c)) for n, c in enumerate(citations, 1)]
+    limits = context.get("limits") or []
+    shown = []
+    for n, limit in enumerate(limits if isinstance(limits, list) else [limits], 1):
+        shown.append(_plain(limit, "A limit of this letter is under Technical details."))
+        tech += [("Limit %d, as written" % n, limit)] if plain_note(limit)[1] else []
     if tech:
         out.append('<details class="tech"><summary>Technical details</summary><dl>%s</dl></details>' % "".join(
             '<dt>%s</dt><dd>%s</dd>' % (esc(label), esc(value)) for label, value in tech))
-    limits = context.get("limits") or []
-    for limit in limits if isinstance(limits, list) else [limits]:
-        out.append('<p>%s</p>' % esc(limit))
+    out += ['<p>%s</p>' % esc(words) for words in shown]
     return "\n".join(out + ['</section>'])
