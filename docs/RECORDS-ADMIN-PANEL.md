@@ -664,7 +664,7 @@ with a token whose signature the console verifies itself**, so the write path do
   is unaffected either way.
 - A POST is taken only on the public Host with exactly one `Cf-Access-Jwt-Assertion` that passes the claims check above **and** whose
   RS256 signature (RSASSA-PKCS1-v1_5, SHA-256, verified with the standard library against the key its `kid` names) is valid. Anything
-  else, including a POST on the loopback pair, gets 403 "decisions here need the Access sign-in" before the body is read; nothing is
+  else, including a POST on the loopback pair, gets 403 "Sign in to decide" (decisions here need the Access sign-in) before the body is read; nothing is
   journaled.
 - A **GET on the public Host** needs the same signature verification, including in read-only mode.
   The console refuses an invalid signature with 403 before opening the export. An unusable keys file yields 503.

@@ -50,36 +50,53 @@ QUEUE_CODES = frozenset({"queue_invalid", "queue_io", "queue_unwritable", "unkno
                          "invalid_draft", "invalid_actor", "source_invalid", "source_conflict", "console_model_missing",
                          "console_model_invalid", "console_model_mismatch"})
 MISSING_CSRF = "The form expired; reload the page and try again."
-EMPTY_FIELD = {"approve": "Paste the detached signature", "reject": "Say why you are rejecting",
+EMPTY_FIELD = {"approve": "Paste your signature", "reject": "Say why you are turning it down",
                "edit": "The edited text is empty"}
 ACTION_STATUS = {"unknown_id": 404, "invalid_transition": 409, "approval_required": 403,
                  "invalid_draft": 400, "invalid_actor": 400}
-REASONS = {400: "Bad request", 403: "Refused", 404: "Not found", 405: "Method not allowed", 408: "Request timed out",
-           409: "Conflict: the draft is not in a state that allows this", 411: "Length required",
-           413: "Request too large", 415: "Unsupported media type", 503: "A source is unavailable"}
+# Error pages in plain words (AGE-3184, G 12-12: system messages too). A heading says what happened, one short
+# paragraph says what to do; an internal code is never the heading and sits only in a closed Technical details box.
+REASONS = {400: "Something was missing", 403: "Not allowed", 404: "Not found", 405: "This page cannot do that",
+           408: "That took too long", 409: "Not possible right now", 411: "Something was missing",
+           413: "Too long", 415: "Could not read that", 503: "Not available right now"}
 NOTHING = "Nothing was saved or decided."
 DETAIL = {  # one plain sentence per refusal: what happened and what to do (S2-03 beyond the review page)
-    "ask_review_required": "Approval is on hold. Check the agency history and independent review for this draft.",
-    400: "The form was incomplete or not in the expected shape. " + NOTHING + " Go back, check the form and try again.",
-    403: "The console refused this request. " + NOTHING + " Reload the page and try again; if it keeps happening, the page was opened from another address.",
-    404: "That page or item does not exist (it may have been replaced by a newer run). Go back to Home.",
-    405: "This page does not accept that kind of request. " + NOTHING,
-    408: "The request took too long to arrive. " + NOTHING + " Try again.",
-    409: "The draft is not in a state that allows this. " + NOTHING + " Reload the draft to see where it stands.",
-    411: "The form arrived without a length. " + NOTHING + " Reload the page and try again.",
-    413: "The text was too large. " + NOTHING + " Shorten it and try again.",
-    415: "The form arrived in an unsupported format. " + NOTHING + " Reload the page and try again.",
-    503: "A file this page needs could not be read, or this console is view-only. " + NOTHING + " Ask the operator to check the export.",
-    "read_only_export": "This console is view-only: it shows the records but does not accept decisions. " + NOTHING,
-    "export_unavailable": "The data this console reads is not available right now. " + NOTHING + " Try again in a few minutes.",
-    "journal_unavailable": "The place that records decisions is not available. " + NOTHING + " Ask the operator to check it.",
+    "ask_review_required": "This letter's checks are not all clear yet, so it cannot be approved. Open the draft and "
+                           "read its checks. Nothing was approved.",
+    400: "The link or form was missing something, or had something we could not read. " + NOTHING + " Go back and try "
+         "again.",
+    403: "The console turned this down. " + NOTHING + " Reload the page and try again. If it keeps happening, open the "
+         "console from its usual address.",
+    404: "That page or item does not exist. A newer one may have replaced it. Go back to Home.",
+    405: "This page cannot do what was asked. " + NOTHING,
+    408: "The page took too long to send. " + NOTHING + " Try again.",
+    409: "This item changed, or is not ready for that step. " + NOTHING + " Reload the page to see where it stands.",
+    411: "The form arrived incomplete. " + NOTHING + " Reload the page and try again.",
+    413: "The text was too long. " + NOTHING + " Shorten it and try again.",
+    415: "We could not read what was sent. " + NOTHING + " Reload the page and try again.",
+    503: "Something this page needs could not be read, or this copy of the console only shows records. " + NOTHING
+         + " Try again in a few minutes. If it keeps happening, ask the team to check it.",
+    "read_only_export": "This copy of the console only shows the records. It cannot save decisions. " + NOTHING,
+    "export_unavailable": "The records this console reads are not available right now. " + NOTHING + " Try again in a "
+                          "few minutes.",
+    "journal_unavailable": "The place where your decisions are saved is not available right now. " + NOTHING
+                           + " Try again in a few minutes. If it keeps happening, ask the team to check it.",
 }
+TITLES = {  # headings for the codes some refusals pass; any other code falls back to the status heading
+    "ask_review_required": "Approval on hold", "read_only_export": "View only", "export_unavailable":
+    "Records not available", "journal_unavailable": "Cannot save right now", "approve_unsaved_text":
+    "Save your edit first", "approve_edit_pending": "Your edit is still being applied", "phone_mismatch":
+    "Phone approval did not match", "phone_expired": "Phone approval expired", "phone_replay":
+    "Phone approval already recorded",
+}
+CODE = re.compile(r"[a-z]+(?:_[a-z0-9]+)+")
 UNSYNCED_DETAIL = ("Your change was saved, but the disk did not confirm it, so it could still be lost in a crash. Nothing "
-                   "else was done (no Drafts placement). Reload the draft to see where it stands before acting on it.")
-PLACED_UNSYNCED_DETAIL = ("Your approval was saved. The Drafts placement ran, but the disk did not confirm its record, so "
-                          "that record could still be lost in a crash. Nothing was sent. Reload the draft to see whether "
-                          "it is in Drafts; a later placement finds a letter already in Drafts by its Message-ID and does "
-                          "not add it twice.")
+                   "else was done, and nothing went to your Drafts folder. Reload the draft to see where it stands "
+                   "before you act on it.")
+PLACED_UNSYNCED_DETAIL = ("Your approval was saved. We tried to put the letter in your Drafts folder, but the record of that "
+                          "try was not confirmed on disk, so it could still be lost in a crash. Nothing was sent. Reload the "
+                          "draft and check your Drafts folder. If we try again later, a letter already there is not added "
+                          "twice.")
 STYLE = console_layout.STYLE
 
 
@@ -928,7 +945,10 @@ def check_actor(actor):
     return actor
 
 
-ACCESS_REFUSED = "Refused: decisions here need the Access sign-in. Nothing was saved or decided."
+ACCESS_REFUSED = "Sign in to decide"
+DETAIL[ACCESS_REFUSED] = ("Decisions here need your console sign-in. Nothing was saved or decided. Open the console from "
+                          "its usual address, sign in, then try again.")
+SIGN_IN_UNCHECKED = "Cannot check your sign-in"
 
 
 def access_actor(email):
@@ -1000,11 +1020,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def _fail(self, status, text=None, detail=None):
-        """Plain error page: the reason, one sentence on what happened and what to do, and a way back."""
+        """Plain error page: the reason, one sentence on what happened and what to do, and a way back. A code passed
+        as the reason (e.g. journal_unavailable) is never shown as the heading: it gets its plain heading, or the
+        status heading, and stays only in a closed Technical details box for debugging."""
         text = text or REASONS.get(status, "Error")
         detail = detail or DETAIL.get(text) or DETAIL.get(status) or NOTHING
-        self._send(status, console_layout.shell(text, "<h1>%s</h1><p>%s</p><p><a href=\"/\">Back to Home</a></p>" % (
-            esc(text), esc(detail))))
+        code = text if CODE.fullmatch(text) else None
+        if code:
+            text = TITLES.get(code) or REASONS.get(status, "Something went wrong")
+        tech = ('<details class="tech"><summary>Technical details</summary><p>Code: %s</p></details>' % esc(code)
+                if code else "")
+        self._send(status, console_layout.shell(text, "<h1>%s</h1><p>%s</p><p><a href=\"/\">Back to Home</a></p>%s" % (
+            esc(text), esc(detail), tech)))
 
     def _stale(self, ident):
         """409 for an edit made from an older page: nothing was saved; the submitted text is not echoed."""
@@ -1013,8 +1040,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                    '<p><a href="/review?id=%s">Reload the draft</a></p>' % esc(urllib.parse.quote(ident))))
 
     def _approve_refused(self, code):
-        return self._fail(409, code, detail=("Waiting for edit to apply. " if code == "approve_edit_pending" else "") +
-                          "Save your edit, wait for the refreshed export, then review and approve. Nothing was approved.")
+        return self._fail(409, code, detail=("Your last edit is still being applied. " if code == "approve_edit_pending"
+                                             else "") + "Save your edit and wait for the next records update. Then "
+                          "check the draft and approve it. Nothing was approved.")
 
     def _host_ok(self):
         return console_origin.request_ok(self, post=False)
@@ -1029,7 +1057,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             who = console_access.identity(self.headers, self.server.access_cfg, self.server.access_keys,
                                           self.server.access_clock())
         except ValueError:
-            self._fail(503, "Access keys unavailable: nothing was shown")
+            self._fail(503, SIGN_IN_UNCHECKED, detail="We could not check your sign-in right now, so nothing was shown. Try again in a few minutes.")
             return False
         if who is None:
             self._fail(403)
@@ -1167,7 +1195,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             who = console_access.identity(self.headers, self.server.access_cfg, self.server.access_keys,
                                           self.server.access_clock())
         except ValueError:
-            self._fail(503, "Access keys unavailable: nothing was saved or decided")
+            self._fail(503, SIGN_IN_UNCHECKED, detail="We could not check your sign-in right now. " + NOTHING + " Try again in a few minutes.")
             return False
         if who is None:
             self._fail(403, ACCESS_REFUSED)
@@ -1243,7 +1271,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             claims = console_access.click_provenance(self.headers, self.server.access_cfg,
                                                       self.server.access_keys, self.server.access_clock())
         except ValueError:
-            return self._fail(503, "Access keys unavailable: nothing was saved or decided")
+            return self._fail(503, SIGN_IN_UNCHECKED, detail="We could not check your sign-in right now. " + NOTHING + " Try again in a few minutes.")
         if claims is None or self.actor != access_actor(claims["email"]):
             return self._fail(403, ACCESS_REFUSED)
         fields = self._body()
@@ -1418,7 +1446,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._fail(503)
         if hook and self.server.mail_drafts_config and rows[ident].get("kind") not in draft_templates.NON_MAIL_KINDS:
             if _place_after_approve(project, self.server.mail_drafts_config, ident):  # never a plain success redirect
-                return self._fail(503, "Approved, Drafts placement not yet confirmed", detail=PLACED_UNSYNCED_DETAIL)
+                return self._fail(503, "Approved. The copy in Drafts is not confirmed yet", detail=PLACED_UNSYNCED_DETAIL)
         self._send(303, "", location="/review?id=" + urllib.parse.quote(ident) if back == "review" else back)
 
 

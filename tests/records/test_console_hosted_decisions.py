@@ -299,7 +299,7 @@ class HostedDecisions(Apply):
                 with self.subTest(label=label, path=path):
                     self.assertEqual(self.public("POST", path, token, host, origin, **extra)[0], status)
         for token, host, origin in ((unsigned, HOST, PUBLIC), (None, loop, "http://" + loop)):
-            self.assertIn("need the Access sign-in", self.public("POST", "/approvals/reject", token, host, origin, **fields)[2])
+            self.assertIn("need your console sign-in", self.public("POST", "/approvals/reject", token, host, origin, **fields)[2])
         self.assertEqual(self.lines(), [])
         self.assertEqual(self.row(self.pending_id)["status"], "pending")
 
@@ -331,7 +331,7 @@ class HostedDecisions(Apply):
         os.chmod(self.keys, 0o644)  # a damaged keys file refuses every decision until it is fixed
         status, _, page = self.public("POST", "/approvals/reject", self.key.token(), id=self.pending_id, reason="x")
         self.assertEqual(status, 503)
-        self.assertIn("nothing was saved", page)
+        self.assertIn("Nothing was saved or decided", page)
         write_keys(self.tmp, self.other.jwk("kid-2"))  # a rotation: no restart needed
         self.assertEqual(self.public("POST", "/approvals/reject", self.key.token(), id=self.pending_id, reason="x")[0], 403)
         self.assertEqual(self.public("POST", "/approvals/reject", self.other.token(kid="kid-2"), id=self.pending_id,

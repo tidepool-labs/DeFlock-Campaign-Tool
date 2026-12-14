@@ -47,8 +47,8 @@ class RefusedReviewFormTests(ServerCase):
 
     def test_empty_and_whitespace_reason_keep_typed_text_and_change_nothing(self):
         tree, log = self.tree(), journal(self.project)
-        self.refused(self.post("reject", reason=""), "Say why you are rejecting")
-        self.refused(self.post("reject", reason="   \r\n "), "Say why you are rejecting")
+        self.refused(self.post("reject", reason=""), "Say why you are turning it down")
+        self.refused(self.post("reject", reason="   \r\n "), "Say why you are turning it down")
         self.assert_untouched(tree, log)
 
     def test_empty_edit_body_is_refused_and_current_draft_kept(self):
