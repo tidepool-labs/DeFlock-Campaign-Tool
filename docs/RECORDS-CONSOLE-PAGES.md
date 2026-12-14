@@ -35,7 +35,7 @@ Button: "Show" only applies the Agency, Kind and Month filters (a read). Needs n
 Received documents and finding proposals per agency, all "review required, not publishable" ([one agency](/documents?agency=AGENCY_ID)). A document opens a detail page by the first 12 characters of its hash ([document](/document?id=DOCUMENT_PREFIX)): pages, OCR state, asked items, link expiry; citing findings need `--analysis-root`. Source: export. Buttons: none.
 
 ### [Settings](/settings)
-Read-only: whether sending is set up and on, stop files, the Drafts mailbox, reminder settings and the public-line and packet switches, with the commands G runs elsewhere. Source: the project or export. Buttons: none. On the hosted console it says nothing can be sent because sending is not set up (`--send-config` and `--mail-drafts-config` are local only).
+Read-only, in plain words: one line on whether anything can be sent, then sending (turned on, limit, sent today, real or test emails, emergency stop), whether approvals take effect, the email Drafts folder, reminders per agency and the public-update and packet switches. File names, commands and the time zone sit under each section's collapsed Technical details; the pinned run and approval-check wording under Run details. Source: the project or export. Buttons: none. On the hosted console it says sending is not set up (`--send-config` and `--mail-drafts-config` are local only).
 
 ## More
 
