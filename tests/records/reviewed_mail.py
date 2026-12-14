@@ -18,15 +18,22 @@ def reviewed_mail(case, root):
         if not Path(project).resolve().is_relative_to(Path(root).resolve()):
             return original(project, rows, now)
         data = dict(healthy=True, synced=synced, coverage="fixture",
-                    unassigned=0, custodians={}, agencies={}, strategy={"sha256": "fixture"}, reviews={})
+                    unassigned=0, custodians={}, agencies={},
+                    strategy={"sha256": "fixture", "questions": {}, "claims": {}, "vendors": {}}, reviews={})
         for row in aq.load_queue(project) if rows is None else rows:
             if row["kind"] in ask_gate.MAIL:
                 key = row["agency_id"]
+                ref = key + "#example"
+                data["strategy"]["questions"][key] = {"timing": "When did the office act?"}
+                data["strategy"]["claims"][key] = {ref: dict(questions=["timing"], date="2025-01-01",
+                    source="minutes", locator="p.1", finding="UNSUPPORTED")}
+                data["strategy"]["vendors"][key] = [dict(vendor="unknown", name="-", evidence=["NO RECORDS"])]
                 data["agencies"][key] = dict(name=key, gaps=[], held=[], subjects=[], messages=[], asks=[], coverage="fixture")
                 data["reviews"][row["id"]] = dict(agency=key, basis=ask_gate.basis(data, row, key), gaps=[],
                     first_contact={"problems": [], "exceptions": {}},
                     reviewer="synthetic", verdict="SEND", recommendation="SEND",
-                    items=[dict(number="letter", prior=[], answers=[], held=[], paused=[], problems=[], specificity=4)])
+                    items=[dict(number="letter", prior=[], answers=[], held=[], paused=[], problems=[], specificity=4,
+                                question="timing", claims=[ref])])
         return data
 
     patch = mock.patch.object(ask_gate, "evaluated", evaluated)

@@ -9,6 +9,7 @@ NAV = ("Past requests", 31)
 STATUS = {"produced": "Records provided", "answered": "Answered", "denied": "Denied",
           "no-records": "No records found", "closed": "Closed", "pending": "Waiting for a reply"}
 CHECK = {"SEND": "Ready for your review", "FIX": "Changes needed", "HOLD": "Draft on hold"}
+SECONDARY = {"quoted": "Quoted by the agency", "restated": "Restated by the agency"}
 STYLE = """
 .ask-list{list-style:none;padding:0}.ask-list li{border-top:1px solid var(--line)}
 .ask-list a{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.25rem 1rem;padding:.85rem 0;
@@ -35,6 +36,11 @@ def _checked(stamp):
         return "Last mail check unknown"
 
 
+def _claim(ref, claim):
+    return "<p>%s</p>" % esc(" · ".join((ref, claim["date"], claim["source"], claim["locator"],
+                                         claim["finding"].capitalize())))
+
+
 def panel(data, key):
     agency = data["agencies"][key]
     asks, messages = agency["asks"], agency["messages"]
@@ -43,13 +49,20 @@ def panel(data, key):
            '<small>%s</small>' % esc(_checked(data["synced"]))]
     for gap in ledger.gaps(data, key):
         out.append('<p class="diag">%s</p>' % esc(gap))
+    vendors = data.get("strategy", {}).get("vendors", {}).get(key)
+    if vendors:
+        out.append("<p>Plate-reader vendor in our records · %s</p>" % esc(
+            "Not shown" if vendors[0]["vendor"] == "unknown" else " · ".join(v["name"] for v in vendors)))
     if asks and messages:
         out.append('<br><a href="#past-messages">Jump to messages</a>')
     out.append("<h3>Questions we asked · %d</h3>" % len(asks))
     if not asks:
         out.append("<p>No numbered questions in the available history.</p>")
+    sources = {m["cite"]: SECONDARY[m["type"]] for m in messages if m["type"] in SECONDARY}
     for ask in reversed(asks):
         refs = " · ".join([ask["id"], *ask["refs"]])
+        if ask["cite"] in sources:
+            refs += " · " + sources[ask["cite"]]
         out.append('<details><summary><strong>Item %s</strong> · %s<br><small>%s</small></summary>'
                    '<small>Request %s · %s</small><p>%s</p></details>' % tuple(map(esc, (
                        ask["number"], STATUS.get(ask["status"], "Outcome unknown"), ask["date"],
@@ -58,7 +71,7 @@ def panel(data, key):
     if not messages:
         out.append("<p>No messages in the available history.</p>")
     for msg in reversed(messages):
-        label = {"sent context": "Sent", "quoted": "Quoted by the agency"}.get(msg["type"], msg["type"].capitalize())
+        label = sources.get(msg["cite"], "Sent" if msg["type"] == "sent context" else msg["type"].capitalize())
         out.append('<details><summary>%s · %s</summary><small>Request %s · %s</small><p>%s</p></details>' %
                    tuple(map(esc, (msg["date"], label, msg["request"], msg["cite"], msg["text"]))))
     for group, label in (("questions", "Open questions"), ("holds", "Questions on hold")):
@@ -66,8 +79,11 @@ def panel(data, key):
         if not questions:
             continue
         out.append("<h3>%s · internal only</h3>" % label)
-        for question in questions.values():
+        for name, question in questions.items():
             out.append("<p>%s</p>" % esc(question))
+            for ref, claim in data["strategy"].get("claims", {}).get(key, {}).items():
+                if name in claim["questions"]:
+                    out.append(_claim(ref, claim))
     return "".join(out) + "</section>"
 
 
@@ -85,6 +101,8 @@ def assessment(data, row):
         out.append("<h3>First contact</h3><p>No earlier messages appear for this office.</p>")
         for problem in contact["problems"]:
             out.append('<p class="diag">%s</p>' % esc(problem))
+    for problem in result.get("vendor", []):
+        out.append('<p class="diag">%s</p>' % esc(problem))
     for item in result["items"]:
         refs = item["prior"] + item["answers"] + item["held"]
         title = "Whole letter" if item["number"] == "letter" else "Item " + item["number"]
@@ -101,6 +119,10 @@ def assessment(data, row):
                              ("Remaining gap", "reason"), ("Excluded", "exclude")):
             if item.get(field):
                 out.append("<p><strong>%s</strong> %s</p>" % (label, esc(item[field])))
+        if item.get("claims"):
+            out.append("<strong>Meeting claims this item tests</strong>")
+            claims = data["strategy"].get("claims", {}).get(result["agency"], {})
+            out.extend(_claim(ref, claims[ref]) for ref in item["claims"] if ref in claims)
         for problem in item.get("problems", []):
             out.append('<p class="diag">%s</p>' % esc(problem))
         if item.get("paused"):
