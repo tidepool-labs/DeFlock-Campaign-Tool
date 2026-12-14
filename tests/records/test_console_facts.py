@@ -7,8 +7,12 @@ from unittest import mock
 
 from campaign_tool.records import admin_panel as ap, console_page_facts as page
 from campaign_tool.records.outcomes import factsheets as fs
+from campaign_tool.records.outcomes.reading import esc
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_runs import fetch
 from tests.records.test_console_snapshot import RUN, Panel
+
+PURPOSE = esc(page.PURPOSE)
 
 DOC = ["a1b2c3d4e5f6" + "0" * 52, "b2c3d4e5f6a1" + "1" * 52, "c3d4e5f6a1b2" + "2" * 52]  # pragma: allowlist secret (synthetic document ids, not credentials)
 UNIT, PRIVATE = "f" * 64, "/home/user/private/processing/ledger.sqlite"
@@ -37,7 +41,8 @@ def doc(run=RUN, agencies=None):
 
 
 def main_html(html):
-    return re.search(r"<h1>Agency fact sheets</h1>.*?(?=<footer|</main>)", html, re.S)[0]
+    """The page body without the run stamp box (the export and the live panel stamp it differently)."""
+    return re.search(r'<main id="content".*?(?=<details class="run-details")', html, re.S)[0]
 
 
 class Facts(Panel):
@@ -56,45 +61,72 @@ class Facts(Panel):
         self.assertEqual(code, status, (path, html[:300]))
         return html
 
-    # Owner: the page's data boundary. Fails if the heading/basis, a matrix count or 'not found' cell, its link, the ten columns,
-    # the 12-hex citation prefix and page, the Library link or the gap counts are lost, or another agency's text leaks into a detail.
-    def test_facts_matrix_and_detail_cover_three_agencies(self):
+    # Owner: the page's data boundary and plain words (AGE-3184). Fails if the purpose line, an agency's quote count, its link,
+    # the "not found" topics, a quote with its page and document link or the gap counts are lost, another agency's text leaks
+    # into a detail, or an agency key, document id or gap code reaches the visible text (outside Technical details).
+    def test_facts_list_and_detail_cover_three_agencies(self):
         self.put(doc())
         html = self.live_get("/facts")
-        self.assertLess(html.index(page.LEAD), html.index(page.BASIS))
-        self.assertLess(html.index(page.BASIS), html.index("<table"))
-        self.assertEqual(len(re.findall(r'<th scope="col">', html)), 11)
-        self.assertRegex(html, r'<th scope="row">MESA-PD \(synthetic-mesa-pd\)</th><td><a href="/facts\?agency=synthetic-mesa-pd">not found</a></td>'
-                               r'<td><a [^>]*>not found</a></td><td><a [^>]*>2</a></td>')
-        self.assertEqual(html.count("not found</a>"), 10 * 3 - 3)  # 3 of 30 cells have supported statements
-        self.assertEqual(html.count('href="/facts?agency=synthetic-cedar-pd"'), 10)
+        self.assertEqual(banned_words(html), [])
+        self.assertLess(html.index(PURPOSE), html.index('<ul class="agencies">'))
+        self.assertIn("<h2>3 agencies</h2><p>Quotes found for 2 of 3 agencies.</p>", html)
+        self.assertNotIn('class="task-primary"', html)  # nothing to do here but read: no main button
+        self.assertIn('<li><a href="/facts?agency=synthetic-mesa-pd">MESA-PD</a><br><span>3 quotes: Cost (2), Retention (1)'
+                      '</span></li>', html)
+        self.assertIn('<a href="/facts?agency=synthetic-harbor-pd">HARBOR-PD</a><br><span>1 quote: Vendor (1)</span>', html)
+        self.assertIn('<a href="/facts?agency=synthetic-cedar-pd">CEDAR-PD</a><br><span>No quotes found yet</span>', html)
+        self.assertEqual(html.count('href="/facts?agency=synthetic-cedar-pd"'), 1)
+        self.assertNotIn("<table", html)
+        self.assertNotIn("synthetic-mesa-pd", visible_text(html))  # the key stays in the link and Technical details
+        self.assertIn(page.BASIS, html.split('<details class="run-details">', 1)[1])
         detail = self.live_get("/facts?agency=" + AGENCIES[0])
-        self.assertIn(page.LEAD, detail)
-        self.assertIn(page.BASIS, detail)
-        self.assertIn('<li>Annual fee: $12,345.67. %s page 3 — <a href="/document?id=%s">Record details</a></li>' % (DOC[0][:12], DOC[0][:12]), detail)
-        self.assertIn("%s page 7" % DOC[1][:12], detail)
-        self.assertIn("<li>page_locator_unavailable: 2</li>", detail)
-        self.assertIn("<li>statement_too_long: 1</li>", detail)
-        self.assertEqual(detail.count("not found"), 8)
+        self.assertEqual(banned_words(detail), [])
+        self.assertIn("<h1>MESA-PD</h1>", detail)
+        self.assertIn('<li><q>Annual fee: $12,345.67.</q><br>Page 3 · <a href="/document?id=%s">Open the document</a></li>'
+                      % DOC[0][:12], detail)
+        self.assertIn('Page 7 · <a href="/document?id=%s">' % DOC[1][:12], detail)
+        self.assertNotIn(DOC[0][:12], visible_text(detail))
+        self.assertIn("<h2>No quote found yet</h2><p>Vendor, Contract, Camera count, Camera locations, Outside sharing, Audits, "
+                      "Search logs, Policy in force (source statement only).</p>", detail)
+        self.assertIn("Some pages from this agency could not be read fully", detail)
+        tech = detail.split("<summary>Technical details</summary>", 1)[1].split("</details>", 1)[0]
+        for raw in ("Agency key: synthetic-mesa-pd", "<li>page_locator_unavailable: 2</li>", "<li>statement_too_long: 1</li>",
+                    "<li>Cost: document %s page 3</li>" % DOC[0][:12], "<li>Retention: document %s page 2</li>" % DOC[0][:12]):
+            self.assertIn(raw, tech)
         self.assertNotIn("Vendor: Flock", detail)
-        self.assertIn("<p>none recorded</p>", self.live_get("/facts?agency=" + AGENCIES[1]))
+        harbor = self.live_get("/facts?agency=" + AGENCIES[1])
+        self.assertIn("<p>none recorded</p>", harbor)
+        self.assertNotIn("could not be read fully", harbor)
+        self.assertIn("<h2>No quotes found yet</h2>", self.live_get("/facts?agency=" + AGENCIES[2]))
+
+    # Owner: a sheet with a blank agency name. Believable bug: an empty link nobody can tap, or the raw key as its name.
+    def test_a_blank_agency_name_reads_as_words_not_an_empty_link(self):
+        blank = dict(sheet(AGENCIES[0]), agency="")
+        for agency in (None, AGENCIES[0]):
+            with self.subTest(agency=agency):
+                status, html = page.render({"state": "ok", "report": doc(agencies=[blank])}, agency)
+                self.assertEqual(status, 200)
+                self.assertIn("Synthetic mesa pd", html)
+                self.assertNotIn("></a>", html)
+                self.assertEqual(banned_words(html), [])
 
     # Owner: the agency filter. Fails if an unknown id renders an empty detail (200) instead of 404, or a blank, duplicate or
     # extra query value is accepted or reflected; unavailable data is never 404.
     def test_facts_unknown_agency_is_404_and_bad_filters_are_400(self):
         self.put(doc())
         html = self.live_get("/facts?agency=nobody-pd", 404)
-        self.assertIn(page.LEAD, html)
+        self.assertIn(PURPOSE, html)
+        self.assertIn("This agency is not in the fact sheets.", html)
         self.assertNotIn("nobody-pd", html)
-        self.assertNotIn("<table", html)
+        self.assertNotIn('<ul class="agencies">', html)
         self.live_get("/facts?agency=" + AGENCIES[2])
         for query in ("agency=", "agency=a&agency=b", "extra=1", "agency", "agency=%s&extra=1" % AGENCIES[0], "agency=%20" + AGENCIES[0], "agency=nobody&zz"):
             with self.subTest(query):
                 body = self.live_get("/facts?" + query, 400)
                 self.assertNotIn("nobody", body)
-                self.assertNotIn("<table", body)
+                self.assertNotIn('<ul class="agencies">', body)
         self.put(doc(agencies=[]))
-        self.assertIn("list no agencies", self.live_get("/facts"))
+        self.assertIn("<h2>No agencies yet</h2>", self.live_get("/facts"))
         self.live_get("/facts?agency=" + AGENCIES[0], 404)
         self.put("{not json")
         self.assertIn("unavailable: invalid_json", self.live_get("/facts?agency=nobody"))  # membership is unknowable, not fabricated
@@ -116,11 +148,13 @@ class Facts(Panel):
             self.assertIsNone(re.search(r"[0-9a-fA-F]{64}", html), route)
             self.assertIn("&lt;b&gt;Mesa&lt;/b&gt;", html)
             self.assertIn("Run-level coverage gaps: agency_registry_unavailable.", html)
+            self.assertIn("Some records could not be checked, so quotes may be missing.", html)
+            self.assertNotIn("agency_registry_unavailable", visible_text(html))
         html = self.live_get("/facts?agency=" + AGENCIES[0])
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
         self.assertIn("at 12 Main St/Oak Ave", html)
-        self.assertIn("X" * 300 + " (cut)", html)
-        self.assertIn("%s page 4" % DOC[0][:12], html)
+        self.assertIn("X" * 300 + "</q> (cut)", html)
+        self.assertIn("Cost: document %s page 4" % DOC[0][:12], html)
 
     # Owner: the load boundary. Fails if a wrong run/schema, a malformed statement/citation/status, a missing basis, a symlink
     # or an oversize file renders a matrix instead of a fixed code; the same-run valid file is the control.
@@ -146,9 +180,11 @@ class Facts(Panel):
                 for route in ("/facts", "/facts?agency=" + AGENCIES[0]):
                     html = self.live_get(route)
                     self.assertIn("unavailable: " + code, html)
-                    self.assertIn(page.LEAD, html)
+                    self.assertNotIn("unavailable: " + code, visible_text(html))  # the code sits under Technical details
+                    self.assertIn("The fact sheets could not be read. This does not mean nothing was found.", html)
+                    self.assertIn(PURPOSE, html)
                     self.assertIn(page.BASIS, html)
-                    self.assertNotIn("<table", html)
+                    self.assertNotIn('<ul class="agencies">', html)
                     self.assertNotIn(AGENCIES[1], html)
         path = self.live / "run-outputs" / RUN / "agency-factsheets.json"
         path.unlink()

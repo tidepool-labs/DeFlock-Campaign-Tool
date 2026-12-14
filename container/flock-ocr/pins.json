@@ -35,7 +35,7 @@
     "libqpdf29": "11.3.0-1+deb12u1",
     "ocrmypdf": "14.0.1+dfsg1-1",
     "python3-pikepdf": "6.0.0+dfsg-1+b2",
-    "ghostscript": "10.0.0~dfsg-11+deb12u8",
+    "ghostscript": "10.0.0~dfsg-11+deb12u9",
     "python3-venv": "3.11.2-1+b1"
   },
   "expected_versions": {

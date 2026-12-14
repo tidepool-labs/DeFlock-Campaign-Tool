@@ -111,9 +111,11 @@ def _what_happened(stages):
         status, code = stage["status"], stage["error_code"]
         if status == "skipped" and code == "UPSTREAM_FAILED":
             after_failure += 1
-        elif status in ("fail", "warn") or (status == "skipped" and code):
+        elif status in ("fail", "warn", "skipped"):
             verb = {"fail": "failed", "warn": "had a warning", "skipped": "was skipped"}[status]
             reason = " " + esc(console_codes.plain(code)) if code else ""
+            if status == "skipped" and not code:
+                reason = " No reason was given."
             lines.append("<li><strong>%s %s.</strong>%s</li>" % (esc(_step(stage["name"])), verb, reason))
     if after_failure:
         lines.append("<li>%d later step%s skipped because of this.</li>" % (

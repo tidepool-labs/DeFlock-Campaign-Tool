@@ -81,10 +81,13 @@ def receipt(source, row):
             return 'This request has a recorded delivery for this draft or an earlier revision. Review the draft history.'
         if any(event['state'] not in ('failed', 'refused') for event in sends):
             return 'Delivery is unresolved. Review the draft history.'
-        placements = [event['state'] for event in source.mail_drafts()
-                      if event['queue_id'] == row['id'] and event['revision'] == revision]
+        placed = [event for event in source.mail_drafts()
+                  if event['queue_id'] == row['id'] and event['revision'] == revision]
+        placements = [event['state'] for event in placed]
     except ERRORS:
         return 'Approved. We could not confirm Drafts placement.'
+    if placed and mail_drafts.sent_note(placed[-1]):
+        return mail_drafts.sent_note(placed[-1])
     if placements and placements[-1] in ('placed', 'found_existing'):
         return 'In Drafts ✓ %s / %s (as of the last check).' % (row['agency_id'], row['request_id'])
     reason = {'failed': 'placement failed', 'refused': 'placement was refused',
