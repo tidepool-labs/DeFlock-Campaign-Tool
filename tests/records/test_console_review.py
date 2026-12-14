@@ -4,7 +4,6 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 import re
-import urllib.parse
 from html import unescape
 from unittest import mock
 from types import SimpleNamespace

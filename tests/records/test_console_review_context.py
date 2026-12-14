@@ -4,7 +4,7 @@ import re
 from html import unescape
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, console_export as ce, console_review
+from campaign_tool.records import approval_queue as aq, console_review
 from campaign_tool.records import console_snapshot as cs, draft_import, mail_preview, mail_drafts
 from tests.records.test_console_snapshot import Panel
 from tests.records.test_console_export import tree_state
