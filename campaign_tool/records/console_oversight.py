@@ -15,19 +15,18 @@ turns the switch ON, advances or posts a line, fetches, sends or publishes. Agen
 campaign are data. Overdue marks and "stuck" are arithmetic on our records, not a legal finding.
 """
 import hmac
-import json
 import os
 import re
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import approval_queue, pipeline_health, public_packets
+from . import approval_queue, ask_gate, ask_ledger, pipeline_health, public_packets
 from .. import approval
 from . import public_updates as pu
 from . import console_board as cb
 from .outcomes import release_links as _rl
-from .outcomes.reading import BANNER, esc
+from .outcomes.reading import esc
 from . import console_journal, console_layout, console_snapshot
 
 STUCK_HOURS = 72
@@ -108,7 +107,8 @@ def _load_health(project, target_dir, now):
 
 def _load_queue(project, source):
     try:
-        return {"state": "ok", "rows": source.queue_rows()}
+        rows = source.queue_rows()
+        return {"state": "ok", "rows": rows, **ask_ledger.mail_context(source, rows)}
     except approval_queue.ApprovalQueueError as error:
         return _unavailable(error.code if error.code.startswith("console_model_") else "queue_invalid")
     except OSError:
@@ -221,8 +221,11 @@ def pending_approvals(model):
     for row in (model["queue"].get("rows") or []):
         if row.get("status") != "pending":
             continue
+        if row.get("kind") in ask_gate.MAIL and row["id"] not in model["queue"].get("ready_mail", ()):
+            continue
         made = _parse_ts(row.get("created_at"))
-        out.append({"id": row["id"], "kind": row.get("kind"), "agency": row.get("agency_id"),
+        office = model["queue"].get("mail_offices", {}).get(row["id"])
+        out.append({"id": row["id"], "kind": row.get("kind"), "agency": office[1] if office else row.get("agency_id"),
                     "request": row.get("request_id"),
                     "age_hours": None if made is None else max(0, int((now - made).total_seconds() // 3600))})
     return sorted(out, key=lambda x: (-(x["age_hours"] if x["age_hours"] is not None else -1), x["id"]))

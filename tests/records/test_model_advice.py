@@ -18,6 +18,7 @@ from campaign_tool.records import h2o_questions as hq
 from campaign_tool.records import model_advice as ma
 from campaign_tool.records import followup_engine, run_stages
 from tests.records.test_approval_drafts import item, received, sha
+from tests.records.test_ask_ledger import stage_brief
 from tests.test_records_run_stages import StageTestCase, synthetic_ledger
 
 FIXTURES = Path(__file__).parent / "fixtures" / "h2o"
@@ -317,6 +318,7 @@ class StageAndCliTests(StageTestCase):
                 for p in sorted(self.project.rglob("*")) if p.is_file() and p != self.project / ma.CONFIG_NAME}
 
     def test_shadow_guarantee(self):
+        stage_brief(self, "agency-a")
         doc = received([item(1, "other"), item(2, "extension"), item(4, "response")], run_id="run-1")
         texts = {sha(n + 1000): "body" for n in (1, 2, 4)}
         transport = Calls(response=lambda: (FIXTURES / "confident.json").read_bytes())

@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import time
 import types
+from tests.records.reviewed_mail import reviewed_mail
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -24,6 +25,7 @@ class PhoneTap(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.live, self.j = self.tmp / "live", self.tmp / "journal"
+        reviewed_mail(self, self.tmp)
         self.live.mkdir()
         self.j.mkdir(mode=0o700)
         self.computer, self.phone = Signer("g@example.invalid"), Phone()

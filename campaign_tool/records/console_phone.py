@@ -24,7 +24,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from .. import approval, phone_approval
-from . import approval_queue as aq, console_journal, console_layout, draft_templates
+from . import approval_queue as aq, ask_gate, console_journal, console_layout, draft_templates
 from .outcomes.reading import esc
 
 ROUTE = "/approvals/phone-approve"
@@ -209,6 +209,12 @@ def post(handler):
             return True
         if choice is not None:
             aq.message_link_choice_line(row, choice)  # exactly one exported candidate, else refused
+        if row.get("edit_pending"):
+            handler._approve_refused("approve_edit_pending")
+            return True
+        if row["kind"] in ask_gate.MAIL and not ask_gate.eligible(source.ask_history(), row):
+            handler._fail(409, "ask_review_required")
+            return True
         payload = source.queue_payload(ident, choice)
     except aq.ApprovalQueueError as error:
         handler._fail(400 if error.code == "message_link_choice" else 503)

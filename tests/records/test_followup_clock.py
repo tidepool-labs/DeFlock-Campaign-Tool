@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+from tests.records.reviewed_mail import reviewed_mail
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -42,6 +43,7 @@ class Base(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "project"
+        reviewed_mail(self, tmp.name)
         self.root.mkdir(mode=0o700)
 
     def put_register(self, rows, run="run-1", as_of=AS_OF):

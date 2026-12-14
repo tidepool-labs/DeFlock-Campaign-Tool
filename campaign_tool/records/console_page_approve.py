@@ -3,12 +3,12 @@ from datetime import datetime
 from urllib.parse import parse_qsl
 from zoneinfo import ZoneInfo
 
-from . import approval_queue, console_board, console_layout, console_review, draft_templates, mail_drafts, mail_send
+from . import approval_queue, ask_ledger, console_board, console_layout, console_review, mail_drafts, mail_send
+from .ask_gate import MAIL as MAIL_KINDS
 from .outcomes.reading import esc
 
 PATHS = ('/approve',)
 NAV = None  # already a primary tab
-MAIL_KINDS = frozenset(draft_templates.KINDS) - frozenset(draft_templates.NON_MAIL_KINDS)
 REPLY_KINDS = {'reply-extension', 'appeal-denial', 'fee-reply', 'followup-missing-records'}
 RECORDED = {'pending apply: approve', 'pending apply: phone_approve'}
 ERRORS = (approval_queue.ApprovalQueueError, mail_drafts.MailDraftError, mail_send.MailSendError,
@@ -30,6 +30,19 @@ def send_yourself():
             '<p><a class="send-yourself" href="#approved-message">Go to approved message body</a></p></section>')
 
 
+def _awaiting(row):
+    return (row['kind'] in MAIL_KINDS and row['status'] == 'pending'
+            and not row.get('approval_unverified') and row.get('pending_apply') not in RECORDED)
+
+
+def held_note(rows, approvals):
+    count = sum(_awaiting(r) for r in rows) - len(approvals)
+    if not count:
+        return ''
+    return ('<p role="status">%d draft%s on hold. <a href="/drafts?state=pending">Review pending drafts</a></p>'
+            % (count, 's' if count != 1 else ''))
+
+
 def pending(rows, model, today):
     """Exact agency/request match; unknown deadlines do not outrank known overdue ones."""
     # Home's oversight module renders navigation at import time. Wait until
@@ -37,11 +50,12 @@ def pending(rows, model, today):
     from . import console_home
 
     def key(row):
-        days, _, _ = console_home._overdue(model, row['agency_id'], row['request_id'], today)
+        office = model.get('mail_offices', {}).get(row['id'], (row['agency_id'], None))[0]
+        days, _, _ = console_home._overdue(model, office, row['request_id'], today)
         return (days is None, -(days or 0), row.get('created_at') or '9999', row['id'])
 
-    return sorted((row for row in rows if row['kind'] in MAIL_KINDS and row['status'] == 'pending'
-                   and not row.get('approval_unverified') and row.get('pending_apply') not in RECORDED), key=key)
+    ready = model.get('ready_mail', ())
+    return sorted((row for row in rows if _awaiting(row) and row['id'] in ready), key=key)
 
 
 def inbound(row, model):
@@ -68,7 +82,7 @@ def inbound(row, model):
     return out + '</section>'
 
 
-def receipt(source, row):
+def receipt(source, row, office=None):
     if row.get('approval_unverified'):
         return 'Approval recorded. It still needs verification.'
     if row['status'] != 'approved':
@@ -89,7 +103,7 @@ def receipt(source, row):
     if placed and mail_drafts.sent_note(placed[-1]):
         return mail_drafts.sent_note(placed[-1])
     if placements and placements[-1] in ('placed', 'found_existing'):
-        return 'In Drafts ✓ %s / %s (as of the last check).' % (row['agency_id'], row['request_id'])
+        return 'In Drafts ✓ %s / %s (as of the last check).' % (office or row['agency_id'], row['request_id'])
     reason = {'failed': 'placement failed', 'refused': 'placement was refused',
               'superseded': 'the mailbox copy was superseded'}.get(placements[-1] if placements else '',
                                                                  'no placement has been confirmed')
@@ -112,23 +126,28 @@ def serve(handler):
         rows = {row['id']: row for row in source.queue_rows()}
         if field == 'done' and (ident not in rows or rows[ident]['kind'] not in MAIL_KINDS):
             return handler._fail(404) or True
-        note = '<p class="draft" role="status">%s</p>' % esc(receipt(source, rows[ident])) if field == 'done' else ''
         model = (console_board.load(options['project'], options['run_id']) if options['run_id'] else
                  {'timeline': {}, 'received': {}})
+        model.update(ask_ledger.mail_context(source, rows.values()))
+        note = ''
+        if field == 'done':
+            _, office = model['mail_offices'].get(ident, (None, None))
+            note = '<p class="draft" role="status">%s</p>' % esc(receipt(source, rows[ident], office))
         queue = pending(rows.values(), model, datetime.now(ZoneInfo('America/Los_Angeles')).date())
+        blocked = held_note(rows.values(), queue)
         ids = [row['id'] for row in queue]
         if field == 'id' and ident not in ids:
             return handler._fail(404) or True
         if not queue:
             handler._send(200, console_layout.shell('Approve', '<h1>Approve</h1>' + note +
-                          '<p>All caught up. No mail drafts need approval.</p>', active='Approve'))
+                          (blocked or '<p>All caught up. No mail drafts need approval.</p>'), active='Approve'))
             return True
         index = ids.index(ident) if field == 'id' else 0
         row = queue[index]
         next_id = ids[(index + 1) % len(ids)] if len(ids) > 1 else None
         links = '<a href="/approve?id=%s">Skip</a> · ' % esc(next_id) if next_id else ''
         links += '<a href="/review?id=%s">Full review</a>' % esc(row['id'])
-        header = (note + '<p id="approve-queue">%d of %d · most overdue first, then oldest draft</p>' % (index + 1, len(ids)) +
+        header = (note + blocked + '<p id="approve-queue">%d of %d · most overdue first, then oldest draft</p>' % (index + 1, len(ids)) +
                   '<nav aria-label="Approval queue">%s</nav>' % links + inbound(row, model))
     except ERRORS:
         handler._fail(503)
