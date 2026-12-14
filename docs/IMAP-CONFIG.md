@@ -40,6 +40,16 @@ Existing configs without `password_source` retain their inline-password,
 password-file, then environment-variable precedence. Legacy password files
 continue to strip surrounding whitespace.
 
+## Connection
+
+The connection is implicit TLS (port 993 unless `port` says otherwise). The
+server's certificate and host name are checked against the system trust store,
+so `host` must be a name the certificate covers. There is no plaintext or
+STARTTLS path: a config with `"ssl": false` is refused with
+`mail_config_plaintext_refused` before any password source is opened. A server
+whose certificate cannot be verified fails with
+`imap_connection_or_login_failed`; nothing is sent to it.
+
 ## Source protections and error hygiene
 
 The config and JSON source are opened with `O_NOFOLLOW` and `O_NONBLOCK`,

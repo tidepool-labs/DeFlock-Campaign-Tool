@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { runScheduled } from "../src/cron.ts";
 import type { Env } from "../src/env.ts";
-import { handleInboundMail } from "../src/mail.ts";
+import { handleInboundMail, messageId } from "../src/mail.ts";
 import { seedCampaign } from "./helpers.ts";
 
 function mail(id: string, subject: string) {
@@ -30,6 +30,50 @@ describe("inbound mail", () => {
     const row = await repo.correspondence(first.correspondence_id);
     expect(row?.received_at).toBe("2026-09-30T10:00:00.000Z");
     expect(row?.provider_message_id).toBe("abc@example.invalid");
+  });
+
+  // The dedupe key is read in one pass. Main's pattern /<([^>]+)>/ restarted at every "<" and re-read the rest
+  // of the header each time: in this runtime 0.13 s for 128 KiB of "<" and 7.9 s for 1 MiB (a message may be 25 MiB).
+  it("reads a Message-ID that is one long run of '<' in one pass and keeps it as the dedupe key", async () => {
+    const long = new Headers({ "message-id": "<".repeat(1024 * 1024) });
+    const started = performance.now();
+    const id = messageId(long);
+    const elapsed = performance.now() - started;
+    expect(id?.length).toBe(1024 * 1024);
+    expect(elapsed, `1 MiB of "<" took ${elapsed.toFixed(0)} ms`).toBeLessThan(500);
+    // Through the handler: the whole value is the key, a second delivery dedupes on it, and an id that closes
+    // after the run of "<" is still read from the first "<" to that ">".
+    const repo = await seedCampaign();
+    const hostile = "<".repeat(128 * 1024);
+    const withId = (value: string, body: string) => ({ ...mail("unused@example.invalid", body), headers: new Headers({ "message-id": value }) });
+    const first = await handleInboundMail(withId(hostile, "one"), env as Env);
+    expect((await repo.correspondence(first.correspondence_id))?.provider_message_id).toBe(hostile);
+    expect((await handleInboundMail(withId(hostile, "two"), env as Env)).deduplicated).toBe(true);
+    const real = await handleInboundMail(withId(hostile + "tail@example.invalid>", "three"), env as Env);
+    expect(real.deduplicated).toBe(false);
+    expect((await repo.correspondence(real.correspondence_id))?.provider_message_id).toBe("<".repeat(128 * 1024 - 1) + "tail@example.invalid");
+  });
+
+  it("gives the same Message-ID as the pattern it replaces, for every header built from six pieces", () => {
+    // main's function, word for word
+    const before = (headers: Headers) => {
+      const raw = headers.get("message-id");
+      if (!raw) return null;
+      const m = /<([^>]+)>/.exec(raw);
+      return (m ? m[1] : raw).trim() || null;
+    };
+    const pieces = ["<", ">", "a", "@", " ", "\t"];
+    let checked = 0;
+    const walk = (value: string, depth: number) => {
+      const headers = new Headers({ "message-id": value });
+      expect(messageId(headers), JSON.stringify(value)).toBe(before(headers));
+      checked++;
+      if (depth < 6) for (const piece of pieces) walk(value + piece, depth + 1);
+    };
+    walk("", 0);
+    expect(checked).toBe(55987);
+    expect(messageId(new Headers())).toBeNull();
+    expect(messageId(new Headers({ "message-id": " <> < a@b > <c@d>" }))).toBe("a@b");
   });
 });
 

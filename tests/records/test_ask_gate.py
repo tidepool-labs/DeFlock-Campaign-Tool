@@ -116,6 +116,102 @@ class Review(unittest.TestCase):
         model["strategy"].pop("claims")
         self.assertFalse(gate.eligible(model, self.row))
 
+    def test_recorded_search_without_a_meeting_claim_stands_in_for_that_question_only(self):
+        from campaign_tool.records import draft_import
+        from tests.records.test_draft_import import document
+        search = ("- [NO MEETING CLAIM] `city/timing` | Searched Council minutes and video 2026-01-01 to 2026-03-05"
+                  " | through 2026-03-05 | No speaker described retention or removals.\n")
+        page = STRATEGY.replace(fixture.comparison("city", cite="F1 p.1"), "") + search
+        self.path.write_text(page)
+        self.data = gate.drafting_data(self.project)
+        self.assertEqual(gate.gaps(self.data, "city"), [])
+        self.assertTrue(gate.automatic(self.data, "city", "1. The retention schedule for actual removals."))
+        self.make_receipt()
+        for refs in ([], ["city#retention"], ["city/other"], ["park/timing"], ["city/timing", "city/timing"]):
+            with self.subTest(refs=refs), mock.patch.dict(self.detail, claims=refs):
+                self.assertEqual(self.outcome(), "FIX")
+        with mock.patch.dict(self.detail, claims=["city/timing"]):
+            self.assertEqual(self.outcome(), "SEND")
+            self.row["body"] = BODY + " See city/timing."
+            self.make_receipt()
+            self.assertEqual(self.outcome(), "FIX")  # The internal reference stays out of the letter.
+            self.row["body"] = BODY
+        # Each malformed, future or contradicted search holds the office, like a missing claim row.
+        for old, new in (("Searched Council", "Council"), ("minutes and video 2026-01-01 to 2026-03-05", "pending"),
+                         ("through 2026-03-05", "through 2026-02-30"), ("through 2026-03-05", "2026-03-05"),
+                         ("through 2026-03-05", "through 2999-01-01"),
+                         ("No speaker described retention or removals.", "Nothing found"),
+                         ("`city/timing`", "`city/unlisted`"), (search, search + search),
+                         (search, search + fixture.comparison("city", cite="F1 p.1")),
+                         # The search names its sources and their dates, ending on the last meeting covered.
+                         ("Council minutes and video 2026-01-01 to 2026-03-05", "Council minutes and video"),
+                         ("Council minutes and video 2026-01-01 to 2026-03-05", "2026"),
+                         ("Council minutes and video 2026-01-01", "Council 2026-01-01"),
+                         ("2026-01-01 to 2026-03-05", "2026-04-01 to 2026-03-05"),
+                         ("2026-01-01 to 2026-03-05", "2026-01-01 to 2026-02-30"),
+                         ("to 2026-03-05 |", "to 2026-03-04 |")):
+            with self.subTest(old=old, new=new):
+                self.path.write_text(page.replace(old, new, 1))
+                self.data = gate.drafting_data(self.project)
+                self.assertTrue(gate.gaps(self.data, "city"))
+                self.assertFalse(gate.automatic(self.data, "city", "1. The retention schedule for actual removals."))
+                self.make_receipt()
+                with mock.patch.dict(self.detail, claims=["city/timing"]):
+                    self.assertEqual(self.outcome(), "HOLD")
+        self.assertFalse(gate.gaps(self.data, "park"))  # Only the contradicted office holds.
+        # A search for one question does not stand in for another open question at the same office.
+        self.path.write_text(page + "- `city/cost` Which invoices document the charges?\n")
+        self.data = gate.drafting_data(self.project)
+        self.assertFalse(gate.automatic(self.data, "city", "1. The invoices that document the charges."))
+        self.make_receipt()
+        with mock.patch.dict(self.detail, question="cost", claims=["city/timing"]):
+            self.assertEqual(self.outcome(), "FIX")
+        # Import names the search per item, as of the last meeting searched.
+        self.path.write_text(page)
+        path = self.project / "letter.json"
+        doc = dict(document(), agency_id="city")
+        ref = claim("city/timing", day="2026-03-05")
+        for citations in ([], [claim("city/timing")], [claim("city#retention")], [claim("park/timing", day="2026-03-05")]):
+            fixture.write(path, dict(doc, citations=[*doc["citations"], *citations]))
+            with self.subTest(citations=citations), self.assertRaisesRegex(aq.ApprovalQueueError, "meeting_claim_required"):
+                draft_import.import_draft(self.project, path)
+        fixture.write(path, dict(doc, citations=[*doc["citations"], ref]))
+        self.assertEqual(draft_import.import_draft(self.project, path)["action"], "would_queue")
+        # The export shows the search date, never what was searched or why nothing qualified.
+        self.data = gate.drafting_data(self.project)
+        self.detail["claims"] = ["city/timing"]
+        self.make_receipt()
+        self.file()
+        model = ledger.model(self.project)
+        self.assertEqual(model["strategy"]["searched"]["city"], {"city/timing": {"date": "2026-03-05",
+                                                                                 "questions": ["timing"]}})
+        self.assertTrue(gate.eligible(model, self.row))
+        self.assertNotIn("Council minutes", json.dumps(model))
+        self.assertNotIn("No speaker described", json.dumps(model))
+        for html in (panel(model, "city"), assessment(model, self.row)):
+            self.assertIn("city/timing · No meeting claim found · Searched through 2026-03-05", html)
+        model["strategy"].pop("searched")
+        self.assertFalse(gate.eligible(model, self.row))
+
+    def test_marked_meeting_line_that_does_not_parse_holds_its_office_or_the_page(self):
+        search = ("- [NO MEETING CLAIM] `city/timing` | Searched Council minutes and video 2026-01-01 to 2026-03-05"
+                  " | through 2026-03-05 | No speaker described retention or removals.\n")
+        meeting = "- [MEETING] `city/2026-03-02` | Transcript T9 | Minutes M1 | Staff report R2 | 3\n"
+        self.assertEqual(gate.gaps(self.data, "city"), [])  # The valid claim row clears city on its own.
+        for line in ("  " + search, search.replace("- ", "* ", 1), search.replace("NO MEETING CLAIM", "No Meeting Claim"),
+                     "  " + meeting, meeting.replace("[MEETING]", "[ meeting ]")):
+            with self.subTest(line=line):
+                self.path.write_text(STRATEGY + line)
+                self.data = gate.drafting_data(self.project)
+                self.assertTrue(gate.gaps(self.data, "city"))
+                self.assertFalse(gate.automatic(self.data, "city", "1. The retention schedule for actual removals."))
+                self.make_receipt()
+                self.assertEqual(self.outcome(), "HOLD")
+                self.assertFalse(gate.gaps(self.data, "park"))  # Another office is unaffected.
+        # A marked line naming no office invalidates the whole page.
+        with self.assertRaises(ValueError):
+            gate.strategy(STRATEGY + search.replace("`city/timing`", "city/timing"))
+
     def test_letter_names_the_vendor_shown_in_this_offices_records(self):
         vigilant = "- [VENDOR] `city` motorola-vigilant | Motorola Solutions (Vigilant) | F1 p.1\n"
         system = BODY.replace("district notebooks", "the %s license plate reader cameras")
