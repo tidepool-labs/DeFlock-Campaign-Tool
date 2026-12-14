@@ -178,8 +178,8 @@ def _observed(value):
 
 def _label(r):
     field = FIELDS.get(r["field"]) or console_layout.words(r["field"])
-    if r["field"] == "cpra_response_deadline":
-        field += " (request %s)" % (r["request_id"] or "none recorded")
+    if r["field"] == "cpra_response_deadline":  # the reference code stays in Technical details (AGE-3184)
+        field += " (one of their requests)" if r["request_id"] else " (no request recorded)"
     if str(r.get("reason", "")).startswith("supplied_policy_"):  # measured against their own policy, not the law
         field += " (their own policy)"
     return field
@@ -192,10 +192,11 @@ def _row(r):
     return ('<details class="cmp-row"><summary>%s: <strong class="st-%s">%s</strong></summary>'
             "<p><strong>The rule:</strong> %s</p><p><strong>Why:</strong> %s</p><p><strong>Law:</strong> %s</p>"
             '<p class="review">This %s.</p><details class="tech"><summary>Technical details</summary>'
-            "<p>What the records show:<br>%s</p><p>Sources:<br>%s</p><p>Standing %s; reason %s</p></details></details>" % (
+            "<p>What the records show:<br>%s</p><p>Sources:<br>%s</p><p>Standing %s; reason %s</p>%s</details></details>" % (
                 esc(_label(r)), esc(r["status"]), esc(STATUS_WORDS[r["status"]]), esc(r["expected"]), esc(why),
                 _citation(r["citation"]), REVIEW, _observed(r.get("observed")), evidence, esc(r["status"]),
-                esc(reason_text(r["reason"]))))
+                esc(reason_text(r["reason"])),
+                "<p>Request reference %s</p>" % esc(r["request_id"]) if r.get("request_id") else ""))
 
 
 def _href(agency=None, status=None):

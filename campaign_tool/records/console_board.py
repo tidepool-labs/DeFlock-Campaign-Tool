@@ -700,19 +700,22 @@ def event_words(e):
         what = "Draft%s, %s" % (": " + kind if kind else "", DRAFT_STATES.get(e.get("draft_status"), "status not known"))
     elif source.get("kind") == "manual" and e.get("summary") and e["summary"] != e["type"]:
         what += ": " + e["summary"]
-    when = _date(e.get("date")) if e.get("date") else "No date"
-    if e["type"] == "extension notice" and source.get("kind") == "register":
+    if _register_notice(e):
         # The tracker holds only the new due date, not the day of their notice (outcomes/timeline.py).
-        when = "Notice date not known"
         what += ". New due date: %s" % _date(e.get("date"))
     if e.get("superseded"):
         what += " (replaced by a correction)"
     return what
 
 
+def _register_notice(e):
+    return e["type"] == "extension notice" and (e.get("source") or {}).get("kind") == "register"
+
+
 def _event_line(e, docs_href):
     """One event in plain words: when, what, and where we learned it."""
     what = event_words(e)
+    when = "Notice date not known" if _register_notice(e) else _date(e.get("date")) if e.get("date") else "No date"
     source = e.get("source") or {}
     kind = source.get("kind")
     if kind == "outbox_receipt" and source.get("message_id"):

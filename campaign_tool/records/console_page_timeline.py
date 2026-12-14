@@ -55,15 +55,32 @@ def _basis(event, day):
     return "INFERRED" if event["type"] == "promised date" and source != "manual" else "DATED"
 
 
+def _request_numbers(model):
+    """{(agency key, request reference): the request's number on that agency's page} (AGE-3184: a request is named
+    by its number there, never by its code). Empty, so no number is shown, when it cannot be worked out."""
+    try:
+        return {(agency, ref): number for agency in cb.agencies(model)
+                for ref, number in cb.request_numbers(cb.agency_view(model, agency)).items()}
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return {}
+
+
+def _request_words(numbers, agency_key, request_id):
+    number = numbers.get((agency_key, request_id)) if request_id else None
+    return "request %d" % number if number else "one of their requests"
+
+
 def rows(model):
     """Every event of every request, newest first; undated last; ties by agency, request, kind, input order."""
     out = []
+    numbers = _request_numbers(model)
     for request in cb._requests(model):
         for event in request["events"]:
             day = _day(event.get("date"))
             out.append({"day": day, "agency_key": request.get("agency_key"),
                         "agency": request.get("agency") or request.get("agency_key") or "unknown",
                         "request": request.get("request_id") or "", "kind": event["type"],
+                        "request_words": _request_words(numbers, request.get("agency_key"), request.get("request_id")),
                         "summary": event.get("summary") or "", "superseded": bool(event.get("superseded")),
                         "what": cb.event_words(event), "basis": _basis(event, day)})
     order = sorted(range(len(out)), key=lambda i: (out[i]["day"] is None, -(out[i]["day"].toordinal() if out[i]["day"] else 0),
@@ -164,14 +181,15 @@ def _task(model, agency):
 def _dates_passed(model, agency):
     """Which deadlines passed, one plain sentence per request; collapsed. The 'not a legal finding' caveat stays visible."""
     lines = []
+    numbers = _request_numbers(model)
     for r in _scope(model, agency):
         for m in r["overdue_marks"]:
             if m.get("kind") == "unknown":
                 text = "We do not know when their answer is due."
             else:
                 text = cb.MARK_WORDS.get(m.get("kind"), "A deadline passed on %s.") % cb._date(m.get("date"))
-            lines.append("<li>%s, request %s: %s</li>" % (esc(_who(r)), esc(r.get("request_id") or "without a reference"),
-                                                         esc(text)))
+            lines.append("<li>%s, %s: %s</li>" % (esc(_who(r)), esc(_request_words(numbers, r.get("agency_key"),
+                                                                                    r.get("request_id"))), esc(text)))
     if not lines:
         return ""
     return ('<details class="passed"><summary>Which deadlines passed</summary><ul>%s</ul><p class="muted">These dates are '
@@ -192,9 +210,9 @@ def _event(r):
             if r["day"] else "<span>No date</span>")
     note = BASIS_NOTE.get(r["basis"], "")
     return ('<li class="event" data-day="%s" data-basis="%s">%s<span class="what">%s</span><span class="who">%s · '
-            'request %s</span>%s</li>' % (
+            '%s</span>%s</li>' % (
                 r["day"].isoformat() if r["day"] else "undated", r["basis"], when, esc(r["what"]), agency,
-                esc(r["request"] or "without a reference"), '<span class="muted">%s</span>' % esc(note) if note else ""))
+                esc(r["request_words"]), '<span class="muted">%s</span>' % esc(note) if note else ""))
 
 
 def _technical(model, filters):
