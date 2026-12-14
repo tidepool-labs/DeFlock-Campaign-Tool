@@ -10,6 +10,8 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": true, "logs": { "invocation_logs": false } },
+  // Wrangler 4.173 uploads source maps by default when observability is on; keep the bundle map off the account.
+  "upload_source_maps": false,
   "d1_databases": [
     { "binding": "DB", "database_name": "deflock-campaign", "database_id": "<D1_DATABASE_ID>", "migrations_dir": "migrations" }
   ],

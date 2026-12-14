@@ -82,6 +82,8 @@ class ScreenE(Base):
         rows = [row, dict(row, id="b" * 64, created_at="2026-11-05T09:00:00Z"), dict(row, id="c" * 64, status="approved")]
         with mock.patch.object(co.approval_queue, "load_queue", return_value=rows):
             m = self.model()
+        self.assertEqual(co.pending_approvals(m), [])  # neither reply has evidence
+        m["queue"]["ready_mail"] = {r["id"] for r in rows}
         got = co.pending_approvals(m)
         self.assertEqual([(p["id"][0], p["age_hours"]) for p in got], [("a", 48), ("b", 3)])
 

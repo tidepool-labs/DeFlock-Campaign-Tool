@@ -352,29 +352,58 @@ def _tree(sandbox):
 
 # The read-only /packets renderer uses a small, asset-free HTML vocabulary. An allowlist applies to the
 # whole document: a sibling element or a head directive can affect the payload without wrapping it.
+# AGE-3184 task shell: the icon tabs (svg/path), the grouped System menu (div role=group, strong), the task box and
+# purpose line, and the collapsed boxes (Technical details inside a packet, Run details under main). The payload
+# <pre> must still sit directly in a packet <section> directly under <main>, so no collapsed box can wrap it.
 _PACKET_PARENTS = {
     "body": (None,),
-    "a": ("body", "nav", "div"), "p": ("header", "main", "section"),
+    "a": ("body", "nav", "div"), "p": ("header", "main", "section", "details"),
     "header": ("body",), "nav": ("body",), "main": ("body",), "h1": ("main",), "section": ("main",),
-    "details": ("nav",), "summary": ("details",), "div": ("details",),
-    "h2": ("section",), "h3": ("section",), "pre": ("section",), "dl": ("section",),
+    "details": ("nav", "section", "main"), "summary": ("details",), "div": ("details", "div"), "strong": ("div",),
+    "svg": ("a", "summary"), "path": ("svg",),
+    "h2": ("section",), "h3": ("section",), "pre": ("section",), "dl": ("details",),
     "dt": ("dl",), "dd": ("dl",),
 }
+
+
+class _Pattern:
+    """An attribute value allowed by a full regular-expression match (a numbered anchor such as packet-1)."""
+
+    def __init__(self, pattern):
+        self.pattern = re.compile(pattern)
+
+    def __contains__(self, value):
+        return isinstance(value, str) and self.pattern.fullmatch(value) is not None
+
+
 _PACKET_ATTRS = {
     "main": {"id": ("content",), "tabindex": ("-1",)},
     "a": {"class": ("skip",), "aria-current": ("page",)},
-    "p": {"class": ("notice",), "role": ("status",)},
+    "p": {"class": ("notice", "purpose", "says"), "role": ("status",)},
     "nav": {"aria-label": ("Sections",), "class": ("tabs",)},
-    "details": {"class": ("more",)}, "div": {"class": ("tab-menu",)},
+    "details": {"class": ("more", "tech", "run-details")}, "section": {"class": ("task", "packet"),
+                                                                     "id": _Pattern(r"packet-[1-9][0-9]{0,3}")},
+    "div": {"class": ("tab-menu",), "role": ("group",),
+            "aria-label": ("Requests and drafts", "Research and updates", "System")},
+    "strong": {"aria-hidden": ("true",)},
+    "svg": {"aria-hidden": ("true",), "width": ("21",), "height": ("21",), "viewbox": ("0 0 24 24",), "fill": ("none",),
+            "stroke": ("currentColor",), "stroke-width": ("1.8",), "stroke-linecap": ("round",),
+            "stroke-linejoin": ("round",)},
+    "path": {"d": _Pattern(r"[MmLlHhVvZzAa0-9 .-]{1,200}")},
 }
-_PACKET_START_TAG = re.compile(r'<[a-z][a-z0-9]*(?: [a-z][a-z0-9-]*="[^"<>]*")*>')
+_PACKET_START_TAG = re.compile(r'<[a-z][a-z0-9]*(?: [a-zA-Z][a-zA-Z0-9-]*="[^"<>]*")*>')
+_PACKET_EMPTY_TAG = re.compile(r'<path d="[^"<>]*"/>')  # the one self-closed element: an icon's outline
 # SHA-256 through the literal </head> of console_layout.start("Update packets"). Do not compute the
 # expected value from the live renderer: changes to either stylesheet or to head directives need an
 # explicit check that the payload is still visible before refreshing this pin.
 # AGE-894 refresh: the shared stylesheet took the public site's colours and type; it hides nothing new (the only
 # display:none is still the tab menu's disclosure marker), so the packet <pre> payload stays visible. The header
 # brand line is campaign-neutral text only.
-_PACKET_HEAD_SHA256 = "e317246f78ab4ed222ef3907a4426d67b1bb39822a7cba2fff14216ef96705ce"  # pragma: allowlist secret -- SHA-256 of the public source template, not a credential
+# AGE-3184 refresh: console_layout.start("Update packets", "Packets", page_style=console_packets.STYLE, task=True).
+# Checked by hand: the task-shell and packet styles add no rule on main, section or pre that hides, clips, moves or
+# shrinks text; display:none is still only the tab menu's disclosure marker; the fixed phone tab bar keeps the body
+# padding that scrolls content clear of it, as on every task page.
+_PACKET_HEAD_SHA256 = "14765fd835860203f6a18b0bac8943843162744720ab9d11d64be418b229a49d"  # pragma: allowlist secret -- SHA-256 of the public source template, not a credential
 
 
 class _PacketPayload(HTMLParser):
@@ -400,12 +429,23 @@ class _PacketPayload(HTMLParser):
     def _unexpected(self, *args, **kwargs):
         raise _StepFailed("FINDINGS_PACKETS_PAGE")
 
-    handle_comment = handle_startendtag = handle_pi = handle_decl = unknown_decl = _unexpected
+    handle_pi = handle_decl = unknown_decl = _unexpected
 
-    def handle_starttag(self, tag, attrs):
+    def handle_comment(self, data):
+        # The one comment is the console's marker for the data-age strip, inside Run details.
+        if data != "run-stamp" or not self.open or self.open[-1] != "details":
+            self._unexpected()
+
+    def handle_startendtag(self, tag, attrs):
+        if tag != "path" or not _PACKET_EMPTY_TAG.fullmatch(self.get_starttag_text() or ""):
+            self._unexpected()
+        self.handle_starttag(tag, attrs, empty=True)
+        self.open.pop()
+
+    def handle_starttag(self, tag, attrs, empty=False):
         parent = self.open[-1] if self.open else None
         if (parent not in _PACKET_PARENTS.get(tag, ())
-                or not _PACKET_START_TAG.fullmatch(self.get_starttag_text() or "")):
+                or not (empty or _PACKET_START_TAG.fullmatch(self.get_starttag_text() or ""))):
             self._unexpected()
         values = dict(attrs)
         if len(values) != len(attrs):
@@ -451,7 +491,7 @@ def _console_findings(p):
         if not console_packets.serve(packets) or len(packets.sent) != 1:
             raise _StepFailed("FINDINGS_PACKETS_PAGE")
     status, page = packets.sent[0]
-    if (status != 200 or page.count("<section>") != 1 or "Packets switch: OFF." not in page or "<form" in page
+    if (status != 200 or page.count('<section class="packet"') != 1 or "Packets switch: OFF." not in page or "<form" in page
             or "<dd>%s</dd>" % row["id"] not in page or "<dt>status</dt><dd>proposed</dd>" not in page):
         raise _StepFailed("FINDINGS_PACKETS_PAGE")
     if _PacketPayload(page).blocks != [expected]:

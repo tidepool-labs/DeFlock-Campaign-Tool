@@ -75,6 +75,13 @@ class FlockOcrContainerRecipeTests(unittest.TestCase):
         for name, version in locked.items():
             self.assertEqual(records.get(name), version, name)
 
+    def test_image_decoder_pins_agree_and_exclude_advisory_releases(self):
+        # Intake opens untrusted image originals with Pillow. Releases before
+        # 13.0.0 carry decoder advisories (for example GHSA-8g5g-8vmr-9782).
+        parser = pins(ROOT / "requirements-records-parsers.txt")["pillow"]
+        self.assertEqual(pins(ROOT / "requirements-records-test.txt")["pillow"], parser)
+        self.assertGreaterEqual(tuple(map(int, parser.split("."))), (13, 0, 0))
+
     def test_build_is_fail_closed_and_bound_to_inputs(self):
         self.assertRegex(DOCKERFILE, r"(?m)^ARG BASE_IMAGE$")  # no default base
         self.assertIn("FROM ${BASE_IMAGE}", DOCKERFILE)
@@ -248,6 +255,13 @@ class FlockOcrPinsTests(unittest.TestCase):
 
     def test_dockerfile_apt_pins_equal_pins_json(self):
         self.assertEqual(dict(spec.split("=", 1) for spec in apt_install_specs()), PINS["apt"])
+
+    def test_ghostscript_pin_excludes_dla_4914_1_releases(self):
+        # DLA-4914-1 fixed four Ghostscript CVEs (for example the crafted-PDF
+        # JPEG 2000 heap overflow CVE-2026-39919) in 10.0.0~dfsg-11+deb12u9.
+        version = PINS["apt"]["ghostscript"]
+        self.assertRegex(version, r"^10\.0\.0~dfsg-11\+deb12u\d+$")
+        self.assertGreaterEqual(int(version.rsplit("deb12u", 1)[1]), 9)
 
     def test_wheel_build_tools_match_repository_build_pins(self):
         self.assertEqual(sorted(PINS["wheel_build"]["requirements"]),

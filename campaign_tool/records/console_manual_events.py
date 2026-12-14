@@ -21,6 +21,14 @@ TYPES = ("call", "portal check", "hand note")
 FIELDS = ("csrf_token", "id", "ticket", "type", "date", "summary", "corrects")
 ROUTE = ("manual", FIELDS)
 TTL = 3600
+KIND_WORDS = {"call": "Phone call", "portal check": "Checked the records portal", "hand note": "Other note"}
+PURPOSE = "Write down something that happened outside email, such as a phone call or a check of a records portal. Nothing is sent."
+STYLE = """
+.note-form label{display:block;margin:.9rem 0;font-weight:650}
+.note-form input:not([type=hidden]),.note-form select{display:block;width:100%;margin-top:.3rem;font:inherit;
+    min-height:44px;border:1px solid var(--line);border-radius:.5rem;padding:.5rem;background:white;color:var(--ink)}
+.note-form button.task-primary{border:0;font:inherit;font-weight:650;cursor:pointer}.tech{font-size:.9rem;color:var(--muted)}
+"""
 
 
 class ManualError(ValueError):
@@ -177,6 +185,90 @@ def append_events(project, incoming, *, reject_conflicts=False, manual_events_di
     return {"added": len(added), "already_present": present}
 
 
+def _tech(rows):
+    return '<details class="tech"><summary>Technical details</summary>%s</details>' % "".join(rows)
+
+
+def _agency_name(options, agency, request):
+    """The register's name for this request's agency, never a bare tracker key or digest (AGE-3184)."""
+    from . import console_board, console_layout
+    doc, _ = _register(options["project"], options["run_id"])
+    name = next((row["agency"] for row in doc["requests"]
+                 if tl._matches(row, agency, request) and isinstance(row.get("agency"), str) and row["agency"]), None)
+    title = console_board.agency_title(name, agency)
+    if title != "Agency requests":
+        return title
+    return "This agency" if re.search(r"[0-9a-fA-F]{12,}", agency) else console_layout.words(agency)
+
+
+def _request_words(options, agency, request):
+    """The request as the agency page names it, by its number there and the day it was sent, never by its code
+    (AGE-3184). A request the agency page does not list, or an unreadable history, reads as 'One of their requests'."""
+    from . import console_board
+    try:
+        views = console_board.agency_view(console_board.load(options["project"], options["run_id"]), agency)
+    except (OSError, ValueError):  # the note can still be saved without the agency page's numbering
+        views = []
+    number = console_board.request_numbers(views).get(request)
+    if not number:
+        return "One of their requests"
+    return "Request %d · %s" % (number, console_board._sent_words(views[number - 1]))
+
+
+def can_save(server):
+    """False exactly when admin_panel refuses POST /manual-event (read_only_export): a pinned export console started
+    without --manual-events. The form is then not offered, so nobody types a note that cannot be kept."""
+    return getattr(server, "pinner", None) is None or bool(getattr(server, "manual_events_dir", None))
+
+
+def render_form(agency, request, name, actor, hidden, back, which="One of their requests"):
+    """Plain words first (AGE-3184): what the form is for, who it is about, three fields and one Save button.
+    which names the request as the agency page does; its code, the agency key, the attribution note and the field
+    for replacing an earlier note sit in collapsed boxes.
+    hidden None (this console cannot save notes) shows why and one way back instead of the form."""
+    kinds = "".join('<option value="%s">%s</option>' % (esc(k), esc(KIND_WORDS[k])) for k in TYPES)
+    body = ["<h1>Add a call or note</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE),
+            '<p class="for"><strong>%s</strong> · %s</p>' % (esc(name), esc(which))]
+    tech = ["<p>Agency %s; request %s.</p>" % (esc(agency), esc(request))]
+    if hidden is None:
+        body.append('<section class="task"><h2>Notes cannot be saved here yet</h2><p>This console has no place to keep '
+                    'notes. Ask the operator to turn notes on.</p><a class="task-primary" href="%s">Back to the agency</a>'
+                    "</section>" % esc(back))
+        tech.append("<p>This pinned export console was started without --manual-events DIR, so a save would be refused "
+                    "(read_only_export).</p>")
+    else:
+        body += ['<form method="post" action="/manual-event" class="note-form">',
+                 "".join('<input type="hidden" name="%s" value="%s">' % (k, esc(v)) for k, v in hidden.items()),
+                 '<label>What happened <select name="type">%s</select></label>' % kinds,
+                 '<label>When <input type="date" name="date" required></label>',
+                 '<label>What was said or found <input name="summary" maxlength="2000" required></label>',
+                 '<details class="tech"><summary>Replace an earlier note</summary><label>Id of the note it replaces, from '
+                 "the agency page's details (leave empty for a new note) <input name=\"corrects\" maxlength=\"128\"></label>"
+                 "</details>",
+                 '<button class="task-primary">Save note</button></form>',
+                 '<p><a href="%s">Cancel</a></p>' % esc(back)]
+        tech.append("<p>Saved as %s: the name this console was started with (local attribution, not authenticated "
+                    "identity).</p>" % esc(actor))
+    body.append(_tech(tech))
+    return _page("Add a call or note", body)
+
+
+def render_saved(event_id, location):
+    """The hosted console's answer after a save: the note is in its own journal and shows after the next update."""
+    body = ["<h1>Note saved</h1>", '<p class="purpose">It shows on the agency page after the next update. Nothing is sent.</p>',
+            '<a class="task-primary" href="%s">Back to the agency</a>' % esc(location),
+            _tech(["<p>Recorded (event %s). It appears on the agency timeline after the next data refresh.</p>" % esc(event_id)])]
+    return _page("Note saved", body)
+
+
+def _page(title, body):
+    """Task shell; the data-age stamp of a pinned export lands in the folded Run details box, not above the task."""
+    from . import console_layout
+    return (console_layout.start(title, "Agencies", page_style=STYLE, task=True) + "\n".join(body) +
+            console_layout.run_details("<p>Notes go to a private notes file of their own. Saving one sends nothing.</p>") +
+            console_layout.END)
+
+
 def serve(handler):
     parts = urllib.parse.urlsplit(handler.path)
     if parts.path != "/manual-event":
@@ -189,20 +281,9 @@ def serve(handler):
         ident = secrets.token_hex(16)
         signed = ticket(options["project"], options["run_id"], agency, request, handler.server.manual_event_key, ident)
         back = "/agency?" + urllib.parse.urlencode({"agency": agency})
-        hidden = dict(csrf_token=handler.server.csrf_token, id=ident, ticket=signed)
-        from . import console_layout
-        page = console_layout.start('Manual event', 'Agencies')
-        page += '<h1>Manual event</h1><p>Private; review required. Nothing is sent or published.</p>'
-        page += '<p>Agency %s</p>' % esc(agency)
-        page += '<p>Request %s; actor %s (local attribution, not authenticated identity).</p>' % (esc(request), esc(handler.server.actor))
-        page += '<form method="post" action="/manual-event">'
-        page += "".join('<input type="hidden" name="%s" value="%s">' % (k, esc(v)) for k, v in hidden.items())
-        page += '<label>Type <select name="type">' + "".join('<option>%s</option>' % esc(k) for k in TYPES) + '</select></label>'
-        page += '<label>Date <input type="date" name="date" required></label>'
-        page += '<label>Summary <input name="summary" maxlength="2000" required></label>'
-        page += '<label>Corrects event id (optional) <input name="corrects" maxlength="128"></label>'
-        page += '<button>Append event</button></form><p><a href="%s">Cancel</a></p></main></body></html>' % esc(back)
-        handler._send(200, page)
+        hidden = dict(csrf_token=handler.server.csrf_token, id=ident, ticket=signed) if can_save(handler.server) else None
+        handler._send(200, render_form(agency, request, _agency_name(options, agency, request), handler.server.actor,
+                                       hidden, back, _request_words(options, agency, request)))
     except ManualError as error:
         handler._fail(error.status)
     except (OSError, ValueError, aq.ApprovalQueueError):
@@ -220,8 +301,7 @@ def post(handler, fields):
             tl.write_run_timeline(options["project"], options["run_id"])
         location = "/agency?" + urllib.parse.urlencode({"agency": event["agency_id"]})
         if getattr(handler.server, "manual_events_dir", None) is not None:
-            handler._send(200, '<p>Recorded (event %s). It appears on the agency timeline after the next data refresh.</p>'
-                          '<a href="%s">Back to agency</a>' % (esc(event["event_id"]), esc(location)))
+            handler._send(200, render_saved(event["event_id"], location))
         else:
             handler._send(303, "", location=location)
     except ManualError as error:
