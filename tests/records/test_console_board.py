@@ -15,6 +15,7 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap, approval_queue
 from campaign_tool.records import console_board as cb
 from campaign_tool.records.outcomes import timeline as tl
+from tests.records.reviewed_mail import reviewed_mail
 
 RUN = "run_1"
 TODAY = date(2026, 11, 5)
@@ -134,7 +135,9 @@ class Boards(unittest.TestCase):
             with self.subTest(selected=selected):
                 page = cb.render_board(model, TODAY, selected)
                 self.assertRegex(page, '<strong aria-current="page">%s</strong>' % cb.FILTERS[selected])
-                self.assertEqual(re.findall(r'<span>Request (R-\d+) · ', page), expected)
+                self.assertEqual(re.findall(r'<p>Request reference (R-\d+) / L-R-\d+</p>', page), expected)
+                self.assertEqual(re.findall(r'<span>(Sent [A-Z][a-z]{2} \d\d, \d{4}|Sent date not known) · ', page),
+                                 [{"R-1": "Sent Sep 20, 2026"}.get(r, "Sent date not known") for r in expected])
                 self.assertNotIn("<table", page)
                 if selected == "overdue":
                     for label in ("Where it stands", "Next step", "Answer due", "Last contact", "Records received"):
@@ -152,7 +155,8 @@ class Boards(unittest.TestCase):
         rows = cb.board_rows(self.model(), TODAY)
         self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)">([^<]+)<', cb._board_task(rows)),
                          [("/agency?agency=alpha-pd", "Open ALPHA-PD")])
-        self.assertIn("<h2>Past due</h2><p>ALPHA-PD has not answered request R-1 in time.</p>", cb._board_task(rows))
+        self.assertIn("<h2>Past due</h2><p>ALPHA-PD has not answered in time. You sent the request on Sep 20, 2026.</p>",
+                      cb._board_task(rows))
         not_late = [dict(r, overdue=[]) for r in rows]
         self.assertIn("<h2>Next for you</h2><p>ALPHA-PD: Review the draft: Ask for missing records.</p>",
                       cb._board_task(not_late))
@@ -164,6 +168,44 @@ class Boards(unittest.TestCase):
         self.assertIn("Every request is closed.", cb._board_task(closed))
         self.assertNotIn("task-primary", cb._board_task([]))
 
+    def test_requests_are_named_by_the_day_they_were_sent(self):
+        # AGE-3184: the live board showed "request EMAIL-20260824-ATASCADERO". A request is named by the day it was
+        # first sent; a later follow-up or a replaced send does not move that day; a row from an older caller
+        # without the new field still renders; the reference stays only in the technical box.
+        register = {"as_of": "2026-11-05", "requests": [
+            row("gamma-pd", "EMAIL-20260824-GAMMA", clock(state="past_due_reminder", due="2026-10-20"),
+                ledger_request_id="R010689-073026"),
+            row("gamma-pd", "R-8", clock(), stage="not_started")]}
+        outbox = [{"idempotency_key": "k2", "kind": "send_followup", "agency_id": "gamma-pd", "request_id": "R010689-073026",
+                   "sent_at": "2026-10-25T00:00:00Z", "state": "sent", "message_id": "<m3@example.test>"},
+                  {"idempotency_key": "k1", "kind": "send_request", "agency_id": "gamma-pd",
+                   "request_id": "EMAIL-20260824-GAMMA", "sent_at": "2026-08-24T00:00:00Z", "state": "sent",
+                   "message_id": "<m2@example.test>"}]
+        for order in (outbox, outbox[::-1]):
+            with self.subTest(first=order[0]["idempotency_key"]):
+                put(self.project / "run-outputs" / RUN / "outcomes/timeline.json",
+                    tl.build_timeline(register, {"items": []}, [], order, [], run_id=RUN))
+                rows = cb.board_rows(self.model(), TODAY)
+                self.assertEqual([r["sent"] for r in rows], [date(2026, 8, 24), None])
+                task = cb._board_task(rows)
+                self.assertIn("<p>GAMMA-PD has not answered in time. You sent the request on Aug 24, 2026.</p>", task)
+                page = cb.render_board(self.model(), TODAY)
+                self.assertIn("<span>Sent Aug 24, 2026 · ", page)
+                self.assertIn('aria-label="GAMMA-PD, request sent Aug 24, 2026"', page)
+                self.assertIn('<details class="tech"><summary>Technical details</summary><p>Request reference '
+                              'EMAIL-20260824-GAMMA / R010689-073026</p></details>', page)
+                agency = cb.render_agency(self.model(), "gamma-pd")
+                self.assertIn('<section aria-label="Request 1"><p class="muted">Sent Aug 24, 2026.</p>', agency)
+                self.assertIn('<section aria-label="Request 2"><p class="muted">Not sent yet.</p>', agency)
+                self.assertIn("<p>Request reference EMAIL-20260824-GAMMA / R010689-073026</p>", agency)
+                for shown in (task, page, agency):
+                    self.assertNotIn("Reference EMAIL", shown)
+                    self.assertNotIn(">EMAIL-20260824-GAMMA<", shown)
+        older = {k: v for k, v in rows[0].items() if k != "sent"}  # a row built before this field existed
+        self.assertIn("<span>Sent date not known · ", cb._board_item(dict(older, stage="sent")))
+        self.assertIn("<span>Not sent yet · ", cb._board_item(dict(older, stage="drafted")))
+        self.assertIn("<p>GAMMA-PD has not answered in time.</p>", cb._board_task([older]))
+
     def test_board_task_does_not_say_not_answered_when_only_a_promised_date_passed(self):
         # Terra RETURN on #2274: an office that answered but missed the date it gave must not read as "has not answered".
         register = {"as_of": "2026-11-05", "requests": [
@@ -174,10 +216,10 @@ class Boards(unittest.TestCase):
         rows = cb.board_rows(self.model(), TODAY)
         self.assertEqual(rows[0]["late_kinds"], ["promised_date_passed"])
         task = cb._board_task(rows)
-        self.assertIn("<h2>Past due</h2><p>The date GAMMA-PD gave for request R-9 has passed.</p>", task)
+        self.assertIn("<h2>Past due</h2><p>The date GAMMA-PD gave has passed.</p>", task)
         self.assertNotIn("has not answered", task)
         self.assertIn("has not answered", cb._board_task([dict(rows[0], late_kinds=["statutory_date_passed"])]))
-        self.assertIn("A date we recorded for request R-9 at GAMMA-PD has passed.",
+        self.assertIn("A date we recorded for GAMMA-PD has passed.",
                       cb._board_task([dict(rows[0], late_kinds=["some_new_kind"])]))
 
     def test_plain_step_never_shows_internal_codes(self):
@@ -200,6 +242,12 @@ class Boards(unittest.TestCase):
             row = approval_queue.add_draft(self.project, item_id=f"{number:064x}", kind="reply-extension",
                                            agency_id=agency, request_id="R-2", body="Private body sentinel",
                                            evidence={"why": "Fictional reason"}, source_run_id=RUN)
+        # A pending draft without its independent check stays in history.
+        status, held = served_agency(self.project, "alpha-pd")
+        self.assertEqual(status, 200)
+        self.assertNotIn("/approve?id=", held)
+        self.assertIn('href="/drafts?agency=alpha-pd">Check draft history', held)
+        reviewed_mail(self, self.project)
         status, page = served_agency(self.project, "alpha-pd")
         self.assertEqual(status, 200)
         self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), ["/approve?id=" + row["id"]])
@@ -209,8 +257,8 @@ class Boards(unittest.TestCase):
         self.assertNotIn("Private body sentinel", page)
         self.assertNotIn("<form", page)
         self.assertLess(page.index("Review draft"), page.index("<h2>Requests</h2>"))
-        self.assertEqual(page.count("<details><summary>Request "), 2)
-        self.assertNotIn("Request R-2", page.split("<details><summary>Request ", 1)[0])
+        self.assertEqual(len(re.findall(r"<details id=\"request-\d\"><summary>Request ", page)), 2)
+        self.assertNotIn("Request R-2", page.split("<details id=\"request-1\"><summary>Request ", 1)[0])
 
     def test_agency_status_and_references_do_not_masquerade_as_tasks(self):
         # An unknown date or agency key must not be presented as a verified date or a name.
@@ -250,6 +298,10 @@ class Boards(unittest.TestCase):
         source.ask_history.return_value = None
         model = self.model()
         row = dict(id="e" * 64, agency_id="alpha-pd", request_id="R-2", status="pending", kind="reply-extension")
+        # Reach the independent status, duplicate and malformed ID checks.
+        self.enterContext(mock.patch("campaign_tool.records.ask_gate.eligible", return_value=True))
+        source.queue_rows.return_value = [row]
+        self.assertEqual(cb._agency_draft(self.project, source, model, "alpha-pd")["id"], row["id"])
         for fields in (dict(approval_unverified=True), dict(pending_apply="pending apply: phone_approve"),
                        dict(pending_apply="pending apply: approve"), dict(status="approved"),
                        dict(agency_id="other"), dict(kind="message_link")):
@@ -281,6 +333,8 @@ class Boards(unittest.TestCase):
         with mock.patch.object(console_oversight, "_load_queue", return_value=state):
             def draft(agency):
                 return cb._agency_draft(self.project, None, model, agency)
+            self.assertEqual(draft("alpha-pd"), {"history": "/drafts"})
+            state["ready_mail"] = {row["id"]}
             self.assertEqual(draft("alpha-pd")["id"], row["id"])
             self.assertEqual(draft("filing-pd"), {"history": "/drafts"})
             row.update(status="approved")
@@ -341,9 +395,14 @@ class Boards(unittest.TestCase):
         page = cb.render_agency(m, "alpha-pd")
         for text in ("recorded_receipt", "OVERDUE", tl.OVERDUE_LABEL, "extension total exceeds 14 days on our records",
                      "2026-12-20", "Stage", "Next action", 'href="mid:m1@example.test"', "tier"):
-            self.assertIn(text, page)
+            self.assertIn(text, page)  # the raw report stays in the collapsed technical boxes
+        for text in ("<strong>Past due.</strong> The legal deadline passed on Oct 20, 2026.",
+                     "<strong>Their extensions add up to more than 14 days</strong>",
+                     "<dt>Where it stands</dt><dd>They took more time</dd>", "From our <a href=\"mid:m1@example.test\">"):
+            self.assertIn(text, page)  # and the same facts in plain words
         self.assertNotIn("tracker:beta sheriff / coroner", page.replace('href="/documents?agency=alpha-pd"', ""))
         self.assertLess(page.index("2026-09-20"), page.index("2026-10-01"))  # oldest first
+        self.assertLess(page.index("Sep 20, 2026"), page.index("Oct 01, 2026"))
 
     def test_escaping_and_no_action_forms(self):
         page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
@@ -403,6 +462,14 @@ class Boards(unittest.TestCase):
         page = cb.render_agency(self.model(), "alpha-pd")
         self.assertIn("Clock unknown: no date", page)
         self.assertNotIn("<strong>OVERDUE</strong> unknown", page)
+
+    def test_register_only_extension_keeps_its_notice_date_unknown(self):
+        # outcomes/timeline.py dates a tracker-only extension by its new due date; it holds no notice date.
+        page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
+        self.assertIn("<li><strong>Notice date not known</strong><span>They said they need more time. New due date: "
+                      "Nov 23, 2026</span>", page)
+        self.assertNotIn("<strong>Nov 23, 2026</strong><span>They said they need more time", page)
+        self.assertIn("extension recorded in the register (no notice date held)", page)
 
     def test_documents_links_work_for_tracker_keys(self):
         m = self.model()
@@ -487,6 +554,7 @@ class Boards(unittest.TestCase):
         draft = approval_queue.add_draft(self.project, item_id="a" * 64, kind="first-request",
                                          agency_id="new-pd", request_id="R-1", body="New request fixture",
                                          evidence={"why": "Request records"}, source_run_id=RUN)
+        reviewed_mail(self, self.project)
         before = approval_queue.load_queue(self.project)
         _, page = get("/agency?agency=new-pd")
         target, = re.findall(r'class="task-primary" href="([^"]+)"', page)
@@ -542,7 +610,7 @@ class AgencySections(unittest.TestCase):
         self.assertEqual(len(model["refusals"]["entries"]), 2)
         page = cb.render_agency(model, "alpha-pd")
         section = page.split("<h2>Refusals</h2>")[1].split("</section>")[0]
-        for text in ("R-1", "p.1", "p.2", "UNVERIFIED by us", "Draft ready",
+        for text in ("R-1", "(page 1)", "(page 2)", "we have not checked it", "Draft ready",
                      'href="/review?id=draft-1"', "Not drafted", "&lt;script&gt;Withheld&lt;/script&gt;"):
             self.assertIn(text, section)
         self.assertNotIn("<script>", section)
@@ -576,11 +644,34 @@ class AgencySections(unittest.TestCase):
         self.write_retention([flock, policy, other])
         page = cb.render_agency(self.model(), "alpha-pd")
         for text in ("30 days", "minimum 365 days", "differ in scope", "motorola-vigilant", "90 days",
-                     "order_form, p.2, doc aaaaaaaaaaaa", "policy, p.3", "high, VERIFIED-ORIGINAL", "medium, UNVERIFIED"):
+                     "Order form, page 2", "Policy, page 3", "High, checked against the original",
+                     "Medium, not checked against the original"):
             self.assertIn(text, page)
         self.assertIn("No retention statement on file.", cb.render_agency(self.model(), "Alpha-PD"))
         self.write_retention([flock, dict(policy, data_layer="detections")])
         self.assertIn("longer than the Flock 30-day default", cb.render_agency(self.model(), "alpha-pd"))
+
+    def test_two_same_kind_sources_each_name_their_document(self):
+        first = self.statement()
+        second = dict(first, doc_sha256="b" * 64, stated_period="60 days", period_days="60")
+        self.write_retention([first, second])
+        page = cb.render_agency(self.model(), "alpha-pd")
+        for digest in ("a" * 64, "b" * 64):
+            self.assertIn('<a href="/document?id=%s">Order form, page 2</a>' % digest[:12], page)
+            self.assertIn("<li>ALPR, Order form, page 2: %s</li>" % digest, page)
+        self.assertIn("<summary>Which document each line comes from</summary>", page)
+        # The comparison line names each document by its kind and page, with a link; no fingerprint in view.
+        self.assertIn('<p>Different stated periods for the same data: 30 days (<a href="/document?id=aaaaaaaaaaaa">Order '
+                      'form, page 2</a>) and 60 days (<a href="/document?id=bbbbbbbbbbbb">Order form, page 2</a>). '
+                      'Review.</p>', page)
+        from tests.records.test_console_copy import banned_words
+        self.assertEqual(banned_words(page), [])
+        policy = dict(first, data_layer="downloaded_data", source_kind="policy", stated_period="365 days",
+                      period_days="365", doc_sha256="c" * 64)
+        self.write_retention([first, policy])
+        self.assertIn("<p>flock detections: 30 days (order form). Policy, downloaded data: 365 days. These cover "
+                      "different data; they differ in scope, not necessarily in conflict.</p>",
+                      cb.render_agency(self.model(), "alpha-pd"))
 
     def test_empty_sources_stale_denials_and_invalid_retention_degrade_alone(self):
         page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
@@ -603,11 +694,11 @@ class AgencySections(unittest.TestCase):
         self.write_retention([self.statement(), self.statement()])
         model = self.model()
         self.assertEqual(len(model["retention"]["rows"]), 1)
-        self.assertIn("1 validation problem(s)", cb.render_agency(model, "alpha-pd"))
+        self.assertIn("1 problem in the retention list", cb.render_agency(model, "alpha-pd"))
         self.retention_path.unlink()
         page = cb.render_agency(self.model(), "alpha-pd")
         self.assertIn(cb.RETENTION_ABSENT, page)
-        self.assertNotIn("validation problem(s)", page.split("<h2>Retention</h2>")[1])
+        self.assertNotIn("in the retention list", page.split("<h2>Retention</h2>")[1])
 
     def retention_section(self, agency="alpha-pd"):
         return cb.render_agency(self.model(), agency).split("<h2>Retention</h2>")[1].split("</section>")[0]
@@ -616,9 +707,8 @@ class AgencySections(unittest.TestCase):
         self.retention_path.unlink()
         self.assertEqual(self.model()["retention"], {"state": "absent"})
         section = self.retention_section()
-        self.assertIn("No retention statements recorded for this campaign (agency-retention.csv in the project folder).",
-                      section)
-        self.assertNotIn("validation problem", section)
+        self.assertIn("No statements yet on how long agencies keep data.", section)
+        self.assertNotIn("in the retention list", section)
         self.assertNotIn("<table", section)
         self.assertNotIn("No retention statement on file.", section)
 
@@ -626,7 +716,8 @@ class AgencySections(unittest.TestCase):
         self.write_retention([self.statement()])
         section = self.retention_section()
         self.assertNotIn(cb.RETENTION_ABSENT, section)
-        for text in ("<td>ALPR</td>", "<td>flock</td>", "<td>30 days</td>", "order_form, p.2, doc aaaaaaaaaaaa"):
+        for text in ("<td>ALPR</td>", "<td>flock</td>", "<td>30 days</td>",
+                     '<td><a href="/document?id=aaaaaaaaaaaa">Order form, page 2</a></td>'):
             self.assertIn(text, section)
 
     def test_retention_ignores_repo_pilot_file(self):
@@ -649,14 +740,14 @@ class AgencySections(unittest.TestCase):
         self.assertEqual(model["retention"]["state"], "ok")
         self.assertEqual(model["retention"]["rows"], [])
         section = self.retention_section()
-        self.assertIn("1 validation problem(s)", section)
+        self.assertIn("1 problem in the retention list", section)
         self.assertNotIn("<table", section)
         self.assertNotIn(cb.RETENTION_ABSENT, section)
 
     def test_retention_bad_header_counts_one_problem(self):
         self.retention_path.write_text("agency,system\nalpha-pd,ALPR\n")
         section = self.retention_section()
-        self.assertIn("1 validation problem(s)", section)
+        self.assertIn("1 problem in the retention list", section)
         self.assertNotIn("<table", section)
 
     def test_retention_text_is_escaped(self):
@@ -741,7 +832,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.put_cmp([cmp_row("alpha-pd", "meets"), cmp_row("alpha-pd", "gap"), cmp_row("alpha-pd", "unknown"),
                       cmp_row("alpha-pd", "unknown", request="R-1"), cmp_row(TRACKER, "gap")], input_status="fact_sheets_missing")
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: 2 of 10 fields have supported statements</p><p>Policy comparison: meets 1, gap 1, unknown 2</p>"
+                         "<p>Fact sheets: 2 of 10 questions answered from the records</p><p>Policy comparison: 1 met, 1 missing, 2 not known</p>"
                          "<p>No reviewed comparison input is installed; every row is unknown</p>" + self.links("alpha-pd"))
 
     def test_facts_and_policy_golden_agency_in_one_file(self):
@@ -749,32 +840,32 @@ class FactsAndPolicy(unittest.TestCase):
         self.put_facts([tf.sheet("alpha-pd")])  # present, nothing supported: a real zero
         self.put_cmp([cmp_row(TRACKER, "gap")], input_status="fact_sheets_missing")
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: 0 of 10 fields have supported statements</p><p>Policy comparison: not in this run&#x27;s file</p>"
+                         "<p>Fact sheets: 0 of 10 questions answered from the records</p><p>Policy comparison: none yet for this agency</p>"
                          "<p>No reviewed comparison input is installed; every row is unknown</p>" + self.links("alpha-pd"))
         self.put_facts([tf.sheet(TRACKER, {"cost": [tf.statement("Cost: $2.")]})])
         self.put_cmp([cmp_row(TRACKER, "gap"), cmp_row("alpha-pd-extra", "meets")])
         self.assertEqual(self.section(TRACKER), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: 1 of 10 fields have supported statements</p><p>Policy comparison: meets 0, gap 1, unknown 0</p>"
+                         "<p>Fact sheets: 1 of 10 questions answered from the records</p><p>Policy comparison: 0 met, 1 missing, 0 not known</p>"
                          + self.links(TRACKER))
         self.assertIn("/facts?agency=tracker%3Abeta%20sheriff%20%2F%20coroner", self.links(TRACKER))
-        self.assertIn("not in this run&#x27;s file", self.section())  # alpha-pd is in neither: exact match, no aliasing
+        self.assertIn("none yet for this agency", self.section())  # alpha-pd is in neither: exact match, no aliasing
 
     def test_facts_and_policy_golden_comparison_unavailable(self):
         from tests.records import test_console_facts as tf
         self.put_facts([tf.sheet("alpha-pd", {"cost": [tf.statement("Cost: $2.")]})])
         self.put_cmp([cmp_row("alpha-pd", "gap")], run="other-run")  # refused: wrong run
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: 1 of 10 fields have supported statements</p><p>Policy comparison: unknown</p>" + self.links("alpha-pd"))
+                         "<p>Fact sheets: 1 of 10 questions answered from the records</p><p>Policy comparison: could not be loaded</p>" + self.links("alpha-pd"))
         self.put_facts([tf.sheet("alpha-pd")], run="other-run")  # swapped: facts refused, comparison fine
         self.put_cmp([cmp_row("alpha-pd", "gap")])
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: unknown</p><p>Policy comparison: meets 0, gap 1, unknown 0</p>" + self.links("alpha-pd"))
+                         "<p>Fact sheets: could not be loaded</p><p>Policy comparison: 0 met, 1 missing, 0 not known</p>" + self.links("alpha-pd"))
         (self.project / "run-outputs" / RUN / "comparison.json").unlink()  # both missing
         (self.project / "run-outputs" / RUN / "agency-factsheets.json").unlink()
-        self.assertIn("<p>Fact sheets: unknown</p><p>Policy comparison: unknown</p>", self.section())
+        self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "70585356146e50be732fdb12ad2a7e6fcf0d2e1321a49a94ba70fa6868b4f236", TRACKER: "b363cf8d972212acd41f7a8c642b283ee2e63882d28c320f045d31ad71f92a7f"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
+        digests = {"alpha-pd": "24d75584b9100e6e270972a2af116b08f3015e93330c8d1fdb552a9d0a022536", TRACKER: "4ddb40d49fe1993200ce158b2e70b6ec849529c8862127facdd26348664a769a"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)

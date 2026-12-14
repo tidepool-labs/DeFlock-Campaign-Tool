@@ -20,7 +20,7 @@ class FactSheetDocumentLinks(unittest.TestCase):
         for digest, number in zip(fixture.DOC[:2], (3, 7)):
             prefix = digest[:12]
             with self.subTest(page=number):
-                self.assertRegex(html, rf'{prefix} page {number}[^<]*<a href="/document\?id={prefix}">Record details</a>')
-        self.assertIn(f'<a href="/documents?agency={agency}">Agency library</a>', html)
+                self.assertRegex(html, rf'Page {number} · <a href="/document\?id={prefix}">Open the document</a>')
+        self.assertIn(f'<a href="/documents?agency={agency}">Documents from this agency</a>', html)
         self.assertNotRegex(html, r"[0-9a-fA-F]{64}")
         self.assertNotIn('href="/page?', html)

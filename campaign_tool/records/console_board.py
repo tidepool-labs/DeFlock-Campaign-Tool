@@ -35,8 +35,9 @@ CONTACT_SOURCES = ("received_item", "outbox_receipt", "manual")
 NOT_CONTACT = ("draft", "promised date", "hand note")
 EXPIRING_DAYS = 14
 RETENTION_FILE = "agency-retention.csv"  # per campaign: <project>/agency-retention.csv, never the repo's pilot copy
-RETENTION_ABSENT = "No retention statements recorded for this campaign (agency-retention.csv in the project folder)."
-READING_LABEL = "Machine reading and reviewed rows; review required; not a legal finding."
+RETENTION_ABSENT = "No statements yet on how long agencies keep data."
+READING_LABEL = "Some rows were read by a computer and still need a person to check them. Not a legal finding."
+CHECKED_WORDS = {"VERIFIED-ORIGINAL": "checked against the original", "UNVERIFIED": "not checked against the original"}
 # CON-HOME-2's clock-basis vocabulary: a recorded receipt is dated, a submission proxy is inferred.
 BASIS_WORD = {"recorded_receipt": "DATED", "submission_proxy": "INFERRED"}
 LABEL = "Private; review required. Overdue marks are arithmetic on our records, not a legal finding."
@@ -192,6 +193,13 @@ def _pending(row):
     return sum(1 for e in _live(row) if e["type"] == "draft" and e.get("draft_status") == "pending")
 
 
+def _sent(row):
+    """The day the request itself was first sent, from the timeline's 'sent' events; None when none is dated."""
+    days = [_day(e.get("date")) for e in _live(row) if e["type"] == "sent"]
+    days = [d for d in days if d]
+    return min(days) if days else None
+
+
 def _received(model, row):
     """Received items for this request, agencies matched through the alias map; None when the list is unavailable."""
     if model.get("received", {}).get("state") != "ok":
@@ -215,7 +223,7 @@ def board_rows(model, today):
             "late_kinds": [m.get("kind") for m in r["overdue_marks"] if m.get("kind") != "unknown"],
             "clock_unknown": any(m.get("kind") == "unknown" for m in r["overdue_marks"]),
             "next_action": r["next_action"].get("action"), "owner": owner, "closed": bool(r.get("closed")),
-            "drafts_pending": _pending(r)})
+            "drafts_pending": _pending(r), "sent": _sent(r)})
     # needs action first: overdue, then ball in our court, then waiting on agency, then closed
     rows.sort(key=lambda x: (x["closed"], not x["overdue"], x["owner"] not in OURS, x["agency_key"] or "",
                              x["request_id"] or ""))
@@ -272,9 +280,19 @@ def agency_view(model, agency):
                     "closed": bool(r.get("closed")), "clocks": clocks, "promised": promised,
                     "extension_chain": r.get("extension_chain") or {}, "overdue_marks": r["overdue_marks"],
                     "next_action": r["next_action"], "events": r["events"], "asks": asks,
-                    "ledger_request_id": r.get("ledger_request_id"),
+                    "ledger_request_id": r.get("ledger_request_id"), "sent": _sent(r),
                     "issues": r.get("issues") or []})
     return out
+
+
+def request_numbers(views):
+    """{request reference: its number on the agency page}, for both the tracker and ledger references."""
+    numbers = {}
+    for number, v in enumerate(views, 1):
+        for key in (v["request_id"], v.get("ledger_request_id")):
+            if key:
+                numbers.setdefault(key, number)
+    return numbers
 
 
 def agencies(model):
@@ -398,6 +416,19 @@ def _name(row):
     return name or row["agency_key"] or "Unnamed agency"
 
 
+def _sent_words(row):
+    """The request named by the day it was sent, never by its reference code."""
+    if row.get("sent"):
+        return "Sent " + row["sent"].strftime("%b %d, %Y")
+    return "Not sent yet" if row.get("stage") in ("not_started", "drafted") else "Sent date not known"
+
+
+def _reference_box(*references):
+    """The request's reference codes, kept for checking in a collapsed box the copy check skips."""
+    refs = [r for r in dict.fromkeys(references) if r]
+    return _tech("Technical details", "<p>Request reference %s</p>" % esc(" / ".join(refs))) if refs else ""
+
+
 def _board_item(row):
     fields = [("Where it stands", esc(STAGE_WORDS.get(row["stage"], "Not known"))),
               ("Next step", esc(plain_step(row["next_action"], row["owner"]))),
@@ -407,23 +438,27 @@ def _board_item(row):
         fields.append(("They promised", esc(day.strftime("%b %d, %Y") if day else row["promised"])))
     fields += [("Last contact", esc(_ago(row["last_contact_days"]))), ("Records received", _received_cell(row)),
                ("Logs and audits", esc("Not known" if row["tier1"] == "not available" else row["tier1"]))]
-    return ('<details><summary>%s<span>Request %s · %s</span></summary><section aria-label="%s, request %s">'
-            '<dl>%s</dl><p><a href="%s">Open %s</a></p></section></details>' % (
-                esc(_name(row)), esc(row["request_id"] or "without a reference"), _status(row),
-                esc(_name(row)), esc(row["request_id"] or ""),
+    return ('<details><summary>%s<span>%s · %s</span></summary><section aria-label="%s, request %s">'
+            '<dl>%s</dl><p><a href="%s">Open %s</a></p>%s</section></details>' % (
+                esc(_name(row)), esc(_sent_words(row)), _status(row),
+                esc(_name(row)), esc(_sent_words(row)[0].lower() + _sent_words(row)[1:]),
                 "".join("<dt>%s</dt><dd>%s</dd>" % (label, value) for label, value in fields),
-                esc(_agency_href(row)), esc(_name(row))))
+                esc(_agency_href(row)), esc(_name(row)), _reference_box(row.get("request_id"), row.get("ledger_request_id"))))
 
 
 def _late_text(row):
-    """Say which date passed. A missed promise after an answer must not read as 'has not answered'."""
-    request = "request %s" % row["request_id"] if row["request_id"] else "a request"
+    """Say which date passed. A missed promise after an answer must not read as 'has not answered'.
+    The request is named by the day it was sent; its reference code stays in the technical box."""
     kinds = row.get("late_kinds") or ()
     if "statutory_date_passed" in kinds:
-        return "%s has not answered %s in time." % (_name(row), request)
-    if "promised_date_passed" in kinds:
-        return "The date %s gave for %s has passed." % (_name(row), request)
-    return "A date we recorded for %s at %s has passed." % (request, _name(row))
+        text = "%s has not answered in time." % _name(row)
+    elif "promised_date_passed" in kinds:
+        text = "The date %s gave has passed." % _name(row)
+    else:
+        text = "A date we recorded for %s has passed." % _name(row)
+    if row.get("sent"):
+        text += " You sent the request on %s." % row["sent"].strftime("%b %d, %Y")
+    return text
 
 
 def _board_task(rows):
@@ -592,8 +627,8 @@ def _agency_next(model, views):
         action = draft["description"]
         link = '<a class="task-primary" href="/approve?id=%s">Review draft</a>' % esc(draft["id"])
     elif draft is None:
-        label, action = "Draft status unavailable", "Check the approval queue before acting."
-        link = '<a class="task-primary" href="/approve">Check approval queue</a>'
+        label, action = "Draft status unavailable", "We could not check the drafts. Open Approve before you act."
+        link = '<a class="task-primary" href="/approve">Open Approve</a>'
     elif any(v["next_action"].get("owner") == "G" for v in views):
         # A timeline may predate a decision, an edit, or a delivery. Never turn
         # an old instruction into a second approval or a prompt to send again.
@@ -625,18 +660,93 @@ def _request_summary(view, number):
     elif any(m.get("kind") and m["kind"] != "unknown" for m in view["overdue_marks"]):
         status = '<strong class="overdue">Past due on our records</strong>'
     elif view["clocks"].get("state") == "determined":
-        status = "Determination recorded"
+        status = "They answered"
     elif view["overdue_marks"] or due is None or view["clocks"].get("state") == "unknown":
         status = "Due date unknown"
     else:
         status = "Estimated due date " + esc(due.strftime("%b %d, %Y"))
     title = "Request %d" % number
-    if stage in _tl.STAGES:
-        title += " · " + stage.replace("follow_up", "follow-up").replace("_", " ").capitalize()
+    if stage in STAGE_WORDS:
+        title += " · " + STAGE_WORDS[stage]
     return '<summary>%s<span>%s</span></summary>' % (esc(title), status)
 
 
-def render_agency(model, agency):
+# Plain words for the timeline's event types (outcomes/timeline.py EVENT_TYPES) and draft states.
+EVENT_WORDS = {"sent": "Request sent", "acknowledged": "They confirmed they got it",
+               "extension notice": "They said they need more time", "promised date": "They gave a date to reply by",
+               "determination": "They answered", "production": "Records arrived", "denial": "They refused",
+               "no records": "They said they have no records", "fee estimate": "They asked for a fee",
+               "our follow-up sent": "Follow-up sent", "call": "Phone call", "portal check": "Portal checked",
+               "closed": "Closed", "received": "Something arrived from them", "draft": "Draft",
+               "hand note": "Note", "clarification requested": "They asked us to clarify"}
+DRAFT_STATES = {"pending": "not yet decided at the last update", "approved": "approved", "rejected": "rejected",
+                "sent": "sent"}
+MARK_WORDS = {"statutory_date_passed": "The legal deadline passed on %s.",
+              "promised_date_passed": "The date they promised, %s, has passed."}
+
+
+def _date(value):
+    day = _day(value)
+    return day.strftime("%b %d, %Y") if day else "date not known"
+
+
+def _event_line(e, docs_href):
+    """One event in plain words: when, what, and where we learned it. Free text is shown only when a person wrote it."""
+    from .console_home import PLAIN_KINDS
+    what = EVENT_WORDS.get(e["type"], "Event")
+    source = e.get("source") or {}
+    if e["type"] == "draft":
+        kind = PLAIN_KINDS.get(e.get("draft_kind"))
+        what = "Draft%s, %s" % (": " + kind if kind else "", DRAFT_STATES.get(e.get("draft_status"), "status not known"))
+    elif source.get("kind") == "manual" and e.get("summary") and e["summary"] != e["type"]:
+        what += ": " + e["summary"]
+    when = _date(e.get("date")) if e.get("date") else "No date"
+    if e["type"] == "extension notice" and source.get("kind") == "register":
+        # The tracker holds only the new due date, not the day of their notice (outcomes/timeline.py).
+        when = "Notice date not known"
+        what += ". New due date: %s" % _date(e.get("date"))
+    if e.get("superseded"):
+        what += " (replaced by a correction)"
+    kind = source.get("kind")
+    if kind == "outbox_receipt" and source.get("message_id"):
+        mid = str(source["message_id"])
+        where = 'our <a href="mid:%s">sent email</a>' % esc(urllib.parse.quote(mid.strip("<>"), safe="@"))
+    elif kind == "received_item":
+        where = 'their <a href="%s">documents</a>' % esc(docs_href)
+    elif kind == "manual":
+        where = "added by hand by %s" % esc(source.get("actor") or "someone")
+    elif kind == "approval_journal":
+        where = "the draft list"
+    elif kind == "register":
+        where = "our request tracker"
+    else:
+        where = "another record"
+    return '<li><strong>%s</strong><span>%s</span><span class="muted">From %s</span></li>' % (esc(when), esc(what), where)
+
+
+def _plain_marks(v):
+    """What a past-due or unknown clock means, in one sentence each; the raw marks stay in the dates box."""
+    out = []
+    for m in v["overdue_marks"]:
+        if not m.get("kind") or m["kind"] == "unknown":
+            out.append('<p class="clock-unknown">We do not know when their answer is due.</p>')
+        else:
+            line = MARK_WORDS.get(m["kind"], "A deadline passed on %s.") % _date(m.get("date"))
+            out.append('<p class="overdue"><strong>Past due.</strong> %s This is from our records, not a legal '
+                       'finding.</p>' % esc(line))
+    if v["extension_chain"].get("exceeds_14_days"):
+        out.append('<p class="overdue"><strong>Their extensions add up to more than 14 days</strong> (on our records).</p>')
+    return out
+
+
+def _tech(summary, body):
+    """A collapsed box for the internal details kept for checking; the copy check skips it."""
+    return '<details class="tech"><summary>%s</summary>%s</details>' % (esc(summary), body)
+
+
+def render_agency(model, agency, request=None):
+    """``request`` (its tracker or ledger reference, from Home's links) opens that one request; each request's
+    block has the id ``request-<number>`` in the order shown here."""
     views = agency_view(model, agency)
     name = agency_title(next((r["agency"] for r in _requests(model)
                               if r.get("agency_key") == agency and r.get("agency")), None), agency)
@@ -646,9 +756,10 @@ def render_agency(model, agency):
     # same agency and alias checks as /documents before offering a filter.
     docs_href = _documents_href(agency) if cd._key(model, agency) in cd.agencies(model) else "/documents"
     if model["timeline"]["state"] != "ok":
-        out.append('<p class="diag" role="status">The next step is unknown because the timeline could not be loaded.</p>')
+        out.append('<p class="diag" role="status">We could not load this agency\'s requests, so the next step is not '
+                   'known.</p>')
     elif not views:
-        out.append("<p>No requests for this agency in this run.</p>")
+        out.append("<p>No requests for this agency yet.</p>")
     else:
         out.append(_agency_next(model, views))
     missing = {k: state for k, state in sources(model).items() if state["state"] != "ok"}
@@ -665,69 +776,77 @@ def render_agency(model, agency):
     for number, v in enumerate(views, 1):
         c = v["clocks"]
         reference = v["request_id"] or v.get("ledger_request_id")
-        out.append("<details>" + _request_summary(v, number))
-        out.append('<section aria-label="Request %d"><p class="muted">Reference %s</p>' %
-                   (number, esc(reference or "unavailable")))
+        chosen = request is not None and request in (v["request_id"], v.get("ledger_request_id"))
+        out.append('<details id="request-%d"%s>' % (number, " open" if chosen else "") + _request_summary(v, number))
+        out.append('<section aria-label="Request %d"><p class="muted">%s.</p>' % (number, esc(_sent_words(v))))
+        out.append("<dl><dt>Where it stands</dt><dd>%s%s</dd><dt>Next step</dt><dd>%s</dd>" % (
+            esc(STAGE_WORDS.get(v["stage"], "Not known")), " (closed)" if v["closed"] else "",
+            esc(plain_step(v["next_action"].get("action"), v["next_action"].get("owner")))))
         if v["promised"]:
-            out.append('<p>Dates the agency promised to reply</p><p><strong>%s</strong></p>' % esc(", ".join(v["promised"])))
+            out.append("<dt>They promised to reply by</dt><dd><strong>%s</strong></dd>" % esc(
+                ", ".join(_date(d) for d in v["promised"])))
+        out.append("</dl>")
+        out.extend(_plain_marks(v))
         chain = v["extension_chain"]
+        dates = ['<p>Check these dates against the original notice before acting.</p>'
+                 '<ul><li>Starting point: %s</li><li>Extension date from the notice or register: %s</li>'
+                 '<li>Current statutory due date: %s</li></ul>' % (
+                     esc(c.get("basis") or "unknown"),
+                     esc(", ".join(chain.get("new_dates") or []) or c.get("extended_due") or "none recorded"),
+                     esc(c.get("due") or "unknown"))]
         if chain.get("exceeds_14_days"):
-            out.append('<p class="overdue"><strong>%s</strong></p>' % esc(chain.get("label") or _tl.EXTENSION_LABEL))
-        out.append('<details><summary>How we estimated the dates</summary>'
-                   '<p>Check these dates against the original notice before acting.</p>'
-                   '<ul><li>Starting point: %s</li><li>Extension date from the notice or register: %s</li>'
-                   '<li>Current statutory due date: %s</li></ul>' % (
-                       esc(c.get("basis") or "unknown"),
-                       esc(", ".join(chain.get("new_dates") or []) or c.get("extended_due") or "none recorded"),
-                       esc(c.get("due") or "unknown")))
+            dates.append("<p>%s</p>" % esc(chain.get("label") or _tl.EXTENSION_LABEL))
         for name, key, title in (("determination_due", "base_due", "Determination due"),
                                  ("extension_limit", "extended_due", "Extension limit")):
             basis, source, start = computed_clock(model, {**v, "agency_key": agency}, name, c.get(key))
-            out.append("<p>%s: %s (%s; %s). %s.</p>" % (
+            dates.append("<p>%s: %s (%s; %s). %s.</p>" % (
                 title, esc(c.get(key) or "unknown"), basis, esc(start), esc(source)))
         calculated = model.get("deadlines", {}).get((agency, v["request_id"]), {}).get("determination_due", {})
         digest = calculated.get("package", "unavailable").rsplit(" ", 1)[-1][:12]
-        out.append("<p>Dates computed from Gov. Code § 7922.535 (law package %s); provisional, not a legal finding.</p>" % esc(digest))
+        dates.append("<p>Dates computed from Gov. Code § 7922.535 (law package %s); provisional, not a legal finding.</p>" % esc(digest))
         for m in v["overdue_marks"]:
             if not m.get("kind") or m["kind"] == "unknown":
-                out.append('<p class="clock-unknown">Clock unknown: %s</p>' % esc(m.get("label") or "no statutory date is recorded"))
+                dates.append('<p class="clock-unknown">Clock unknown: %s</p>' % esc(m.get("label") or "no statutory date is recorded"))
                 continue
-            out.append('<p class="overdue"><strong>OVERDUE</strong> %s: %s%s</p>' % (
+            dates.append('<p class="overdue"><strong>OVERDUE</strong> %s: %s%s</p>' % (
                 esc(m.get("kind")), esc(m.get("label")), esc(" (%s, basis %s)" % (m["date"], m.get("basis")) if m.get("date") else "")))
-        out.append("</details>")
-        out.append("<details><summary>What the last report said</summary>"
-                   "<p>This report may predate a decision. Check the current draft before acting.</p>")
+        out.append(_tech("How we estimated the dates", "".join(dates)))
         ladder = " &rarr; ".join(("<strong>%s</strong>" % esc(s)) if s == v["stage"] else esc(s) for s in _tl.STAGES)
-        out.append("<h3>Stage</h3><p>%s%s</p>" % (ladder, " (closed)" if v["closed"] else ""))
-        out.append("<h3>Next action</h3><p>%s: %s</p>" % (esc(v["next_action"].get("owner")), esc(v["next_action"].get("action"))))
-        out.append(console_followups.render(model.get("followups"), agency, v["request_id"],
-                                             ledger_request_id=v.get("ledger_request_id"), request_number=number))
-        out.append("</details>")
+        out.append(_tech("What the last report said", (
+            "<p>This report may predate a decision. Check the current draft before acting.</p>"
+            "<p>Request reference %s</p>"
+            "<h3>Stage</h3><p>%s%s</p><h3>Next action</h3><p>%s: %s</p>%s" % (
+                esc(" / ".join(dict.fromkeys(r for r in (v["request_id"], v.get("ledger_request_id")) if r))
+                    or "unavailable"),
+                ladder, " (closed)" if v["closed"] else "", esc(v["next_action"].get("owner")),
+                esc(v["next_action"].get("action")),
+                console_followups.render(model.get("followups"), agency, v["request_id"],
+                                         ledger_request_id=v.get("ledger_request_id"), request_number=number)))))
         if v["asks"]:
-            out.append("<details><summary>What we asked for</summary><ul>%s</ul></details>" % "".join(
-                "<li>tier %s %s &mdash; %s: %s</li>" % (esc(a["tier"] or "-"), esc(a["tier_name"] or ""), esc(a["state"]),
-                                                       esc((a["text"] or "")[:200])) for a in v["asks"]))
+            out.append("<details><summary>What we asked for</summary><ul>%s</ul>%s</details>" % ("".join(
+                "<li>%s <span class=\"muted\">· %s</span></li>" % (esc((a["text"] or "No wording on file")[:200]),
+                                                                  esc(console_layout.words(a["state"]) or "Not known"))
+                for a in v["asks"]), _tech("Technical details", "<ul>%s</ul>" % "".join(
+                    "<li>tier %s %s &mdash; %s</li>" % (esc(a["tier"] or "-"), esc(a["tier_name"] or ""), esc(a["state"]))
+                    for a in v["asks"]))))
         out.append("<h3>What happened, oldest first</h3>")
         if not v["events"]:
-            out.append("<p>None recorded.</p>")
+            out.append("<p>Nothing recorded yet.</p>")
         else:
-            out.append('<ol class="events" role="list">')
-            for e in v["events"]:
-                summary = e.get("summary") or ""
-                if e.get("superseded"):
-                    summary += " (superseded by a correction)"
-                out.append('<li><strong>%s · %s</strong><span>%s</span><span class="muted">Source: %s</span></li>' % (
-                    esc(e.get("date") or "undated"), esc(e["type"]), esc(summary), _source(e.get("source") or {}, docs_href)))
-            out.append("</ol>")
+            out.append('<ol class="events" role="list">%s</ol>' % "".join(_event_line(e, docs_href) for e in v["events"]))
+            out.append(_tech("Where each event came from", "<ol>%s</ol>" % "".join(
+                "<li>%s · %s: %s · %s</li>" % (esc(e.get("date") or "undated"), esc(e["type"]), esc(e.get("summary") or ""),
+                                              _source(e.get("source") or {}, docs_href))
+                for e in v["events"])))
         if reference:
             query = urllib.parse.urlencode({"agency": agency, "request": reference})
-            out.append('<p><a href="/manual-event?%s">Add manual event</a></p>' % esc(query))
+            out.append('<p><a href="/manual-event?%s">Add a call or note</a></p>' % esc(query))
         out.append("</section></details>")
     if views:
         out.append("</section>")
     out.append('<div class="task-list agency-records"><h2>Agency records</h2>')
     if "message_links" in model:
-        out.append('<details><summary>Check which messages belong to each request</summary>')
+        out.append('<details><summary>Check which emails belong to each request</summary>')
         out.extend(_tie_section(model, agency))
         out.append('</details>')
     out.append('<details><summary>Refusals and data retention</summary>')
@@ -759,20 +878,21 @@ def facts_policy(options):
 
 
 def _facts_policy_section(summary, agency):
-    absent = "not in this run's file"
+    absent = "none yet for this agency"
     facts, comparison = summary["facts"], summary["comparison"]
     if facts is None:
-        fact_line = "unknown"
+        fact_line = "could not be loaded"
     else:
         sheet = next((a for a in facts["agencies"] if a["agency_id"] == agency), None)
-        fact_line = absent if sheet is None else "%d of %d fields have supported statements" % (
+        fact_line = absent if sheet is None else "%d of %d questions answered from the records" % (
             sum(1 for f in sheet["fields"].values() if f["statements"]), len(sheet["fields"]))
     lines = []
     if comparison is None:
-        policy_line = "unknown"
+        policy_line = "could not be loaded"
     else:
         found = _pc.counts([r for r in comparison["rows"] if r["agency_id"] == agency]).get(agency)
-        policy_line = absent if found is None else ", ".join("%s %d" % (k, found[k]) for k in _pc.STATUSES)
+        words = {"meets": "%d met", "gap": "%d missing", "unknown": "%d not known"}
+        policy_line = absent if found is None else ", ".join(words.get(k, k + " %d") % found[k] for k in _pc.STATUSES)
         if comparison["input_status"] == "fact_sheets_missing":
             lines.append("<p>%s</p>" % esc(_pc.NO_INPUT))
     link = urllib.parse.quote(agency, safe="")
@@ -797,37 +917,46 @@ def tie_links(handler):
 
 
 def _tie_section(model, agency):
-    """Each tied message of this agency's requests with "This tie is wrong". Nothing when the model carries no tie data."""
+    """Each email matched to this agency's requests, with a "Wrong request" button. Nothing when the model carries no
+    match data. The email fingerprints stay in a collapsed technical box."""
     ties = model.get("message_links")
     if ties is None:
         return []
-    out = ["<section><h2>Message ties</h2>"]
+    out = ["<section><h2>Which request each email belongs to</h2>"]
     if ties["state"] != "ok":
         code = ties.get("code")
-        refresh = " Refresh the export." if code == "message_links_missing" else ""
-        out.append('<p class="diag" role="status">Message ties are unavailable (%s).%s No tie can be corrected from here.</p></section>' % (
-            esc(code), refresh))
+        refresh = " Ask the operator to refresh the console copy." if code == "message_links_missing" else ""
+        out.append('<p class="diag" role="status">We could not load which email belongs to which request.%s Nothing can '
+                   'be corrected here until then.</p>%s</section>' % (refresh, _tech("Technical details", "<p>%s</p>" % esc(code))))
         return out
     ours = {key for r in _requests(model) if r.get("agency_key") == agency for key in (r.get("ledger_request_id"), r.get("request_id"))}
     rows = sorted((sha, link) for sha, link in ties["links"].items() if link["request_id"] in ours)
     if ties["age"]:
-        out.append("<p>Current ties as of the %s; the timeline above is not rewritten.</p>" % esc(ties["age"]))
+        out.append("<p>This is a saved copy. Fixes made here do not change the history above.</p>")
     if not rows:
-        out.append("<p>No received message is tied to this agency's requests by an approved link.</p></section>")
+        out.append("<p>No email from them is matched to a request yet.</p>%s</section>" % (
+            _tech("Technical details", "<p>%s</p>" % esc(ties["age"])) if ties["age"] else ""))
         return out
-    out.append("<table><caption>Messages tied by an approved link</caption><thead><tr><th scope=\"col\">Message</th>"
-               "<th scope=\"col\">Tied to request</th><th scope=\"col\">Correction</th></tr></thead><tbody>")
-    for sha, link in rows:
+    out.append("<ul>")
+    numbers = request_numbers(agency_view(model, agency))
+    for number, (sha, link) in enumerate(rows, 1):
         if ties["token"] is None:
-            control = "Read-only: this export cannot take a correction."
+            control = "<p>Read-only: fixes cannot be made from this saved copy.</p>"
         else:
             control = ('<form method="post" action="/message-links/relink"><input type="hidden" name="csrf_token" value="%s">'
                        '<input type="hidden" name="message_sha256" value="%s"><input type="hidden" name="supersedes" value="%s">'
-                       '<button type="submit">This tie is wrong</button></form>' % (esc(ties["token"]), esc(sha), esc(link["line_sha256"])))
-        out.append("<tr><td>%s</td><td>%s (agency %s)</td><td>%s</td></tr>" % (
-            esc(sha[:12]), esc(link["request_id"]), esc(link["agency_id"]), control))
-    out.append("</tbody></table><p>A correction only queues a new decision to review; nothing changes until a replacement is "
-               "signed and applied, and then only from the next run on.</p></section>")
+                       '<button type="submit">Wrong request</button></form>' % (esc(ties["token"]), esc(sha), esc(link["line_sha256"])))
+        number_on_page = numbers.get(link["request_id"])
+        where = "request %d" % number_on_page if number_on_page else "one of their requests"
+        out.append("<li><p>Email %d is on %s.</p>%s</li>" % (number, where, control))
+    out.append("</ul><p>Pressing Wrong request asks for a fix. Nothing changes until the fix is approved, and then only "
+               "from the next update.</p>")
+    out.append(_tech("Technical details", "%s<ul>%s</ul>" % (
+        "<p>%s</p>" % esc(ties["age"]) if ties["age"] else "", "".join(
+            "<li>Email %d: message %s, agency %s, request reference %s</li>" % (
+                n, esc(sha[:12]), esc(link["agency_id"]), esc(link["request_id"]))
+            for n, (sha, link) in enumerate(rows, 1)))))
+    out.append("</section>")
     return out
 
 
@@ -836,27 +965,35 @@ def _agency_sections(model, agency):
     refusals = model.get("refusals", {"state": "unavailable", "code": "not_loaded"})
     rows = [r for r in refusals.get("entries", []) if r["agency_key"] == agency]
     if refusals["state"] != "available":
-        out.append("<p>%s</p>" % esc(console_layout.unavailable_note("Refusals", refusals.get("code"))))
+        out.append("<p>We could not load their refusals.</p>%s" % _tech(
+            "Technical details", "<p>%s</p>" % esc(console_layout.unavailable_note("Refusals", refusals.get("code")))))
     elif not rows:
         out.append("<p>No refusals on our records.</p>")
     else:
-        out.append("<table><caption>Refusals</caption><tr><th>Date</th><th>Request</th><th>Item</th>"
-                   "<th>What they said</th><th>Their citation (UNVERIFIED by us)</th><th>Reply</th></tr>")
+        out.append("<table><caption>Refusals</caption><tr><th>Date</th><th>Request</th><th>What we asked for</th>"
+                   "<th>What they said</th><th>The law they cited (we have not checked it)</th><th>Our reply</th></tr>")
+        numbers = request_numbers(agency_view(model, agency))
+        references = []
         for r in rows:
             words = r.get("agency_words") or {}
-            quote = words.get("quote", "no quote extracted")
+            quote = words.get("quote", "no quote found")
             if words.get("page") is not None:
-                quote += " (p.%s)" % words["page"]
+                quote += " (page %s)" % words["page"]
             reply = {"drafted": "Draft ready", "approved": "Approved", "sent": "Sent",
                      "rejected": "Rejected"}.get(r["reply"], "Not drafted")
             reply = esc(reply)
             if r["reply"] == "drafted" and r.get("queue_id"):
                 reply += ' - <a href="/review?id=%s">Review</a>' % esc(urllib.parse.quote(r["queue_id"], safe=""))
-            cells = [esc("%s (%s)" % (r.get("date") or "unknown", r["date_basis"])), esc(r["request_id"]),
-                     esc("%s: %s" % (r.get("item_no") or "Whole request", r.get("item_text") or "")),
-                     esc(quote), esc("; ".join(r["agency_citation"]["text"]) or "None extracted"), reply]
+            number_on_page = numbers.get(r["request_id"])
+            references.append(r["request_id"])
+            cells = [esc("%s (the day we got it)" % _date(r["date"]) if r.get("date") else "Date not known"),
+                     "Request %d" % number_on_page if number_on_page else "Not matched",
+                     esc("%s: %s" % ("Item %s" % r["item_no"] if r.get("item_no") else "Whole request", r.get("item_text") or "")),
+                     esc(quote), esc("; ".join(r["agency_citation"]["text"]) or "None found"), reply]
             out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells))
         out.append("</table>")
+        out.append(_tech("Technical details", "<ol>%s</ol>" % "".join(
+            "<li>Refusal %d: request reference %s</li>" % (n, esc(ref or "none")) for n, ref in enumerate(references, 1))))
     out.extend(["<p>%s</p></section>" % esc(READING_LABEL), "<section><h2>Retention</h2>"])
     state = model.get("retention", {"state": "absent"})
     if state.get("state") != "ok":
@@ -866,20 +1003,52 @@ def _agency_sections(model, agency):
     retention, problems = state["rows"], state["problems"]
     selected = agency_retention.summary(retention, agency)
     if problems:
-        out.append("<p>Retention source has %d validation problem(s); invalid rows are not shown.</p>" % len(problems))
+        out.append("<p>We found %d problem%s in the retention list; anything it affects is not shown.</p>" % (
+            len(problems), "" if len(problems) == 1 else "s"))
     if selected:
-        out.append("<table><caption>Stated retention</caption><tr><th>System</th><th>Vendor</th><th>Data</th>"
-                   "<th>Stated period</th><th>Source</th><th>Confidence</th></tr>")
+        out.append("<table><caption>What they say they keep</caption><tr><th>System</th><th>Company</th><th>Data</th>"
+                   "<th>How long</th><th>Where it says so</th><th>How sure</th></tr>")
+        sources = []
         for group in selected.values():
             for r in group:
-                cells = [r["system"], r["vendor"], r["data_layer"], r["stated_period"],
-                         "%s, p.%s, doc %s" % (r["source_kind"], r["page"], r["doc_sha256"][:12]),
-                         "%s, %s" % (r["confidence"], r["checked"])]
-                out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % esc(c) for c in cells))
+                where = "%s, page %s" % (console_layout.words(r["source_kind"]), r["page"])
+                cells = [esc(c) for c in (r["system"], r["vendor"], console_layout.words(r["data_layer"]),
+                                          r["stated_period"])]
+                digest = str(r.get("doc_sha256") or "").lower()
+                if re.fullmatch(r"[0-9a-f]{64}", digest):
+                    # Two documents of one kind can share a page number: link the exact one.
+                    cells.append('<a href="/document?id=%s">%s</a>' % (digest[:12], esc(where)))
+                    sources.append("<li>%s, %s: %s</li>" % (esc(r["system"]), esc(where), esc(digest)))
+                else:
+                    cells.append(esc(where))
+                cells.append(esc("%s, %s" % (console_layout.words(r["confidence"]),
+                                             CHECKED_WORDS.get(r["checked"], "not checked"))))
+                out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells))
         out.append("</table>")
-    out.extend("<p>%s</p>" % esc(line) for line in agency_retention.compare(retention, agency))
+        if sources:
+            out.append(_tech("Which document each line comes from", "<ul>%s</ul>" % "".join(sources)))
+    out.extend("<p>%s</p>" % _plain_compare(line, retention) for line in agency_retention.compare(retention, agency))
     out.append("<p>%s</p></section>" % esc(READING_LABEL))
     return out
+
+
+SOURCE_REF = re.compile(r"\(([0-9a-fA-F]{64}) p\.(\d+)\)")
+CODE_WORD = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b")
+
+
+def _plain_compare(line, rows):
+    """agency_retention.compare's line for G: a document fingerprint becomes a link named by its kind and page,
+    and a data code such as downloaded_data reads as words. Returns HTML."""
+    kinds = {str(r.get("doc_sha256") or "").lower(): r["source_kind"] for r in rows}
+    out, at = [], 0
+    for m in SOURCE_REF.finditer(line):
+        digest = m.group(1).lower()
+        out.append(esc(CODE_WORD.sub(lambda c: console_layout.words(c.group(0)).lower(), line[at:m.start()])))
+        out.append('(<a href="/document?id=%s">%s, page %s</a>)' % (
+            digest[:12], esc(console_layout.words(kinds.get(digest)) or "Document"), esc(m.group(2))))
+        at = m.end()
+    out.append(esc(CODE_WORD.sub(lambda c: console_layout.words(c.group(0)).lower(), line[at:])))
+    return "".join(out)
 
 
 def _source(src, docs_href):
@@ -933,5 +1102,9 @@ def serve(handler):
         except Exception:
             model["followups"] = None
         model["facts_policy"] = facts_policy(options)
-    handler._send(200, render_board(model, today, which) if parts.path == "/board" else render_agency(model, agency))
+    request = query.get("request", [None])[0] if parts.path == "/agency" else None
+    if request is not None and not (0 < len(request) <= 256 and request.isprintable()):
+        request = None  # an odd value opens nothing; the page still shows every request
+    handler._send(200, render_board(model, today, which) if parts.path == "/board"
+                  else render_agency(model, agency, request))
     return True

@@ -26,6 +26,7 @@ from campaign_tool import approval, phone_approval
 from campaign_tool.records import admin_panel as ap, console_phone_enrol as cpe, phone_enrol as pe
 from tests.approval_signing import KEYGEN, Signer
 from tests.phone_signing import RP_ID, Phone
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_journal import Journal
 
@@ -219,7 +220,7 @@ class Page(Journal):
 
     def test_without_csrf_host_or_issued_challenge_nothing_is_stored(self):
         self.up(phone_enrol_dir=str(self.enrol))
-        self.assertIn("only on the console's public address", self.get(cpe.PATH))
+        self.assertIn("at the console&#x27;s public address", self.get(cpe.PATH))
         with mock.patch.object(cpe, "_rp_id", return_value=RP_ID):
             fields = self.fields(self.get(cpe.PATH))
             att, client = registration(Phone(), challenge=pe.unb64url(fields["challenge"]))
@@ -256,9 +257,50 @@ class Page(Journal):
         self.assertEqual(status, 200, done[:300])
         self.assertIn(pe.fingerprint(phone.blob), done)
         (name,) = os.listdir(self.enrol)
+        # Plain words (AGE-3184): the characters G reads aloud stay in view; the "SHA256:" label, the full
+        # fingerprint and the saved record's name are folded under Technical details.
+        fp = pe.fingerprint(phone.blob)
+        self.assertTrue(fp.startswith("SHA256:"))
+        self.assertIn('<code id="phone-enrol-fingerprint">%s</code></p></section>' % fp[len("SHA256:"):], done)
+        self.assertIn("<h2>One step left</h2><p>When you next sit down with the team, read these characters aloud. "
+                      "Until the team adds the passkey, nothing is trusted, approved or sent.</p>", done)
+        self.assertEqual(visible_text(done).count(name), 0)
+        self.assertNotIn("SHA256", visible_text(done))
+        self.assertIn('<details class="tech"><summary>Technical details</summary><p>Fingerprint: <code>%s</code></p>'
+                      "<p>Saved record: <code>" % fp, done)
+        self.assertEqual(banned_words(done), [])
         self.assertEqual(stat.S_IMODE(os.stat(self.enrol / name).st_mode), 0o600)
         self.assertEqual(pe.load(str(self.enrol / name))["blob"], phone.blob)
         self.assertEqual((tree_state(self.root), self.lines()), (root_before, []))
+
+    # Bug caught (AGE-3184): the page opening on internal words (enrol, trust line, attended sitting, operator) or
+    # offering more than one main button; a refused passkey reading as anything but "nothing was recorded".
+    def test_the_page_says_what_it_is_for_with_one_button(self):
+        self.up(phone_enrol_dir=str(self.enrol))
+        for rp_id, heading, button in ((RP_ID, "Create a passkey", 1), (None, "Open it on your phone", 0)):
+            with self.subTest(rp_id=rp_id), mock.patch.object(cpe, "_rp_id", return_value=rp_id):
+                page = self.get(cpe.PATH)
+                text = visible_text(page)
+                self.assertIn("<h1>Set up this phone for approvals</h1><p class=\"purpose\">Do this once, on your own "
+                              "phone. It lets you approve drafts with Face ID or your passcode.</p>"
+                              "<section class=\"task\"><h2>%s</h2>" % heading, page)
+                self.assertEqual(page.count('class="task-primary"'), button)
+                for old in ("Enrol", "enrol", "trust line", "attended", "operator", "public key", "Recording"):
+                    self.assertNotIn(old, text)
+                self.assertEqual(banned_words(page), [])
+        with mock.patch.object(cpe, "_rp_id", return_value=RP_ID):
+            page = self.get(cpe.PATH)
+            self.assertIn('<button type="button" id="phone-enrol-create" class="task-primary">Create passkey</button>',
+                          page)
+            self.assertIn("Nothing is approved or sent from this page.", page)  # folded under What this does
+            fields = self.fields(page)
+            status, _, body = self.decide(cpe.PATH, **dict(fields, credential_id=pe.b64url(CRED_ID),
+                                                           attestation_object=pe.b64url(b"\xff"),
+                                                           client_data=pe.b64url(b"{}")))
+        self.assertEqual(status, 400, body[:300])
+        self.assertIn("This phone&#x27;s passkey could not be used. Nothing was recorded. Reload the page and try "
+                      "again; if it fails again, tell the team (reason: ", body)
+        self.assertEqual((os.listdir(self.enrol), self.lines()), ([], []))
 
     # Bug caught: the POST saying "Nothing was recorded" (503) while a record from a failed write/fsync survives.
     def test_a_storage_failure_reports_nothing_recorded_and_leaves_no_record(self):
