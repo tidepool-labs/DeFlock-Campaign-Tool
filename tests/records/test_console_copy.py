@@ -36,6 +36,7 @@ PAGES = ("/board", "/board?filter=overdue", "/board?filter=waiting", "/board?fil
          "/", "/approve", "/asks", "/automation", "/changes", "/comparison", "/coverage", "/dashboard", "/decisions",
          "/documents", "/drafts", "/facts", "/golive", "/health", "/jobs", "/next-steps", "/ocr-review", "/oversight",
          "/packets", "/public-updates", "/redactions", "/runs", "/site-prs", "/stages", "/timeline")
+RUN_KINDS = ("clean", "warn", "fail", "mixed", "pending")  # kinds of synthetic run report (test_console_run.make)
 # The messages G gets for an incomplete link or an unknown page (AGE-3184 #2354), with their status.
 ERROR_PAGES = {"/review": 400, "/document": 400, "/manual-event": 400, "/send": 404, "/phone/enrol": 404}
 _VOID = {"br", "input", "meta", "img", "hr", "link", "wbr", "source", "col"}
@@ -92,13 +93,25 @@ class PlainWords(unittest.TestCase):
         self.assertEqual(banned_words("<p>A 30-day hold, a 14-day limit, a follow-up and Sep 20, 2026.</p>"), [])
 
     def test_g_facing_pages_use_plain_words(self):
+        from tests.records.test_console_run import make  # imported here: that module imports this one
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             build(project)
-            for path, (status, page) in served(project, PAGES).items():
+            # Run reports, so the run history and each single-run page (/run?id=, review of #2365) show real rows:
+            # a clean run, a warning with work for G, a failure, a mail-gap breakdown and an unsent summary.
+            (project / "reports").mkdir()
+            runs = []
+            for i, kind in enumerate(RUN_KINDS):
+                data = make(i, kind)
+                put(project / "reports" / (data["run_id"] + ".json"), data)
+                runs.append("/run?id=" + data["run_id"])
+            pages = served(project, PAGES + tuple(runs), run_report_path=str(project / "run-report.json"))
+            for path, (status, page) in pages.items():
                 with self.subTest(path=path):
                     self.assertEqual(status, 200)
                     self.assertEqual(banned_words(page), [])
+            for path in runs:  # the page really showed that run, not a "could not be read" message
+                self.assertIn("All runs", visible_text(pages[path][1]))
             for path, (status, page) in served(project, ERROR_PAGES).items():
                 with self.subTest(path=path):
                     self.assertEqual(status, ERROR_PAGES[path])
@@ -136,9 +149,9 @@ class PlainWords(unittest.TestCase):
         self.assertEqual(banned_words(page), [])
 
 
-def served(project, paths):
+def served(project, paths, **options):
     """GET each path from the real console over loopback: {path: (status, body)}."""
-    server = ap.build_server(project, RUN, actor="op", system=False)
+    server = ap.build_server(project, RUN, actor="op", system=False, **options)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     out = {}
     try:
