@@ -3,10 +3,9 @@ import contextlib
 import io
 import json
 import multiprocessing
-import os
+import re
 import smtplib
 import sqlite3
-import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,9 +15,9 @@ from campaign_tool import outbox
 from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import mail_drafts as md
 from campaign_tool.records import mail_send as ms
-from campaign_tool.records.outcomes import received_items
 from tests.approval_signing import Signer
-from tests.records.test_mail_drafts import AGENCY_MID, CANARY, DOC, EVIDENCE, FakeIMAP, NOW
+from tests.records.test_console_copy import banned_words, visible_text
+from tests.records.test_mail_drafts import AGENCY_MID, CANARY, EVIDENCE, FakeIMAP, NOW
 from tests.records.test_mail_drafts import Base as DraftsBase
 
 OWNER = "owner-test@example.invalid"  # an address the tester owns; never an agency
@@ -231,7 +230,7 @@ class DraftChecks(SendBase):
         self.assertEqual(self.click(sign=False, signature="x", fingerprint=fingerprint)["code"], "not_placed")
         self.place()  # placed: the old page's fingerprint is stale, the old revision is superseded
         self.assertEqual(self.click(sign=False, signature="x", fingerprint=fingerprint)["code"], "fingerprint_stale")
-        other = self.second_draft()
+        self.second_draft()
         self.assertEqual(self.click("f" * 64, sign=False, signature="x", fingerprint="f")["code"], "unknown_draft")
         self.assertEqual(self.smtp.connections, 0)
 
@@ -374,6 +373,80 @@ class SendTests(SendBase):
         for text in (json.dumps(result), info_page, log, json.dumps(ms.switch_state(self.project, self.send_path))):
             self.assertNotIn("synthetic-secret", text)
         self.assertEqual(self.smtp.logins, [("records@campaign.example", "synthetic-secret")])  # it was used, only there
+
+
+class PlainPages(SendBase):
+    """AGE-3184 (G 12-12, plain words): the send check, the address page and the result page speak plain English.
+    Codes, the text's fingerprint, the words to sign and the mail program's message id are only in folded boxes; the
+    form posts the same fields as before."""
+
+    def setUp(self):
+        super().setUp()
+        self.on()
+
+    def visible(self, page):
+        # The letter's own subject and text are the letter, not our words; everything else is checked.
+        ours = re.sub(r"<dt>Subject</dt><dd>.*?</dd>|<dd><pre>.*?</pre></dd>", "", page, flags=re.S)
+        self.assertEqual(banned_words(ours), [], ours)
+        return visible_text(page)
+
+    def test_the_send_check_shows_who_what_and_one_button(self):
+        info = self.prepared()
+        page = ms.render_prepare(info, "tok")
+        shown = self.visible(page)
+        for text in ("Send this email", "This sends one real email.", "records-desk@agency.example",
+                     "Re: Your request 4471", CANARY, 'Your signature over the words in "Text to sign"',
+                     "Approve and send", "Back to Home"):
+            self.assertIn(text, shown)
+        for hidden in (info["fingerprint"], "ssh-keygen", info["payload"].splitlines()[0]):
+            self.assertNotIn(hidden, shown)
+            self.assertIn(hidden, page)  # kept for checking, folded
+        for field in ('action="/send"', 'name="csrf_token" value="tok"', 'name="id" value="%s"' % self.draft_row["id"],
+                      'name="fingerprint" value="%s"' % info["fingerprint"], 'name="confirm" value=""',
+                      'name="signature"'):
+            self.assertIn(field, page)
+        self.assertEqual(page.count('<button type="submit"'), 1)
+        self.assertEqual(page.count("<form"), 1)
+
+    def test_an_address_outside_the_conversation_is_typed_again(self):
+        other = self.second_draft()
+        page = ms.render_need_to(other)
+        self.assertIn("Type one email address.", self.visible(page))
+        self.assertIn('<form method="get" action="/send">', page)
+        info = self.prepared(other, to=OWNER)
+        page = ms.render_prepare(info, "tok")
+        self.assertIn("This address is not in the conversation or on the agency's list. Type it exactly to confirm: "
+                      + OWNER, self.visible(page))
+        self.assertIn('<label for="cf">Type the address again</label><input type="text" id="cf" name="confirm" required',
+                      page)
+
+    def test_every_reason_reads_as_a_sentence_with_its_code_folded(self):
+        codes = list(ms.REASONS) + list(ms.SEND_WORDS) + ["outbox_sending", "smtp_password_unavailable", "never_seen_before"]
+        for code in codes:
+            with self.subTest(code=code):
+                page = ms.render_prepare({"switch": {"can_send": True}, "queue_id": "q", "code": code}, "tok")
+                shown = self.visible(page)
+                self.assertIn("Not sent. %s Nothing has changed." % ms.send_words(code), shown)
+                self.assertNotIn(code, shown)
+                self.assertIn("<dd>%s</dd>" % code, page)
+                self.assertNotIn("<form", page)
+                refused = ms.render_result({"state": "refused", "code": code})
+                self.assertIn("Not sent. %s Nothing has changed." % ms.send_words(code), self.visible(refused))
+        off = ms.render_prepare({"switch": {"can_send": False, "reason": "kill_switch"}, "queue_id": "q", "code": None}, "")
+        self.assertIn("Not sent. Sending is stopped by the emergency stop. Nothing has changed.", self.visible(off))
+
+    def test_the_result_says_what_happened_and_folds_the_message_id(self):
+        result = self.click()
+        page = ms.render_result(result)
+        self.assertIn("Sent. One email went out.", self.visible(page))
+        self.assertNotIn(result["message_id"], visible_text(page))
+        self.assertIn(result["message_id"].strip("<>"), page)
+        again = ms.render_result(self.click())
+        self.assertIn("It was already sent. Nothing new was sent.", self.visible(again))
+        for state, words in (("unknown", "We cannot tell if it went out. Check your Sent mail before you try again."),
+                             ("failed", "The send failed. Nothing was delivered.")):
+            page = ms.render_result({"state": state, "code": "delivery_unknown" if state == "unknown" else "send_failed"})
+            self.assertIn(words, self.visible(page))
 
 
 def _child(args):
