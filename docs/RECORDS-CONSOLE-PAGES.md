@@ -13,6 +13,8 @@ One entry per page of the records console, in the order of its menu (the menu is
 
 ## The menu
 
+Every page, Home and Approve included, has the same bottom bar: Home, Agencies, Approve, Findings and System. System opens the other pages in three groups (Requests and drafts, Research and updates, System), each named by the heading it opens on.
+
 ### [Home](/)
 Home starts with the approval-anchor status and [Needs you](/#decide). Then it shows overdue requests, the next 7 days, requests waiting on agencies, and the campaign timeline. More detail holds the last run and drafts overview. Home links are read-only; none records an approval.
 
@@ -27,11 +29,11 @@ Button: "Wrong request", on an agency page only when decisions are on; it queues
 One task box first: past-due deadlines, else what is due today, else the next date, with one "Open <agency>" button when the date belongs to a request. Then the dates in plain words, grouped Past due, Today, Coming up and Earlier (each with a collapsed Details box holding the planner's wording, the DATED/INFERRED/COMPUTED/UNVERIFIED type and the source), then the month grid and a download link for calendar apps (.ics, unchanged). Run id, legend and source notes sit under Run details. Source: export; `--meetings-dir` adds meetings.
 Buttons: "Open <agency>" (a link; month arrows are links). Dates are not legal deadlines.
 
-### [Timeline](/timeline)
+### [What happened](/timeline)
 "What happened": every agency's events, newest first, 100 per page, in plain words (when, what happened, agency and request). One task box first: how many open requests are past due on our records, with one "See past-due requests" button (or "Open <agency>" when one agency is chosen); "Which deadlines passed" lists them in a collapsed box with the not-a-legal-finding caveat. A person's own words show for calls and notes; machine sentences do not. An extension our tracker recorded reads "Notice date not known", with the latest reply date given as our own count. Run id, legend, date-basis codes and the raw overdue marks sit under Run details. Source: the pinned run's timeline in the export.
 Button: "Show", in the collapsed "Pick an agency, type or month" box, only applies the filters (a read). Needs nothing extra.
 
-### [Library](/documents)
+### [Documents](/documents)
 Received documents per office, one folded block each ([one office](/documents?agency=AGENCY_ID)): each document as one plain line (what, when, request, pages, whether its scanned text is checked, which of our questions it answers), the download links they sent (listed, never opened), what they answered, and possible findings (a lead is a reason to ask, not proof; strongest first). Ids, codes and the full tables stay in each block's Technical details. A document opens a detail page by the first 12 characters of its hash ([document](/document?id=DOCUMENT_PREFIX)), in plain words (AGE-3184): the heading says what it is and who sent it ("Records from Alpha pd", "A refusal from Beta so"), one task box says whether its text can be used ("Its text is ready to use", "It is waiting to be read", "2 scanned pages to check") with when it came, the request and the page count, and one Check scanned pages button only while its pages wait for a check (or, for a scanned document, while the list of pages to check is cut short in the export or cannot be read, which the box also says); then its scanned pages folded (page, easy or hard to read, checked or not), which of our questions it answers per request, when its download link stops working, and the findings that cite it (these need `--analysis-root`). A source that cannot be read says so, never "none". The hash, ids, OCR bands and the old tables are under Technical details. A quoted page opens at [one page](/page?doc=DOCUMENT_PREFIX&p=2) in the same words (AGE-3184): "Page 2 of a document from Alpha pd", whether its text can be relied on ("Its text came straight from the file", "Its scanned text is not checked yet", "The model corrected its scanned text"), the page text as received, and what quotes it ("A fact: Retention", "A deadline: Nov 30, 2026"); one Check scanned pages button only while that scanned page waits; a page not copied to this console says why in words. Source: export. Buttons: one, Check scanned pages (to /ocr-review), only while a scanned document waits for a check.
 
 ### [Settings](/settings)
@@ -42,25 +44,25 @@ Read-only, in plain words: one line on whether anything can be sent, then sendin
 ### Old overview page (`/dashboard`, not in the menu)
 Retired. One box says there is nothing to do here, with one button: Go to Home. The old six-part view (mail, documents, stage status, findings, deadlines and drafts) is folded under Technical details, kept only to help find problems; its Reject, Save edit and Approve forms still work there with decisions on.
 
-### [Oversight](/oversight)
+### [What needs attention](/oversight)
 What needs attention, in plain words: one task box with one main button (Approve letters, else See past-due requests, else See requests waiting on you), then folded lists with their counts first: letters to approve, requests waiting on you, past due, stuck on our side for 3 days or more, download links that expire soon, how the system is doing and portals. A list whose source cannot be read says "not known", never 0. Run ids and codes sit under Technical details. Source: run report and export. Buttons: none.
 
 ### [Public updates](/public-updates)
 The auto-post switch and each status line (proposed, holding, posted, retracted, refused). Source: export public-update file.
 Buttons: Turn auto-post OFF, Kill switch, Undo or Veto a line, Record line approval (G's signature). Each is recorded and takes effect at the next records run; turning it ON is only by G's signature elsewhere.
 
-### [Packets](/packets)
+### [Update packets](/packets)
 Update packets awaiting G, with the exact text to sign. Source: export packets file.
 Buttons: Approve (pasted signature) and Reject (reason). Recorded only; nothing is sent, published or written to the site.
 
-### [OCR pages](/ocr-review)
+### [Check scanned pages](/ocr-review)
 Scanned pages whose text a person must compare with the original; one page at `/ocr-review?id=`. Source: export OCR file.
 Headline "Check scanned pages" (its System menu name), one task box ("N pages to check" with one button to the first
 waiting page, most cited first), then each page named by who sent it and when. Item ids, file hashes, confidence bands
 and raw times sit under Technical details.
 Buttons: Confirm this page (after ticking that you compared it) and Reject this page; applied at the next records run. Needs `--export-root` plus `--decisions-dir`, else read-only.
 
-### [Finding review](/findings/review)
+### [Review findings](/findings/review)
 Findings held for a human review, with cited facts and the exact text to sign; the model check shown is not a human review. Source: analysis root.
 Buttons: Record approval (signature) and Record rejection (reason), applied at the next analysis run. Needs `--analysis-root` (else "needs configuration") and, for the buttons, `--export-root` plus `--decisions-dir`.
 
@@ -70,7 +72,7 @@ Whether the jobs that run on their own are working, in plain words (AGE-3184). O
 ### [Jobs](/jobs)
 Every job that runs on its own, in plain words (AGE-3184): one task box ("Every job worked last time", "3 things need a look" or "The job list could not be found"), then one line per job with a plain name ("Scheduled update", "New mail trigger"; an unknown unit reads as words), its state in words ("Worked last time", "Failed last time", "Turned off", "Not set up", "Not confirmed") and when it last ran and runs next, jobs that need a look first. "Website and code checks" lists each online check as Passed, Failed or Not known with when it was last checked, or says "Not set up on this console." / "These could not be checked right now." Unit names, systemd states, results and the GitHub Actions table are under Technical details. Buttons: none; nothing starts or stops. `--timer-unit` adds jobs.
 
-### [Drafts and next steps](/next-steps)
+### [Next steps](/next-steps)
 Suggested social posts, site updates and agency follow-ups with the reason and exact wording. Source: export queue.
 Buttons: Approve (pasted signature) and Deny (reason). Approving records the decision only; nothing is posted, published, edited or sent.
 
@@ -87,7 +89,7 @@ Every approval-queue draft in every state, newest change first, in plain words: 
 Every decision this console recorded, newest first, one line each in plain words: when, what, which item, and whether it took effect ("Done", "Waiting for the next records update", "Not done yet", "Refused. <why>" or "Not known yet"). One task box first: a refused decision is named with its reason and one "Open the <item>" button; else how many are waiting; "All done" only when every one took effect. Source: the decision journal and the export's apply results; the model's actor/job and the export stamp sit in collapsed boxes. Buttons: none. Without `--decisions-dir`: "Not turned on" (Technical: "not configured on this console").
 
 ### [Findings](/findings)
-Every finding in every review state, never marked publishable. The top box counts the findings waiting for G and links to Finding review; each finding opens on demand; counts by state and hold sit under "Run details and caveats". Source: analysis root. Buttons: none. Without `--analysis-root`: "not configured on this console".
+Every finding in every review state, never marked publishable. The top box counts the findings waiting for G and links to Review findings; each finding opens on demand; counts by state and hold sit under "Run details and caveats". Source: analysis root. Buttons: none. Without `--analysis-root`: "not configured on this console".
 
 ## Which option each page needs
 
@@ -96,7 +98,7 @@ Every finding in every review state, never marked publishable. The top box count
 | `--export-root` | all hosted pages (the pinned export) |
 | `--decisions-dir` | every decision button (not the manual-event form); Decisions |
 | `--run-report` | Run history, System health, Automation, Oversight, Home System line |
-| `--analysis-root` | Findings, Finding review, Library citing findings, Home line |
+| `--analysis-root` | Findings, Review findings, Documents citing findings, Home line |
 | `--public-origin`, `--access-config`, `--access-keys` | hosted decisions behind Access |
 | `--meetings-dir`, `--kit-root` | Calendar meetings, Dashboard deadlines |
 | `--manual-events` | the agency page's "Add a call or note" form and its "Save note" button (works without `--decisions-dir`) |

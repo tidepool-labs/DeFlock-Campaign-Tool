@@ -8,6 +8,10 @@ MORE = (("Settings", "/settings"), ("Calendar", "/calendar"), ("Library", "/docu
         ("Oversight", "/oversight"),
         ("Public updates", "/public-updates"), ("Packets", "/packets"), ("OCR pages", "/ocr-review"), ("Finding review", "/findings/review"), ("Automation", "/automation"), ("Jobs", "/jobs"),
         ("Drafts and next steps", "/next-steps"))
+# The System menu names each page by the heading G lands on, so the tap and the page agree.
+MENU_NAMES = {"/documents": "Documents", "/ocr-review": "Check scanned pages", "/next-steps": "Next steps",
+              "/timeline": "What happened", "/changes": "What changed", "/findings/review": "Review findings",
+              "/packets": "Update packets", "/oversight": "What needs attention"}
 # Colours and type follow the pilot's public campaign site: ink, cream, paper, coral and mint (AGE-894).
 # The brand line stays campaign-neutral: this engine renders any organizer's campaign.
 STYLE = """
@@ -216,8 +220,7 @@ def _icon(label):
 
 def _task_menu(link):
     """Group the same destinations, including pages registered by the running package."""
-    names = {"/documents": "Documents", "/ocr-review": "Check scanned pages"}
-    remaining = {url: names.get(url, label) for label, url in more_links() if url != "/findings"}
+    remaining = {url: label for label, url in more_links() if url != "/findings"}
     remaining["/timeline"] = "Timeline"
     groups = [
         ("Requests and drafts", ("/drafts", "/next-steps", "/timeline", "/calendar", "/asks", "/changes", "/decisions")),
@@ -227,7 +230,7 @@ def _task_menu(link):
     ]
     out = []
     for title, urls in groups:
-        links = "".join(link(remaining.pop(url), url) for url in urls if url in remaining)
+        links = "".join(link(remaining.pop(url), url, MENU_NAMES.get(url)) for url in urls if url in remaining)
         if links:
             out.append('<div role="group" aria-label="%s"><strong aria-hidden="true">%s</strong>%s</div>' %
                        (esc(title), esc(title), links))
@@ -235,10 +238,10 @@ def _task_menu(link):
 
 
 def nav(active=None, *, task=False):
-    def link(label, href):
-        current = ' aria-current="page"' if label == active else ''
+    def link(label, href, shown=None):
+        current = ' aria-current="page"' if active is not None and active in (label, shown) else ''
         icon = _icon(label) if task and (label, href) in TASK_LINKS else ""
-        return '<a href="%s"%s>%s%s</a>' % (esc(href), current, icon, esc(label))
+        return '<a href="%s"%s>%s%s</a>' % (esc(href), current, icon, esc(shown or label))
 
     links = TASK_LINKS if task else LINKS
     more = _task_menu(link) if task else ''.join(link(*pair) for pair in more_links())
@@ -267,5 +270,6 @@ def run_details(contents):
 
 
 def shell(title, body_html, active=None, *, page_style=""):
-    """Wrap trusted renderer HTML and static page CSS; record text must already be escaped."""
-    return start(title, active, page_style=page_style) + body_html + END + '\n'
+    """Wrap trusted renderer HTML and static page CSS; record text must already be escaped. Every page, Home and
+    Approve included, gets the same header and bottom bar, so G never sees the menu change under him."""
+    return start(title, active, page_style=page_style, task=True) + body_html + END + '\n'

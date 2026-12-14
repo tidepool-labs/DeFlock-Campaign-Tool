@@ -781,7 +781,7 @@ def render_agency(model, agency, request=None):
         out.append('<p class="diag" role="status">We could not load %s. Check the original records before acting.</p>'
                    % esc(", ".join(unavailable)))
     out.append('<nav class="agency-links" aria-label="Related pages"><a href="%s">%s</a>'
-               '<a href="/next-steps">Drafts and next steps</a></nav>' % (
+               '<a href="/next-steps">Next steps</a></nav>' % (
                    esc(docs_href), "All documents" if docs_href == "/documents" else "Documents"))
     if views:
         out.append('<section class="task-list requests"><h2>Requests</h2>'

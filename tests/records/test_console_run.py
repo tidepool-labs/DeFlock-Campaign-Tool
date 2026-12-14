@@ -274,7 +274,7 @@ class RunDetail(unittest.TestCase):
         self.assertEqual(needs, "Urgent: Findings were proposed and are waiting for a person to review them. Count: 1. "
                          "Review findings A scanned document is waiting for text recognition (OCR). Count: 2. "
                          "%s Count: 2. %s Count: 1." % (CODED, UNACCEPTED))  # urgent first, info-only left out
-        self.assertEqual(html.count('<a href="/findings/review">Review findings</a>'), 1)
+        self.assertEqual(html.split("<main", 1)[1].count('<a href="/findings/review">Review findings</a>'), 1)
         nav = SHORTCUTS.findall(html)
         self.assertEqual(len(nav), 1)
         expected = [("stage-3", "3. adoption: ok"), ("stage-5", "5. extract: warn"), ("stage-6", "6. digest_gates: ok")]
