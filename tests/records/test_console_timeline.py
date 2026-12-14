@@ -107,7 +107,8 @@ class TimelinePage(Base):
         self.assertIn('<time datetime="2026-11-01">Nov 01, 2026</time>', evening)
         late = next(r for r in rows if "late Oct 31 in Pacific" in r)
         self.assertEqual(day_of(late), "2026-10-31")
-        self.assertIn('<a href="/agency?agency=alpha-pd">ALPHA-PD</a> · request R-1', late)
+        # A request is named by its number on the agency page, never by its code (AGE-3184, main's copy check).
+        self.assertIn('<a href="/agency?agency=alpha-pd">ALPHA-PD</a> · request 1</span>', late)
         same = [r for r in rows if "same day" in r]  # a tie keeps input order
         self.assertEqual([("same day</span>" in r) for r in same], [True, False])
         self.assertIn('href="/agency?agency=tracker%3Agamma%20%2F%20coroner">Gamma Coroner</a>', body)  # encoded key
@@ -126,8 +127,10 @@ class TimelinePage(Base):
                          [("Past due", "1 open request is past due on our records.")])
         self.assertEqual(re.findall(r'<a class="task-primary" href="([^"]*)">([^<]*)</a>', body),
                          [("/board?filter=overdue", "See past-due requests")])
-        self.assertIn("<li>ALPHA-PD, request R-1: A deadline passed on Oct 20, 2026.</li>", body)
+        self.assertIn("<li>ALPHA-PD, request 1: A deadline passed on Oct 20, 2026.</li>", body)
         self.assertIn("They are not a legal finding.", body)
+        from campaign_tool.records import console_page_timeline as page
+        self.assertEqual(page._request_words({}, "alpha-pd", "R-1"), "one of their requests")  # no number: no guess
         # The raw marks, run id and legend stay for checking, in the collapsed run details box only.
         details = body.split('<details class="run-details">', 1)[1]
         self.assertIn("arithmetic on our records, not a legal finding", details)
