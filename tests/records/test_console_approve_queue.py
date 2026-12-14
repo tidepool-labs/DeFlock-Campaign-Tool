@@ -123,3 +123,35 @@ class ApproveQueue(ServerCase):
             self.assertNotIn('All caught up', page)
         for query in ('?id=', '?id=//example.invalid', '?done=one&id=two', '?next=elsewhere'):
             self.assertEqual(self.get('/approve' + query)[0], 400)
+
+    def test_oversight_links_only_the_letters_approve_opens(self):
+        # Contract (RETURN #2326): What needs attention counts and links as "letters to approve" exactly the
+        # letters /approve opens. Bug caught: it counted every pending row and linked each to /approve?id=, a 404
+        # for a non-mail item and for a letter whose approval is unverified or already recorded.
+        base = self.draft_row
+        ready = base | {'id': 'a' * 64, 'kind': 'reminder-no-response', 'request_id': 'R-2'}
+        unverified = base | {'id': 'b' * 64, 'approval_unverified': 'untrusted'}
+        recorded = base | {'id': 'd' * 64, 'pending_apply': 'pending apply: approve'}
+        link = base | {'id': 'c' * 64, 'kind': 'message_link'}
+        rows = [ready, unverified, recorded, link]
+        for order in (rows, rows[::-1]):  # the letter before and after the items Approve cannot open
+            with self.subTest(first=order[0]['id'][0]):
+                self.check_oversight_letters(order, ready, (unverified, recorded, link))
+
+    def check_oversight_letters(self, rows, ready, refused):
+        import re
+        base = self.draft_row
+        with (mock.patch.object(aq, 'load_queue', return_value=rows),
+              mock.patch.object(aq, 'history', return_value=aq.history(self.project, base['id'])),
+              mock.patch('campaign_tool.records.console_snapshot.LiveSource.queue_payload', return_value=b'Exact text')):
+            status, _, page = self.get('/oversight')
+            self.assertEqual(status, 200)
+            self.assertEqual(re.findall(r'href="/approve\?id=([0-9a-f]{64})"', page), [ready['id']])
+            self.assertIn('<h2>1 letter waits for your approval</h2>', page)
+            self.assertIn('Letters to approve: 1', page)
+            self.assertIn('2 other drafts are also waiting, but not ready to approve here yet. '
+                          '<a href="/drafts?state=pending">', page)  # the link and the recorded one; the
+            # unverified letter is not ready mail at all, so it is neither counted nor linked
+            self.assertEqual(self.get('/approve?id=' + ready['id'])[0], 200)
+            for row in refused:  # why they are not linked: the real route refuses them
+                self.assertEqual(self.get('/approve?id=' + row['id'])[0], 404)
