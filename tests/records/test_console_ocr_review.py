@@ -26,6 +26,7 @@ from campaign_tool.records.outcomes import received_items as ri
 from campaign_tool.records.outcomes import textstate as ts
 from tests.records import test_outcome_factsheets as _fs
 from tests.records.test_console_apply import Apply
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import RUN2
@@ -93,7 +94,9 @@ class OcrBase(Apply):
         (outputs / "outcomes" / "gap-proposals.json").write_text(json.dumps(gaps))
 
     def order(self, listing):
-        return re.findall(r'/ocr-review\?id=([0-9a-f]{64}-1)"', listing)
+        """The pages in list order (the task button and Technical details are not the list)."""
+        listed = listing.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0] if '<ul class="pages">' in listing else ""
+        return re.findall(r'/ocr-review\?id=([0-9a-f]{64}-1)"', listed)
 
     def model(self):
         return json.loads((self.root / "current" / "console-model" / "ocr-pages.json").read_text())
@@ -134,6 +137,40 @@ class OcrBase(Apply):
 
 
 class ListAndPage(OcrBase):
+    def test_plain_words_one_task_and_who_sent_each_page(self):
+        # AGE-3184 contract: the list and one page speak plain English (tests/records/test_console_copy) with one
+        # button to the first page that waits; the item id, file hash, confidence band and raw dates sit only
+        # under Technical details. Believable bug: a file hash or item code shown as the page's name.
+        self.make_export()
+        self.up()
+        listing = self.get("/ocr-review")
+        self.assertEqual(banned_words(listing), [])
+        self.assertIn("<h1>Check scanned pages</h1>", listing)
+        self.assertIn('<a href="/ocr-review" aria-current="page">Check scanned pages</a>', listing)
+        self.assertIn("<h2>2 pages to check</h2><p>2 awaiting confirmation, 0 confirmed, 0 rejected.</p>", listing)
+        self.assertEqual(listing.count('class="task-primary"'), 1)
+        listed = listing.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0]
+        for hidden in (self.sha_a[:12], "item-alpha", "item-bravo"):  # the page id stays in the link target only
+            self.assertNotIn(hidden, visible_text(listed))
+        self.assertIn(", received Nov 02, 2026, page 1</a>", listed)
+        page = self.get("/ocr-review?id=" + self.id_a)
+        self.assertEqual(banned_words(page), [])
+        self.assertRegex(page, r"<h2>What the computer read</h2>\s*<pre>Alpha scan text: 12 cameras")
+        tech = page.split("<summary>Technical details</summary>", 1)[1].split("</details>", 1)[0]
+        for raw in ("item-alpha", self.sha_a[:12], "2026-11-02T18:00:00Z", "spot check"):
+            self.assertIn(raw, tech)
+        self.assertNotIn(self.sha_a[:12], visible_text(page.replace(tech, "")))
+
+    def test_a_page_from_an_older_or_unknown_item_still_has_a_plain_name(self):
+        # Believable bug: a page whose item is missing from the received items, or whose time has no zone, falls back
+        # to the file hash as its name. It reads "A document" and leaves the day out instead.
+        sha = "c" * 64
+        row = {"original_sha256": sha, "page_no": 3}
+        self.assertEqual(console_ocr._name(row, {}), "A document, page 3")
+        self.assertEqual(console_ocr._name(row, {sha: {"agency_id": "alpha-pd", "received_at": "2026-11-02T18:00:00"}}),
+                         console_ocr._name(row, {sha: {"agency_id": "alpha-pd"}}))
+        self.assertNotIn(sha[:12], console_ocr._name(row, {sha: {"received_at": "not a time"}}))
+
     def test_the_list_and_one_page_show_text_confidence_and_source_item(self):
         self.make_export()
         self.up()
@@ -194,6 +231,7 @@ class ListAndPage(OcrBase):
         self.up()
         listing = self.get("/ocr-review")
         self.assertEqual(self.order(listing), [cited, uncited])
+        self.assertIn('<a class="task-primary" href="/ocr-review?id=%s">Check the next page</a>' % cited, listing)
         self.assertEqual(re.findall(r"cited by[:\w ]*?(?=<)", listing), ["cited by 3", "cited by 0"])
         self.assertIn("cited by 3", self.get("/ocr-review?id=" + cited))
         self.assertIn("cited by 0", self.get("/ocr-review?id=" + uncited))
@@ -355,6 +393,24 @@ class Decisions(OcrBase):
         self.assertEqual(self.state(self.sha_b, "run_20261110T160000Z_aaaaaaaa")[0::2], ("ocr_unreviewed", "TEXT_NOT_READY"))
         self.assertEqual([r["original_sha256"] for r in self.review_lines()], [self.sha_a])
 
+    def test_the_button_skips_a_page_already_decided_in_either_order(self):
+        # Believable bug: "Check the next page" opens a page whose choice is saved but not yet applied, so G is sent to
+        # a page with no buttons. Deciding the second page keeps the button on the first; deciding the first moves it.
+        self.make_export()
+        self.up()
+        first, second = self.order(self.get("/ocr-review"))
+        button = '<a class="task-primary" href="/ocr-review?id=%s">Check the next page</a>'
+        self.post("reject", second)
+        listing = self.get("/ocr-review")
+        self.assertIn(button % first, listing)
+        self.assertIn("<h2>1 page to check</h2><p>1 choice saved; it counts at the next records update.", listing)
+        self.assertIn("Reject recorded; applies at the next records run", listing)
+        self.post("confirm", first)
+        listing = self.get("/ocr-review")
+        self.assertNotIn('class="task-primary"', listing)
+        self.assertIn("<h2>Nothing to check</h2><p>2 choices saved; they count at the next records update.", listing)
+        self.assertEqual(banned_words(listing), [])
+
     def test_refusals_journal_nothing(self):
         self.make_export()
         self.up()
@@ -452,6 +508,25 @@ class WaitingCap(OcrBase):
             self.assertEqual(model["counts"], {"pending": 1, "confirmed": 0, "rejected": 1})
             self.assertIn("Awaiting confirmation", self.get("/ocr-review?id=" + second))
 
+    # #2291 review: the list is cut at its limit and every listed page has a saved choice. Fails if the box says there
+    # is simply nothing to check while more pages wait beyond the list, or offers a button to a page with no choices.
+    def test_a_full_list_with_every_choice_saved_names_the_pages_still_waiting(self):
+        first = min(self.id_a, self.id_b)
+        with mock.patch.object(console_ocr, "MAX_ROWS", 1):
+            self.make_export()
+            self.up()
+            self.assertEqual(self.post("reject", first)[:2], (303, "/ocr-review"))
+            listing = self.get("/ocr-review")
+            self.assertIn("<h2>Nothing to check until the next records update</h2><p>1 more page is waiting. It shows "
+                          "here after the next records update. 1 choice saved; it counts at the next records update. "
+                          "2 awaiting confirmation, 0 confirmed, 0 rejected.</p>", listing)
+            self.assertNotIn("<h2>Nothing to check</h2>", listing)
+            self.assertNotIn('class="task-primary"', listing)
+            self.assertEqual(banned_words(listing), [])
+        self.make_export(RUN2)  # within the limit with nothing open and nothing left over: still plain "Nothing to check"
+        self.post("confirm", max(self.id_a, self.id_b))
+        self.assertIn("<h2>Nothing to check</h2><p>2 choices saved;", self.get("/ocr-review"))
+
     def test_decided_pages_do_not_count_against_the_cap_at_scale(self):
         flagged = [{"original_sha256": "%064x" % n, "page_no": 1, "confidence": 91.0, "derivative_sha256": "%064x" % (n + 7)}
                    for n in range(console_ocr.MAX_ROWS + 3)]
@@ -485,7 +560,7 @@ class WithoutAPinnedExport(OcrBase):
         for action in ("confirm", "reject"):
             status, page = self.request("POST", "/ocr-review/" + action, {"csrf_token": server.csrf_token, **self.fields()})
             self.assertEqual(status, 503, action)
-            self.assertIn("only from a pinned export", page)
+            self.assertIn("cannot save choices about scanned pages", page)
         self.assertEqual(tree_state(self.live), before)
         self.assertFalse(self.reviews.exists())
 
