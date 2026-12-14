@@ -21,7 +21,7 @@ Home links here for mail drafts ready for review, most overdue first. Routine em
 
 ### [Agencies](/board)
 Every request for every agency, with filters, then one page per agency ([agency page](/agency?agency=AGENCY_ID)) with refusals, stated retention and message ties. Source: export timeline, received items and retention table.
-Button: "Wrong request", on an agency page only when decisions are on; it queues a replacement for review and changes nothing until signed and applied at the next run. Link: "Add a call or note", on every agency request; it opens a form (Type, Date, Summary, optional Corrects event id) with an "Append event" button. It needs `--manual-events DIR` (a private directory) and does not need `--decisions-dir`: saving appends at once to that separate manual-event journal. Nothing is sent or published, and the event shows on the agency timeline only after the next data refresh. Without `--manual-events` the hosted console refuses the save.
+Button: "Wrong request", on an agency page only when decisions are on; it queues a replacement for review and changes nothing until signed and applied at the next run. Link: "Add a call or note", on every agency request; it opens a form (What happened, When, What was said or found, and a folded field to replace an earlier note) with a "Save note" button. It needs `--manual-events DIR` (a private directory) and does not need `--decisions-dir`: saving appends at once to that separate manual-event journal. Nothing is sent or published, and the event shows on the agency timeline only after the next data refresh. Without `--manual-events` the hosted console refuses the save.
 
 ### [Calendar](/calendar)
 One month grid and an agenda of due dates, marked DATED (recorded or stated) or INFERRED (arithmetic), with a Download .ics link. Source: export; `--meetings-dir` adds meetings.
@@ -52,9 +52,6 @@ Buttons: Turn auto-post OFF, Kill switch, Undo or Veto a line, Record line appro
 
 ### [Packets](/packets)
 Update packets awaiting G, with the exact text to sign. Source: export packets file.
-One task box first ("N updates to sign" and one button to the first, or "Nothing to sign"); each packet then says
-what it is, who it is about, when it ends and what it says, with the exact text to sign shown word for word. Ids,
-keys and the packets switch sit under Technical details and Run details.
 Buttons: Approve (pasted signature) and Reject (reason). Recorded only; nothing is sent, published or written to the site.
 
 ### [OCR pages](/ocr-review)
@@ -79,15 +76,13 @@ Suggested social posts, site updates and agency follow-ups with the reason and e
 Buttons: Approve (pasted signature) and Deny (reason). Approving records the decision only; nothing is posted, published, edited or sent.
 
 ### [Run history](/runs)
-The newest 30 finished runs, one plain line each (AGE-3184): when it started (Pacific time), how it went in one sentence ("Worked.", "Failed at fetching mail and files.", "Worked, with a warning in reading documents."), why it started ("On schedule", "New mail arrived", "Started by hand"; left out when the report does not say) and how long it took. One task box names the last update with one "See what happened" button to [that run](/run?id=RUN_ID). The table with stage chips, error codes and run ids is under Technical details. Source: the `reports` folder beside `--run-report`. Buttons: none besides that one link and the per-run links. Without the option: "This console does not show the update history".
-
-One run (/run?id=RUN_ID) reads the same way: the one-sentence result, then only the steps that did not simply work, each with its plain reason (steps skipped after a failure are one count, steps that worked are one count), what needs G with its count first (information-only items stay under Technical details), what came in, whether the summary message was sent, and Older run / Newer run / All runs. The run id, times, stage codes, counts, gap tables and the jump links are under Technical details. Buttons: none.
+The newest 30 finished runs: start (Pacific time), trigger, state, duration, stage chips and error codes. Source: the `reports` folder beside `--run-report`. Buttons: none, only Details links to [one run](/run?id=RUN_ID), which explains each stage in plain words. Without the option: "not configured on this console".
 
 ### [System health](/health)
 A verdict (worst of stop, warn, unknown, ok), the pipeline checks, open alerts, a Backups section, free disk and whether the export matches the newest run. Source: run report, its `alerts` folder, the export and disk; Backups reads the backup-check alerts folder. Buttons: none. Needs `--run-report`; `--analysis-root` adds the analysis check; `--backup-alerts-dir` fills Backups (without it: "not configured on this console"; an unreadable folder: "unavailable"; no open alarm says so but is not proof that a backup exists or was verified); `--no-system` makes disk readings "unavailable".
 
 ### [Draft history](/drafts)
-Every approval-queue draft in every state, times in Pacific; filter by state, agency or kind, for instance [pending](/drafts?state=pending). No body, no controls. Source: export queue. A draft opens in the [review page](/review?id=DRAFT_ID) with its full text and Save edit, Approve and Reject with reason (recorded only; read-only without decisions).
+Every approval-queue draft in every state, newest change first, in plain words: what the letter is, the agency, whether it is decided, and when it was written and last changed (Pacific). The box at the top counts the drafts not decided yet, with one button that lists only those ([not decided](/drafts?state=pending)); filter by state, agency or kind of letter. Request references and version numbers sit under Technical details. No body, no controls. Source: export queue. A draft opens in the [review page](/review?id=DRAFT_ID) with its full text and Save edit, Approve and Reject with reason (recorded only; read-only without decisions).
 
 ### [Decisions](/decisions)
 Every decision this console recorded and its outcome: "Waiting for the next records run", Applied, Refused, or "Outcomes unavailable". Source: the decision journal and the export's apply results. Buttons: none. Without `--decisions-dir`: "not configured on this console".
@@ -105,6 +100,6 @@ Every finding in every review state, never marked publishable. The top box count
 | `--analysis-root` | Findings, Finding review, Library citing findings, Home line |
 | `--public-origin`, `--access-config`, `--access-keys` | hosted decisions behind Access |
 | `--meetings-dir`, `--kit-root` | Calendar meetings, Dashboard deadlines |
-| `--manual-events` | the agency page's "Append event" button (works without `--decisions-dir`) |
+| `--manual-events` | the agency page's "Add a call or note" form and its "Save note" button (works without `--decisions-dir`) |
 | `--timer-unit`, `--no-system` | Jobs, Automation, Health disk |
 | `--backup-alerts-dir` | System health Backups section |

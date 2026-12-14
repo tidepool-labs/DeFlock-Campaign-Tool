@@ -25,6 +25,8 @@ BANNED = re.compile(
     r"|schema|json|payload|token|slug)\b"
     r"|\b[A-Za-z]+_[A-Za-z0-9_]+\b"  # snake_case codes and run ids such as run_1
     r"|\b[a-z]+(?:-[a-z]+){2,}\b"  # kebab-case kinds such as followup-missing-records
+    r"|\b(?![0-9]+(?:-[a-z]+)+\b)(?=[\w-]*[0-9])(?=[\w-]*[A-Za-z])[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+\b"  # reference
+    # codes such as R-1, L-R-1, EMAIL-20260824-ATASCADERO or R010689-073026 (a plain count such as 30-day is fine)
     r"|\b[0-9a-f]{12,}\b", re.I)  # digests and ids
 PAGES = ("/board", "/board?filter=overdue", "/board?filter=waiting", "/board?filter=ours", "/board?filter=closed",
          "/findings", "/findings/review", "/agency?agency=alpha-pd", "/agency?agency=tracker%3Abeta%20sheriff%20%2F%20coroner",
@@ -77,6 +79,10 @@ class PlainWords(unittest.TestCase):
         self.assertEqual(banned_words(page), sorted(["follow_up_drafted", "followup-missing-records", "run_1",
                                                      "ab" * 32, "queue", "snapshot", "run_3"]))
         self.assertEqual(banned_words("<p>Wait for their answer. Past due · 4 requests. Follow-up sent.</p>"), [])
+        # Request references as the live board showed them, and the fixture's own shapes (AGE-3184).
+        self.assertEqual(banned_words("<p>Request EMAIL-20260824-ATASCADERO and R010689-073026, also L-R-1 and R-2.</p>"),
+                         sorted(["EMAIL-20260824-ATASCADERO", "R010689-073026", "L-R-1", "R-2"]))
+        self.assertEqual(banned_words("<p>A 30-day hold, a 14-day limit, a follow-up and Sep 20, 2026.</p>"), [])
 
     def test_g_facing_pages_use_plain_words(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -109,8 +115,10 @@ class PlainWords(unittest.TestCase):
             unmatched.append_link(project, "11" * 32, "alpha-pd", "L-R-1", "t")
             (status, page), = served(project, ["/agency?agency=alpha-pd"]).values()
         self.assertEqual(status, 200)
-        for shown in ("<th>The law they cited (we have not checked it)</th>", '<td><a href="/document?id=aaaaaaaaaaaa">Order form, page 2</a></td>',
-                      ">Wrong request</button>", "Email 1 is on request L-R-1."):
+        for shown in ("<th>The law they cited (we have not checked it)</th>",
+                      '<td><a href="/document?id=aaaaaaaaaaaa">Order form, page 2</a></td>',
+                      ">Wrong request</button>", "Email 1 is on request 1.", "<td>Request 1</td>",
+                      "request reference L-R-1</li>", "Refusal 1: request reference R-1</li>"):
             self.assertIn(shown, page)
         self.assertIn("11" * 6, page)  # the fingerprint is kept for checking, in the technical box only
         self.assertEqual(banned_words(page), [])
