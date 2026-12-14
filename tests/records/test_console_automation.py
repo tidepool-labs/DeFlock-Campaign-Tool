@@ -218,8 +218,9 @@ class Automation(unittest.TestCase):
             "Checked Nov 4, 2:30 PM. See the last update What needs a look New mail trigger is not set up. "
             "System health check is not set up. This console is not set up. Online console is not set up. "
             "Online console connection is not set up. In the last update, reading documents had a warning: A document "
-            "was refused by the extraction rules. 2 waiting for you in reading documents: A document was refused by "
-            "the extraction rules. Saved health warnings could not be read, so some problems may not show here. "
+            "was turned away by the rules for which documents we read. 2 waiting for you in reading documents: A "
+            "document was turned away by the rules for which documents we read. Saved health warnings could not be "
+            "read, so some problems may not show here. "
             "All automatic jobs (3) New mail trigger · Not set up Scheduled update · Worked last time Last ran Nov 7, "
             "3:00 AM · Next Nov 8, 3:00 AM System health check · Not set up Services that stay on Update job · Waits "
             "for the next update This console · Not set up Online console · Not set up Online console connection · "
@@ -289,7 +290,7 @@ class Automation(unittest.TestCase):
         self.assertNotIn("/run?id=", page[:page.index('<details class="tech">')])
         shown = visible_text(page)
         self.assertIn("The full details of this update are not saved on this console yet.", shown)
-        self.assertIn("In the last update, %s was skipped: This stage is switched off for this run."
+        self.assertIn("In the last update, %s was skipped: This step is switched off for this update."
                       % ca.runs.step(disabled["name"]), shown)
         upstream = sum(stage["error_code"] == "UPSTREAM_FAILED" for stage in self.data["stages"])
         self.assertIn("In the last update, %d later steps did not run." % upstream, shown)
