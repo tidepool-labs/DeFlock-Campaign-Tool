@@ -671,6 +671,27 @@ class NextStepsPageTests(ServerCase):
         self.assertIn("<h2>Nothing needs you</h2>", empty)
         self.assertNotIn('class="task-primary"', empty)
 
+    def test_a_waiting_suggestion_past_the_row_limit_is_shown_and_counted(self):
+        # Contract: the count and the one button cover every waiting suggestion. Believable bug: the row limit cut
+        # the queue (in id order) before waiting ones were put first, so a decided row could push a waiting one off
+        # the page and the page said "0 waiting".
+        extra = aq.add_draft(self.project, item_id=sha(40), kind="next-social-post", agency_id="caltrans",
+                             request_id="agency-wide", body="BODY-second-social",
+                             evidence={"wording": "template", "why": "WHY-second"}, source_run_id=RUN)
+        social = [r for r in aq.load_queue(self.project) if r["kind"] == "next-social-post"]
+        first, second = social  # queue (id) order
+        aq.reject(self.project, first["id"], "G", "not now")
+        waiting_body = second["body"]
+        self.assertIn(extra["id"], (first["id"], second["id"]))
+        with mock.patch.object(ap, "ROW_LIMIT", 1):
+            html = self.get()[2]
+        self.assertIn("<h2>Social media posts: 1 waiting</h2>", html)
+        self.assertIn(waiting_body, html)
+        self.assertIn("<h2>3 suggestions wait for you</h2>", html)
+        self.assertIn("1 more not shown here.", html)
+        self.assertNotIn(first["body"], html)  # the decided one is the one cut
+
+
 class MailboxPanelTests(ServerCase):
     """The Mailbox cell and the optional post-approve placement hook (fake IMAP, nothing is sent)."""
 

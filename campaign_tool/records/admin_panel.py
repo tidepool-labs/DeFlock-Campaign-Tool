@@ -610,21 +610,26 @@ def render_next_steps(model, *, csrf_token=None):
     csrf_token=None renders the static, non-actionable copy (no forms, no token)."""
     q = model["queue"]
     ok = q["state"] == "ok"
-    groups, number, waiting = [], 0, []
+    groups, number, waiting, total = [], 0, [], 0
     for ident, title, kind, approved_word in NEXT_SECTIONS:
-        rows = [d for d in q["drafts"] if d["kind"] == kind][:ROW_LIMIT] if ok else []
-        rows.sort(key=lambda d: d["status"] != "pending")  # waiting first, each group in queue order
+        every = [d for d in q["drafts"] if d["kind"] == kind] if ok else []
+        every.sort(key=lambda d: d["status"] != "pending")  # waiting first, each group in queue order, then the limit
+        pending = sum(d["status"] == "pending" for d in every)
+        total += pending
         cards = []
-        for d in rows:
+        for d in every[:ROW_LIMIT]:
             number += 1
             if d["status"] == "pending":
                 waiting.append(number)
             cards.append(_step_card(d, number, approved_word, csrf_token))
-        groups.append((ident, kind, cards, sum(d["status"] == "pending" for d in rows)))
+        more = len(every) - ROW_LIMIT
+        if more > 0:
+            cards.append("<p>%s</p>" % esc("%d more not shown here." % more))
+        groups.append((ident, kind, cards, pending))
     out = [console_layout.start("Next steps", page_style=STEPS_STYLE, task=True), "<h1>Next steps</h1>",
            '<p class="purpose">%s</p>' % esc(STEPS_PURPOSE),
            console_layout.sources_banner([] if ok else ["the list of suggested drafts"]),
-           _steps_task(q, waiting, csrf_token)]
+           _steps_task(q, waiting, total, csrf_token)]
     for ident, kind, cards, pending in groups:
         title = STEP_TITLES[kind]
         out.append('<section class="task-list" id="%s"><h2>%s</h2>%s</section>' % (
@@ -654,16 +659,17 @@ STEP_EMPTY = {"next-social-post": "No suggested posts.", "next-site-update": "No
 STEP_DONE = {"approved-to-publish": "Approved to post", "approved-to-send": "Approved to send"}
 
 
-def _steps_task(q, waiting, token):
+def _steps_task(q, waiting, total, token):
+    """total counts every waiting suggestion, also ones past ROW_LIMIT; waiting holds the shown card numbers."""
     if q["state"] != "ok":
         box = ('<section class="task"><h2>The suggestions could not be read</h2><p>This does not mean there are none. '
                'Try again after the next records update.</p></section>')
-    elif not waiting:
+    elif not total:
         box = '<section class="task"><h2>Nothing needs you</h2><p>No suggestion waits for you.</p></section>'
     else:
         box = ('<section class="task"><h2>%s for you</h2><p>Read each one, then approve it or turn it down.</p>'
                '<a class="task-primary" href="#step-%d">Read the first one</a></section>' % (
-                   esc("%d suggestion%s" % (len(waiting), " waits" if len(waiting) == 1 else "s wait")), waiting[0]))
+                   esc("%d suggestion%s" % (total, " waits" if total == 1 else "s wait")), waiting[0]))
     if token is None:
         box = box.replace("</section>", "<p>This is a read-only copy. Nothing can be changed here.</p></section>", 1)
     return box
