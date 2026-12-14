@@ -178,8 +178,8 @@ class C1Steps(Base):
         handler = driver._Handler("/packets", str(self.project), os.path.realpath(self.sandbox / "analysis"))
         self.assertTrue(console_packets.serve(handler))
         ((status, page),) = handler.sent
-        self.assertEqual((status, page.count("<section>"), page.count("<form")), (200, 1, 0))
-        for want in ("Packets switch: OFF.", "<dd>%s</dd>" % PACKET_ID, "<dt>status</dt><dd>proposed</dd>", "Exact signature payload"):
+        self.assertEqual((status, page.count('<section class="packet"'), page.count("<form")), (200, 1, 0))
+        for want in ("Packets switch: OFF.", "<dd>%s</dd>" % PACKET_ID, "<dt>status</dt><dd>proposed</dd>", "Text to sign"):
             self.assertIn(want, page)
         self.assertIn("&lt;sample&gt; &amp;lt;", page)
         finding = {"finding_id": FINDING, "topic": TOPIC, "claim": claim, "fact_ids": FACT_ID, "rule_ids": ""}
@@ -297,6 +297,11 @@ class C1Steps(Base):
             # and leaves the <pre> hidden.
             ("hidden-section-mismatched-end", lambda block: "<section hidden></body>" + block + "</section>"),
             ("stray-end-tag", lambda block: "</div>" + block),
+            # AGE-3184 task shell: the collapsed boxes it allows may never wrap the payload, and its one
+            # allowed comment and self-closed element are exactly the data-age marker and an icon outline.
+            ("collapsed-wrapper", lambda block: '<details class="tech">' + block + "</details>"),
+            ("marker-outside-run-details", lambda block: "<!--run-stamp-->" + block),
+            ("self-closed-element", lambda block: '<p class="says"/>' + block),
         ):
             with self.subTest(name=name), mock.patch.object(console_packets, "serve", side_effect=changed):
                 self.sandbox = self.root / name

@@ -148,7 +148,7 @@ class ManualEvents(unittest.TestCase):
         self.assertEqual(self.request("POST", "/manual-event", correction)[0], 303)
         self.assertTrue(self.journal.read_bytes().startswith(original))
         page = cb.render_agency(cb.load(self.project, RUN), "agency-one")
-        self.assertIn("superseded by a correction", page)
+        self.assertIn("Portal checked &lt;private&gt; (replaced by a correction)", page)  # the original stays, marked
         self.assertIn("Corrected note", page)
         self.assertEqual(self.request("POST", "/manual-event", self.form() | {"corrects": "absent"})[0], 409)
 

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import console_codes as codes, console_jobs as jobs, console_layout, console_page_runs as runs, pipeline_health
-from . import run_report
+from . import console_runs_model, run_report
 from .outcomes.reading import esc
 
 # Include missing pilot companion units: absence must remain visible, not all-clear.
@@ -148,6 +148,14 @@ def _service(unit, runner):
                     props.get("UnitFileState", "unknown"), result, status))
 
 
+def _archived(path, data, now):
+    """Whether /run can open this report: it reads only the reports archive, never run-report.json itself."""
+    if not data:
+        return False
+    history = console_runs_model.load_history(path, now)
+    return history["state"] == "ok" and any(r["run_id"] == data["run_id"] for r in history["reports"])
+
+
 def load(path=None, *, units=None, runner=jobs.system_runner, now=None):
     now = now or datetime.now(timezone.utc)
     units = sorted(set(jobs.discover(extra=COMPANIONS) if units is None else units))
@@ -155,8 +163,9 @@ def load(path=None, *, units=None, runner=jobs.system_runner, now=None):
     for row in timers:
         if row["state"] == "ok" and row["active"] != "active":
             row.update(state="unknown", detail="last service succeeded but the trigger is not active")
-    return {"now": now.isoformat(), "report": report(path, now), "alarms": alarms(path),
-            "timers": timers, "services": [_service(unit, runner) for unit in SERVICES]}
+    current = report(path, now)
+    return {"now": now.isoformat(), "report": current, "archived": _archived(path, current["data"], now),
+            "alarms": alarms(path), "timers": timers, "services": [_service(unit, runner) for unit in SERVICES]}
 
 
 def _table(caption, headers, rows):
@@ -200,14 +209,20 @@ def problems(model):
     out += ["%s %s." % (jobs.name(r["unit"]), TIMER_PROBLEM[r["state"]]) for r in model["timers"] if r["state"] != "ok"]
     out += [text for text in map(_service_problem, model["services"]) if text]
     if data:
+        upstream = 0
         for stage in data["stages"]:
             if stage["status"] in ("fail", "warn"):
                 out.append("In the last update, %s %s: %s" % (
                     runs.step(stage["name"]), "failed" if stage["status"] == "fail" else "had a warning",
                     codes.plain(stage["error_code"]) if stage["error_code"] else "no reason was given."))
-        skipped = sum(stage["status"] == "skipped" for stage in data["stages"])
-        if skipped:
-            out.append("In the last update, %d later step%s did not run." % (skipped, "" if skipped == 1 else "s"))
+            elif stage["status"] == "skipped" and stage["error_code"] == "UPSTREAM_FAILED":
+                upstream += 1  # only skips caused by an earlier failure fold into one line
+            elif stage["status"] == "skipped":
+                out.append("In the last update, %s was skipped: %s" % (
+                    runs.step(stage["name"]), codes.plain(stage["error_code"]) if stage["error_code"]
+                    else "no reason was given."))
+        if upstream:
+            out.append("In the last update, %d later step%s did not run." % (upstream, "" if upstream == 1 else "s"))
         for item in data["needs_g"]:
             out.append("%s waiting for you in %s: %s" % (
                 item["count"], runs.step(item["stage"]), codes.plain(item["code"])))
@@ -228,7 +243,9 @@ def _task(model, found):
     checked = "Checked %s." % runs.when(datetime.fromisoformat(model["now"]).astimezone(runs.ZONE))
     if data:
         line = "Last update: %s · %s" % (runs.when(runs.start_time(data)), runs.summary(data))
-        button = '<a class="task-primary" href="%s">See the last update</a>' % runs._url(data)
+        # /run reads only the saved list of updates; a link to a report not in it would lead nowhere.
+        button = ('<a class="task-primary" href="%s">See the last update</a>' % runs._url(data) if model.get("archived")
+                  else "<p>The full details of this update are not saved on this console yet.</p>")
     else:
         line, button = "The last update could not be read.", '<a class="task-primary" href="/runs">See all updates</a>'
     return '<section class="task"><h2>%s</h2><p>%s</p><p>%s</p>%s</section>' % (

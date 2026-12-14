@@ -32,6 +32,11 @@ class Automation(unittest.TestCase):
     def put(self):
         self.path.write_text(json.dumps(self.data))
 
+    def archive(self):
+        """Save the current report in the reports list /run reads (the run itself writes both)."""
+        (self.root / "reports").mkdir(exist_ok=True)
+        (self.root / "reports" / (self.data["run_id"] + ".json")).write_text(json.dumps(self.data))
+
     def model(self):
         return ca.load(self.path, units=["records-run.timer", "records-health.timer"], runner=self.runner, now=NOW)
 
@@ -202,6 +207,7 @@ class Automation(unittest.TestCase):
         self.data["overall_status"] = "warn"
         self.data["needs_g"] = [{"stage": "extract", "code": "EXTRACT_NOT_ACCEPTED", "count": 2, "severity": "action"}]
         self.put()
+        self.archive()
         page = ca.render(ca.load(self.path, units=["records-run.timer", "records-health.timer", "records-arrival.path"],
                                  runner=self.runner, now=NOW))
         self.assertEqual(banned_words(page), [])
@@ -266,6 +272,32 @@ class Automation(unittest.TestCase):
             self.assertIn(text, shown)
         self.assertNotIn("Everything is working", shown)
 
+    # RETURN #2295: fails if the main button links /run for a report the saved list does not hold (/run reads only
+    # that list, so the link would 404), or an independently skipped step is folded into "later steps did not run"
+    # and loses its name and reason.
+    def test_unsaved_update_has_no_dead_button_and_independent_skips_keep_their_reason(self):
+        self.data = report_for(NOW - timedelta(minutes=2), status="fail")
+        disabled = self.data["stages"][5]
+        disabled["error_code"] = "STAGE_DISABLED"
+        self.put()
+        model = self.model()
+        self.assertIsNotNone(model["report"]["data"])
+        self.assertFalse(model["archived"])
+        page = ca.render(model)
+        self.assertEqual(banned_words(page), [])
+        self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), [])
+        self.assertNotIn("/run?id=", page[:page.index('<details class="tech">')])
+        shown = visible_text(page)
+        self.assertIn("The full details of this update are not saved on this console yet.", shown)
+        self.assertIn("In the last update, %s was skipped: This stage is switched off for this run."
+                      % ca.runs.step(disabled["name"]), shown)
+        upstream = sum(stage["error_code"] == "UPSTREAM_FAILED" for stage in self.data["stages"])
+        self.assertIn("In the last update, %d later steps did not run." % upstream, shown)
+        self.assertEqual(upstream, sum(stage["status"] == "skipped" for stage in self.data["stages"]) - 1)
+        self.archive()
+        self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', ca.render(self.model())),
+                         ["/run?id=" + self.data["run_id"]])
+
 
 class AutomationHttp(HttpBase):
     request = http_fixture.ManualEvents.request
@@ -298,6 +330,33 @@ class AutomationHttp(HttpBase):
             self.assertEqual(self.request("GET", "/automation?ignored=1")[0], 404)
         server.jobs_hooks = {"environ": {}}
         self.assertIn('href="/automation"', self.request("GET", "/jobs")[1])
+
+    # RETURN #2295, the real route: a valid current report that is not in the saved list gets no button (the /run
+    # link would 404); once it is saved, the one button opens that update.
+    def test_last_update_button_opens_the_update_only_when_it_is_saved(self):
+        root = Path(self.tmp.name)
+        data = report_for(NOW - timedelta(minutes=5))
+        (root / "run-report.json").write_text(json.dumps(data))
+        server = ap.build_server(self.project, "run_1", actor="Operator", system=False,
+                                 run_report_path=str(root / "run-report.json"))
+        self.server = server
+        self.thread = threading.Thread(target=server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.close_server)
+        self.origin = "http://127.0.0.1:%d" % server.server_port
+        status, page, _ = self.request("GET", "/automation")  # no saved list at all
+        self.assertEqual(status, 200)
+        self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), [])
+        self.assertIn("The full details of this update are not saved on this console yet.", page)
+        (root / "reports").mkdir()  # a saved list that does not hold this update: /run would 404
+        self.assertEqual(self.request("GET", "/run?id=" + data["run_id"])[0], 404)
+        page = self.request("GET", "/automation")[1]
+        self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), [])
+        self.assertIn("The full details of this update are not saved on this console yet.", page)
+        (root / "reports" / (data["run_id"] + ".json")).write_text(json.dumps(data))
+        buttons = re.findall(r'class="task-primary" href="([^"]+)"', self.request("GET", "/automation")[1])
+        self.assertEqual(buttons, ["/run?id=" + data["run_id"]])
+        self.assertEqual(self.request("GET", buttons[0])[0], 200)
 
 
 class AutomationExport(Panel):
