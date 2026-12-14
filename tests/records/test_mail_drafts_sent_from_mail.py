@@ -148,7 +148,7 @@ class SentFromMail(unittest.TestCase):
         source.mail_drafts.return_value = [row()]
         self.assertIn("Nothing has been sent", admin_panel._mailbox_cell(
             {"mail_drafts": {"state": "ok", "rows": [row()]}}, draft))
-        self.assertIn("In Drafts", receipt(source, draft))
+        self.assertIn("In your mail Drafts", receipt(source, draft))
         self.assertEqual(console_review.delivery_context(source, draft)[0], True)
 
 

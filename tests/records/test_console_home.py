@@ -861,7 +861,7 @@ class SystemSection(Panel):
         path = archives / (report["run_id"] + ".json")
         path.write_text(json.dumps(report))
         self.make_export()
-        pending = re.findall(r"<td>pending</td>", self.get("/drafts?state=pending"))
+        pending = re.findall(r'<li data-state="pending">', self.get("/drafts?state=pending"))
         self.assertGreater(len(pending), 0)
         section = SECTION.search(self.get("/"))[0]
         self.assertIn('/run?id=' + report["run_id"], section)

@@ -7,7 +7,7 @@ from campaign_tool.records.outcomes.reading import BANNER
 from tests.records.test_admin_panel import Base, Http, RUN, AS_OF, tree_state
 
 # Pages already in the approved task shell (AGE-3184): grouped System menu, icon tabs. Each redesign adds its path.
-TASK_SHELL = ("/findings", "/board", "/findings/review", "/facts", "/ocr-review", "/runs", "/packets", "/automation", "/jobs")
+TASK_SHELL = ("/findings", "/board", "/findings/review", "/facts", "/ocr-review", "/runs", "/packets", "/drafts")
 
 
 class Markup(HTMLParser):
@@ -93,7 +93,12 @@ class LayoutTests(Base):
                         self.assertEqual(status, 200)
                         parsed = Markup(html)
                         self.assertEqual(parsed.links[0], '#content')  # the skip link comes first
-                        if path.startswith("/agency?") or path in TASK_SHELL:  # the task-shell pages (AGE-3184)
+                        # Any page that renders the task shell (its style is on the page) gets the task-shell checks, so
+                        # a redesign needs no TASK_SHELL edit; a listed page must keep the shell.
+                        task = layout.TASK_STYLE in html
+                        if path.startswith("/agency?") or path in TASK_SHELL:
+                            self.assertTrue(task)  # a redesigned page never falls back to the old shell
+                        if task:  # the task-shell pages (AGE-3184)
                             tabs = html.split('<nav aria-label="Sections" class="tabs">', 1)[1].split('</nav>', 1)[0]
                             primary, menu = tabs.split('<details class="more">')
                             self.assertEqual(Markup(primary).links, ["/", "/board", "/approve", "/findings"])
