@@ -126,14 +126,34 @@ class ScreenE(Base):
         self.assertNotIn("No letters wait for your approval.", page)
         self.assertIn("Nothing found, but some information could not be loaded, so this may be incomplete.", page)
         self.assertNotIn("Nothing is late or waiting for you.", page)
+        # RETURN #2326: the heading itself must not read as an all-clear when a list that may hold work is unread
+        self.assertIn('<section class="task"><h2>Could not check everything</h2>', page)
+        self.assertNotIn("Nothing needs you", page)
         self.assertIn("could not be loaded: the request timeline, the approval list.", page)  # both named
         self.assertEqual(banned_words(page), [])
         self.assertNotIn('class="task-primary"', page)
 
+    def test_either_unread_list_withholds_the_all_clear_heading(self):
+        """RETURN #2326: with nothing known to do, the heading reads "Nothing needs you" only when both lists that
+        hold G's work (the approval list and the request timeline) were read."""
+        for gone in ("approval", "timeline"):
+            with self.subTest(unread=gone), mock.patch.object(co, "overdue_requests", return_value=[]), \
+                    mock.patch.object(co, "g_decisions", return_value=[]):
+                m = self.model()
+                m["queue" if gone == "approval" else "timeline"] = {"state": "unavailable", "code": "x"}
+                page = co.render_oversight(m)
+                self.assertIn("<h2>Could not check everything</h2>", page)
+                self.assertNotIn("Nothing needs you", page)
+        with mock.patch.object(co, "overdue_requests", return_value=[]), \
+                mock.patch.object(co, "g_decisions", return_value=[]):
+            self.assertIn("<h2>Nothing needs you</h2><p>Nothing is late or waiting for you.</p>",
+                          co.render_oversight(self.model()))  # both lists read and empty: the real all-clear
+
     def test_letters_link_to_approve_with_plain_wait_and_unknown_age(self):
         row = {"id": "a" * 64, "kind": "followup-missing-records", "agency_id": "alpha-pd", "request_id": "R-2",
                "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
-        rows = [row, dict(row, id="b" * 64, created_at=None, kind="unknown-kind")]
+        rows = [row, dict(row, id="b" * 64, created_at=None, kind="unknown-kind"),
+                dict(row, id="c" * 64, created_at=None, kind="reminder-no-response")]
         with mock.patch.object(co.approval_queue, "load_queue", return_value=rows):
             m = self.model()
         m["queue"]["ready_mail"] = {r["id"] for r in rows}
@@ -142,7 +162,11 @@ class ScreenE(Base):
         self.assertIn('class="task-primary" href="/approve">Approve letters</a>', page)
         self.assertEqual(page.count('class="task-primary"'), 1)
         self.assertIn('<a href="/approve?id=%s">alpha-pd</a>: ask for missing records, waiting 2 days.' % ("a" * 64), page)
-        self.assertIn('<a href="/approve?id=%s">alpha-pd</a>: a letter, waiting time not known.' % ("b" * 64), page)
+        self.assertIn('<a href="/approve?id=%s">alpha-pd</a>: ' % ("c" * 64), page)
+        self.assertIn("waiting time not known.", page)
+        # RETURN #2326: a pending item that is not a letter is counted, never linked to a page that cannot open it
+        self.assertNotIn("/approve?id=%s" % ("b" * 64), page)
+        self.assertIn("1 other draft is also waiting, but not ready to approve here yet.", page)
         self.assertEqual(banned_words(page), [])
 
     def test_missing_timeline_degrades_without_error(self):

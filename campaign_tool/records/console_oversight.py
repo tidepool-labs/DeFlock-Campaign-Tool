@@ -232,6 +232,14 @@ def pending_approvals(model):
     return sorted(out, key=lambda x: (-(x["age_hours"] if x["age_hours"] is not None else -1), x["id"]))
 
 
+def approvable_ids(model):
+    """The pending letters the Approve page itself opens: ready mail it would show (its /approve?id= is a 404 for
+    any other pending item, such as a non-mail item or a letter whose approval is unverified or being applied)."""
+    from .console_page_approve import _awaiting
+    ready = model["queue"].get("ready_mail", ())
+    return {row["id"] for row in (model["queue"].get("rows") or []) if _awaiting(row) and row["id"] in ready}
+
+
 def g_decisions(model):
     return [{"agency": r.get("agency") or r.get("agency_key"), "agency_key": r.get("agency_key"),
              "request_id": r.get("request_id"),
@@ -327,10 +335,11 @@ def _oversight_task(approvals, late, waiting, complete):
     elif waiting:
         head, button = "%s on you" % _n(waiting, "request waits", "requests wait"), ("See requests waiting on you",
                                                                                      "/board?filter=ours")
-    else:
-        note = "Nothing is late or waiting for you." if complete else (
-            "Nothing found, but some information could not be loaded, so this may be incomplete.")
-        return '<section class="task"><h2>Nothing needs you</h2><p>%s</p></section>' % esc(note)
+    elif complete:
+        return '<section class="task"><h2>Nothing needs you</h2><p>Nothing is late or waiting for you.</p></section>'
+    else:  # an unread list may hold work: never a heading that reads as all clear
+        return ('<section class="task"><h2>Could not check everything</h2><p>Nothing found, but some information '
+                'could not be loaded, so this may be incomplete.</p></section>')
     return '<section class="task"><h2>%s</h2><a class="task-primary" href="%s">%s</a></section>' % (
         esc(head), esc(button[1]), esc(button[0]))
 
@@ -372,6 +381,9 @@ def render_oversight(model):
     timeline_ok, links_ok = model["timeline"]["state"] == "ok", model["links"]["state"] == "ok"
     missing = [SOURCE_NAMES.get(k) or console_layout.plain([k])[0] for k, s in sources(model).items() if s["state"] != "ok"]
     pending = pending_approvals(model) if queue["state"] == "ok" else []
+    approvable = approvable_ids(model) if queue["state"] == "ok" else set()
+    letters = [p for p in pending if p["id"] in approvable]
+    others = len(pending) - len(letters)
     late = overdue_requests(model) if timeline_ok else []
     decisions = g_decisions(model) if timeline_ok else []
     stuck = stuck_requests(model) if timeline_ok else []
@@ -380,7 +392,7 @@ def render_oversight(model):
     out = [console_layout.start("What needs attention", page_style=OVERSIGHT_STYLE, task=True),
            "<h1>What needs attention</h1>", '<p class="purpose">%s</p>' % esc(OVERSIGHT_PURPOSE),
            console_layout.sources_banner(missing),
-           _oversight_task(len(pending), len(late), len(decisions), not missing)]
+           _oversight_task(len(letters), len(late), len(decisions), queue["state"] == "ok" and timeline_ok)]
 
     def unknown(ok, items, title, empty, why, opened=False):
         if not ok:
@@ -388,11 +400,17 @@ def render_oversight(model):
         return _fold(title, len(items), items, empty, opened=opened)
 
     timeline_why = "Not known: the request timeline could not be read."
-    out.append(unknown(queue["state"] == "ok", ['<a href="/approve?id=%s">%s</a>: %s, %s.' % (
+    letter_fold = unknown(queue["state"] == "ok", ['<a href="/approve?id=%s">%s</a>: %s, %s.' % (
         esc(urllib.parse.quote(p["id"], safe="")), esc(p["agency"] or "Agency not known"),
-        esc((PLAIN_KINDS.get(p["kind"]) or "a letter").lower()), esc(_waited(p["age_hours"]))) for p in pending],
+        esc((PLAIN_KINDS.get(p["kind"]) or "a letter").lower()), esc(_waited(p["age_hours"]))) for p in letters],
         "Letters to approve", "No letters wait for your approval.",
-        "Not known: the approval list could not be read.", opened=True))
+        "Not known: the approval list could not be read.", opened=True)
+    if others:  # pending, but not something the Approve page can open: say so and where to see them
+        letter_fold = letter_fold.replace("</details>", '<p>%s <a href="/drafts?state=pending">See the drafts not '
+                                          'decided</a></p></details>' % esc(
+                                              "%s also waiting, but not ready to approve here yet." % _n(
+                                                  others, "other draft is", "other drafts are")))
+    out.append(letter_fold)
     out.append(unknown(timeline_ok, ["%s: %s" % (_agency_link(d["agency_key"], d["agency"]),
                                                  esc(cb.plain_step(d["action"], "G"))) for d in decisions],
                        "Requests waiting on you", "No request waits on you.", timeline_why))
