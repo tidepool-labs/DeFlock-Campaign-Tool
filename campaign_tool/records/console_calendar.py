@@ -480,14 +480,28 @@ def _who(e):
     return console_layout.words(name) if name and name == e["agency_key"] else (name or "Unknown agency")
 
 
-def _agenda_item(e):
-    what = PLAIN_KINDS[e["kind"]] + (" · request %s" % e["request"] if e["request"] else "")
+def _request_numbers(model):
+    """{(agency key, request reference): the request's number on that agency's page} (AGE-3184: a request is named
+    by its number there, never by its code). Empty, so no number is shown, when the request list cannot be read."""
+    if (model.get("timeline") or {}).get("state") != "ok":
+        return {}
+    try:
+        return {(agency, ref): number for agency in cb.agencies(model)
+                for ref, number in cb.request_numbers(cb.agency_view(model, agency)).items()}
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return {}
+
+
+def _agenda_item(e, numbers):
+    number = numbers.get((e["agency_key"], e["request"])) if e["request"] else None
+    what = PLAIN_KINDS[e["kind"]] + (" · request %d" % number if number else "")
     status = _status(e)
     return ('<li%s><span class="when">%s</span><span>%s · %s</span>%s<details class="tech"><summary>Details</summary>'
-            '<p>%s</p><p>Date type: %s (%s). Source: %s.</p></details></li>' % (
+            '<p>%s</p><p>Date type: %s (%s). Source: %s.</p>%s</details></li>' % (
                 ' class="late"' if e["kind"] == "overdue" else "", esc(_short(e["date"])), esc(_who(e)), esc(what),
                 '<span>%s</span>' % esc(status) if status else "", esc(e["label"]),
-                esc(PLAIN_BASIS.get(e["basis"], e["basis"])), esc(e["basis"]), esc(e["source"])))
+                esc(PLAIN_BASIS.get(e["basis"], e["basis"])), esc(e["basis"]), esc(e["source"]),
+                "<p>Request reference %s.</p>" % esc(e["request"]) if e["request"] else ""))
 
 
 def _task(groups, known, partial=False):
@@ -553,9 +567,10 @@ def render(model, today, first):
                nxt.strftime("%Y-%m"), nxt.strftime("%b %Y")),
            '<section id="calendar-agenda" class="task-list agenda" aria-label="Calendar agenda" tabindex="-1">',
            '<h2>Dates</h2><p><a href="#calendar-month">Month view</a></p>']
+    numbers = _request_numbers(model)
     for title, rows in zip(("Past due", "Today", "Coming up", "Earlier"), groups):
         if rows:
-            out.append("<h3>%s</h3><ul>%s</ul>" % (title, "".join(_agenda_item(e) for e in rows)))
+            out.append("<h3>%s</h3><ul>%s</ul>" % (title, "".join(_agenda_item(e, numbers) for e in rows)))
     if not ordered:
         out.append("<p>Nothing dated in this window.</p>")
     out += ['</section>',
