@@ -170,8 +170,11 @@ class Ledger(unittest.TestCase):
         self.assertIn("Revised permit log", page)
         self.assertIn("Draft &lt;text&gt;", page)
         # Show the disposition at a glance. Keep the exact source within the
-        # same expandable item, out of the labels the reader scans on a phone.
+        # same expandable item, out of the labels the reader scans on a phone
+        # (AGE-3184: inside each item's closed Technical details box).
         summaries = [part.split("</summary>")[0] for part in page.split("<summary>")[1:]]
+        self.assertEqual(summaries.count("Technical details"), 6)
+        summaries = [s for s in summaries if s != "Technical details"]
         self.assertEqual(len(summaries), 6)
         self.assertIn("Records provided", summaries[2])
         self.assertIn("Outcome unknown", summaries[0])
