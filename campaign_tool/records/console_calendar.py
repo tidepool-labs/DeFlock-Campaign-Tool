@@ -25,7 +25,7 @@ from pathlib import Path
 from ..meetings_manual import _read_bytes, ManualMeetingError
 
 from . import console_board as cb, console_oversight as co, followup_clock as fc, mail_send, public_packets
-from .outcomes.reading import BANNER, esc
+from .outcomes.reading import esc
 from . import console_layout, console_snapshot
 
 KINDS = {"statutory_due": "Statutory due", "extension_limit": "Extension limit", "expected_window": "Agency-stated date",
@@ -424,55 +424,189 @@ def _plain_note(note):
     return console_layout.unavailable_note(m.group(1), m.group(2)) if m else note
 
 
+# G-facing words (AGE-3184). KINDS above stays: Home and the .ics file use it.
+PLAIN_KINDS = {"statutory_due": "Answer due", "extension_limit": "Latest date if they take more time",
+               "expected_window": "Date they gave us", "followup_draft_due": "Reminder draft due",
+               "publication_pending": "Public update decision due", "link_expiry": "Download link expires",
+               "overdue": "Past due", "followup_planned_send": "Follow-up to send", "meeting": "Meeting"}
+PLAIN_BASIS = {"DATED": "a date we have on record", "INFERRED": "an estimate", "COMPUTED": "worked out from the law",
+               "UNVERIFIED": "not yet checked against the law"}
+PLAIN_SOURCES = {"timeline": "request dates", "links": "download links", "public": "public updates",
+                 "packets": "update packets", "followup": "reminder plans", "queue": "drafts waiting for you",
+                 "sends": "sent emails"}
+REQUEST_KINDS = ("statutory_due", "extension_limit", "expected_window", "followup_draft_due", "overdue",
+                 "followup_planned_send")
+PURPOSE = "Deadlines, dates agencies gave us and public meetings, day by day."
+STYLE = """
+.month-nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.25rem 1rem}
+.month-nav strong{font-size:1.05rem}
+.agenda h3{font-size:.9rem;letter-spacing:.04em;color:var(--muted);margin:1rem 0 .25rem}
+.agenda ul{list-style:none;padding:0;margin:0}
+.agenda li{border-left:3px solid var(--mint);padding:.35rem 0 .35rem .8rem;margin:.5rem 0}
+.agenda li.late{border-color:var(--coral)}
+.agenda li>span{display:block}.agenda .when{font-weight:700}
+.agenda details{font-size:.9rem}
+#calendar-month table{font-size:.82rem;table-layout:fixed}#calendar-month td{height:3.2rem}
+#calendar-month td span{display:block;line-height:1.2;color:var(--muted)}
+#calendar-month td.today{background:#e3f5ef}
+"""
+
+
+def _short(day):
+    return "%s %d" % (day.strftime("%b"), day.day)
+
+
+def _status(e):
+    """One plain line for a follow-up's approval state, or a meeting's flags; "" for everything else."""
+    label = e["label"]
+    if e["kind"] in ("followup_draft_due", "followup_planned_send"):
+        if "awaiting your approval" in label:
+            return "Waiting for your approval."
+        if "delivery unresolved" in label:  # an earlier send may have gone out: never prompt a plain resend
+            return "Approved, but we cannot tell if it already went out. Check your sent mail before you send it again."
+        if "sending is yours" in label:
+            return "Approved. You send it yourself."
+        return "Only a draft. Nothing goes out without your approval."
+    if e["kind"] == "meeting":
+        flags = [text for flag, text in (("(cancelled)", "Cancelled."), ("(time unknown)", "Time not known."),
+                                         ("(comment kit staged)", "Comment kit ready.")) if flag in label]
+        return " ".join(flags + ["Check the official agenda."])
+    return ""
+
+
+def _who(e):
+    """The agency's display name; a bare key (no request named it) reads as words, never as a code."""
+    name = cb._name(e)
+    return console_layout.words(name) if name and name == e["agency_key"] else (name or "Unknown agency")
+
+
+def _request_numbers(model):
+    """{(agency key, request reference): the request's number on that agency's page} (AGE-3184: a request is named
+    by its number there, never by its code). Empty, so no number is shown, when the request list cannot be read."""
+    if (model.get("timeline") or {}).get("state") != "ok":
+        return {}
+    try:
+        return {(agency, ref): number for agency in cb.agencies(model)
+                for ref, number in cb.request_numbers(cb.agency_view(model, agency)).items()}
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return {}
+
+
+def _agenda_item(e, numbers):
+    number = numbers.get((e["agency_key"], e["request"])) if e["request"] else None
+    what = PLAIN_KINDS[e["kind"]] + (" · request %d" % number if number else "")
+    status = _status(e)
+    return ('<li%s><span class="when">%s</span><span>%s · %s</span>%s<details class="tech"><summary>Details</summary>'
+            '<p>%s</p><p>Date type: %s (%s). Source: %s.</p>%s</details></li>' % (
+                ' class="late"' if e["kind"] == "overdue" else "", esc(_short(e["date"])), esc(_who(e)), esc(what),
+                '<span>%s</span>' % esc(status) if status else "", esc(e["label"]),
+                esc(PLAIN_BASIS.get(e["basis"], e["basis"])), esc(e["basis"]), esc(e["source"]),
+                "<p>Request reference %s.</p>" % esc(e["request"]) if e["request"] else ""))
+
+
+def _task(groups, known, partial=False):
+    """The one task box: what is past due, due today or next, with one button to that agency's page. ``partial``: some
+    dates could not be loaded, so an empty calendar is never called complete."""
+    late, today, later, _ = groups
+    first = (late or today or later or [None])[0]
+    if first is None and partial:
+        return ('<section class="task"><h2>Nothing we could load</h2><p>No dates ahead among the ones we could load. '
+                'Some dates could not be loaded.</p></section>')
+    if first is None:
+        return '<section class="task"><h2>Nothing coming up</h2><p>No dates ahead in this window.</p></section>'
+    if late:
+        # Neutral: a past-due mark can be a promised date missed after the office answered (Terra RETURN on #2274).
+        title, line = "Past due", "%d date%s passed." % (len(late), " has" if len(late) == 1 else "s have")
+    elif today:
+        title, line = "Today", "%d thing%s due today." % (len(today), " is" if len(today) == 1 else "s are")
+    else:
+        title, line = "Next date", "%s: %s, %s." % (_short(first["date"]), PLAIN_KINDS[first["kind"]], _who(first))
+    button = ""
+    # The button opens the agency the box names: for one next date that is that entry, or no button (a meeting).
+    pool = late or today or [first]
+    target = next((e for e in pool if e["kind"] in REQUEST_KINDS and e["agency_key"] in known), None)
+    if target is not None:
+        button = '<a class="task-primary" href="%s">Open %s</a>' % (esc(cb._agency_href(target)), esc(_who(target)))
+    return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(title), esc(line), button)
+
+
+def _missing(model, notes):
+    """Plain names of the date sources that could not be loaded: an unavailable source, a reminder plan that failed
+    while it was being read (its source still says ok, RETURN #2280), and meeting files."""
+    missing = [PLAIN_SOURCES[k] for k in PLAIN_SOURCES if model.get(k, {}).get("state") == "unavailable"]
+    for prefix, name in (("follow-up projection: unavailable", PLAIN_SOURCES["followup"]),
+                         ("unavailable (meetings)", "meeting dates")):
+        if name not in missing and any(n.startswith(prefix) for n in notes):
+            missing.append(name)
+    return missing
+
+
+def _banner(model, notes):
+    missing = _missing(model, notes)
+    text = ["We could not load the %s, so some dates may be missing." % ", ".join(missing)] if missing else []
+    text += ["%s open request%s no usable date, so %s not on this calendar." % (
+        m.group(1), " has" if m.group(1) == "1" else "s have", "it is" if m.group(1) == "1" else "they are")
+        for n in notes if (m := re.match(r"no clock: (\d+) ", n))]
+    undated = sum(int(m.group(1)) for n in notes if (m := re.match(r"undated meetings skipped: (\d+) ", n)))
+    if undated:  # RETURN #2280: a meeting without a date is said up front, not only in Run details
+        text.append("%d meeting%s no date, so %s not on this calendar. Check the official agenda." % (
+            undated, " has" if undated == 1 else "s have", "it is" if undated == 1 else "they are"))
+    return '<p role="status" class="diag">%s</p>' % esc(" ".join(text)) if text else ""
+
+
 def render(model, today, first):
     last = date(first.year + (first.month == 12), first.month % 12 + 1, 1) - timedelta(days=1)
     horizon = max(90, (last - today).days)
     items, notes = build(model, today, horizon, since=min(today, first))
     prev, nxt = (first - timedelta(days=1)).replace(day=1), last + timedelta(days=1)
-    out = [console_layout.start("Calendar", "Calendar"), '<p><a href="/calendar.ics">Download .ics</a></p>',
-           "<h1>Calendar: %s</h1>" % esc(first.strftime("%B %Y")),
-           "<p>Run %s. %s DATED means a recorded or agency-stated date; INFERRED means arithmetic or a projection. "
-           "%s "
-           "Subscribing from a phone needs hosting, which is not built.</p>" % (esc(model["run_id"]), esc(LABEL), esc(cb.COMPUTED_LEGEND)),
-           '<section id="calendar-month" aria-label="Month grid" tabindex="-1">',
-           '<p><a href="/calendar?month=%s">&larr; %s</a> <a href="/calendar?month=%s">%s &rarr;</a> '
-           '<a href="#calendar-agenda">Jump to agenda</a></p>' % (
-               prev.strftime("%Y-%m"), prev.strftime("%b %Y"), nxt.strftime("%Y-%m"), nxt.strftime("%b %Y"))]
-    banner = console_layout.sources_banner(
-        console_layout.plain(k for k in ("timeline", "links", "public", "packets", "followup", "queue", "sends")
-                             if model.get(k, {}).get("state") == "unavailable"),
-        ["%s requests have no usable date." % m.group(1) for n in notes if (m := re.match(r"no clock: (\d+) ", n))])
-    if banner:
-        out.insert(1, banner)
-    prefix = "follow-up drafting is off for this agency: "
-    off = [n[len(prefix):] for n in notes if n.startswith(prefix)]
-    out += ['<p class="diag" role="status">%s</p>' % esc(_plain_note(n)) for n in notes if not n.startswith(prefix)]
-    if off:
-        out.append('<details class="diag"><summary>Follow-up drafting is off for %d agenc%s</summary><ul>%s</ul></details>' % (
-            len(off), "y" if len(off) == 1 else "ies", "".join("<li>%s</li>" % esc(n) for n in off)))
-    out.append("<table><caption>%s</caption><thead><tr>%s</tr></thead><tbody>" % (
-        esc(first.strftime("%B %Y")), "".join('<th scope="col">%s</th>' % d for d in calendar.day_abbr)))
+    # A model without a readable request list links no agency (fail closed: no button to a page that may not exist).
+    known = {r.get("agency_key") for r in cb._requests(model)} if (model.get("timeline") or {}).get("state") == "ok" \
+        else set()
+    ordered = sorted(items, key=lambda e: (not (e["kind"] == "overdue" or e["date"] < today), e["date"] != today, e["date"],
+                                           e["kind"], e["agency_key"]))
+    groups = ([e for e in ordered if e["kind"] == "overdue"],
+              [e for e in ordered if e["kind"] != "overdue" and e["date"] == today],
+              [e for e in ordered if e["kind"] != "overdue" and e["date"] > today],
+              [e for e in ordered if e["kind"] != "overdue" and e["date"] < today])
+    out = [console_layout.start("Calendar", "Calendar", task=True, page_style=STYLE),
+           '<h1>Calendar</h1><p class="purpose">%s</p>' % esc(PURPOSE), _banner(model, notes), _task(groups, known, bool(_missing(model, notes))),
+           '<nav class="month-nav" aria-label="Months"><a href="/calendar?month=%s">&larr; %s</a><strong>%s</strong>'
+           '<a href="/calendar?month=%s">%s &rarr;</a></nav>' % (
+               prev.strftime("%Y-%m"), prev.strftime("%b %Y"), esc(first.strftime("%B %Y")),
+               nxt.strftime("%Y-%m"), nxt.strftime("%b %Y")),
+           '<section id="calendar-agenda" class="task-list agenda" aria-label="Calendar agenda" tabindex="-1">',
+           '<h2>Dates</h2><p><a href="#calendar-month">Month view</a></p>']
+    numbers = _request_numbers(model)
+    for title, rows in zip(("Past due", "Today", "Coming up", "Earlier"), groups):
+        if rows:
+            out.append("<h3>%s</h3><ul>%s</ul>" % (title, "".join(_agenda_item(e, numbers) for e in rows)))
+    if not ordered:
+        out.append("<p>Nothing dated in this window.</p>")
+    out += ['</section>',
+            '<section id="calendar-month" class="task-list" aria-label="Month grid" tabindex="-1">',
+            '<h2>Month view</h2><p><a href="#calendar-agenda">Back to the list of dates</a></p>',
+            "<table><caption>%s</caption><thead><tr>%s</tr></thead><tbody>" % (
+                esc(first.strftime("%B %Y")), "".join('<th scope="col">%s</th>' % d for d in calendar.day_abbr))]
     for week in calendar.Calendar().monthdayscalendar(first.year, first.month):
         cells = []
         for n in week:
             day = date(first.year, first.month, n) if n else None
-            labels = "".join("<br>%s: %s (%s)" % (esc(KINDS[e["kind"]]), esc(e["agency"]), e["basis"])
-                             for e in items if e["date"] == day)
-            cells.append("<td>%s%s</td>" % ("<strong>%d</strong>" % n if day == today else (n or ""), labels))
+            labels = "".join("<span>%s</span>" % esc(PLAIN_KINDS[e["kind"]]) for e in items if e["date"] == day)
+            cells.append("<td%s>%s%s</td>" % (' class="today"' if day == today else "",
+                                               "<strong>%d</strong>" % n if day == today else (n or ""), labels))
         out.append("<tr>%s</tr>" % "".join(cells))
-    out += ['</tbody></table></section>',
-            '<section id="calendar-agenda" aria-label="Calendar agenda" tabindex="-1">',
-            '<h2>Agenda</h2>', '<p><a href="#calendar-month">Back to month grid</a></p>']
-    ordered = sorted(items, key=lambda e: (not (e["kind"] == "overdue" or e["date"] < today), e["date"] != today, e["date"],
-                                           e["kind"], e["agency_key"]))
-    out.append("<ul>")
-    for e in ordered:
-        flag = "<strong>OVERDUE</strong> " if e["kind"] == "overdue" else ("<strong>TODAY</strong> " if e["date"] == today else "")
-        out.append("<li>%s%s &mdash; %s: %s %s &mdash; %s (%s; source: %s)</li>" % (
-            flag, e["date"], esc(KINDS[e["kind"]]), esc(e["agency"]), esc(e["request"]), esc(e["label"]), e["basis"],
-            esc(e["source"])))
-    out.append("</ul>" if ordered else "<li>Nothing dated in this window.</li></ul>")
-    return "\n".join(out + ["</section></main></body></html>"]) + "\n"
+    out += ['</tbody></table>', '<p><a href="/calendar.ics">Download these dates for your calendar app</a></p></section>']
+    prefix = "follow-up drafting is off for this agency: "
+    off = [n[len(prefix):] for n in notes if n.startswith(prefix)]
+    details = ["<p>Run %s. %s DATED means a recorded or agency-stated date; INFERRED means arithmetic or a projection. "
+               "%s Subscribing from a phone needs hosting, which is not built.</p>" % (
+                   esc(model["run_id"]), esc(LABEL), esc(cb.COMPUTED_LEGEND))]
+    details += ["<p>%s</p>" % esc(_plain_note(n)) for n in notes if not n.startswith(prefix)]
+    if off:
+        details.append("<p>Follow-up drafting is off for %d agenc%s: %s.</p>" % (
+            len(off), "y" if len(off) == 1 else "ies", esc(", ".join(off))))
+    out.append(console_layout.run_details("".join(details)))
+    return "\n".join(out) + console_layout.END + "\n"
 
 
 # ---- panel seam and CLI ------------------------------------------------------------------------------

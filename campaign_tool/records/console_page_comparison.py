@@ -31,10 +31,11 @@ REASONS = {
     "incomplete_or_contradictory_evidence": "The evidence is incomplete or contradicted.",
     "documentary_criteria_match": "The supplied cited documents match every documentary criterion.",
     "documentary_criterion_discrepancy": "The supplied cited documents show a discrepancy from at least one criterion.",
-    "supplied_policy_shall_match": "Observed practice matches the supplied policy's required (shall) bounds.",
-    "supplied_policy_shall_discrepancy": "Observed practice differs from the supplied policy's required (shall) bounds.",
-    "supplied_policy_should_match": "Observed practice matches the supplied policy's recommended (should) bounds.",
-    "supplied_policy_should_discrepancy": "Observed practice differs from the supplied policy's recommended (should) bounds.",
+    "supplied_policy_shall_match": "What they do matches what their own policy requires.",
+    "supplied_policy_shall_discrepancy": "What they do differs from what their own policy requires.",
+    "supplied_policy_should_match": "What they do matches what their own policy recommends.",
+    "supplied_policy_should_discrepancy": "What they do differs from what their own policy recommends. Their policy "
+                                          "recommends it; it does not require it.",
     "documentary_timing_match": "The documented determination date is within the computed due date.",
     "documentary_timing_discrepancy": "The documented timing differs from the computed due date.",
     "determination_still_pending": "The determination is still pending and not yet past the computed due date.",
@@ -150,6 +151,24 @@ def _citation(c):
     return '<a href="%s" rel="noreferrer">%s</a>' % (esc(c["url"]), label) if LEGINFO.fullmatch(c["url"]) else label
 
 
+# ---- plain words for G (AGE-3184) ---------------------------------------------------------------------------
+PURPOSE = ("How each agency's records compare with the law and with the agency's own written policy on "
+           "plate-reading cameras and records requests. It is a screening for a lawyer to check, not a legal "
+           "conclusion.")
+# "gap" stays the word: a documented difference from the rule, never a violation (see the disclaimer).
+STATUS_WORDS = {"meets": "Matches", "gap": "Gap found", "unknown": "Not known"}
+FILTER_WORDS = (("gap", "Gaps"), ("meets", "Matches"), ("unknown", "Not known"))
+ORDER = {"gap": 0, "unknown": 1, "meets": 2}  # what G acts on first
+STYLE = """
+.cmp-agencies{list-style:none;padding:0;margin:.5rem 0 1rem}.cmp-agencies li{margin:.35rem 0}.nw{white-space:nowrap}
+.filters{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
+main .filters a{padding:0 .9rem;border:1px solid var(--line);border-radius:999px;text-decoration:none;background:var(--card)}
+main .filters a[aria-current]{background:var(--mint);border-color:#7cc3b5;font-weight:700}
+.cmp-row{border-top:1px solid var(--line)}.cmp-row>summary{padding:.65rem 0}.cmp-row p{margin:.4rem 0}
+.st-gap{color:#8a1c00}.tech{font-size:.9rem;color:var(--muted)}
+"""
+
+
 def _observed(value):
     if not isinstance(value, dict):
         return "none" if value is None else "not shown (not key/value pairs)"
@@ -157,52 +176,96 @@ def _observed(value):
     return "<br>".join(pairs) or "none"
 
 
-def _tr(r):
-    field = FIELDS.get(r["field"]) or r["field"].replace("_", " ").capitalize()
-    if r["field"] == "cpra_response_deadline":
-        field += " (request %s)" % (r["request_id"] or "none recorded")
+def _label(r):
+    field = FIELDS.get(r["field"]) or console_layout.words(r["field"])
+    if r["field"] == "cpra_response_deadline":  # the reference code stays in Technical details (AGE-3184)
+        field += " (one of their requests)" if r["request_id"] else " (no request recorded)"
+    if str(r.get("reason", "")).startswith("supplied_policy_"):  # measured against their own policy, not the law
+        field += " (their own policy)"
+    return field
+
+
+def _row(r):
+    """One check, folded: its name and standing first; the rule, the reason and the law inside; raw data last."""
     evidence = "<br>".join("<code>%s</code> %s" % (esc(e["source_id"]), esc(e["locator"])) for e in r["evidence"]) or "not supplied"
-    cells = (esc(field), esc(r["status"]), esc(r["expected"]), _observed(r.get("observed")), esc(reason_text(r["reason"])),
-             _citation(r["citation"]), evidence, REVIEW)
-    return "<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells)
+    why = REASONS.get(r["reason"]) or "No plain description yet (see Technical details)."
+    return ('<details class="cmp-row"><summary>%s: <strong class="st-%s">%s</strong></summary>'
+            "<p><strong>The rule:</strong> %s</p><p><strong>Why:</strong> %s</p><p><strong>Law:</strong> %s</p>"
+            '<p class="review">This %s.</p><details class="tech"><summary>Technical details</summary>'
+            "<p>What the records show:<br>%s</p><p>Sources:<br>%s</p><p>Standing %s; reason %s</p>%s</details></details>" % (
+                esc(_label(r)), esc(r["status"]), esc(STATUS_WORDS[r["status"]]), esc(r["expected"]), esc(why),
+                _citation(r["citation"]), REVIEW, _observed(r.get("observed")), evidence, esc(r["status"]),
+                esc(reason_text(r["reason"])),
+                "<p>Request reference %s</p>" % esc(r["request_id"]) if r.get("request_id") else ""))
 
 
-def _table(label, caption, heads, rows):
-    return ('<div class="scroll" role="region" tabindex="0" aria-label="%s"><table style="min-width:60rem"><caption>%s</caption><thead><tr>%s</tr></thead>'
-            "<tbody>%s</tbody></table></div>" % (esc(label), esc(caption), "".join('<th scope="col">%s</th>' % h for h in heads), "".join(rows)))
+def _href(agency=None, status=None):
+    keep = [(k, v) for k, v in (("agency", agency), ("status", status)) if v is not None]
+    return "/comparison" + ("?" + urllib.parse.urlencode(keep, quote_via=urllib.parse.quote) if keep else "")
+
+
+def _tally(numbers):
+    parts = [(numbers["gap"], "gap", "gaps"), (numbers["meets"], "matching", "matching"),
+             (numbers["unknown"], "not known", "not known")]
+    return ", ".join('<span class="nw">%d %s</span>' % (n, one if n == 1 else many) for n, one, many in parts)
+
+
+def _task(every, shown, agency, status):
+    """The one task box: how many gaps, and one button to see them (none when already shown or when there are none)."""
+    if not every:
+        return '<section class="task"><h2>Nothing to compare</h2><p>This comparison lists no agencies or requests.</p></section>'
+    gaps = sum(every[a]["gap"] for a in shown)
+    places = sum(1 for a in shown if every[a]["gap"])
+    if not gaps:
+        known = sum(every[a]["meets"] for a in shown)
+        unknown = sum(every[a]["unknown"] for a in shown)
+        return ('<section class="task"><h2>No gaps found</h2><p>%d check%s %s, %d %s not known yet.</p></section>' % (
+            known, "" if known == 1 else "s", "matches" if known == 1 else "match", unknown, "is" if unknown == 1 else "are"))
+    button = "" if status == "gap" else '<a class="task-primary" href="%s">See the gaps</a>' % esc(_href(agency, "gap"))
+    return ('<section class="task"><h2>%d gap%s found</h2><p>At %d agenc%s. Have a lawyer check a gap before anyone '
+            'uses it.</p>%s</section>' % (gaps, "" if gaps == 1 else "s", places, "y" if places == 1 else "ies", button))
 
 
 def render(loaded, agency=None, status=None):
-    body = ["<h1>Policy comparison</h1>"]
+    out = [console_layout.start("Policy comparison", NAV[0], task=True, page_style=STYLE), "<h1>Policy comparison</h1>",
+           '<p class="purpose">%s</p>' % esc(PURPOSE)]
     if loaded["state"] != "ok":
-        body.append('<p role="status" class="diag">Policy comparison: unavailable: %s. %s</p>' % (
-            esc(loaded["code"]), esc(UNAVAILABLE.get(loaded["code"]) or console_layout.reason(loaded["code"]))))
-        return console_layout.shell("Policy comparison", "\n".join(body), active=NAV[0])
+        sentence = ("The policy comparison has not been made for this records update yet." if loaded["code"] == "missing"
+                    else "The policy comparison could not be read, so nothing is shown.")
+        out.append('<section class="task"><h2>Nothing to show yet</h2><p>%s</p></section>' % esc(sentence))
+        out.append(console_layout.run_details('<p role="status" class="diag">Policy comparison: unavailable: %s. %s</p>' % (
+            esc(loaded["code"]), esc(UNAVAILABLE.get(loaded["code"]) or console_layout.reason(loaded["code"])))))
+        return "".join(out) + console_layout.END + "\n"
     doc = loaded["report"]
-    body += ["<p>%s</p>" % esc(doc["disclaimer"]), '<p role="status">Input: %s</p>' % esc(input_status_text(doc["input_status"])),
-             "<p>Missing inventory tables: %s. As of %s.</p>" % (esc(", ".join(doc["inventory_gaps"]) or "none"), esc(doc["as_of"]))]
     every = counts(doc["rows"])
-    shown = [a for a in sorted(every) if agency in (None, a)]
-    if not every:
-        body.append("<p>This comparison lists no agencies or requests.</p>")
-    else:
-        status_query = "&" + urllib.parse.urlencode({"status": status}) if status is not None else ""
-
-        def link(a):
-            href = "/comparison?agency=" + urllib.parse.quote(a, safe="") + status_query
-            return '<a href="%s">%s</a>' % (esc(href), esc(a))
-
-        body.append(_table("Counts per agency", "Rows per status", ("Agency",) + STATUSES,
-                           ["<tr><td>%s</td>%s</tr>" % (link(a), "".join("<td>%d</td>" % every[a][s] for s in STATUSES)) for a in shown]))
-        keep = [("agency", agency)] if agency else []
-        links = ['<a href="%s">%s</a>' % (esc("/comparison?" + urllib.parse.urlencode(keep + [("status", s)])), s) for s in STATUSES]
-        body.append('<p>Show only: %s <a href="%s">all statuses</a></p>' % (" ".join(links), esc("/comparison" + ("?" + urllib.parse.urlencode(keep) if keep else ""))))
+    shown = sorted((a for a in every if agency in (None, a)), key=lambda a: (-every[a]["gap"], a))
+    out.append(_task(every, shown, agency, status))
+    if doc["input_status"] == "fact_sheets_missing":
+        out.append('<p role="status">No checked agency facts were supplied yet, so every check shows as not known.</p>')
+    elif doc["input_status"] != "fact_sheets_supplied":
+        out.append('<p role="status">We cannot tell which agency facts this comparison used.</p>')
+    if doc["inventory_gaps"]:
+        out.append('<p role="status">Some lists of agencies or requests were missing, so this may not cover everyone.</p>')
+    if every:
+        out.append('<ul class="cmp-agencies">%s</ul>' % "".join(
+            '<li><a href="%s">%s</a>: %s</li>' % (esc(_href(a, status)), esc(console_layout.words(a) or a), _tally(every[a]))
+            for a in shown))
+        current = ' aria-current="true"'
+        out.append('<nav class="filters" aria-label="Show only">%s<a href="%s"%s>All</a></nav>' % (
+            "".join('<a href="%s"%s>%s</a>' % (esc(_href(agency, s)), current if s == status else "", esc(words))
+                    for s, words in FILTER_WORDS), esc(_href(agency)), current if status is None else ""))
     for a in shown:
-        rows = [r for r in doc["rows"] if r["agency_id"] == a and status in (None, r["status"])]
-        body.append("<h2>%s</h2>" % esc(a))
-        body.append(_table("Rows for " + a, "%d rows" % len(rows), ("Field or request", "Status", "Expected", "Observed", "Reason", "Citation", "Evidence", "Review"),
-                           map(_tr, rows)) if rows else "<p>No rows with status %s for this agency.</p>" % esc(status))
-    return console_layout.shell("Policy comparison", "\n".join(body), active=NAV[0])
+        rows = sorted((r for r in doc["rows"] if r["agency_id"] == a and status in (None, r["status"])),
+                      key=lambda r: ORDER[r["status"]])
+        out.append('<section class="task-list" aria-label="%s"><h2>%s</h2>' % (esc(a), esc(console_layout.words(a) or a)))
+        out.append("".join(map(_row, rows)) if rows else "<p>No %s for this agency.</p>" % esc(
+            dict(FILTER_WORDS)[status].lower()))
+        out.append("</section>")
+    out.append(console_layout.run_details(
+        "<p>%s</p><p>Input: %s</p><p>Missing inventory tables: %s. As of %s.</p>" % (
+            esc(doc["disclaimer"]), esc(input_status_text(doc["input_status"])),
+            esc(", ".join(doc["inventory_gaps"]) or "none"), esc(doc["as_of"]))))
+    return "".join(out) + console_layout.END + "\n"
 
 
 def serve(handler):
