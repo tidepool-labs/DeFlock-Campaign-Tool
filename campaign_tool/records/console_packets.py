@@ -1,14 +1,140 @@
 """Loopback packet decisions only: no site-change writer, switch changes or transport."""
 import hmac
 import urllib.parse
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from . import console_journal, public_packets as pp
 from .console_oversight import _journal_actor
 from .console_snapshot import LiveSource, SnapshotSource
-from .outcomes.reading import BANNER, esc
+from .outcomes.reading import esc
 from . import console_layout
 
 ROUTES = {"/packets/approve": "signature", "/packets/reject": "reason"}
+
+# ---- plain words for G (AGE-3184) ---------------------------------------------------------------------------
+PURPOSE = "Updates proposed for the public site. None goes out without your signature. Signing does not publish it."
+KIND_WORDS = {"document": "Document", "summary": "Summary", "finding": "Finding", "site_update": "Site update"}
+# The exact text G signs stays visible and word for word: the read-only rehearsal (rehearse_findings) checks it.
+STYLE = """
+.packet{border-top:1px solid var(--line);padding:.25rem 0 1rem}.says{white-space:pre-wrap}
+.packet pre{font-size:.85rem;background:var(--paper);border-radius:.5rem;padding:.75rem}
+.decide{display:grid;gap:.75rem;margin-top:1rem}.decide form{display:grid;gap:.4rem}.decide button{width:100%}
+.tech{font-size:.9rem;color:var(--muted)}
+"""
+
+
+def _count(n, one, many=None):
+    return "%d %s" % (n, one if n == 1 else (many or one + "s"))
+
+
+def _day(value):
+    """An ISO time as a Pacific calendar day ("Dec 10"); None when it is not a time."""
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return None if moment.tzinfo is None else moment.astimezone(ZoneInfo("America/Los_Angeles")).strftime("%b %d")
+
+
+def _ends(row):
+    """The signing deadline, from the hours left (newer rows) or the end time (older ones)."""
+    hours = row.get("hours_to_expiry")
+    if type(hours) is int:
+        return "sign today" if hours < 24 else "sign within " + _count(hours // 24, "day")
+    day = _day(row.get("expires_at"))
+    return "sign by " + day if day else ""
+
+
+def _says(payload, title):
+    """The update's own text, read out of the exact text to sign; None when it cannot be found there."""
+    _, mark, content = payload.partition("\n--- exact text being approved ---\n")
+    head = "\ntitle: %s\ntext:\n" % title
+    start, end = content.find(head), content.rfind("\ndocuments:\n")
+    if not mark or start < 0 or end < start + len(head):
+        return None
+    return content[start + len(head):end] or None
+
+
+def _saved(note):
+    """A decision recorded on this console but not yet applied, in plain words."""
+    if not note:
+        return ""
+    if str(note).startswith("not applied:"):
+        return "Your last decision could not be used. Technical details say why."
+    return "Your decision is saved. It takes effect after the next records update."
+
+
+def _waiting(row):
+    """Still needs G: proposed, and no decision of his is saved and waiting to be applied (a refused one is not)."""
+    note = str(row.get("pending_apply") or "")
+    return row["status"] == "proposed" and (not note or note.startswith("not applied:"))
+
+
+def _task(rows, token, pinned):
+    if pinned or token is None:
+        title = "Read-only copy"
+        if pinned:
+            text = ("%s waiting when this copy was saved." % _count(len(rows), "update was", "updates were")
+                    if rows else "Nothing was waiting when this copy was saved.")
+        else:
+            text = "%s listed. Nothing can be signed on this page." % _count(len(rows), "update")
+        return '<section class="task"><h2>%s</h2><p>%s</p></section>' % (title, esc(text))
+    waiting = [i for i, row in enumerate(rows, 1) if _waiting(row)]
+    if not waiting:
+        signed = sum(1 for row in rows if row["status"] == "approved")
+        text = ("You signed %s. %s not on the site yet." % (_count(signed, "update"), "It is" if signed == 1 else "They are")
+                if signed else "No update waits for you.")
+        return '<section class="task"><h2>Nothing to sign</h2><p>%s</p></section>' % esc(text)
+    one = len(waiting) == 1
+    return ('<section class="task"><h2>%s</h2><p>%s</p><a class="task-primary" href="#packet-%d">%s</a></section>'
+            % (esc(_count(len(waiting), "update") + " to sign"),
+               "Read it, then sign it or say why not." if one else "Read each one, then sign it or say why not.",
+               waiting[0], "Read the update" if one else "Read the first one"))
+
+
+def _forms(token, row, number):
+    hidden = ''.join('<input type="hidden" name="%s" value="%s">' % (k, esc(v))
+                     for k, v in (('csrf_token', token), ('id', row['id']), ('revision', row['revision'])))
+    out = ['<div class="decide">']
+    if row['status'] == 'proposed':
+        out.append('<form method="post" action="/packets/approve">%s<label for="sig-%d">To approve: sign the text above '
+                   'and paste your signature here</label><textarea id="sig-%d" name="signature" rows="6" required>'
+                   '</textarea><button type="submit">Approve</button></form>' % (hidden, number, number))
+    out.append('<form method="post" action="/packets/reject">%s<label for="why-%d">To reject: say why (only you see '
+               'this)</label><textarea id="why-%d" name="reason" rows="3" required></textarea>'
+               '<button type="submit">Reject</button></form>' % (hidden, number, number))
+    return ''.join(out) + '</div>'
+
+
+def _packet(row, number, token, source):
+    kind = KIND_WORDS.get(row['kind']) or console_layout.words(row['kind']) or 'Update'
+    what = kind + (" about " + console_layout.words(row['agency_key']) if row.get('agency_key') else "")
+    if row.get('request_id'):
+        what += ", request " + str(row['request_id'])
+    proposed = _day(row.get('proposed_at'))
+    when = "; ".join(bit for bit in ("proposed " + proposed if proposed else "",
+                                     _ends(row) if row['status'] == 'proposed' else "") if bit)
+    out = ['<section class="packet" id="packet-%d"><h2>%s</h2><p>%s.%s</p>' % (
+        number, esc(row['title']), esc(what), esc(" " + when[:1].upper() + when[1:] + ".") if when else "")]
+    if row['status'] == 'approved':
+        out.append('<p>You signed this. It is not on the site yet.</p>')
+    if row.get('pending_apply'):
+        out.append('<p role="status">%s</p>' % esc(_saved(row['pending_apply'])))
+    if row['status'] == 'proposed':
+        payload = source.packet_payload(row['id']).decode('utf-8')
+        says = _says(payload, row['title'])
+        if says:
+            out.append('<h3>What it says</h3><p class="says">%s</p>' % esc(says))
+        out.append('<h3>Text to sign</h3><pre>%s</pre>' % esc(payload))
+    if token is not None:
+        out.append(_forms(token, row, number))
+    out.append('<details class="tech"><summary>Technical details</summary><dl>%s</dl>%s</details>' % (''.join(
+        '<dt>%s</dt><dd>%s</dd>' % (esc(k), esc(row[k])) for k in (
+            'id', 'kind', 'agency_key', 'request_id', 'source', 'revision', 'status',
+            'proposed_at', 'age_hours', 'expires_at')),
+        '<p>%s</p>' % esc(row['pending_apply']) if row.get('pending_apply') else ''))
+    return ''.join(out) + '</section>'
 
 
 def render(project, token, source=None):
@@ -17,34 +143,13 @@ def render(project, token, source=None):
     rows = source.packets_pending()
     switch = source.packets_status()["switch"]
     pinned_read_only = token is None and isinstance(source, SnapshotSource)
-    out = [console_layout.start("Update packets"), '<h1>Update packets</h1>',
-           '<p>Packets switch: %s. Approve records G\'s signed decision only. '
-           'Nothing is sent, published or written to site-changes. Writing remains a separate CLI step.</p>' % esc(switch)]
-    if pinned_read_only:
-        out.append('<p>Pending packets from the pinned export (not the live queue).</p>')
-        if not rows:
-            out.append('<p>No pending packets were listed in this export.</p>')
-    elif not rows:
-        out.append('<p>No packets pending.</p>')
-    for row in rows:
-        out.append('<section><h2>%s</h2><dl>%s</dl>' % (esc(row['title']), ''.join(
-            '<dt>%s</dt><dd>%s</dd>' % (esc(k), esc(row[k])) for k in (
-                'id', 'kind', 'agency_key', 'request_id', 'source', 'revision', 'status',
-                'proposed_at', 'age_hours', 'expires_at'))))
-        if row.get('pending_apply'):
-            out.append('<p role="status">%s</p>' % esc(row['pending_apply']))
-        if row['status'] == 'proposed':
-            out.append('<h3>Exact signature payload</h3><pre>%s</pre>' % esc(source.packet_payload(row['id']).decode('utf-8')))
-        for path, field in ROUTES.items() if token is not None else ():
-            if field == 'signature' and row['status'] != 'proposed':
-                continue
-            out.append('<form method="post" action="%s">%s<label>%s<textarea name="%s" required></textarea></label>'
-                       '<button type="submit">%s</button></form>' % (
-                           path, ''.join('<input type="hidden" name="%s" value="%s">' % (k, esc(v))
-                                         for k, v in (('csrf_token', token), ('id', row['id']), ('revision', row['revision']))),
-                           'G’s SSH signature' if field == 'signature' else 'Rejection reason (private audit)', field,
-                           'Approve' if field == 'signature' else 'Reject'))
-        out.append('</section>')
+    out = [console_layout.start("Update packets", "Packets", page_style=STYLE, task=True), '<h1>Update packets</h1>',
+           '<p class="purpose">%s</p>' % esc(PURPOSE), _task(rows, token, pinned_read_only)]
+    out += [_packet(row, number, token, source) for number, row in enumerate(rows, 1)]
+    out.append(console_layout.run_details(
+        '<p>Packets switch: %s. Approve records G\'s signed decision only. Nothing is sent, published or written to '
+        'site-changes. Writing remains a separate CLI step.</p>%s' % (esc(switch), '<p>Pending packets from the pinned '
+                                                                     'export (not the live queue).</p>' if pinned_read_only else '')))
     return '\n'.join(out + ['</main></body></html>'])
 
 
@@ -55,10 +160,10 @@ def serve(handler):
     try:
         page = render(handler.options['project'], handler.csrf_token(), handler.options['source'])
     except (pp.PacketError, OSError, ValueError, KeyError, TypeError):
-        handler._send(503, console_layout.shell(
-            'Update packets', '<h1>Update packets</h1>'
-            '<p class="diag" role="status">Pending packet evidence could not be read. '
-            'This does not mean the queue is empty.</p>', active='Packets'))
+        handler._send(503, console_layout.start('Update packets', 'Packets', task=True) +
+                      '<h1>Update packets</h1><p class="diag" role="status">The update packets could not be read. '
+                      'This does not mean there are none. Try again after the next records update.</p>'
+                      + console_layout.END + '\n')
     else:
         handler._send(200, page)
     return True

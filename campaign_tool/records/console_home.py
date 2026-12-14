@@ -2,8 +2,8 @@
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
-from . import console_board as cb, console_oversight as co, console_outstanding, console_standing, mail_send, public_packets
-from .outcomes.reading import BANNER, esc
+from . import console_board as cb, console_oversight as co, console_outstanding, console_standing, public_packets
+from .outcomes.reading import esc
 from . import approval_anchor_status, console_calendar, console_layout, console_not_working, console_snapshot, followup_clock, site_prs
 
 GROUPS = ("request", "follow-up", "send", "site-update", "social-post", "status-line", "packet")
@@ -101,6 +101,8 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
     except (OSError, ValueError, KeyError, TypeError):
         model["packets"] = co._unavailable("packets_unreadable")
     model["sends"] = console_calendar.sends_model(source, send_config)
+    model["mail_offices"] = model["queue"].get("mail_offices", {})
+    model["ready_mail"] = model["queue"].get("ready_mail", ())
     model["review_context"] = {r["id"]: source.review_context(r["id"])
                                for r in model["queue"].get("rows", [])}
     return model
@@ -123,7 +125,7 @@ def _epoch(value):
 
 def _overdue(model, agency, request, today):
     marks = []
-    if request:
+    if agency and request:
         for req in cb._requests(model):
             if req.get("agency_key") == agency and request in (req.get("request_id"), req.get("ledger_request_id")):
                 for mark in req["overdue_marks"]:
@@ -149,6 +151,8 @@ def decision_rows(model, today):
     latest = {(r["queue_id"], r.get("revision")): r for r in sends.get("rows", [])}
     for row in model["queue"].get("rows", []):
         kind, ident = row["kind"], row["id"]
+        if ident in model.get("mail_offices", {}):
+            row = dict(row, agency_id=model["mail_offices"][ident][0])
         made = co._parse_ts(row.get("created_at"))
         when = made.timestamp() if made else None
         age = _age(now, when)
@@ -369,7 +373,7 @@ def _pending_drafts(queue):
     try:
         if queue.get("state") != "ok":
             return None
-        return str(sum(row["state"] == "pending" for row in console_page_drafts._project(queue["rows"])))
+        return str(sum(row["state"] == "pending" for row in console_page_drafts._project(queue)))
     except (TypeError, KeyError, ValueError, AttributeError):
         return None
 
@@ -416,6 +420,7 @@ def render_home(model, token):
     today = model["now"].date()
     queue = model["queue"]
     approvals = console_page_approve.pending(queue.get("rows", []), model, today) if queue["state"] == "ok" else []
+    blocked = console_page_approve.held_note(queue.get("rows", []), approvals) if queue["state"] == "ok" else ""
     approval_order = {row['id']: i for i, row in enumerate(approvals)}
     # S7a carries line metadata only, not a reviewed escalation. Never infer a
     # human decision from a legacy candidate, actor, or pending status.
@@ -449,7 +454,7 @@ def render_home(model, token):
            '<section id="decide"><h2>Needs you</h2>']
     if queue["state"] == "ok":
         out.append('<p class="drafts-count"><strong>%d</strong> draft%s to review</p>' % (
-            len(approvals), "" if len(approvals) == 1 else "s"))
+            len(approvals), "" if len(approvals) == 1 else "s") + blocked)
     if approvals:
         out.append('<a class="approve-all" href="/approve">See all %d approval%s</a>' %
                    (len(approvals), 's' if len(approvals) != 1 else ''))
@@ -463,7 +468,7 @@ def render_home(model, token):
             out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note(*console_layout.plain([source]), state.get("code"))))
     if model["packets"]["state"] == "ok" and not model["packets"]["rows"]:
         out.append("<p>No packets pending.</p>")
-    if not rows:
+    if not rows and not blocked:
         out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>'
                    if decision_count == "unknown" else '<p>All caught up. Nothing needs you.</p>')
     seen, total = {}, {}
@@ -487,9 +492,12 @@ def render_home(model, token):
             context = mail_preview.context_html(model.get("review_context", {}).get(row["id"]))
             if context:
                 what += '<details><summary>Review details</summary>%s</details>' % context
-        name = agency_names.get(row['agency'], row['agency']) or 'Agency not identified'
+        office = model.get("mail_offices", {}).get(row["id"]) if row["source"] in ("queue", "sends") else None
+        name = (office and office[1]) or agency_names.get(row['agency'], row['agency']) or 'Agency not identified'
         agency = '<a href="/agency?agency=%s">%s</a>' % (
             esc(urllib.parse.quote(row["agency"] or "", safe="")), esc(name)) if row['agency'] else esc(name)
+        if office and row["agency"] and row["agency"] not in agency_names:
+            agency = '<a href="/asks?agency=%s">%s</a>' % (esc(urllib.parse.quote(row["agency"], safe="")), esc(name))
         href = row['link']
         label = {"sends": "Review delivery", "public": "Review public update", "packets": "Review update packet"}.get(row["source"])
         if row['source'] == 'queue' and row['id'] in approval_order:

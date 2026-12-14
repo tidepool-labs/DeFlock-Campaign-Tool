@@ -1,8 +1,9 @@
 """GET /facts[?agency=ID]: what the pinned run's records say about each agency (DF1117L-02).
 
 Read-only. Reads only run-outputs/<pinned run>/agency-factsheets.json (outcomes/factsheets.py). Statements are exact page-cited
-source quotes, never adjudicated facts. Only a capped excerpt, a count/label/code and a 12-hex document prefix with its page
-are shown: never a full hash, unit id, filesystem path or document payload."""
+source quotes, never adjudicated facts. Only a capped excerpt, a count/label and the page are shown; a 12-hex document prefix
+appears only in a link target and under Technical details (with gap codes and the agency key): never a full hash, unit id,
+filesystem path or document payload. Plain words and one task box per page (AGE-3184)."""
 import collections
 import os
 import re
@@ -16,7 +17,14 @@ PATHS = ("/facts",)
 NAV = ("Agency fact sheets", 21)
 CAP = 300
 BASIS = "NOT FOUND means no supported page-cited statement, not absence of conduct"
-LEAD = "Private; source statements, not adjudicated facts; review required"
+TITLE = "Agency fact sheets"
+PURPOSE = ("Quotes from each agency's own records, word for word, with page numbers. They are not checked facts: open the "
+           "document before you use one.")
+NOT_FOUND_WORDS = "No quote found means none was found in the records read so far. It does not mean it did not happen."
+STYLE = """
+.agencies,.quotes{padding-left:1.1rem}.agencies li,.quotes li{margin:.5rem 0}.agencies span{color:var(--muted)}
+.tech{font-size:.9rem;color:var(--muted)}
+"""
 FOUND, NOT_FOUND = "SOURCE STATEMENT \u2014 REVIEW REQUIRED", "NOT FOUND"
 HEX64, TOKEN = re.compile(r"[0-9a-f]{64}"), re.compile(r"[a-z][a-z0-9_]{0,63}")
 HIDDEN = re.compile(r"[0-9A-Fa-f]{64,}|(?<![\w/.])(?:~|/)(?:[\w.~-]+/)+[\w.~-]*|(?<!\w)[A-Za-z]:\\\S+|\brun-outputs/\S*")
@@ -110,59 +118,100 @@ def parse_agency(path):
     return True, got.get("agency")
 
 
-def _head(doc=None):
-    basis = esc(_clean(doc["basis"])) if doc else esc(BASIS) + "."
-    return "<h1>Agency fact sheets</h1><p><strong>%s</strong></p><p>%s</p>" % (esc(LEAD), basis)
+def _name(a):
+    """The agency as G knows it; a blank name falls back to its key read as words, never an empty link."""
+    return _clean(a["agency"]).strip() or console_layout.words(a["agency_id"])
 
 
-def _cell(a, key):
-    count = len(a["fields"][key]["statements"])
-    return '<td><a href="/facts?agency=%s">%s</a></td>' % (esc(urllib.parse.quote(a["agency_id"], safe="")), count or "not found")
+def _tech(rows):
+    """Collapsed debugging box: the raw keys, document short ids and codes G does not need to act."""
+    return '<details class="tech"><summary>Technical details</summary>%s</details>' % "".join(rows)
 
 
-def _matrix(agencies):
-    heads = '<th scope="col">Agency</th>' + "".join('<th scope="col">%s</th>' % esc(label) for label, _ in fs.FIELDS.values())
-    rows = ['<tr><th scope="row">%s (%s)</th>%s</tr>' % (esc(_clean(a["agency"])), esc(a["agency_id"]), "".join(_cell(a, k) for k in fs.FIELDS)) for a in agencies]
-    return ('<div class="scroll" role="region" tabindex="0" aria-label="Supported statements per agency and field"><table style="min-width:60rem">'
-            "<caption>Supported source statements per agency and field</caption><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>" % (heads, "".join(rows)))
+def _quotes(a):
+    return [(key, label, a["fields"][key]["statements"]) for key, (label, _) in fs.FIELDS.items()]
+
+
+def _summary(a):
+    found = [(label, len(st)) for _, label, st in _quotes(a) if st]
+    if not found:
+        return "No quotes found yet"
+    total = sum(n for _, n in found)
+    return "%d quote%s: %s" % (total, "" if total == 1 else "s", ", ".join("%s (%d)" % (esc(label), n) for label, n in found))
+
+
+def _list(doc):
+    agencies = doc["agencies"]
+    if not agencies:
+        return ['<section class="task"><h2>No agencies yet</h2><p>The fact sheets do not list any agency yet.</p></section>']
+    with_quotes = sum(1 for a in agencies if any(st for _, _, st in _quotes(a)))
+    out = ['<section class="task"><h2>%d agenc%s</h2><p>Quotes found for %d of %d agencies.</p></section>' % (
+        len(agencies), "y" if len(agencies) == 1 else "ies", with_quotes, len(agencies)), '<ul class="agencies">']
+    for a in agencies:
+        out.append('<li><a href="/facts?agency=%s">%s</a><br><span>%s</span></li>' % (
+            esc(urllib.parse.quote(a["agency_id"], safe="")), esc(_name(a)), _summary(a)))
+    out.append("</ul>")
+    out.append("<p>%s</p>" % esc(NOT_FOUND_WORDS))
+    out.append(_tech(["<ul>%s</ul>" % "".join("<li>%s: %s</li>" % (esc(_name(a)), esc(a["agency_id"])) for a in agencies)]))
+    return out
 
 
 def _detail(a):
     docs = esc("/documents?agency=" + urllib.parse.quote(a["agency_id"], safe=""))
-    out = ["<h2>%s</h2>" % esc(_clean(a["agency"])),
-           '<p>Agency id: %s. <a href="/facts">All agencies</a> · <a href="%s">Agency library</a></p>' % (esc(a["agency_id"]), docs)]
-    for key, (label, _) in fs.FIELDS.items():
+    out = ['<p><a href="/facts">All agencies</a> · <a href="%s">Documents from this agency</a></p>' % docs]
+    cited, missing = [], []
+    for key, label, statements in _quotes(a):
+        if not statements:
+            missing.append(label)
+            continue
         items = []
-        for s in a["fields"][key]["statements"]:
+        for s in statements:
             text, c = _clean(s["quote"]), s["citation"]
             prefix = c["document_sha256"][:12]
-            items.append('<li>%s%s %s page %d — <a href="/document?id=%s">Record details</a></li>' % (
-                esc(text[:CAP]), " (cut)" if len(text) > CAP else "", prefix, c["page"], prefix))
-        out.append("<h3>%s</h3>%s" % (esc(label), "<ul>%s</ul>" % "".join(items) if items else "<p>not found</p>"))
+            items.append('<li><q>%s</q>%s<br>Page %d · <a href="/document?id=%s">Open the document</a></li>' % (
+                esc(text[:CAP]), " (cut)" if len(text) > CAP else "", c["page"], prefix))
+            cited.append("<li>%s: document %s page %d</li>" % (esc(label), prefix, c["page"]))
+        out.append('<h2>%s</h2><ul class="quotes">%s</ul>' % (esc(label), "".join(items)))
+    if not cited:
+        out.insert(0, '<section class="task"><h2>No quotes found yet</h2><p>%s</p></section>' % esc(NOT_FOUND_WORDS))
+    elif missing:
+        out.append("<h2>No quote found yet</h2><p>%s.</p><p>%s</p>" % (esc(", ".join(missing)), esc(NOT_FOUND_WORDS)))
     gaps = sorted(collections.Counter(g["code"] for g in a["gaps"]).items())
-    out.append("<h3>Coverage gaps</h3>" + ("<ul>%s</ul>" % "".join("<li>%s: %d</li>" % (esc(c), n) for c, n in gaps) if gaps else "<p>none recorded</p>"))
-    return "\n".join(out)
+    if gaps:
+        out.append('<p class="diag" role="status">Some pages from this agency could not be read fully, so quotes may '
+                   "be missing.</p>")
+    out.append(_tech(["<p>Agency key: %s</p>" % esc(a["agency_id"]), "<ul>%s</ul>" % "".join(cited) if cited else "",
+                      "<p>Coverage gaps:</p>" + ("<ul>%s</ul>" % "".join("<li>%s: %d</li>" % (esc(c), n) for c, n in gaps)
+                                                 if gaps else "<p>none recorded</p>")]))
+    return out
+
+
+def _page(title, body, basis):
+    return (console_layout.start(title, NAV[0], page_style=STYLE, task=True) + "\n".join(body) + "\n" +
+            console_layout.run_details("<p>%s</p>" % basis) + console_layout.END + "\n")
 
 
 def render(loaded, agency=None):
     """(status, html). An unknown agency is a 404 with the same heading, never an empty detail."""
+    head = ["<h1>%s</h1>" % TITLE, '<p class="purpose">%s</p>' % esc(PURPOSE)]
     if loaded["state"] != "ok":
-        body = _head() + '<p role="status" class="diag">Agency fact sheets: unavailable: %s. %s</p>' % (
-            esc(loaded["code"]), esc(UNAVAILABLE.get(loaded["code"]) or console_layout.reason(loaded["code"])))
-        return 200, console_layout.shell("Agency fact sheets", body, active=NAV[0])
+        body = head + ['<div role="status" class="diag">The fact sheets could not be read. This does not mean nothing '
+                       "was found.</div>", _tech(["<p>Agency fact sheets: unavailable: %s. %s</p>" % (
+                           esc(loaded["code"]), esc(UNAVAILABLE.get(loaded["code"]) or console_layout.reason(loaded["code"])))])]
+        return 200, _page(TITLE, body, esc(BASIS) + ".")
     doc = loaded["report"]
-    body, status = _head(doc), 200
+    basis, status = esc(_clean(doc["basis"])), 200
     if doc["gaps"]:
-        body += "<p>Run-level coverage gaps: %s.</p>" % esc(", ".join(sorted(set(doc["gaps"]))))
+        head += ['<p class="diag" role="status">Some records could not be checked, so quotes may be missing.</p>',
+                 _tech(["<p>Run-level coverage gaps: %s.</p>" % esc(", ".join(sorted(set(doc["gaps"]))))])]
     if agency is None:
-        body += _matrix(doc["agencies"]) if doc["agencies"] else "<p>This run's fact sheets list no agencies.</p>"
-    else:
-        found = next((a for a in doc["agencies"] if a["agency_id"] == agency), None)
-        if found:
-            body += _detail(found)
-        else:
-            body, status = body + '<p>No such agency in this run\'s fact sheets. <a href="/facts">All agencies</a></p>', 404
-    return status, console_layout.shell("Agency fact sheets", body, active=NAV[0])
+        return status, _page(TITLE, head + _list(doc), basis)
+    found = next((a for a in doc["agencies"] if a["agency_id"] == agency), None)
+    if found is None:
+        return 404, _page(TITLE, head + ['<p>This agency is not in the fact sheets. <a href="/facts">All agencies</a></p>'],
+                          basis)
+    head[0] = "<h1>%s</h1>" % esc(_name(found))
+    return status, _page(_name(found), head + _detail(found), basis)
 
 
 def serve(handler):

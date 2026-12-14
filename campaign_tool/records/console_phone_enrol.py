@@ -25,7 +25,7 @@ PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; f
 SCRIPT_HEADERS = (("Content-Type", "text/javascript; charset=utf-8"), ("Cache-Control", "no-store"),
                   ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "same-origin"),
                   ("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"))
-TITLE = "Enrol phone for approvals"
+TITLE = "Set up this phone for approvals"
 SCRIPT = r"""(function () {
   "use strict";
   var form = document.getElementById("phone-enrol");
@@ -88,25 +88,43 @@ def _tag(handler, rp_id, challenge, issued):
     return hmac.new(handler.server.phone_enrol_key, message, hashlib.sha256).hexdigest()
 
 
+def _shell(body):
+    """The task shell (AGE-3184): plain heading, one main button, details folded."""
+    return (console_layout.start(TITLE, page_style=_STYLE, task=True) + body +
+            console_layout.run_details("<p>This page reads no records. It only saves the passkey.</p>") +
+            console_layout.END + "\n")
+
+
+# Plain words (AGE-3184, G 12-12): what this page is for and the one thing to do. The trust rules are unchanged: the
+# console keeps only the public key, and nothing is trusted until the team adds its line at a sitting with G.
+_STYLE = ("button.task-primary{border:0;font:inherit;cursor:pointer}button.task-primary:disabled{opacity:.55;"
+          "cursor:default}.fingerprint code{font-size:1.15rem;word-break:break-all}")
+PURPOSE = "Do this once, on your own phone. It lets you approve drafts with Face ID or your passcode."
+HOW = ("<details class=\"tech\"><summary>What this does</summary><p>The passkey stays on this phone. The console keeps "
+       "only its public half, which can check your approvals but cannot make one. Saving it trusts nothing yet: "
+       "the team adds it when you next sit down together, after you read its fingerprint aloud. Nothing is approved "
+       "or sent from this page.</p></details>")
+WRONG_ADDRESS = ("Open this page on your phone, at the console's public address (not this computer's own address). "
+                 "Nothing was recorded.")
+
+
 def _page(handler, rp_id):
     if rp_id is None:
-        return console_layout.shell(TITLE, "<h1>%s</h1><p>Enrolment works only on the console's public address, "
-                                    "opened on the phone. Nothing was recorded.</p>" % esc(TITLE))
+        return _shell("<h1>%s</h1><p class=\"purpose\">%s</p><section class=\"task\"><h2>Open it on your phone</h2>"
+                      "<p>%s</p></section>" % (esc(TITLE), esc(PURPOSE), esc(WRONG_ADDRESS)))
     challenge, issued = phone_enrol.b64url(secrets.token_bytes(phone_enrol.CHALLENGE_BYTES)), int(time.time())
     hidden = {"csrf_token": handler.csrf_token(), "challenge": challenge, "issued": str(issued),
               "tag": _tag(handler, rp_id, challenge, issued), "credential_id": "", "attestation_object": "",
               "client_data": ""}
-    return console_layout.shell(TITLE, (
-        "<h1>%s</h1><p>This creates a passkey on this phone (Face ID or passcode) for this console. Only its "
-        "<strong>public</strong> key is recorded here; the private key never leaves the phone.</p>"
-        "<p>Recording it trusts nothing: the operator turns it into a trust line and adds it at the attended "
-        "sitting, after you read the fingerprint aloud. Nothing is approved or sent from this page.</p>"
+    return _shell((
+        "<h1>%s</h1><p class=\"purpose\">%s</p><section class=\"task\"><h2>Create a passkey</h2>"
+        "<p>Tap the button, then confirm with Face ID or your passcode.</p>"
         '<form id="phone-enrol" method="post" action="%s" data-rp-id="%s" data-user-id="%s">%s'
-        '<button type="button" id="phone-enrol-create">Create passkey</button>'
-        '<p id="phone-enrol-status" role="status"></p></form><script src="%s" defer></script>') % (
-        esc(TITLE), PATH, esc(rp_id), phone_enrol.b64url(secrets.token_bytes(16)),
+        '<button type="button" id="phone-enrol-create" class="task-primary">Create passkey</button>'
+        '<p id="phone-enrol-status" role="status"></p></form></section>%s<script src="%s" defer></script>') % (
+        esc(TITLE), esc(PURPOSE), PATH, esc(rp_id), phone_enrol.b64url(secrets.token_bytes(16)),
         "".join('<input type="hidden" name="%s" value="%s">' % (esc(k), esc(v)) for k, v in hidden.items()),
-        SCRIPT_PATH))
+        HOW, SCRIPT_PATH))
 
 
 def serve(handler):
@@ -139,8 +157,7 @@ def post(handler):
         return handler._fail(403) or True
     rp_id = _rp_id(handler)
     if rp_id is None:
-        return handler._fail(403, detail="Enrolment works only on the console's public address. "
-                             "Nothing was recorded.") or True
+        return handler._fail(403, detail=WRONG_ADDRESS) or True
     issued, now = fields["issued"], int(time.time())
     if not (issued.isascii() and issued.isdigit() and len(issued) <= 12
             and now - CHALLENGE_TTL <= int(issued) <= now + 5
@@ -152,16 +169,22 @@ def post(handler):
                                                              "client_data")]
         name, parsed = phone_enrol.store(directory, rp_id, *values)
     except phone_enrol.EnrolError as error:
-        return handler._fail(400, detail="The passkey was not accepted (%s). Nothing was recorded." % error) or True
+        # The short reason stays at the end for the team; G reads the sentence before it.
+        return handler._fail(400, detail="This phone's passkey could not be used. Nothing was recorded. Reload the "
+                             "page and try again; if it fails again, tell the team (reason: %s)." % error) or True
     except phone_enrol.RecordLeftBehind:  # before OSError: it is one. Never claim "nothing was recorded" here
-        return handler._fail(503, detail="The passkey could not be saved cleanly and a partial record may remain in "
-                             "the enrolment folder. Do not rely on it. Ask the operator to check the folder.") or True
+        return handler._fail(503, detail="The passkey could not be saved cleanly and part of it may remain on the "
+                             "console. Do not rely on it. Tell the team so they can check.") or True
     except (OSError, ValueError):
-        return handler._fail(503, detail="The enrolment folder is unavailable or full. Nothing was recorded. "
-                             "Ask the operator.") or True
-    handler._send(200, console_layout.shell(TITLE, (
-        "<h1>Public key recorded</h1><p>Fingerprint: <code id=\"phone-enrol-fingerprint\">%s</code></p>"
-        "<p>Record: <code>%s</code></p><p>Read the fingerprint aloud to the operator at the attended sitting. "
-        "Nothing is trusted, approved or sent until that line is added.</p><p><a href=\"/\">Back to Home</a></p>")
-        % (esc(parsed["fingerprint"]), esc(urllib.parse.quote(name)))))
+        return handler._fail(503, detail="The console could not save the passkey right now. Nothing was recorded. "
+                             "Tell the team.") or True
+    handler._send(200, _shell(
+        "<h1>Passkey saved</h1><section class=\"task\"><h2>One step left</h2><p>When you next sit down with the team, "
+        "read these characters aloud. Until the team adds the passkey, nothing is trusted, approved or sent.</p>"
+        "<p class=\"fingerprint\"><code id=\"phone-enrol-fingerprint\">%s</code></p></section>"
+        "<p><a href=\"/\">Back to Home</a></p><details class=\"tech\"><summary>Technical details</summary>"
+        "<p>Fingerprint: <code>%s</code></p><p>Saved record: <code>%s</code></p></details>"
+        # The characters G reads are the fingerprint without its "SHA256:" label, as `ssh-keygen -l` prints them.
+        % (esc(parsed["fingerprint"].partition(":")[2]), esc(parsed["fingerprint"]),
+           esc(urllib.parse.quote(name)))))
     return True

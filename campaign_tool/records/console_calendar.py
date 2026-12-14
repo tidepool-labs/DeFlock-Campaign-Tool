@@ -462,6 +462,8 @@ def _status(e):
     if e["kind"] in ("followup_draft_due", "followup_planned_send"):
         if "awaiting your approval" in label:
             return "Waiting for your approval."
+        if "delivery unresolved" in label:  # an earlier send may have gone out: never prompt a plain resend
+            return "Approved, but we cannot tell if it already went out. Check your sent mail before you send it again."
         if "sending is yours" in label:
             return "Approved. You send it yourself."
         return "Only a draft. Nothing goes out without your approval."
@@ -488,10 +490,14 @@ def _agenda_item(e):
                 esc(PLAIN_BASIS.get(e["basis"], e["basis"])), esc(e["basis"]), esc(e["source"])))
 
 
-def _task(groups, known):
-    """The one task box: what is past due, due today or next, with one button to that agency's page."""
+def _task(groups, known, partial=False):
+    """The one task box: what is past due, due today or next, with one button to that agency's page. ``partial``: some
+    dates could not be loaded, so an empty calendar is never called complete."""
     late, today, later, _ = groups
     first = (late or today or later or [None])[0]
+    if first is None and partial:
+        return ('<section class="task"><h2>Nothing we could load</h2><p>No dates ahead among the ones we could load. '
+                'Some dates could not be loaded.</p></section>')
     if first is None:
         return '<section class="task"><h2>Nothing coming up</h2><p>No dates ahead in this window.</p></section>'
     if late:
@@ -502,14 +508,22 @@ def _task(groups, known):
     else:
         title, line = "Next date", "%s: %s, %s." % (_short(first["date"]), PLAIN_KINDS[first["kind"]], _who(first))
     button = ""
-    target = next((e for e in late or today or later if e["kind"] in REQUEST_KINDS and e["agency_key"] in known), None)
+    # The button opens the agency the box names: for one next date that is that entry, or no button (a meeting).
+    pool = late or today or [first]
+    target = next((e for e in pool if e["kind"] in REQUEST_KINDS and e["agency_key"] in known), None)
     if target is not None:
         button = '<a class="task-primary" href="%s">Open %s</a>' % (esc(cb._agency_href(target)), esc(_who(target)))
     return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(title), esc(line), button)
 
 
-def _banner(model, notes):
+def _missing(model, notes):
+    """Plain names of the date sources that could not be loaded, meeting files included."""
     missing = [PLAIN_SOURCES[k] for k in PLAIN_SOURCES if model.get(k, {}).get("state") == "unavailable"]
+    return missing + (["meeting dates"] if any(n.startswith("unavailable (meetings)") for n in notes) else [])
+
+
+def _banner(model, notes):
+    missing = _missing(model, notes)
     text = ["We could not load the %s, so some dates may be missing." % ", ".join(missing)] if missing else []
     text += ["%s open request%s no usable date, so %s not on this calendar." % (
         m.group(1), " has" if m.group(1) == "1" else "s have", "it is" if m.group(1) == "1" else "they are")
@@ -532,7 +546,7 @@ def render(model, today, first):
               [e for e in ordered if e["kind"] != "overdue" and e["date"] > today],
               [e for e in ordered if e["kind"] != "overdue" and e["date"] < today])
     out = [console_layout.start("Calendar", "Calendar", task=True, page_style=STYLE),
-           '<h1>Calendar</h1><p class="purpose">%s</p>' % esc(PURPOSE), _banner(model, notes), _task(groups, known),
+           '<h1>Calendar</h1><p class="purpose">%s</p>' % esc(PURPOSE), _banner(model, notes), _task(groups, known, bool(_missing(model, notes))),
            '<nav class="month-nav" aria-label="Months"><a href="/calendar?month=%s">&larr; %s</a><strong>%s</strong>'
            '<a href="/calendar?month=%s">%s &rarr;</a></nav>' % (
                prev.strftime("%Y-%m"), prev.strftime("%b %Y"), esc(first.strftime("%B %Y")),

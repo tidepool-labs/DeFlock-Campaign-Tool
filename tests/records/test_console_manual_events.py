@@ -15,6 +15,7 @@ from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import console_board as cb
 from campaign_tool.records import console_manual_events as cm
 from campaign_tool.records.outcomes import timeline as tl
+from tests.records.test_console_copy import banned_words, visible_text
 
 RUN = "run_1"
 
@@ -107,9 +108,10 @@ class ManualEvents(unittest.TestCase):
         doc["requests"].append(doc["requests"][0] | {"agency": other, "agency_key": other})
         register.write_text(json.dumps(doc))
 
-        # Looking up visible context by request alone could label both forms with the first agency.
-        first_label = "<p>Agency agency-one</p>"
-        second_label = "<p>Agency agency-two &lt;North&gt; &amp; West</p>"
+        # Looking up visible context by request alone could label both forms with the first agency. The second
+        # agency is in the register but not yet in the timeline the agency page reads, so it has no number there.
+        first_label = '<p class="for"><strong>Agency one</strong> · Request 1 · Not sent yet</p>'
+        second_label = '<p class="for"><strong>agency-two &lt;North&gt; &amp; West</strong> · One of their requests</p>'
         for agency, expected, opposite in (
             ("agency-one", first_label, second_label), (other, second_label, first_label),
         ):
@@ -118,7 +120,7 @@ class ManualEvents(unittest.TestCase):
                     "agency": agency, "request": "REF-1",
                 }))
                 self.assertEqual(status, 200)
-                self.assertIn("<p>Request REF-1; actor Operator &lt;one&gt;", page)
+                self.assertIn("<p>Saved as Operator &lt;one&gt;: the name this console was started with", page)
                 self.assertIn(expected, page)
                 self.assertNotIn(opposite, page)
                 self.assertNotIn(f"<p>Agency {other}</p>", page)
@@ -129,6 +131,65 @@ class ManualEvents(unittest.TestCase):
         self.request("GET", "/agency?agency=agency-one")
         self.assertFalse(self.journal.exists())
         self.assertEqual(self.request("GET", "/manual-event?agency=other&request=REF-1")[0], 404)
+        self.assertFalse(self.journal.exists())
+
+    def test_form_reads_in_plain_words_with_one_save_button_and_never_a_raw_key(self):
+        """AGE-3184: the form says what it is for and who it is about; the agency key, attribution and the field that
+        replaces an earlier note are folded. A digest-like register name falls back to the key in words."""
+        register = self.project / "run-outputs" / RUN / "CURRENT-REQUEST-REGISTER.json"
+        doc = json.loads(register.read_text())
+        for name, shown in (("Alpha Police Department", "Alpha Police Department"), ("ab" * 32, "Agency one")):
+            doc["requests"][0]["agency"] = name
+            register.write_text(json.dumps(doc))
+            with self.subTest(name=name):
+                status, page, _ = self.request("GET", "/manual-event?agency=agency-one&request=REF-1")
+                self.assertEqual(status, 200)
+                text = visible_text(page)
+                self.assertEqual(text[text.index("Add a call or note " + cm.PURPOSE):].strip(), (
+                    "Add a call or note " + cm.PURPOSE + " " + shown + " · Request 1 · Not sent yet What happened "
+                    "Phone call Checked the records portal Other note When What was said or found Save note Cancel"))
+                self.assertEqual(banned_words(page), [])
+                self.assertEqual(page.count('class="task-primary"'), 1)
+                self.assertEqual(page.count("<button"), 1)
+                for kind in cm.TYPES:  # the saved value stays the journal's type; only the label is in words
+                    self.assertIn('<option value="%s">%s</option>' % (kind, cm.KIND_WORDS[kind]), page)
+                self.assertIn('<input name="corrects" maxlength="128">', page)
+        self.assertFalse(self.journal.exists())
+
+    def test_form_names_the_request_as_the_agency_page_does_never_by_its_code(self):
+        """AGE-3184: the form names the request by its number on the agency page and the day it was sent. The code
+        stays in the folded details box. If the agency page's history cannot be read, the form still opens."""
+        register = self.project / "run-outputs" / RUN / "CURRENT-REQUEST-REGISTER.json"
+        doc = json.loads(register.read_text())
+        first, second = doc["requests"][0], doc["requests"][0] | {"request_id": "REF-2", "ledger_request_id": "REF-2"}
+        sent = [{"idempotency_key": "k2", "kind": "send_request", "request_id": "REF-2", "agency_id": "agency-one",
+                 "sent_at": "2026-08-24T17:00:00+00:00", "state": "sent", "message_id": None}]
+        # Both register orders: the number follows the agency page, not the position in the link or the register.
+        for rows, numbers in (([first, second], {"REF-1": 1, "REF-2": 2}), ([second, first], {"REF-1": 2, "REF-2": 1})):
+            register.write_text(json.dumps(doc | {"requests": rows}))
+            with patch.object(tl, "read_outbox_receipts", return_value=sent):
+                tl.write_run_timeline(self.project, RUN)
+            status, agency_page, _ = self.request("GET", "/agency?agency=agency-one")
+            self.assertEqual(status, 200)
+            for request, sent_words in (("REF-1", "Not sent yet"), ("REF-2", "Sent Aug 24, 2026")):
+                with self.subTest(order=[r["request_id"] for r in rows], request=request):
+                    status, page, _ = self.request("GET", "/manual-event?agency=agency-one&request=" + request)
+                    self.assertEqual(status, 200)
+                    number = "Request %d" % numbers[request]
+                    self.assertIn('<p class="for"><strong>Agency one</strong> · %s · %s</p>' % (number, sent_words), page)
+                    self.assertIn('<section aria-label="%s"><p class="muted">%s.' % (number, sent_words), agency_page)
+                    self.assertIn("<p>Agency agency-one; request %s.</p>" % request, page)  # the code, folded
+                    self.assertEqual(banned_words(page), [])
+        (self.project / "run-outputs" / RUN / "outcomes" / "timeline.json").write_text("{not json")
+        status, page, _ = self.request("GET", "/manual-event?agency=agency-one&request=REF-2")
+        self.assertEqual(status, 200)
+        self.assertIn('<p class="for"><strong>Agency one</strong> · One of their requests</p>', page)
+        self.assertIn('<button class="task-primary">Save note</button>', page)
+        self.assertEqual(banned_words(page), [])
+        with patch.object(cb, "load", side_effect=ValueError("campaign_config_invalid")):  # any other source fails
+            status, page, _ = self.request("GET", "/manual-event?agency=agency-one&request=REF-2")
+        self.assertEqual(status, 200)
+        self.assertIn('<p class="for"><strong>Agency one</strong> · One of their requests</p>', page)
         self.assertFalse(self.journal.exists())
 
     def test_duplicate_retry_is_idempotent_and_changed_retry_conflicts(self):

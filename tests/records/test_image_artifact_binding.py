@@ -56,7 +56,7 @@ class ImageArtifactBindingTests(unittest.TestCase):
             derived = run / 'derived'
             derived.mkdir(mode=0o700)
             routes._child(source, subject, form, derived, run)
-            metadata, units, pages = routes._read_output(derived)
+            metadata, units, pages = routes._read_output(derived, subject, form)
             result = dict(status=metadata['stage'], parser=metadata['parser'],
                           parser_version=metadata['parser_version'], units=units, pages=pages,
                           review_status='not_reviewed', route=routes.route(form))
@@ -69,6 +69,7 @@ class ImageArtifactBindingTests(unittest.TestCase):
         self.assertTrue(result['route']['review_required'])
         metadata = json.loads((run / 'derived' / 'digest.json').read_bytes())
         units_raw = (run / 'derived' / 'units.jsonl').read_bytes()
+        self.assertEqual(metadata['sha256'], subject)
         self.assertEqual(metadata['artifacts'], {'units.jsonl': hashlib.sha256(units_raw).hexdigest()})
         self.assertEqual([json.loads(line) for line in units_raw.splitlines()], result['units'])
         self.assertEqual(metadata['counts']['units'], frames)
@@ -123,7 +124,7 @@ class ImageArtifactBindingTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(), (run / 'input').read_bytes())
         self.assertEqual(result['units'][0]['data']['visual_review'], 'not_done')
 
-    def test_msg_writer_metadata_unchanged_with_decoder_stub(self):
+    def test_msg_writer_binds_the_subject_with_decoder_stub(self):
         # Scope: common writer only; this does not establish native MSG decoding.
         source = self.root / 'synthetic.msg'
         source.write_bytes(b'synthetic decoder input')
@@ -135,6 +136,7 @@ class ImageArtifactBindingTests(unittest.TestCase):
             routes._child(source, subject, 'msg', derived, self.root)
         metadata = json.loads((derived / 'digest.json').read_bytes())
         self.assertEqual(metadata, {
+            'sha256': subject,
             'stage': 'complete', 'counts': {'units': 1}, 'issues': [], 'children': [],
             'parser': 'legacy-intake:msg', 'parser_version': 'synthetic-decoder',
             'parser_components': {'intake': routes.folder.VERSION + '/' + routes.folder.ENGINE_REVISION,

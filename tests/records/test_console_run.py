@@ -10,8 +10,10 @@ from html import unescape
 from pathlib import Path
 
 from campaign_tool.records import admin_panel as ap, console_codes, console_page_run as page, mail_adoption, mail_resolution_plan, run_stages
+from campaign_tool.records import console_page_runs as runs_page, run_report
 from campaign_tool.records.intake import mail_delta
 from campaign_tool.records.run_orchestrator import notify_reason_code
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_runs import fetch
 from tests.records.test_pipeline_health import report_for
 
@@ -35,6 +37,8 @@ def make(i, kind):
         data.update(overall_status="warn", review_required_count=1)
     if kind == "pending":
         data["stages"][7].update(status="skipped", error_code="NOTIFY_PENDING", duration_seconds=None)
+    if kind == "silent-skip":  # the schema allows a skipped step with no reason code
+        data["stages"][4].update(status="skipped", error_code=None, duration_seconds=None)
     if kind == "notify-unmapped":
         data["stages"][7]["error_code"] = notify_reason_code("fixture transport error")
     if kind in GAPS:
@@ -70,11 +74,11 @@ SHORTCUTS = re.compile(r'<nav aria-label="Affected stages">(.*?)</nav>', re.S)
 
 
 def lines(html):
-    """One text line per block of the page body (heading and intro, each stage, new data, links); parts are joined with ' | '.
+    """One text line per block of the Technical details box (run facts, each stage, new data); parts are joined with ' | '.
 
     A gap table reads as 'Adoption gaps | Gap | Messages | Disposition ; <row cells joined by |> ; ...' (rows end with ' ;').
     """
-    body = SHORTCUTS.sub("", html[html.index("<h1>"):html.index("</main>")])
+    body = SHORTCUTS.sub("", html.split("<summary>Technical details</summary>", 1)[1].split("</details>", 1)[0])
     body = re.sub(r"</(?:h1|h2|p|li|caption)>", " | ", body.replace("\n", " "))
     body = re.sub(r"</t[hd]><t[hd]>", " | ", body).replace("</tr>", " ; ")
     body = re.sub(r"</?section\b[^>]*>|<nav[^>]*>", "\n", body)
@@ -83,7 +87,6 @@ def lines(html):
 
 NAMES = ("sync", "delta", "adoption", "portal", "extract", "digest_gates", "outputs", "notify")
 ZERO = "Counts: input 0, output 0, failed 0, skipped 0."
-NAV_BOTH = "Previous (older) run Next (newer) run All runs"
 MISSING = "breakdown not recorded by this engine"
 NO_GAPS = "No coded adoption gaps."
 ITEM = "%s (%s): needs action, %d"
@@ -103,14 +106,20 @@ GAPS = {
 
 def golden(i, overall="ok", review=0):
     """The expected page of run i when every stage is clean; a test then replaces the lines that differ."""
-    head = ("Run details | Read-only. A finished run is machine-valid evidence, not semantic acceptance. | Run %s. Started 2026-03-01 %02d:59:00 PST, "
+    head = ("Run %s. Started 2026-03-01 %02d:59:00 PST, "
             "finished 2026-03-01 %02d:00:00 PST (Pacific time). Trigger: manual. Overall: %s. Items to review: %d." % (
                 IDS[i], 3 + i, 4 + i, overall, review))
     stages = ["%d. %s: ok | No problem reported. | %s" % (n, name, ZERO) for n, name in enumerate(NAMES, 1)]
     stages[1] += " | " + MISSING  # delta and adoption: the default fixture records no gap breakdown (an older engine)
     stages[2] += " | " + MISSING
     stages[7] += " | The summary notification was sent."
-    return [head] + stages + ["New data this run: documents 0, pages 0, extracted units 0, portal releases 0, request status changes 0.", NAV_BOTH]
+    return [head] + stages + ["New data this run: documents 0, pages 0, extracted units 0, portal releases 0, request status changes 0."]
+
+
+def pager(html):
+    """The visible neighbour links: label -> run id (or /runs)."""
+    nav = re.findall(r'<nav aria-label="Neighbouring runs" class="pager">(.*?)</nav>', html, re.S)
+    return [(label, href) for href, label in re.findall(r'<a href="([^"]*)">([^<]*)</a>', nav[0])] if len(nav) == 1 else nav
 
 
 WARN_EXTRACT = ("5. extract: warn | %s | Counts: input 3, output 2, failed 0, skipped 1. | Needs attention: | A document is extracted but its "
@@ -158,26 +167,26 @@ class RunDetail(unittest.TestCase):
     def test_run_detail_projects_clean_warn_fail_and_unknown(self):
         self.put("clean", "warn", "fail")
         clean_html, warn_html, fail_html = (self.detail(i) for i in range(3))
-        clean = golden(0)
-        clean[-1] = "Previous (older) run: none Next (newer) run All runs"
-        self.assertEqual(lines(clean_html), clean)
+        self.assertEqual(lines(clean_html), golden(0))
         warn = golden(1, "warn", 1)  # extract warned with two needs-G items; new data counted
         warn[5] = WARN_EXTRACT % ("Some documents were put off to a later run. (EXTRACT_BACKLOG_DEFERRED)",
                                   "A scanned document is waiting for text recognition (OCR). (AWAITING_OCR)")
         warn[9] = "New data this run: documents 2, pages 7, extracted units 0, portal releases 0, request status changes 0."
         self.assertEqual(lines(warn_html), warn)
         fail = golden(2, "fail")
-        fail[1] = "1. sync: fail | Syncing the mail export failed. (SYNC_FAILED) | " + ZERO
+        fail[1] = "1. sync: fail | The latest mail could not be fetched. (SYNC_FAILED) | " + ZERO
         for n in range(2, 9):
             fail[n] = "%d. %s: skipped | An earlier stage failed, so this stage was skipped. (UPSTREAM_FAILED) | %s" % (n, NAMES[n - 1], ZERO)
         fail[2] += " | " + MISSING  # delta and adoption: skipped, nothing recorded
         fail[3] += " | " + MISSING
         fail[8] += " | Not sent: An earlier stage failed, so this stage was skipped. (UPSTREAM_FAILED)"
-        fail[-1] = "Previous (older) run Next (newer) run: none All runs"
         self.assertEqual(lines(fail_html), fail)
         self.assertNotIn("was sent", fail[8])
-        # Adjacent links: older is run 0, newer is run 2.
-        self.assertEqual(re.findall(r'<a href="/run\?id=(run_\w+)">(Previous|Next)', warn_html), [(IDS[0], "Previous"), (IDS[2], "Next")])
+        # Adjacent links: older is run 0, newer is run 2; the oldest and newest runs show only the link that exists.
+        self.assertEqual(pager(warn_html), [("Older run", "/run?id=" + IDS[0]), ("Newer run", "/run?id=" + IDS[2]),
+                                            ("All runs", "/runs")])
+        self.assertEqual(pager(clean_html), [("Newer run", "/run?id=" + IDS[1]), ("All runs", "/runs")])
+        self.assertEqual(pager(fail_html), [("Older run", "/run?id=" + IDS[1]), ("All runs", "/runs")])
 
         self.assertIsNone(SHORTCUTS.search(clean_html))  # no empty navigation on a clean run
         for html, fragment, label, explanation in (
@@ -187,12 +196,68 @@ class RunDetail(unittest.TestCase):
             with self.subTest(stage=label):
                 nav = list(SHORTCUTS.finditer(html))
                 self.assertEqual(len(nav), 1)  # missing or duplicate navigation
-                self.assertLess(nav[0].end(), html.index("<section"))  # no scrolling past the details to reach shortcuts
+                self.assertLess(nav[0].end(), html.index("<section id="))  # no scrolling past the details to reach shortcuts
                 self.assertEqual(re.findall(r'<a href="([^"]*)">([^<]*)</a>', nav[0][1]),
                                  [("#" + fragment, label)])  # catches wrong numbers/status and links to OK/skipped stages
                 self.assertEqual(html.count(f' id="{fragment}"'), 1)  # broken or ambiguous fragment
                 target = re.findall(rf'<section id="{fragment}"><h2>([^<]*)</h2><p>([^<]*)</p>', html)
                 self.assertEqual(target, [(label, explanation.split(" | ")[1])])  # jumped to the wrong explanation
+
+    # AGE-3184: the visible page. Fails if a code, run id or stage name shows outside Technical details, a failed or
+    # warned step or a needs-you item is dropped, information-only items are pushed at G, steps that worked are listed
+    # one by one, or a pending notification reads as sent.
+    def test_visible_page_reads_in_plain_words(self):
+        self.put("clean", "warn", "fail")
+        pages = [self.detail(i) for i in range(3)]
+        purpose = "Run details One check for new records: how it went, and anything that needs you. "
+        expected = (
+            "Mar 1, 3:59 AM · Started by hand · took 1 min Worked. All 8 steps worked. Nothing new came in. "
+            "The summary message was sent. Newer run All runs",
+            "Mar 1, 4:59 AM · Started by hand · took 1 min Worked, with a warning in reading documents. What happened "
+            "Reading documents had a warning. Some documents were put off to a later run. The other 7 steps worked. "
+            "Needs you A scanned document is waiting for text recognition (OCR). Count: 2. New this time: 2 documents, 7 pages. "
+            "The summary message was sent. Older run Newer run All runs",
+            "Mar 1, 5:59 AM · Started by hand · took 1 min Failed at fetching mail and files. What happened Fetching mail "
+            "and files failed. The latest mail could not be fetched. 7 later steps were skipped because of this. "
+            "Nothing new was added. Older run All runs")
+        for html, text in zip(pages, expected):
+            with self.subTest(text[:14]):
+                body = html[html.index("<main"):]
+                self.assertEqual(visible_text(body).strip(), purpose + text)
+                self.assertEqual(banned_words(html), [])
+                self.assertEqual(html.count('class="task-primary"'), 0)  # nothing to decide on this page
+        self.put("unmapped", "pending")
+        unmapped, pending = (visible_text(self.detail(i)) for i in range(2))
+        self.assertIn("Reading documents had a warning. There is no plain description of this yet. The code is under "
+                      "Technical details.", unmapped)
+        self.assertNotIn("ZZZ_", unmapped)
+        self.assertIn("ZZZ_NEW_STAGE_CODE", self.detail(0))  # still there for debugging
+        self.assertIn("Sending the summary was skipped. The summary notification had not been sent", pending)
+        self.assertNotIn("was sent", pending)
+
+    # AGE-3184 review of #2293: a step skipped with no reason code is valid in a run report. Fails if that step is left
+    # out of What happened, or the page or its one-line summary says every step worked.
+    def test_step_skipped_without_a_reason_is_shown(self):
+        data = make(0, "silent-skip")
+        run_report.validate_run_report(data)  # a real, valid report, not a malformed one
+        self.assertEqual(runs_page.summary(data), "Worked, but reading documents was skipped.")
+        self.put("silent-skip")
+        text = visible_text(self.detail(0))
+        self.assertIn("Worked, but reading documents was skipped. What happened Reading documents was skipped. No reason "
+                      "was given. The other 7 steps worked.", text)
+        self.assertNotIn("steps worked.", text.replace("The other 7 steps worked.", ""))
+        self.assertEqual(runs_page.summary(make(0, "pending")), "Worked, but sending the summary was skipped.")
+        data["stages"][6].update(status="warn", error_code="OUTPUTS_APPROVAL_QUEUE_UNWRITABLE")
+        self.assertEqual(runs_page.summary(data), "Worked, with a warning in updating lists and pages. "
+                                                  "Skipped reading documents.")
+        failed = make(1, "fail")  # the same step in a failed run, between steps skipped because of the failure
+        failed["stages"][4].update(error_code=None)
+        run_report.validate_run_report(failed)
+        self.assertEqual(runs_page.summary(failed), "Failed at fetching mail and files. Skipped reading documents.")
+        (self.target / "reports" / (failed["run_id"] + ".json")).write_text(json.dumps(failed))
+        self.assertIn("Fetching mail and files failed. The latest mail could not be fetched. Reading documents was "
+                      "skipped. No reason was given. 6 later steps were skipped because of this.",
+                      visible_text(self.detail(1)))
 
     # A status-only shortcut list strands the reader at the top of the page when an OK stage needs action.
     def test_affected_stage_links_include_action_and_blocking_on_ok_stages(self):
@@ -205,6 +270,11 @@ class RunDetail(unittest.TestCase):
         ]
         (self.target / "reports" / (IDS[0] + ".json")).write_text(json.dumps(data))
         html = self.detail(0)
+        needs = visible_text(html.split("<h2>Needs you</h2>", 1)[1].split("</ul>", 1)[0]).strip()
+        self.assertEqual(needs, "Urgent: Findings were proposed and are waiting for a person to review them. Count: 1. "
+                         "Review findings A scanned document is waiting for text recognition (OCR). Count: 2. "
+                         "%s Count: 2. %s Count: 1." % (CODED, UNACCEPTED))  # urgent first, info-only left out
+        self.assertEqual(html.count('<a href="/findings/review">Review findings</a>'), 1)
         nav = SHORTCUTS.findall(html)
         self.assertEqual(len(nav), 1)
         expected = [("stage-3", "3. adoption: ok"), ("stage-5", "5. extract: warn"), ("stage-6", "6. digest_gates: ok")]
@@ -241,8 +311,8 @@ class RunDetail(unittest.TestCase):
         """The page lines of the only run, after proving everything outside the delta and adoption stages is the clean golden."""
         self.put(kind)
         page_lines, base = self.lines(0), golden(0, overall, review)
-        base[-1] = "Previous (older) run: none Next (newer) run: none All runs"
-        for n in (0, 1, 4, 5, 6, 7, 8, 9, 10):
+        self.assertEqual(len(page_lines), len(base))
+        for n in (0, 1, 4, 5, 6, 7, 8, 9):
             self.assertEqual(page_lines[n], base[n])
         return page_lines
 
@@ -299,8 +369,8 @@ class RunDetail(unittest.TestCase):
     # Owner: the outputs queue code. Fails if the new stage code is hidden or shown without its operator sentence.
     def test_unwritable_queue_code_shows_the_operator_sentence(self):
         self.put("unwritable")
-        sentence = ("The records runner cannot write the approval queue folder; an operator must create it with the "
-                    "runner as owner.")
+        sentence = ("The system cannot save drafts for approval because their folder cannot be written; an operator must "
+                    "create it with the records runner as owner.")
         got = self.lines(0)[7]
         self.assertIn("7. outputs: warn | %s (OUTPUTS_APPROVAL_QUEUE_UNWRITABLE)" % sentence, got)
         self.assertIn("%s (OUTPUTS_APPROVAL_QUEUE_UNWRITABLE): needs action, 1" % sentence, got)
@@ -331,7 +401,9 @@ class RunDetail(unittest.TestCase):
         status, html = self.get("?id=" + IDS[0])
         self.assertEqual(status, 200)
         self.assertIn("unavailable (reports_missing)", html)
-        self.assertNotIn("Previous (older)", html)
+        self.assertNotIn("Older run", html)
+        self.assertNotIn("unavailable (reports_missing)", visible_text(html))
+        self.assertIn("The update history could not be read, so this run cannot be shown.", html)
         self.path = str(self.target / "other.json")
         self.assertIn("not configured on this console", self.get("?id=" + IDS[0])[1])
 

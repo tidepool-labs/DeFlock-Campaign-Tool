@@ -7,7 +7,7 @@ from campaign_tool.records.outcomes.reading import BANNER
 from tests.records.test_admin_panel import Base, Http, RUN, AS_OF, tree_state
 
 # Pages already in the approved task shell (AGE-3184): grouped System menu, icon tabs. Each redesign adds its path.
-TASK_SHELL = ("/findings", "/board", "/findings/review", "/settings", "/calendar", "/changes", "/comparison", "/timeline")
+TASK_SHELL = ("/findings", "/board", "/findings/review", "/facts", "/ocr-review", "/runs", "/packets", "/drafts", "/settings", "/calendar", "/changes", "/comparison", "/timeline")
 
 
 class Markup(HTMLParser):
@@ -93,7 +93,12 @@ class LayoutTests(Base):
                         self.assertEqual(status, 200)
                         parsed = Markup(html)
                         self.assertEqual(parsed.links[0], '#content')  # the skip link comes first
-                        if path.startswith("/agency?") or path in TASK_SHELL:  # the task-shell pages (AGE-3184)
+                        # Any page that renders the task shell (its style is on the page) gets the task-shell checks, so
+                        # a redesign needs no TASK_SHELL edit; a listed page must keep the shell.
+                        task = layout.TASK_STYLE in html
+                        if path.startswith("/agency?") or path in TASK_SHELL:
+                            self.assertTrue(task)  # a redesigned page never falls back to the old shell
+                        if task:  # the task-shell pages (AGE-3184)
                             tabs = html.split('<nav aria-label="Sections" class="tabs">', 1)[1].split('</nav>', 1)[0]
                             primary, menu = tabs.split('<details class="more">')
                             self.assertEqual(Markup(primary).links, ["/", "/board", "/approve", "/findings"])
@@ -109,7 +114,8 @@ class LayoutTests(Base):
                         self.assertIn(BANNER, html)
                         active = {'/': '/', '/approve': '/approve', '/board': '/board', '/calendar': '/calendar',
                                   '/documents': '/documents', '/timeline': '/timeline', '/settings': '/settings', '/agency?agency=alpha-pd': '/board',
-                                  '/automation': '/automation', '/ocr-review': '/ocr-review', '/findings/review': '/findings'}
+                                  '/automation': '/automation', '/ocr-review': '/ocr-review', '/findings/review': '/findings',
+                                  '/packets': '/packets'}
                         current = active.get(path, path if path in registered else None)
                         self.assertEqual(parsed.current, [current] if current else [])
                         if path == '/':
