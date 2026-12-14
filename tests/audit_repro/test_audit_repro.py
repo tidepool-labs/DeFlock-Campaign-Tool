@@ -1,15 +1,14 @@
 """Audit reproductions (2026-10-22). Synthetic data only.
 
-Each test asserts the CORRECT behaviour. H1 (QuarantineOverreach) is always
-enabled after its fix; the other audit findings remain opt-in. Run all with:
+Each test asserts the CORRECT behaviour. H1 (QuarantineOverreach) and the IMAP
+TLS check (ImapTlsVerification) are always enabled after their fixes. The other
+three classes still fail on main and remain opt-in. Run all with:
 
     AUDIT_REPRO=1 python3 -B -m unittest tests.audit_repro.test_audit_repro -v
 """
 import argparse
 import io
-import json
 import os
-import pathlib
 import sqlite3
 import ssl
 import subprocess
@@ -24,9 +23,8 @@ ENABLED = os.environ.get("AUDIT_REPRO") == "1"
 REPO = Path(__file__).resolve().parents[2]
 
 
-@unittest.skipUnless(ENABLED, "set AUDIT_REPRO=1 to run audit reproductions")
 class ImapTlsVerification(unittest.TestCase):
-    """Critical: IMAP over TLS is opened without a verifying SSL context."""
+    """Critical: IMAP over TLS is opened without a verifying SSL context. Fixed; always enabled."""
 
     def test_imap_ssl_client_verifies_certificate(self):
         from campaign_tool.records.intake import imap_intake
