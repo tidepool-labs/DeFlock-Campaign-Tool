@@ -357,12 +357,11 @@ class ReadRegularTests(unittest.TestCase):
         self.assertEqual(len(mrp.read_regular(g, 1024)), 1024)
 
     def test_odd_paths_raise_only_oserror_or_valueerror(self):
-        for p in ("/", "", "/nonexistent/x", str(self.dir) + "/\x00bad", str(self.dir) + "/\ud800", "/" + "a/" * 5000 + "f"):
+        # None of these names a readable regular file, so each must be refused; a normal return would be bytes for a bad path.
+        for p in ("/", "", str(self.dir) + "/missing/x", str(self.dir) + "/\x00bad", str(self.dir) + "/\ud800", "/" + "a/" * 5000 + "f"):
             with self.subTest(p=p[:30]):
-                try:
+                with self.assertRaises((OSError, ValueError)):
                     mrp.read_regular(p, 10)
-                except (OSError, ValueError):
-                    pass
 
     def test_root_dir_swap_between_open_and_stat_is_detected(self):
         f = self.dir / "t"
