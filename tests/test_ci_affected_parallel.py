@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 import uuid
+import warnings
 
 from tools import ci_affected
 
@@ -23,6 +24,17 @@ BODIES = {
     # reached the child; under default filters it is ignored and the test passes.
     'leak': HEAD + '    def test_leak(self):\n        handle = open(__file__)\n        self.addCleanup(handle.close)\n'
             '        import warnings\n        warnings.warn(f"unclosed file {handle!r}", ResourceWarning)\n',
+    # Leaves an open file to its finalizer: the warning is raised there, where Python can only print it.
+    'drop': HEAD + '    def test_drop(self):\n        open(__file__)\n',
+    # The same inside a reference cycle with the collector off (run it in a child only): nothing finalizes the file
+    # before the verdict unless the runner collects.
+    'cycle': HEAD + '    def test_cycle(self):\n        gc.disable()\n        box = [open(__file__)]\n'
+             '        box.append(box)\n',
+    # Python 3.13 warns about this one; 3.12, the PR tier, cannot.
+    'sqlite': 'import sqlite3\n' + HEAD + '    def test_db(self):\n        sqlite3.connect(":memory:")\n',
+    # Another exception a finalizer cannot raise; not a leak.
+    'del': HEAD + '    def test_del(self):\n        class Loud:\n            def __del__(self):\n'
+           '                raise ValueError("not a leak")\n        Loud()\n',
     # Exits 0 silently, but only in a child given this synthetic package (never in the loading parent).
     'exit0': 'import os, sys\nif any(a.startswith(__name__.split(".")[0] + ".") for a in sys.argv):\n    os._exit(0)\n'
              + GREEN,
@@ -127,6 +139,47 @@ class ParallelShardTest(unittest.TestCase):
                 self.assertRegex(text, r'::error::chunk \d: ' + re.escape(rule))
                 if kind == 'leak':  # -W error::ResourceWarning reached the child
                     self.assertIn('ResourceWarning: unclosed file', text)
+
+    @contextlib.contextmanager
+    def flag(self, on):
+        """What starting Python with (or without) -W error::ResourceWarning sets up, for runs inside this interpreter."""
+        with mock.patch.object(sys, 'warnoptions', ['error::ResourceWarning'] if on else []), warnings.catch_warnings():
+            warnings.simplefilter('error' if on else 'default', ResourceWarning)
+            yield
+
+    def test_a_leak_left_to_a_finalizer_is_red_and_named(self):
+        # Contract: with ResourceWarning as an error, a leak whose warning is raised in a finalizer fails the run and
+        # is named: in a child chunk, in the in-process run and among the SERIAL modules. Bug caught: Python only
+        # prints such a warning ("Exception ignored in ..."), the test passed and the shard stayed green.
+        leak = 'ResourceWarning in a finalizer while ' + self.package + '.test_%d_drop.Case.test_drop ran: unclosed file'
+        code, text, summary = self.shard(['green', 'drop'], 2)
+        self.assertEqual((code, summary['expected'], summary['ran']), (1, 3, 3), text)
+        self.assertRegex(text, r'::error::chunk \d: exit 1, ok false; failed: ' + re.escape(leak % 1))
+        code, text, _ = self.shard(['green', 'cycle'], 2)  # finalized only by the collection that ends the run
+        self.assertEqual(code, 1, text)
+        self.assertRegex(text, r'::error::chunk \d: exit 1, ok false; failed: ResourceWarning in a finalizer while ')
+        with self.flag(True):
+            with ci_affected.finalizer_leaks() as enclosing:  # the run this test is itself part of on CI
+                code, text, _ = self.shard(['green', 'drop'], 1)
+            self.assertEqual((code, enclosing), (1, []), text)
+            self.assertIn('::error::' + leak % 1, text)
+            code, text, _ = self.shard(['drop', 'green'], 1)  # the other order: the leaking test is named, not the last
+            self.assertEqual(code, 1, text)
+            self.assertIn('::error::' + leak % 0, text)
+            with mock.patch.object(ci_affected, 'SERIAL', frozenset({f'{self.package}.test_2_drop'})):
+                code, text, summary = self.shard(['green', 'green', 'drop'], 4)
+            self.assertEqual((code, summary['ran']), (1, summary['expected']), text)
+            self.assertIn('::error::chunk 2: ' + leak % 2, text)
+        # Nearest allowed results. Without the flag the warning is no exception and the run passes as before.
+        with self.flag(False):
+            code, text, _ = self.shard(['green', 'drop'], 1)
+        self.assertEqual(code, 0, text)
+        self.assertNotIn('::error::', text)
+        # The warning only Python 3.13 and later raise is printed and does not fail: no PR check could have shown it.
+        code, text, _ = self.shard(['green', 'sqlite'], 2)
+        self.assertEqual((code, 'ResourceWarning: unclosed database' in text), (0, sys.version_info >= (3, 13)), text)
+        code, text, _ = self.shard(['green', 'del'], 2)  # any other exception in a finalizer is printed, as before
+        self.assertEqual((code, 'ValueError: not a leak' in text), (0, True), text)
 
     def test_skips_count_and_stay_green(self):
         code, text, summary = self.shard(['green', 'skip'], 2)
