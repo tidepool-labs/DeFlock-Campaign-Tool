@@ -249,6 +249,25 @@ class Calendar(unittest.TestCase):
         self.assertEqual(banned_words(html), [])
         self.assert_calendar_jumps(html)
 
+    def test_reminder_plan_that_fails_mid_read_is_shown_and_never_complete(self):
+        """RETURN #2280 at 3fde5c60: the follow-up projection staged a date, then raised; its source still said ok, so
+        the failure note sat in the folded Run details and the task box said "Nothing coming up"."""
+        model = self.model([])
+        model["followup"] = dict(model.get("followup") or {}, state="ok")
+
+        def fails_after_staging(model, today, add, notes):
+            add(TODAY + timedelta(days=3), "followup_draft_due", "alpha-pd", "ALPHA-PD", "R-1", "staged", "INFERRED",
+                "planner")
+            raise ValueError("register_invalid")
+        with mock.patch.object(cc, "_projection", fails_after_staging):
+            html = cc.render(model, TODAY, TODAY.replace(day=1))
+        shown = visible_text(html.split('class="run-details"', 1)[0])
+        self.assertIn("We could not load the reminder plans, so some dates may be missing.", shown)
+        self.assertIn("Nothing we could load No dates ahead among the ones we could load.", shown)
+        self.assertNotIn("Nothing coming up", html)
+        self.assertNotIn("Reminder draft due", shown)  # the half-read plan adds no date
+        self.assertEqual(banned_words(html), [])
+
     def model_ics(self, model):
         items = cc.entries(model, TODAY)
         text = cc.to_ics(items, NOW)
@@ -558,6 +577,9 @@ class Calendar(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertIn("stale source", items[0]["label"])
         self.assertIn("undated meetings skipped: 2 (meetings.json)", notes)
+        # RETURN #2280: skipped undated meetings are said up front, not only in the collapsed Run details
+        shown = visible_text(cc.render(model, TODAY, TODAY.replace(day=1)).split('class="run-details"', 1)[0])
+        self.assertIn("2 meetings have no date, so they are not on this calendar. Check the official agenda.", shown)
         self.assertEqual(cc.to_ics(items, NOW).count("BEGIN:VEVENT"), 1)
         self.assertEqual(len(cc.entries(model, TODAY, since=date(2026, 11, 1))), 2)
 
