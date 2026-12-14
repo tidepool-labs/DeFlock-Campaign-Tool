@@ -1,4 +1,6 @@
 """The read-only decisions list joins synthetic journal entries to one admitted export."""
+import ast
+import inspect
 import io
 import json
 import re
@@ -7,7 +9,7 @@ from datetime import datetime
 from unittest import mock
 
 from campaign_tool.records import console_journal as journal, console_page_decisions as decisions_page, console_pages, console_snapshot
-from campaign_tool.records import console_layout as layout
+from campaign_tool.records import approval_queue as aq, console_apply, console_layout as layout
 from tests.records.test_console_copy import banned_words
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_journal import Journal, set_manifest
@@ -42,7 +44,7 @@ class DecisionHistory(Journal):
         at = f"2026-07-14T06:{minute:02d}:00Z"
         with mock.patch.object(journal, "datetime", wraps=datetime) as clock:
             clock.now.return_value = datetime.fromisoformat(at)
-            return journal.append(str(self.j), pin, "actor-sentinel", "/route-sentinel", action,
+            return journal.append(str(self.j), pin, fields.pop("actor", "actor-sentinel"), "/route-sentinel", action,
                                   target if target is not None else self.pending_id, fields.pop("revision", 7),
                                   fields.pop("value", "body-signature-sentinel"), **fields)
 
@@ -148,10 +150,60 @@ class DecisionHistory(Journal):
                 path.write_text(json.dumps({**manifest, **claims}))
                 page = self.get("/decisions")
                 newer, older = rows(page)
-                self.assertIn(line("Unknown action", "Unknown item", WAITING), newer)
+                self.assertIn(line("A decision this page cannot name yet", "No page to open", WAITING), newer)
                 self.assertIn(line("Reject draft", "Draft", "Not known yet"), older)  # an unsafe target gets no link
                 self.assertNotIn("sentinel", page)
                 self.assertNotIn("unsafe-target", page)
+
+    def test_every_action_the_records_update_applies_has_plain_words(self):
+        # Live 12-14: 20 of the journal's decisions read "Unknown action / Unknown item". In the code, the only applied
+        # actions without words were an edited-then-approved draft and the computer's scanned-page fix. Every action
+        # console_apply._apply dispatches, plus the two
+        # applied elsewhere (finding review, hidden-text sign-off), must have words here.
+        tree = ast.parse(inspect.getsource(console_apply._apply))
+        names = {"PHONE_APPROVE": console_apply.PHONE_APPROVE, "OCR_CORRECT": console_apply.OCR_CORRECT,
+                 "TIE_BATCH": aq.TIE_BATCH, "LINE_APPROVAL_ACTION": journal.LINE_APPROVAL_ACTION}
+        dispatched = set(console_apply.OCR_ACTIONS)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Compare) and isinstance(node.left, ast.Name) and node.left.id == "action":
+                for side in node.comparators:
+                    for value in (side.elts if isinstance(side, ast.Tuple) else [side]):
+                        if isinstance(value, ast.Constant):
+                            dispatched.add(value.value)
+                        elif isinstance(value, (ast.Name, ast.Attribute)):
+                            name = value.id if isinstance(value, ast.Name) else value.attr
+                            if name != "OCR_ACTIONS":
+                                dispatched.add(names[name])
+        self.assertGreaterEqual(len(dispatched), 16)
+        actions = dispatched | set(journal.FINDING_ACTIONS) | {journal.REDACTION_ACTION}
+        self.assertEqual(sorted(actions - set(decisions_page.ACTIONS)), [])
+        for action in sorted(actions):
+            with self.subTest(action=action):
+                self.assertEqual(banned_words(decisions_page.ACTIONS[action][0]), [])
+
+    def test_edited_approval_and_the_computers_page_fixes_are_named(self):
+        edited = self.record("edit_click_approve", 0)
+        self.record("ocr_correct", 1, actor="model:corrector-sentinel/pages")
+        self.record("ocr_confirm", 2, actor="model:checker-sentinel/pages")
+        self.record("ocr_confirm", 3)  # G's own confirm keeps G's words
+        self.make_export(mutate=set_manifest(exported_at=CUTOFF, apply_outcomes={edited: refusal("STALE_REVISION")}))
+        self.up()
+        page = self.get("/decisions")
+        expected = [("Confirm a scanned page", '<a href="/ocr-review">Scanned page</a>', WAITING),
+                    ("The computer confirmed a scanned page", '<a href="/ocr-review">Scanned page</a>', WAITING),
+                    ("The computer corrected a scanned page", '<a href="/ocr-review">Scanned page</a>', WAITING),
+                    ("Edit and approve draft", '<a href="/review?id=%s">Draft</a>' % self.pending_id,
+                     "Refused. The item changed after you decided.")]
+        self.assertEqual(len(rows(page)), len(expected))
+        for row, (what, item, outcome) in zip(rows(page), expected):
+            with self.subTest(what=what):
+                self.assertIn(line(what, item, outcome, "refused" if outcome.startswith("Refused") else "outcome"), row)
+        self.assertEqual(task(page), [(
+            "Needs you", "Edit and approve draft: not applied. The item changed after you decided. Decide again if you "
+                         "still want it.", '<a class="task-primary" href="/review?id=%s">Open the draft</a>' % self.pending_id)])
+        self.assertNotIn("Unknown", page)
+        self.assertNotIn("sentinel", page)
+        self.assertEqual(banned_words(page), [])
 
     def test_request_keeps_its_pin_when_current_swaps(self):
         ident = self.record("edit", 0)

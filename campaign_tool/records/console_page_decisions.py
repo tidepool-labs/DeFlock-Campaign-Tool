@@ -35,6 +35,7 @@ ACTIONS = {
     "phone_approve": ("Approve draft (phone)", "Draft", "/review"),
     "reject": ("Reject draft", "Draft", "/review"),
     "edit": ("Edit draft", "Draft", "/review"),
+    "edit_click_approve": ("Edit and approve draft", "Draft", "/review"),
     "packet_approve": ("Approve packet", "Packet", "/packets"),
     "packet_reject": ("Reject packet", "Packet", "/packets"),
     "finding_approve": ("Approve finding", "Finding review", "/findings/review"),
@@ -47,8 +48,14 @@ ACTIONS = {
     aq.TIE_BATCH: ("Match emails to requests (all at once)", "Emails", "/board"),
     "ocr_confirm": ("Confirm a scanned page", "Scanned page", "/ocr-review"),
     "ocr_reject": ("Reject a scanned page", "Scanned page", "/ocr-review"),
+    "ocr_correct": ("Correct a scanned page", "Scanned page", "/ocr-review"),
     console_journal.REDACTION_ACTION: ("Sign off on hidden text", "Hidden text", "/redactions"),
 }
+# An action this page has no words for yet: never shown by its code (the journal's action is not echoed).
+UNNAMED = ("A decision this page cannot name yet", "No page to open", None)
+# The OCR model check journals its confirm/correct under a "model:" actor (ocr_model_check): G did not make these.
+COMPUTER_WORDS = {"ocr_confirm": "The computer confirmed a scanned page",
+                  "ocr_correct": "The computer corrected a scanned page"}
 # A model LINK verdict is only a suggestion until its applied receipt (RETURN #2287); the matched words need that receipt.
 MODEL_WORDS = {"LINK": "The computer suggested a request for an email",
                "NONE": "The computer found no request for an email"}
@@ -130,7 +137,9 @@ def _item(entry):
         return (MODEL_WORDS.get(verdict, "The computer checked an email"), "Email", None,
                 "Model verdict: %s (recorded actor/job: %s)" % (verdict, entry["actor"]), "Email")
     action = entry.get("action")
-    label, kind, link = ACTIONS.get(action if isinstance(action, str) else "", ("Unknown action", "Unknown item", None))
+    label, kind, link = ACTIONS.get(action if isinstance(action, str) else "", UNNAMED)
+    if str(entry.get("actor", "")).startswith("model:") and action in COMPUTER_WORDS:
+        label = COMPUTER_WORDS[action]
     if link == "/review":
         target = entry.get("target_id")
         link = link + "?" + urlencode({"id": target}) if _entry_id(target) else None
