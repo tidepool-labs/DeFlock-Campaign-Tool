@@ -13,7 +13,7 @@ from campaign_tool.records.outcomes import comparison as cmp
 from tests.records.test_console_copy import banned_words
 from tests.records.test_console_runs import fetch
 from tests.records.test_console_snapshot import RUN, Panel
-from tests.records.test_outcome_comparison import fixture
+from tests.records.test_outcome_comparison import fixture, request_row
 
 ALLOW = {  # internal CPRA ValueError literals; public output collapses them to receipt_calendar_extension_or_determination_unresolved
     "receipt_or_calendar_unresolved", "calendar_coverage_or_request_date_unresolved", "holiday_calendar_unresolved",
@@ -71,9 +71,9 @@ class Comparison(Panel):
         self.assertIn('<a class="task-primary" href="/comparison?status=gap">See the gaps</a>', html)
         mesa = html[html.index("<h2>Synthetic mesa pd</h2>"):html.index("<h2>Synthetic harbor pd</h2>")]
         self.assertLess(mesa.index("Gap found"), mesa.index("Not known"))  # a gap is listed before the unknowns
-        self.assertIn("CPRA response deadline (one of their requests)", html)
+        self.assertIn("Answer to a records request on time (one of their requests)", html)
         self.assertIn("<p>Request reference synthetic-request-77</p>", html)  # the code, in Technical details only
-        self.assertIn("CPRA response deadline (no request recorded)", html)
+        self.assertIn("Answer to a records request on time (no request recorded)", html)
         self.assertIn("What they do matches what their own policy requires.", html)
         self.assertIn("(their own policy): <strong", html)
         self.assertEqual(html.count(page.REVIEW), 31)
@@ -97,9 +97,88 @@ class Comparison(Panel):
                "reason": "supplied_policy_should_discrepancy", "evidence": [], "observed": None,
                "citation": {"label": "Civ. Code 1798.90.51", "url": "https://example.invalid/"}}
         html = page._row(row)
-        self.assertIn("<summary>Retention practice (their own policy): <strong class=\"st-gap\">Gap found</strong>", html)
+        self.assertIn("<summary>How long they really keep data (their own policy): <strong class=\"st-gap\">Gap found</strong>",
+                      html)
         self.assertIn("Their policy recommends it; it does not require it.", html)
         self.assertNotIn("(their own policy)", page._row(dict(row, reason="documentary_criterion_discrepancy")))
+
+    def test_every_check_has_a_plain_name_and_rule_and_keeps_the_rule_as_written(self):
+        # AGE-3184 live 12-14: "The rule: Reconcile cited actual disclosures (not configured network access) to operative
+        # policy recipient..." on all 212 rows. Every row the real writer makes gets a plain name and rule; the rule as
+        # written stays whole in Technical details. Fails if a field is missing words or the written rule is lost.
+        report = doc()
+        fields = {r["field"] for r in report["rows"]}
+        self.assertLessEqual(set(cmp.CRITERIA) | {"cpra_response_deadline"}, fields)
+        self.assertEqual(set(page.FIELDS), set(page.RULES))
+        unmapped = [r for r in report["rows"] if r["reason"] == "unmapped_fact_sheet_field"]
+        self.assertTrue(unmapped)  # the fixture's extra fact-sheet field (no rule to compare it with)
+        for r in report["rows"]:
+            with self.subTest(field=r["field"], agency=r["agency_id"]):
+                html = page._row(r)
+                summary = html[:html.index("</summary>")]
+                self.assertIn(page.FIELDS.get(r["field"]) or layout.words(r["field"]), summary)
+                rule = page.UNMAPPED[1] if r in unmapped else page.RULES[r["field"]]
+                self.assertIn("<p><strong>The rule:</strong> %s</p>" % rule, html)
+                tech = html[html.index('<details class="tech">'):]
+                self.assertIn("<p>The rule as written: %s</p>" % layout.esc(r["expected"]), tech)
+                self.assertNotIn(layout.esc(r["expected"]), html[:html.index('<details class="tech">')])
+                self.assertEqual(banned_words(html), [])
+
+    def test_a_rule_worded_differently_is_shown_as_written(self):
+        # An older or edited comparison file whose rule wording is not the one the plain words were written for keeps
+        # its own words (one row changed, its neighbour unchanged, in both orders).
+        rows = [r for r in doc()["rows"] if r["field"] in ("sharing_practice", "custodian")][:2]
+        changed = dict(rows[0], expected=rows[0]["expected"] + " Older wording.")
+        for pair in ((changed, rows[1]), (rows[1], changed)):
+            html = "".join(map(page._row, pair))
+            self.assertEqual(html.count("The rule as written:"), 1)
+            self.assertIn("<p><strong>The rule:</strong> %s</p>" % layout.esc(changed["expected"]), html)
+            self.assertIn("<p><strong>The rule:</strong> %s</p>" % page.RULES[rows[1]["field"]], html)
+
+    def test_plain_rules_are_bound_to_the_wording_they_were_written_for(self):
+        # Terra RETURN on #2359: the guard compared a row with the live writer, so a reworded writer criterion and its
+        # new report both matched and the old plain rule was shown for a different rule. Each plain rule is now tied
+        # to a fixed copy of its wording. (1) Today's writer matches every fixed copy; if this fails, the writer
+        # reworded a rule: write new plain words for it. (2) A reworded writer criterion is shown as written.
+        self.assertEqual(set(page.WRITTEN), set(page.RULES))
+        for r in doc()["rows"]:
+            if r["field"] in page.WRITTEN:
+                self.assertEqual(r["expected"], page.WRITTEN[r["field"]], r["field"])
+        section, _, predicates = cmp.CRITERIA["custodian"]
+        with mock.patch.dict(cmp.CRITERIA, {"custodian": (section, "Policy names a new kind of owner.", predicates)}):
+            rows = [r for r in doc()["rows"] if r["field"] in ("custodian", "safeguards")]
+        for r in rows:
+            html = page._row(r)
+            if r["field"] == "custodian":
+                self.assertIn("<p><strong>The rule:</strong> Policy names a new kind of owner.</p>", html)
+                self.assertNotIn(page.RULES["custodian"], html)
+                self.assertNotIn("The rule as written:", html)
+            else:
+                self.assertIn("<p><strong>The rule:</strong> %s</p>" % page.RULES["safeguards"], html)
+
+    def test_the_deadline_rule_says_a_weekend_due_date_moves_to_the_next_working_day(self):
+        # Terra RETURN on #2359: received on a Wednesday, the tenth day is a Saturday; the writer moves it to Monday and
+        # a Monday answer matches. The plain rule must say so, not promise an answer by the Saturday.
+        request = fixture()[0]["requests"][0]
+        request.update(received_on="2026-04-08", determination_on="2026-04-20")
+        row = request_row(request)
+        self.assertEqual((row["due_on"], row["status"]), ("2026-04-20", "meets"))
+        html = page._row(row)
+        rule = re.search(r"<p><strong>The rule:</strong> (.*?)</p>", html).group(1)
+        self.assertEqual(rule, page.RULES["cpra_response_deadline"])
+        self.assertIn("When a due date falls on a weekend or holiday, it moves to the next working day.", rule)
+        self.assertIn('class="st-meets"', html)
+        self.assertEqual(banned_words(html[:html.index('<details class="tech">')]), [])
+
+    def test_no_gaps_found_only_when_something_was_checked(self):
+        # All unknown with facts supplied: still "Nothing checked yet", with no reason claimed; one match: "No gaps found".
+        unknown = {"a": {"gap": 0, "meets": 0, "unknown": 3}}
+        self.assertEqual(page._task(unknown, ["a"], None, None),
+                         '<section class="task"><h2>Nothing checked yet</h2><p>None of the 3 checks could be made yet.</p>'
+                         '</section>')
+        one = {"a": {"gap": 0, "meets": 1, "unknown": 2}}
+        self.assertIn("<h2>No gaps found</h2><p>1 check matches, 2 are not known yet.</p>",
+                      page._task(one, ["a"], None, None, True))
 
     # Owner: the missing-input case. Fails if a writer-shaped fact_sheets_missing artifact is shown as empty/unavailable,
     # or a missing artifact is shown as a table.
@@ -107,9 +186,12 @@ class Comparison(Panel):
         self.put(doc([{"agency_id": "a-one"}, {"agency_id": "a-two", "requests": [{"request_id": "r1"}]}], "fact_sheets_missing"))
         html = self.live_get("/comparison")
         self.assertIn(page.NO_INPUT, html)
-        self.assertIn('<p role="status">No checked agency facts were supplied yet, so every check shows as not known.</p>', html)
+        # Nothing could be checked: never "No gaps found" over an all-unknown list, and the reason is said once, in the box.
+        self.assertIn("<h2>Nothing checked yet</h2><p>None of the 30 checks could be made yet, because no checked agency "
+                      "facts were supplied.</p>", html)
+        self.assertNotIn("No gaps found", html)
+        self.assertNotIn('<p role="status">No checked agency facts', html)
         self.assertIn(">A two</a>: 0 gaps, 0 matching, 15 not known</li>", flat(html))
-        self.assertIn("<h2>No gaps found</h2><p>0 checks match, 30 are not known yet.</p>", html)
         self.assertNotIn("Fact sheets were supplied", html)
         (self.live / "run-outputs" / RUN / "comparison.json").unlink()
         missing = self.live_get("/comparison")
