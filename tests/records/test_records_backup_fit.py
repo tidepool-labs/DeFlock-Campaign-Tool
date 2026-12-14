@@ -81,7 +81,7 @@ class BackupFit(unittest.TestCase):
         message.write_bytes(synthetic_email())
         assert e2e_proof.replay(message, base / "out", base / "campaign")["result"] == "PASS"
         project = base / "out" / "replay" / "project"
-        with sqlite3.connect(project / "processing-v1" / "ledger.sqlite") as con:  # what a polled mailbox adds
+        with closing(sqlite3.connect(project / "processing-v1" / "ledger.sqlite")) as con, con:  # what a polled mailbox adds
             con.executescript(imap_intake.CHECKPOINTS_SQL)
             con.execute("INSERT INTO mail_checkpoints VALUES('local','inbox',1,7,NULL,'2026-11-01T00:00:00+00:00')")
         con.close()

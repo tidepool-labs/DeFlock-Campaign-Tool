@@ -3,6 +3,7 @@
 Synthetic throughout (temporary project, stand-in SSH verifier, real publish API). Each test names the bug it catches.
 """
 from datetime import datetime, timezone
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -62,7 +63,7 @@ class PacketStagingTests(unittest.TestCase):
         return got["id"]
 
     def proposals(self):
-        with sqlite3.connect(self.root / "ledger.sqlite") as con:
+        with closing(sqlite3.connect(self.root / "ledger.sqlite")) as con, con:
             return con.execute("SELECT id,owner_approval FROM proposals").fetchall()
 
     def test_signed_finding_is_staged_and_counts_for_stage_17(self):

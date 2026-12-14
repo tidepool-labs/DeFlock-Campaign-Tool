@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -129,7 +130,7 @@ class StatusListTests(unittest.TestCase):
         self.ingest("bell\x07name\nline.txt", FILE_A, "source-one")
         self.assertEqual(self.listing()["receipts"][0]["original_name"], "bell?name?line.txt")
         # Real file names stop at 255 bytes, so a longer stored name is set directly in the synthetic ledger.
-        with sqlite3.connect(self.ledger) as db:
+        with closing(sqlite3.connect(self.ledger)) as db, db:
             db.execute("UPDATE receipts SET original_name = ?", ("\x1b[31m" + "n" * 300,))
         db.close()
         name = self.listing()["receipts"][0]["original_name"]
@@ -402,7 +403,7 @@ class StatusListTests(unittest.TestCase):
     def test_since_offsets_filter_inclusively_without_wall_clock_dependency(self):
         self.populate()
         fixed = ["2026-12-31T23:59:59.999999+00:00", "2027-01-01T00:00:00+00:00", "2027-01-01T00:00:00.000001+00:00"]
-        with sqlite3.connect(self.ledger) as db:
+        with closing(sqlite3.connect(self.ledger)) as db, db:
             for name, stamp in zip(("a.txt", "b.txt", "a-again.txt"), fixed):
                 db.execute("UPDATE receipts SET received_at = ? WHERE original_name = ?", (stamp, name))
         db.close()

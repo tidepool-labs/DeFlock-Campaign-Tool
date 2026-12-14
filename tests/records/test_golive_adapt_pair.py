@@ -1,3 +1,4 @@
+import gc
 import hashlib
 import io
 import json
@@ -107,6 +108,11 @@ class PairRecordTests(unittest.TestCase):
 
 class PairCLITests(unittest.TestCase):
     def invoke(self, path, *args):
+        # Collect garbage left by earlier tests in this process first. On Python 3.13 an unclosed sqlite3
+        # connection warns when it is collected, and an automatic collection inside the capture below would put
+        # that unrelated text in the captured stderr (main 3f268856: test_c3_bad_files_are_refused_without_echo
+        # in full 3.13, shard 2).
+        gc.collect()
         out, err = io.StringIO(), io.StringIO()
 
         class Clock(datetime):
