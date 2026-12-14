@@ -5,9 +5,12 @@ from . import ask_ledger as ledger
 
 LINE = re.compile(r"^- \[VENDOR\] `([a-z0-9-]+)` (.*)$", re.M)
 # Same vocabulary as the retention table (agency_retention.ENUMS["vendor"]).
-NAMES = {"flock": r"flock(?:\s+safety)?", "motorola-vigilant": r"motorola(?:\s+solutions)?|vigilant(?:\s+solutions)?",
-         "axon": r"axon"}
+NAMES = {"flock": r"flock(?:\s+safety)?",
+         "motorola-vigilant": r"motorola(?:\s+solutions)?|vigilant(?:\s+solutions)?|(?-i:LEARN)", "axon": r"axon"}
 KNOWN = {key: re.compile(rf"\b(?:{words})\b", re.I) for key, words in NAMES.items()}
+# Other systems seen in public sources. A letter may name one only after an `other` line records it for the office.
+UNLISTED = re.compile(r"\b(?:verkada|genetec(?:\s+autovu)?|autovu|neology|elsag|rekor|omniq|epic\s+io"
+                      r"|thomson\s+reuters|(?-i:PIPS|CLEAR\s+LPR))\b", re.I)
 # A letter that describes the cameras or their data has to identify the right system.
 SYSTEM = re.compile(r"\b(?:alprs?|lprs?|license[- ]plates?|plate[- ]read(?:ers?|ing)|plate[- ]recognition|cameras?)\b",
                     re.I)
@@ -57,20 +60,18 @@ def _pattern(entry):
 def misnamed(page, key, body):
     """Vendors the letter names that our records do not show for the office, including an office with none.
 
-    A name recorded only for another office counts too, unless that mention is part of this office's own name.
+    A name recorded only for another office, or an unlisted system, counts too, unless that mention is part of this
+    office's own name.
     """
     vendors = page.get("vendors", {})
     own = vendors.get(key, ())
     recorded = {e["vendor"] for e in own}
     wrong = {m.group(0) for vendor, rx in KNOWN.items() if vendor not in recorded and (m := rx.search(body))}
     mine = [m.span() for e in own if e["vendor"] != "unknown" for m in _pattern(e).finditer(body)]
-    for office, entries in vendors.items():
-        for e in entries:
-            if office != key and e["vendor"] == "other":
-                m = next((m for m in _pattern(e).finditer(body)
-                          if not any(s < m.end() and m.start() < t for s, t in mine)), None)
-                if m:
-                    wrong.add(m.group(0))
+    others = [_pattern(e) for office, entries in vendors.items() if office != key for e in entries
+              if e["vendor"] == "other"]
+    for rx in (*others, UNLISTED):
+        wrong.update(m.group(0) for m in rx.finditer(body) if not any(s < m.end() and m.start() < t for s, t in mine))
     return sorted(wrong)
 
 
