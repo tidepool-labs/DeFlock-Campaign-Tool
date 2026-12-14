@@ -238,10 +238,12 @@ class Pipeline:
         preserved, replayed, failures = [], [], []
         try:
             for path in files:
-                with intake_folder.secure_open(path) as stream:
-                    raw = stream.read(64*1024**2 + 1)
-                uid = eml_export.local_uid(sha(raw))
                 try:
+                    # The read is inside the guard: a file that cannot be opened (a symbolic link, a file removed
+                    # or made unreadable after the listing) is one recorded failure, not the end of the run.
+                    with intake_folder.secure_open(path) as stream:
+                        raw = stream.read(64*1024**2 + 1)
+                    uid = eml_export.local_uid(sha(raw))
                     receipt = eml_export.export_message(raw, mail_root=self.root.sub("mail"), account=self.account,
                                                         mailbox="inbox", uidvalidity=1, uid=uid,
                                                         original_format=path.suffix.lower()[1:])
@@ -412,7 +414,7 @@ class Pipeline:
                     break
                 try:
                     result = getattr(self, "stage_" + name)(subject, stage)
-                except Exception as error:
+                except Exception:
                     outcome["stages"][name] = "error:stage_failed"
                     break
                 outcome["stages"][name] = result.get("status", "pending")

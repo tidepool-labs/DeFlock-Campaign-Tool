@@ -1,8 +1,9 @@
 """Audit reproductions (2026-10-22). Synthetic data only.
 
-Each test asserts the CORRECT behaviour. H1 (QuarantineOverreach) and the IMAP
-TLS check (ImapTlsVerification) are always enabled after their fixes. The other
-three classes still fail on main and remain opt-in. Run all with:
+Each test asserts the CORRECT behaviour. H1 (QuarantineOverreach), the IMAP
+TLS check (ImapTlsVerification) and the inbox link (InboxSymlinkAbortsRun) are
+always enabled after their fixes. The other two classes still fail on main and
+remain opt-in. Run all with:
 
     AUDIT_REPRO=1 python3 -B -m unittest tests.audit_repro.test_audit_repro -v
 """
@@ -102,9 +103,8 @@ class VisionOutputAcceptedAsText(unittest.TestCase):
         self.assertNotEqual(rec["status"], "ocr_complete")
 
 
-@unittest.skipUnless(ENABLED, "set AUDIT_REPRO=1 to run audit reproductions")
 class InboxSymlinkAbortsRun(unittest.TestCase):
-    """Medium: one symlinked .eml aborts the whole manual inbox ingest."""
+    """Medium: one symlinked .eml aborts the whole manual inbox ingest. Fixed; always enabled."""
 
     def test_symlink_is_recorded_as_failure_not_raised(self):
         from campaign_tool.records import run as R
@@ -115,9 +115,17 @@ class InboxSymlinkAbortsRun(unittest.TestCase):
             (inbox / "a.eml").write_bytes(eml)
             (tmp / "elsewhere.eml").write_bytes(eml.replace(b"hello", b"other"))
             os.symlink(tmp / "elsewhere.eml", inbox / "b_link.eml")
-            report = R.Pipeline(tmp / "root").ingest_inbox(inbox)
-            self.assertEqual([f["file"] for f in report["failures"]], ["b_link.eml"])
-            self.assertEqual(len(report["preserved"]), 1)
+            # Sorted after the link: the message behind the failure must still be preserved.
+            (inbox / "c.eml").write_bytes(eml.replace(b"hello", b"third").replace(b"<x@", b"<y@"))
+            pipeline = R.Pipeline(tmp / "root")
+            report = pipeline.ingest_inbox(inbox)
+            self.assertEqual(report["failures"],
+                             [{"file": "b_link.eml", "error": "OSError", "detail": "fetch_or_preserve_failed"}])
+            self.assertEqual([entry["file"] for entry in report["preserved"]], ["a.eml", "c.eml"])
+            self.assertEqual(report["messages"], 3)
+            runs = pipeline._query("SELECT status, ended_at FROM runs WHERE run_id=?", ("mail-" + pipeline.run_id,))
+            self.assertEqual([row["status"] for row in runs], ["completed_with_gaps"])
+            self.assertIsNotNone(runs[0]["ended_at"])
 
 
 @unittest.skipUnless(ENABLED, "set AUDIT_REPRO=1 to run audit reproductions")
