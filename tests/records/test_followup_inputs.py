@@ -33,7 +33,8 @@ elif what == "queue":
 elif what == "console":
     from campaign_tool.records import console_settings
     page = console_settings.render(root)
-    print(json.dumps(["settings file invalid: all reminders off" in page, page.count("<td>draft</td>")]))
+    print(json.dumps(["The reminder settings could not be read, so all reminders are off." in page,
+                      page.count("Drafts a reminder")]))
 else:
     try:
         print(json.dumps(fc.read_register(root, "run-1")))
