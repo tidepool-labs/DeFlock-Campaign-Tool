@@ -45,7 +45,7 @@ def _received(value):
 
 
 def _ledger_pages(project, digest):
-    """Use only page metadata, never the current extraction's evidence files."""
+    """Use only page metadata, never the current extraction's evidence files. None: the page list could not be read."""
     path = Path(project) / "processing-v1" / "ledger.sqlite"
     try:
         if not path.is_symlink() and not path.parent.is_symlink():
@@ -54,7 +54,7 @@ def _ledger_pages(project, digest):
                                   "FROM page_state WHERE original_sha256=? ORDER BY page_no", (digest,)).fetchall()
     except (OSError, sqlite3.Error, LedgerBusy):
         pass
-    return []
+    return None  # RETURN #2297: an unreadable page list is not an empty one
 
 
 def _ocr_text(method, status, reason):
@@ -89,11 +89,14 @@ def _ocr(options, digest, pages, state):
             doc = source.ocr_pages()
         elif pages:
             doc = _live_ocr_rows(options["project"], digest, pages)
+        elif pages is None or state in ("ocr_unreviewed", "ocr_flagged"):
+            # RETURN #2297: a scanned document whose page list is unreadable or missing may still have pages to check.
+            return None, UNREADABLE
         else:
             return None, ""
     except (console_ocr.OcrPagesError, OSError, ValueError, TypeError, KeyError):
         return None, UNREADABLE  # RETURN #2297: an unreadable review source is not an empty one
-    methods = {row[0]: row[1:4] for row in pages}
+    methods = {row[0]: row[1:4] for row in pages or ()}
     flagged = {}
     for row in doc["rows"]:
         if not isinstance(row, dict) or row.get("original_sha256") != digest:
@@ -271,7 +274,7 @@ def _render(options, model, digest, items, analysis):
     ocr, note = _ocr(options, digest, pages, state)
     route = TEXT_ROUTES.get(state or "")
     if route is None:
-        if ocr or any(_ocr_text(method, status, reason) for _, method, status, reason, *_ in pages):
+        if ocr or any(_ocr_text(method, status, reason) for _, method, status, reason, *_ in pages or ()):
             route = "OCR"
         elif state == "text_reviewed" and pages and all(method in NATIVE_METHODS and status == "ok"
                                                        for _, method, status, *_ in pages):
@@ -287,7 +290,7 @@ def _render(options, model, digest, items, analysis):
     for fields in metadata:
         tech.append("<dl>" + "".join(f"<dt>{name}</dt><dd>{console_layout.esc(value)}</dd>"
                                      for name, value in zip(("Agency", "Request", "Received (Pacific)", "Kind"), fields)) + "</dl>")
-    tech.append(f'<dl><dt>Pages</dt><dd>{len(pages) or "Unknown"}</dd><dt>Text route</dt><dd>{route}</dd></dl>')
+    tech.append(f'<dl><dt>Pages</dt><dd>{len(pages or ()) or "Unknown"}</dd><dt>Text route</dt><dd>{route}</dd></dl>')
     tech.append(_section("Flagged OCR pages", ("Page", "OCR confidence", "Review"), ocr, "No flagged OCR pages shown."))
     if note:
         tech.append(f"<p>{note}</p>")
