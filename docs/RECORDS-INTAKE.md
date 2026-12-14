@@ -236,6 +236,16 @@ Neither failure establishes that an earlier child is absent. The prior
 attempt and its files remain in history. Use the existing `--retry` option
 after correcting a file problem. Previously completed work needs no replay.
 
+Native extraction now checks the same original identifier, member sizes and
+hashes, and artifact hashes before accepting a result. It parses the verified
+units once and checks their count. Image and MSG decoders write only a units
+file alongside the digest. Other formats also require the text projection.
+For image OCR, the parent checks the original and derived identifiers before
+storing the verified PDF bytes or starting OCR. A mismatch leaves the new
+result blocked with `invalid_or_bounded_parser_output` and no accepted units,
+pages or child references. A failed decoder keeps its issue and releases no
+early units or children. Prior receipts and review status stay unchanged.
+
 Current main's site shell, map controller and agency cards are preserved. Its
 shell CI installs optional records test dependencies only on disposable runners.
 No canonical ledger, host packages, schedule or production site is changed.

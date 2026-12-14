@@ -7,7 +7,7 @@ from campaign_tool.records.outcomes.reading import BANNER
 from tests.records.test_admin_panel import Base, Http, RUN, AS_OF, tree_state
 
 # Pages already in the approved task shell (AGE-3184): grouped System menu, icon tabs. Each redesign adds its path.
-TASK_SHELL = ("/findings", "/board", "/findings/review", "/settings")
+TASK_SHELL = ("/findings", "/board", "/findings/review", "/facts", "/ocr-review", "/settings")
 
 
 class Markup(HTMLParser):

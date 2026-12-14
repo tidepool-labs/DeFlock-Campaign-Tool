@@ -109,7 +109,7 @@ class PlainWords(unittest.TestCase):
             unmatched.append_link(project, "11" * 32, "alpha-pd", "L-R-1", "t")
             (status, page), = served(project, ["/agency?agency=alpha-pd"]).values()
         self.assertEqual(status, 200)
-        for shown in ("<th>The law they cited (we have not checked it)</th>", "<td>Order form, page 2</td>",
+        for shown in ("<th>The law they cited (we have not checked it)</th>", '<td><a href="/document?id=aaaaaaaaaaaa">Order form, page 2</a></td>',
                       ">Wrong request</button>", "Email 1 is on request L-R-1."):
             self.assertIn(shown, page)
         self.assertIn("11" * 6, page)  # the fingerprint is kept for checking, in the technical box only

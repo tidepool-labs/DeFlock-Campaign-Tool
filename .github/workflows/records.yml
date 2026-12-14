@@ -16,7 +16,9 @@ permissions:
   contents: read
 jobs:
   affected:
-    # Only the merge clock; the full source set runs separately below.
+    # The full job below runs on every event this job runs on, on the same commit, Python and requirements, and the
+    # offline roll-up requires both. --skip-full-tier leaves that job's modules to it: these five required checks run
+    # the selected modules only this tier owns on a PR, and a shard with none runs the smoke contract.
     if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
     runs-on: ubuntu-latest
     # Shards 2/3 run up to ~10 min; 20 leaves headroom (AUD-DF3, 2026-10-31).
@@ -38,12 +40,14 @@ jobs:
       - name: Changed-area source tests (disjoint shards)
         env:
           TMPDIR: /var/tmp
-        run: python -B -W error::ResourceWarning tools/ci_affected.py --tier pr --shard ${{ matrix.shard }} --shards 5 --jobs 2
+        run: python -B -W error::ResourceWarning tools/ci_affected.py --tier pr --skip-full-tier --shard ${{ matrix.shard }} --shards 5 --jobs 2
   full:
     # R12.2 / HOSTED-DIET-DFPY (t_afa433cb): all full shards run on 3.12 on PRs, and on 3.11–3.13 otherwise.
     # One 4-CPU job ran 20-35 min and hit the old 35-minute offline timeout on slow runners
     # (main runs 43768448222, 43769348646, 43772136816: 'cancelled').
     # Run 44824557926: shard 1 hit 35:00 with ran == expected because stale weights unbalanced the shards.
+    # AGE-4166: five shards (was three). A PR waits for the slowest one, and a shard's setup costs about 15 s.
+    # The matrix below and --shards must name the same count: a shard index the matrix omits never runs.
     if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -52,7 +56,7 @@ jobs:
       max-parallel: 6
       matrix:
         python: ${{ fromJSON(github.event_name == 'pull_request' && '["3.12"]' || '["3.11","3.12","3.13"]') }}
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -64,7 +68,7 @@ jobs:
       - name: Full source coverage minus explicitly owned integration suites (disjoint shards)
         env:
           TMPDIR: /var/tmp
-        run: python -B -W error::ResourceWarning tools/ci_affected.py --tier full --shard ${{ matrix.shard }} --shards 3 --jobs 2
+        run: python -B -W error::ResourceWarning tools/ci_affected.py --tier full --shard ${{ matrix.shard }} --shards 5 --jobs 2
   offline:
     # Preserve the required check name, and fail closed on any failed shard.
     # `!cancelled()` still runs this roll-up when a needed job failed (a skipped

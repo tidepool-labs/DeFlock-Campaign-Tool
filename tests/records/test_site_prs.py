@@ -81,7 +81,10 @@ class Importer(Base):
         self.assertEqual(model["prs"], rows)
         self.assertLessEqual(dest.stat().st_size, site_prs.MAX_BYTES)
         self.assertIn("50 captured open drafts", site_prs.home_card(model))
-        self.assertIn("界" * site_prs.MAX_TEXT, site_prs.render(model, NOW))
+        page = site_prs.render(model, NOW)
+        self.assertIn("界" * site_prs.MAX_TEXT, page)
+        self.assertIn("This list stops at 50, so there may be more on GitHub.", page)  # a full capture may be cut off
+        self.assertNotIn("This list stops", site_prs.render(dict(model, prs=rows[:-1]), NOW))
 
     def test_escaped_surrogates_remain_json_escaped_in_utf8_storage(self):
         rows = [pr(title="Synthetic " + chr(0xD800), headRefName="branch-" + chr(0xDFFF))]
@@ -224,6 +227,24 @@ class Reader(Base):
         self.assertEqual(site_prs.age("2026-11-15T13:00:00Z", NOW), "update age unknown (clock ahead)")
         self.assertEqual(site_prs.age("2026-11-15T09:00:00Z", NOW), "3 hours")
         self.assertEqual(site_prs.age("2026-11-10T12:00:00Z", NOW), "5 days")
+        for stamp, words in (("2026-11-15T13:00:00Z", "last change time not known"),
+                             ("2026-11-15T11:00:01Z", "last changed less than an hour ago"),
+                             ("2026-11-15T11:00:00Z", "last changed 1 hour ago"), ("2026-11-13T12:00:01Z", "last changed 47 hours ago"),
+                             ("2026-11-13T12:00:00Z", "last changed 2 days ago"), ("2026-11-10T12:00:00Z", "last changed 5 days ago")):
+            self.assertEqual(site_prs.ago(stamp, NOW), words, stamp)
+
+    def test_the_one_button_opens_the_change_waiting_longest_in_either_order(self):
+        """A tie goes to the lower number; a row stamped after now (clock ahead) is never taken as the oldest."""
+        rows = [pr(5), pr(2), pr(1, updatedAt="2026-11-15T13:00:00Z")]
+        model = {"state": "ok", "repository": REPO, "captured_at": "2026-11-15T12:00:00Z", "seconds": 0, "hours": 0,
+                 "stale": False}
+        for order in (rows, rows[::-1]):
+            page = site_prs.render(dict(model, prs=order), NOW)
+            self.assertEqual(page.count('class="task-primary"'), 1)
+            self.assertIn('class="task-primary" href="https://github.com/%s/pull/2"' % REPO, page)
+        page = site_prs.render(dict(model, prs=rows[2:]), NOW)  # only the clock-ahead row: still one button, to it
+        self.assertIn('class="task-primary" href="https://github.com/%s/pull/1"' % REPO, page)
+        self.assertIn("last change time not known", page)
 
 
 if __name__ == "__main__":

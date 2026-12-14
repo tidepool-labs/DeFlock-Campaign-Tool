@@ -40,13 +40,18 @@ class FollowupTests(unittest.TestCase):
         self.assertTrue(p["subject"].startswith("Follow-up: ALPR agreements"))
         body = p["body_md"]
         self.assertIn("req_0000000000000001 sent 2026-09-01", body)
+        self.assertIn("request req_0000000000000001 (ALPR agreements and policies)", body)
+        self.assertIn("The supplied correspondence references", body)
         self.assertIn("the sharing exhibit referenced in the agreement", body)
         self.assertIn("agreement.pdf page 4", body)
         self.assertIn("Gov. Code", body)
         self.assertIn("2026-09-11", body)
         self.assertNotIn("[ID and original date]", body)
         self.assertNotIn("[precise missing item]", body)
+        for internal in ("Private drafting brief", "SOURCE-OF-TRUTH.md", "/asks", "[official records custodian]"):
+            self.assertNotIn(internal, body)
         # template's own safety lines are retained for the reviewer
+        self.assertIn("Do not send if a fresh response or unelapsed promised date", body)
         self.assertIn("Do not resend after an ambiguous delivery failure", body)
         # same request/due proposes once
         ws, again = self.run_with(inputs, ws)
@@ -75,6 +80,9 @@ class FollowupTests(unittest.TestCase):
         self.assertIsNone(p["to"])
         self.assertIn("no law package loaded", p["basis"])
         self.assertIn("date not supplied", p["body_md"])
+        self.assertIn("records not yet produced", p["body_md"])
+        self.assertNotIn("[request]", p["body_md"])
+        self.assertNotIn("Private drafting brief", p["body_md"])
 
     def test_missing_request_id_fails(self):
         ws, result = self.run_with({})
