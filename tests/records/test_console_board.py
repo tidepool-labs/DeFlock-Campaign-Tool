@@ -869,7 +869,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "24d75584b9100e6e270972a2af116b08f3015e93330c8d1fdb552a9d0a022536", TRACKER: "2f1259f1851cad24eebeb064fad5ad8c9e85210fe01b1993379ca54eb62b9102"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
+        digests = {"alpha-pd": "3ee6417208f086b0427530ac44882c22b3a743084573590381bdbca986296c1c", TRACKER: "277ae223e566f6d2f76870cfd0f1f53b45df666e126b7fc368164b0b397e70d9"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)

@@ -257,12 +257,21 @@ class DataAgeTests(snapshots.Panel):
 
 class SourceWordingTests(ServerCase):
     def test_codes_have_plain_sentences_and_unknown_codes_fall_back(self):
-        for code in ("missing", "run_mismatch", "shape_invalid", "register_missing"):
-            self.assertNotIn("_", layout.reason(code))
-        self.assertIn("could not be read", layout.reason("never_heard_of_it"))
+        # AGE-3184 (G 12-12, system messages too): every "could not be read" sentence and source name passes the
+        # console copy check, and an unknown code is never put in the words. The believable bug: a sentence such as
+        # "export again (send_io)" or "the approval queue" on Home when a file fails to load.
+        from tests.records.test_console_copy import banned_words
+
+        for code, sentence in layout.UNAVAILABLE.items():
+            self.assertEqual(banned_words("<p>%s</p>" % sentence), [], code)
+            self.assertNotIn("operator", sentence)
+        for key, name in layout.PLAIN.items():
+            self.assertEqual(banned_words("<p>%s</p>" % layout.unavailable_note(name, "missing")), [], key)
+        self.assertEqual(layout.reason("never_heard_of_it"), "It could not be read. Ask the team to check it.")
+        self.assertEqual(layout.reason(None), layout.reason("never_heard_of_it"))
         note = layout.unavailable_note("received documents", "missing")
         self.assertNotIn("(missing)", note)
-        self.assertIn("not been created", note)
+        self.assertIn("not been made yet", note)
 
 
 class CalendarSummaryTests(ServerCase):

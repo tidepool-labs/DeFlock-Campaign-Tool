@@ -391,7 +391,7 @@ def render_list(doc, items, form_ok, error=None, cites=None):
         out.append('<div role="status" class="diag">The scanned pages could not be read. This is not a count of '
                    'zero. Try again after the next records update.</div>')
         out.append('<details class="tech"><summary>Technical details</summary><p>%s</p></details>' % esc(
-            console_layout.unavailable_note("OCR pages", error)))
+            console_layout.coded_note("OCR pages", error)))
         return _shell(TITLE, out)
     rows = _ranked(doc["rows"], cites)
     out.append(_task(doc["counts"], rows, form_ok))

@@ -146,7 +146,7 @@ def render(rows, code, found):
     if rows is None:
         out += ['<section id="drafts">',
                 '<p role="status" class="diag">The draft list could not be read. This does not mean there are none.</p>',
-                _tech(["<p>%s</p>" % esc(console_layout.unavailable_note("Drafts", code))]), "</section>"]
+                _tech(["<p>%s</p>" % esc(console_layout.coded_note("Drafts", code))]), "</section>"]
         return _page(out)
     out += [_task(rows, found), '<section id="drafts">']
     seen = {}

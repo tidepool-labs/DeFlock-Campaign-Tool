@@ -250,7 +250,7 @@ class ScreenC(unittest.TestCase):
         self.assertEqual(src["links"]["state"], "unavailable")
         self.assertEqual(src["received"]["state"], "ok")
         page = cd.render(m, NOW)
-        self.assertIn("proposals: unavailable", page)
+        self.assertIn("suggested findings: unavailable", page)
         self.assertEqual(len(cd.view(m, "alpha-pd", NOW)["items"]), 1)
 
     def test_stale_or_wrong_schema_source_is_refused(self):

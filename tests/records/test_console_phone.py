@@ -28,7 +28,7 @@ class PhoneLayout(unittest.TestCase):
         for key in ("timeline", "queue", "received", "links", "proposals", "response", "textstate", "tiers", "aliases"):
             self.assertIn(key, layout.PLAIN)
         self.assertNotIn("textstate", " ".join(layout.plain(["textstate"])))
-        self.assertIn("(odd_code)", layout.reason("odd_code"))  # an unknown code is still named for the operator
+        self.assertNotIn("odd_code", layout.reason("odd_code"))  # an unknown code is never put in the words
         self.assertNotIn("(missing)", layout.unavailable_note("X", "missing"))
 
 

@@ -204,8 +204,8 @@ class ReadTests(Base):
         self.assertEqual(denied["queue"], {"state": "unavailable", "code": "queue_unwritable"})
         self.assertNotIn("<form", ap.render_dashboard(denied, csrf_token="t"))
         self.assertEqual(ap.console_layout.unavailable_note("Suggested drafts", "queue_unwritable"),
-                         "Suggested drafts: unavailable. The records runner cannot write the approval queue folder; "
-                         "an operator must create it with the runner as owner.")
+                         "Suggested drafts: unavailable. The console cannot save to the drafts folder. Ask the "
+                         "team to give the records system access to it.")
         # bad inputs per source
         target = self.outputs / "received-items.json"
         for bad in ('{"a":1,"a":2}', '{"schema":"records-received-item-v1","items":[NaN]}', '"\\ud800"'):
