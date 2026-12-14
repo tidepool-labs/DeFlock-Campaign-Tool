@@ -157,8 +157,9 @@ class PinnedExport(Panel):
         self.up()
         page = self.get(self.LINK)
         text = visible_text(page)
-        self.assertIn("Alpha Police Department · Request R-1 Notes cannot be saved here yet This console has no place to "
-                      "keep notes. Ask the operator to turn notes on. Back to the agency", text)
+        # This export has no timeline, so the agency page numbers no request and the form names none by its code.
+        self.assertIn("Alpha Police Department · One of their requests Notes cannot be saved here yet This console has "
+                      "no place to keep notes. Ask the operator to turn notes on. Back to the agency", text)
         for absent in ("<form", "<button", "<input", "Save note"):
             self.assertNotIn(absent, page)
         self.assertEqual(page.count('class="task-primary"'), 1)
