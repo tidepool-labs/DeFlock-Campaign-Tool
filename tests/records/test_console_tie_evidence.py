@@ -7,6 +7,7 @@ import html
 import json
 import re
 import unittest
+import urllib.parse
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, console_export, console_review
@@ -268,6 +269,69 @@ class Render(unittest.TestCase):
         named = dict(row, evidence={"candidates": [{"request_id": "L-R-1", "agency_id": "alpha-pd"}]})
         self.assertIn('class="request-choice" href="/review?id=%s&amp;choice=L-R-1">ALPHA-PD, request sent Sep 20, 2026</a>'
                       % row["id"], console_review.render_link(named, "tok", None, names=found))
+
+    def test_each_reference_in_technical_details_sits_under_its_choice_words(self):
+        """#2370 RETURN: two Morro Bay requests read "(choice 1)" and "(choice 2)", but Technical details numbered every
+        request ("Request 4", "Request 5"), so the only list that tells them apart did not say which was which. Each
+        reference now sits under the exact words of its choice, in either order and on a Wrong-request fix."""
+        def tech_pairs(page):
+            box = page.split('<details class="tech"><summary>Technical details</summary>', 1)[1].split("</details>", 1)[0]
+            return {html.unescape(k): html.unescape(v) for k, v in re.findall(r"<dt>(.*?)</dt><dd>(.*?)</dd>", box)}
+
+        def links(page):
+            return [(urllib.parse.parse_qs(urllib.parse.urlsplit(html.unescape(h)).query)["choice"][0], html.unescape(t))
+                    for h, t in re.findall(r'class="request-choice" href="([^"]+)">([^<]+)</a>', page)]
+
+        others = [{"request_id": "EMAIL-20260824-PISMO", "agency_id": "pismobeach"},
+                  {"request_id": "26-618", "agency_id": "ca-state-parks"}]
+        morro = [{"request_id": "26-190", "agency_id": "morrobayca"},
+                 {"request_id": "morrobayca:26-228", "agency_id": "morrobayca"}]
+        names = {("morrobayca", "26-190"): ("Morro Bay", None), ("morrobayca", "morrobayca:26-228"): ("Morro Bay", None),
+                 ("morrobayca", "26-300"): ("Morro Bay", None)}
+        for order in (others + morro, morro[::-1] + others):
+            with self.subTest(first=order[0]["request_id"]):
+                row = {"id": "t" * 64, "item_id": SHA, "kind": "message_link", "status": "pending",
+                       "evidence": {"candidates": [], "any_request": order}}
+                page = console_review.render_link(row, "tok", None, names=names)
+                tech, shown = tech_pairs(page), links(page)
+                self.assertEqual(len(shown), 4)
+                for code, words in shown:  # the words on each button name, in Technical details, that button's request
+                    agency = next(c["agency_id"] for c in order if c["request_id"] == code)
+                    self.assertEqual(tech[words], "%s (agency %s)" % (code, agency))
+                self.assertFalse([k for k in tech if k.startswith("Request ")])
+        relink = {"id": "t" * 64, "item_id": SHA, "kind": "message_link", "status": "pending", "evidence": {
+            "supersedes": "f" * 64, "replaces": morro[0],
+            "candidates": [morro[1], {"request_id": "26-300", "agency_id": "morrobayca"}]}}
+        page = console_review.render_link(relink, "tok", None, names=names)
+        tech, shown = tech_pairs(page), links(page)
+        self.assertIn("It is under <strong>Morro Bay, request with no sent date (choice 1)</strong> now.", page)
+        self.assertEqual(tech["Morro Bay, request with no sent date (choice 1) (its request now)"],
+                         "26-190 (agency morrobayca)")
+        self.assertEqual(shown, [("morrobayca:26-228", "Morro Bay, request with no sent date (choice 2)"),
+                                 ("26-300", "Morro Bay, request with no sent date (choice 3)")])
+        for code, words in shown:
+            self.assertEqual(tech[words], "%s (agency morrobayca)" % code)
+
+    def test_sent_before_is_said_only_of_the_date_it_was_checked_against(self):
+        """#2370 RETURN: the choice shows the timeline's sent day, but "Sent before this message came in" was the
+        message check's finding about its own date. When the two differ the page says so and claims nothing."""
+        row = self.row([{"request_id": "req-b", "agency_id": "caltrans"}])
+        found = fictional(row["id"], received_date="2026-12-10", candidates=[
+            {"request_id": "req-b", "agency_id": "caltrans", "submitted_date": "2026-12-01", "dated_after_request": True,
+             "signals": []}])
+        later = section(console_review.render_link(row, "tok", None, evidence=found,
+                                                   names={("caltrans", "req-b"): ("Caltrans", "2026-12-15")}))
+        self.assertIn("Caltrans, request sent Dec 15, 2026. Our records give two sent dates for it, Dec 15, 2026 and "
+                      "Dec 1, 2026, so we cannot tell if it was sent before this message came in.", later)
+        self.assertNotIn("Sent before this message came in", later)
+        for names in ({("caltrans", "req-b"): ("Caltrans", "2026-12-01")}, None):
+            with self.subTest(names=names):
+                same = section(console_review.render_link(row, "tok", None, evidence=found, names=names))
+                self.assertIn("request sent Dec 1, 2026. Sent before this message came in.", same)
+                self.assertNotIn("two sent dates", same)
+        undated = section(console_review.render_link(row, "tok", None, evidence=found,
+                                                     names={("caltrans", "req-b"): ("Caltrans", None)}))
+        self.assertIn("Caltrans, request sent Dec 1, 2026. Sent before this message came in.", undated)
 
     def test_binding_to_the_decision_and_message(self):
         row = self.row()

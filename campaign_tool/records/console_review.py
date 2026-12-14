@@ -435,6 +435,12 @@ def _pair(c):
     return (c.get("agency_id"), c.get("request_id")) if isinstance(c, dict) else (None, None)
 
 
+def _shown_sent(pair, names, submitted):
+    """The ISO day a choice shows as sent: the run's request timeline first, then the message check's own date."""
+    sent = (names or {}).get(pair, (None, None))[1] or submitted
+    return str(sent)[:10] if sent else None
+
+
 def choice_labels(row, evidence=None, names=None):
     """{(agency key, request id): words} for every request this page names: the agency's name (or its key in words) and the
     day the request was sent. Two requests that would read the same get "choice 1", "choice 2"."""
@@ -451,7 +457,7 @@ def choice_labels(row, evidence=None, names=None):
     for pair in pairs:
         name, sent = names.get(pair, (None, None))
         agency = name or console_layout.words(pair[0]) or "Agency not known"
-        sent = _day(sent) if sent else _day(dates.get(pair) or "")
+        sent = _day(_shown_sent(pair, names, dates.get(pair)) or "")
         labels[pair] = "%s, request sent %s" % (agency, sent) if sent else "%s, request with no sent date" % agency
     counts = {}
     for label in labels.values():
@@ -468,10 +474,11 @@ def _plural(n, one, many):
     return "%d %s" % (n, one if n == 1 else many)
 
 
-def render_tie_evidence(row, evidence, labels=None):
+def render_tie_evidence(row, evidence, labels=None, names=None):
     """Read-only hints beside the choice (C2): what the computer found, who sent it and when, and each possible request.
-    Nothing here makes a choice or offers one; the person still chooses and signs."""
-    labels = labels if labels is not None else choice_labels(row, evidence)
+    Nothing here makes a choice or offers one; the person still chooses and signs. "Sent before this message came in"
+    is the message check's finding about its own sent date: it is said only when that is the date shown."""
+    labels = labels if labels is not None else choice_labels(row, evidence, names)
     out = ['<section id="tie-evidence"><h2>What we know about this message</h2>']
     if not isinstance(evidence, dict) or evidence.get("verdict") not in TIE_VERDICTS:
         out.append("<p>We cannot show what we know about this message yet. It comes with the next records update. You "
@@ -499,7 +506,13 @@ def render_tie_evidence(row, evidence, labels=None):
         for c in candidates:
             line = labels.get(_pair(c)) or "A request we cannot name"
             if c.get("dated_after_request"):
-                line += ". Sent before this message came in"
+                checked = str(c.get("submitted_date") or "")[:10] or None
+                shown = _shown_sent(_pair(c), names, checked)
+                if shown == checked:
+                    line += ". Sent before this message came in"
+                else:  # the timeline's day is shown; the check compared another day, so it proves nothing here
+                    line += (". Our records give two sent dates for it, %s and %s, so we cannot tell if it was sent "
+                             "before this message came in" % (_day(shown) or shown, _day(checked) or checked))
             if not offered(row, c):
                 line += ". You cannot choose it here"
             out.append("<li>%s.</li>" % esc(line))
@@ -540,7 +553,7 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
     open_choices = (row["evidence"].get("any_request") or [] if pending and not candidates and not isinstance(replaces, dict)
                     else [])
     if pending:
-        out.append(render_tie_evidence(row, evidence, labels))
+        out.append(render_tie_evidence(row, evidence, labels, names))
         out.append("<h2>Approve</h2>")
         if payload is None:
             if withheld:
@@ -591,7 +604,9 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
             out.append("<p>%s</p>" % READ_ONLY)
     out.append(_tech([("Message fingerprint", row.get("item_id")), ("Message as the computer wrote it", row.get("body")),
                       ("Your choice, as signed", approval_queue_line(row, choice) if payload is not None else None)]
-                     + [("Request %d" % n, "%s (agency %s)" % (pair[1], pair[0])) for n, pair in enumerate(labels, 1)]))
+                     # each reference under the exact words its choice shows, so two alike stay told apart
+                     + [(label + (" (its request now)" if isinstance(replaces, dict) and pair == _pair(replaces) else ""),
+                         "%s (agency %s)" % (pair[1], pair[0])) for pair, label in labels.items()]))
     out.append('<p><a href="/">Back</a></p>')
     return console_layout.shell(title, "\n".join(out), active="Approvals", page_style=LINK_STYLE)
 
