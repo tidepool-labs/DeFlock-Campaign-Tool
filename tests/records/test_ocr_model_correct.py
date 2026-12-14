@@ -65,7 +65,8 @@ class ModelCorrect(base.ModelCheckBase):
         self.assertEqual((shown["state"], shown["text"], shown["corrected_text"]),
                          ("corrected", "Bravo scan text: retention 30 days", CORRECTED_B))  # the original OCR is kept
         page = self.get("/ocr-review?id=" + self.id_b)
-        for text in ("Model-corrected (G-authorized 12-10)", "Original OCR text (kept unchanged)", "Page 1 of 1", "terra-6.1"):
+        for text in ("Corrected by computer (you allowed this on Dec 10)", "What the computer first read (kept unchanged)",
+                     "Page 1 of 1", "terra-6.1", "model-corrected (G-authorized 12-10)"):
             self.assertIn(text, page)
         self.assertNotIn("<form", page)
         self.assertEqual(self.apply_journal(), ["ALREADY"])

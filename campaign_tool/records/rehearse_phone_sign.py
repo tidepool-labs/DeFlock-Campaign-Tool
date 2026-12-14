@@ -125,7 +125,8 @@ def _enrol(sandbox, secret):
 
 
 def _draft(project, label):
-    return approval_queue.add_draft(project, item_id=label, kind="reply-extension", agency_id="example",
+    # This synthetic device check has no correspondence or agency review. Exercise a copy decision.
+    return approval_queue.add_draft(project, item_id=label, kind="draft-agency-summary", agency_id="example",
                                     request_id="r1", body="Synthetic draft; no action is authorized.",
                                     evidence={}, source_run_id="synthetic")
 

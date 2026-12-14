@@ -4,9 +4,9 @@ Synthetic policy data and a throwaway project only; real approval journal APIs, 
 """
 import csv
 import io
-import os
 import tempfile
 import unicodedata
+from tests.records.reviewed_mail import reviewed_mail
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -54,6 +54,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = self.project("project")
+        reviewed_mail(self, self.tmp.name)
 
     def project(self, name):
         root = Path(self.tmp.name) / name
