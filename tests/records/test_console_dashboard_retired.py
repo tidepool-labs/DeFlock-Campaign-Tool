@@ -30,7 +30,8 @@ class RetiredDashboard(ServerCase):
         self.assertEqual(self.main_text(page), VISIBLE)
         self.assertEqual(banned_words(page), [])
         self.assertEqual(re.findall(r'class="task-primary" href="([^"]*)"', page), ["/"])
-        self.assertEqual(page.count(FOLD), 1)
+        # one outer fold; any other is a letter's own details box inside the old view
+        self.assertEqual(page.count(FOLD), 1 + ap._dashboard_body(self.load(), "t").count(FOLD))
         fold = page.split(FOLD, 1)[1]
         for _key, path, heading in e2e_proof.PAGES:  # what records e2e reads on this route is still served
             if path == "/dashboard":
@@ -60,8 +61,10 @@ class RetiredDashboard(ServerCase):
         model = self.load()
         static = ap.render_dashboard(model)
         self.assertIn("<h1>Records pipeline dashboard</h1>", static)
-        for word in ("Old overview page", "Go to Home", FOLD):
+        for word in ("Old overview page", "Go to Home"):
             self.assertNotIn(word, static)
         body = ap._dashboard_body(model, "t")
+        self.assertEqual(static.count(FOLD), body.count(FOLD))  # no outer fold, only the letters' own
+        self.assertGreaterEqual(body.count(FOLD), 1)  # the fixture's letter has its own box, so the count is tested
         self.assertIn(FOLD + body + "</details>", ap.render_dashboard(model, csrf_token="t", served=True))
         self.assertIn(body, ap.render_dashboard(model, csrf_token="t"))
