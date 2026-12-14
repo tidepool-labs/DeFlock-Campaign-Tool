@@ -47,19 +47,74 @@ class ApproveQueue(ServerCase):
             self.assertEqual(self.get('/approve?id=' + link['id'])[0], 404)
         self.assertEqual(aq.load_queue(project), before)
 
+    def test_approve_copy_speaks_plain_words(self):
+        # Contract (AGE-3184, G 12-12): the Approve page's own sentences (guide, send-it-yourself box, hold note,
+        # what they wrote, every receipt) use no internal words or codes. Bug caught: "records run", "Drafts
+        # placement", "revision", the request code in "In Drafts ✓ office / R-1" and an ISO date in the heading.
+        from campaign_tool.records import console_page_approve as cpa
+        from tests.records.test_console_copy import banned_words, visible_text
+        held = [self.draft_row | {'id': c * 64, 'kind': 'reminder-no-response', 'status': 'pending'} for c in 'ab']
+        texts = [cpa.GUIDE, cpa.send_yourself(), cpa.held_note(held, []), cpa.held_note(held[:1], [])]
+        # RETURN #2324: after Approve, /approve?done= shows the NEXT letter, so the guide (one string, the same on
+        # every letter's page) must send G back to the same approved letter, never to "copy the letter from here".
+        self.assertIn('reopen this same letter (Draft history lists it)', cpa.GUIDE)
+        self.assertNotIn('from here', cpa.GUIDE)
+        self.assertIn('2 drafts are on hold, so not shown here.', texts[2])
+        self.assertIn('1 draft is on hold, so not shown here.', texts[3])
+        row = self.draft_row | {'status': 'approved', 'revision': 3, 'request_id': 'R-1', 'agency_id': 'alpha-city-pd'}
+        source = mock.Mock()
+        receipts = {}
+        for name, change, sends, placed in (
+                ('unchecked', {'approval_unverified': 'untrusted'}, [], []),
+                ('recorded', {'status': 'pending', 'pending_apply': 'pending apply: approve'}, [], []),
+                ('not approved', {'status': 'pending'}, [], []),
+                ('sent', {}, [{'queue_id': row['id'], 'state': 'sent'}], []),
+                ('unknown send', {}, [{'queue_id': row['id'], 'state': 'attempt'}], []),
+                ('in drafts', {}, [], ['placed']), ('failed', {}, [], ['failed']), ('refused', {}, [], ['refused']),
+                ('replaced', {}, [], ['superseded']), ('not saved', {}, [], [])):
+            source.send_results.return_value = sends
+            source.mail_drafts.return_value = [{'queue_id': row['id'], 'revision': 3, 'state': s} for s in placed]
+            receipts[name] = cpa.receipt(source, row | change)
+        source.mail_drafts.side_effect = OSError
+        receipts['unreadable'] = cpa.receipt(source, row)
+        self.assertEqual(receipts['in drafts'], 'In your mail Drafts ✓ Alpha city pd (at the last check).')
+        self.assertEqual(receipts['not approved'], 'This letter is not approved yet.')
+        self.assertEqual(len(set(receipts.values())), len(receipts))  # each outcome reads differently
+        reply = self.draft_row | {'kind': 'reply-extension', 'request_id': 'R-1'}
+        model = {'received': {'doc': {'items': [{'item_id': reply['item_id'], 'agency_id': reply['agency_id'],
+                                                 'request_id': 'R-1', 'received_at': '2026-11-04T18:00:00Z',
+                                                 'text': 'Hello'}]}}}
+        texts.append(cpa.inbound(reply, model))
+        self.assertIn('<h2>They wrote on Nov 4, 2026</h2>', texts[-1])
+        for text in texts + ['<p>%s</p>' % r for r in receipts.values()]:
+            with self.subTest(text=text[:60]):
+                self.assertEqual(banned_words(text), [])
+                self.assertNotIn('R-1', visible_text(text))
+        with mock.patch.object(aq, 'load_queue', return_value=[]):
+            self.assertIn('All caught up. No letters wait for your approval.', self.get('/approve')[2])
+
     def test_empty_unknown_and_receipt_are_distinct(self):
         from campaign_tool.records.console_page_approve import receipt
         row = self.draft_row | {'status': 'approved', 'revision': 3}
         source = mock.Mock()
         source.send_results.return_value = []
         source.mail_drafts.return_value = [{'queue_id': row['id'], 'revision': 2, 'state': 'placed'}]
-        self.assertIn('Not yet in Drafts', receipt(source, row))
+        unknown = 'Approved. We do not know yet whether it is in your mail Drafts. Look there before you save or send another copy.'
+        self.assertEqual(unknown, receipt(source, row))  # only an older version was saved: not known, never "not there"
         source.mail_drafts.return_value += [{'queue_id': row['id'], 'revision': 3, 'state': 'found_existing'}]
-        self.assertIn('In Drafts', receipt(source, row))
+        self.assertIn('In your mail Drafts ✓', receipt(source, row))
         source.mail_drafts.return_value += [{'queue_id': row['id'], 'revision': 3, 'state': 'superseded'}]
-        self.assertNotIn('In Drafts', receipt(source, row))
+        self.assertEqual('Approved. A newer version replaced the copy in your mail Drafts.', receipt(source, row))
+        source.mail_drafts.return_value = [{'queue_id': row['id'], 'revision': 3, 'state': 'failed'}]
+        self.assertEqual('Approved. Saving it to your mail Drafts failed.', receipt(source, row))
+        source.mail_drafts.return_value = []
+        self.assertEqual(unknown, receipt(source, row))  # no record at all (e.g. an interrupted save) stays uncertain
+        recorded = receipt(source, row | {'status': 'pending', 'pending_apply': 'pending apply: approve'})
+        self.assertIn('we do not know yet whether it is in your mail Drafts', recorded)
+        for text in (unknown, recorded):
+            self.assertNotIn('not in your mail Drafts', text)
         source.mail_drafts.side_effect = OSError
-        self.assertIn('could not confirm', receipt(source, row))
+        self.assertEqual('Approved. We could not check whether it is in your mail Drafts.', receipt(source, row))
         with mock.patch.object(aq, 'load_queue', return_value=[]):
             self.assertIn('All caught up', self.get('/approve')[2])
         with mock.patch.object(aq, 'load_queue', side_effect=OSError):

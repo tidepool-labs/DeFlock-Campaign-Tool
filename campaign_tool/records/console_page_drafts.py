@@ -1,7 +1,8 @@
 """GET /drafts: every approval-queue item the console queue reader returns, not only those awaiting a decision.
 
-Read-only metadata view: state, kind, agency, request, times (Pacific), revision and a /review link. It never
-shows a body, evidence, actor, reason, approval record or pending-apply overlay, and has no decision control.
+Read-only metadata view in plain words (AGE-3184): what the letter is, the agency, its state, when it was written and
+last changed (Pacific), and a /review link. Request references and version numbers sit under Technical details. It
+never shows a body, evidence, actor, reason, approval record or pending-apply overlay, and has no decision control.
 Rows carry whatever status the reader returns; superseded/sent appear only if a compatible snapshot supplies them.
 """
 import urllib.parse
@@ -13,27 +14,48 @@ from .outcomes.reading import esc
 PATHS = ("/drafts",)
 NAV = ("Draft history", 30)
 STATES = ("pending", "approved", "rejected", "superseded", "sent")  # the last two: reserved, shown only when supplied
+STATE_WORDS = {"pending": "Not decided", "approved": "Approved", "rejected": "Rejected",
+               "superseded": "Replaced by a newer draft", "sent": "Sent"}
 KINDS = frozenset(draft_templates.KINDS) | {draft_templates.MESSAGE_LINK}
 _TEXT = ("id", "status", "kind", "agency_id", "request_id")
 # Home shows both refusal replies as "Reply to a refusal"; the kind links need distinct words to pick between.
 _KIND_LINK = {"appeal-denial": "Reply to a refusal (appeal)", "followup-playbook": "Reply to a refusal (automatic follow-up)"}
+_KIND_WORDS = {draft_templates.MESSAGE_LINK: "Match a message to its request"}
+PURPOSE = "Every letter written for an agency, newest change first. Open one to read it."
+STYLE = """
+.drafts{list-style:none;padding:0;margin:.5rem 0}.drafts li{padding:.55rem 0;border-bottom:1px solid var(--line)}
+.drafts span{display:block;color:var(--muted);font-size:.95rem}.drafts a{font-weight:650}
+.tech{font-size:.9rem;color:var(--muted)}
+"""
+
+
+def _what(kind):
+    from .console_home import PLAIN_KINDS
+    return _KIND_WORDS.get(kind) or PLAIN_KINDS.get(kind) or console_layout.words(kind) or "Draft"
+
+
+def _state(state):
+    return STATE_WORDS.get(state) or console_layout.words(state) or "State not known"
 
 
 # console_oversight and console_home build the nav at import, which loads this registry: import them lazily.
 def _time(value):
-    """(epoch or None, Pacific display text)."""
+    """(epoch or None, Pacific display text such as "Jul 1, 2026, 12:30 pm")."""
     from . import console_oversight as co
     moment = co._parse_ts(value)
     if moment is None:
-        return None, "unknown"
+        return None, "not known"
     try:  # a timestamp the reader accepts may still be outside what Pacific conversion can represent (year 0001)
-        return moment.timestamp(), moment.astimezone(ZoneInfo(mail_send.TZ)).strftime("%Y-%m-%d %H:%M %Z")
+        local = moment.astimezone(ZoneInfo(mail_send.TZ))
+        stamp = moment.timestamp()
     except (OverflowError, ValueError, OSError):
-        return None, "unknown"
+        return None, "not known"
+    return stamp, "%s %d, %d, %d:%02d %s" % (local.strftime("%b"), local.day, local.year, local.hour % 12 or 12,
+                                             local.minute, "am" if local.hour < 12 else "pm")
 
 
-def _project(rows):
-    from .console_home import PLAIN_KINDS
+def _project(queue):
+    rows, offices = queue["rows"], queue.get("mail_offices", {})
     if not isinstance(rows, list):
         raise TypeError("queue rows")
     out = []
@@ -42,8 +64,10 @@ def _project(rows):
             raise TypeError("queue row")
         _, made = _time(row.get("created_at"))
         changed_at, changed = _time(row.get("updated_at"))
-        out.append({"id": row["id"], "state": row["status"], "kind": row["kind"], "what": PLAIN_KINDS.get(row["kind"], row["kind"]),
-                    "agency": row["agency_id"], "request": row["request_id"], "revision": row["revision"],
+        agency, name = offices.get(row["id"], (row["agency_id"], None))
+        out.append({"id": row["id"], "state": row["status"], "kind": row["kind"], "what": _what(row["kind"]),
+                    "agency": agency, "name": name or console_layout.words(agency) or "Agency not known",
+                    "request": row["request_id"], "revision": row["revision"],
                     "created": made, "changed": changed, "changed_at": changed_at})
     return sorted(out, key=lambda r: (r["changed_at"] is None, -(r["changed_at"] or 0), r["id"]))
 
@@ -55,7 +79,7 @@ def _queue(options):
         state = co._load_queue(options["project"], options["source"])
         if state["state"] != "ok":
             return None, state.get("code")
-        return _project(state["rows"]), None
+        return _project(state), None
     except (approval_queue.ApprovalQueueError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return None, "queue_invalid"
 
@@ -81,39 +105,76 @@ def _link(**query):
     return esc("/drafts?" + urllib.parse.urlencode(query))
 
 
-def render(rows, code, found):
-    from .console_home import PLAIN_KINDS
+def _tech(rows):
+    """Collapsed box for the request references, version numbers and source codes G does not need to act."""
+    return '<details class="tech"><summary>Technical details</summary>%s</details>' % "".join(rows)
 
-    out = ["<h1>Draft history</h1>", '<section id="drafts">']
+
+def _page(body):
+    return (console_layout.start("Draft history", NAV[0], page_style=STYLE, task=True) + "\n".join(body) + "\n" +
+            console_layout.END + "\n")
+
+
+def _task(rows, found):
+    """Counts first: how many drafts still wait for a decision, and one button that lists only those."""
+    waiting = sum(r["state"] == "pending" for r in rows)
+    if not rows:
+        return '<section class="task"><h2>No drafts yet</h2><p>Nothing here waits for you.</p></section>'
+    if not waiting:
+        return '<section class="task"><h2>Every draft is decided</h2><p>Nothing here waits for you.</p></section>'
+    head = "1 draft not decided yet" if waiting == 1 else "%d drafts not decided yet" % waiting
+    button = ("" if found == {"state": "pending"} else
+              '<a class="task-primary" href="%s">Show the ones not decided</a>' % _link(state="pending"))
+    return '<section class="task"><h2>%s</h2><p>Open each one to read it and decide.</p>%s</section>' % (esc(head), button)
+
+
+def _chosen(rows, found):
+    """The active filters in the same words their links use."""
+    names = {r["agency"]: r["name"] for r in rows}
+    out = []
+    if "state" in found:
+        out.append(_state(found["state"]))
+    if "agency" in found:
+        out.append(names.get(found["agency"]) or console_layout.words(found["agency"]))
+    if "kind" in found:
+        out.append(_KIND_LINK.get(found["kind"]) or _what(found["kind"]))
+    return ", ".join(out)
+
+
+def render(rows, code, found):
+    out = ["<h1>Draft history</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE)]
     if rows is None:
-        out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note("Drafts", code)))
-        return console_layout.shell("Draft history", "\n".join(out + ["</section>"]), "Draft history")
+        out += ['<section id="drafts">',
+                '<p role="status" class="diag">The draft list could not be read. This does not mean there are none.</p>',
+                _tech(["<p>%s</p>" % esc(console_layout.unavailable_note("Drafts", code))]), "</section>"]
+        return _page(out)
+    out += [_task(rows, found), '<section id="drafts">']
     seen = {}
     for row in rows:
         seen[row["state"]] = seen.get(row["state"], 0) + 1
     counts = [(s, seen.get(s, 0)) for s in STATES] + sorted((s, n) for s, n in seen.items() if s not in STATES)
     state_filters = {k: found[k] for k in ("agency", "kind") if k in found}
     out.append("<p>All %d: %s</p>" % (len(rows), " · ".join(
-        '<a href="%s">%s %d</a>' % (_link(state=s, **state_filters), esc(s), n) for s, n in counts)))
+        '<a href="%s">%s %d</a>' % (_link(state=s, **state_filters), esc(_state(s)), n) for s, n in counts)))
     kind_filters = {k: found[k] for k in ("agency", "state") if k in found}
     kinds = KINDS | {r["kind"] for r in rows if r["kind"]}
-    out.append("<p>Filter by kind: %s</p>" % " · ".join(
-        '<a href="%s">%s</a>' % (_link(kind=k, **kind_filters), esc(_KIND_LINK.get(k) or PLAIN_KINDS.get(k, k))) for k in sorted(kinds)))
+    out.append('<details class="kinds"%s><summary>Show one kind of letter</summary><p>%s</p></details>' % (
+        " open" if "kind" in found else "", " · ".join(
+            '<a href="%s">%s</a>' % (_link(kind=k, **kind_filters), esc(_KIND_LINK.get(k) or _what(k)))
+            for k in sorted(kinds))))
     shown = [r for r in rows if all(r[k] == found[k] for k in ("state", "agency", "kind") if k in found)]
     if found:
-        out.append('<p>Showing %d matching %s. <a href="/drafts">Show all</a></p>' % (
-            len(shown), esc(", ".join("%s=%s" % pair for pair in found.items()))))
-    if not shown:
-        out.append("<p>No drafts match this filter.</p>" if rows else "<p>No drafts in the approval queue.</p>")
-    else:
-        out.append('<table><thead><tr>' + "".join('<th scope="col">%s</th>' % h for h in (
-            "State", "What", "Agency", "Request", "Created (Pacific)", "Last changed (Pacific)", "Revision", "Open")) + "</tr></thead><tbody>")
-        for r in shown:
-            cells = [esc(r["state"]), esc(r["what"]), esc(r["agency"]), esc(r["request"]), esc(r["created"]), esc(r["changed"]),
-                     str(r["revision"]), '<a href="%s">Review</a>' % esc("/review?id=" + urllib.parse.quote(r["id"], safe=""))]
-            out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells))
-        out.append("</tbody></table>")
-    return console_layout.shell("Draft history", "\n".join(out + ["</section>"]), "Draft history")
+        out.append('<p>Showing %d: %s. <a href="/drafts">Show all</a></p>' % (len(shown), esc(_chosen(rows, found))))
+    if rows and not shown:
+        out.append("<p>No drafts match this filter.</p>")
+    elif shown:
+        out.append('<ul class="drafts">%s</ul>' % "".join(
+            '<li data-state="%s"><a href="%s">%s</a><span>%s · %s</span><span>Last changed %s · written %s</span></li>' % (
+                esc(r["state"]), esc("/review?id=" + urllib.parse.quote(r["id"], safe="")), esc(r["what"]),
+                esc(r["name"]), esc(_state(r["state"])), esc(r["changed"]), esc(r["created"])) for r in shown))
+        out.append(_tech(["<ul>%s</ul>" % "".join("<li>%s, %s: request %s, version %d</li>" % (
+            esc(r["what"]), esc(r["name"]), esc(r["request"]), r["revision"]) for r in shown)]))
+    return _page(out + ["</section>"])
 
 
 def serve(handler):

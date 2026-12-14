@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from tests.records.reviewed_mail import reviewed_mail
 import unittest
 from contextlib import closing
 from html.parser import HTMLParser
@@ -62,6 +63,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix="panel-")
         self.addCleanup(self.tmp.cleanup)
         self.project = Path(self.tmp.name) / "project"
+        reviewed_mail(self, self.tmp.name)
         self.project.mkdir(mode=0o700)
         self.ledger = self.project / "processing-v1" / "ledger.sqlite"
         self.queue = self.project / "approvals" / "queue.jsonl"

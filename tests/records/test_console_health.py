@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from campaign_tool.records import admin_panel, pipeline_health as ph
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import Panel
 from tests.records.test_pipeline_health import NOW, report_for
@@ -68,10 +69,24 @@ class HealthPage(Panel):
         with (mock.patch.object(os, "open", side_effect=refuse_alerts),
               mock.patch.object(shutil, "disk_usage", side_effect=usage),
               mock.patch.object(ph, "assess") as assess):
+            boxes = {4: "<h2>Something has stopped</h2><p>1 thing stopped: another check. The team fixes it. 1 thing also "
+                        "needs a look: alerts to the team.</p>",
+                     3: "<h2>Needs a look</h2><p>1 thing needs a look from the team: alerts to the team.</p>",
+                     2: "<h2>Working, but not everything is set up</h2><p>Every check that is set up is fine. Not set "
+                        "up here: document analysis, backups.</p></section>",
+                     1: "<h2>Working, but not everything is set up</h2><p>Every check that is set up is fine. Not set "
+                        "up here: backups.</p></section>",
+                     0: "<h2>We cannot tell</h2><p>We could not read the system checks. This does not mean "
+                        "everything is fine.</p></section>"}
             for count, state in ((4, "stop"), (3, "warn"), (2, "unknown"), (1, "ok"), (0, "unknown")):
                 with self.subTest(state=state, count=count):
                     assess.return_value = dict(state="ok", checks=checks[:count], waiting=0)
                     html = self.get("/health")
+                    self.assertIn(boxes[count], html)
+                    self.assertEqual(html.count('class="task-primary"'), int(count > 2))
+                    self.assertEqual(banned_words(html), [])
+                    self.assertIn("System storage: could not be read. This console's copy: 65% free.", visible_text(html))
+                    self.assertIn("A newer update has finished since.", html)
                     self.assertIn(f"Verdict: {state}", html)
                     self.assertIn("Open alerts: unavailable: the alerts directory cannot be read safely.", html)
                     self.assertIn("Runtime: unavailable:", html)
@@ -82,6 +97,8 @@ class HealthPage(Panel):
             assess.side_effect = ValueError("assessment-error-canary")
             failed = self.get("/health")
             self.assertIn("Health checks: unavailable:", failed)
+            self.assertIn("<h2>We cannot tell</h2>", failed)
+            self.assertEqual(banned_words(failed), [])
             self.assertIn("Verdict: unknown", failed)
             self.assertIn("Mounted export: 78.0 GiB free", failed)
             self.assertNotIn("assessment-error-canary", failed)
@@ -89,7 +106,8 @@ class HealthPage(Panel):
             assess.return_value = dict(state="ok", checks=checks, waiting=0)
             html = self.get("/health")
         ordered = ("Verdict:", "Pipeline checks", "Open alerts", "Backups", "Free disk space", "Console export freshness")
-        self.assertEqual(re.findall(r"Verdict:|(?<=<h2>)[^<]+", html.split('<main', 1)[1]), list(ordered))
+        tech = html.split('<details class="tech"><summary>Technical details</summary>', 1)[1]
+        self.assertEqual(re.findall(r"Verdict:|(?<=<h2>)[^<]+", tech), list(ordered))
         self.assertIn('<title>System health</title>', html)
         for fragment in ("Later check: stop", "No description is available for this reason (later_reason).",
                          "Since: 2026-11-04 14:30 PST", "Free: 19.5 GiB", "Filesystem: Runtime",
@@ -149,11 +167,137 @@ class HealthPage(Panel):
         html = self.get("/health")
         self.assertIn("Console export: ok", html)
         self.assertIn("Run comparison: unavailable:", html)
+        self.assertIn("We could not compare it with the newest update.", html)
         self.assertNotIn("Current:", html)
         archive = self.target / "reports"
         archive.mkdir()
         (archive / (RUN + ".json")).write_text(json.dumps(report))
-        self.assertIn("Current: the export matches that run.", self.get("/health"))
+        html = self.get("/health")
+        self.assertIn("Current: the export matches that run.", html)
+        self.assertIn("It is the newest update.", html)
+
+    # Owner: the plain-words page (AGE-3184). G reads whether everything is working and, if not, what is wrong,
+    # worst first, with one button to it. Fails if a check name, state or reason code, a run id or a path shows
+    # outside Technical details, if a stopped check is listed after a warning, or if a check that is not set up
+    # reads as working.
+    def test_page_says_in_plain_words_what_is_wrong_worst_first(self):
+        self.start_health()
+        checks = [dict(check="arrival_backlog", state="ok", reason_code="none_waiting", since=None),
+                  dict(check="mail_poll", state="unknown", reason_code="mail_poll_unreadable", since=None),
+                  dict(check="notify", state="warn", reason_code="notify_failed", since=None),
+                  dict(check="analysis", state="unknown", reason_code="analysis_not_configured", since=None),
+                  dict(check="later_check", state="stop", reason_code="later_reason", since=NOW.isoformat())]
+        with mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=checks, waiting=0)):
+            html = self.get("/health")
+        self.assertIn('<section class="task"><h2>Something has stopped</h2><p>1 thing stopped: another check. The team fixes it.'
+                      ' 1 thing also needs a look: alerts to the team. We cannot tell how 1 more thing is doing: '
+                      'checking email.</p><a class="task-primary" href="#problems">See what is wrong</a></section>', html)
+        self.assertEqual(html.count('id="problems"'), 1)
+        shown = visible_text(html)
+        self.assertIn("What is wrong Another check Stopped since Nov 4, 2:30 PM. We do not have a plain description "
+                      "of this result yet; Technical details has its code. Alerts to the team Needs a look. An alert "
+                      "to the team failed to send, and none has worked since. Checking email Could not be read. We "
+                      "could not read when email was last checked.", shown)
+        self.assertIn("Working or not set up · 3 New documents No new documents are waiting. Document analysis "
+                      "Document analysis is not set up here. Backups Backup warnings are not set up on this console. "
+                      "Other checks Storage space Storage is not checked on this console. This console's data This "
+                      "console shows live data.", shown)
+        self.assertEqual(banned_words(html), [])
+        self.assertIn("later_reason", html)  # the code stays, under Technical details
+        from campaign_tool.records import console_page_health as page
+        two = [dict(check="last_run", state="stop", reason_code="no_recent_run"),
+               dict(check="disk", state="stop", reason_code="disk_critical"),
+               dict(check="notify", state="warn", reason_code="notify_failed")]
+        self.assertIn("<p>2 things stopped: records updates and storage space. The team fixes them. 1 thing also needs "
+                      "a look: alerts to the team.</p>", page._task_box(two))
+
+    # Owner: the box counts every row under "What is wrong" (live readback 12-13: "2 things need a look" sat above
+    # three problems, and a check that is not set up read "Could not be read. ... is not set up here"). Fails if a
+    # less serious problem is left out of the box, or if a counted check that is not set up says it could not be read.
+    def test_box_names_every_problem_and_not_set_up_reads_as_such(self):
+        self.start_health()
+        checks = [dict(check="schedule", state="warn", reason_code="schedule_degraded", since=None),
+                  dict(check="analysis", state="warn", reason_code="analysis_error", since=None),
+                  dict(check="mail_poll", state="unknown", reason_code="mail_poll_not_configured", since=None),
+                  dict(check="notify", state="ok", reason_code="notify_ok", since=None)]
+        with mock.patch.object(ph, "assess", return_value=dict(state="warn", checks=checks, waiting=0)):
+            html = self.get("/health")
+        self.assertIn("<h2>Needs a look</h2><p>2 things need a look from the team: update schedule and document "
+                      "analysis. We cannot tell how 1 more thing is doing: checking email.</p>", html)
+        shown = visible_text(html)
+        self.assertIn("Checking email Not set up. So we cannot tell whether new email is being picked up.", shown)
+        self.assertNotIn("Could not be read", shown)
+        self.assertEqual(html.count('class="task-primary"'), 1)
+        self.assertEqual(banned_words(html), [])
+        from campaign_tool.records import console_page_health as page
+        unread = [dict(check="last_run", state="stop", reason_code="no_recent_run"),
+                  dict(check="mail_poll", state="unknown", reason_code="mail_poll_unreadable"),
+                  dict(check="disk", state="unknown", reason_code="disk_unreadable")]
+        self.assertIn("<p>1 thing stopped: records updates. The team fixes it. We cannot tell how 2 more things are "
+                      "doing: checking email and storage space.</p>", page._task_box(unread))
+        self.assertIn("Could not be read. We could not read when email was last checked.", page._problem(unread[1]))
+
+    # Owner: the summary counts backup warnings (AGE-3184 #2304 review). Fails if the page says everything is
+    # working while the newest backup failed its check or the backup warnings cannot be read, if an unreadable
+    # backup directory reads as no warning, or if a missing assessment hides an open backup warning.
+    def test_summary_counts_backup_warnings_with_other_checks(self):
+        fine = [dict(check="arrival_backlog", state="ok", reason_code="none_waiting", since=None),
+                dict(check="notify", state="ok", reason_code="notify_ok", since=None)]
+        failed = self.backup_dir("failed")
+        (failed / "health-backup-backup_verify_failed.json").write_text(json.dumps(dict(
+            schema=ph.ALERT_SCHEMA, check="backup", reason_code="backup_verify_failed", state="stop",
+            first_seen="2026-11-04T22:00:00Z", last_seen="2026-11-04T22:30:00Z")))
+        empty = self.backup_dir("empty")
+        warned = self.backup_dir("warned")
+        (warned / "health-backup-backup_stale.json").write_text(json.dumps(dict(
+            schema=ph.ALERT_SCHEMA, check="backup", reason_code="backup_stale", state="warn",
+            first_seen="2026-11-04T22:00:00Z", last_seen="2026-11-04T22:30:00Z")))
+        stopped = [dict(check="last_run", state="stop", reason_code="no_recent_run", since=None)] + fine
+        real_open = os.open
+
+        def refuse(path, *args, **kwargs):
+            if str(path) == str(failed):
+                raise PermissionError("backup-dir-canary")
+            return real_open(path, *args, **kwargs)
+
+        cases = (("failed", failed, fine, None,
+                  "<h2>Something has stopped</h2><p>1 thing stopped: backups. The team fixes it.</p>",
+                  "What is wrong Backups Stopped since Nov 4, 2:00 PM. The newest backup failed its check."),
+                 ("unreadable", failed, fine, refuse,
+                  "<h2>Some checks could not be read</h2><p>1 check could not be read. This does not mean it is fine.",
+                  "What is wrong Backups Could not be read. We could not read the backup warnings. This does not "
+                  "mean there are none."),
+                 ("no assessment", failed, [], None,
+                  "<h2>Something has stopped</h2><p>1 thing stopped: backups. The team fixes it. We cannot tell how 1 "
+                  "more thing is doing: system checks.</p>",
+                  "What is wrong Backups Stopped since Nov 4, 2:00 PM. The newest backup failed its check. System "
+                  "checks Could not be read. We could not read the system checks."),
+                 ("not set up", None, fine, None,
+                  "<h2>Working, but not everything is set up</h2><p>Every check that is set up is fine. Not set up "
+                  "here: backups.</p>", "Backups Backup warnings are not set up on this console."),
+                 ("no warning", empty, fine, None, "<h2>Everything is working</h2><p>Every check is fine.</p>",
+                  "Backups No backup warning. This does not prove that a backup was made or checked."),
+                 ("warning", warned, fine, None,
+                  "<h2>Needs a look</h2><p>1 thing needs a look from the team: backups.</p>",
+                  "What is wrong Backups Needs a look since Nov 4, 2:00 PM. The newest backup is too old."),
+                 ("with another stop", failed, stopped, None,
+                  "<h2>Something has stopped</h2><p>2 things stopped: records updates and backups. The team fixes "
+                  "them.</p>", "What is wrong Records updates Stopped. No update has finished recently, and two or "
+                  "more planned updates have passed. Backups Stopped since Nov 4, 2:00 PM."))
+        for name, directory, checks, opener, box, line in cases:
+            with self.subTest(name), mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=checks)):
+                self.start_health(backups=None if directory is None else str(directory))
+                if opener:
+                    with mock.patch.object(os, "open", side_effect=opener):
+                        html = self.get("/health")
+                else:
+                    html = self.get("/health")
+                self.assertIn(box, html)
+                self.assertIn(line, visible_text(html))
+                self.assertEqual(html.count('class="task-primary"'), int(name not in ("not set up", "no warning")))
+                self.assertEqual(visible_text(html).count("Backups"), 1)  # once, never repeated under Other checks
+                self.assertEqual(banned_words(html), [])
+                self.assertNotIn("backup-dir-canary", html)
 
     def backup_dir(self, name="backup-alerts"):
         path = self.tmp / name
@@ -178,6 +322,8 @@ class HealthPage(Panel):
         os.utime(empty, (1793831400, 1793831400))  # 2026-11-04T22:30:00Z
         self.start_health(backups=str(empty))
         section = self.backup_section(self.get("/health"))
+        self.assertIn("No backup warning. This does not prove that a backup was made or checked.",
+                      visible_text(self.get("/health")))
         for fragment in ("No open backup alert.", "last changed 2026-11-04 14:30 PST",
                          "This is not evidence that a backup exists or was verified."):
             self.assertIn(fragment, section)
@@ -193,8 +339,11 @@ class HealthPage(Panel):
             first_seen="2026-11-04T22:00:00Z", last_seen="2026-11-04T22:30:00Z", set="/srv/backups/set-path-canary",
             manifest_sha256="d1gest" * 10)))
         (failed / "notes.txt").write_text("not-an-alert-canary")
-        for directory, sentence, first in ((stale, "The newest recorded backup is older than the allowed age.", "2026-07-01 15:00 PDT"),
-                                           (failed, "The newest recorded backup set failed verification.", "2026-11-04 14:00 PST")):
+        for directory, sentence, first, plain in (
+                (stale, "The newest recorded backup is older than the allowed age.", "2026-07-01 15:00 PDT",
+                 "The newest backup is too old."),
+                (failed, "The newest recorded backup set failed verification.", "2026-11-04 14:00 PST",
+                 "The newest backup failed its check.")):
             with self.subTest(directory=directory.name):
                 before = self.snapshot(directory)
                 self.start_health(backups=str(directory))
@@ -205,6 +354,8 @@ class HealthPage(Panel):
                 self.assertEqual(section.count("First seen:"), 1)
                 self.assertEqual("1 entries not shown" in section, directory is failed)  # the non-alert file is counted
                 self.assertNotRegex(section, r"(?i)no open backup alert|backup (passed|is ok)")
+                self.assertRegex(visible_text(html), r"What is wrong Backups Stopped since [^.]+\. " + re.escape(plain))
+                self.assertNotIn("No backup warning", html)
                 for canary in ("set-path-canary", "d1gest", "not-an-alert-canary", str(self.tmp), "<form"):
                     self.assertNotIn(canary, html)
                 self.assertEqual(self.snapshot(directory), before)
@@ -219,6 +370,8 @@ class HealthPage(Panel):
         with mock.patch.object(os, "open", side_effect=refuse):
             html = self.get("/health")
         self.assertIn("Backups: unavailable: the backup alerts directory cannot be read safely.", html)
+        self.assertIn("We could not read the backup warnings. This does not mean there are none.", html)
+        self.assertNotIn("No backup warning", html)
         self.assertNotIn("No open backup alert", html)
         self.assertNotIn("backup-dir-canary", html)
 

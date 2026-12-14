@@ -13,6 +13,8 @@ from tests.records.test_console_model import RUN as MODEL_RUN
 from tests.records.test_console_snapshot import Panel, RUN2, RUN3, RUN4, tree_state
 from tests.approval_signing import Signer
 
+UNREAD_DRAFTS = 'The drafts folder settings could not be read, so approved letters cannot go to your Drafts.'
+
 
 class SettingsTests(Base):
     def snapshot(self):
@@ -79,15 +81,45 @@ class SettingsTests(Base):
             ('Sending mode', 'Test only'), ('Test address', 'owner@example.invalid'), ('Email password', 'Saved'),
             ('Emergency stop', 'On'))))
         for text in ('Stop files present: approvals/SEND-STOP, modes/RECORDS-SEND-STOP, &lt;stop&gt;.',
-                     'Sending is off. Nothing can be sent now.', '<p>Connected. Approved letters'):
+                     'Sending is off. Nothing can be sent now.', '<p>%s</p>' % UNREAD_DRAFTS):
             self.assertIn(text, html)
-        for text in ('SYNTHETIC-CANARY-CONTENT', 'password-canary', str(self.project), '<stop>'):
+        for text in ('SYNTHETIC-CANARY-CONTENT', 'password-canary', str(self.project), '<stop>', 'Set up.'):
             self.assertNotIn(text, html)
         config = self.config(enabled=True, live=True)
         html = self.render(config)
         self.assertEqual((self.sending(html)['Sending mode'], self.sending(html)['Turned on']), ('Real emails', 'Yes'))
         self.assertIn('The emergency stop is on. Nothing can be sent now.', html)  # the stop files still win
-        self.assertIn('<p>Not connected.</p>', html)
+        self.assertIn('<p>Not set up. Approved letters are not put in your email Drafts.</p>', html)
+
+    def drafts_box(self, html):
+        return html.split('<h2>Email drafts folder</h2>', 1)[1].split('</section>', 1)[0]
+
+    def test_drafts_folder_says_set_up_only_for_a_readable_setting(self):
+        # Believable bug: any supplied --mail-drafts-config path read "Connected", even a missing or
+        # loose file that makes every placement fail. Only a setting that loads may read "Set up".
+        password = self.write(self.project / 'private' / 'pw', 'SYNTHETIC-DRAFTS-CANARY')
+        good = self.write(self.project / 'private' / 'drafts.json', dict(
+            host='imap.example.invalid', user='owner@example.invalid', password_file=str(password), folder='Drafts'))
+        loose = self.write(self.project / 'private' / 'loose.json', good.read_text())
+        loose.chmod(0o644)
+        inbox = self.write(self.project / 'private' / 'inbox.json', dict(
+            host='imap.example.invalid', user='owner@example.invalid', password_file=str(password), folder='INBOX'))
+        bad = 'given but invalid or unavailable'
+        cases = ((None, 'Not set up. Approved letters are not put in your email Drafts.', 'not given'),
+                 (good, 'Set up. Approved letters go to your email Drafts. The mailbox is only checked when a letter '
+                        'is placed, and you are told if that fails.', 'given and valid'),
+                 (self.project / 'private' / 'missing.json', UNREAD_DRAFTS, bad), (loose, UNREAD_DRAFTS, bad),
+                 (inbox, UNREAD_DRAFTS, bad))
+        for path, line, tech in cases:
+            with self.subTest(path=path):
+                box = self.drafts_box(self.render(drafts=path))
+                self.assertIn('<p>%s</p>' % line, box)
+                self.assertIn('Drafts settings file: %s.' % tech, box)
+                self.assertNotIn('Connected', box)
+                for hidden in ('SYNTHETIC-DRAFTS-CANARY', str(self.project), 'imap.example.invalid'):
+                    self.assertNotIn(hidden, box)
+                if path is not good:
+                    self.assertNotIn('Set up.', box)
 
     def test_cap_today_count_and_unavailable_outbox(self):
         config = self.config(enabled=True, live=True, daily_cap=1)

@@ -147,7 +147,8 @@ class Hosted(Base):
         self.assertNotIn("No changes to: Policy checks", text)
         self.assertIn("<li>Comparison rows changed: unavailable: previous_missing</li>", text)
         self.assertIn("<li>New statements: 2</li>", text)
-        self.assertIn("<p>11 changes to check.</p>", text)  # the unavailable section adds nothing to the count
+        # the unavailable section adds nothing to the count, and the box says it was not compared
+        self.assertIn("<p>11 changes to check. Some parts were not compared.</p>", text)
         self.assertEqual(banned_words(text), [])
 
     def test_unlistable_or_foreign_history_is_unavailable(self):
@@ -222,6 +223,17 @@ class Links(unittest.TestCase):
                                         "/comparison?agency=" + quoted])
         self.assertNotIn("<i>", body)
         self.assertNotIn("<b>f", body)
+        # AGE-3184 self-review: with nothing changed, a part that was not compared keeps "Nothing new" from reading
+        # as complete; with no part compared the box says so.
+        quiet = {"facts": {"added": [], "removed": []}, "comparison": "previous_missing", "register": {"changed": []},
+                 "received": {"added": []}, "proposals": {"added": [], "removed": []}}
+        self.assertIn("<h2>Nothing new</h2><p>No changes in the parts we could compare. Some parts were not compared.",
+                      page.render_pair(quiet, sides))
+        self.assertIn("<p>No changes since the last records update.</p>",
+                      page.render_pair(dict(quiet, comparison={"changed": []}), sides))
+        broken = dict.fromkeys(quiet, "previous_missing")
+        self.assertIn("<h2>Could not compare</h2><p>We could not compare this update with the last one.</p>",
+                      page.render_pair(broken, sides))
         self.assertEqual(len(re.findall(r"<a ", body)), 4)  # the unbound tracker row has no link
 
 

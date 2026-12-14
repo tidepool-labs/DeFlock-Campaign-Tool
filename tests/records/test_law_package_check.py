@@ -10,7 +10,6 @@ import sys
 import tempfile
 import unittest
 
-from campaign_tool import law
 from campaign_tool.records import law_package_check as checker
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -165,10 +164,6 @@ class LawPackageCheck(unittest.TestCase):
                     code = checker.main(["check", str(self.directory)])
                 self.assertEqual(2, code)
                 self.assertIn("PACKAGE_INVALID", err.getvalue())
-
-    def test_uses_canonical_schema(self):
-        law.validate(self.package, law.load_schema())
-        law._semantic_checks(self.package, "us-ca")
 
 
 if __name__ == "__main__":

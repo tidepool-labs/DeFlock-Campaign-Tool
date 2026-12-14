@@ -10,6 +10,23 @@ from tests.records.test_console_model import RUN
 
 
 class HostedClickTests(HostedDecisions):
+    def test_missing_independent_review_withholds_click_and_refuses_even_authenticated_post(self):
+        path = self.tmp / 'synthetic-click.json'
+        path.write_text(json.dumps(document()), encoding='utf-8')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(draft_import.main(['--project', str(self.live), '--file', str(path), '--apply']), 0)
+        ident = json.loads(output.getvalue())['id']
+        self.make_export(mutate=lambda dest: (dest / 'console-model' / 'ask-ledger.json').unlink())
+        self.up()
+        token = self.key.token()
+        page = self.public('GET', '/review?id=' + ident, token)
+        self.assertIn('Draft check · HOLD', page[2])
+        self.assertNotIn('action="/approvals/edit-click-approve"', page[2])
+        self.assertEqual(self.public('POST', '/approvals/edit-click-approve', token, id=ident,
+                                     body=self.row(ident)['body'], expected_revision='0')[0], 409)
+        self.assertEqual(self.lines(), [])
+
     def test_authenticated_click_journals_and_applies_once(self):
         path = self.tmp / 'synthetic-click.json'
         path.write_text(json.dumps(document()), encoding='utf-8')
@@ -24,9 +41,11 @@ class HostedClickTests(HostedDecisions):
         fields = {'id': ident, 'body': 'Edited synthetic letter', 'expected_revision': '0'}
         page = self.public('GET', '/review?id=' + ident, token)
         self.assertEqual(page[0], 200)
-        self.assertIn('Save edit and approve', page[2])
+        self.assertIn('Approve reviewed draft', page[2])
         self.assertEqual(self.public('POST', route, None, **fields)[0], 403)
+        self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
         self.assertEqual(self.lines(), [])
+        fields['body'] = self.row(ident)['body']
         self.assertEqual(self.public('POST', route, token, **fields)[0], 303)
         self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
         self.assertEqual(len(self.lines()), 1)

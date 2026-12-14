@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import approval
-from . import approval_queue, console_holds, console_ocr, draft_templates, mail_drafts, mail_send, public_packets, public_updates
+from . import approval_queue, ask_ledger, console_holds, console_ocr, draft_templates, mail_drafts, mail_send, public_packets, public_updates
 from .outcomes import unmatched
 
 SCHEMA = "records-console-export-v1"
@@ -336,7 +336,7 @@ def _model_public_updates(project, now):
 
 
 def _model_mail_drafts(project, now):
-    return {"rows": mail_drafts.placements(project)}
+    return {"rows": mail_drafts.sent_from_mail(project, mail_drafts.placements(project))}
 
 
 def _model_sends(project, now):
@@ -378,7 +378,7 @@ def _model_cited(project, now, run_id=None, out_dir=None):
 MODEL = {"queue.json": _model_queue, "packets.json": _model_packets, "public-updates.json": _model_public_updates,
          "mail-drafts.json": _model_mail_drafts, "sends.json": _model_sends, "ocr-pages.json": _model_ocr_pages,
          console_holds.NAME: _model_holds, FOLLOWUPS: _model_followups, CITED: _model_cited,
-         TIE_EVIDENCE: _model_tie_evidence}
+         TIE_EVIDENCE: _model_tie_evidence, ask_ledger.MODEL: ask_ledger.model}
 PLAIN = {"campaign-summary.json"}  # the count projection (campaign_summary): its own schema, written last
 MODEL_SCHEMA = "records-console-model-v1"
 MODEL_DIR = "console-model"

@@ -314,10 +314,20 @@ class StatementsTests(unittest.TestCase):
         self.assertEqual(problem_record(line)["file"], "officials.json.bodies[0].officials[0].checked_on")
 
     def test_no_network_for_valid_links(self):
-        self.statements(statement(source_url="https://cedar.example/video?t=1"))
-        with mock.patch.object(socket.socket, "connect", side_effect=AssertionError("network used")):
+        url = "https://cedar.example/video?t=1"
+        self.statements(statement(source_url=url))
+        accepted = []
+        # The calls are counted as well: a link check that catches its own failures would swallow a raised tripwire, and
+        # a host that does not resolve never reaches connect.
+        with mock.patch.object(socket, "getaddrinfo", side_effect=AssertionError("network used")) as lookup, \
+                mock.patch.object(socket.socket, "connect", side_effect=AssertionError("network used")) as connect:
             self.build()
-            content_problems(self.root, limit=None, today=BUILD_DAY)
+            problems = content_problems(self.root, limit=None, statements_out=accepted, today=BUILD_DAY)
+        self.assertEqual((lookup.call_count, connect.call_count), (0, 0))
+        # the link was valid on both sides: published by the build, accepted without a line by the checker
+        self.assertIn(url, (self.public / COUNCIL_PAGE).read_text(encoding="utf-8"))
+        self.assertEqual([line for line in problems if "statements.json" in line], [])
+        self.assertEqual([row["source_url"] for row in accepted], [url])
 
     # legal-claim guard: advisory only, identical on build side and checker side, never echoing the note
     def test_context_note_legal_guard_is_advisory_and_identical(self):

@@ -16,10 +16,12 @@ from unittest import mock
 
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import approval_queue as aq
-from campaign_tool.records import console_export, console_layout, console_manual_events, console_snapshot, mail_send
+from campaign_tool.records import console_export, console_holds, console_layout, console_manual_events, console_snapshot
+from campaign_tool.records import mail_send
 from campaign_tool.records import public_packets as pp
 from campaign_tool.records import public_updates as pu
 from campaign_tool.records.ledger import store
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_export import tree_state, unlock
 from tests.records.test_console_model import RUN, SEND_ROW, LiveBase
 
@@ -115,7 +117,7 @@ class ServedExport(Panel):
             approval_path = "/approve?id=" + self.pending_id
             self.assertIn(approval_path, home)
             queue_page = self.get(approval_path)
-            self.assertIn('1 of 1 · most overdue first', queue_page)
+            self.assertIn('Letter 1 of 1. Most overdue first', queue_page)
             self.assertIn('/review?id=' + self.pending_id, queue_page)
             for source in ("approval queue", "update packets", "sent-mail results", "public updates"):
                 self.assertNotIn(source + ": unavailable", home)
@@ -384,7 +386,7 @@ class HoldsView(Panel):
         for tag in ("<form", "<button", "csrf_token"):
             self.assertNotIn(tag, page)
         self.assertIn("read only; the coordinator owns these documents", page)
-        self.assertLess(page.index("Totals"), page.index("<h2>AWAITING_OCR</h2>"))
+        self.assertLess(page.index("Totals"), page.index("<h3>AWAITING_OCR</h3>"))
         order = [page.index(">%s<" % row[0]) for row in ROWS]
         self.assertEqual(order, sorted(order))
         for row in ROWS:
@@ -396,19 +398,67 @@ class HoldsView(Panel):
         self.assertEqual([totals, errors], self.tables(live_filtered))
         self.assertEqual(totals, self.tables(page)[0])
         self.assertIn(f'<a href="{target}">EXTRACT_ERROR</a>', totals)
-        self.assertIn('<a href="/holds">Clear filter</a>', filtered)
-        self.assertIn('<a href="/holds">Clear filter</a>', live_filtered)
+        self.assertIn('<a href="/holds">Show all</a>', filtered)
+        self.assertIn('<a href="/holds">Show all</a>', live_filtered)
         for text in (filtered, live_filtered):
-            self.assertIn("<h2>EXTRACT_ERROR</h2>", text)
+            self.assertIn("<h3>EXTRACT_ERROR</h3>", text)
             self.assertNotIn("aaaaaaaaaaaa", text)
         self.assertIn("<td>999999999999</td>", errors)
         self.assertIn("<td>cccccccccccc</td>", errors)
 
+    def test_page_says_in_plain_words_what_is_held_and_who_acts(self):
+        # AGE-3184: G reads how many documents are on hold, whether one needs his decision, and one line per document
+        # under the kind of hold. Outcome and detail codes, prefixes and routes appear only under Technical details.
+        # The believable bug: a code such as EXTRACT_ERROR or a prefix in the visible text, a retryable document that
+        # has used its attempts told it will simply be tried again, or a filter that renumbers the documents.
+        self.seed()
+        page = self.live_page()
+        self.assertIn('<section class="task"><h2>Needs your decision</h2><p>12 documents on hold. 1 document needs you '
+                      'to decide whether it belongs in the records. Tell the team.</p>'
+                      '<a class="task-primary" href="#needs-you">See which one</a></section>', page)
+        self.assertEqual(page.count('class="task-primary"'), 1)  # one button: to the block G must act on, open
+        self.assertEqual(page.count('id="needs-you"'), 1)
+        self.assertIn('<details id="needs-you" open><summary>Not saved to the archive yet\u00a0·\u00a01</summary>', page)
+        shown = visible_text(page)
+        for line in ("Scanned pages waiting to be read · 1 Document 1 The team checks the scanned-page reader. Tried 1 time.",
+                     "Reading took too long · 1 Document 7 It failed 3 times. The team decides whether to try again. "
+                     "Tried 3 times.",
+                     "Something went wrong while reading · 2 Document 9 It failed 3 times. The team decides whether to "
+                     "try again. Tried 3 times. Document 10 It is tried again on the next update. Tried 1 time.",
+                     "Not saved to the archive yet · 1 Document 11 You decide whether it belongs in the records.",
+                     "Left for the next update · 1 Document 12 It is tried again on the next update."):
+            self.assertIn(line, shown)
+        self.assertEqual(banned_words(page), [])
+        filtered = self.get("/holds?outcome=EXTRACT_ERROR")
+        self.assertIn("Showing only: something went wrong while reading.", visible_text(filtered))
+        self.assertIn("Document 9 It failed 3 times.", visible_text(filtered))  # same numbers as the full page
+        self.assertNotIn("Document 11", visible_text(filtered))
+        self.assertEqual(banned_words(filtered), [])
+        # The task button must reach the document G decides on from any filtered view, never a missing anchor.
+        for target in ("/holds", "/holds?outcome=EXTRACT_ERROR", "/holds?outcome=PRESERVE_PENDING"):
+            view = self.get(target)
+            href = html.unescape(re.search(r'<a class="task-primary" href="([^"]*)"', view).group(1))
+            path, _, anchor = href.partition("#")
+            self.assertEqual(anchor, "needs-you", target)
+            landing = self.get(path) if path else view
+            if path:
+                self.assertEqual(path, "/holds?outcome=PRESERVE_PENDING", target)
+            block = re.search(r'<details id="needs-you" open>.*?</details>', landing, re.S)
+            self.assertIsNotNone(block, target)
+            self.assertIn("Document 11 You decide whether it belongs in the records.", visible_text(block.group(0)))
+        items = [{"sha256_prefix": p, "code": c, "detail_code": d, "attempts": a, "route": "R1" if r else r}
+                 for p, c, d, a, r, _ in ROWS]  # the same documents with no scope decision left for G
+        task = console_holds._task(items)
+        self.assertIn("<h2>Nothing needs you</h2><p>12 documents on hold. The team is fixing them; 2 are tried again "
+                      "on the next update.</p></section>", task)  # and no button
+
     def test_missing_invalid_or_empty_is_unavailable_never_none(self):
         self.make_export(RUN2)
         self.up()
-        self.assertIn("No held documents.", self.get("/holds"))  # control: an exported empty listing is a real zero
-        self.assertIn("No held documents.", self.get("/holds?outcome=EXTRACT_ERROR"))
+        empty = self.get("/holds")  # control: an exported empty listing is a real zero
+        self.assertIn("<h2>Nothing on hold</h2><p>No documents are on hold.</p>", empty)
+        self.assertIn("No documents are on hold.", self.get("/holds?outcome=EXTRACT_ERROR"))
+        self.assertEqual(banned_words(empty), [])
         self.seed()
 
         def edit(change):
@@ -432,8 +482,10 @@ class HoldsView(Panel):
             (self.live / "run-outputs" / run / "text-state.json").write_text("{}")
             self.make_export(run, mutate)
             page = self.get("/holds")
-            self.assertIn("holds: unavailable", page, name)
-            for text in ("No held documents.", "<table>", CANARY, "AWAITING_OCR"):
+            self.assertIn("holds: unavailable", page, name)  # the code stays, in the technical box
+            self.assertIn("We could not load the list of documents on hold. This does not mean there are none.", page)
+            self.assertEqual(banned_words(page), [], name)
+            for text in ("No documents are on hold.", "Nothing on hold", "<table>", CANARY, "AWAITING_OCR"):
                 self.assertNotIn(text, page, name)
             self.get("/oversight")  # the rest of the console still serves
 
@@ -455,7 +507,7 @@ class HoldsView(Panel):
                       "outcome=EXTRACT_ERROR%ZZ", "outcome=%FF", "outcome=%3Cdfg3-canary%3E"):
             with self.subTest(query=query):
                 self.assertNotIn("dfg3-canary", self.get("/holds?" + query, status=400))
-        self.assertIn("<h2>EXTRACT_ERROR</h2>", self.get("/holds?outcome=EXTRACT%5FERROR"))
+        self.assertIn("<h3>EXTRACT_ERROR</h3>", self.get("/holds?outcome=EXTRACT%5FERROR"))
         self.assertEqual(tree_state(self.live), before)
 
 

@@ -77,6 +77,11 @@ jobs:
       - run: npm ci
         if: steps.scope.outputs.run == 'true'
         working-directory: workers
+      # A PR that changes the Workers package files may not add a high/critical npm advisory
+      # missing on its base (AGE-3234). Other PRs skip inside the script; it fails closed.
+      - name: Workers dependency audit (new advisories only)
+        if: steps.scope.outputs.run == 'true' && github.event_name == 'pull_request'
+        run: node workers/scripts/dependency-audit.mjs
       - run: npm run check
         if: steps.scope.outputs.run == 'true'
         working-directory: workers

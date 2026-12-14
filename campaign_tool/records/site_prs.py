@@ -286,30 +286,93 @@ def home_card(model):
         count, "" if count == 1 else "s", hours_ago(model), esc(stale))
 
 
+PURPOSE = "Draft changes to the public website. They go live only after you approve them on GitHub, not here."
+STYLE = """
+.changes{list-style:none;padding:0;margin:.5rem 0}.changes li{padding:.55rem 0;border-bottom:1px solid var(--line)}
+.changes span{display:block;color:var(--muted);font-size:.95rem}.tech{font-size:.9rem;color:var(--muted)}
+"""
+
+
+def _since(seconds):
+    """'less than an hour ago', '1 hour ago', '47 hours ago', then whole days."""
+    hours = int(seconds // 3600)
+    if hours < 1:
+        return "less than an hour ago"
+    if hours < 48:
+        return "%d hour%s ago" % (hours, "" if hours == 1 else "s")
+    return "%d days ago" % (hours // 24)
+
+
+def ago(updated, now):
+    """'last changed 3 days ago' in words; a captured time after NOW reads as not known."""
+    seconds = (now - _parse_stamp(updated)).total_seconds()
+    return "last change time not known" if seconds < 0 else "last changed " + _since(seconds)
+
+
+def _oldest_first(pr):
+    """Oldest captured update time first; the lower number first on a tie."""
+    return pr["updatedAt"], pr["number"]
+
+
+def _task(model, now):
+    prs = model["prs"]
+    if not prs:
+        return '<section class="task"><h2>No website changes waiting</h2><p>Nothing to open.</p></section>'
+    first = min(prs, key=_oldest_first)
+    if len(prs) == 1:
+        head, line, label = "1 website change waiting", "%s, %s." % (first["title"], ago(first["updatedAt"], now)), "Open it on GitHub"
+    else:
+        head, line, label = ("%d website changes waiting" % len(prs), "Waiting longest: %s, %s." % (
+            first["title"], ago(first["updatedAt"], now)), "Open the oldest on GitHub")
+    return ('<section class="task"><h2>%s</h2><p>%s</p><a class="task-primary" href="%s" rel="noopener noreferrer">%s</a>'
+            '</section>' % (esc(head), esc(line), esc(first["url"]), esc(label)))
+
+
+def _tech(rows):
+    return '<details class="tech"><summary>Technical details</summary>%s</details>' % "".join(rows)
+
+
+def _page(body, caveat):
+    return (console_layout.start("Website changes", page_style=STYLE, task=True) + "\n".join(body) + "\n" +
+            console_layout.run_details(caveat) + console_layout.END + "\n")
+
+
 def render(model, now):
-    out = ["<h1>Site draft pull requests</h1>",
-           "<p>Read-only snapshot captured by the operator with <code>gh pr list</code>. This console never contacts "
-           "GitHub, and cannot merge, approve or refresh anything. The list may be out of date or incomplete.</p>"]
+    """Plain words first (AGE-3184): how many draft website changes wait, one button to the oldest, one line each;
+    repository, numbers, branches and exact times sit under Technical details."""
+    body = ["<h1>Website changes</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE)]
+    caveat = ("<p>Read-only copy of the list, captured by the operator with <code>gh pr list</code>. This console never "
+              "contacts GitHub, and cannot merge, approve or refresh anything. The list may be out of date or incomplete.</p>")
     if model["state"] != "ok":
-        out.append('<p role="status">Site draft PR snapshot unavailable (%s). This is not a count of zero.</p>'
-                   % esc(model["code"]))
-        return console_layout.shell("Site draft PRs", "\n".join(out), "Home")
-    out.append("<p>%s: %s, %s.</p>" % (esc(model["repository"]), "%d captured open draft%s" % (
-        len(model["prs"]), "" if len(model["prs"]) == 1 else "s") if model["prs"] else "no open drafts captured",
-        esc(hours_ago(model))))
+        body.append('<p role="status" class="diag">The list of website changes is unavailable right now. '
+                    "This does not mean there are none.</p>")
+        body.append(_tech(["<p>Site draft PR snapshot unavailable (%s).</p>" % esc(model["code"])]))
+        return _page(body, caveat)
     if model["stale"]:
-        out.append('<p role="alert" class="overdue">Stale: this snapshot was captured more than 24 hours ago. '
-                   "Capture it again before relying on it.</p>")
-    if model["prs"]:
-        out.append("<p>Age is time since the captured update time, not proof of review inactivity.</p>")
-        out.append('<table><thead><tr>' + "".join('<th scope="col">%s</th>' % t for t in (
-            "PR", "Title", "Branch", "Last updated (UTC)", "Age")) + "</tr></thead><tbody>")
+        body.append('<p role="alert" class="overdue">This list was captured more than a day ago, so it may be out of date. '
+                    "Ask for a fresh copy before relying on it.</p>")
+    body.append(_task(model, now))
+    prs = sorted(model["prs"], key=_oldest_first)
+    if prs:
+        body.append('<ul class="changes">%s</ul>' % "".join(
+            '<li><a href="%s" rel="noopener noreferrer">%s</a><span>%s.</span></li>' % (
+                esc(pr["url"]), esc(pr["title"]), esc(ago(pr["updatedAt"], now).capitalize())) for pr in prs))
+        if len(prs) >= MAX_ROWS:
+            body.append("<p>This list stops at %d, so there may be more on GitHub.</p>" % MAX_ROWS)
+    body.append("<p>List captured %s.</p>" % esc(_since(model["seconds"])))
+    rows = ["<p>%s: %s, %s.</p>" % (esc(model["repository"]), "%d captured open draft%s" % (
+        len(prs), "" if len(prs) == 1 else "s") if prs else "no open drafts captured", esc(hours_ago(model))),
+            "<p>Captured at %s (UTC).</p>" % esc(model["captured_at"])]
+    if prs:
+        rows.append('<div class="scroll" role="region" tabindex="0" aria-label="Captured draft pull requests"><table>'
+                    "<thead><tr>" + "".join('<th scope="col">%s</th>' % t for t in (
+                        "PR", "Branch", "Last updated (UTC)", "Age")) + "</tr></thead><tbody>")
         for pr in model["prs"]:
-            out.append('<tr><td><a href="%s" rel="noopener noreferrer">#%d</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
-                esc(pr["url"]), pr["number"], esc(pr["title"]), esc(pr["headRefName"]), esc(pr["updatedAt"]),
-                esc(age(pr["updatedAt"], now))))
-        out.append("</tbody></table>")
-    return console_layout.shell("Site draft PRs", "\n".join(out), "Home")
+            rows.append('<tr><td><a href="%s" rel="noopener noreferrer">#%d</a></td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                esc(pr["url"]), pr["number"], esc(pr["headRefName"]), esc(pr["updatedAt"]), esc(age(pr["updatedAt"], now))))
+        rows.append("</tbody></table></div>")
+    body.append(_tech(rows))
+    return _page(body, caveat + "<p>Age is time since the captured update time, not proof of review inactivity.</p>")
 
 
 def serve(handler):
