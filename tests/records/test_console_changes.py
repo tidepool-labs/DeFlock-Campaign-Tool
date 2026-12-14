@@ -10,7 +10,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import console_export as ce, console_page_changes as page, console_pages, console_snapshot as snap
+from campaign_tool.records import console_export as ce, console_layout as layout, console_page_changes as page, console_pages
+from campaign_tool.records import console_snapshot as snap
 from campaign_tool.records.outcomes import analysis_ready
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_outcome_changes import NEW_ID, OLD_ID, write_files
@@ -116,6 +117,7 @@ class Hosted(Base):
         self.assertIn("<li>New a2: item ", text)
         self.assertIn("<li>New a1: request R1 proposal ", text)
         self.assertEqual(banned_words(text), [])
+        self.assertIn(layout.TASK_STYLE, text)  # the redesigned page keeps the task shell
         for tag in ("<form", "<button", "SECRET", "QUOTE"):
             self.assertNotIn(tag, text)
 
