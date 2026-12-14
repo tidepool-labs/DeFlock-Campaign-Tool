@@ -19,10 +19,50 @@ NO_INPUT = "No reviewed comparison input is installed; every row is unknown"
 REVIEW = "needs attorney review; not a legal conclusion"
 LEGINFO = re.compile(re.escape(cmp.BASE_URL) + r"\?lawCode=(?:CIV|GOV)&sectionNum=[0-9]+(?:\.[0-9]+)*\.")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-FIELDS = {"cpra_response_deadline": "CPRA response deadline", "usage_policy_published": "Usage policy published",
-          "authorized_users_training": "Authorized users and training", "access_logs": "Access logs"}
+# AGE-3184: each check's name and rule in plain words. The rule as written stays in Technical details, and a rule whose
+# wording is not the one below (an older or edited comparison file) is shown as written, never replaced.
+FIELDS = {"cpra_response_deadline": "Answer to a records request on time", "usage_policy_published": "Policy posted for the public",
+          "authorized_users_training": "Who may use the system, and their training", "access_logs": "A log of every search",
+          "authorized_purposes": "What the system may be used for", "custodian": "Person in charge of the system",
+          "retention": "How long the policy says they keep data", "retention_practice": "How long they really keep data",
+          "sharing_limits": "Who the policy says they may share with", "sharing_practice": "Who they really shared with",
+          "audit_process": "Checks on use: what the policy says", "audit_practice": "Checks on use: what they really do",
+          "accuracy_correction": "Fixing wrong plate reads", "safeguards": "Security safeguards",
+          "public_comment": "Public comment before they started"}
+CPRA_RULE = ("Determination within 10 calendar days of confirmed receipt; a qualified written unusual-circumstances extension "
+             "is at most 14 additional days. Not a production deadline.")  # outcomes/comparison._cpra_row's wording
+UNMAPPED = ("No documentary comparison mapping supplied.", "We have no rule to compare this fact with.")
+RULES = {
+    "cpra_response_deadline": "Within 10 days of getting our request they must tell us whether they will release records. "
+                              "With a written reason for unusual circumstances they may take up to 14 more days. This is "
+                              "not the deadline to hand the records over.",
+    "retention_practice": "How long they really keep data should fit the limit in their own policy for the same kind of "
+                          "data.",
+    "sharing_practice": "Who they really gave data to, and why, should fit who, why and with what approval their own policy "
+                        "allows. Network access that is only set up does not count as sharing.",
+    "audit_practice": "Their full records of checks should show they check use the way their policy says. Missing records "
+                      "leave this not known; they do not prove no check happened.",
+    "usage_policy_published": "They must have a written use policy open to the public, easy to find on their website if they "
+                              "have one.",
+    "authorized_purposes": "Their policy must say what the system may be used for.",
+    "authorized_users_training": "Their policy must say which job titles may use the system and what training they need.",
+    "retention": "Their policy must say how long they keep data and how they decide to delete it. The law sets no fixed "
+                 "number of days.",
+    "sharing_limits": "Their policy must say why, how and within what limits they share data. Who really received data "
+                      "is a separate check.",
+    "audit_process": "Their policy must say how they watch use of the system and check it from time to time. The law "
+                     "sets no fixed schedule.",
+    "access_logs": "Each search must be logged with the date and time, what was searched, who searched, their agency and "
+                   "the reason. Use must stay within the purposes in their policy.",
+    "custodian": "Their policy must name the job title of the person in charge of the system.",
+    "accuracy_correction": "Their policy must say how they keep data accurate and fix mistakes.",
+    "safeguards": "They must write down how they protect the data: rules for staff, computer security and physical "
+                  "security. Whether these are good enough is not judged here.",
+    "public_comment": "Before they started, the agency must have taken public comment at a regular public meeting of its "
+                      "governing body, such as the city council.",
+}
 REASONS = {
-    "missing_or_unqualified_evidence": "No qualified cited evidence was supplied for this row.",
+    "missing_or_unqualified_evidence": "We have no checked record for this yet.",
     "missing_redacted_or_unresolved_fact": "The cited fact is missing, redacted or unresolved.",
     "practice_scope_policy_or_exceptions_unresolved": "The policy version, wording strength, native-record coverage or exceptions are unresolved.",
     "configured_access_is_not_actual_disclosure": "The cited event is configured access, not an actual disclosure.",
@@ -185,16 +225,26 @@ def _label(r):
     return field
 
 
+def _rule(r):
+    """The plain rule, or None when the file's wording is not the one the plain words were written for."""
+    if r["reason"] == "unmapped_fact_sheet_field":  # a fact-sheet field with no rule (outcomes/comparison.compare)
+        return UNMAPPED[1] if r["expected"] == UNMAPPED[0] else None
+    written = CPRA_RULE if r["field"] == "cpra_response_deadline" else cmp.CRITERIA.get(r["field"], (None, None))[1]
+    return RULES.get(r["field"]) if r["expected"] == written else None
+
+
 def _row(r):
     """One check, folded: its name and standing first; the rule, the reason and the law inside; raw data last."""
     evidence = "<br>".join("<code>%s</code> %s" % (esc(e["source_id"]), esc(e["locator"])) for e in r["evidence"]) or "not supplied"
     why = REASONS.get(r["reason"]) or "No plain description yet (see Technical details)."
+    plain = _rule(r)
     return ('<details class="cmp-row"><summary>%s: <strong class="st-%s">%s</strong></summary>'
             "<p><strong>The rule:</strong> %s</p><p><strong>Why:</strong> %s</p><p><strong>Law:</strong> %s</p>"
-            '<p class="review">This %s.</p><details class="tech"><summary>Technical details</summary>'
+            '<p class="review">This %s.</p><details class="tech"><summary>Technical details</summary>%s'
             "<p>What the records show:<br>%s</p><p>Sources:<br>%s</p><p>Standing %s; reason %s</p>%s</details></details>" % (
-                esc(_label(r)), esc(r["status"]), esc(STATUS_WORDS[r["status"]]), esc(r["expected"]), esc(why),
-                _citation(r["citation"]), REVIEW, _observed(r.get("observed")), evidence, esc(r["status"]),
+                esc(_label(r)), esc(r["status"]), esc(STATUS_WORDS[r["status"]]), esc(plain or r["expected"]), esc(why),
+                _citation(r["citation"]), REVIEW, "<p>The rule as written: %s</p>" % esc(r["expected"]) if plain else "",
+                _observed(r.get("observed")), evidence, esc(r["status"]),
                 esc(reason_text(r["reason"])),
                 "<p>Request reference %s</p>" % esc(r["request_id"]) if r.get("request_id") else ""))
 
@@ -210,8 +260,9 @@ def _tally(numbers):
     return ", ".join('<span class="nw">%d %s</span>' % (n, one if n == 1 else many) for n, one, many in parts)
 
 
-def _task(every, shown, agency, status):
-    """The one task box: how many gaps, and one button to see them (none when already shown or when there are none)."""
+def _task(every, shown, agency, status, facts_missing=False):
+    """The one task box: how many gaps, and one button to see them (none when already shown or when there are none).
+    "No gaps found" only when at least one check could be made: an all-unknown list is not an all-clear."""
     if not every:
         return '<section class="task"><h2>Nothing to compare</h2><p>This comparison lists no agencies or requests.</p></section>'
     gaps = sum(every[a]["gap"] for a in shown)
@@ -219,6 +270,10 @@ def _task(every, shown, agency, status):
     if not gaps:
         known = sum(every[a]["meets"] for a in shown)
         unknown = sum(every[a]["unknown"] for a in shown)
+        if not known:
+            return ('<section class="task"><h2>Nothing checked yet</h2><p>%s%s</p></section>' % (
+                "The check could not be made yet" if unknown == 1 else "None of the %d checks could be made yet" % unknown,
+                ", because no checked agency facts were supplied." if facts_missing else "."))
         return ('<section class="task"><h2>No gaps found</h2><p>%d check%s %s, %d %s not known yet.</p></section>' % (
             known, "" if known == 1 else "s", "matches" if known == 1 else "match", unknown, "is" if unknown == 1 else "are"))
     button = "" if status == "gap" else '<a class="task-primary" href="%s">See the gaps</a>' % esc(_href(agency, "gap"))
@@ -239,9 +294,12 @@ def render(loaded, agency=None, status=None):
     doc = loaded["report"]
     every = counts(doc["rows"])
     shown = sorted((a for a in every if agency in (None, a)), key=lambda a: (-every[a]["gap"], a))
-    out.append(_task(every, shown, agency, status))
-    if doc["input_status"] == "fact_sheets_missing":
-        out.append('<p role="status">No checked agency facts were supplied yet, so every check shows as not known.</p>')
+    facts_missing = doc["input_status"] == "fact_sheets_missing"
+    out.append(_task(every, shown, agency, status, facts_missing))
+    nothing_known = bool(every) and not any(every[a]["gap"] or every[a]["meets"] for a in shown)
+    if facts_missing:
+        if not nothing_known:  # otherwise the task box already says it
+            out.append('<p role="status">No checked agency facts were supplied yet, so every check shows as not known.</p>')
     elif doc["input_status"] != "fact_sheets_supplied":
         out.append('<p role="status">We cannot tell which agency facts this comparison used.</p>')
     if doc["inventory_gaps"]:
