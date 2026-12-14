@@ -1,5 +1,4 @@
 """Jobs screen: fake systemctl runner and fake GitHub fetcher only; no real systemd and no network."""
-import os
 import tempfile
 import threading
 import unittest
@@ -9,6 +8,7 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap, console_jobs as cj
 from tests.records import test_console_manual_events as http_fixture
 from tests.records.test_admin_panel import Base
+from tests.records.test_console_copy import banned_words, visible_text
 
 UNITS = ["deflock-backup.timer", "deflock-deadlines.timer", "deflock-reconcile.timer",
          "deflock-run-report-review.timer", "deflock-site-build.timer", "deflock-stale-check.timer",
@@ -162,6 +162,43 @@ class JobsUnit(unittest.TestCase):
             self.assertIsNone(cj.load_token({cj.TOKEN_FILE_ENV: str(loose)})[0])
             self.assertIsNone(cj.load_token({cj.TOKEN_FILE_ENV: str(Path(d, "none"))})[0])
 
+    # AGE-3184: the visible page. Fails if a unit name, systemd word or workflow code shows outside Technical details,
+    # a job that is turned off, failed or not set up is counted as fine or listed after the working ones, a failed or
+    # missing online check reads as passed, or the page says every job worked when the job list is missing.
+    def test_visible_page_reads_in_plain_words(self):
+        runner = fake({"records-run.timer": timer(), "records-run.service": service(),
+                       "records-health.timer": timer(),
+                       "records-health.service": service(Result="exit-code", ExecMainStatus="1"),
+                       "deflock-backup.timer": timer(UnitFileState="disabled"), "deflock-backup.service": service()})
+        github = {"state": "ok", "reason": "", "rows": [
+            {"workflow": "check", "state": "ok", "text": "success", "when": "2026-11-07T01:00:00Z"},
+            {"workflow": "camera-source-review", "state": "unknown", "text": "no run found", "when": ""},
+            {"workflow": "production", "state": "failed", "text": "failure", "when": "2026-11-06T01:00:00Z"}]}
+        page = cj.render(["records-run.timer", "records-health.timer", "records-arrival.path", "deflock-backup.timer"],
+                         runner, github)
+        self.assertEqual(banned_words(page), [])
+        self.assertNotIn('class="task-primary"', page)  # nothing to do here but read
+        self.assertEqual(visible_text(page[page.index("<main"):]).strip(), (
+            "Jobs Each job that runs on its own, and how it went last time. Nothing here starts or stops a job. "
+            "5 things need a look Jobs that need a look are listed first. Daily backup · Turned off Last ran Nov 7, "
+            "3:00 AM · Next Nov 8, 3:00 AM New mail trigger · Not set up System health check · Failed last time Last "
+            "ran Nov 7, 3:00 AM · Next Nov 8, 3:00 AM Scheduled update · Worked last time Last ran Nov 7, 3:00 AM · "
+            "Next Nov 8, 3:00 AM Website and code checks Check · Passed Last checked Nov 6, 5:00 PM Camera source "
+            "review · Not known No check found Production · Failed Last checked Nov 5, 5:00 PM"))
+        for code in ("records-health.timer", "DISABLED", "NOT INSTALLED", "camera-source-review"):
+            self.assertIn(code, page)  # the evidence is kept, under Technical details
+        ok = fake({"records-run.timer": timer(), "records-run.service": service()})
+        shown = visible_text(cj.render(["records-run.timer"], ok))
+        self.assertIn("Every job worked last time Scheduled update", shown)
+        self.assertIn("Website and code checks Not set up on this console.", shown)
+        shown = visible_text(cj.render(["records-run.timer"], ok, {"state": "unavailable", "rows": [], "reason": "x"}))
+        self.assertIn("1 thing needs a look Scheduled update", shown)  # the job is fine; the checks could not be read
+        self.assertIn("These could not be checked right now.", shown)
+        shown = visible_text(cj.render([], ok))
+        self.assertIn("The job list could not be found", shown)
+        self.assertNotIn("Every job", shown)
+        self.assertEqual(banned_words(cj.render(UNITS, fake({}))), [])  # every shipped unit has a plain name
+
 
 class JobsHttp(Base):
     request = http_fixture.ManualEvents.request
@@ -182,5 +219,6 @@ class JobsHttp(Base):
         self.assertIn("records-run.timer", page)
         self.assertIn("NOT INSTALLED", page)
         self.assertIn("GitHub Actions: not configured", page)
+        self.assertEqual(banned_words(page), [])  # the real route, not only the renderer
         self.assertIn('href="/jobs"', home)
         self.assertNotEqual(self.request("POST", "/jobs", {"csrf_token": server.csrf_token})[0], 200)

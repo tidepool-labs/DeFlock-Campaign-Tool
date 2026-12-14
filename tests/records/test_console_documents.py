@@ -122,7 +122,7 @@ class ScreenC(unittest.TestCase):
         Believable bug: the page prints run_1, a kind code (policy_gap) or a raw state to G again."""
         from tests.records.test_console_copy import banned_words
         build(self.project)
-        page = cd.render(self.model(), NOW, detail_links=True)
+        page = cd.render(self.model(), NOW, detail_links=True, request_numbers={"alpha-pd": {"R-1": 1}})
         self.assertEqual(banned_words(page), [])
         self.assertEqual(page.count('class="task-primary"'), 1)
         self.assertIn('<h2>1 scanned document to check</h2><p>2 documents from 2 offices.', page)
@@ -194,6 +194,53 @@ class ScreenC(unittest.TestCase):
         self.assertIn("<p>Request 1 = R-9; Request 2 = R-8</p>", unlinked)  # codes only inside Technical details
         self.assertIn("<li>Unlinked ask · sent</li>", unlinked)
         self.assertEqual(page.count("<h3>What they answered</h3><p>%s</p>" % cd.ANSWERS_CAVEAT), 2)
+
+    def test_requests_carry_the_agency_page_numbers(self):
+        """RETURN #2289 at 8a058d70: Documents numbered requests by their order in its own view, so a document
+        for only an office's second request read "for request 1" while the Agency page called it Request 2.
+
+        Synthetic board run: alpha-pd has tracker requests R-1 then R-2; the only document and the first answers
+        listed are for R-2. Both served pages must give R-2 the same number; an unread request list gives none."""
+        from campaign_tool.records import console_board as cb
+        from tests.records import test_console_board as tcb
+        tcb.build(self.project)
+        out = self.project / "run-outputs" / RUN / "outcomes"
+        put(out / "received-items.json", {"schema": "records-received-item-v1", "run_id": RUN, "items": [
+            {"item_id": "i-2", "original_sha256": H2, "agency_id": "alpha-pd", "request_id": "R-2",
+             "received_at": "2026-10-01T00:00:00Z", "kind": "records", "findings": [], "ocr_review_status": None}]})
+        put(out / "response-items.json", {"schema": "records-response-items-v1", "run_id": RUN, "requests": [
+            {"agency_key": "alpha-pd", "request_id": "R-2", "flags": [], "asks": [
+                {"ask_id": "b1", "text": "Second request ask", "rating": "answered", "evidence": [], "flags": []}]},
+            {"agency_key": "alpha-pd", "request_id": "R-1", "flags": [], "asks": [
+                {"ask_id": "a1", "text": "First request ask", "rating": "missing", "evidence": [], "flags": []}]}]})
+        self.assertEqual(cb.request_numbers(cb.agency_view(cb.load(self.project, RUN), "alpha-pd"))["R-2"], 2)
+        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        pages = {}
+        try:
+            for path in ("/agency?agency=alpha-pd", "/documents?agency=alpha-pd"):
+                with closing(http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)) as conn:
+                    conn.request("GET", path)
+                    r = conn.getresponse()
+                    pages[path.split("?")[0]] = (r.status, r.read().decode())
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(pages["/agency"][0], 200)
+        self.assertIn('<section aria-label="Request 2">', pages["/agency"][1])
+        status, docs = pages["/documents"]
+        self.assertEqual(status, 200)
+        self.assertIn("Records, received Sep 30, 2026</a> · for request 2", docs)  # Oct 1 UTC is Sep 30 Pacific
+        self.assertNotIn("for request 1", docs)
+        self.assertIn("<p>Request 2: 1 of 1 question answered.</p><ul><li>Second request ask", docs)
+        self.assertIn("<p>Request 1: 0 of 1 question answered.</p><ul><li>First request ask", docs)
+        self.assertIn("<p>Request 1 = R-1; Request 2 = R-2</p>", docs.split('<details class="tech">', 1)[1])
+        (out / "timeline.json").unlink()  # the Agency page's list cannot be read: no guessed number
+        self.assertIsNone(cd.agency_page_numbers(self.project, RUN))
+        unread = cd.render(self.model(), NOW, "alpha-pd", request_numbers=cd.agency_page_numbers(self.project, RUN))
+        self.assertNotIn("for request", unread)
+        self.assertEqual(unread.count("<p>A request: "), 2)
+        self.assertNotIn("Request 1", unread)
 
     def test_each_missing_source_is_named_not_empty_success(self):
         build(self.project, drop=("outcomes/gap-proposals.json", "outcomes/release-links.json"))

@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { bytesToHex, nowIso, sha256Hex, timingSafeEqual } from "@deflock/shared/ids";
 import { Repo } from "../db.ts";
 import type { Env } from "../env.ts";
+import { readBounded } from "../runner_body.ts";
 import { addressHash, applyEvent, confirmedCount, ensureSubscriberArea, eventKind, normalizeAddress, writeListCount } from "../subscribers.ts";
 
 export const SIGNATURE_HEADER = "x-subscribe-signature";
@@ -129,7 +130,10 @@ subscribeWebhook.post("/", async (c) => {
   if (!/^[0-9a-f]{64}$/.test(sig) || !/^[0-9]{1,12}$/.test(ts)) return rejectEarly(repo, "missing_signature");
   const declared = Number(c.req.header("content-length") ?? "0");
   if (declared > MAX_BODY_BYTES) return rejectEarly(repo, "too_large");
-  const body = await c.req.text();
+  // A chunked delivery declares no length, so stop the unverified read itself at the cap.
+  const bytes = await readBounded(c.req.raw, MAX_BODY_BYTES);
+  if (!bytes) return rejectEarly(repo, "too_large");
+  const body = new TextDecoder().decode(bytes);
   if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) return rejectEarly(repo, "too_large");
   if (!timingSafeEqual(sig, await sign(secret, ts, body))) return rejectEarly(repo, "bad_signature");
   if (Math.abs(Date.now() / 1000 - Number(ts)) > WINDOW_SECONDS) return rejectEarly(repo, "stale_timestamp");
