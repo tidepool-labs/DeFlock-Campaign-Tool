@@ -109,8 +109,8 @@ class FindingPage(FindingConsole):
         self.assertEqual(html.unescape(re.search(r"<pre>(.*?)</pre>", page, re.S).group(1)), row["payload"])  # the signing string, once escaped
         self.assertEqual(sorted(self.forms()), ["/findings/review/approve", "/findings/review/reject"])
         self.assertEqual(self.forms()["/findings/review/approve"]["finding_sha256"], row["finding_sha256"])
-        self.assertIn('href="/findings/review"', self.get("/"))  # the secondary navigation and the connected home note
-        self.assertIn("connected (CON-FIND-1)", self.get("/"))
+        self.assertIn('<li><a href="/findings/review">Findings to review</a></li>', self.get("/"))  # Home > System
+        self.assertIn("Not set up on this console: redactions to sign.", self.get("/"))
 
         # A failed agency must not make the readable count look like the whole queue, or hide valid rows/forms.
         forms = self.forms()
@@ -156,8 +156,8 @@ class FindingPage(FindingConsole):
         self.assertIn("needs configuration", page)
         self.assertIn("This page is not set up yet.", page)
         self.assertNotIn("<form", page)
-        self.assertIn("configuration required", self.get("/"))
-        self.assertIn("CON-FIND-1", self.get("/"))
+        self.assertIn("Not set up on this console: redactions to sign and findings to review.", self.get("/"))
+        self.assertNotIn("CON-FIND-1", self.get("/"))
         before = tree_state(self.ar)
         self.assertEqual(self.decide("/findings/review/reject", agency=self.slug, finding_id="N1", finding_sha256="a" * 64, reason="x")[0], 503)
         self.assertEqual((self.lines(), tree_state(self.ar)), ([], before))
