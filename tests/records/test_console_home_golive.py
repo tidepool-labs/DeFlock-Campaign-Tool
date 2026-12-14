@@ -118,6 +118,8 @@ class HomeGoLiveTests(Base):
         page = self.get(self.UNAVAILABLE, self.start(None))
         self.assertEqual(re.findall(r'<section id="system">.*?</section>', page), [
             '<section id="system"><h2>System</h2><ul>'
-            '<li><a href="/runs">Last run</a>: unknown</li>'
-            '<li><a href="/drafts?state=pending">Drafts waiting for a decision</a>: 3</li></ul></section>'
+            '<li><a href="/runs">Last update</a>: unknown</li>'
+            '<li><a href="/drafts?state=pending">Drafts waiting for a decision</a>: 3</li>'
+            '<li id="approval-anchor">Approvals: This page cannot tell. Each approval is still checked when it is used.</li>'
+            '<li>Not set up on this console: redactions to sign and findings to review.</li></ul></section>'
         ])

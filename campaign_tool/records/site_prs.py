@@ -276,14 +276,14 @@ def hours_ago(model):
 
 
 def home_card(model):
-    """One Home paragraph for a load() result."""
+    """One Home paragraph for a load() result, in the words the Website changes page uses (AGE-3184)."""
+    link = '<a href="/site-prs">Website changes</a>'
     if model["state"] != "ok":
-        return '<p><a href="/site-prs">Site draft PR snapshot unavailable</a>.</p>'
-    count, stale = len(model["prs"]), " Stale: older than 24 hours." if model["stale"] else ""
-    if not count:
-        return '<p><a href="/site-prs">Site draft PRs</a>: captured no open drafts, %s.%s</p>' % (hours_ago(model), esc(stale))
-    return '<p><a href="/site-prs">Site draft PRs</a>: %d captured open draft%s, %s.%s</p>' % (
-        count, "" if count == 1 else "s", hours_ago(model), esc(stale))
+        return '<p>%s: not known right now. This does not mean there are none.</p>' % link
+    count = len(model["prs"])
+    stale = " This list was captured more than a day ago, so it may be out of date." if model["stale"] else ""
+    waiting = "none waiting" if not count else "%d waiting for your approval on GitHub" % count
+    return '<p>%s: %s. List captured %s.%s</p>' % (link, waiting, esc(_since(model["seconds"])), esc(stale))
 
 
 PURPOSE = "Draft changes to the public website. They go live only after you approve them on GitHub, not here."

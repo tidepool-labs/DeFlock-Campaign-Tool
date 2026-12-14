@@ -44,7 +44,8 @@ class SitePrPages(Panel):
         for text in ("<form", "<button", "<input", "<script"):
             self.assertNotIn(text, page)
         home = self.get("/")
-        self.assertIn('<a href="/site-prs">Site draft PRs</a>: 2 captured open drafts, captured 5 hours ago.', home)
+        self.assertIn('<a href="/site-prs">Website changes</a>: 2 waiting for your approval on GitHub. '
+                      'List captured 5 hours ago.', home)
         self.assertNotIn("CON-SITEPR-1", home)
 
     def test_page_reads_in_plain_words_with_one_button_to_the_change_waiting_longest(self):
@@ -78,15 +79,17 @@ class SitePrPages(Panel):
             page, home = self.get("/site-prs"), self.get("/")
             self.assertEqual("This list was captured more than a day ago, so it may be out of date." in visible_text(page),
                              stale, delta)
-            self.assertEqual("Stale: older than 24 hours." in home, stale, delta)
-            self.assertIn('<a href="/site-prs">Site draft PRs</a>', home)  # a stale nonempty snapshot still links
+            self.assertEqual("This list was captured more than a day ago, so it may be out of date." in home, stale, delta)
+            self.assertIn('<a href="/site-prs">Website changes</a>: 1 waiting', home)  # a stale nonempty list still links
 
     def test_missing_or_bad_sidecar_is_unavailable_never_zero_and_home_stays_healthy(self):
         self.up()
+        self.assertIn("Site draft PR snapshot unavailable", self.get("/site-prs"))  # under Technical details
+        self.assertIn("Website changes</a>: not known right now. This does not mean there are none.", self.get("/"))
         for path in ("/site-prs", "/"):
             page = self.get(path)
-            self.assertIn("Site draft PR snapshot unavailable", page)  # the page keeps it under Technical details
             self.assertNotIn("no open drafts", page)
+            self.assertNotIn("none waiting", page)
             self.assertNotIn("0 captured", page)
         text = visible_text(self.get("/site-prs"))
         self.assertIn("The list of website changes is unavailable right now. This does not mean there are none.", text)
@@ -104,7 +107,7 @@ class SitePrPages(Panel):
         self.assertIn("No website changes waiting Nothing to open. List captured less than an hour ago.", visible_text(page))
         self.assertNotIn('class="task-primary"', page)
         self.assertEqual(banned_words(page), [])
-        self.assertIn("captured no open drafts", self.get("/"))
+        self.assertIn("Website changes</a>: none waiting. List captured less than an hour ago.", self.get("/"))
 
     def test_the_sidecar_never_changes_the_pinned_export_and_the_page_has_no_mutating_route(self):
         self.snapshot([pr()])
