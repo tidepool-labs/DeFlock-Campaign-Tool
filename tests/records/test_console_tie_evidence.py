@@ -1,4 +1,4 @@
-"""C2: the review page of a pending "Tie this message to a request" decision shows its sender + date evidence.
+"""C2: the review page of a pending "Which request does this message answer?" decision shows its sender + date evidence.
 
 Read-only hints from records link-evidence: live console (computed from the ledger), pinned export (the exported row),
 and every unavailable case says so instead of showing "no possible request". Nothing is tied, queued or written.
@@ -58,12 +58,11 @@ class Live(unittest.TestCase):
             shown = section(page)
             self.assertIsNotNone(shown, path)
             self.assertIn(console_review.TIE_VERDICTS[expected["verdict"]], shown)
-            self.assertIn("Sender: %s (%s)" % (expected["sender_domain"], console_review.SENDER_KINDS[expected["sender_kind"]]),
+            self.assertIn("From: %s, %s" % (expected["sender_domain"], console_review.SENDER_KINDS[expected["sender_kind"]]),
                           shown)
-            self.assertIn("Message date: %s" % expected["received_date"], shown)
-            for candidate in expected["candidates"]:
-                self.assertIn("%s (agency %s)" % (candidate["request_id"], candidate["agency_id"]), shown)
-            self.assertIn("Nothing is tied until you choose a request and sign", shown)
+            self.assertIn("Came in: %s" % console_review._day(expected["received_date"]), shown)
+            self.assertEqual(shown.count("Caltrans, request"), len(expected["candidates"]))
+            self.assertIn("Nothing changes until you choose a request and sign", shown)
             self.assertLess(page.index('id="tie-evidence"'), page.index("<h2>Approve</h2>"))
         self.assertEqual(self.tree(), before)
         self.assertFalse(self.links.exists())
@@ -74,7 +73,7 @@ class Live(unittest.TestCase):
         with mock.patch.object(link_evidence, "load", side_effect=ValueError("link_evidence_ledger_busy")):
             code, _headers, page = http.send("GET", "/review?id=" + ident, headers={"Content-Length": None, "Content-Type": None})
         self.assertEqual(code, 200)
-        self.assertIn("Evidence is not available for this message", section(page))
+        self.assertIn("We cannot show what we know about this message yet", section(page))
         self.assertNotIn("No possible request", page)
         self.assertIn('class="request-choice"', page)  # the existing choice list is unchanged
 
@@ -109,18 +108,18 @@ class Pinned(_b.Apply):
         self.up()
         with mock.patch.object(link_evidence, "load", side_effect=AssertionError("live read")):
             shown = section(self.get("/review?id=" + ident))
-        self.assertIn("Several possible requests", shown)
-        self.assertIn("Sender: caltrans.example (one agency's records portal)", shown)
-        self.assertIn("2 later request(s) left out", shown)
-        self.assertIn("req-b (agency caltrans): submitted 2026-11-05, on or before the message date", shown)
-        self.assertNotIn("req-b (agency caltrans): submitted 2026-11-05, on or before the message date; not offered", shown)
-        self.assertIn("req-z (agency caltrans): submitted date unknown; not offered for signing in this decision", shown)
+        self.assertIn("It may answer one of several requests.", shown)
+        self.assertIn("From: caltrans.example, one agency's records portal", shown)
+        self.assertIn("Came in: Nov 9, 2026", shown)
+        self.assertIn("We left out 2 requests sent after it came in.", shown)
+        self.assertIn("<li>Caltrans, request sent Nov 5, 2026. Sent before this message came in.</li>", shown)
+        self.assertIn("<li>Caltrans, request with no sent date (choice 2). You cannot choose it here.</li>", shown)
 
     def test_a_row_for_another_message_or_decision_is_never_shown(self):
         ident = self.tie()
         self.export_with(ident, [fictional(ident, sha="cd" * 32)])
         self.up()
-        self.assertIn("Evidence is not available", section(self.get("/review?id=" + ident)))
+        self.assertIn("We cannot show what we know about this message yet", section(self.get("/review?id=" + ident)))
 
     def test_an_unreadable_ledger_exports_no_evidence_and_the_page_says_so(self):
         self.check_unavailable_export(ValueError("link_evidence_ledger_missing"))
@@ -141,7 +140,7 @@ class Pinned(_b.Apply):
         self.assertEqual(sorted(queue["link_payloads"][ident]), ["req-a", "req-b"])
         self.up()
         page = self.get("/review?id=" + ident)
-        self.assertIn("Refresh the export to see it", section(page))
+        self.assertIn("It comes with the next records update", section(page))
         self.assertIn('class="request-choice"', page)
         self.assertIn(queue["link_payloads"][ident]["req-a"], html.unescape(self.get("/review?id=%s&choice=req-a" % ident)))
         self.get("/review?id=" + self.pending_id)  # an unrelated draft review still opens (200)
@@ -169,8 +168,8 @@ class Pinned(_b.Apply):
         self.export_with(ident, [moved])
         self.up()
         shown = section(self.get("/review?id=" + ident))
-        self.assertIn("req-b (agency caltrans-district5): submitted 2026-11-05, on or before the message date; "
-                      "not offered for signing in this decision", shown)
+        self.assertIn("<li>Caltrans district5, request sent Nov 5, 2026. Sent before this message came in. You "
+                      "cannot choose it here.</li>", shown)
         page = html.unescape(self.get("/review?id=%s&choice=req-b" % ident))
         self.assertIn("choice: req-b (agency caltrans)", page)
         self.assertIn(aq.approval_payload(self.live, ident, choice="req-b").decode(), page)
@@ -179,7 +178,7 @@ class Pinned(_b.Apply):
         ident = self.tie()
         self.make_export(mutate=lambda dest: (dest / "console-model" / console_export.TIE_EVIDENCE).unlink())
         self.up()
-        self.assertIn("Refresh the export to see it", section(self.get("/review?id=" + ident)))
+        self.assertIn("It comes with the next records update", section(self.get("/review?id=" + ident)))
 
     def test_no_pending_tie_reads_no_evidence(self):
         with mock.patch.object(link_evidence, "load", side_effect=AssertionError("read")):
@@ -209,16 +208,66 @@ class Render(unittest.TestCase):
         out = html.unescape(console_review.render_tie_evidence(self.row(), fictional(
             "t" * 64, verdict="NONE", candidates=[], sender_kind="other", later_requests_excluded=0,
             not_a_response_candidate=True)))
-        self.assertIn("No possible request - probably not a reply to a request", out)
+        self.assertIn("We could not match it to any request. It is probably not a reply to a request.", out)
         self.assertNotIn("tie-candidates", out)
         self.assertNotIn("later request", out)
 
     def test_contacts_not_in_ledger_and_unknown_verdict(self):
         out = console_review.render_tie_evidence(self.row(), fictional(
             "t" * 64, verdict="NONE", candidates=[], sender_kind="agency_mail", contact_agencies_not_in_ledger=1))
-        self.assertIn("matches 1 agency contact(s) whose requests are not in the records ledger yet", out)
+        self.assertIn("an address we have on file for 1 agency with no request in our records yet", out)
         for bad in (None, "x", {}, fictional("t" * 64, verdict="MATCH")):
-            self.assertIn("Evidence is not available", console_review.render_tie_evidence(self.row(), bad))
+            self.assertIn("We cannot show what we know", console_review.render_tie_evidence(self.row(), bad))
+
+    def test_plain_words_names_and_dates_with_the_codes_only_in_technical_details(self):
+        """AGE-3184 live census 12-14: the page named each request by its code and agency key ("EMAIL-20260824-PISMO
+        (agency pismobeach)") and said "tie" and "attachment(s)". Each request now reads as the agency's name and the
+        day it was sent; codes, keys and the message fingerprint stay in a closed Technical details box."""
+        from tests.records.test_console_copy import banned_words, visible_text
+        row = {"id": "t" * 64, "item_id": SHA, "kind": "message_link", "status": "pending",
+               "body": "Which request is this message a response to?\nMessage abababababab received 2026-12-13 from "
+                       "x.example with 0 attachment(s). It could not be tied to a request.",
+               "evidence": {"candidates": [], "any_request": [
+                   {"request_id": "EMAIL-20260824-PISMO", "agency_id": "pismobeach"},
+                   {"request_id": "26-618", "agency_id": "ca-state-parks"},
+                   {"request_id": "R054203-091026", "agency_id": "caltrans-d5"},
+                   {"request_id": "26-190", "agency_id": "morrobayca"},
+                   {"request_id": "morrobayca:26-228", "agency_id": "morrobayca"}]}}
+        names = {("pismobeach", "EMAIL-20260824-PISMO"): ("Pismo Beach Police", "2026-08-24"),
+                 ("morrobayca", "26-190"): ("Morro Bay", None), ("morrobayca", "morrobayca:26-228"): ("Morro Bay", None)}
+        page = console_review.render_link(row, "tok", None, evidence=fictional(row["id"], verdict="NONE", candidates=[]),
+                                          names=names)
+        visible, tech = page.split('<details class="tech"><summary>Technical details</summary>', 1)
+        self.assertEqual(banned_words(page), [])
+        for shown in ("Pismo Beach Police, request sent Aug 24, 2026", "Ca state parks, request with no sent date",
+                      "Morro Bay, request with no sent date (choice 1)", "Morro Bay, request with no sent date (choice 2)",
+                      "A message from caltrans.example came in on Nov 9, 2026.", "We could not match it to any request.",
+                      'id="open-choice"'):
+            self.assertIn(shown, visible)
+        for code in ("EMAIL-20260824-PISMO", "26-618", "pismobeach", "caltrans-d5", "attachment(s)", SHA):
+            self.assertNotIn(code, visible_text(visible))  # a choice link's address still carries its code
+            self.assertIn(code, tech)
+        self.assertEqual(visible.count('class="request-choice"'), 5)
+        # A run whose request list cannot be read names nothing and never fails the page.
+        self.assertEqual(console_review.request_names("/nonexistent/project", "run-x"), {})
+        bare = console_review.render_link(row, "tok", None)
+        self.assertIn("A message came in that we could not match to a request.", bare)
+        self.assertIn("Pismobeach, request with no sent date", bare)
+        # The real reader: the run's request timeline names the agency and the day the request was first sent, under
+        # both the tracker and the ledger request id.
+        import tempfile
+        from datetime import date
+        from pathlib import Path
+        from tests.records.test_console_board import RUN as BOARD_RUN, build
+        with tempfile.TemporaryDirectory() as tmp:
+            build(Path(tmp))
+            found = console_review.request_names(Path(tmp), BOARD_RUN)
+        self.assertEqual(found[("alpha-pd", "L-R-1")], ("ALPHA-PD", date(2026, 9, 20)))
+        self.assertEqual(found[("alpha-pd", "R-2")], ("ALPHA-PD", None))
+        self.assertEqual(found[("tracker:beta sheriff / coroner", "L-R-4")][0], "BETA SHERIFF / CORONER")
+        named = dict(row, evidence={"candidates": [{"request_id": "L-R-1", "agency_id": "alpha-pd"}]})
+        self.assertIn('class="request-choice" href="/review?id=%s&amp;choice=L-R-1">ALPHA-PD, request sent Sep 20, 2026</a>'
+                      % row["id"], console_review.render_link(named, "tok", None, names=found))
 
     def test_binding_to_the_decision_and_message(self):
         row = self.row()

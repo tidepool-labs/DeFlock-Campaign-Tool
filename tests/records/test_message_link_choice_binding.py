@@ -302,7 +302,7 @@ class ExportBinding(Apply):
             self.make_export()
         self.up()
         page = self.get("/review?id=%s&choice=req-a" % ident)
-        self.assertIn("Refresh the export", page)
+        self.assertIn("The words to sign for that request are not ready yet", page)
         self.assertNotIn("approval-payload", page)
         self.assertNotIn('name="signature"', page)
         self.assertIn("approval-payload", self.get("/review?id=" + self.pending_id))  # other pages keep working
