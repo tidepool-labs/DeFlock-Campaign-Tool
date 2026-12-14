@@ -71,8 +71,9 @@ class Comparison(Panel):
         self.assertIn('<a class="task-primary" href="/comparison?status=gap">See the gaps</a>', html)
         mesa = html[html.index("<h2>Synthetic mesa pd</h2>"):html.index("<h2>Synthetic harbor pd</h2>")]
         self.assertLess(mesa.index("Gap found"), mesa.index("Not known"))  # a gap is listed before the unknowns
-        self.assertIn("CPRA response deadline (request synthetic-request-77)", html)
-        self.assertIn("CPRA response deadline (request none recorded)", html)
+        self.assertIn("CPRA response deadline (one of their requests)", html)
+        self.assertIn("<p>Request reference synthetic-request-77</p>", html)  # the code, in Technical details only
+        self.assertIn("CPRA response deadline (no request recorded)", html)
         self.assertIn("What they do matches what their own policy requires.", html)
         self.assertIn("(their own policy): <strong", html)
         self.assertEqual(html.count(page.REVIEW), 31)
