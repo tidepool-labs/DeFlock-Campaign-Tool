@@ -177,9 +177,10 @@ class DataAgeTests(snapshots.Panel):
             status, headers, page = http.send("GET", "/age-fixture")
         self.assertEqual(status, 200)
         strip = self.status_strip(page)
-        self.assertIn(f"Data from run {snapshots.RUN}, exported 12:00 PT, 2026-11-10 (4 h ago)", strip)
-        self.assertNotIn("STALE", strip)
-        footer = f'<footer class="muted"><p>Run {snapshots.RUN}, export {target.name}, exported {exported}.</p></footer>'
+        self.assertIn("Last updated Nov 10, 12:00 PM (4 hours ago)</div>", strip)  # plain words, no run id (AGE-3184)
+        self.assertNotIn("Out of date", strip)
+        footer = ('<footer class="muted"><details class="tech"><summary>Technical details</summary>'
+                  f'<p>Run {snapshots.RUN}, export {target.name}, exported {exported}.</p></details></footer>')
         self.assertEqual(page.replace(strip, ""), base.replace("</main>", footer + "</main>"))
         self.assertEqual(int(headers["content-length"]), len(page.encode()))
         self.assertEqual(headers["content-security-policy"],
@@ -214,44 +215,44 @@ class DataAgeTests(snapshots.Panel):
         for doc, stale in ((same, False), (future, False), ({**newer, "stages": []}, False), (newer, True)):
             with self.subTest(report=doc["run_id"], stale=stale):
                 path.write_text(json.dumps(doc))
-                self.assertEqual('<strong style="color:#b00020">STALE:' in self.status_strip(self.get("/nope", 404)), stale)
+                self.assertEqual('<strong style="color:#b00020">Out of date:' in self.status_strip(self.get("/nope", 404)), stale)
         path.write_text("{invalid")
         (recent / (future["run_id"] + ".json")).write_text(json.dumps(future))
-        self.assertNotIn("STALE", self.status_strip(self.get("/nope", 404)))
+        self.assertNotIn("Out of date", self.status_strip(self.get("/nope", 404)))
         history = recent / (newer["run_id"] + ".json")
         history.write_text(json.dumps(newer))
-        self.assertIn("STALE", self.status_strip(self.get("/nope", 404)))
+        self.assertIn("Out of date", self.status_strip(self.get("/nope", 404)))
         history.unlink()
         self.stamp_export("2026-11-10T18:59:59Z")  # over 5 h, but under the default 13 h
-        self.assertIn("STALE", self.status_strip(self.get("/nope", 404)))
+        self.assertIn("Out of date", self.status_strip(self.get("/nope", 404)))
 
     def test_default_age_cutoff_is_strict_and_independent_of_reports(self):
         self.make_export()
         self.up(as_of=self.now.date().isoformat())
         for exported, stale in (("2026-11-10T11:00:00Z", False), ("2026-11-10T10:59:59Z", True)):
             self.stamp_export(exported)
-            self.assertEqual("STALE" in self.status_strip(self.get("/nope", 404)), stale)
+            self.assertEqual("Out of date" in self.status_strip(self.get("/nope", 404)), stale)
 
     def test_unavailable_exports_and_unadmitted_host_do_not_claim_live_data(self):
         self.up(as_of=self.now.date().isoformat())
         with redirect_stderr(io.StringIO()):
-            self.assertIn("Data age: unknown", self.status_strip(self.get("/", 503)))
+            self.assertIn("Last updated: unknown", self.status_strip(self.get("/", 503)))
             self.make_export()
             manifest = self.root / "current" / "EXPORT.json"
             original = manifest.read_text()
             manifest.chmod(0o600)
             manifest.write_text("{invalid")
-            self.assertIn("Data age: unknown", self.status_strip(self.get("/", 503)))
+            self.assertIn("Last updated: unknown", self.status_strip(self.get("/", 503)))
             manifest.write_text(original)
         for stamp in (None, "nonsense", "2026-11-11T00:00:01Z", "2026-11-10T20:00:00"):
             self.stamp_export(stamp)
-            self.assertIn("Data age: unknown", self.status_strip(self.get("/nope", 404)))
+            self.assertIn("Last updated: unknown", self.status_strip(self.get("/nope", 404)))
         self.stamp_export("2026-11-10T23:00:00Z")
         assert self.server is not None
         with mock.patch.object(snapshots.console_snapshot.Pinner, "pin", side_effect=AssertionError("Host refused before pin")):
             status, _, page = Http(self.server.server_port).send("GET", "/", host="other.invalid")
         self.assertEqual(status, 403)
-        self.assertIn("Data age: unknown", self.status_strip(page))
+        self.assertIn("Last updated: unknown", self.status_strip(page))
 
 
 class SourceWordingTests(ServerCase):

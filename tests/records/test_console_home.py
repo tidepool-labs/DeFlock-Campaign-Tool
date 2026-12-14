@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, console_home as home, public_packets as pp
+from campaign_tool.records import approval_queue as aq, console_home as home, mail_send, public_packets as pp
 from campaign_tool.records.console_layout import plain, unavailable_note
 from campaign_tool.records import public_updates as pu, site_prs
 from tests.records import test_admin_panel as panel
@@ -19,7 +19,7 @@ from tests.records.test_console_snapshot import Panel, RUN2
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 SECTION = re.compile(r'<section id="system">.*?</section>\n', re.S)
-HOME_REST_SHA256 = "8cfed51b39f9e076035c4163e0b5e330ceb5f0de7b392c5690262ac3e1b364a1"  # pragma: allowlist secret (synthetic Home detail on main)
+HOME_REST_SHA256 = "f3749b36299dd81ad4d47113804e94a0b075e375fb0793d08e4197308c73b18e"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain standing and still-owed sections)
 
 
 def put_received(project):
@@ -59,9 +59,11 @@ def fixture(project):
 
 class Home(unittest.TestCase):
     def setUp(self):
+        from tests.records.reviewed_mail import reviewed_mail
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.project = Path(self.tmp.name)
+        reviewed_mail(self, self.project)
         self.packet = fixture(self.project)
 
     def model(self, **kwargs):
@@ -151,7 +153,7 @@ class Home(unittest.TestCase):
         self.assertIn('<p role="status">6 need your decision · ', page)
         self.assertLess(page.index('6 need your decision'), page.index('<section id="decide">'))
         start = page.index('<details id="more">')
-        end = page.index('</details>', start)
+        end = page.rindex('</details>')  # More detail closes last; its sections may fold their own lists (AGE-3184)
         self.assertLess(page.index('<section id="decide">'), start)
         for text in ('id="standing"', 'id="outstanding"', 'Site draft PR snapshot unavailable', 'CON-REDACT-1', 'CON-FIND-1'):
             self.assertTrue(start < page.index(text) < end, text)
@@ -348,9 +350,9 @@ class Home(unittest.TestCase):
             page = home.render_home(model, "")
             self.assertIn(plain([source])[0] + ": unavailable", page)
             self.assertIn("Needs you", page)
-        with mock.patch.object(home.mail_send, "results", side_effect=OSError):
+        with mock.patch.object(mail_send, "results", side_effect=OSError):
             self.assertEqual(self.model(send_config="not-read")["sends"]["state"], "unavailable")
-        (self.project / "approvals" / home.mail_send.RESULTS).write_bytes(b"invalid\n")
+        (self.project / "approvals" / mail_send.RESULTS).write_bytes(b"invalid\n")
         self.assertEqual(self.model(send_config="not-read")["sends"]["state"], "unavailable")
         (self.project / pu.JOURNAL).write_bytes(b"invalid\n")
         self.assertEqual(self.model()["public"]["state"], "unavailable")
@@ -762,7 +764,9 @@ class Reminders(unittest.TestCase):
 
     def test_reminder_column_integration_and_plain_why(self):
         from campaign_tool.records import followup_clock as fc
+        from tests.records.reviewed_mail import reviewed_mail
         from tests.records.test_followup_clock import row, doc
+        reviewed_mail(self, self.project)
         requests = [self.request(s, due="2026-10-01", overdue="2026-10-01")
                     for s in ("drafted", "approved", "rejected", "off", "wait")]
         register = [row("alpha-pd", s, due="2026-10-01") for s in ("drafted", "approved", "rejected")]
@@ -857,7 +861,7 @@ class SystemSection(Panel):
         path = archives / (report["run_id"] + ".json")
         path.write_text(json.dumps(report))
         self.make_export()
-        pending = re.findall(r"<td>pending</td>", self.get("/drafts?state=pending"))
+        pending = re.findall(r'<li data-state="pending">', self.get("/drafts?state=pending"))
         self.assertGreater(len(pending), 0)
         section = SECTION.search(self.get("/"))[0]
         self.assertIn('/run?id=' + report["run_id"], section)

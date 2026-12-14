@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import importlib.metadata
 import inspect
+import io
 import json
 import os
 import re
@@ -25,6 +26,11 @@ from campaign_tool.records.extract import vision as page_vision
 VERSION = 'format-routes-1'
 SUPPORTED = {'pdf','eml','csv','tsv','docx','xlsx','zip','txt','md','json','jsonl','xml','html','htm','log','rst','yaml','yml'}
 IMAGES = {'png','jpg','jpeg','gif','tif','tiff','webp','bmp'}
+# Pillow decoders tried for an image original, whatever its declared extension.
+# The JPEG opener also returns MPO, the multi-picture variant cameras write; MPO
+# has no opener of its own. Every other plugin (EPS, FPX, PSD, PPM and so on)
+# refuses the file as unidentified.
+IMAGE_FORMATS = ('PNG','JPEG','GIF','TIFF','WEBP','BMP')
 MAX_UNITS = 100000
 MAX_UNIT_BYTES = 64*1024*1024
 OCR_METHOD = page_ocr.VERSION
@@ -75,11 +81,10 @@ def _write(path, value):
     return hashlib.sha256(data).hexdigest()
 
 def _image(source,raw):
-    import io
     from PIL import Image
     Image.MAX_IMAGE_PIXELS=40000000
     units=[];total_pixels=0
-    with Image.open(io.BytesIO(raw)) as image:
+    with Image.open(io.BytesIO(raw),formats=IMAGE_FORMATS) as image:
         frames=getattr(image,'n_frames',1);form=image.format
         if frames>1000:raise ValueError('image_resource_limit')
         for frame in range(frames):
@@ -92,10 +97,9 @@ def _image(source,raw):
 
 def image_pdf_wrapper(raw):
     """Deterministic single-frame D-E artifact; never a canonical child original."""
-    import io
     from PIL import Image
     Image.MAX_IMAGE_PIXELS=40000000
-    with Image.open(io.BytesIO(raw)) as image:
+    with Image.open(io.BytesIO(raw),formats=IMAGE_FORMATS) as image:
         if getattr(image,'n_frames',1)!=1:raise ValueError('image_multiframe_awaiting_ocr')
         if image.width*image.height>40000000:raise ValueError('image_resource_limit')
         image.load()
@@ -109,11 +113,23 @@ def image_pdf_wrapper(raw):
                 'pillow_version':_version('Pillow'),'frame':1}
 
 
+def _output_limits(form):
+    """Use the decoder's tighter member limits for images and MSG."""
+    limits = dict(folder.LIMITS, output_bytes=MAX_UNIT_BYTES)
+    if form in IMAGES:
+        limits["members"] = 0
+    elif form == "msg":
+        limits["members"] = min(100, limits["members"])
+        limits["expanded_bytes"] = min(512 * 1024**2, limits["expanded_bytes"])
+    return limits
+
+
 def _msg(source,raw,root):
     from campaign_tool.records.intake import mail_wire
-    plan=mail_wire.prepare(raw,"msg",max_total_bytes=min(folder.LIMITS["expanded_bytes"],512*1024**2),
+    limits = _output_limits("msg")
+    plan=mail_wire.prepare(raw,"msg",max_total_bytes=limits["expanded_bytes"],
                            max_parts=min(1000,folder.LIMITS["members"]),
-                           max_captures=min(100,folder.LIMITS["members"]),max_depth=min(32,folder.LIMITS["depth"]))
+                           max_captures=limits["members"],max_depth=min(32,folder.LIMITS["depth"]))
     mail_wire.store(plan,root)
     mail_wire.store_native(plan,root)
     children=[{"sha":hashlib.sha256(c.payload).hexdigest(),"bytes":len(c.payload),
@@ -261,7 +277,7 @@ def _child(source,sha,form,dest,root,wrap_image=False,*,limits=None):
         with folder.private_file(dest/'units.jsonl',exclusive=True) as stream:
             for unit in units:stream.write(json.dumps(unit,ensure_ascii=True,sort_keys=True)+'\n')
         issues=[{'code':'msg_attachment_bytes_not_preserved'}] if any(u['kind']=='msg_attachment' and not u['data']['bytes_preserved'] for u in units) else []
-        metadata={'stage':'partial' if issues else 'complete','counts':{'units':len(units)},
+        metadata={'sha256':sha,'stage':'partial' if issues else 'complete','counts':{'units':len(units)},
                   'issues':issues,'children':children,'parser':parser,'parser_version':version,
                   'artifacts':{'units.jsonl':hashlib.sha256((dest/'units.jsonl').read_bytes()).hexdigest()},**derived}
         if limits is not None:
@@ -286,6 +302,25 @@ def _child(source,sha,form,dest,root,wrap_image=False,*,limits=None):
         with folder.private_file(dest/'digest.json') as stream:
             stream.write(json.dumps(metadata,sort_keys=True,ensure_ascii=True)+'\n')
 
+PARSER_PACKAGES = ("PIL", "pypdf", "openpyxl", "extract_msg", "olefile")
+
+
+def parser_libraries():
+    """PYTHONPATH directories that hold a parser package, in PYTHONPATH order.
+
+    The isolated child (-I, environment TMPDIR only) ignores PYTHONPATH. A parser library the operator put on
+    PYTHONPATH beside the engine (the records container's pylib-pillow) must reach the child explicitly, or the
+    child decodes without it. Only absolute directories holding one of PARSER_PACKAGES are passed.
+    """
+    found = []
+    for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+        if os.path.isabs(entry) and any(os.path.isdir(os.path.join(entry, name)) for name in PARSER_PACKAGES):
+            path = os.path.realpath(entry)
+            if path not in found:
+                found.append(path)
+    return found
+
+
 def run_bounded(args, timeout, *, workdir):
     """Private diagnostics are discarded; timeout terminates the whole child group."""
     proc = subprocess.Popen(
@@ -302,21 +337,49 @@ def run_bounded(args, timeout, *, workdir):
         raise
     return proc
 
-def _read_output(dest):
-    metadata_path=dest/'digest.json'
-    if metadata_path.stat().st_size>MAX_UNIT_BYTES:raise ValueError('metadata_byte_bound')
-    metadata=json.loads(metadata_path.read_text())
-    units_path=dest/'units.jsonl'
-    if units_path.stat().st_size>MAX_UNIT_BYTES:raise ValueError('unit_output_byte_bound')
-    units=[]
-    with units_path.open() as stream:
-        for line in stream:
-            if len(units)>=MAX_UNITS:raise ValueError('unit_count_bound')
-            units.append(json.loads(line))
-    parser=metadata.get('parser','unknown')
-    version=metadata.get('parser_version','unknown')
-    pages=page_manifest(units,metadata.get('counts',{}).get('pages_expected'),parser,version)
-    return metadata,units,pages
+def _read_output(dest, expected_sha, form):
+    """Use only the verified unit bytes, including for the page manifest."""
+    limits = _output_limits(form)
+    metadata = folder.read_worker_digest(dest, None, limits)
+    if metadata == folder.failed_response(folder.OUTPUT_LIMIT):
+        raise ValueError("metadata_byte_bound")
+    if metadata["stage"] not in ("complete", "partial"):
+        if metadata.get("sha256") != expected_sha:
+            raise ValueError("invalid_parser_output")
+        return dict(metadata, children=[], children_inventory_complete=False), [], []
+    try:
+        raw = folder.checked_worker_artifacts(
+            dest.parent, dest, expected_sha, metadata, limits,
+            has_text=form not in IMAGES and form != "msg",
+        )
+        units = []
+        for line in io.BytesIO(raw):
+            if len(units) >= MAX_UNITS:
+                raise ValueError("unit_count_bound")
+            unit = json.loads(line)
+            if (not isinstance(unit, dict) or not isinstance(unit.get("locator"), dict)
+                    or not isinstance(unit.get("data", {}), dict)):
+                raise ValueError("invalid_unit")
+            units.append(unit)
+        count = metadata["counts"].get("units", 0)
+        if type(count) is not int or count != len(units):
+            raise ValueError("unit_count_mismatch")
+        pages = page_manifest(units, metadata["counts"].get("pages_expected"),
+                              metadata.get("parser", "unknown"), metadata.get("parser_version", "unknown"))
+    except (KeyError, TypeError, RecursionError) as error:
+        raise ValueError("invalid_parser_output") from error
+    return metadata, units, pages
+
+
+def _checked_wrapper(run, record, expected_sha):
+    from campaign_tool.records.extraction_ledger import read_file
+
+    if not isinstance(record, dict) or record.get("parent_sha256") != expected_sha:
+        raise ValueError("image_wrapper_parent_mismatch")
+    pdf = read_file(run / "wrapped.pdf", MAX_UNIT_BYTES)
+    if hashlib.sha256(pdf).hexdigest() != record.get("derived_sha256"):
+        raise ValueError("image_wrapper_derivation_mismatch")
+    return pdf
 
 def _page_result(ocr_root, pinned_sha, receipt, loaded, attempt_id, vision, vision_timeout, runner):
     """One page's result from its verified Tesseract receipt, running the vision fallback if eligible."""
@@ -486,6 +549,7 @@ def extract(source,expected_sha,output_root,form=None,timeout=180,ocr_output_roo
             sys.executable, "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()),
             "_worker", str(pinned), expected_sha, form, str(dest), str(run), "--timeout", str(timeout),
         ]
+        for library in parser_libraries():args += ['--library', library]
         if form in IMAGES and ocr_config is not None:args.append('wrap-image')
         try:
             child=run_bounded(args, timeout, workdir=dest)
@@ -494,10 +558,14 @@ def extract(source,expected_sha,output_root,form=None,timeout=180,ocr_output_roo
                 if form in IMAGES and (dest/'failure.json').is_file():
                     result['issues']=[{'code':'image_resource_limit','owner':'runtime'}]
             else:
-                metadata,units,pages=_read_output(dest)
+                metadata, units, pages = _read_output(dest, expected_sha, form)
+                needs_wrapper = form in IMAGES and ocr_config is not None and len(units) == 1
+                if needs_wrapper != ("derived" in metadata):
+                    raise ValueError("image_wrapper_inventory_mismatch")
+                wrapped = _checked_wrapper(run, metadata["derived"], expected_sha) if needs_wrapper else None
                 result.update(status=metadata['stage'],units=units,pages=pages,issues=metadata.get('issues',[]),parser=metadata.get('parser','unknown'),parser_version=metadata.get('parser_version','unknown'),parser_components=metadata.get('parser_components',{}),children=metadata.get('children',[]))
-                if form in IMAGES and 'derived' in metadata:
-                    _run_image_ocr(result,run,metadata,ocr_config,ocr_attempt_id,timeout,ocr_page_timeout,
+                if wrapped is not None:
+                    _run_image_ocr(result,run,metadata,wrapped,ocr_config,ocr_attempt_id,timeout,ocr_page_timeout,
                                    ocr_vision_timeout,document_budget,started,clock,ocr_runner)
                 if form=='pdf' and any(p['status']!='ok' for p in pages):
                     result['status']='partial'
@@ -515,9 +583,9 @@ def extract(source,expected_sha,output_root,form=None,timeout=180,ocr_output_roo
     result['receipt_sha256']=_write(run/'extraction.json',result)
     return result
 
-def _run_image_ocr(result,run,metadata,config,attempt_id,timeout,page_timeout,vision_timeout,budget,started,clock,runner):
-    from campaign_tool.records.extraction_ledger import store_blob,private_dir,read_file
-    record=metadata['derived'];pdf=read_file(run/'wrapped.pdf',MAX_UNIT_BYTES)
+def _run_image_ocr(result,run,metadata,pdf,config,attempt_id,timeout,page_timeout,vision_timeout,budget,started,clock,runner):
+    from campaign_tool.records.extraction_ledger import store_blob,private_dir
+    record=metadata['derived']
     intake=config['root']/'derived-pdf-v1';intake.mkdir(mode=0o700,exist_ok=True);private_dir(intake)
     blobs=intake/'blobs';blobs.mkdir(mode=0o700,exist_ok=True);private_dir(blobs)
     digest,_=store_blob(blobs,pdf)
@@ -585,10 +653,15 @@ def _worker(source, sha, form, dest, root, *options):
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--timeout", type=int, default=folder.LIMITS["seconds"])
+    parser.add_argument("--library", action="append", default=[])
     parser.add_argument("wrapper", nargs="?", choices=("wrap-image",))
     args = parser.parse_args(options)
     if not 1 <= args.timeout <= 600:
         raise ValueError("timeout bound")
+    if not all(os.path.isabs(path) and os.path.isdir(path) for path in args.library):
+        raise ValueError("parser library bound")
+    # After the engine root and before site-packages, where PYTHONPATH would have put them.
+    sys.path[1:1] = args.library
     os.umask(0o077)
     memory = folder.apply_resource_limit(resource.RLIMIT_AS, folder.LIMITS["memory_bytes"])
     # Native output files have a tighter ceiling than ordinary intake members.

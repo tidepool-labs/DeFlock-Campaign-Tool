@@ -62,6 +62,20 @@ describe("Access JWT validation", () => {
     expect(cookie.status).toBe(200);
   });
 
+  it("paths with an encoded line terminator still pass the identity and runner checks (GHSA-h7mg-cq63-vhpq)", async () => {
+    await seedCampaign();
+    const s = await makeSigner();
+    for (const terminator of ["%0A", "%0D", "%E2%80%A8", "%E2%80%A9"]) {
+      for (const path of [`/${terminator}`, `/status${terminator}`, `/api/runner/${terminator}`]) {
+        const anon = await call(new Request(`https://workspace.example.invalid${path}`), { ACCESS_CERTS_JSON: s.certsJson });
+        expect(anon.status, path).toBe(401);
+      }
+    }
+    // The nearest allowed case: a signed-in organizer still gets the shared 404 page.
+    const signedIn = await call(new Request("https://workspace.example.invalid/%0A", { headers: { "cf-access-jwt-assertion": await s.sign(claimsFor("org@example.invalid")) } }), { ACCESS_CERTS_JSON: s.certsJson });
+    expect(signedIn.status).toBe(404);
+  });
+
   it("runner bearer token: constant-time compare, wrong token rejected", () => {
     const ok = new Request("https://x.invalid/", { headers: { authorization: "Bearer " + env.RUNNER_TOKEN } });
     expect(() => requireRunner(ok, env as Env)).not.toThrow();

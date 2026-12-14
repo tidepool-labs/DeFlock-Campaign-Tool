@@ -45,6 +45,8 @@ def fee_item():
 class OutputsEngineTests(StageTestCase):
     def setUp(self):
         super().setUp()
+        from tests.records.test_ask_ledger import stage_brief
+        stage_brief(self, "alpha-pd", "beta-pd", "gamma-pd")
         self.root = Path(self.temp.name)
         MailBase.build_ledger(self)
         with closing(sqlite3.connect(self.portal / "portal.sqlite")) as pdb, pdb:
@@ -132,6 +134,19 @@ class OutputsEngineTests(StageTestCase):
         routes = {r["agency_key"]: r["handled_by"] for r in fe.followup_route.route_run(self.project, RUN)}
         self.assertEqual(routes["beta-pd"], "received_items")
         self.assertEqual(routes["alpha-pd"], "engine")
+
+    def test_playbook_needs_a_strategy_link_for_the_missing_record_itself(self):
+        from campaign_tool.records import ask_ledger
+        self.settings()
+        page = ask_ledger.directory(self.project) / "SOURCE-OF-TRUTH.md"
+        strategy = page.read_text()
+        page.write_text(strategy.replace("Which vendor agreement governs fees?", "Who completed the permit review?"))
+        self.assertEqual(self.stage_outputs()[0], 0)
+        self.assertEqual(self.rows(fe.KIND), [])
+        self.assertEqual(len(self.rows("fee-reply")), 1)
+        page.write_text(strategy)
+        self.assertEqual(self.stage_outputs()[0], 0)
+        self.assertEqual(len(self.rows(fe.KIND)), 1)
 
     def test_autonomy_off_agency_gets_no_engine_row(self):
         self.settings(alpha="off", gamma="off")
