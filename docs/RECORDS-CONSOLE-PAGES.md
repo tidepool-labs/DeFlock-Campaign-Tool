@@ -44,7 +44,7 @@ The pipeline in six parts: mail, documents, stage status, findings, deadlines an
 Buttons (only with decisions on): Reject, Save edit, and Approve, which marks the draft approved-to-send only. A Review link opens the draft.
 
 ### [Oversight](/oversight)
-Now, Stuck and Needs G: recent runs, arrivals waiting, overdue and idle requests, links about to expire, pending approvals and the switch. Source: run report and export. Buttons: none.
+What needs attention, in plain words: one task box with one main button (Approve letters, else See past-due requests, else See requests waiting on you), then folded lists with their counts first: letters to approve, requests waiting on you, past due, stuck on our side for 3 days or more, download links that expire soon, how the system is doing and portals. A list whose source cannot be read says "not known", never 0. Run ids and codes sit under Technical details. Source: run report and export. Buttons: none.
 
 ### [Public updates](/public-updates)
 The auto-post switch and each status line (proposed, holding, posted, retracted, refused). Source: export public-update file.
