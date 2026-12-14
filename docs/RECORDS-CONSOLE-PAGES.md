@@ -59,6 +59,9 @@ Buttons: Approve (pasted signature) and Reject (reason). Recorded only; nothing 
 
 ### [OCR pages](/ocr-review)
 Scanned pages whose text a person must compare with the original; one page at `/ocr-review?id=`. Source: export OCR file.
+Headline "Check scanned pages" (its System menu name), one task box ("N pages to check" with one button to the first
+waiting page, most cited first), then each page named by who sent it and when. Item ids, file hashes, confidence bands
+and raw times sit under Technical details.
 Buttons: Confirm this page (after ticking that you compared it) and Reject this page; applied at the next records run. Needs `--export-root` plus `--decisions-dir`, else read-only.
 
 ### [Finding review](/findings/review)

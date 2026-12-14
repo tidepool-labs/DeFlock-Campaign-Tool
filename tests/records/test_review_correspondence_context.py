@@ -1,8 +1,9 @@
 """Synthetic request isolation and calendar contracts for review pages."""
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
+from types import SimpleNamespace
 
-from campaign_tool.records import console_home, console_review
+from campaign_tool.records import ask_ledger, console_home, console_page_approve, console_review
 
 
 class ReviewCorrespondenceContextTests(unittest.TestCase):
@@ -93,6 +94,35 @@ class ReviewCorrespondenceContextTests(unittest.TestCase):
         text = console_review.correspondence_subtitle(self.row, self.model, self.today, agency)
         self.assertIn('overdue date is unknown on our records', text)
         self.assertNotIn('28 days overdue', text)
+
+    def test_split_request_only_uses_verified_recipient_for_calendar_and_priority(self):
+        envelope = {'to': 'other@example.test'}
+        row = dict(self.row, id='a', status='pending', evidence={'envelope': envelope})
+        other = dict(row, id='b', agency_id='agency-b', request_id='other', created_at='2026-12-01T12:00:00Z')
+        choice = {'envelope': ask_ledger.digest(envelope), 'agency': 'agency-b'}
+        data = {'agencies': {'agency-b': {'name': 'Other Office'}}, 'custodians': {'a': choice}}
+        rows = [row, other]
+        self.model.update(now=datetime(2026, 12, 10, tzinfo=timezone.utc), queue={'rows': rows},
+                          sends={}, public={}, packets={}, ready_mail={'a', 'b'})
+        self.assertEqual(console_page_approve.pending(rows, self.model, self.today)[0], row)
+        for current in (envelope, {'to': 'changed@example.test'}, {}, None):
+            with self.subTest(current=current):
+                row['evidence']['envelope'] = current
+                context = ask_ledger.mail_context(SimpleNamespace(ask_history=lambda: data), rows)
+                self.assertFalse(context['ready_mail'])  # Office identity alone cannot clear a draft.
+                offices = context['mail_offices']
+                key, name = offices['a']
+                self.assertEqual((key, name), ('agency-b', 'Other Office') if current == envelope else
+                                 ('', 'Unconfirmed office'))
+                draft = dict(row, agency_id=key)
+                self.assertIsNone(console_review.correspondence_context(self.model, draft)[1])
+                self.assertIn('overdue date is unknown', console_review.correspondence_subtitle(
+                    draft, self.model, self.today, name))
+                self.model['mail_offices'] = offices
+                self.assertEqual(console_page_approve.pending(rows, self.model, self.today)[0], other)
+                card = next(r for r in console_home.decision_rows(self.model, self.today) if r['id'] == 'a')
+                self.assertEqual((card['agency'], card['overdue_days']), (key, None))
+                self.assertEqual(row['agency_id'], 'agency-a')
 
 
 if __name__ == '__main__':

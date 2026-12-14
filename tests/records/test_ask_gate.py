@@ -1,0 +1,804 @@
+"""Private synthetic review receipts. These exercises never send, sign for an owner, or place anything."""
+from datetime import timedelta
+import io
+import json
+import sys
+import unittest
+from unittest import mock
+
+from campaign_tool.records import approval_queue as aq, ask_gate as gate, ask_ledger as ledger
+from campaign_tool.records import case_builder, console_export, console_snapshot
+from campaign_tool.records.console_page_asks import assessment, panel
+from tests.approval_signing import Signer
+from tests.records import test_ask_ledger as fixture
+from tests.records.test_console_apply import Apply
+from tests.records.test_console_export import unlock
+from tests.records.test_console_model import RUN
+
+STRATEGY = """- \x60city/timing\x60 Does the retention schedule match actual removals?
+- \x60city@INBOX:8\x60 Plans arrived. | Final inventory unknown. | Ask for the dated register.
+- \x60park/timing\x60 Which maintenance dates are missing?
+"""
+BODY = "For January 1 through March 31, 2026, please provide\n1. The signed disposal register for district notebooks."
+
+
+class Review(unittest.TestCase):
+    save = fixture.Ledger.save
+    csv = fixture.Ledger.csv
+
+    def setUp(self):
+        fixture.Ledger.setUp(self)
+        self.path = self.root / "SOURCE-OF-TRUTH.md"
+        self.path.write_text(STRATEGY, encoding="utf-8")
+        self.path.chmod(0o600)
+        self.row = aq.add_draft(self.project, item_id="example", agency_id="city", request_id="A",
+                                kind=aq.CORRESPONDENCE, source_run_id="example-run", body=BODY, evidence={})
+        self.data = ledger.load(self.project)
+        self.data["strategy"] = gate.strategy(STRATEGY)
+        self.detail = {"number": "1", "custodian": "City", "from": "2026-01-01", "through": "2026-03-31",
+                       "question": "timing", "record": "disposal register", "verdict": "NEW"}
+        self.make_receipt()
+
+    def make_receipt(self, verdict="SEND"):
+        self.packet = gate.packet(self.data, self.row)
+        self.receipt = dict(basis=self.packet["basis"], verdict=verdict, review_ref="test-1",
+                            drafter=dict(agent="d", model="one"), approver=dict(family="x"),
+                            reviewer=dict(agent="r", model="two", family="y"), asks=[self.detail])
+
+    def file(self):
+        fixture.write(self.root / "draft-reviews.json", {self.row["id"]: self.receipt})
+
+    def outcome(self):
+        return gate.check(self.data, self.row, self.receipt, self.now)["verdict"]
+
+    def test_independence_and_exact_binding(self):
+        self.assertEqual(self.outcome(), "SEND")
+        for field, value in (("family", " X "), ("model", "One"), ("agent", "d"), ("model", "unknown")):
+            with self.subTest(field=field), mock.patch.dict(self.receipt["reviewer"], {field: value}):
+                self.assertEqual(self.outcome(), "HOLD")
+        for change in ({"review_ref": ""}, {"reviewer": "d"}, {"basis": "other"}, {"asks": []}):
+            with mock.patch.dict(self.receipt, change):
+                self.assertEqual(self.outcome(), "HOLD")
+        for change in ({"body": BODY + "!"}, {"revision": 1}, {"evidence": {"envelope": {"subject": "other"}}},
+                       {"status": "approved"}, {"edit_pending": True}, {"approval_unverified": "failed"}):
+            with mock.patch.dict(self.row, change):
+                self.assertEqual(self.outcome(), "HOLD")
+        for verdict in ("FIX", "HOLD"):
+            self.make_receipt(verdict)
+            self.assertEqual(self.outcome(), verdict)
+
+    def test_coverage_must_still_be_current_when_viewed(self):
+        self.file()
+        dest = self.project.parent / "export"
+        dest.mkdir(mode=0o700)
+        console_export.write_model(self.project, dest, self.now.timestamp(), {ledger.MODEL: ledger.model})
+        pin = fixture.pin_model(dest, self.project, self.now)
+        source = console_snapshot.SnapshotSource(pin)
+        doc = source.ask_history()
+        self.assertTrue(gate.eligible(doc, self.row))
+        card = assessment(doc, self.row)
+        self.assertIn("4 of 4 required details", card)
+        self.assertIn("Ready for your review", card.split("<details")[0])
+        self.assertNotIn("SEND", card.split("<details")[0])
+        self.assertNotIn("test-1", card.split("<details")[0])
+        self.assertIn("Independent review test-1", card)
+        self.assertNotIn("drafter", json.dumps(doc))
+        # The afternoon export can be a few seconds beyond a 13-hour-old midnight poll.
+        afternoon = self.now + timedelta(hours=13, seconds=33)
+        self.assertEqual(gate.result(doc, self.row, afternoon)["verdict"], "SEND")
+        self.assertEqual(gate.result(doc, self.row, self.now + timedelta(hours=26, seconds=1))["verdict"], "HOLD")
+        self.assertFalse(gate.eligible(doc, dict(self.row, revision=5)))
+        source.ask_fallback = True
+        self.assertFalse(gate.eligible(source.ask_history(), self.row))
+        self.assertFalse(gate.eligible(None, self.row))
+        self.assertTrue(gate.eligible(None, {"kind": "message_link"}))
+
+    def test_follow_up_needs_a_real_outstanding_ask_and_residual_reason(self):
+        self.row["body"] = BODY.replace("disposal register", "permit history disposition")
+        self.detail.update(record="permit history")
+        self.make_receipt()
+        self.assertIn("Sent:5#5", self.packet["items"][0]["prior"])
+        self.assertEqual(self.outcome(), "FIX")
+        self.detail.update(verdict="FOLLOW-UP", prior="Sent:5#5", reason="The release omitted the permit history")
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "SEND")
+        for change in (dict(reason=""), dict(prior="Other#5"), dict(prior="Sent:5#4")):
+            with mock.patch.dict(self.detail, change):
+                self.make_receipt()
+                self.assertEqual(self.outcome(), "FIX")
+        self.data["agencies"]["city"]["asks"][1]["status"] = "closed"
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "HOLD")
+
+    def test_unnumbered_prior_letter_uses_message_citation_and_ignores_quotes(self):
+        self.data["agencies"]["city"]["messages"].append(
+            dict(type="sent", cite="Sent:12", text="Please provide the signed disposal register for district notebooks."))
+        self.make_receipt()
+        self.assertIn("Sent:12", self.packet["items"][0]["prior"])
+        self.assertEqual(self.outcome(), "FIX")
+        self.detail.update(verdict="FOLLOW-UP", prior="Sent:12", reason="The register is still missing")
+        self.row["body"] = BODY + " Please identify the remaining gap."
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "SEND")
+        self.data["agencies"]["city"]["messages"][-1]["text"] = "Thank you.\n> " + BODY
+        self.make_receipt()
+        self.assertNotIn("Sent:12", self.packet["items"][0]["prior"])
+
+    def test_public_comment_stays_visible_and_cannot_hide_a_numbered_request(self):
+        def current():
+            self.save()
+            data = gate.evaluated(self.project, [])
+            return data["agencies"]["city"], gate.packet(data, self.row)["items"][0]["prior"]
+
+        entry = self.catalog["mail"]["b" * 64][0]
+        entry["text"] = "Public comment on the signed disposal register for district notebooks."
+        original, prior = current()
+        self.assertIn("Sent:6", prior)
+        self.assertIn({"item_text": entry["text"], "state": "unknown"}, case_builder._asks(self.project, "city"))
+        entry["context_only"] = True
+        office, prior = current()
+        self.assertNotIn(entry["text"], [r["item_text"] for r in case_builder._asks(self.project, "city")])
+        self.assertNotEqual(original["coverage"], office["coverage"])
+        self.assertIn(entry["text"], [m["text"] for m in office["messages"]])
+        self.assertNotIn("Sent:6", prior)
+        entry["text"] = BODY
+        self.assertIn("Sent:6#1", current()[1])
+
+    def test_already_held_scope_and_substantive_second_paragraph(self):
+        self.row["body"] += "\n\nAlso include the internal page fact from the inspection register."
+        self.make_receipt()
+        self.assertIn("F1 p.1", self.packet["items"][0]["held"])
+        self.assertEqual(self.outcome(), "FIX")
+        self.detail.update(exclude="only later invoices", held=["F1 p.1"])
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "FIX")
+        self.row["body"] = BODY + " Exclude the internal page fact from the inspection register."
+        self.detail["exclude"] = "Exclude the internal page fact from the inspection register"
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "SEND")
+        office = self.data["agencies"]["city"]
+        office["subjects"].append(dict(cite="R2", text="Inspection register"))
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "FIX")
+        self.detail.update(answers=["R2"])
+        self.assertEqual(self.outcome(), "FIX")
+        self.detail["reason"] = "The inspection entry does not show when disposal occurred."
+        self.assertEqual(self.outcome(), "SEND")
+        self.detail["answers"] = ["R3"]
+        self.assertEqual(self.outcome(), "FIX")
+        self.detail["answers"] = ["R2"]
+        office["messages"].append(dict(type="sent", cite="Sent:20", text="Signed disposal register"))
+        self.assertEqual(self.outcome(), "FIX")
+
+    def test_shared_custodian_and_report_are_not_a_shared_subject(self):
+        pages = [dict(cite="a", text="River Valley grant financial report"),
+                 dict(cite="b", text="River Valley network access report")]
+        self.assertEqual(gate.matches("River Valley network access report for April", pages,
+                                      office_terms=gate.terms("River Valley")), ["b"])
+
+    def test_date_question_custodian_record_and_neutrality(self):
+        for change in ({"from": ""}, {"through": "2025-03-31"}, {"from": "2026-02-01"},
+                       {"custodian": "Other"}, {"question": "settled"}, {"record": "documents"},
+                       {"verdict": "unknown"}, {"record": "a different report"}):
+            with self.subTest(change=change), mock.patch.dict(self.detail, change):
+                self.make_receipt()
+                self.assertEqual(self.outcome(), "FIX")
+        for extra in ("We aim to remove the devices.", "Any and all information please."):
+            self.row["body"] = BODY + "\n\n" + extra
+            self.make_receipt()
+            self.assertEqual(self.outcome(), "FIX")
+
+    def test_ambiguous_or_unaccounted_item_blocks(self):
+        self.assertEqual(len(ledger.numbered("1. Please refer to item 7. Provide the related log.\n2. Calendar")), 2)
+        for value in ("1. Log\n1. Next", "1. Log\n3. Third", "1. First. 2. Next", "• 1. Item", "1. ",
+                      "1. First 2. Next", "1) First 2) Next", "1.First\n2.Second", "I. Log\nII. Amendment", "## 1. Plan"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                ledger.numbered(value)
+        self.row["body"] = BODY + "\n2. Inspection log"
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "HOLD")
+        self.row["body"] = BODY.replace("1. ", "")
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "HOLD")
+
+    def test_each_scope_needs_a_real_range_and_substantive_words_survive_signoff(self):
+        for body in ("You wrote January 1, 2026. We met March 31, 2026.\n1. Provide a disposal register.",
+                     BODY + "\n\nThank you. Please include the internal page fact from the inspection register.",
+                     BODY + "\n\nPlease confirm receipt and send the internal page fact from the inspection register."):
+            self.row["body"] = body
+            self.make_receipt()
+            self.assertEqual(self.outcome(), "FIX")
+        for prefix, second, expected in (("", "For January 1 through March 31, 2026, ", "FIX"),
+                                         ("For January 1 through March 31, 2026,\n", "", "SEND")):
+            self.row["body"] = prefix + "1. Signed disposal register\n2. " + second + "District meeting calendar"
+            self.make_receipt()
+            self.receipt["asks"].append(dict(self.detail, number="2", record="meeting calendar"))
+            self.assertEqual(self.outcome(), expected)
+        for a, b in (("Daily search log", "daily search logs"), ("MOU for use", "MOUs addressing use")):
+            self.assertEqual(gate.matches(a, [dict(text=b, id="example")]), ["example"])
+
+    def test_short_dates_need_one_unambiguous_year_in_scope(self):
+        for header, date, expected in (
+                ("For 2026", "January 1 through March 31", "SEND"),
+                ("For 2025 and 2026", "January 1 through March 31", "FIX"),
+                ("For 2026", "January 1 through March 31, 2025", "FIX"),
+                ("", "January 1 through March 31", "FIX")):
+            self.row["body"] = f"{header}\n1. Signed disposal register for {date}."
+            self.make_receipt()
+            self.assertEqual(self.outcome(), expected)
+        self.row["body"] = "For the 2026 file set\n1. Signed disposal register for the March 31 release."
+        self.detail["from"] = self.detail["through"]
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "SEND")
+
+    def test_intervening_reply_requires_its_own_lesson(self):
+        agency = self.data["agencies"]["city"]
+        agency["messages"].extend([dict(type="received", cite="INBOX:9"), dict(type="received", cite="INBOX:10")])
+        self.data["strategy"]["lessons"]["city"]["INBOX:10"] = ["Latest", "Open", "Next"]
+        self.assertTrue(gate.gaps(self.data, "city"))
+        self.data["strategy"]["lessons"]["city"]["INBOX:9"] = ["First", "Open", "Next"]
+        self.assertFalse(gate.gaps(self.data, "city"))
+        agency["messages"].insert(0, dict(type="received", cite="INBOX:11"))
+        self.assertTrue(gate.gaps(self.data, "city"))
+
+    def test_changed_coverage_or_unread_strategy_withholds_approval(self):
+        self.file()
+        gate.require_clear(self.project, [self.row])
+        self.path.write_text(STRATEGY + "\nNew scope\n", encoding="utf-8")
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
+            gate.require_clear(self.project, [self.row])
+        self.path.write_text(STRATEGY, encoding="utf-8")
+        self.catalog["mail"]["c" * 64][0]["text"] += " Correction."
+        self.save()
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
+            gate.require_clear(self.project, [self.row])
+        self.data["strategy"]["lessons"].clear()
+        self.assertEqual(self.outcome(), "HOLD")
+
+    def test_hold_on_one_question_survives_full_coverage_and_independent_send(self):
+        strategy = STRATEGY.replace("Does the retention schedule match actual removals?",
+                                    "Which signed disposal register lists district notebooks?")
+        sibling = "- `city/cost` Which quarterly invoices show subscription charges?\n"
+        held = strategy.replace("notebooks?", "notebooks? [HOLD] Await a promised reply.")
+        for text in (sibling + held, held + sibling):
+            self.path.write_text(text)
+            self.data = gate.drafting_data(self.project)
+            self.assertEqual(gate.gaps(self.data, "city"), [])
+            self.assertTrue(gate.automatic(self.data, "city", "1. Quarterly invoices for subscription charges."))
+            self.assertFalse(gate.automatic(self.data, "city", BODY))
+            self.make_receipt()
+            self.file()
+            self.assertEqual(self.outcome(), "HOLD")
+            with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
+                gate.require_clear(self.project, [self.row])
+            model = ledger.model(self.project)
+            self.assertIn("question is on hold", assessment(model, self.row))
+            html = panel(model, "city")
+            self.assertNotIn("Await a promised reply", html)
+            self.assertIn("subscription charges?", html.split("Questions on hold")[0])
+            self.assertIn("district notebooks?", html.split("Questions on hold")[1])
+        self.path.write_text(strategy + sibling)
+        self.data = gate.drafting_data(self.project)
+        self.assertTrue(gate.automatic(self.data, "city", BODY))
+        self.assertEqual(self.outcome(), "HOLD")  # The earlier review has a different strategy.
+        self.make_receipt()
+        self.file()
+        gate.require_clear(self.project, [self.row])
+
+    def test_held_only_office_has_no_drafting_topics(self):
+        self.path.write_text(STRATEGY.replace("removals?", "removals? [HOLD]"))
+        data = gate.drafting_data(self.project)
+        self.assertTrue(gate.gaps(data, "city"))
+        self.assertFalse(gate.gaps(data, "park"))
+        self.assertFalse(gate.automatic(data, "city", "1. The retention schedule for actual removals."))
+        sink = io.StringIO()
+        with mock.patch.object(sys, "argv", ["gate", "--project", str(self.project), "--agency", "city"]), \
+                mock.patch("sys.stdout", sink):
+            gate.main()
+        doc = json.loads(sink.getvalue())
+        self.assertEqual((doc["questions"], doc["holds"]), ([], ["timing"]))
+        with self.assertRaises(ValueError):
+            gate.strategy(self.path.read_text() + "- `city/timing` A different open topic?\n")
+
+    def test_held_question_does_not_clear_under_a_different_label(self):
+        self.path.write_text(STRATEGY + "- `city/proof` Which signed disposal register lists district notebooks? [HOLD]\n")
+        self.data = gate.drafting_data(self.project)
+        self.make_receipt()
+        self.file()
+        self.assertEqual(self.outcome(), "HOLD")
+        self.assertFalse(gate.eligible(ledger.model(self.project), self.row))
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
+            gate.require_clear(self.project, [self.row])
+        # Naming a held question is sufficient even without a lexical match.
+        self.path.write_text(STRATEGY + "- `city/proof` Which quarterly invoices show subscription charges? [HOLD]\n")
+        self.data = gate.drafting_data(self.project)
+        self.make_receipt()
+        self.assertFalse(self.packet["items"][0]["paused"])
+        self.assertEqual(self.outcome(), "SEND")
+        self.detail["question"] = "proof"
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "HOLD")
+
+    def test_partial_receipt_affects_only_its_office_and_unclassified_mail_blocks(self):
+        self.file()
+        self.receipts.append(dict(self.receipts[-1], uid=12, sha256="e" * 64))
+        self.sync["messages"] += 1
+        self.sync["folders"][1]["messages"] += 1
+        self.save()
+        self.assertFalse(gate.eligible(ledger.model(self.project), self.row))
+        self.catalog["unresolved"] = {"e" * 64: ["park"]}
+        self.save()
+        data = ledger.model(self.project)
+        self.assertTrue(gate.eligible(data, self.row))
+        self.assertTrue(ledger.gaps(data, "park"))
+        self.assertFalse(ledger.gaps(data, "city"))
+
+    def test_writer_rechecks_without_touching_history_or_loading_the_queue_under_lock(self):
+        claims = {"sub": "example", "email": "reader@example.test", "iat": 123, "token_sha256": "a" * 64}
+        def click(body):
+            return aq.edit_and_click_approve(self.project, self.row["id"], "Reader", body, claims, expected_revision=0)
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
+            click(BODY)
+        self.file()
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "approve_unsaved_text"):
+            click(BODY + ".")
+        self.assertEqual(aq.load_queue(self.project), [self.row])
+        with mock.patch.object(aq, "load_queue", side_effect=AssertionError):
+            self.assertEqual(click(BODY)["status"], "approved")
+        self.assertEqual(click(BODY)["status"], "approved")  # replay
+
+    def test_review_packet_has_only_local_locators_and_digests(self):
+        sink = io.StringIO()
+        with mock.patch.object(sys, "argv", ["gate", "--project", str(self.project), "--agency", "city",
+                                            "--id", self.row["id"]]), mock.patch("sys.stdout", sink):
+            gate.main()
+        doc = json.loads(sink.getvalue())
+        self.assertEqual(doc["basis"], self.packet["basis"])
+        self.assertEqual(doc["verdict"], "HOLD")
+        self.assertNotIn("internal page fact", sink.getvalue())
+        self.assertNotIn("notebooks", sink.getvalue())
+
+    def test_connected_drafter_requires_coverage_and_strategy_first(self):
+        self.assertIn({"item_text": "Inspection log\nand photographs", "state": "produced"},
+                      case_builder._asks(self.project, "city"))
+        self.path.write_text("- \x60city/timing\x60 Is this still open?\n")
+        with self.assertRaisesRegex(case_builder.CaseError, "ask_history_incomplete"):
+            case_builder._asks(self.project, "city")  # unassessed reply
+        with self.assertRaisesRegex(case_builder.CaseError, "ask_history_incomplete"):
+            case_builder._asks(self.project, "park")  # no open question
+
+    def test_new_letter_import_needs_the_current_office_brief(self):
+        from campaign_tool.records import draft_import
+        from tests.records.test_draft_import import document
+        path = self.project / "draft.json"
+        fixture.write(path, dict(document(), agency_id="city"))
+        self.assertEqual(draft_import.import_draft(self.project, path)["action"], "would_queue")
+        self.path.write_text("- `park/timing` Which dates are missing?\n")
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_history_incomplete"):
+            draft_import.import_draft(self.project, path, apply=True)
+        self.assertEqual(aq.load_queue(self.project), [self.row])
+
+    def _first(self, days=7, age=2):
+        from tests.records.test_draft_import import document
+        end = self.now.date() - timedelta(days=age)
+        start = end - timedelta(days=days - 1)
+        cycle = end - timedelta(days=364)
+        text = (f"1. An existing redacted access or search-log export from {start} through {end}.\n"
+                f"2. One completed access audit report from {cycle} through {end}.")
+        self.row.update(agency_id="park", body=text, evidence={"envelope": document()["envelope"]})
+        page = (STRATEGY + "- `park/use` What does a redacted access or search-log export show?\n"
+                "- `park/review` Which completed audit report documents review?\n")
+        self.path.write_text(page)
+        self.data["strategy"] = gate.strategy(page)
+        self.make_receipt()
+        self.receipt["asks"] = [
+            {**self.detail, "question": question, "custodian": "Park", "record": record,
+             "number": str(i), "from": str(first), "through": str(end)}
+            for i, (question, record, first) in enumerate(
+                [("use", "search-log export", start), ("review", "audit report", cycle)], 1)]
+
+    def _recheck(self):
+        self.receipt["basis"] = gate.packet(self.data, self.row)["basis"]
+        return gate.check(self.data, self.row, self.receipt, self.now)
+
+    def test_first_contact_is_office_wide_and_requires_one_verified_desk(self):
+        self.assertNotIn("first_contact", self.packet)
+        self._first()
+        self.assertEqual(self.outcome(), "SEND")
+        self.assertFalse(self.packet["first_contact"]["problems"])
+        self.assertNotIn("@", json.dumps(self.packet))
+        self.data["reviews"] = {self.row["id"]: self._recheck()}
+        self.assertTrue(gate.eligible(self.data, self.row))
+        self.data["reviews"][self.row["id"]].pop("first_contact")
+        self.assertFalse(gate.eligible(self.data, self.row))
+        env = self.row["evidence"]["envelope"]
+        for envelope in (None, dict(env, thread_item_id="a" * 64), dict(env, to=[env["to"], "a@b.example"]),
+                         dict(env, recipient_basis=dict(env["recipient_basis"], checked=False))):
+            with self.subTest(envelope=envelope):
+                self.row["evidence"] = {"envelope": envelope}
+                review = self._recheck()
+                self.assertEqual(review["verdict"], "FIX")
+                self.data["reviews"][self.row["id"]] = review
+                self.assertIn("verified records desk", assessment(self.data, self.row))
+        self.row.update(agency_id="city", request_id="unrelated")
+        self.assertNotIn("first_contact", gate.packet(self.data, self.row))
+
+    def test_first_contact_needs_both_lead_records_even_with_a_favorable_review(self):
+        for source, change in (("existing redacted", "existing unredacted"),
+                               ("An existing", "Please create a new"),
+                               ("An existing", "Do not redact the existing"),
+                               ("An existing", "Do not include an existing"),
+                               ("An existing", "Administrative fields only from an existing"),
+                               ("access or search-log export", "sharing list entry"),
+                               ("completed access audit report", "audit guide"),
+                               ("One completed", "One proposed"),
+                               ("One completed", "Do not provide a completed")):
+            with self.subTest(change=change):
+                self._first()
+                self.row["body"] = self.row["body"].replace(source, change)
+                for item in self.receipt["asks"]:
+                    if item["record"] in source:
+                        item["record"] = change
+                review = self._recheck()
+                self.assertFalse(any(i["problems"] for i in review["items"]))
+                self.assertTrue(review["first_contact"]["problems"])
+                self.assertEqual(review["verdict"], "FIX")
+        for days, age in ((8, 1), (7, 0), (7, 42)):
+            self._first(days, age)
+            self.assertEqual(self.outcome(), "FIX")
+        self._first()
+        self.row["body"] += "\n3. The sharing list for the same period."
+        self.receipt["asks"].append(dict(self.receipt["asks"][1], number="3", record="sharing list"))
+        self.assertEqual(self._recheck()["verdict"], "FIX")
+        self.assertTrue(gate.check(self.data, self.row, None)["first_contact"]["problems"])
+
+    def test_evening_check_cannot_include_the_unfinished_local_day(self):
+        # The same check is December 13 in UTC but still December 12 in the office.
+        for stamp in ("2026-12-13T04:22:00.175Z", "2026-12-12T20:22:00.175-08:00"):
+            weeks = list(gate.recent_weeks({"synced": stamp}))
+            self.assertEqual((str(weeks[0][1]), str(weeks[-1][0])), ("2026-12-11", "2026-11-11"))
+            self.assertEqual(len(weeks), 25)
+
+    def test_documented_earlier_week_changes_only_the_log_dates_for_that_question(self):
+        # The newest logs may already be public. The note permits one earlier week,
+        # not any other period or less careful redaction.
+        self._first(age=35)
+        start = self.receipt["asks"][0]["from"]
+        reason = "Newer logs are already in the public download."
+        marker = f" [FIRST-CONTACT WEEK {start}] "
+        page = self.path.read_text().replace("show?", "show?" + marker + reason)
+        self.assertEqual(self.outcome(), "FIX")
+        self.data["strategy"] = gate.strategy(page)
+        self.assertEqual(self._recheck()["verdict"], "SEND")
+        self.assertEqual(gate.packet(self.data, self.row)["first_contact"], {"problems": [], "exceptions": {"1": ["use"]}})
+        self.assertNotIn(reason, json.dumps(self.data["strategy"]))
+        self.receipt["asks"][0]["question"] = "review"
+        self.assertEqual(self.outcome(), "FIX")
+        self.receipt["asks"][0]["question"] = "use"
+        for source, replacement in (("redacted", "unredacted"), ("completed", "proposed")):
+            with mock.patch.dict(self.row, body=self.row["body"].replace(source, replacement)):
+                self.assertEqual(self._recheck()["verdict"], "FIX")
+        self.data["strategy"] = gate.strategy(page.replace(reason, ""))
+        self.assertEqual(self._recheck()["verdict"], "FIX")
+        self._first(age=36)
+        self.data["strategy"] = gate.strategy(page)
+        self.assertEqual(self._recheck()["verdict"], "FIX")
+
+    def test_first_contact_exception_is_private_specific_and_cannot_override_holds(self):
+        self._first()
+        self.row.update(body=BODY)
+        self.receipt["asks"] = [dict(self.detail, question="register", custodian="Park")]
+        question = STRATEGY + "- `park/register` Which signed disposal register covers district notebooks?"
+        marker = " [FIRST-CONTACT EXCEPTION] "
+        reason = "The district only maintains the inventory and operates no cameras."
+        self.row["evidence"]["why"] = marker + reason
+        for text in (question, question + marker, question + marker + "OK",
+                     question + "\n- `park/land` Who holds the land agreement?" + marker + reason):
+            self.data["strategy"] = gate.strategy(text)
+            self.assertEqual(self._recheck()["verdict"], "FIX")
+        self.data["strategy"] = gate.strategy(question + marker + reason)
+        checked = self._recheck()
+        self.assertEqual(checked["verdict"], "SEND")
+        self.assertNotIn(reason, json.dumps(checked))
+        self.receipt["asks"][0].update(question="timing")
+        self.assertEqual(self.outcome(), "FIX")
+        self.receipt["asks"][0].update(question="register")
+        self.data["strategy"] = gate.strategy(question + marker + reason + " [HOLD]")
+        self.assertEqual(self._recheck()["verdict"], "HOLD")
+
+    def test_first_contact_bad_intake_stops_before_queue_write(self):
+        from campaign_tool.records import draft_import
+        from tests.records.test_draft_import import document
+        self._first()
+        path = self.project / "draft.json"
+        before = aq.load_queue(self.project)
+        for body in (BODY, "Please supply the sharing list.", "1. One.\n3. Three.",
+                     self.row["body"].replace(self.receipt["asks"][0]["from"], "2014-01-01")):
+            fixture.write(path, dict(document(), agency_id="park", body=body))
+            with self.assertRaisesRegex(aq.ApprovalQueueError, "first_contact_required"):
+                draft_import.import_draft(self.project, path, apply=True)
+        self.assertEqual(aq.load_queue(self.project), before)
+        fixture.write(path, dict(document(), agency_id="park", body=self.row["body"]))
+        self.assertEqual(draft_import.import_draft(self.project, path)["action"], "would_queue")
+        added = draft_import.import_draft(self.project, path, apply=True)
+        self.row = next(row for row in aq.load_queue(self.project) if row["id"] == added["id"])
+        self._recheck()
+        self.file()
+        self.assertTrue(gate.eligible(ledger.model(self.project), self.row))
+        gate.require_clear(self.project, [self.row])
+        self.sync.update(time_utc=(self.now + timedelta(days=31)).isoformat())
+        self.save()
+        after = gate.evaluated(self.project, [self.row], self.now + timedelta(days=31))
+        self.assertEqual(after["reviews"][self.row["id"]]["verdict"], "FIX")
+
+    def test_first_contact_drafter_outputs_a_private_preview_until_desk_is_verified(self):
+        from campaign_tool.records import first_request
+        from tests.records.test_first_request import SLO_CSV
+        self._first()
+        self.assertFalse(gate.automatic(self.data, "park", "Which maintenance dates are missing?"))
+        args = ["--queue", str(self.project), "--agency", "park", "--agency-name", "Park",
+                "--policies", str(SLO_CSV), "--window-start", self.receipt["asks"][0]["from"],
+                "--window-end", self.receipt["asks"][0]["through"], "--basis", "local act", "--all-items"]
+        before = aq.load_queue(self.project)
+        with mock.patch("sys.stdout", io.StringIO()) as output, mock.patch("sys.stderr", io.StringIO()) as err:
+            self.assertNotEqual(first_request.main(args), 0)
+            self.assertIn("draft-import", err.getvalue())
+        self.assertEqual(aq.load_queue(self.project), before)
+        body = output.getvalue()
+        one, two = ledger.numbered(body)
+        self.assertIn("redacted access or search-log export", one["text"])
+        self.assertIn("images", one["text"])
+        self.assertIn("completed access audit report", two["text"])
+        self.assertIn(self.receipt["asks"][1]["from"], two["text"])
+        self.assertNotIn("sharing", body)
+        self.assertNotIn("every recorded field", body)
+        self.assertNotIn("What does", body)
+        self.row["body"] = body
+        self.assertEqual(self._recheck()["verdict"], "SEND")
+        args[9] = str(self.now.date() - timedelta(days=120))
+        with mock.patch("sys.stdout", io.StringIO()) as output, mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(first_request.main(args), 2)
+            self.assertFalse(output.getvalue())
+
+    def test_incomplete_office_skipped_before_rendering_replies_and_reminders(self):
+        from campaign_tool.records import followup_clock as clock
+        from tests.records.test_approval_drafts import item, received
+        from tests.records.test_followup_clock import doc, row
+        self.catalog["covered"] = ["park"]
+        self.catalog["submissions"] = [dict(agency="park", request="X", date="2026-03-01",
+                                            cite="Docket p.1", text="1. Tree maintenance records")]
+        self.save()
+        self.path.write_text(STRATEGY + "".join(f"- `park/gap-{i}` {q}\n" for i, q in enumerate(fixture.EXTENSION)))
+        items = received([item(n, kind="extension", agency=key) for n, key in enumerate(("city", "park", None))])
+        with mock.patch.object(aq.draft_templates, "render", wraps=aq.draft_templates.render) as render:
+            self.assertEqual(aq._received_summary(self.project, items, "run-1", write=True), (1, 0, 2))
+            self.assertEqual(render.call_count, 1)
+            self.assertEqual(render.call_args.args[0]["agency_id"], "park")
+        run = self.project / "run-outputs" / "run-1"
+        run.mkdir(parents=True)
+        fixture.write(run / clock.REGISTER_NAME, doc([row(agency="city")]))
+        fixture.write(self.project / clock.SETTINGS_FILE,
+                      {"schema": clock.SETTINGS_SCHEMA, "agencies": {"city": {"autonomy": "draft"}}})
+        with mock.patch.object(clock, "_render", side_effect=AssertionError):
+            self.assertEqual(clock.queue_followups(self.project, "run-1")["skipped_history_incomplete"], 1)
+
+    def test_queued_first_request_needs_strategy_before_rendering(self):
+        from campaign_tool.records import first_request
+        from tests.records.test_first_request import SLO_CSV
+        self.path.rename(self.root / "unavailable")
+        args = ["--queue", str(self.project), "--agency", "city", "--agency-name", "City",
+                "--policies", str(SLO_CSV), "--window-start", "2026-01-01", "--basis", "local act"]
+        with mock.patch.object(first_request, "draft", side_effect=AssertionError), mock.patch("sys.stderr", io.StringIO()) as err:
+            self.assertEqual(first_request.main(args), 2)
+            self.assertIn("ask_history_incomplete", err.getvalue())
+        self.assertEqual(aq.load_queue(self.project), [self.row])
+
+    def _brief(self, questions, earlier=None):
+        self.path.write_text(STRATEGY + "".join(
+            f"- `city/test-{i}` {question}\n" for i, question in enumerate(questions)))
+        self.catalog["submissions"] = [] if not earlier else [
+            dict(agency="city", request="other", date="2026-04-12", cite="Other docket", text=earlier)]
+        self.save()
+        data = gate.drafting_data(self.project)
+        self.assertEqual(gate.gaps(data, "city"), [])
+
+    def test_first_request_selects_only_new_relevant_items(self):
+        from campaign_tool.records import first_request
+        from tests.records.test_first_request import SLO_CSV
+        args = ["--queue", str(self.project), "--agency", "city", "--agency-name", "City",
+                "--policies", str(SLO_CSV), "--window-start", "2026-01-01", "--window-end", "2026-03-31",
+                "--basis", "local act"]
+        # One relevant item was already produced. A separate prior letter covers the remaining item.
+        self.catalog["mail"]["a" * 64][0]["text"] = "4. The data-sharing list (outbound and inbound)."
+        self.csv("REQUEST-ANSWERS.csv", [dict(self.answer, subject="Sharing")])
+        questions = ["Which native access audit log export records actual use?",
+                     "Which outbound and inbound sharing list did the office authorize?"]
+        earlier = "1. A native access/search/audit-log export with every recorded field, for the longest period held."
+        for purpose, prior in ((questions, earlier), ([], None)):
+            self._brief(purpose, prior)
+            with mock.patch("sys.stdout", io.StringIO()) as output, mock.patch("sys.stderr", io.StringIO()):
+                self.assertEqual(first_request.main(args), 2)
+                self.assertFalse(output.getvalue())
+            self.assertEqual(aq.load_queue(self.project), [self.row])
+        self._brief(questions)
+        with mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(first_request.main(args), 0)
+        added, = [r for r in aq.load_queue(self.project) if r["kind"] == "first-request"]
+        self.assertEqual(added["evidence"]["items"], ["native_log_export"])
+        self.assertIn("2026-01-01 through 2026-03-31", added["body"])
+        self.assertNotIn("longest period", added["body"])
+        self.assertNotIn(questions[0], added["body"])
+
+    def test_received_reply_checks_each_proposed_question_before_queueing(self):
+        from tests.records.test_approval_drafts import item, received
+        doc = received([item(kind="extension", agency="city")])
+        questions = fixture.EXTENSION
+        earlier = "8. Whether there is a written statement of the basis for the extension, and if so a copy of it."
+
+        def run():
+            return aq._received_summary(self.project, doc, "run-1", write=True)
+
+        for purpose, prior in ((questions, earlier), (questions[:-1], None)):
+            self._brief(purpose, prior)
+            self.assertEqual(run(), (0, 0, 1))
+            self.assertEqual(aq.load_queue(self.project), [self.row])
+        self.catalog["holdings"] = {"city": [dict(text="Written statement of basis for extension", cite="File p.7")]}
+        self._brief(questions)
+        self.assertEqual(run(), (0, 0, 1))
+        del self.catalog["holdings"]
+        self._brief(questions)
+        self.assertEqual(run(), (1, 0, 0))
+        self.assertEqual(run(), (0, 1, 0))
+
+    def test_clock_checks_prior_reminder_and_current_strategy(self):
+        from campaign_tool.records import followup_clock as clock
+        from tests.records.test_followup_clock import doc, row
+        request = row(agency="city", request="B", name="City")
+        self.catalog["mail"]["b" * 64][0].update(request="B", date=request["request_date"],
+                                                 text="1. " + request["asked"])
+        self.csv("REQUEST-ANSWERS.csv", [self.answer, dict(self.answer, request="B", round="Later", item="1",
+                 subject=request["asked"], answer_id="R2", answer_type="Response outstanding", anchor_id="", position="")])
+        register = doc([request])
+        root = self.project / "run-outputs" / "run-1"
+        root.mkdir(parents=True)
+        fixture.write(root / clock.REGISTER_NAME, register)
+        fixture.write(self.project / clock.SETTINGS_FILE,
+                      {"schema": clock.SETTINGS_SCHEMA, "agencies": {"city": {"autonomy": "draft"}}})
+        plan, = clock.plan(register, clock.load_settings(self.project), [], as_of=register["as_of"])
+        body, _ = clock._render(plan, register, "run-1")
+        questions = ["What written determination did the custodian send?"]
+        for purpose, prior in ((questions, body), ([], None)):
+            self._brief(purpose, prior)
+            self.assertEqual(clock.queue_followups(self.project, "run-1")["created"], 0)
+            self.assertEqual(aq.load_queue(self.project), [self.row])
+        self.catalog["holdings"] = {"city": [dict(text=request["asked"], cite="File p.9")]}
+        self._brief(questions)
+        self.assertEqual(clock.queue_followups(self.project, "run-1")["created"], 0)
+        del self.catalog["holdings"]
+        self._brief(questions)
+        self.assertEqual(clock.queue_followups(self.project, "run-1")["created"], 1)
+        self.assertEqual(clock.queue_followups(self.project, "run-1")["existing"], 1)
+
+
+class CurrentSource(Apply):
+    def setUp(self):
+        # Exercise real evidence here, independent of downstream fixture verdicts.
+        source = Review()
+        self.addCleanup(source.doCleanups)
+        source.setUp()
+        source.file()
+        self.source = source
+        self.live = source.project
+        self.tmp = self.live.parent
+        self.pid = aq._project_id(self.live)
+        self.root = self.tmp / "root"
+        self.j = self.tmp / "journal"
+        for p in [self.root, self.j]:
+            p.mkdir(mode=0o700)
+        self.addCleanup(unlock, self.root)
+        run = self.live / "run-outputs" / RUN
+        run.mkdir(parents=True)
+        (run / "text-state.json").write_text("{}")
+        self.signer = Signer()
+        self.addCleanup(self.signer.close)
+        self.enterContext(self.signer.trust())
+        self.pending_id = source.row["id"]
+        self.make_export()
+        self.up()
+
+    def _review(self):
+        self.assertIn("City", self.get("/asks"))
+        self.assertIn("Sent:5#4", self.get("/asks?agency=city"))
+        ident = self.pending_id
+        page = self.get("/review?id=" + ident)
+        for phrase in ("Ready for your review", "Draft check · SEND", "Independent review test-1", "Sent:5#4", "INBOX:8",
+                       "4 of 4 required details", 'id="approval-payload"', 'formaction="/approvals/approve"'):
+            self.assertIn(phrase, page)
+        fields = self.approve_fields(ident)
+        signature = self.sign(self.exported("queue.json", ident))
+        self.assertEqual(self.decide("/approvals/approve", id=ident, signature=signature, **fields)[0], 303)
+        self.assertEqual(self.row(ident)["status"], "pending")
+
+    def test_unchanged_ordinary_signed_decision(self):
+        self._review()
+        self.assertEqual(self.apply(), ["APPLIED"])
+        self.assertEqual(self.row(self.pending_id)["status"], "approved")
+
+    def test_superseded_revision_is_history_even_with_send_and_other_replies(self):
+        old, other = [aq.add_draft(self.live, item_id=source, agency_id="city", request_id="A",
+                                   kind="reply-extension", source_run_id=RUN, body=BODY, evidence={})
+                      for source in ("extension", "separate-reply")]
+        self.source.path.write_text(STRATEGY + f"- [SUPERSEDED] `{old['id']}@r0` Later letter sent.\n")
+        data = gate.drafting_data(self.live)
+
+        def receipt(row):
+            return dict(self.source.receipt, basis=gate.basis(data, row, "city"))
+
+        for row in (self.source.row, old, other, dict(old, revision=1)):
+            reading = gate.check(data, row, receipt(row))
+            self.assertEqual(reading["verdict"], "HOLD" if row == old else "SEND")
+        fixture.write(self.source.root / "draft-reviews.json",
+                      {r["id"]: receipt(r) for r in (other, old, self.source.row)})
+        saved = aq.load_queue(self.live)
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
+            gate.require_clear(self.live, [old])
+        gate.require_clear(self.live, [other])
+        self._refresh()
+        page = self.get("/approve")
+        self.assertIn("1 of 2", page)
+        for first, second in ((other["id"], self.pending_id), (self.pending_id, other["id"])):
+            card = self.get("/approve?id=" + first)
+            self.assertIn('/approve?id=' + second + '">Skip', card)
+            self.assertIn('/review?id=' + first, card)
+            self.assertIn('id="approval-payload"', card)
+        self.assertNotIn(old["id"], page)
+        self.get("/approve?id=" + old["id"], 404)
+        home = self.get("/")
+        self.assertIn("/approve?id=" + other["id"], home)
+        self.assertNotIn("/approve?id=" + old["id"], home)
+        oversight = self.get("/oversight")
+        self.assertIn(other["id"][:12], oversight)
+        self.assertNotIn(old["id"][:12], oversight)
+        self.assertIn(old["id"], self.get("/drafts?state=pending"))
+        page = self.get("/review?id=" + old["id"])
+        for phrase in ("Draft on hold", "Draft check · HOLD", "A later letter replaced this draft", "INBOX:8"):
+            self.assertIn(phrase, page)
+        self.assertNotIn("Ready for your review", page)
+        self.assertNotIn('id="approval-payload"', page)
+        self.assertEqual(self.decide("/approvals/approve", id=old["id"], signature="unused")[0], 409)
+        self.assertEqual(self.lines(), [])
+        self.assertEqual(aq.load_queue(self.live), saved)
+
+    def _refresh(self):
+        run = RUN + "-next"
+        folder = self.live / "run-outputs" / run
+        folder.mkdir()
+        (folder / "text-state.json").write_text("{}")
+        self.make_export(run)
+
+    def test_held_drafts_are_findable_without_an_approval_handoff(self):
+        self.assertIn("1 of 1", self.get("/approve"))
+        self.source.make_receipt("FIX")
+        self.source.file()
+        self._refresh()
+        for path in ("/approve", "/"):
+            page = self.get(path)
+            self.assertNotIn("All caught up", page)
+            self.assertNotIn("/approve?id=" + self.pending_id, page)
+            self.assertIn("/drafts?state=pending", page)
+        self.get("/approve?id=" + self.pending_id, 404)
+        page = self.get("/review?id=" + self.pending_id)
+        self.assertIn("Changes needed", page)
+        self.assertIn("Draft check · FIX", page)
+        self.assertNotIn("Ready for your review", page)
+        self.assertEqual(self.lines(), [])
+
+    def test_arrival_between_review_and_apply_never_approves(self):
+        self._review()
+        source = self.source
+        source.receipts.append(dict(source.receipts[-1], uid=12, sha256="e" * 64))
+        source.sync["messages"] += 1
+        source.sync["folders"][1]["messages"] += 1
+        source.save()
+        self.assertEqual(self.apply(), ["REFUSED ask_review_required"])
+        self.assertEqual(self.row(self.pending_id)["status"], "pending")

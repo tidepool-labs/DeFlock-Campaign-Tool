@@ -170,17 +170,17 @@ class ShapeTests(unittest.TestCase):
 
             second["agency_key"] = "other-pd"
             healthy = coverage()
-            self.assertIn(" (2)</h3>", healthy)
-            self.assertIn("<td>example-pd</td><td>R-1</td>", healthy)
-            self.assertIn("<td>other-pd</td><td>R-1</td>", healthy)
+            self.assertIn("<p>2 items still owed by 2 agencies.</p>", healthy)
+            self.assertIn("<summary>example-pd · 1 item</summary>", healthy)
+            self.assertIn("<summary>other-pd · 1 item</summary>", healthy)
 
             # One repeated response row used to inflate the phone's Tier 1 total to two.
             second["agency_key"] = req(rep)["agency_key"]
             duplicate = coverage()
-            self.assertIn("Outstanding information: unavailable.", duplicate)
+            self.assertIn("Records still owed: unavailable.", duplicate)
             self.assertIn("(response_items_invalid)", duplicate)
-            self.assertNotIn("<table>", duplicate)
-            self.assertNotIn("No outstanding items", duplicate)
+            self.assertNotIn("<details>", duplicate)
+            self.assertNotIn("Nothing is still owed", duplicate)
 
     def test_unique_and_unidentified_request_rows_still_project(self):
         for field, value in (("agency_key", "other-pd"), ("request_id", "R-2")):

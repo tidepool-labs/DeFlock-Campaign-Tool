@@ -6,7 +6,7 @@ import io
 import re
 
 from .. import law
-from . import campaign_config, followup_drafter as drafter, followup_findings, followup_route, followup_state
+from . import ask_gate, campaign_config, followup_drafter as drafter, followup_findings, followup_route, followup_state
 from .intake.folder import secure_open
 from .ledger.store import checked_path
 from .outcomes import timeline
@@ -188,7 +188,7 @@ def build(route_row, timeline_request, items, *, asks_rows=None, policy_rows=(),
         case["slots"]["prior_asks_note"] = PRIOR_NOTE
     else:
         for row in asks_rows:
-            if row.get("state") in ("produced", "pending"):
+            if row.get("state") in drafter.PRIOR_REASONS:
                 _need(bool(row.get("item_text")), "prior_ask_text_missing")
                 # Ledger ask ids need not share the response-items numbering scheme.
                 case["prior_asks"].append({"text": row["item_text"], "status": row["state"]})
@@ -212,8 +212,16 @@ def build(route_row, timeline_request, items, *, asks_rows=None, policy_rows=(),
 
 
 def _asks(project, agency_key):
+    return _ask_rows(project, agency_key, ask_gate.drafting_data(project))
+
+
+def _ask_rows(project, agency_key, data):
     _need(isinstance(agency_key, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", agency_key),
           "case_agency_invalid")
+    if data is not None:
+        _need(not ask_gate.gaps(data, agency_key), "ask_history_incomplete")
+        return [{"item_text": a["text"], "state": a["status"]}
+                for a in ask_gate.prior_asks(data["agencies"][agency_key])]
     path = checked_path(str(project / "agency-asks" / (agency_key + ".tsv")), existing=False)
     try:
         with secure_open(path) as stream:

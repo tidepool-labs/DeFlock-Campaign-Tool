@@ -7,6 +7,7 @@ import os
 import smtplib
 import socket
 import tempfile
+from tests.records.reviewed_mail import reviewed_mail
 import unittest
 import urllib.request
 from datetime import datetime, timezone
@@ -69,6 +70,7 @@ class Base(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.project = self.root / "project"
+        reviewed_mail(self, self.root)
         self.project.mkdir(mode=0o700)
         private = self.root / "private"
         private.mkdir(mode=0o700)
