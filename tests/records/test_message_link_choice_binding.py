@@ -170,6 +170,10 @@ class Binding(unittest.TestCase):
         with self.assertRaises(aq.ApprovalQueueError) as caught:
             aq.approve(self.project, plain["id"], {"kind": "ssh", "signature": sig}, choice="req-a")
         self.assertEqual(caught.exception.code, "invalid_choice")
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
+            aq.approve(self.project, plain["id"], {"kind": "ssh", "signature": sig})
+        from tests.records.reviewed_mail import reviewed_mail
+        reviewed_mail(self, self.project)
         self.assertEqual(aq.approve(self.project, plain["id"], {"kind": "ssh", "signature": sig})["status"], "approved")
         with aq._Store(self.project, False) as store:
             events = [json.loads(line) for line in store.raw().splitlines()]

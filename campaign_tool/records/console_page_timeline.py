@@ -134,18 +134,31 @@ def _scope(model, agency):
     return [r for r in cb._requests(model) if agency is None or r.get("agency_key") == agency]
 
 
+def _unknown(r):
+    """An open request whose answer date we cannot tell: it may be past due, so it is never counted as on time."""
+    return not r.get("closed") and not _late(r) and any(m.get("kind") == "unknown" for m in r["overdue_marks"])
+
+
 def _task(model, agency):
-    """The one box: how many open requests are past due, and one button to them (or to the chosen agency)."""
+    """The one box: how many open requests are past due, and one button to them (or to the chosen agency). Requests
+    with an unknown answer date are said, never counted as not past due."""
     late = [r for r in _scope(model, agency) if _late(r)]
+    unknown = sum(1 for r in _scope(model, agency) if _unknown(r))
+    unsure = ("" if not unknown else " For %s we do not know when the answer is due."
+              % ("1 open request" if unknown == 1 else "%d open requests" % unknown))
+    if not late and unknown:
+        return ('<section class="task"><h2>Nothing known to be past due</h2><p>No open request is known to be past due.'
+                '%s</p></section>' % esc(unsure))
     if not late:
         return '<section class="task"><h2>Nothing past due</h2><p>No open request is past due.</p></section>'
     if agency is not None:
         href, button = "/agency?agency=" + urllib.parse.quote(agency, safe=""), "Open %s" % _who(late[0])
     else:
         href, button = "/board?filter=overdue", "See past-due requests"
-    return ('<section class="task"><h2>Past due</h2><p>%s past due on our records.</p><a class="task-primary" '
+    return ('<section class="task"><h2>Past due</h2><p>%s past due on our records.%s</p><a class="task-primary" '
             'href="%s">%s</a></section>' % (
-                "1 open request is" if len(late) == 1 else "%d open requests are" % len(late), esc(href), esc(button)))
+                "1 open request is" if len(late) == 1 else "%d open requests are" % len(late), esc(unsure), esc(href),
+                esc(button)))
 
 
 def _dates_passed(model, agency):

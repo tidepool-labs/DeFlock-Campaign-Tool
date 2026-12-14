@@ -19,13 +19,148 @@ class ExtractionRoutesTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name);self.root.chmod(0o700)
     def tearDown(self):self.tmp.cleanup()
-    def run_file(self,data,form):
+    def run_file(self,data,form,**kwargs):
         source=self.root/('input.'+form);source.write_bytes(data)
         out=self.root/'output';out.mkdir(mode=0o700,exist_ok=True)
-        result=er.extract(source,hashlib.sha256(data).hexdigest(),out,form,timeout=20)
+        result=er.extract(source,hashlib.sha256(data).hexdigest(),out,form,timeout=20,**kwargs)
         self.assertEqual(source.read_bytes(),data)
         self.assertEqual(result['review_status'],'not_reviewed')
         return result
+
+    def changed_output(self, data, form, change, **kwargs):
+        launch = er.run_bounded
+
+        def change_after_exit(args, timeout, *, workdir):
+            child = launch(args, timeout, workdir=workdir)
+            self.assertEqual(child.returncode, 0)
+            change(workdir)
+            return child
+
+        with patch.object(er, "run_bounded", side_effect=change_after_exit):
+            return self.run_file(data, form, **kwargs)
+
+    def expect_rejected_output(self, data, form, change=None, **kwargs):
+        if change is None:
+            result = self.run_file(data, form, **kwargs)
+        else:
+            result = self.changed_output(data, form, change, **kwargs)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual([i["code"] for i in result["issues"]], ["invalid_or_bounded_parser_output"])
+        for key in ("units", "pages", "children", "ocr_receipts", "derived"):
+            self.assertFalse(result.get(key), key)
+        receipt = json.loads((Path(result["run_path"]) / "extraction.json").read_text())
+        self.assertEqual(receipt["status"], "blocked")
+        self.assertEqual(receipt["units"], [])
+
+    def test_rejects_changed_projections_and_mismatched_input(self):
+        def change_projection(dest):
+            path = dest / name
+            original = path.read_bytes()
+            self.assertIn(b"first", original)
+            path.write_bytes(original.replace(b"first", b"other"))
+
+        def change_metadata(dest):
+            path = dest / "digest.json"
+            digest = json.loads(path.read_bytes())
+            digest.update(replacement)
+            path.write_text(json.dumps(digest))
+
+        for name in ("units.jsonl", "text.txt"):
+            with self.subTest(name=name):
+                self.expect_rejected_output(b"first line\n", "txt", change_projection)
+        for replacement in ({"sha256": "0" * 64}, {"counts": {"units": 2}},
+                            {"counts": {"units": True}}, {"artifacts": {}}):
+            with self.subTest(field=list(replacement)):
+                self.expect_rejected_output(b"first line\n", "txt", change_metadata)
+
+    def test_uses_verified_units_without_reopening_the_file(self):
+        check = er.folder.checked_artifact
+        reads = []
+
+        def observe(path, *args, **kwargs):
+            content = check(path, *args, **kwargs)
+            if path.name == "units.jsonl":
+                reads.append(path)
+                path.write_bytes(content.replace(b"first", b"other"))
+            return content
+
+        with patch.object(er.folder, "checked_artifact", side_effect=observe):
+            result = self.run_file(b"first line\n", "txt")
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(result["units"][0]["text"], "first line")
+        self.assertEqual(json.loads(reads[0].read_bytes())["text"], "other line")
+        empty = self.run_file(b"", "txt")
+        self.assertEqual((empty["status"], empty["units"]), ("complete", []))
+
+    def test_checks_the_member_before_returning_a_child(self):
+        def change_member(dest):
+            digest = json.loads((dest / "digest.json").read_bytes())
+            member = dest.parent / "blobs" / digest["children"][0]["sha"]
+            self.assertEqual(member.read_bytes(), b"first")
+            member.chmod(0o600)
+            member.write_bytes(b"other")
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            archive.writestr("note.txt", "first")
+        self.expect_rejected_output(buf.getvalue(), "zip", change_member)
+
+    def test_failed_decode_retains_the_issue_without_returning_early_units_or_children(self):
+        def failed(dest):
+            path = dest / "digest.json"
+            digest = json.loads(path.read_bytes())
+            self.assertEqual(len(digest["children"]), 1)
+            digest.update(stage="failed", issues=[{"code": "extraction_error"}])
+            path.write_text(json.dumps(digest))
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            archive.writestr("note.txt", "synthetic first member")
+        result = self.changed_output(buf.getvalue(), "zip", failed)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["issues"], [{"code": "extraction_error"}])
+        self.assertEqual((result["units"], result["children"], result["pages"]), ([], [], []))
+
+    def test_native_count_and_byte_limits_still_apply_before_results_are_accepted(self):
+        with patch.object(er, "MAX_UNITS", 1):
+            self.assertEqual(len(self.run_file(b"one\n", "txt")["units"]), 1)
+            self.expect_rejected_output(b"one\ntwo\n", "txt")
+        with patch.object(er, "MAX_UNIT_BYTES", 8192):
+            self.assertEqual(self.run_file(b"one\n", "txt")["status"], "complete")
+            self.expect_rejected_output(b"x" * 8192, "txt")
+
+    def test_image_wrapper_is_checked_before_storage_or_ocr(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow optional parser unavailable")
+        source = io.BytesIO()
+        with Image.new("RGB", (4, 4)) as image:
+            image.save(source, "PNG")
+        ocr = self.root / "ocr"
+        ocr.mkdir(mode=0o700)
+
+        def change_wrapper(dest):
+            path = dest / "digest.json"
+            digest = json.loads(path.read_bytes())
+            if key == "missing":
+                del digest["derived"]
+            elif key == "file":
+                pdf = dest.parent / "wrapped.pdf"
+                pdf.chmod(0o600)
+                pdf.write_bytes(pdf.read_bytes()[:-1])
+            else:
+                digest["derived"][key] = "0" * 64
+            path.write_text(json.dumps(digest))
+
+        for key in ("parent_sha256", "derived_sha256", "missing", "file"):
+            with self.subTest(key=key), patch.object(er, "_ocr_pages_within_budget", return_value=({}, 0, [1])) as pages:
+                self.expect_rejected_output(
+                    source.getvalue(), "png", change_wrapper, ocr_output_root=ocr,
+                    ocr_tools=ocr_fixtures.TOOLS, tool_signature="stub-v1",
+                )
+                pages.assert_not_called()
+                self.assertEqual(list(ocr.iterdir()), [])
     def test_inventory_routes_every_unfinished_format(self):
         rows=[{'sha256':'fixture','format':f} for f in ('png','msg','pdf','weird')]
         self.assertEqual(len(er.inventory(rows)),4)
@@ -58,6 +193,41 @@ class ExtractionRoutesTests(unittest.TestCase):
         self.assertTrue(settings["env"] == {"TMPDIR": str(dest)})
         self.assertEqual(settings["stdin"], subprocess.DEVNULL)
         self.assertTrue(settings["close_fds"])
+
+    def test_parser_library_on_pythonpath_reaches_the_isolated_worker(self):
+        # The records container puts Pillow on PYTHONPATH (work/pylib-pillow), which -I ignores in the child.
+        library = self.root / "pylib"
+        (library / "PIL").mkdir(parents=True)
+        other = self.root / "no-parser"
+        other.mkdir()
+        path = ":".join([str(other), "relative/PIL", str(library), str(library)])
+        with patch.dict(er.os.environ, {"PYTHONPATH": path}), \
+                patch.object(er.subprocess, "Popen", wraps=subprocess.Popen) as launch:
+            r = self.run_file(b"one line\n", "txt")
+        self.assertEqual(r["status"], "complete", r["issues"])
+        command = launch.call_args.args[0]
+        self.assertEqual(command[command.index("_worker") + 8:], ["--library", str(library.resolve())])
+        self.assertEqual(launch.call_args.kwargs["env"], {"TMPDIR": str(Path(r["run_path"]) / "derived")})
+
+    def test_worker_puts_the_library_before_site_packages_and_refuses_a_bad_one(self):
+        library = self.root / "pylib"
+        library.mkdir()
+        seen = []
+        saved = sys.path[:]
+        try:
+            with patch.object(er, "_child", side_effect=lambda *a, **k: seen.append(sys.path[:])), \
+                    patch.object(er.os, "umask"), \
+                    patch.object(er.folder, "apply_resource_limit", return_value=1 << 30), \
+                    patch.object(er.folder, "parser_process_limits", return_value={}):
+                er._worker("in", "0" * 64, "png", "dest", "root", "--timeout", "20", "--library", str(library))
+                for bad in ("relative", str(self.root / "missing")):
+                    with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "parser library bound"):
+                        er._worker("in", "0" * 64, "png", "dest", "root", "--library", bad)
+        finally:
+            sys.path[:] = saved
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][1], str(library))
+        self.assertEqual(seen[0][0], saved[0])
 
     def test_module_cli_runs_the_decoder_and_keeps_text_in_the_private_result(self):
         data = b"synthetic sample for the command line\n"
@@ -329,7 +499,7 @@ class ReadOutputTests(unittest.TestCase):
     def test_parser_metadata_bound(self):
         dest=self.output()
         with patch.object(er,'MAX_UNIT_BYTES',1):
-            with self.assertRaisesRegex(ValueError,'metadata_byte_bound'):er._read_output(dest)
+            with self.assertRaisesRegex(ValueError,'metadata_byte_bound'):er._read_output(dest, '0' * 64, 'pdf')
     def test_each_image_frame_has_a_locator(self):
         import sys,types
         class Image:
@@ -340,7 +510,7 @@ class ReadOutputTests(unittest.TestCase):
             def seek(self,frame):pass
             def load(self):pass
         image=Image()
-        module=types.SimpleNamespace(Image=types.SimpleNamespace(open=lambda _:image))
+        module=types.SimpleNamespace(Image=types.SimpleNamespace(open=lambda _,formats:image))
         with patch.dict(sys.modules,{'PIL':module}):units,_,_=er._image(None,b'fixture')
         self.assertEqual([x['locator']['frame'] for x in units],[1,2,3])
         self.assertTrue(all(x['data']['visual_review']=='not_done' for x in units))

@@ -5,6 +5,7 @@ Synthetic data only: invented agencies, a throwaway test SSH key and temporary p
 import copy
 import json
 import tempfile
+from tests.records.reviewed_mail import reviewed_mail
 import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -55,6 +56,7 @@ class LocalDay(unittest.TestCase):
     def project(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        reviewed_mail(self, tmp.name)
         return Path(tmp.name)
 
     def signed(self, project):

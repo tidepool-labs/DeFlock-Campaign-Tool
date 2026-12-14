@@ -5,8 +5,6 @@ a code. Safe unmapped codes keep their token with a notification-specific or gen
 """
 import re
 
-from . import console_layout
-
 CODE_RE = re.compile(r"[A-Z][A-Z0-9_]{2,63}")  # the run report schema's code grammar
 NO_DESCRIPTION = "no description yet"
 
@@ -32,9 +30,9 @@ CODES = {
     "NOTIFY_FAILED": "The summary notification could not be sent.",
     "NOTIFY_HELPER_TIMEOUT": "The notification helper took too long, so the summary was not sent.",
     # sync, delta, adoption
-    "SYNC_FAILED": "Syncing the mail export failed.",
-    "SYNC_EXPORT_MISSING": "The mail export to read was not found.",
-    "SYNC_STATUS_UNREADABLE": "The mail export was read, but its sync status file could not be read.",
+    "SYNC_FAILED": "The latest mail could not be fetched.",
+    "SYNC_EXPORT_MISSING": "The saved copy of the mail was not found.",
+    "SYNC_STATUS_UNREADABLE": "The saved mail was read, but the note saying when it was last fetched could not be read.",
     "SYNC_OFFLINE_SNAPSHOT": "Mail was read from an offline copy; nothing new was fetched.",
     "LEDGER_WAL_PENDING": "The records ledger was busy, so this step was skipped for now.",
     "DELTA_REFUSED": "The check for new mail was refused.",
@@ -106,13 +104,14 @@ CODES = {
     "GATE_COMPLETED_THIS_RUN": "Review gate items that were finished during this run.",
     "GATE_OTHER": "Review gate items that were not finished during this run (done earlier or still waiting).",
     # outputs
-    "OUTPUTS_DIGEST_REFUSED": "The usage digest was refused.",
+    "OUTPUTS_DIGEST_REFUSED": "The usage summary was refused.",
     "OUTPUTS_LEDGER_BUSY": "The records ledger was busy, so this run's outputs were skipped for now.",
     "OUTPUTS_LEDGER_UNREADABLE": "The records ledger could not be read, so no outputs were made.",
     "OUTPUTS_WRITE_FAILED": "This run's output files could not be written.",
-    "OUTPUTS_APPROVAL_QUEUE_UNAVAILABLE": "Reply drafts could not be queued in this run.",
-    "OUTPUTS_APPROVAL_QUEUE_UNWRITABLE": console_layout.UNAVAILABLE["queue_unwritable"],
-    "OUTPUTS_UNMATCHED_UNAVAILABLE": "Messages not yet tied to a request could not be listed in this run.",
+    "OUTPUTS_APPROVAL_QUEUE_UNAVAILABLE": "Reply drafts could not be added to the approval list in this run.",
+    "OUTPUTS_APPROVAL_QUEUE_UNWRITABLE": ("The system cannot save drafts for approval because their folder cannot be written; "
+                                           "an operator must create it with the records runner as owner."),
+    "OUTPUTS_UNMATCHED_UNAVAILABLE": "Messages not yet matched to a request could not be listed in this run.",
     "OUTPUTS_MODEL_ADVICE_UNAVAILABLE": "The model advice summary could not be made in this run.",
     "OUTPUTS_REGISTER_UNAVAILABLE": "The request register could not be read in this run.",
     "OUTPUTS_FOLLOWUP_SETTINGS_INVALID": "The follow-up settings are not valid, so no follow-ups were worked out.",
@@ -124,8 +123,8 @@ CODES = {
     "OUTPUTS_TIMELINE_UNAVAILABLE": "The request timeline could not be made in this run.",
     "OUTPUTS_FOLLOWUP_ENGINE_UNAVAILABLE": "The follow-up engine could not run in this run.",
     "OUTPUTS_ANALYSIS_READY_UNAVAILABLE": "The list of analysis-ready documents could not be made in this run.",
-    "OUTPUTS_DIGEST_WRITE_FAILED": "The usage digest could not be written.",
-    "OUTPUTS_DIGEST_UNRESOLVED": "The usage digest was left unresolved.",
+    "OUTPUTS_DIGEST_WRITE_FAILED": "The usage summary could not be saved.",
+    "OUTPUTS_DIGEST_UNRESOLVED": "The usage summary was left unfinished.",
     # adoption gap codes (DF1117L-06): why a message was held back; accepted gaps never block a run
     "OTHER": "Additional adoption gaps are grouped here.",
     "ORIGINAL_SCOPE_UNRESOLVED": "The original's scope is not yet resolved; this gap does not block the run.",
@@ -139,7 +138,7 @@ CODES = {
     "SOURCE_HASH_MISMATCH": "The message's source file does not match the checksum its receipt declares.",
     "MIME_PRECHECK_ERROR": "The message could not be checked because its structure could not be parsed.",
     "INVALID_SOURCE_PATH": "The receipt names a source path that is not valid.",
-    "SOURCE_PATH_ESCAPE": "The receipt names a source path that leaves the mail export folder.",
+    "SOURCE_PATH_ESCAPE": "The receipt names a file outside the saved mail folder.",
     "SOURCE_IS_OUTPUT": "The receipt names a source path inside the engine's own output folder.",
     "INVALID_MIME_CONTENT_TYPE": "The message declares a content type that is not valid.",
     "INVALID_RELATED_CONTAINER": "The message has a related-content container that is not valid.",
@@ -160,7 +159,7 @@ CODES = {
     "RESOLUTION_EXISTING_BINDING_MISMATCH": "The resolution policy disagrees with a binding the ledger already holds.",
     "RESOLUTION_IMPORT_BINDING_MISMATCH": "The resolution policy disagrees with the binding an import would create.",
     "RESOLUTION_REQUIRES_UNACCEPTED_ORIGINAL": "Resolving this message needs an original that has not been accepted.",
-    "RESOLUTION_POLICY_RECEIPT_SET_MISMATCH": "The resolution policy lists a different set of receipts than the export holds.",
+    "RESOLUTION_POLICY_RECEIPT_SET_MISMATCH": "The resolution policy lists a different set of receipts than the saved mail holds.",
     "RESOLUTION_NOT_IN_POLICY": "The resolution policy does not cover this message.",
     "RESOLUTION_HELD_ORIGINAL_RESOLVED": "The resolution policy resolves an original that is still being held.",
     "RESOLUTION_DEPENDENCY_CYCLE": "The messages this one depends on lead back to itself.",
@@ -179,3 +178,12 @@ def explain(code):
             return "%s: %s" % (code, CODES["NOTIFY_FAILED"])
         return "%s: %s" % (code, NO_DESCRIPTION)
     return "Unrecognised code: %s" % NO_DESCRIPTION
+
+
+def plain(code):
+    """The sentence alone, for the visible page (AGE-3184): never the code; an unmapped code reads as words only."""
+    if isinstance(code, str) and code in CODES:
+        return CODES[code]
+    if isinstance(code, str) and code.startswith("NOTIFY_") and CODE_RE.fullmatch(code):
+        return CODES["NOTIFY_FAILED"]
+    return "There is no plain description of this yet. The code is under Technical details."

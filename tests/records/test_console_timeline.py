@@ -153,6 +153,32 @@ class TimelinePage(Base):
         self.assertEqual((rows, "No events match these filters." in body), ([], True))  # a real empty match, not unavailable
         self.assertNotIn("Timeline unavailable", body)
 
+    def test_unknown_due_date_is_not_nothing_past_due(self):
+        # AGE-3184 self-review: an open request whose answer date is unknown may be past due, so the box never says
+        # "Nothing past due" for it.
+        unknown = [{"kind": "unknown", "label": tl.OVERDUE_LABEL, "date": None, "basis": "unknown"}]
+        write(self.project, [request(ALPHA, "R-1", [event("sent", "2026-10-01")], unknown)])
+        get = self.live()
+        code, body = get("/timeline")
+        self.assertEqual(code, 200)
+        self.assertIn("<h2>Nothing known to be past due</h2><p>No open request is known to be past due. For 1 open "
+                      "request we do not know when the answer is due.</p>", body)
+        self.assertNotIn("Nothing past due<", body)
+        late = [{"kind": "determination", "label": tl.OVERDUE_LABEL, "date": "2026-10-20", "basis": "recorded_receipt"}]
+        write(self.project, [request(ALPHA, "R-1", [event("sent", "2026-10-01")], unknown),
+                             request(BETA, "R-2", [event("sent", "2026-10-01")], late)])
+        self.assertIn("1 open request is past due on our records. For 1 open request we do not know when the answer "
+                      "is due.", get("/timeline")[1])
+
+    def test_a_draft_kind_that_is_not_text_does_not_crash(self):
+        # AGE-3184 self-review: event_words looks the draft kind up in a dict; a list there raised TypeError (500).
+        write(self.project, [request(ALPHA, "R-1", [event("draft", "2026-10-01", draft_kind=["x"])])])
+        get = self.live()
+        for path in ("/timeline", "/agency?agency=" + ALPHA):
+            code, body = get(path)
+            self.assertEqual(code, 200, path)
+            self.assertNotIn("Traceback", body)
+
     def test_timeline_refuses_unknown_duplicate_and_extra_filters(self):
         write(self.project, mixed())
         get = self.live()
