@@ -135,7 +135,7 @@ jget() { json_objects | grep -E "\"$1\": *\"$2\"" | grep -Eo "\"$3\": *\"[^\"]+\
 step_preflight() {
   step "1 of 12: preflight (tools, disk, reviewed commit)"
   if [ "$DRY" -eq 1 ]; then
-    dry "check node >= 22, git, npm, openssl, scp, python3, sha256 tool"
+    dry "check node >= 22.19.0, git, npm, openssl, scp, python3, sha256 tool"
     dry "check free disk >= ${MIN_KB} KB"
     dry "refuse unless this script's own checkout (if any) is clean and at $SHA"
     return 0
@@ -145,10 +145,14 @@ step_preflight() {
     command -v "$c" >/dev/null 2>&1 || die "$c is not installed. Install it and run again."
   done
   command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || die "no sha256 tool (sha256sum or shasum) found."
-  local nv major
-  nv="$(node --version)"; nv="${nv#v}"; major="${nv%%.*}"
+  local nv major minor rest
+  nv="$(node --version)"; nv="${nv#v}"; major="${nv%%.*}"; rest="${nv#*.}"; minor="${rest%%.*}"
+  case "$nv" in *.*.*) ;; *) die "could not read the Node version ($nv)." ;; esac
   case "$major" in ''|*[!0-9]*) die "could not read the Node version ($nv)." ;; esac
-  [ "$major" -ge 22 ] || die "Node $nv is too old; version 22 or newer is needed."
+  case "$minor" in ''|*[!0-9]*) die "could not read the Node version ($nv)." ;; esac
+  # wrangler 4.173 and its undici need Node 22.19.0 or newer (workers/package.json engines).
+  { [ "$major" -gt 22 ] || { [ "$major" -eq 22 ] && [ "$minor" -ge 19 ]; }; } \
+    || die "Node $nv is too old; version 22.19.0 or newer is needed."
   say "Node $nv ok; git, npm, openssl, scp, python3 found."
   local parent kb
   parent="$(dirname "$DIR")"; [ -d "$parent" ] || die "the parent of $DIR does not exist."
@@ -319,6 +323,9 @@ step_resources() {
   sed -e "s/<D1_DATABASE_ID>/$DB_ID/" -e "s/<KV_NAMESPACE_ID>/$KV_ID/" "$WS/wrangler.deploy.example.jsonc" > "$WS/$CFG"
   chmod 600 "$WS/$CFG"
   ! grep -Eq '<(D1_DATABASE_ID|KV_NAMESPACE_ID)>' "$WS/$CFG" || die "the deploy config still has a placeholder."
+  [ "$(grep -c 'upload_source_maps' "$WS/$CFG")" -eq 1 ] \
+    && grep -Eq '^[[:space:]]*"upload_source_maps":[[:space:]]*false,?[[:space:]]*$' "$WS/$CFG" \
+    || die "the deploy config does not turn off source-map upload (exactly one upload_source_maps: false)."
   [ -z "$(git -C "$REPO" status --porcelain)" ] || die "the working tree is no longer clean after writing the config."
   say "Wrote workers/workspace/$CFG (private, git-ignored)."
   kv_put db_id "$DB_ID"; kv_put kv_id "$KV_ID"

@@ -19,7 +19,7 @@
     "check": "npm run sync:check && npm run typecheck && npm test"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.19.0"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.11.3",

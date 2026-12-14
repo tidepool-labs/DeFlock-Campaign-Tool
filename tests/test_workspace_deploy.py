@@ -18,7 +18,7 @@ AUD = "ab" * 32
 D1_UUID = "11111111-2222-3333-4444-555555555555"
 KV_ID = "0123456789abcdef0123456789abcdef"
 
-FAKE_NODE = "#!/bin/sh\necho v22.1.0\n"
+FAKE_NODE = "#!/bin/sh\necho \"${FAKE_NODE_VERSION:-v22.19.0}\"\n"
 FAKE_NPM = '''#!/bin/sh
 echo "npm $*" >> "$FAKE_LOG"
 if [ "$1" = ci ] && [ -n "$FAKE_NPM_FAIL_CI" ]; then exit 1; fi
@@ -458,6 +458,56 @@ class DeployScriptTests(unittest.TestCase):
         r = self.f.run("--apply", stdin=self.f.answers(), env=self.f.env(FAKE_NPM_FAIL_CHECK="1"))
         self.assertNotEqual(r.returncode, 0)
         self.assertFalse([c for c in self.f.calls() if c.startswith("wrangler")])
+
+    def test_node_older_than_wrangler_minimum_refused_before_any_call(self):
+        # wrangler 4.173 / undici need Node >= 22.19.0; any older Node must stop in preflight.
+        for version, why in (("v22.18.0", "22.19.0 or newer"), ("v22.1.0", "22.19.0 or newer"),
+                             ("v21.99.0", "22.19.0 or newer"), ("v22", "could not read the Node version")):
+            with self.subTest(version=version):
+                r = self.f.run("--apply", stdin=self.f.answers(), env=self.f.env(FAKE_NODE_VERSION=version))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(why, r.stdout + r.stderr)
+                self.assertEqual(self.f.calls(), [])
+
+    def test_node_at_or_above_wrangler_minimum_accepted(self):
+        for version in ("v22.19.0", "v22.23.5", "v24.0.0"):
+            with self.subTest(version=version):
+                r = self.f.run("--apply", stdin="paid\n", env=self.f.env(FAKE_NODE_VERSION=version))
+                self.assertIn("Node %s ok" % version[1:], r.stdout)
+
+    def test_deploy_config_without_source_map_off_stops_before_migrations(self):
+        # wrangler 4.173 defaults upload_source_maps to observability.enabled; the written config must turn it off.
+        tpl = self.f.repo / "workers" / "workspace" / "wrangler.deploy.example.jsonc"
+        good = tpl.read_text()
+        lines = good.splitlines(keepends=True)
+        variants = (
+            ("absent", "".join(l for l in lines if "upload_source_maps" not in l)),
+            ("true", good.replace('"upload_source_maps": false,', '"upload_source_maps": true,')),
+            # a later duplicate key wins in JSON, so a second line after the valid one must also stop the deploy
+            ("duplicate", good.replace('"upload_source_maps": false,\n',
+                                       '"upload_source_maps": false,\n  "upload_source_maps": true,\n')),
+        )
+        for name, text in variants:
+            with self.subTest(variant=name):
+                self.assertNotEqual(text, good)
+                tpl.write_text(text)
+                git(self.f.repo, "commit", "-q", "-am", "template variant " + name)
+                sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.f.repo, check=True,
+                                     stdout=subprocess.PIPE, text=True).stdout.strip()
+                shutil.rmtree(self.f.dir, ignore_errors=True)
+                self.f.log.write_text("")
+                r = self.f.run("--apply", stdin=self.f.answers(), sha=sha)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("upload_source_maps", r.stdout + r.stderr)
+                calls = self.f.calls()
+                self.assertTrue([c for c in calls if c.startswith("wrangler kv namespace")], calls)
+                self.assertFalse([c for c in calls if "migrations apply" in c or c.startswith("wrangler deploy")])
+
+    def test_written_deploy_config_turns_source_maps_off(self):
+        self.apply_ok()
+        cfg = (self.f.dir / "repo" / "workers" / "workspace" / "wrangler.deploy.jsonc").read_text()
+        self.assertEqual(cfg.count("upload_source_maps"), 1)
+        self.assertRegex(cfg, r'\n\s*"upload_source_maps":\s*false,\n')
 
 
 class StaticTests(unittest.TestCase):
