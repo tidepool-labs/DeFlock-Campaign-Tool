@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool import law
+from campaign_tool import approval, law
 from campaign_tool.records import analysis_bridge as bridge, ask_gate, finding_review as fr, public_packets as pp
 from tests.approval_signing import Signer
 from tests.flock import test_review as tr
@@ -99,11 +99,18 @@ class PacketOutboxTests(unittest.TestCase):
         approver's names: start() puts its own approver in place before the first build step. And the functions a caller
         lists in `uncalled`, (owner, name) pairs it has replaced for its own project: while a build runs each is replaced
         by one that fails, and a build that called one fails here.
+
+        A start() that fails runs the cleanups it has registered before it raises: a caller registers this fixture's
+        cleanups only after start() has returned, so nothing else would remove the key, the trust and the patches.
         """
         for owner, key in uncalled:
             self.assertTrue(callable(vars(owner)[key]), "%s.%s: only a call can be refused, not a value that is read" % (owner.__name__, key))
-        with contextlib.ExitStack() as refusing:  # ends with start(): the caller's own functions are back for its test
-            self._start(claim, at, uncalled, refusing)
+        try:
+            with contextlib.ExitStack() as refusing:  # ends with start(): the caller's own functions are back for its test
+                self._start(claim, at, uncalled, refusing)
+        except BaseException:
+            self.doCleanups()
+            raise
 
     def _start(self, claim, at, uncalled, refusing):
         mark = {"day": (datetime.date.today(), datetime.datetime.now(datetime.timezone.utc).date()), "environ": dict(os.environ),
@@ -156,11 +163,11 @@ class PacketOutboxTests(unittest.TestCase):
         patcher = patch.object(tr, "FIX", fixtures)
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.addCleanup(self.t.doCleanups)  # before the set-up: one that fails half way has cleanups of its own
         with patch.object(tb.AnalysisBridgeTests, "TMP", kept and kept["tmp"]):
             self.t.setUp()
         rows = "request,doc_id,title,sha256,analysis_only\nREQ-101,1,doc.pdf,%s,no\n" % digest
         tr.write_stub(self.t.method, "inventory", "Path(a[1]).mkdir(parents=True, exist_ok=True); (Path(a[1]) / 'INVENTORY.csv').write_text(%r); sys.exit(0)" % rows)
-        self.addCleanup(self.t.doCleanups)
         if at != "2026-11-02T18:00:00Z":
             first = self.t.sync_agency
             self.t.sync_agency = lambda *a, **k: first(*a, at=at, **k)
@@ -359,7 +366,8 @@ class Reached(Exception):
 
 
 class KeptHandoffTests(unittest.TestCase):
-    """The copy PacketOutboxTests.start keeps: the same build comes back, and a caller with a patch gets its own hand-off."""
+    """The copy PacketOutboxTests.start keeps: the same build comes back, and a caller with a patch gets its own hand-off.
+    And a start() that fails: nothing of the fixture is left for the tests after it."""
 
     def counting(self, stop=()):
         """-> a list that grows by one per hand-off. No kept build has seen this patch, so the first start() has to build.
@@ -415,14 +423,10 @@ class KeptHandoffTests(unittest.TestCase):
         stop, listed = [], [(ask_gate, "evaluated")]
         calls = self.counting(stop)
 
-        def started(**kw):
+        def started(**kw):  # as the callers do: the fixture's cleanups are theirs only once start() has returned
             fixture = PacketOutboxTests("test_empty_received_at_holds_the_finding_as_date_unavailable")
+            fixture.start(**kw)
             self.addCleanup(fixture.doCleanups)
-            try:
-                fixture.start(**kw)
-            except BaseException:
-                fixture.doCleanups()  # what a start() that failed had put in place must not reach the next one
-                raise
             return fixture
 
         @contextlib.contextmanager
@@ -456,6 +460,42 @@ class KeptHandoffTests(unittest.TestCase):
         with caller(), patch.object(tr, "FIX", Path(str(tr.FIX))), self.assertRaises(Reached):
             started(uncalled=listed)  # a build copies the caller's FIX before start() puts its own there: still compared
         self.assertEqual(len(calls), 2)
+
+    def test_a_start_that_fails_in_a_real_caller_leaves_nothing_of_the_fixture_behind(self):
+        from tests.records import test_followup_contradictions as caller  # it imports this module, so not at the top
+        self.counting()  # no kept build has seen this patch: each start() below has to build
+        made, real_set_up = [], tt.AnalysisTickTests.setUp
+
+        def asks(tick):  # a hand-off that asks the listed function and hides the failure: the build is refused
+            made.extend([Path(tr.FIX), tick.b.tmp])
+            with contextlib.suppress(AssertionError):
+                ask_gate.evaluated(tick.root)
+
+        def set_up(tick):  # the tick's set-up fails after it has made its directory and replaced _review
+            real_set_up(tick)
+            made.append(tick.b.tmp)
+            raise Reached()
+
+        def names():
+            return [approval.TRUSTED_SIGNERS, approval.SSH_KEYGEN, approval._require_root, tr.FIX, ask_gate.evaluated, bridge._review]
+
+        for where, error, failing in (("the refusal", AssertionError, patch.object(tt.AnalysisTickTests, "handoff", asks)),
+                                      ("the tick's set-up", Reached, patch.object(tt.AnalysisTickTests, "setUp", set_up))):
+            with self.subTest(fails_at=where):
+                made.clear()
+                before = names()
+                case = caller.ContradictionTests(unittest.defaultTestLoader.getTestCaseNames(caller.ContradictionTests)[0])
+                self.addCleanup(case.doCleanups)
+                with failing, self.assertRaises(error):
+                    case.setUp()  # registers the fixture's cleanups only after start() has returned, which it never does
+                self.assertTrue(made, "the failure was not the one placed here")
+                made.append(case.o.signer.dir)
+                # The caller's own approver is trusted again, and what the failed start() made is gone ...
+                self.assertEqual(approval.TRUSTED_SIGNERS, Path(case.signer.signers))
+                self.assertEqual([path for path in made if path.exists()], [])
+                case.doCleanups()  # ... so the caller's own cleanups, all unittest runs after a failed set-up, are enough
+                for was, now in zip(before, names()):
+                    self.assertIs(now, was)
 
 
 if __name__ == "__main__":
