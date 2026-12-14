@@ -2,7 +2,7 @@
 names or internal labels in what G reads; internals only behind a details box).
 
 Contract: the review page states the reading for the letter's own request as short sentences (what they sent, held
-back, said they have no records for or have not answered, by ask number; any warning; the likely next letter), with
+back, said they have no records for, or left unclear, by ask number; any warning; the likely next letter), with
 the raw reading (run, state, flag and route codes) whole in a closed Technical details box. With no reading for the
 request the page makes no claim. The believable bugs: a code such as "open_tier1" or "partial_production", or a run
 name, back in the words G reads; a new value in the reading's fixed vocabulary shown raw; another request's reading
@@ -11,14 +11,16 @@ shown beside this letter.
 import re
 
 from campaign_tool.records import console_followups as cf
+from campaign_tool.records.outcomes import response_items
 from tests.records.test_console_copy import banned_words, visible_text
-from tests.records.test_console_followups import MIXED, WITHHELD, write_run
+from tests.records.test_console_followups import ASK_SENTINEL, MIXED, WITHHELD, write_run
 from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import Panel
 
 MIXED_WORDS = ["They sent records for ask 1.", "They held back records for ask 2.",
                "They said they have no records for ask 3 (logs or audits).",
-               "They said they have no records for ask 4.", "They have not answered ask 5 yet."]
+               "They said they have no records for ask 4.",
+               "We could not tell from their reply whether they answered ask 5."]
 
 
 class ReplyReading(Panel):
@@ -55,6 +57,19 @@ class ReplyReading(Panel):
         self.assertNotIn(older[-1], cf.plain(reading, "caltrans", "req-1", draft_run_id=RUN))
         for lines in (mixed, held, older):
             self.assertEqual(banned_words("<p>%s</p>" % " ".join(lines)), [])
+
+    def test_mixed_signals_never_read_as_no_answer(self):
+        # Terra RETURN on #2356: a reply that both sends and withholds the same ask is rated "unclear" by the real
+        # classifier and lands in the not-answered group; the words must keep that doubt, never "not answered".
+        text = "The search logs are attached. The search logs are withheld in full."
+        rating, _, flags = response_items._rate(response_items.content_words("Search logs"), [("item-1", [(1, text)])])
+        self.assertEqual((rating, flags), ("unclear", ["conflicting_cues:withheld+answered"]))
+        live = self.live / "conflict"
+        write_run(live, [("caltrans", "req-1", "led-1", [("Search logs " + ASK_SENTINEL, rating)])])
+        lines = cf.plain(cf.read(live, RUN), "caltrans", "req-1")
+        self.assertIn("We could not tell from their reply whether they answered ask 1.", lines)
+        self.assertFalse([line for line in lines if "not answered" in line or "have not" in line], lines)
+        self.assertEqual(banned_words("<p>%s</p>" % " ".join(lines)), [])
 
     def test_an_unchecked_reply_or_a_new_code_is_never_shown_raw(self):
         reading = cf.read(self.live, RUN)

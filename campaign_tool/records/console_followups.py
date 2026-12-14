@@ -214,7 +214,7 @@ STATE_WORDS = {
     "silence": "Their answer is overdue and they have not replied.",
     "extension": "They gave themselves more time.",
     "withheld": "They held back some records.",
-    "partial": "They answered some of our asks, not all.",
+    "partial": "They answered some of our asks. We could not tell about the rest.",
     "no_records": "They said they have no records for some of our asks.",
     "answered": "They answered every ask.",
     "waiting": "We are waiting for their answer.",
@@ -222,7 +222,8 @@ STATE_WORDS = {
 GROUP_WORDS = (("produced", "They sent records for %s."), ("withheld", "They held back records for %s."),
                ("audit_no_records", "They said they have no records for %s (logs or audits)."),
                ("other_no_records", "They said they have no records for %s."),
-               ("not_addressed", "They have not answered %s yet."))
+               # Not proof of no answer: unrated, not found in the text read, or mixed signals (yes and no).
+               ("not_addressed", "We could not tell from their reply whether they answered %s."))
 # These states only sum up the ask lines, so the ask lines say it instead.
 _SUMMED = frozenset({"withheld", "partial", "no_records", "answered"})
 FLAG_WORDS = {
