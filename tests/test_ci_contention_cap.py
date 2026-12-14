@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest import mock
 
-from tools import ci_affected
+from tools import ci_affected, ci_main_tip
 
 PACKAGE = 'ci_contention_fixture'
 PAYLOAD = bytes(range(256)) * 16384  # 4 MiB per test, identical across settings.
@@ -358,6 +358,81 @@ class WorkflowContract(unittest.TestCase):
         self.assertIn('group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}', text)
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
         self.assertNotIn('--jobs 0', text)
+
+    def test_a_main_push_leaves_311_and_313_to_a_newer_commit_and_nothing_else_is_skipped(self):
+        # Contract (AGE-4166): only a 3.11 or 3.13 full leg of a first-attempt main push may end without its tests,
+        # and only when main's newest commit was read and is another one. Bug caught: a condition or a look-up that
+        # also skips 3.12, a pull request, the nightly run, a re-run, or the newest commit itself (nothing would
+        # then test that commit on that Python and the leg would still be green).
+        text = (ci_affected.ROOT / '.github/workflows/records.yml').read_text()
+        full = dict(re.findall(r'^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)', text, re.M | re.S))['full']
+        tip = ("        id: tip\n        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+               "matrix.python != '3.12' && github.run_attempt == '1'\n        continue-on-error: true\n"
+               "        env:\n          LEG_PYTHON: ${{ matrix.python }}\n        run: python3 -B tools/ci_main_tip.py\n")
+        skipped = "        if: steps.tip.outputs.superseded != 'true'\n"
+        self.assertIn(tip, full)
+        self.assertEqual((text.count('steps.tip.'), full.count(skipped), len(re.findall(r'^        if: ', full, re.M))), (3, 3, 4))
+        self.assertLess(full.index('actions/checkout@'), full.index(tip))  # the script comes with the checkout
+        for later in ('actions/setup-python@', 'pip install', 'tools/ci_affected.py --tier full'):
+            self.assertLess(full.index(tip), full.index(later), later)
+
+        own, newer = 'a' * 40, 'b' * 40
+        leg = {'GITHUB_EVENT_NAME': 'push', 'GITHUB_REF': 'refs/heads/main', 'GITHUB_RUN_ATTEMPT': '1',
+               'LEG_PYTHON': '3.13', 'GITHUB_SHA': own}
+        self.assertEqual(ci_main_tip.decide(leg, lambda: newer), (True, f'main moved on to {newer}'))
+        self.assertEqual(ci_main_tip.decide({**leg, 'LEG_PYTHON': '3.11'}, lambda: newer)[0], True)
+        for fact, value in (('GITHUB_EVENT_NAME', 'schedule'), ('GITHUB_EVENT_NAME', 'workflow_dispatch'),
+                            ('GITHUB_EVENT_NAME', 'pull_request'), ('GITHUB_EVENT_NAME', 'merge_group'),
+                            ('GITHUB_REF', 'refs/heads/release'), ('GITHUB_RUN_ATTEMPT', '2'), ('GITHUB_RUN_ATTEMPT', ''),
+                            ('LEG_PYTHON', '3.12'), ('LEG_PYTHON', ''), ('LEG_PYTHON', 'pypy'), ('GITHUB_SHA', own[:12])):
+            with self.subTest(fact=fact, value=value):  # one fact changed: the tests run and main is not even read
+                self.assertFalse(ci_main_tip.decide({**leg, fact: value}, lambda: self.fail('looked up'))[0])
+        self.assertEqual(ci_main_tip.decide(leg, lambda: own), (False, 'this commit is the newest on main'))
+        self.assertEqual(ci_main_tip.decide(leg, lambda: None), (False, 'main could not be read'))
+
+        def answer(stdout='', code=0, error=None):
+            def run(argv, **_):
+                if error:
+                    raise error
+                self.assertEqual(argv, ['git', 'ls-remote', 'origin', 'refs/heads/main'])
+                return subprocess.CompletedProcess(argv, code, stdout, '')
+            return ci_main_tip.newest_main(run=run)
+        self.assertEqual(answer(f'{newer}\trefs/heads/main\n'), newer)
+        for unreadable in ('', f'{newer}\trefs/heads/main\n{own}\trefs/heads/main\n', f'{newer}\trefs/heads/mainline\n',
+                           f'{newer[:39]}\trefs/heads/main\n', f'{newer} refs/heads/main\n', 'fatal: unable to access\n'):
+            self.assertIsNone(answer(unreadable), unreadable)
+        self.assertIsNone(answer(f'{newer}\trefs/heads/main\n', code=128))
+        self.assertIsNone(answer(error=subprocess.TimeoutExpired('git', 30)))
+        self.assertIsNone(answer(error=FileNotFoundError('git')))
+
+        # The step as the workflow runs it, against a real git remote: a checkout of the older of two main commits.
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*argv, cwd):
+                done = subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *argv],
+                                      cwd=cwd, capture_output=True, text=True, check=True)
+                return done.stdout.strip()
+            remote, checkout, output = (Path(directory) / name for name in ('remote', 'checkout', 'output'))
+            remote.mkdir()
+            git('init', '-q', '-b', 'main', cwd=remote)
+            commits = []
+            for message in ('older', 'newest'):
+                git('commit', '-q', '--allow-empty', '-m', message, cwd=remote)
+                commits.append(git('rev-parse', 'HEAD', cwd=remote))
+            git('clone', '-q', str(remote), str(checkout), cwd=directory)
+            for commit, wrote in ((commits[0], 'superseded=true\n'), (commits[1], '')):
+                output.write_text('')
+                env = {**os.environ, **leg, 'GITHUB_SHA': commit, 'GITHUB_OUTPUT': str(output)}
+                done = subprocess.run([sys.executable, '-B', str(ci_affected.ROOT / 'tools/ci_main_tip.py')], cwd=checkout,
+                                      env=env, capture_output=True, text=True)
+                self.assertEqual((done.returncode, output.read_text()), (0, wrote), done.stdout + done.stderr)
+                self.assertEqual(f'::notice title=Python 3.13 not run on this commit::main moved on to {commits[1]}'
+                                 in done.stdout, bool(wrote), done.stdout)
+            git('remote', 'set-url', 'origin', str(remote) + '-gone', cwd=checkout)  # a remote that cannot be read
+            env = {**os.environ, **leg, 'GITHUB_SHA': commits[0], 'GITHUB_OUTPUT': str(output)}
+            done = subprocess.run([sys.executable, '-B', str(ci_affected.ROOT / 'tools/ci_main_tip.py')], cwd=checkout,
+                                  env=env, capture_output=True, text=True)
+            self.assertEqual((done.returncode, output.read_text(), done.stdout),
+                             (0, '', 'The tests run: main could not be read.\n'), done.stderr)
 
 
 if __name__ == '__main__':

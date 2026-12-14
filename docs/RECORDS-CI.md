@@ -106,6 +106,13 @@ the offline owner runs it as five disjoint `full (<python>, <shard>)` jobs per
 Python (three until AGE-4166; a PR waits for the slowest shard), and each
 `offline (<python>)` check fails unless every full shard
 succeeded (one 4-CPU job took 20–35 minutes and hit its 35-minute timeout);
+on a main push, a `full (3.11, <shard>)` or `full (3.13, <shard>)` job whose
+commit is no longer main's newest when the job starts ends green with a notice
+and no test run (`tools/ci_main_tip.py`, AGE-4166): the newer commit's run holds
+the same changes. Python 3.12 runs on every merge; the nightly run, a dispatch
+and a re-run are never skipped, and an unreadable remote runs the tests. A break
+only 3.11 or 3.13 shows is therefore found on the last merge of a burst, not on
+the one that caused it: read the notices of the runs before a red one;
 native MSG, runner and campaign installation keep their existing 3.12-only
 specialized environments. Container builds, source-bound records wheel builds,
 installed-wheel composition and reproducible example output remain full-tier

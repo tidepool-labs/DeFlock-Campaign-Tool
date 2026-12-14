@@ -42,7 +42,8 @@ jobs:
           TMPDIR: /var/tmp
         run: python -B -W error::ResourceWarning tools/ci_affected.py --tier pr --skip-full-tier --shard ${{ matrix.shard }} --shards 5 --jobs 2
   full:
-    # R12.2 / HOSTED-DIET-DFPY (t_afa433cb): all full shards run on 3.12 on PRs, and on 3.11–3.13 otherwise.
+    # R12.2 / HOSTED-DIET-DFPY (t_afa433cb): all full shards run on 3.12 on PRs, and on 3.11–3.13 otherwise
+    # (a main push leaves 3.11 and 3.13 to a newer main commit, see the `tip` step).
     # One 4-CPU job ran 20-35 min and hit the old 35-minute offline timeout on slow runners
     # (main runs 43768448222, 43769348646, 43772136816: 'cancelled').
     # Run 44824557926: shard 1 hit 35:00 with ran == expected because stale weights unbalanced the shards.
@@ -61,11 +62,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # AGE-4166: main pushes come in bursts. A 3.11 or 3.13 leg of a first-attempt main push whose commit is no
+      # longer main's newest when the leg starts leaves its tests to the newer commit's run (tools/ci_main_tip.py;
+      # the job then ends green with a notice and no test run). 3.12 runs on every merge; pull requests, merge
+      # groups, the nightly run, dispatches and re-runs are never skipped. A look-up or step that fails runs the tests.
+      - name: Leave a 3.11 or 3.13 leg to the newer commit when main has moved on (main pushes only)
+        id: tip
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.python != '3.12' && github.run_attempt == '1'
+        continue-on-error: true
+        env:
+          LEG_PYTHON: ${{ matrix.python }}
+        run: python3 -B tools/ci_main_tip.py
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        if: steps.tip.outputs.superseded != 'true'
         with:
           python-version: '${{ matrix.python }}'
       - run: python -m pip install -r requirements-records-test.txt -r requirements-runner.txt
+        if: steps.tip.outputs.superseded != 'true'
       - name: Full source coverage minus explicitly owned integration suites (disjoint shards)
+        if: steps.tip.outputs.superseded != 'true'
         env:
           TMPDIR: /var/tmp
         run: python -B -W error::ResourceWarning tools/ci_affected.py --tier full --shard ${{ matrix.shard }} --shards 5 --jobs 2
