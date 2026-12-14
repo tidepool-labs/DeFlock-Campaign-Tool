@@ -12,6 +12,11 @@ PAGE = re.compile(r"(?:p\. ?|page |slide )[1-9]\d{0,4}", re.I)
 FINDINGS = ("SUPPORTED", "CONTRADICTED", "UNSUPPORTED")
 # A recorded search of the office's meetings that found no claim on one question.
 SEARCHED = re.compile(r"^- \[NO MEETING CLAIM\] `([a-z0-9-]+)/([a-z0-9-]+)` (.*)$")
+# Any line carrying a meeting marker must parse; otherwise it holds its office, or the page.
+MARKED = re.compile(r"\[\s*(?:NO\s+MEETING\s+CLAIM|MEETING)\s*\]", re.I)
+OFFICE = re.compile(r"`([a-z0-9-]+)[/#]")
+KINDS = re.compile(r"\b(?:agendas?|minutes|videos?|recordings?|captions|transcripts?|staff reports?|slides)\b", re.I)
+SPAN = re.compile(r"(.*\S)\s+(\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})")
 UNSETTLED = re.compile(r"\b(?:missing|pending|unknown|unavailable|tbd)\b", re.I)
 
 
@@ -25,14 +30,16 @@ def _sources(line):
 
 
 def _search(line):
-    """Name what was searched, the last meeting date covered and why nothing qualified."""
+    """Name the sources searched and their date span, the last meeting date covered and why nothing qualified."""
     fields = [f.strip() for f in line.split("|")]
     ledger.require(len(fields) == 4 and not fields[0])
     searched, through, reason = fields[1:]
-    ref, day = searched.removeprefix("Searched ").strip(), through.removeprefix("through ").strip()
-    ledger.require(searched.startswith("Searched ") and re.search(r"\d", ref) and not UNSETTLED.search(ref)
-                   and through.startswith("through ") and day == date.fromisoformat(day).isoformat()
-                   and len(reason.split()) >= 3)
+    span = SPAN.fullmatch(searched.removeprefix("Searched ").strip())
+    day = through.removeprefix("through ").strip()
+    ledger.require(searched.startswith("Searched ") and span and KINDS.search(span[1])
+                   and not UNSETTLED.search(span[1]) and through.startswith("through ")
+                   and span[2] == date.fromisoformat(span[2]).isoformat() <= span[3] == day
+                   and day == date.fromisoformat(day).isoformat() and len(reason.split()) >= 3)
     # The searched sources and reason stay on the private page, bound by its digest.
     return {"date": day}
 
@@ -63,6 +70,10 @@ def index(text, questions, holds):
         row = ROW.fullmatch(line)
         search = SEARCHED.fullmatch(line)
         if not (meeting or row or search):
+            if MARKED.search(line):
+                office = OFFICE.findall(line)
+                ledger.require(office)
+                invalid.add(office[0])
             continue
         key, name, fields = (meeting or row or search).groups()
         topics = set(questions.get(key, {})) | set(holds.get(key, {}))

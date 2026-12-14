@@ -142,7 +142,14 @@ class Review(unittest.TestCase):
                          ("through 2026-03-05", "through 2999-01-01"),
                          ("No speaker described retention or removals.", "Nothing found"),
                          ("`city/timing`", "`city/unlisted`"), (search, search + search),
-                         (search, search + fixture.comparison("city", cite="F1 p.1"))):
+                         (search, search + fixture.comparison("city", cite="F1 p.1")),
+                         # The search names its sources and their dates, ending on the last meeting covered.
+                         ("Council minutes and video 2026-01-01 to 2026-03-05", "Council minutes and video"),
+                         ("Council minutes and video 2026-01-01 to 2026-03-05", "2026"),
+                         ("Council minutes and video 2026-01-01", "Council 2026-01-01"),
+                         ("2026-01-01 to 2026-03-05", "2026-04-01 to 2026-03-05"),
+                         ("2026-01-01 to 2026-03-05", "2026-01-01 to 2026-02-30"),
+                         ("to 2026-03-05 |", "to 2026-03-04 |")):
             with self.subTest(old=old, new=new):
                 self.path.write_text(page.replace(old, new, 1))
                 self.data = gate.drafting_data(self.project)
@@ -185,6 +192,25 @@ class Review(unittest.TestCase):
             self.assertIn("city/timing · No meeting claim found · Searched through 2026-03-05", html)
         model["strategy"].pop("searched")
         self.assertFalse(gate.eligible(model, self.row))
+
+    def test_marked_meeting_line_that_does_not_parse_holds_its_office_or_the_page(self):
+        search = ("- [NO MEETING CLAIM] `city/timing` | Searched Council minutes and video 2026-01-01 to 2026-03-05"
+                  " | through 2026-03-05 | No speaker described retention or removals.\n")
+        meeting = "- [MEETING] `city/2026-03-02` | Transcript T9 | Minutes M1 | Staff report R2 | 3\n"
+        self.assertEqual(gate.gaps(self.data, "city"), [])  # The valid claim row clears city on its own.
+        for line in ("  " + search, search.replace("- ", "* ", 1), search.replace("NO MEETING CLAIM", "No Meeting Claim"),
+                     "  " + meeting, meeting.replace("[MEETING]", "[ meeting ]")):
+            with self.subTest(line=line):
+                self.path.write_text(STRATEGY + line)
+                self.data = gate.drafting_data(self.project)
+                self.assertTrue(gate.gaps(self.data, "city"))
+                self.assertFalse(gate.automatic(self.data, "city", "1. The retention schedule for actual removals."))
+                self.make_receipt()
+                self.assertEqual(self.outcome(), "HOLD")
+                self.assertFalse(gate.gaps(self.data, "park"))  # Another office is unaffected.
+        # A marked line naming no office invalidates the whole page.
+        with self.assertRaises(ValueError):
+            gate.strategy(STRATEGY + search.replace("`city/timing`", "city/timing"))
 
     def test_letter_names_the_vendor_shown_in_this_offices_records(self):
         vigilant = "- [VENDOR] `city` motorola-vigilant | Motorola Solutions (Vigilant) | F1 p.1\n"
