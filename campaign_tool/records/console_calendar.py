@@ -531,9 +531,14 @@ def _task(groups, known, partial=False):
 
 
 def _missing(model, notes):
-    """Plain names of the date sources that could not be loaded, meeting files included."""
+    """Plain names of the date sources that could not be loaded: an unavailable source, a reminder plan that failed
+    while it was being read (its source still says ok, RETURN #2280), and meeting files."""
     missing = [PLAIN_SOURCES[k] for k in PLAIN_SOURCES if model.get(k, {}).get("state") == "unavailable"]
-    return missing + (["meeting dates"] if any(n.startswith("unavailable (meetings)") for n in notes) else [])
+    for prefix, name in (("follow-up projection: unavailable", PLAIN_SOURCES["followup"]),
+                         ("unavailable (meetings)", "meeting dates")):
+        if name not in missing and any(n.startswith(prefix) for n in notes):
+            missing.append(name)
+    return missing
 
 
 def _banner(model, notes):
@@ -542,6 +547,10 @@ def _banner(model, notes):
     text += ["%s open request%s no usable date, so %s not on this calendar." % (
         m.group(1), " has" if m.group(1) == "1" else "s have", "it is" if m.group(1) == "1" else "they are")
         for n in notes if (m := re.match(r"no clock: (\d+) ", n))]
+    undated = sum(int(m.group(1)) for n in notes if (m := re.match(r"undated meetings skipped: (\d+) ", n)))
+    if undated:  # RETURN #2280: a meeting without a date is said up front, not only in Run details
+        text.append("%d meeting%s no date, so %s not on this calendar. Check the official agenda." % (
+            undated, " has" if undated == 1 else "s have", "it is" if undated == 1 else "they are"))
     return '<p role="status" class="diag">%s</p>' % esc(" ".join(text)) if text else ""
 
 
