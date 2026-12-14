@@ -211,7 +211,7 @@ def read_input(path):
 
 def import_draft(project, path, *, apply=False):
     """Read a bounded no-follow regular file. Apply only adds a pending queue row."""
-    from . import ask_gate, ask_ledger, mail_drafts
+    from . import ask_gate, ask_ledger, mail_drafts, meeting_claims
     doc = aq._strict_load(read_input(path), "input_json")
     draft = validate(doc)
     try:
@@ -232,12 +232,20 @@ def import_draft(project, path, *, apply=False):
             except ask_ledger.ERRORS:
                 raise aq.ApprovalQueueError("ask_history_incomplete") from None
             _need(not ask_gate.gaps(data, key), "ask_history_incomplete")
+            # Never queue a letter naming another vendor's system than this office's records show.
+            _need(not ask_gate.camera_vendor.misnamed(data["strategy"], key, draft["body"]), "vendor_mismatch")
             if not data["agencies"][key]["messages"]:
                 try:
                     contact = ask_gate.first_contact(data, key, draft)
                     _need(not contact["problems"], "first_contact_required")
                 except ValueError:
                     raise aq.ApprovalQueueError("first_contact_required") from None
+            try:
+                claims = meeting_claims.references(data["strategy"], key, draft)
+                numbers = {i["number"] for i in ask_ledger.numbered(draft["body"])} or {"letter"}
+                _need(set(claims) == numbers, "meeting_claim_required")
+            except ValueError:
+                raise aq.ApprovalQueueError("meeting_claim_required") from None
     row = aq.add_draft(project, **draft) if apply else existing
     return {"id": ident, "action": "existing" if existing else "queued" if apply else "would_queue",
             "status": row["status"] if row else "pending", "applied": apply}
