@@ -47,8 +47,8 @@ Buttons (only with decisions on): Reject, Save edit, and Approve, which marks th
 What needs attention, in plain words: one task box with one main button (Approve letters, else See past-due requests, else See requests waiting on you), then folded lists with their counts first: letters to approve, requests waiting on you, past due, stuck on our side for 3 days or more, download links that expire soon, how the system is doing and portals. A list whose source cannot be read says "not known", never 0. Run ids and codes sit under Technical details. Source: run report and export. Buttons: none.
 
 ### [Public updates](/public-updates)
-The auto-post switch and each status line (proposed, holding, posted, retracted, refused). Source: export public-update file.
-Buttons: Turn auto-post OFF, Kill switch, Undo or Veto a line, Record line approval (G's signature). Each is recorded and takes effect at the next records run; turning it ON is only by G's signature elsewhere.
+Short updates about our requests that may be shown on the public website, in plain words. One task box first ("N updates post soon" or "N updates wait to post" and one button to the first, else update packets waiting for a signature, else "Nothing needs you"; an unreadable file says so, never nothing waiting). Then the updates about to post and the ones waiting, each with its words, agency and timing in Pacific time; then the automatic posting switch; then posted, stopped and not-allowed updates, folded with their counts first. Line ids, revisions, refusal codes and alerts sit under Technical details; the exact text to sign sits in a "Text to sign" box above the signature box. Source: export public-update file.
+Buttons: Stop this update (or Take it down once posted), Approve this update (G's pasted signature), Turn off automatic posting (only while it is not off) and Emergency stop. They post the same fields to the same routes as before. Each is recorded and takes effect at the next records run; turning it ON is only by G's signature elsewhere.
 
 ### [Packets](/packets)
 Update packets awaiting G, with the exact text to sign. Source: export packets file.

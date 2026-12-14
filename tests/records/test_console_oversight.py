@@ -195,7 +195,7 @@ class ScreenF(Base):
         self.assertEqual([r["id"] for r in co.lines_in(m, "retracted")], [ids[1]])
         page = co.render_public(m, "tok")
         self.assertIn("We sent a public records request to Example PD.", page)
-        self.assertIn("Veto", page)
+        self.assertIn(">Stop this update</button>", page)
 
     def test_killed_and_posted_undo_form(self):
         ids = self.put_lines(candidate())
@@ -205,7 +205,7 @@ class ScreenF(Base):
         m = self.model()
         self.assertEqual([r["id"] for r in co.lines_in(m, "posted")], [ids[0]])
         self.assertIn('value="%s"' % ids[0], co.render_public(m, "tok"))
-        self.assertIn("Undo", co.render_public(m, "tok"))
+        self.assertIn(">Take it down</button>", co.render_public(m, "tok"))
         pu.kill(self.project, "g", now=T0 + 10)
         self.assertEqual(self.model()["public"]["switch"], "KILLED")
 
@@ -216,7 +216,118 @@ class ScreenF(Base):
         (self.project / pu.JOURNAL).write_text("garbage\n")
         m = self.model()
         self.assertEqual(m["public"]["state"], "unavailable")
-        self.assertIn("public updates: unavailable", co.render_public(m, "tok"))
+        page = co.render_public(m, "tok")
+        self.assertIn("Some information could not be loaded: public updates.", page)
+        self.assertIn("<h2>The public updates could not be read</h2><p>This does not mean there are none.", page)
+        self.assertNotIn("Nothing needs you", page)  # an unreadable journal never reads as nothing waiting
+        self.assertNotIn("<form", page)
+        self.assertIn("Public updates journal: unavailable (journal_invalid)", page)  # the code, folded
+        self.assertEqual(banned_words(page), [])
+
+    def section(self, page, anchor):
+        return page.split('id="%s">' % anchor, 1)[1].split("</section>\n", 1)[0].split("</details>\n", 1)[0]
+
+    def test_public_page_in_plain_words_with_one_main_button_per_state(self):
+        # Believable bug: the page printed line ids, revisions, UTC times, "Auto-post switch: OFF", journal
+        # notes and packet ids to G. Each state below must read in plain words, codes only in folded boxes,
+        # one main button that goes to the most urgent lines, and the same form fields as before.
+        a, b, c = candidate(), candidate("ex2", "2026-11-03"), candidate("ex3", "2026-11-02")
+        ids = self.put_lines(a, b, c)
+        page = co.render_public(self.model(), "tok")
+        self.assertIn("<h2>3 updates wait to post</h2>", page)
+        self.assertIn('class="task-primary" href="#line-1">Read the updates</a>', page)
+        self.assertIn("<h2>Waiting to post: 3</h2>", page)
+        self.assertIn('<p role="status">Automatic posting is off.</p>', page)
+        self.assertEqual(page.count('action="/public-updates/approve-line"'), 3)
+        self.assertEqual(page.count('action="/public-updates/retract"'), 3)
+        self.assertEqual(page.count("<summary>Text to sign</summary>"), 3)
+        # the signature box says "sign the words in Text to sign above": that box must come first
+        self.assertLess(page.index("<summary>Text to sign</summary>"), page.index('name="signature"'))
+        with mock.patch.object(pu, "_switch_state", return_value="ON"):
+            pu.advance(self.project, now=T0)  # all three move to holding
+        pu.retract(self.project, ids[2], "g", now=T0 + 5)
+        with mock.patch.object(pu, "_switch_state", return_value="ON"):
+            pu.advance(self.project, now=T0 + pu.HOLD_SECONDS + 1)  # the two left post
+        m = self.model()
+        self.assertEqual([len(co.lines_in(m, s)) for s in ("holding", "posted", "retracted")], [0, 2, 1])
+        page = co.render_public(m, "tok")
+        self.assertIn("<h2>Nothing needs you</h2><p>No update is waiting to post.</p>", page)
+        self.assertNotIn('class="task-primary"', page)
+        self.assertIn("<summary>Posted: 2</summary>", page)
+        self.assertIn("Posted Nov 5, 4:00 PM.", page)  # T0 + 12 h in Pacific time, not UTC
+        self.assertIn("<summary>Stopped or taken down: 1</summary>", page)
+        self.assertIn("Stopped from this console.", self.section(page, "stopped"))
+        self.assertEqual(page.count(">Take it down</button>"), 2)
+        self.assertNotIn("approve-line", page)  # a posted or stopped line cannot be signed
+        for text in (ids[0], "UTC", "Revision", "Auto-post", "Veto"):
+            self.assertNotIn(text, page.split('<details class="tech">', 1)[0])
+        self.assertEqual(banned_words(page), [])
+
+    def test_lines_about_to_post_come_first_and_a_read_only_copy_has_no_form(self):
+        ids = self.put_lines(candidate(), candidate("ex2", "2026-11-03"))
+        with mock.patch.object(pu, "_switch_state", return_value="ON"):
+            pu.advance(self.project, now=T0)
+            m = self.model()
+        page = co.render_public(m, "tok")
+        self.assertIn("<h2>2 updates post soon</h2>", page)
+        self.assertIn('class="task-primary" href="#line-1">Read the updates</a>', page)
+        self.assertIn('<section class="line" id="line-1">', self.section(page, "posting-soon"))
+        self.assertIn("Can post after Nov 5, 4:00 PM.", self.section(page, "posting-soon"))
+        self.assertEqual(page.count('class="task-primary"'), 1)
+        self.assertEqual(banned_words(page), [])
+        read_only = co.render_public(m, None)
+        self.assertNotIn("<form", read_only)
+        self.assertIn("This is a read-only copy. Nothing can be changed here.", read_only)
+        self.assertIn(pu.line_payload(self.project, ids[0]).decode(), read_only.replace("&#x27;", "'"))
+        self.assertEqual(banned_words(read_only), [])
+        # Automatic posting turned off again: the held lines no longer post by themselves, so they wait on G.
+        page = co.render_public(self.model(), "tok")
+        self.assertIn("<h2>2 updates wait to post</h2>", page)
+        self.assertIn("<h2>On hold: 2</h2>", page)
+        self.assertIn("On hold. It can post after Nov 5, 4:00 PM only if automatic posting is on, or if you sign it.",
+                      page)
+        self.assertNotIn("post soon", page)
+
+    def test_a_signed_line_posts_soon_and_offers_no_second_signature(self):
+        ids = self.put_lines(candidate(), candidate("ex2", "2026-11-03"))
+        m = self.model()
+        first = next(r for r in m["public"]["lines"] if r["id"] == ids[0])
+        first.update(signed_revision=first["revision"], signed_by="owner@example.invalid")
+        page = co.render_public(m, "tok")
+        self.assertIn("<h2>1 update posts soon</h2>", page)
+        place = [r["id"] for r in co.lines_in(m, "proposed")].index(ids[0]) + 1
+        self.assertIn('class="task-primary" href="#line-%d"' % place, page)  # the button opens the signed line
+        self.assertIn("Signed by owner@example.invalid for this exact text.", page)
+        self.assertEqual(page.count('action="/public-updates/approve-line"'), 1)  # only the unsigned line
+
+    def test_switch_buttons_only_make_things_safer_and_match_the_state(self):
+        self.put_lines(candidate())
+        m = self.model()
+        for switch, off, stop in (("OFF", 0, 1), ("ON", 1, 1), ("KILLED", 0, 0), ("unavailable", 1, 1)):
+            with self.subTest(switch=switch):
+                m["public"]["switch"] = switch
+                box = self.section(co.render_public(m, "tok"), "switch")
+                self.assertEqual(box.count('action="/public-updates/off"'), off)
+                self.assertEqual(box.count('action="/public-updates/kill"'), stop)
+                self.assertNotIn("/public-updates/on", box)
+        page = co.render_public(m, "tok")
+        self.assertLess(page.index('id="waiting"'), page.index('id="switch"'))  # the lines first, the switch after
+
+    def test_refused_lines_and_saved_choices_read_in_plain_words(self):
+        ids = self.put_lines(candidate())
+        m = self.model()
+        m["public"]["lines"][0]["pending_apply"] = "pending apply: retract"
+        m["public"]["pending_apply"] = "not applied: switch_stale"
+        m["public"]["lines"].append(dict(m["public"]["lines"][0], id="f" * 16, state="refused", refusal="cap_day"))
+        m["public"]["alerts"] = [{"code": "cap_day", "agency_key": "ex", "at": T0}]
+        page = co.render_public(m, "tok")
+        self.assertIn("Your choice is saved. It takes effect after the next records update.", page)
+        self.assertIn("Your last choice here could not be used. Technical details say why.", page)
+        self.assertIn("Updates that were not allowed: 1", page)
+        self.assertIn("Today’s limit of 10 updates was reached.", page)
+        for code in ("pending apply: retract", "not applied: switch_stale", "cap_day", ids[0]):
+            self.assertIn(code, page)  # kept for debugging, folded
+        self.assertEqual(banned_words(page), [])
 
     def test_unfinished_last_line_is_ignored(self):
         self.put_lines(candidate())
@@ -258,6 +369,7 @@ class Server(Base):
             status, page = self.request("GET", path)
             self.assertEqual(status, 200)
             self.assertIn("noindex", page)
+            self.assertEqual(banned_words(page), [])  # served pages in plain words too (AGE-3184)
         self.assertIn('href="/holds"', self.request("GET", "/oversight")[1])
         self.assertEqual(self.request("GET", "/oversight", host="evil.test")[0], 403)
 

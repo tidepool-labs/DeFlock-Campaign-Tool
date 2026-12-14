@@ -256,14 +256,6 @@ def lines_in(model, state):
 NAV = console_layout.nav()
 
 
-def _head(title, model):
-    notes = ['<p class="diag" role="status">%s</p>' % esc(console_layout.unavailable_note(*console_layout.plain([k]), s.get("code")))
-             for k, s in sources(model).items() if s["state"] != "ok"]
-    return [console_layout.start(title),
-            "<h1>%s</h1>" % esc(title),
-            "<p>Run %s. %s Nothing is fetched, sent or published.</p>" % (esc(model["run_id"]), esc(LABEL))] + notes
-
-
 def _table(caption, headers, rows):
     if not rows:
         return "<p>None.</p>"
@@ -471,73 +463,213 @@ def _form(path, token, label, fields=()):
             '<button type="submit">%s</button></form>' % (path, esc(token), hidden, esc(label)))
 
 
-def _approve_block(row, pub, token):
-    """The exact per-line payload (CON-LINE-APPROVE-1), its approval state and, when writable, the pasted-signature form."""
-    payload = (pub.get("line_payloads") or {}).get(row["id"])
-    if payload is None or not row.get("revision"):
+PUBLIC_PURPOSE = ("Short updates about our requests that may be shown on the public website. Check each one. "
+                  "You can stop an update before it posts, or take it down after.")
+PUBLIC_STYLE = OVERSIGHT_STYLE + """
+.line{border-top:1px solid var(--line);padding:.5rem 0 1rem}.says{font-weight:600}
+.decide{display:grid;gap:.6rem;margin-top:.6rem}.decide form{display:grid;gap:.4rem}.decide button{width:100%}
+.line pre{font-size:.85rem;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);border-radius:.5rem;
+    padding:.75rem}
+form[action$="/kill"] button{background:var(--card);color:var(--coral);border:2px solid var(--coral)}
+"""
+# (journal state, anchor, heading, sentence when there is none); the first two stay open, the rest are folded.
+PUBLIC_STATES = (("holding", "posting-soon", "Posting soon", "No update is about to post."),
+                 ("proposed", "waiting", "Waiting to post", "No update is waiting."),
+                 ("posted", "posted", "Posted", "No update has posted."),
+                 ("retracted", "stopped", "Stopped or taken down", "No update was stopped or taken down."))
+REFUSAL_WORDS = {"cap_day": "Today\u2019s limit of %d updates was reached." % pu.CAP_PER_DAY,
+                 "cap_agency_day": "Today\u2019s limit of %d updates for this agency was reached." % pu.CAP_PER_AGENCY_DAY,
+                 "text_mismatch": "Its wording did not match an allowed sentence."}
+STOPPED_WORDS = {"undo": "Stopped from this console.", "kill": "Stopped by the emergency stop."}
+
+
+def _saved_note(note):
+    """A decision saved on this console but not yet applied, in plain words (the raw note stays in Technical details)."""
+    if not note:
         return ""
-    if row.get("signed_revision") == row["revision"]:
-        note = "Signed by %s for this exact text; it posts at the next advancement, even with auto-post OFF." % row.get("signed_by")
+    if str(note).startswith("not applied:"):
+        return "Your last choice here could not be used. Technical details say why."
+    return "Your choice is saved. It takes effect after the next records update."
+
+
+def _at(stamp):
+    """A journal time (seconds) as a Pacific time G reads, or "a time not known"."""
+    try:
+        return _pacific(datetime.fromtimestamp(stamp, timezone.utc))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "a time not known"
+
+
+def _line_when(row, on):
+    state = row["state"]
+    if state == "holding":
+        if on:
+            return "Can post after %s." % _at(row.get("hold_until"))
+        return ("On hold. It can post after %s only if automatic posting is on, or if you sign it."
+                % _at(row.get("hold_until")))
+    if state == "posted":
+        return "Posted %s." % _at(row.get("posted_at"))
+    if state == "retracted":
+        return STOPPED_WORDS.get(row.get("retract_reason"), "Stopped.")
+    return "Not posted. It posts only if automatic posting is on, or if you sign it."
+
+
+def _signed(row):
+    return bool(row.get("revision")) and row.get("signed_revision") == row["revision"]
+
+
+def _line(row, number, pub, token):
+    """One line: its words, agency and timing, then its one stop button and, when it may still post, the signing form.
+    The exact text to sign and the line's codes are folded; a read-only copy shows no form."""
+    state, payload = row["state"], (pub.get("line_payloads") or {}).get(row["id"])
+    signed = _signed(row)
+    out = ['<section class="line" id="line-%d"><p class="says">%s</p><p>%s. %s</p>' % (
+        number, esc(row.get("text") or "Text not known."), _agency_link(row.get("agency_key"), None),
+        esc(_line_when(row, pub.get("switch") == "ON")))]
+    if signed and state in ("proposed", "holding"):
+        out.append("<p>%s</p>" % esc("Signed by %s for this exact text. It posts at the next records update, even "
+                                     "with automatic posting off." % (row.get("signed_by") or "you")))
+    if row.get("pending_apply"):
+        out.append('<p role="status">%s</p>' % esc(_saved_note(row["pending_apply"])))
+    forms = []
+    if token is not None and state in ("proposed", "holding", "posted"):
+        forms.append(_form("/public-updates/retract", token, "Take it down" if state == "posted" else "Stop this update",
+                           (("id", row["id"]),)))
+    if payload is not None and state in ("proposed", "holding"):  # before the signature box that refers to it
+        forms.append('<details class="tech"><summary>Text to sign</summary><pre>%s</pre></details>' % esc(payload))
+    if token is not None and state in ("proposed", "holding") and payload is not None and row.get("revision") \
+            and not signed:  # CON-LINE-APPROVE-1: G's signature over the exact text lets this one line post
+        forms.append('<form method="post" action="/public-updates/approve-line"><input type="hidden" name="csrf_token" '
+                     'value="%s"><input type="hidden" name="id" value="%s"><input type="hidden" name="revision" '
+                     'value="%s"><label for="sig-%d">To let it post, sign the words in "Text to sign" above and paste '
+                     'your signature here</label><textarea id="sig-%d" name="signature" rows="5" required></textarea>'
+                     '<button type="submit">Approve this update</button></form>' % (
+                         esc(token), esc(row["id"]), esc(row["revision"]), number, number))
+    if forms:
+        out.append('<div class="decide">%s</div>' % "".join(forms))
+    tech = [("Line", row["id"]), ("Agency", row.get("agency_key")), ("State", state),
+            ("Revision", row.get("revision")), ("Stop reason", row.get("retract_reason")),
+            ("Saved choice", row.get("pending_apply"))]
+    out.append('<details class="tech"><summary>Technical details</summary><dl>%s</dl></details></section>' % "".join(
+        "<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in tech if v))
+    return "".join(out)
+
+
+def _packets_waiting(model):
+    """Update packets still waiting for G, or None when they cannot be read."""
+    try:
+        return (model.get("source") or console_snapshot.LiveSource(model["project"])).packets_pending(
+            model["now"].timestamp())
+    except (public_packets.PacketError, OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _public_task(pub, soon, waiting, packets, token):
+    """soon / waiting: the display numbers of the lines that post at the next chance / still need G."""
+    if pub["state"] != "ok":
+        head, text, button = ("The public updates could not be read",
+                              "This does not mean there are none. Try again after the next records update.", None)
+    elif soon:
+        head, text, button = ("%s soon" % _n(len(soon), "update posts", "updates post"),
+                              "Read each one. Stop any update that is wrong.", ("Read the updates", "#line-%d" % soon[0]))
+    elif waiting:
+        head, text, button = ("%s to post" % _n(len(waiting), "update waits", "updates wait"),
+                              "Read each one. Sign an update to let it post, or stop it.",
+                              ("Read the updates", "#line-%d" % waiting[0]))
+    elif packets:
+        head, text, button = ("%s for your signature" % _n(len(packets), "update packet waits", "update packets wait"),
+                              "They are signed on the update packets page.", ("Open update packets", "/packets"))
     else:
-        note = "Not approved. G's signature over the exact payload below lets this one line post at the next advancement while auto-post is OFF."
-    form = ""
-    if token is not None:
-        form = ('<form method="post" action="/public-updates/approve-line"><input type="hidden" name="csrf_token" value="%s">'
-                '<input type="hidden" name="id" value="%s"><input type="hidden" name="revision" value="%s">'
-                '<label>G\'s SSH signature<textarea name="signature" required></textarea></label>'
-                '<button type="submit">Record line approval</button></form>' % (esc(token), esc(row["id"]), esc(row["revision"])))
-    return '<p>%s Revision %s.</p><pre>%s</pre>%s' % (esc(note), esc(row["revision"]), esc(payload), form)
+        head, text, button = "Nothing needs you", "No update is waiting to post.", None
+    if token is None:
+        text += " This is a read-only copy. Nothing can be changed here."
+    return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(head), esc(text), (
+        '<a class="task-primary" href="%s">%s</a>' % (esc(button[1]), esc(button[0])) if button else ""))
+
+
+def _switch_box(pub, token):
+    """Automatic posting: its state in one sentence and the two buttons that only make it safer."""
+    out = ['<section class="task-list" id="switch"><h2>Automatic posting</h2><p role="status">%s</p>' % esc(
+        SWITCH_WORDS.get(pub["switch"], "Automatic posting: not known.")),
+        "<p>Only you can turn it on, and not from this page.</p>"]
+    if pub.get("pending_apply"):
+        out.append('<p role="status">%s</p>' % esc(_saved_note(pub["pending_apply"])))
+    if token is not None and pub["switch"] != "KILLED":
+        # Each button only makes things safer; "turn off" is offered only while posting is not already off.
+        buttons = [] if pub["switch"] == "OFF" else [_form("/public-updates/off", token, "Turn off automatic posting")]
+        buttons.append(_form("/public-updates/kill", token, "Emergency stop: stop all posting and every update not yet "
+                                                            "posted"))
+        out.append('<div class="decide">%s</div>' % "".join(buttons))
+    out.append('<details class="tech"><summary>Technical details</summary><p>Switch: %s.%s</p></details></section>' % (
+        esc(pub["switch"]), " Saved choice: %s." % esc(pub["pending_apply"]) if pub.get("pending_apply") else ""))
+    return "".join(out)
 
 
 def render_public(model, token):
-    out = _head("Public updates", model)
+    """Public updates in plain words (AGE-3184): one task box, the automatic posting switch, then the lines by state
+    with their counts first. Line ids, revisions, the exact text to sign and refusal codes sit in folded boxes.
+    Every form posts the same fields to the same routes as before; token None (a read-only copy) renders no form."""
     pub = model["public"]
-    if pub["state"] != "ok":
-        return "\n".join(out + ["<p>No journal can be read, so no lines are listed.</p></main></body></html>"]) + "\n"
-    out.append('<p role="status">Auto-post switch: <strong>%s</strong> (OFF, ON when signed by G, or KILLED). '
-               "It can only be turned ON by G's signature through the command line; this page can only make it safer.</p>" % esc(pub["switch"]))
-    if pub.get("pending_apply"):
-        out.append('<p role="status">Auto-post switch: %s</p>' % esc(pub["pending_apply"]))
-    out.append(_form("/public-updates/off", token, "Turn auto-post OFF") + _form("/public-updates/kill", token, "Kill switch: stop and retract held lines"))
-    for state in STATES:
-        rows = lines_in(model, state)
-        out.append("<h2>%s (%d)</h2>" % (esc(state.capitalize()), len(rows)))
-        if not rows:
-            out.append("<p>None.</p>")
-            continue
-        out.append("<table><thead><tr><th scope=\"col\">Line</th><th scope=\"col\">Agency</th><th scope=\"col\">Text</th>"
-                   "<th scope=\"col\">Timing</th><th scope=\"col\">Action</th></tr></thead><tbody>")
-        for r in rows:
-            if state == "holding":
-                when = "hold ends " + datetime.fromtimestamp(r["hold_until"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-            elif state == "posted":
-                when = "posted " + datetime.fromtimestamp(r["posted_at"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-            elif state == "retracted":
-                when = "retracted (%s)" % r.get("retract_reason")
+    out = [console_layout.start("Public updates", page_style=PUBLIC_STYLE, task=True),
+           "<h1>Public updates</h1>", '<p class="purpose">%s</p>' % esc(PUBLIC_PURPOSE)]
+    packets = _packets_waiting(model)
+    ok = pub["state"] == "ok"
+    on = ok and pub.get("switch") == "ON"
+    groups, soon, waiting, number = [], [], [], 0  # display order: by journal state, then journal order
+    for state, anchor, title, empty in PUBLIC_STATES:
+        rows = lines_in(model, state) if ok else []
+        groups.append((state, anchor, title, empty, number + 1, rows))
+        for row in rows:
+            number += 1
+            if state in ("proposed", "holding"):
+                # posts at the next chance: held while automatic posting is on, or signed for this exact text
+                (soon if (state == "holding" and on) or _signed(row) else waiting).append(number)
+    out.append(console_layout.sources_banner(["public updates"] if not ok else []))
+    out.append(_public_task(pub, soon, waiting, packets, token))
+    if ok:
+        for state, anchor, title, empty, first, rows in groups:
+            if state == "holding" and not rows:
+                continue  # an empty "about to post" box would only push the waiting lines down
+            if state == "holding" and not on:
+                title = "On hold"
+            if state == "posted":  # the lines G reads come first; the switch, then the history, after them
+                out.append(_switch_box(pub, token))
+            inner = "".join(_line(row, first + i, pub, token) for i, row in enumerate(rows)) or "<p>%s</p>" % esc(empty)
+            if state in ("holding", "proposed"):
+                out.append('<section class="task-list" id="%s"><h2>%s</h2>%s</section>' % (
+                    anchor, esc("%s: %d" % (title, len(rows))), inner))
             else:
-                when = "proposed"
-            action = _form("/public-updates/retract", token, "Undo" if state == "posted" else "Veto",
-                           (("id", r["id"]),)) if state in ("proposed", "holding", "posted") else ""
-            out.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s%s%s</td></tr>" % (
-                esc(r["id"]), esc(r["agency_key"]), esc(r["text"]), esc(when), action, esc(r.get("pending_apply") or ""),
-                _approve_block(r, pub, token) if state in ("proposed", "holding") else ""))
-        out.append("</tbody></table>")
-    refused = [r for r in pub["lines"] if r["state"] == "refused"]
-    if refused:
-        out.append(_table("Refused lines (cap or check; never queued)", ("Line", "Agency", "Reason"),
-                          [(r["id"], r["agency_key"], r.get("refusal")) for r in refused]))
-    if pub["alerts"]:
-        out.append(_table("Oversight alerts", ("Code", "Agency", "When"), [(a["code"], a["agency_key"], a["at"]) for a in pub["alerts"]]))
-    out.append("<h2>Approval packets awaiting G</h2>")
-    try:
-        packets = (model.get("source") or console_snapshot.LiveSource(model["project"])).packets_pending(
-            model["now"].timestamp())
-        out.append(_table("Pending update packets", ("Packet", "Kind", "Agency", "Waiting"),
-                          [(p["id"][:12], p["kind"], p["agency_key"], _ago(p["age_hours"])) for p in packets])
-                   + '<p><a href="/packets">Review packets with G\'s signature</a></p>')
-    except (public_packets.PacketError, OSError, ValueError, KeyError, TypeError):
-        out.append("<p>Packets: unavailable.</p>")
-    return "\n".join(out + ["</main></body></html>"]) + "\n"
+                out.append('<details class="fold" id="%s"><summary>%s</summary>%s</details>' % (
+                    anchor, esc("%s: %d" % (title, len(rows))), inner))
+        refused = [r for r in pub["lines"] if r["state"] == "refused"]
+        if refused:
+            out.append(_fold("Updates that were not allowed", len(refused), ["%s: %s %s" % (
+                _agency_link(r.get("agency_key"), None), esc(r.get("text") or ""),
+                esc(REFUSAL_WORDS.get(r.get("refusal"), "It was not allowed."))) for r in refused], ""))
+    if packets is None:
+        out.append("<p>%s</p>" % esc("Update packets: not known. They could not be read."))
+    elif packets:
+        out.append('<p>%s <a href="/packets">Open update packets</a></p>' % esc(
+            "%s for your signature." % _n(len(packets), "update packet waits", "update packets wait")))
+    tech = []
+    if not ok:
+        tech.append("<p>Public updates journal: unavailable (%s). %s</p>" % (
+            esc(pub.get("code")), esc(console_layout.reason(pub.get("code")))))
+    if ok and pub["alerts"]:
+        tech.append(_table("Oversight alerts", ("Code", "Agency", "When"),
+                           [(a["code"], a["agency_key"], a["at"]) for a in pub["alerts"]]))
+    if ok and any(r["state"] == "refused" for r in pub["lines"]):
+        tech.append(_table("Refused lines", ("Line", "Agency", "Reason"),
+                           [(r["id"], r["agency_key"], r.get("refusal")) for r in pub["lines"] if r["state"] == "refused"]))
+    if packets:
+        tech.append(_table("Pending update packets", ("Packet", "Kind", "Agency", "Waiting"),
+                           [(p["id"][:12], p["kind"], p["agency_key"], _ago(p["age_hours"])) for p in packets]))
+    if tech:
+        out.append('<details class="tech"><summary>Technical details</summary>%s</details>' % "".join(tech))
+    out.append(console_layout.run_details("<p>Run %s. %s Nothing is fetched, sent or published from this page; the "
+                                          "buttons only stop updates or turn automatic posting off.</p>" % (
+                                              esc(model["run_id"]), esc(LABEL))))
+    return "\n".join(out + [console_layout.END]) + "\n"
 
 
 # ---- panel seams -------------------------------------------------------------------------------------
