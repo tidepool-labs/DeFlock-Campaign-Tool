@@ -37,10 +37,10 @@ class TimelineDateBoundaryTests(unittest.TestCase):
                     event("call", "2026-11-01T05:00:00Z", "Month-end event"),
                 ])])
                 dated, undated = self.get_rows()
-                self.assertTrue(dated.startswith("<tr><td>2026-10-31</td>"))
-                self.assertIn("<td>Month-end event</td><td>DATED</td>", dated)
-                self.assertTrue(undated.startswith("<tr><td>undated</td>"))
-                self.assertIn("<td>Boundary event</td><td>UNKNOWN</td>", undated)
+                self.assertIn('data-day="2026-10-31" data-basis="DATED"', dated)
+                self.assertIn("Month-end event</span>", dated)
+                self.assertIn('data-day="undated" data-basis="UNKNOWN"', undated)
+                self.assertIn("Boundary event</span>", undated)
                 self.assertEqual(self.get_rows("?month=2026-10"), [dated])
                 self.assertEqual(self.get_rows("?month=2026-11"), [])
                 self.assertEqual(self.get_rows("?month=" + stamp[:7]), [])
@@ -56,5 +56,4 @@ class TimelineDateBoundaryTests(unittest.TestCase):
             with self.subTest(stamp=stamp):
                 write(self.project, [request(ALPHA, "R-1", [event("call", stamp)])])
                 row, = self.get_rows("?month=" + day[:7])
-                self.assertTrue(row.startswith(f"<tr><td>{day}</td>"))
-                self.assertIn("<td>DATED</td>", row)
+                self.assertIn(f'data-day="{day}" data-basis="DATED"', row)

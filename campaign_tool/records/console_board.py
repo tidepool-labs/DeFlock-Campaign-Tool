@@ -55,7 +55,7 @@ def _str_or_none(value):
 def _event_ok(e):
     if type(e) is not dict or type(e.get("type")) is not str:
         return False
-    if not all(_str_or_none(e.get(k)) for k in ("date", "summary", "draft_status")):
+    if not all(_str_or_none(e.get(k)) for k in ("date", "summary", "draft_status", "draft_kind")):
         return False
     if not (e.get("source") is None or type(e.get("source")) is dict):
         return False
@@ -690,8 +690,8 @@ def _date(value):
     return day.strftime("%b %d, %Y") if day else "date not known"
 
 
-def _event_line(e, docs_href):
-    """One event in plain words: when, what, and where we learned it. Free text is shown only when a person wrote it."""
+def event_words(e):
+    """What happened, in plain words (not escaped). Free text is shown only when a person wrote it."""
     from .console_home import PLAIN_KINDS
     what = EVENT_WORDS.get(e["type"], "Event")
     source = e.get("source") or {}
@@ -700,13 +700,26 @@ def _event_line(e, docs_href):
         what = "Draft%s, %s" % (": " + kind if kind else "", DRAFT_STATES.get(e.get("draft_status"), "status not known"))
     elif source.get("kind") == "manual" and e.get("summary") and e["summary"] != e["type"]:
         what += ": " + e["summary"]
-    when = _date(e.get("date")) if e.get("date") else "No date"
-    if e["type"] == "extension notice" and source.get("kind") == "register":
-        # The tracker holds only the new due date, not the day of their notice (outcomes/timeline.py).
-        when = "Notice date not known"
-        what += ". New due date: %s" % _date(e.get("date"))
+    if _register_notice(e):
+        # The tracker holds no date for their notice; its date is our own count of the latest reply date with the
+        # extra time, never a new due date the agency gave (RETURN #2286). Shown on the agency page and Timeline.
+        day = _day(e.get("date"))
+        what += (". By our count, the latest reply date with the extra time is %s" % day.strftime("%b %d, %Y") if day
+                 else ". We could not count the latest reply date")
     if e.get("superseded"):
         what += " (replaced by a correction)"
+    return what
+
+
+def _register_notice(e):
+    return e["type"] == "extension notice" and (e.get("source") or {}).get("kind") == "register"
+
+
+def _event_line(e, docs_href):
+    """One event in plain words: when, what, and where we learned it."""
+    what = event_words(e)
+    when = "Notice date not known" if _register_notice(e) else _date(e.get("date")) if e.get("date") else "No date"
+    source = e.get("source") or {}
     kind = source.get("kind")
     if kind == "outbox_receipt" and source.get("message_id"):
         mid = str(source["message_id"])
