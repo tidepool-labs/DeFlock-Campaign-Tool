@@ -5,15 +5,17 @@ Native units: intake/folder.py at baseline93995a1: csv_header at302 (string
 array), docx_paragraph at348 (part/paragraph), workbook_row at363-365 (dict
 cells in both JSON text and data.cells), text_line at386 (line). PDF uses page=1.
 These synthetic fixtures are NOT workbook/preservation qualification. Native
-XLSX's cached-values issue still holds other/low. Outputs are retained in a new
-candidate out/test-kind-UUID on each run, never written under fixtures.
+XLSX's cached-values issue still holds other/low. Outputs go to a new candidate
+out/test-kind-UUID on each run, removed when the test ends, never under fixtures.
 """
 import copy
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 import uuid
@@ -396,7 +398,11 @@ class CliTests(unittest.TestCase):
         self.root = REPO.parent / "out" / ("test-kind-" + uuid.uuid4().hex)
         self.source = self.root / "inputs"
         self.output = self.root / "outputs"
-        self.source.mkdir(parents=True)
+        self.root.parent.mkdir(exist_ok=True)
+        # Exclusive: a root that exists belongs to another run and is never ours to remove.
+        self.root.mkdir()
+        self.addCleanup(shutil.rmtree, self.root)
+        self.source.mkdir()
         self.output.mkdir()
         self.values = args()
         self.receipt = self.source / "extraction.json"
@@ -478,6 +484,32 @@ class CliTests(unittest.TestCase):
             result, body = self.invoke(**changes)
             self.assertEqual((result.returncode, body["error"]), (2, code))
         self.assertEqual(list(self.output.iterdir()), [])
+
+
+class OwnedRootTests(unittest.TestCase):
+    def test_setup_removes_only_a_root_it_created(self):
+        # out/ is shared with other runs. A cleanup registered for a root that
+        # mkdir(parents=True) merely reused would remove another run's directory.
+        taken = uuid.UUID(int=1)
+        with tempfile.TemporaryDirectory(prefix="test-kind-claim-") as parent:
+            out = Path(parent) / "out"
+            other = out / ("test-kind-" + taken.hex)
+            other.mkdir(parents=True)
+            (other / "sentinel").write_bytes(b"another run")
+            with patch(__name__ + ".REPO", Path(parent) / "repo"):
+                for claim in (None, taken, None):
+                    inner = CliTests()
+                    if claim is None:
+                        inner.setUp()
+                        self.assertEqual(inner.root.parent, out)
+                        self.assertTrue(inner.receipt.is_file())
+                    else:
+                        with patch.object(uuid, "uuid4", return_value=claim), self.assertRaises(FileExistsError):
+                            inner.setUp()
+                    inner.doCleanups()
+                    self.assertEqual([path.name for path in out.iterdir()], [other.name])
+            self.assertEqual([path.name for path in other.iterdir()], ["sentinel"])
+            self.assertEqual((other / "sentinel").read_bytes(), b"another run")
 
 
 if __name__ == "__main__":

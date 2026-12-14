@@ -276,9 +276,10 @@ def validate_handoff(envelope, root, *, expected_run_id, expected_source_manifes
 
 class ComprehensionContractTests(unittest.TestCase):
     def setUp(self):
-        # Retain fresh temporary roots like the existing mutation outputs: no
-        # cleanup/deletion authority is inferred by this test-only change.
+        # Each test removes the entries it created under out/ and nothing else:
+        # the directory is shared with other checkouts and other test runs.
         self.root = Path(tempfile.mkdtemp(prefix='contract-runtime-', dir=synthetic_output_root()))
+        self.addCleanup(shutil.rmtree, self.root)
         self.envelope = build_runtime_fixture(self.root)
         self.expected = {'expected_run_id': self.envelope['run_id'],
                          'expected_source_manifest_sha256': self.envelope['source_manifest_sha256']}
@@ -289,7 +290,10 @@ class ComprehensionContractTests(unittest.TestCase):
     def mutable_copy(self):
         target = synthetic_output_root() / ('contract-' + uuid.uuid4().hex)
         target.parent.mkdir(exist_ok=True)
-        shutil.copytree(self.root, target)
+        # Exclusive: a target that exists belongs to another run and is never ours to remove.
+        target.mkdir()
+        self.addCleanup(shutil.rmtree, target)
+        shutil.copytree(self.root, target, dirs_exist_ok=True)
         self.root = target
         return target
 
@@ -356,6 +360,7 @@ class ComprehensionContractTests(unittest.TestCase):
                     copytree.assert_not_called()
         alias = TEST_OUT / ('contract-alias-' + uuid.uuid4().hex)
         alias.symlink_to(self.root, target_is_directory=True)
+        self.addCleanup(alias.unlink)
         for root, reason in ((alias, 'symlink_forbidden'), (self.root, 'fixture_root_not_empty')):
             with self.subTest(root=str(root)):
                 with mock.patch('sqlite3.connect') as connect, mock.patch.object(shutil, 'copytree') as copytree:
@@ -365,11 +370,37 @@ class ComprehensionContractTests(unittest.TestCase):
                     copytree.assert_not_called()
         # Isolate broken token restoration with otherwise unchanged valid inputs.
         fresh = Path(tempfile.mkdtemp(prefix='contract-anchor-control-', dir=synthetic_output_root()))
+        self.addCleanup(shutil.rmtree, fresh)
         with mock.patch(__name__ + '.restore_fixture_hashes', side_effect=lambda raw: raw):
             with mock.patch('sqlite3.connect') as connect:
                 with self.assertRaisesRegex(ValueError, '^fixture_materialization_changed$'):
                     build_runtime_fixture(fresh)
                 connect.assert_not_called()
+
+    def test_mutable_copy_removes_only_directories_it_created(self):
+        # out/ is shared with other runs. A cleanup registered before the copy owns
+        # its target would remove another run's directory on a name collision.
+        parent = Path(tempfile.mkdtemp(prefix='contract-claim-', dir=synthetic_output_root()))
+        self.addCleanup(shutil.rmtree, parent)
+        taken = uuid.UUID(int=1)
+        other = parent / ('contract-' + taken.hex)
+        other.mkdir()
+        (other / 'sentinel').write_bytes(b'another run')
+        inner = ComprehensionContractTests()
+        inner.root = self.root
+        with mock.patch(__name__ + '.TEST_OUT', parent):
+            before = inner.mutable_copy()
+            with mock.patch.object(uuid, 'uuid4', return_value=taken):
+                with self.assertRaises(FileExistsError):
+                    inner.mutable_copy()
+            self.assertEqual(inner.root, before)
+            after = inner.mutable_copy()
+        self.assertEqual({before.parent, after.parent}, {parent})
+        self.assertTrue((after / 'inventory.json').is_file())
+        inner.doCleanups()
+        self.assertEqual([path.name for path in parent.iterdir()], [other.name])
+        self.assertEqual([path.name for path in other.iterdir()], ['sentinel'])
+        self.assertEqual((other / 'sentinel').read_bytes(), b'another run')
 
     def test_public_scanner_still_rejects_database_paths_and_private_content(self):
         from campaign_tool.records.public_scan import violations
@@ -462,6 +493,7 @@ class ComprehensionContractTests(unittest.TestCase):
         parent.symlink_to(root, target_is_directory=True)
         rootlink = root.parent / (root.name + '-alias')
         rootlink.symlink_to(root, target_is_directory=True)
+        self.addCleanup(rootlink.unlink)
         for tree, relative in ((root, 'linked.json'), (root, 'linked-dir/inventory.json'), (rootlink, 'inventory.json')):
             with self.subTest(tree=str(tree), relative=relative):
                 with self.assertRaisesRegex(ValueError, '^symlink_forbidden$'):
