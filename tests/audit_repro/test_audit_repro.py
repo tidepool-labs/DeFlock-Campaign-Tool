@@ -8,9 +8,7 @@ three classes still fail on main and remain opt-in. Run all with:
 """
 import argparse
 import io
-import json
 import os
-import pathlib
 import sqlite3
 import ssl
 import subprocess
