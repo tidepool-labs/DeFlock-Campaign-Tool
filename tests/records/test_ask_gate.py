@@ -18,8 +18,13 @@ from tests.records.test_console_model import RUN
 STRATEGY = """- \x60city/timing\x60 Does the retention schedule match actual removals?
 - \x60city@INBOX:8\x60 Plans arrived. | Final inventory unknown. | Ask for the dated register.
 - \x60park/timing\x60 Which maintenance dates are missing?
-"""
+""" + fixture.comparison("city", cite="F1 p.1") + fixture.comparison("park")
 BODY = "For January 1 through March 31, 2026, please provide\n1. The signed disposal register for district notebooks."
+
+
+def claim(ref, number="letter", day="2026-03-01"):
+    return dict(source_type="public", source_id="claim:" + ref, locator="item " + number,
+                as_of=day, verification="verified")
 
 
 class Review(unittest.TestCase):
@@ -36,7 +41,8 @@ class Review(unittest.TestCase):
         self.data = ledger.load(self.project)
         self.data["strategy"] = gate.strategy(STRATEGY)
         self.detail = {"number": "1", "custodian": "City", "from": "2026-01-01", "through": "2026-03-31",
-                       "question": "timing", "record": "disposal register", "verdict": "NEW"}
+                       "question": "timing", "record": "disposal register", "verdict": "NEW",
+                       "claims": ["city#retention"]}
         self.make_receipt()
 
     def make_receipt(self, verdict="SEND"):
@@ -50,6 +56,191 @@ class Review(unittest.TestCase):
 
     def outcome(self):
         return gate.check(self.data, self.row, self.receipt, self.now)["verdict"]
+
+    def test_claim_table_must_be_complete_for_this_office_before_drafting(self):
+        from campaign_tool.records import draft_import
+        from tests.records.test_draft_import import document
+        path = self.project / "letter.json"
+        fixture.write(path, dict(document(), agency_id="city"))
+        for old, new in (("Transcript T9", "Transcript"), ("Minutes M1", "Minutes pending"),
+                         ("Staff report R2", "Missing"), ("| 1\n", "| 2\n"),
+                         ("00:14:25", "00:77:25"), ("transcript", "minutes"),
+                         ("2026-03-01", "2026-02-30"), ("2026-03-01", "2999-01-01"),
+                         ("Clerk", ""), ("The office removes expired files every week.", "TBD"),
+                         ("UNSUPPORTED", "PENDING"), ("F1 p.1", "F1 p.9"), ("F1 p.1", "NO RECORDS"),
+                         ("The actual disposal dates are missing.", ""), ("city#retention", "park#retention")):
+            with self.subTest(old=old, new=new):
+                self.path.write_text(STRATEGY.replace(old, new, 1))
+                self.data = gate.drafting_data(self.project)
+                self.assertTrue(gate.gaps(self.data, "city"))
+                self.assertFalse(gate.automatic(self.data, "city", "1. The retention schedule for actual removals."))
+                with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_history_incomplete"):
+                    draft_import.import_draft(self.project, path, apply=True)
+                self.make_receipt()
+                self.assertEqual(self.outcome(), "HOLD")
+        self.assertEqual(aq.load_queue(self.project), [self.row])
+        self.path.write_text(STRATEGY.replace(fixture.comparison("city", cite="F1 p.1"), ""))
+        data = gate.drafting_data(self.project)
+        self.assertTrue(gate.gaps(data, "city"))
+        self.assertFalse(gate.gaps(data, "park"))
+
+    def test_review_must_name_the_claims_for_each_question_without_exporting_the_notes(self):
+        page = (STRATEGY + "- `city/cost` Which invoices document the charges?\n"
+                + fixture.comparison("city", "cost", cite="INBOX:8", name="charges", day="2026-03-02"))
+        self.path.write_text(page)
+        self.data = gate.drafting_data(self.project)
+        self.make_receipt()
+        for refs in (None, "", [], ["park#retention"], ["city#charges"], ["city#unknown"],
+                     ["city#retention", "city#retention"], ["city#retention", "city#charges"]):
+            with self.subTest(refs=refs), mock.patch.dict(self.detail, claims=refs):
+                self.assertEqual(self.outcome(), "FIX")
+        self.assertEqual(self.outcome(), "SEND")
+        self.file()
+        model = ledger.model(self.project)
+        self.assertTrue(gate.eligible(model, self.row))
+        card = assessment(model, self.row)
+        self.assertIn("city#retention", card)
+        self.assertNotIn("city#charges", card)
+        self.assertIn("Unsupported", card)
+        self.assertIn("city#charges", panel(model, "city"))
+        self.assertNotIn("park#retention", panel(model, "city"))
+        self.assertNotIn("expired files", json.dumps(model))
+        self.assertNotIn("actual disposal dates", json.dumps(model))
+        self.assertNotIn("Transcript T9", json.dumps(model))
+        self.path.write_text(page.replace("every week", "every business day"))
+        self.assertFalse(gate.eligible(ledger.model(self.project), self.row))
+        item = model["reviews"][self.row["id"]]["items"][0]
+        for refs in ([], ["city#charges"], ["park#retention"]):
+            with mock.patch.dict(item, claims=refs):
+                self.assertFalse(gate.eligible(model, self.row))
+        model["strategy"].pop("claims")
+        self.assertFalse(gate.eligible(model, self.row))
+
+    def test_letter_names_the_vendor_shown_in_this_offices_records(self):
+        vigilant = "- [VENDOR] `city` motorola-vigilant | Motorola Solutions (Vigilant) | F1 p.1\n"
+        system = BODY.replace("district notebooks", "the %s license plate reader cameras")
+
+        def reading(page, body):
+            self.path.write_text(page)
+            self.data = gate.drafting_data(self.project)
+            self.row["body"] = body
+            self.make_receipt()
+            review = gate.check(self.data, self.row, self.receipt, self.now)
+            return review["verdict"], review.get("vendor")
+
+        self.assertEqual(reading(STRATEGY, BODY), ("SEND", []))  # No description of the system.
+        self.assertEqual(reading(STRATEGY, system % "Vigilant")[0], "FIX")
+        self.assertIn("Record this office’s plate-reader vendor", reading(STRATEGY, system % "")[1][0])
+        for bad in (vigilant.replace("| F1", "| F1 p.1 + F1"), vigilant.replace("Motorola Solutions (Vigilant)", "Flock"),
+                    vigilant.replace("motorola-vigilant", "genetec"), vigilant.replace("F1 p.1", "NO RECORDS"),
+                    vigilant + vigilant.replace("F1 p.1", "INBOX:8")):
+            with self.subTest(bad=bad):
+                self.assertEqual(reading(STRATEGY + bad, system % "Vigilant")[0], "FIX")
+        page = STRATEGY + vigilant
+        for vendor in ("Vigilant", "Motorola Solutions", "DeFlock-reviewed Vigilant"):
+            with self.subTest(vendor=vendor):
+                self.assertEqual(reading(page, system % vendor), ("SEND", []))
+        self.assertEqual(reading(page, system % "Flock Safety"), ("FIX", [
+            "The letter names Flock Safety, but our records show Motorola Solutions (Vigilant) for this office."]))
+        self.assertEqual(reading(page, system % "Vigilant and Flock")[1], [
+            "The letter names Flock, but our records show Motorola Solutions (Vigilant) for this office."])
+        self.assertEqual(reading(page, system % "")[1], [
+            "Name this office’s plate-reader vendor from our records: Motorola Solutions (Vigilant)."])
+        self.assertEqual(reading(page.replace("F1 p.1\n", "F9 p.1\n", 1), system % "Vigilant")[1], [
+            "Cite records we hold for this office’s plate-reader vendor."])
+        self.assertFalse(gate.automatic(self.data, "city", "1. The Flock retention schedule for actual removals."))
+        unknown = STRATEGY + "- [VENDOR] `city` unknown | - | NO RECORDS\n"
+        self.assertEqual(reading(unknown, system % ""), ("SEND", []))
+        self.assertEqual(reading(unknown, system % "Axon")[1], [
+            "The letter names Axon, but our records show no vendor for this office."])
+        self.assertEqual(reading(unknown + vigilant, system % "")[0], "FIX")  # Unknown cannot sit beside a vendor.
+        self.assertEqual(reading(page + unknown.removeprefix(STRATEGY), system % "Vigilant")[0], "FIX")
+        # An office that changed systems records each one. Either name fits; a third vendor does not.
+        both = page + "- [VENDOR] `city` flock | Flock Safety | INBOX:8\n"
+        for vendor in ("Vigilant", "Flock"):
+            with self.subTest(vendor=vendor):
+                self.assertEqual(reading(both, system % vendor), ("SEND", []))
+        self.assertEqual(reading(both, system % "Axon")[1], [
+            "The letter names Axon, but our records show Motorola Solutions (Vigilant) or Flock Safety for this office."])
+        self.assertEqual(reading(both, system % "")[1], [
+            "Name this office’s plate-reader vendor from our records: Motorola Solutions (Vigilant) or Flock Safety."])
+        # A pinned export keeps the vendor name and rechecks the exact letter without the private sources.
+        self.path.write_text(page)
+        self.data = gate.drafting_data(self.project)
+        self.row = aq.add_draft(self.project, item_id="vendor", agency_id="city", request_id="A",
+                                kind=aq.CORRESPONDENCE, source_run_id="example-run", body=system % "Vigilant",
+                                evidence={})
+        self.make_receipt()
+        self.file()
+        model = ledger.model(self.project)
+        self.assertEqual(model["strategy"]["vendors"]["city"], [{"vendor": "motorola-vigilant",
+                                                                 "name": "Motorola Solutions (Vigilant)"}])
+        self.assertTrue(gate.eligible(model, self.row))
+        self.assertIn("Plate-reader vendor in our records · Motorola Solutions (Vigilant)", panel(model, "city"))
+        model["strategy"]["vendors"]["city"][0]["vendor"] = "flock"
+        self.assertFalse(gate.eligible(model, self.row))
+        model["strategy"].pop("vendors")
+        self.assertFalse(gate.eligible(model, self.row))
+        self.path.write_text(page.replace("motorola-vigilant | Motorola Solutions (Vigilant)", "axon | Axon"))
+        self.data = gate.drafting_data(self.project)
+        self.make_receipt()
+        self.file()
+        card = assessment(ledger.model(self.project), self.row)
+        self.assertIn("The letter names Vigilant, but our records show Axon for this office.", card)
+        self.assertFalse(gate.eligible(ledger.model(self.project), self.row))
+
+    def test_vendor_source_can_be_another_custodians_record_but_never_an_unheld_one(self):
+        from campaign_tool.records import camera_vendor
+        body = "1. The Vigilant license plate reader contract."
+        page = {"vendors": camera_vendor.index("- [VENDOR] `city` motorola-vigilant | Vigilant | P7 p.2\n")}
+        agencies = {"city": dict(held=[], messages=[]), "park": dict(held=[{"cite": "P7 p.2"}], messages=[])}
+        self.assertEqual(camera_vendor.problems(dict(strategy=page, agencies=agencies), "city", body), [])
+        agencies["park"]["held"] = [{"cite": "P7 p.3"}]
+        self.assertEqual(camera_vendor.problems(dict(strategy=page, agencies=agencies), "city", body),
+                         ["Cite records we hold for this office’s plate-reader vendor."])
+        # An export has no held lists. It keeps the letter check and relies on the export-time source check.
+        exported = {"city": dict(messages=[]), "park": dict(messages=[])}
+        self.assertEqual(camera_vendor.problems(dict(strategy=page, agencies=exported), "city", body), [])
+
+    def test_another_offices_recorded_vendor_name_is_a_wrong_vendor(self):
+        from campaign_tool.records import camera_vendor, draft_import
+        from tests.records.test_draft_import import document
+        own = "- [VENDOR] `city` other | Genetec AutoVu | F1 p.1\n"
+        page = STRATEGY + own + "- [VENDOR] `park` other | Rekor | F1 p.1\n- [VENDOR] `park` other | Genetec | F1 p.1\n"
+        system = BODY.replace("district notebooks", "the %s license plate reader cameras")
+        self.path.write_text(page)
+        self.data = gate.drafting_data(self.project)
+        # The office's own name contains another office's name. Only a separate mention counts.
+        self.assertEqual(camera_vendor.misnamed(self.data["strategy"], "city", system % "Genetec AutoVu"), [])
+        self.assertEqual(camera_vendor.misnamed(self.data["strategy"], "city", system % "Genetec AutoVu and Rekor"),
+                         ["Rekor"])
+        self.assertEqual(camera_vendor.misnamed(self.data["strategy"], "park", system % "Genetec AutoVu"), [])
+        self.assertFalse(gate.automatic(self.data, "city", "1. The Genetec AutoVu and Rekor retention schedule."))
+        self.row["body"] = system % "Genetec AutoVu and Rekor"
+        self.make_receipt()
+        review = gate.check(self.data, self.row, self.receipt, self.now)
+        self.assertEqual((review["verdict"], review["vendor"]), ("FIX", [
+            "The letter names Rekor, but our records show Genetec AutoVu for this office."]))
+        # Import refuses the wrong name and queues the recorded one.
+        path = self.project / "draft.json"
+        doc = dict(document(), agency_id="city", citations=[*document()["citations"], claim("city#retention")])
+        for vendor, action in (("Genetec AutoVu", "would_queue"), ("Genetec AutoVu or Rekor", None)):
+            fixture.write(path, dict(doc, body=doc["body"] + "\nFor the %s system." % vendor))
+            with self.subTest(vendor=vendor):
+                if action:
+                    self.assertEqual(draft_import.import_draft(self.project, path)["action"], action)
+                else:
+                    with self.assertRaisesRegex(aq.ApprovalQueueError, "vendor_mismatch"):
+                        draft_import.import_draft(self.project, path)
+        # A pinned export has names without sources and still rechecks the exact letter.
+        for vendor, ok in (("Genetec AutoVu", True), ("Genetec AutoVu and Rekor", False)):
+            self.row = aq.add_draft(self.project, item_id="vendor-" + str(ok), agency_id="city", request_id="A",
+                                    kind=aq.CORRESPONDENCE, source_run_id="example-run", body=system % vendor,
+                                    evidence={})
+            self.make_receipt()
+            self.file()
+            with self.subTest(vendor=vendor):
+                self.assertEqual(gate.eligible(ledger.model(self.project), self.row), ok)
 
     def test_independence_and_exact_binding(self):
         self.assertEqual(self.outcome(), "SEND")
@@ -258,7 +449,8 @@ class Review(unittest.TestCase):
     def test_hold_on_one_question_survives_full_coverage_and_independent_send(self):
         strategy = STRATEGY.replace("Does the retention schedule match actual removals?",
                                     "Which signed disposal register lists district notebooks?")
-        sibling = "- `city/cost` Which quarterly invoices show subscription charges?\n"
+        sibling = ("- `city/cost` Which quarterly invoices show subscription charges?\n"
+                   + fixture.comparison("city", "cost", cite="INBOX:8", name="charges", day="2026-03-02"))
         held = strategy.replace("notebooks?", "notebooks? [HOLD] Await a promised reply.")
         for text in (sibling + held, held + sibling):
             self.path.write_text(text)
@@ -371,12 +563,49 @@ class Review(unittest.TestCase):
         from campaign_tool.records import draft_import
         from tests.records.test_draft_import import document
         path = self.project / "draft.json"
-        fixture.write(path, dict(document(), agency_id="city"))
+        doc = dict(document(), agency_id="city")
+        ref = claim("city#retention")
+        for citations in ([], [claim("park#retention")], [ref, ref], [dict(ref, as_of="2026-03-11")],
+                          [dict(ref, locator="item 1")], [dict(ref, verification="unverified")]):
+            fixture.write(path, dict(doc, citations=citations))
+            with self.subTest(citations=citations), self.assertRaisesRegex(aq.ApprovalQueueError, "meeting_claim_required"):
+                draft_import.import_draft(self.project, path, apply=True)
+        fixture.write(path, dict(doc, citations=[*doc["citations"], ref]))
+        self.assertEqual(draft_import.import_draft(self.project, path)["action"], "would_queue")
+        fixture.write(path, dict(doc, citations=[*doc["citations"], ref], body=doc["body"] + "\nFor the Flock system."))
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "vendor_mismatch"):
+            draft_import.import_draft(self.project, path)
+        self.path.write_text(STRATEGY + "- [VENDOR] `city` flock | Flock Safety | F1 p.1\n")
         self.assertEqual(draft_import.import_draft(self.project, path)["action"], "would_queue")
         self.path.write_text("- `park/timing` Which dates are missing?\n")
         with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_history_incomplete"):
             draft_import.import_draft(self.project, path, apply=True)
         self.assertEqual(aq.load_queue(self.project), [self.row])
+
+    def test_new_letter_keeps_private_citations_with_the_right_item_and_reader(self):
+        from campaign_tool.records import draft_import
+        from tests.records.test_draft_import import document
+        path = self.project / "letter.json"
+        body = BODY + "\n2. The signed destruction orders for the same period."
+        page = STRATEGY + fixture.comparison("city", "timing", name="order", cite="INBOX:8", day="2026-03-02")
+        self.path.write_text(page)
+        doc = dict(document(), agency_id="city", body=body, citations=[claim("city#retention", "1")])
+        fixture.write(path, doc)
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "meeting_claim_required"):
+            draft_import.import_draft(self.project, path, apply=True)
+        doc["citations"].append(claim("city#order", "2", "2026-03-02"))
+        fixture.write(path, doc)
+        added = draft_import.import_draft(self.project, path, apply=True)
+        self.row = next(row for row in aq.load_queue(self.project) if row["id"] == added["id"])
+        self.assertEqual(self.row["body"], body)
+        self.data = gate.drafting_data(self.project)
+        self.make_receipt()
+        self.receipt["asks"].append(dict(self.detail, number="2", record="destruction orders"))
+        self.assertEqual(self.outcome(), "FIX")
+        self.receipt["asks"][1]["claims"] = ["city#order"]
+        self.assertEqual(self.outcome(), "SEND")
+        self.row["body"] += " See city#order."
+        self.assertEqual(self._recheck()["verdict"], "FIX")
 
     def _first(self, days=7, age=2):
         from tests.records.test_draft_import import document
@@ -387,13 +616,15 @@ class Review(unittest.TestCase):
                 f"2. One completed access audit report from {cycle} through {end}.")
         self.row.update(agency_id="park", body=text, evidence={"envelope": document()["envelope"]})
         page = (STRATEGY + "- `park/use` What does a redacted access or search-log export show?\n"
-                "- `park/review` Which completed audit report documents review?\n")
+                "- `park/review` Which completed audit report documents review?\n"
+                + fixture.comparison("park", "use,review", name="access", day="2026-03-02")
+                + "- [VENDOR] `park` unknown | - | NO RECORDS\n")
         self.path.write_text(page)
         self.data["strategy"] = gate.strategy(page)
         self.make_receipt()
         self.receipt["asks"] = [
             {**self.detail, "question": question, "custodian": "Park", "record": record,
-             "number": str(i), "from": str(first), "through": str(end)}
+             "number": str(i), "from": str(first), "through": str(end), "claims": ["park#access"]}
             for i, (question, record, first) in enumerate(
                 [("use", "search-log export", start), ("review", "audit report", cycle)], 1)]
 
@@ -487,8 +718,9 @@ class Review(unittest.TestCase):
     def test_first_contact_exception_is_private_specific_and_cannot_override_holds(self):
         self._first()
         self.row.update(body=BODY)
-        self.receipt["asks"] = [dict(self.detail, question="register", custodian="Park")]
-        question = STRATEGY + "- `park/register` Which signed disposal register covers district notebooks?"
+        self.receipt["asks"] = [dict(self.detail, question="register", custodian="Park", claims=["park#register"])]
+        question = (STRATEGY + fixture.comparison("park", "register", name="register", day="2026-03-02")
+                    + "- `park/register` Which signed disposal register covers district notebooks?")
         marker = " [FIRST-CONTACT EXCEPTION] "
         reason = "The district only maintains the inventory and operates no cameras."
         self.row["evidence"]["why"] = marker + reason
@@ -518,7 +750,8 @@ class Review(unittest.TestCase):
             with self.assertRaisesRegex(aq.ApprovalQueueError, "first_contact_required"):
                 draft_import.import_draft(self.project, path, apply=True)
         self.assertEqual(aq.load_queue(self.project), before)
-        fixture.write(path, dict(document(), agency_id="park", body=self.row["body"]))
+        citations = [claim("park#access", str(n), "2026-03-02") for n in (1, 2)]
+        fixture.write(path, dict(document(), agency_id="park", body=self.row["body"], citations=citations))
         self.assertEqual(draft_import.import_draft(self.project, path)["action"], "would_queue")
         added = draft_import.import_draft(self.project, path, apply=True)
         self.row = next(row for row in aq.load_queue(self.project) if row["id"] == added["id"])
@@ -568,7 +801,8 @@ class Review(unittest.TestCase):
         self.catalog["submissions"] = [dict(agency="park", request="X", date="2026-03-01",
                                             cite="Docket p.1", text="1. Tree maintenance records")]
         self.save()
-        self.path.write_text(STRATEGY + "".join(f"- `park/gap-{i}` {q}\n" for i, q in enumerate(fixture.EXTENSION)))
+        self.path.write_text(STRATEGY + "".join(f"- `park/gap-{i}` {q}\n" for i, q in enumerate(fixture.EXTENSION))
+                             + fixture.comparison("park", "gap-0,gap-1,gap-2", name="gap", day="2026-03-02"))
         items = received([item(n, kind="extension", agency=key) for n, key in enumerate(("city", "park", None))])
         with mock.patch.object(aq.draft_templates, "render", wraps=aq.draft_templates.render) as render:
             self.assertEqual(aq._received_summary(self.project, items, "run-1", write=True), (1, 0, 2))
@@ -594,7 +828,9 @@ class Review(unittest.TestCase):
         self.assertEqual(aq.load_queue(self.project), [self.row])
 
     def _brief(self, questions, earlier=None):
-        self.path.write_text(STRATEGY + "".join(
+        topics = ",".join(f"test-{i}" for i in range(len(questions)))
+        claims = fixture.comparison("city", topics, cite="F1 p.1", name="test", day="2026-03-02") if topics else ""
+        self.path.write_text(STRATEGY + claims + "".join(
             f"- `city/test-{i}` {question}\n" for i, question in enumerate(questions)))
         self.catalog["submissions"] = [] if not earlier else [
             dict(agency="city", request="other", date="2026-04-12", cite="Other docket", text=earlier)]

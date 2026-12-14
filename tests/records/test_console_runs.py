@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from campaign_tool.records import admin_panel as ap, console_page_runs as page, console_runs_model as model
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_snapshot import Panel
 from tests.records.test_pipeline_health import NOW, report_for
 
@@ -44,6 +45,8 @@ class RunHistory(unittest.TestCase):
 
     # Owner: the list boundary. Fails if the cap is applied before validation, a rejected file takes a slot or is
     # dropped uncounted, rows are not newest-first, a stage chip or code is lost, or the time is not Pacific.
+    # AGE-3184: the same rows read in plain words (when, why it started, how it went, which steps had problems) with one
+    # button to the newest run; run ids, stage codes and the full table sit under Technical details.
     def test_runs_keeps_thirty_valid_and_names_rejected_reports(self):
         for i in range(31):
             self.put(make(i, {5: "warn", 30: "fail"}.get(i, "ok")))
@@ -54,35 +57,67 @@ class RunHistory(unittest.TestCase):
         history = model.load_history(self.path, NOW)
         self.assertEqual((history["state"], len(history["reports"]), history["skipped"]), ("ok", 31, 3))
         html = page.render(history)
-        rows = re.findall(r"<tbody>(.*)</tbody>", html)[0].split("</tr>")[:-1]
+        self.assertEqual(banned_words(html), [])
+        table = html.split("<summary>Technical details</summary>", 1)[1].split("</details>", 1)[0]
+        rows = re.findall(r"<tbody>(.*)</tbody>", table)[0].split("</tr>")[:-1]
         self.assertEqual(len(rows), 30)
-        ids = re.findall(r'/run\?id=(run_\w+)', html)
-        self.assertEqual(ids, [make(i)["run_id"] for i in range(30, 0, -1)])  # newest first; the oldest is cut
-        self.assertIn("Older valid runs not listed: 1.", html)
-        self.assertIn("Reports not shown: 3 (invalid", html)
+        newest_first = [make(i)["run_id"] for i in range(30, 0, -1)]  # newest first; the oldest is cut
+        self.assertEqual(re.findall(r'/run\?id=(run_\w+)', table), newest_first)
+        listed = html.split('<ul class="runs">', 1)[1].split("</ul>", 1)[0]
+        self.assertEqual(re.findall(r'/run\?id=(run_\w+)', listed), newest_first)
+        self.assertNotIn("run_", visible_text(listed))  # the run id stays in the link
+        self.assertIn("Older valid runs not listed: 1.", table)
+        self.assertIn("Reports not shown: 3 (invalid", table)
+        self.assertIn("<p>1 older update not listed. 3 reports could not be used and are not shown.</p>", html)
         fail = rows[0]  # the arrival run that failed: 2026-11-02 18:00Z finish, started 18:00-60s = 10:59 PST
         for fragment in ("<td>2026-11-02 09:59 PST</td><td>arrival</td><td>fail</td><td>1m 0s</td>", "sync: fail</span>",
                          "adoption: skipped</span>", "<br>".join(["sync " + STAGE_CODE] + ["%s UPSTREAM_FAILED" % n
                                                                                        for n in model.run_report.STAGE_ORDER[1:]])):
             self.assertIn(fragment, fail)
+        self.assertIn('%s">Nov 2, 9:59 AM</a> · <strong>Failed at fetching mail and files.</strong><br>'
+                      "<span>New mail arrived · took\u00a01\u00a0min</span></li>" % make(30)["run_id"], listed)
+        self.assertIn('<section class="task"><h2>Last update: Nov 2, 9:59 AM</h2><p>Failed at fetching mail and '
+                      'files.</p><a class="task-primary" href="/run?id=%s">See what happened</a></section>'
+                      % make(30)["run_id"], html)
+        self.assertEqual(html.count('class="task-primary"'), 1)
         warn = rows[30 - 5]
         self.assertIn("extract: warn</span>", warn)
         self.assertIn("extract EXTRACT_NOT_ACCEPTED</td>", warn)
         self.assertIn("<td>unknown</td><td>warn</td>", warn)  # legacy mode "scheduled" without a trigger is not guessed
+        self.assertIn("<strong>Worked, with a warning in reading documents.</strong><br><span>took\u00a01\u00a0min</span>", listed)
+        self.assertIn("<strong>Worked.</strong><br><span>took\u00a01\u00a0min</span></li>", listed)  # a clean run names no step
         self.assertNotIn(str(self.target), html)
+
+    # AGE-3184: the one-line summary. Fails if a failed run with no failed step reads as worked, a second failed step or
+    # a warning beside a failure is dropped, or a duration over an hour reads in minutes only.
+    def test_summary_names_every_failed_and_warned_step(self):
+        run = make(2, "fail")
+        self.assertEqual(page.summary(run), "Failed at fetching mail and files.")
+        run["stages"][4].update(status="fail")
+        run["stages"][6].update(status="warn")
+        self.assertEqual(page.summary(run), "Failed at fetching mail and files and reading documents. "
+                                            "Warning in updating lists and pages.")
+        for stage in run["stages"]:
+            stage["status"] = "ok"
+        self.assertEqual(page.summary(run), "Failed.")  # the report's own verdict wins over clean steps
+        self.assertEqual([page.took(s) for s in (0, 59.6, 90, 3600, 3900)], ["0\u00a0sec", "1\u00a0min", "2\u00a0min", "1\u00a0hr", "1\u00a0hr 5\u00a0min"])
 
     # Owner: location/status. Fails if "not configured", "unavailable" and "no runs" are ever confused.
     def test_runs_distinguishes_unconfigured_unavailable_and_empty(self):
         for path in (None, "", str(self.target / "other.json")):
             history = model.load_history(path, NOW)
             self.assertEqual(history["state"], "not_configured")
-            self.assertIn("Run history: not configured on this console", page.render(history))
-            self.assertNotIn("no completed runs", page.render(history))
+            self.assertIn("This console does not show the update history.", page.render(history))
+            self.assertIn("Run history: not configured on this console", page.render(history))  # Technical details
+            self.assertNotIn("No finished updates", page.render(history))
         empty = page.render(model.load_history(self.path, NOW))
-        self.assertIn("Run history: no completed runs yet.", empty)
+        self.assertIn("<p>No finished updates yet.</p>", empty)
         self.assertNotIn("<table", empty)
+        self.assertNotIn('class="task-primary"', empty)
         self.put(make(1), name="run_20261101T000000Z_deadbeef.json")  # only a rejected file: not "empty"
-        self.assertNotIn("no completed runs", page.render(model.load_history(self.path, NOW)))
+        rejected = page.render(model.load_history(self.path, NOW))
+        self.assertNotIn("No finished updates", rejected)
+        self.assertIn("1 report could not be used and is not shown.", rejected)
         elsewhere = self.reports.parent / "elsewhere"
         self.reports.rename(elsewhere)
         for code, setup in (("reports_missing", lambda: None), ("reports_unreadable", lambda: self.reports.symlink_to(elsewhere))):
@@ -90,7 +125,10 @@ class RunHistory(unittest.TestCase):
             history = model.load_history(self.path, NOW)
             self.assertEqual((history["state"], history["code"]), ("unavailable", code))
             self.assertIn("Run history: unavailable (%s)" % code, page.render(history))
-            self.assertNotIn("no completed runs", page.render(history))
+            self.assertNotIn("unavailable (%s)" % code, visible_text(page.render(history)))
+            self.assertIn("The update history could not be read. This does not mean nothing ran.", page.render(history))
+            self.assertNotIn("No finished updates", page.render(history))
+
         self.reports.unlink()
         self.reports.mkdir()
         with mock.patch.object(os, "scandir", side_effect=PermissionError):

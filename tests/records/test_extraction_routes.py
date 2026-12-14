@@ -194,6 +194,41 @@ class ExtractionRoutesTests(unittest.TestCase):
         self.assertEqual(settings["stdin"], subprocess.DEVNULL)
         self.assertTrue(settings["close_fds"])
 
+    def test_parser_library_on_pythonpath_reaches_the_isolated_worker(self):
+        # The records container puts Pillow on PYTHONPATH (work/pylib-pillow), which -I ignores in the child.
+        library = self.root / "pylib"
+        (library / "PIL").mkdir(parents=True)
+        other = self.root / "no-parser"
+        other.mkdir()
+        path = ":".join([str(other), "relative/PIL", str(library), str(library)])
+        with patch.dict(er.os.environ, {"PYTHONPATH": path}), \
+                patch.object(er.subprocess, "Popen", wraps=subprocess.Popen) as launch:
+            r = self.run_file(b"one line\n", "txt")
+        self.assertEqual(r["status"], "complete", r["issues"])
+        command = launch.call_args.args[0]
+        self.assertEqual(command[command.index("_worker") + 8:], ["--library", str(library.resolve())])
+        self.assertEqual(launch.call_args.kwargs["env"], {"TMPDIR": str(Path(r["run_path"]) / "derived")})
+
+    def test_worker_puts_the_library_before_site_packages_and_refuses_a_bad_one(self):
+        library = self.root / "pylib"
+        library.mkdir()
+        seen = []
+        saved = sys.path[:]
+        try:
+            with patch.object(er, "_child", side_effect=lambda *a, **k: seen.append(sys.path[:])), \
+                    patch.object(er.os, "umask"), \
+                    patch.object(er.folder, "apply_resource_limit", return_value=1 << 30), \
+                    patch.object(er.folder, "parser_process_limits", return_value={}):
+                er._worker("in", "0" * 64, "png", "dest", "root", "--timeout", "20", "--library", str(library))
+                for bad in ("relative", str(self.root / "missing")):
+                    with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "parser library bound"):
+                        er._worker("in", "0" * 64, "png", "dest", "root", "--library", bad)
+        finally:
+            sys.path[:] = saved
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][1], str(library))
+        self.assertEqual(seen[0][0], saved[0])
+
     def test_module_cli_runs_the_decoder_and_keeps_text_in_the_private_result(self):
         data = b"synthetic sample for the command line\n"
         source = self.root / "document name.txt"
