@@ -39,6 +39,7 @@ RUN printf '%s' "${BASE_IMAGE}" | grep -Eqx '(sha256:[0-9a-f]{64}|[a-z0-9][a-z0-
 # Exact Debian 12 versions (resolved 2026-10-19 from the 2026-09-30 OCR candidate
 # image's dpkg database and packages.debian.org). qpdf is the CLI; libqpdf29 is
 # pinned to the same source version. ocrmypdf pulls pikepdf and Ghostscript.
+# ghostscript moved to +deb12u9 (bookworm-security, DLA-4914-1) on 2026-12-13.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       tesseract-ocr=5.3.0-2 \
@@ -49,7 +50,7 @@ RUN apt-get update \
       libqpdf29=11.3.0-1+deb12u1 \
       ocrmypdf=14.0.1+dfsg1-1 \
       python3-pikepdf=6.0.0+dfsg-1+b2 \
-      ghostscript=10.0.0~dfsg-11+deb12u8 \
+      ghostscript=10.0.0~dfsg-11+deb12u9 \
       python3-venv=3.11.2-1+b1 \
  && apt-mark hold tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd poppler-utils \
       qpdf libqpdf29 ocrmypdf python3-pikepdf ghostscript python3-venv \

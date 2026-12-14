@@ -10,6 +10,7 @@ from html import unescape
 from pathlib import Path
 
 from campaign_tool.records import admin_panel as ap, console_codes, console_page_run as page, mail_adoption, mail_resolution_plan, run_stages
+from campaign_tool.records import console_page_runs as runs_page, run_report
 from campaign_tool.records.intake import mail_delta
 from campaign_tool.records.run_orchestrator import notify_reason_code
 from tests.records.test_console_copy import banned_words, visible_text
@@ -36,6 +37,8 @@ def make(i, kind):
         data.update(overall_status="warn", review_required_count=1)
     if kind == "pending":
         data["stages"][7].update(status="skipped", error_code="NOTIFY_PENDING", duration_seconds=None)
+    if kind == "silent-skip":  # the schema allows a skipped step with no reason code
+        data["stages"][4].update(status="skipped", error_code=None, duration_seconds=None)
     if kind == "notify-unmapped":
         data["stages"][7]["error_code"] = notify_reason_code("fixture transport error")
     if kind in GAPS:
@@ -231,6 +234,30 @@ class RunDetail(unittest.TestCase):
         self.assertIn("ZZZ_NEW_STAGE_CODE", self.detail(0))  # still there for debugging
         self.assertIn("Sending the summary was skipped. The summary notification had not been sent", pending)
         self.assertNotIn("was sent", pending)
+
+    # AGE-3184 review of #2293: a step skipped with no reason code is valid in a run report. Fails if that step is left
+    # out of What happened, or the page or its one-line summary says every step worked.
+    def test_step_skipped_without_a_reason_is_shown(self):
+        data = make(0, "silent-skip")
+        run_report.validate_run_report(data)  # a real, valid report, not a malformed one
+        self.assertEqual(runs_page.summary(data), "Worked, but reading documents was skipped.")
+        self.put("silent-skip")
+        text = visible_text(self.detail(0))
+        self.assertIn("Worked, but reading documents was skipped. What happened Reading documents was skipped. No reason "
+                      "was given. The other 7 steps worked.", text)
+        self.assertNotIn("steps worked.", text.replace("The other 7 steps worked.", ""))
+        self.assertEqual(runs_page.summary(make(0, "pending")), "Worked, but sending the summary was skipped.")
+        data["stages"][6].update(status="warn", error_code="OUTPUTS_APPROVAL_QUEUE_UNWRITABLE")
+        self.assertEqual(runs_page.summary(data), "Worked, with a warning in updating lists and pages. "
+                                                  "Skipped reading documents.")
+        failed = make(1, "fail")  # the same step in a failed run, between steps skipped because of the failure
+        failed["stages"][4].update(error_code=None)
+        run_report.validate_run_report(failed)
+        self.assertEqual(runs_page.summary(failed), "Failed at fetching mail and files. Skipped reading documents.")
+        (self.target / "reports" / (failed["run_id"] + ".json")).write_text(json.dumps(failed))
+        self.assertIn("Fetching mail and files failed. The latest mail could not be fetched. Reading documents was "
+                      "skipped. No reason was given. 6 later steps were skipped because of this.",
+                      visible_text(self.detail(1)))
 
     # A status-only shortcut list strands the reader at the top of the page when an OK stage needs action.
     def test_affected_stage_links_include_action_and_blocking_on_ok_stages(self):

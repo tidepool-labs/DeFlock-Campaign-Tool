@@ -68,16 +68,27 @@ def listed(items):
 
 def summary(report):
     """How the run went in one sentence: "Worked.", "Failed at fetching mail and files.", "Worked, with a warning in
-    reading documents." A run marked failed with no failed step still reads "Failed."; a warning is never dropped."""
+    reading documents." A run marked failed with no failed step still reads "Failed."; a warning is never dropped, and a
+    step skipped for any reason but an earlier failure is named, so the run never reads as having fully worked."""
     failed = [step(s["name"]) for s in report["stages"] if s["status"] == "fail"]
     warned = [step(s["name"]) for s in report["stages"] if s["status"] == "warn"]
+    skipped = [step(s["name"]) for s in report["stages"]
+               if s["status"] == "skipped" and s.get("error_code") != "UPSTREAM_FAILED"]
     state = report["overall_status"]
     if state == "fail":
         text = "Failed at %s." % listed(failed) if failed else "Failed."
-        return text + (" Warning in %s." % listed(warned) if warned else "")
+        return text + (" Warning in %s." % listed(warned) if warned else "") + _skipped(skipped)
     if warned:
-        return "%s, with a warning in %s." % ("Worked" if state in ("ok", "warn") else "Finished", listed(warned))
+        text = "%s, with a warning in %s." % ("Worked" if state in ("ok", "warn") else "Finished", listed(warned))
+        return text + _skipped(skipped)
+    if skipped:
+        return "%s, but %s %s skipped." % ("Worked" if state in ("ok", "warn") else "Finished", listed(skipped),
+                                           "was" if len(skipped) == 1 else "were")
     return {"ok": "Worked.", "warn": "Worked, with warnings."}.get(state, "Finished.")
+
+
+def _skipped(names):
+    return " Skipped %s." % listed(names) if names else ""
 
 
 def _url(report):

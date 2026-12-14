@@ -68,16 +68,19 @@ class HomeGoLiveTests(Base):
         self.write_live("A1")
         page = self.get("1 of 22 pipeline stages live; 0 pipeline stages machine-proven · Next: pipeline — Rehearse offline for stage 7 (Catalogue / adoption).")
         section = re.search(r'<section id="not-working">.*?</section>', page, re.S)[0]
-        self.assertNotIn('Stage 2 ', section)  # live in the report
-        self.assertNotIn('Stage A1 ', section)  # a console row, not a pipeline stage
-        self.assertIn('Stage 7 · Catalogue / adoption', section)
+        self.assertNotIn('<strong>Reading incoming email</strong>', section)  # step 2 is live in the report
+        self.assertNotIn('<strong>This console</strong>', section)  # A1, a console row, not a pipeline step
+        # Plain step names (AGE-3184): no stage number, no ledger label.
+        self.assertIn('<strong>Filing documents</strong><span>Next: a practice run.</span>', section)
+        self.assertNotIn('Stage ', section)
+        self.assertNotIn('Catalogue / adoption', section)
 
     def test_c1_all_live(self):
         """C1: An empty plan is complete, not unavailable or a missing first item error."""
         for stage in golive_catalog.STAGES:
             self.write_live(stage)
         page = self.get("22 of 22 pipeline stages live; 2 pipeline stages machine-proven · No planned actions.")
-        self.assertIn('<p>Every stage is working.</p>', page)
+        self.assertIn('<p>Everything runs for real.</p>', page)
 
     def test_c2_missing_or_invalid_inputs(self):
         """C2: Missing or invalid archives change only the Not working yet section, with no error detail."""
