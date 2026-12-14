@@ -474,10 +474,26 @@ def queue_followups(project, run_id):
     candidates, counts = _plan(register, settings, queue_rows, register["as_of"], waiting)
     summary.update(counts)
     have = {r["id"]: r for r in queue_rows}
+    from . import ask_gate
+    data = ask_gate.drafting_data(project) if candidates else None
     for candidate in candidates:
-        body, evidence = _render(candidate, register, run_id, signoff)
         qid = approval_queue.draft_id(candidate["item_id"], candidate["kind"])
         old = have.get(qid)
+        office = candidate["agency_key"]
+        if data is not None and (old or ask_gate.gaps(data, office)):
+            key = "existing" if old else "skipped_history_incomplete"
+            summary[key] = summary.get(key, 0) + 1
+            continue
+        body, evidence = _render(candidate, register, run_id, signoff)
+        if data is not None:
+            # The reminder addresses the entire docket. A mixed or unknown outcome needs a narrower letter.
+            agency = data["agencies"][office]
+            earlier = [a for a in agency["asks"] if a["request"] == candidate["request_id"]]
+            if (not earlier or candidate["row"].get("request_date") != earlier[0]["date"]
+                    or any(a["status"] != "pending" or ask_gate.matches(a["text"], agency["held"]) for a in earlier)
+                    or not ask_gate.automatic(data, office, body)):
+                summary["skipped_scope"] = summary.get("skipped_scope", 0) + 1
+                continue
         if old is None:  # Advice for a NEW draft only; the letter is never edited and old rows are never rescanned.
             found = followup_advisories.notes(body)
             if found:

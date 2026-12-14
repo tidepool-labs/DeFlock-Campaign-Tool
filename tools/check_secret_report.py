@@ -22,10 +22,10 @@ APPROVED_MANIFESTS = {
         '77bd2b7e0718a032'  # pragma: allowlist secret
     ),
     'docs/records-intake-import.json': (
-        '1eba64b4e8fccf33'  # pragma: allowlist secret
-        '33a721169cfc5f20'  # pragma: allowlist secret
-        '1ab7df40e603309d'  # pragma: allowlist secret
-        '59f7bc2b373484c1'  # pragma: allowlist secret
+        '79ea93c4c80088e9'  # pragma: allowlist secret
+        'a658af5efabf7c07'  # pragma: allowlist secret
+        'bab5d3c9da677415'  # pragma: allowlist secret
+        '8e9058b6cf310937'  # pragma: allowlist secret
     ),
 }
 
@@ -38,10 +38,10 @@ HASH_LINE = re.compile(r'\s*"(?:source_sha256|engine_sha256|schema_sha256)": "([
 # update of this digest.
 APPROVED_PIN_FILES = {
     'container/flock-ocr/pins.json': (
-        '4d6bfb1f8c4177fa'  # pragma: allowlist secret
-        'c32a1af502471d5b'  # pragma: allowlist secret
-        'c37230c180751814'  # pragma: allowlist secret
-        'f83c991bf8c0cd10'  # pragma: allowlist secret
+        'fe7336430f496703'  # pragma: allowlist secret
+        '920708663602372a'  # pragma: allowlist secret
+        '0f905805d22b3ad5'  # pragma: allowlist secret
+        'e79778e8b001b270'  # pragma: allowlist secret
     ),
 }
 

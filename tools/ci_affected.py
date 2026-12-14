@@ -413,7 +413,11 @@ def main(argv=None):
     parser.add_argument('--jobs', type=int, default=1, help='child processes per shard; 0 = os.cpu_count()')
     parser.add_argument('--run-modules', nargs='+', help=argparse.SUPPRESS)
     parser.add_argument('--record', help=argparse.SUPPRESS)
+    parser.add_argument('--skip-full-tier', action='store_true',
+                        help='PR tier inside a workflow run whose full tier also runs: leave that tier\'s modules to it')
     args = parser.parse_args(argv)
+    if args.skip_full_tier and args.tier != 'pr':
+        parser.error('--skip-full-tier belongs to --tier pr')
     if args.self_test:
         return self_test()
     if args.run_modules:
@@ -449,11 +453,15 @@ def main(argv=None):
     # Every shard set covers this smoke contract once, even for very narrow changes.
     smoke = 'tests.test_comprehension_contract'
     selected.add(smoke)
-    if len(selected) < args.shards:
+    if args.skip_full_tier:
+        # The full tier of the same workflow run executes these modules on the same commit; a second run here adds
+        # no coverage. What stays is what only this tier runs, and a shard left with nothing runs the smoke contract.
+        selected = selected - ({name for name in modules if owner(name, 'full') == 'offline'} - {smoke})
+    elif len(selected) < args.shards:
         selected = available | {smoke}
     weights = load_weights()
     buckets = partition(selected, files, args.shards, weights)
-    names = buckets[args.shard]
+    names = buckets[args.shard] or ([smoke] if args.skip_full_tier else [])
     if not names:
         raise RuntimeError('empty shard; refusing silent success')
     print(json.dumps({'tier': args.tier, 'shard': args.shard, 'selected_modules': names}), flush=True)

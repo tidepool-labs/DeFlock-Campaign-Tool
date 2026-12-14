@@ -15,6 +15,7 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap, approval_queue
 from campaign_tool.records import console_board as cb
 from campaign_tool.records.outcomes import timeline as tl
+from tests.records.reviewed_mail import reviewed_mail
 
 RUN = "run_1"
 TODAY = date(2026, 11, 5)
@@ -200,6 +201,12 @@ class Boards(unittest.TestCase):
             row = approval_queue.add_draft(self.project, item_id=f"{number:064x}", kind="reply-extension",
                                            agency_id=agency, request_id="R-2", body="Private body sentinel",
                                            evidence={"why": "Fictional reason"}, source_run_id=RUN)
+        # A pending draft without its independent check stays in history.
+        status, held = served_agency(self.project, "alpha-pd")
+        self.assertEqual(status, 200)
+        self.assertNotIn("/approve?id=", held)
+        self.assertIn('href="/drafts?agency=alpha-pd">Check draft history', held)
+        reviewed_mail(self, self.project)
         status, page = served_agency(self.project, "alpha-pd")
         self.assertEqual(status, 200)
         self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), ["/approve?id=" + row["id"]])
@@ -209,8 +216,8 @@ class Boards(unittest.TestCase):
         self.assertNotIn("Private body sentinel", page)
         self.assertNotIn("<form", page)
         self.assertLess(page.index("Review draft"), page.index("<h2>Requests</h2>"))
-        self.assertEqual(page.count("<details><summary>Request "), 2)
-        self.assertNotIn("Request R-2", page.split("<details><summary>Request ", 1)[0])
+        self.assertEqual(len(re.findall(r"<details id=\"request-\d\"><summary>Request ", page)), 2)
+        self.assertNotIn("Request R-2", page.split("<details id=\"request-1\"><summary>Request ", 1)[0])
 
     def test_agency_status_and_references_do_not_masquerade_as_tasks(self):
         # An unknown date or agency key must not be presented as a verified date or a name.
@@ -250,6 +257,10 @@ class Boards(unittest.TestCase):
         source.ask_history.return_value = None
         model = self.model()
         row = dict(id="e" * 64, agency_id="alpha-pd", request_id="R-2", status="pending", kind="reply-extension")
+        # Reach the independent status, duplicate and malformed ID checks.
+        self.enterContext(mock.patch("campaign_tool.records.ask_gate.eligible", return_value=True))
+        source.queue_rows.return_value = [row]
+        self.assertEqual(cb._agency_draft(self.project, source, model, "alpha-pd")["id"], row["id"])
         for fields in (dict(approval_unverified=True), dict(pending_apply="pending apply: phone_approve"),
                        dict(pending_apply="pending apply: approve"), dict(status="approved"),
                        dict(agency_id="other"), dict(kind="message_link")):
@@ -281,6 +292,8 @@ class Boards(unittest.TestCase):
         with mock.patch.object(console_oversight, "_load_queue", return_value=state):
             def draft(agency):
                 return cb._agency_draft(self.project, None, model, agency)
+            self.assertEqual(draft("alpha-pd"), {"history": "/drafts"})
+            state["ready_mail"] = {row["id"]}
             self.assertEqual(draft("alpha-pd")["id"], row["id"])
             self.assertEqual(draft("filing-pd"), {"history": "/drafts"})
             row.update(status="approved")
@@ -409,6 +422,14 @@ class Boards(unittest.TestCase):
         self.assertIn("Clock unknown: no date", page)
         self.assertNotIn("<strong>OVERDUE</strong> unknown", page)
 
+    def test_register_only_extension_keeps_its_notice_date_unknown(self):
+        # outcomes/timeline.py dates a tracker-only extension by its new due date; it holds no notice date.
+        page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
+        self.assertIn("<li><strong>Notice date not known</strong><span>They said they need more time. New due date: "
+                      "Nov 23, 2026</span>", page)
+        self.assertNotIn("<strong>Nov 23, 2026</strong><span>They said they need more time", page)
+        self.assertIn("extension recorded in the register (no notice date held)", page)
+
     def test_documents_links_work_for_tracker_keys(self):
         m = self.model()
         plain = cb.render_agency(m, "alpha-pd")
@@ -492,6 +513,7 @@ class Boards(unittest.TestCase):
         draft = approval_queue.add_draft(self.project, item_id="a" * 64, kind="first-request",
                                          agency_id="new-pd", request_id="R-1", body="New request fixture",
                                          evidence={"why": "Request records"}, source_run_id=RUN)
+        reviewed_mail(self, self.project)
         before = approval_queue.load_queue(self.project)
         _, page = get("/agency?agency=new-pd")
         target, = re.findall(r'class="task-primary" href="([^"]+)"', page)
@@ -588,6 +610,28 @@ class AgencySections(unittest.TestCase):
         self.write_retention([flock, dict(policy, data_layer="detections")])
         self.assertIn("longer than the Flock 30-day default", cb.render_agency(self.model(), "alpha-pd"))
 
+    def test_two_same_kind_sources_each_name_their_document(self):
+        first = self.statement()
+        second = dict(first, doc_sha256="b" * 64, stated_period="60 days", period_days="60")
+        self.write_retention([first, second])
+        page = cb.render_agency(self.model(), "alpha-pd")
+        for digest in ("a" * 64, "b" * 64):
+            self.assertIn('<a href="/document?id=%s">Order form, page 2</a>' % digest[:12], page)
+            self.assertIn("<li>ALPR, Order form, page 2: %s</li>" % digest, page)
+        self.assertIn("<summary>Which document each line comes from</summary>", page)
+        # The comparison line names each document by its kind and page, with a link; no fingerprint in view.
+        self.assertIn('<p>Different stated periods for the same data: 30 days (<a href="/document?id=aaaaaaaaaaaa">Order '
+                      'form, page 2</a>) and 60 days (<a href="/document?id=bbbbbbbbbbbb">Order form, page 2</a>). '
+                      'Review.</p>', page)
+        from tests.records.test_console_copy import banned_words
+        self.assertEqual(banned_words(page), [])
+        policy = dict(first, data_layer="downloaded_data", source_kind="policy", stated_period="365 days",
+                      period_days="365", doc_sha256="c" * 64)
+        self.write_retention([first, policy])
+        self.assertIn("<p>flock detections: 30 days (order form). Policy, downloaded data: 365 days. These cover "
+                      "different data; they differ in scope, not necessarily in conflict.</p>",
+                      cb.render_agency(self.model(), "alpha-pd"))
+
     def test_empty_sources_stale_denials_and_invalid_retention_degrade_alone(self):
         page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
         self.assertIn("No refusals on our records.", page)
@@ -631,7 +675,8 @@ class AgencySections(unittest.TestCase):
         self.write_retention([self.statement()])
         section = self.retention_section()
         self.assertNotIn(cb.RETENTION_ABSENT, section)
-        for text in ("<td>ALPR</td>", "<td>flock</td>", "<td>30 days</td>", "<td>Order form, page 2</td>"):
+        for text in ("<td>ALPR</td>", "<td>flock</td>", "<td>30 days</td>",
+                     '<td><a href="/document?id=aaaaaaaaaaaa">Order form, page 2</a></td>'):
             self.assertIn(text, section)
 
     def test_retention_ignores_repo_pilot_file(self):
@@ -779,7 +824,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "f28ed2077988d5590985b08fec79f94849a8cf9112aaa4d98dd02e4b1eb3de7b", TRACKER: "b4cd7feec3e7775f238816869312775825e4961769c7f0ebe9b90960f61c9ed0"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
+        digests = {"alpha-pd": "b2086c0fe9b0a1aae239bc6e5da7a241b3493d4c769b9b3f1d14f3991f8560b2", TRACKER: "48093b076214f44f3e842e2c52605757c14d5e9ecd6c8183029fef4921d022c6"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)
