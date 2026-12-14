@@ -13,13 +13,14 @@ from campaign_tool.records.console_layout import plain, unavailable_note
 from campaign_tool.records import public_updates as pu, site_prs
 from tests.records import test_admin_panel as panel
 from tests.records.test_console_board import build, put, RUN
+from tests.records.test_console_copy import banned_words, served, visible_text
 from tests.records import test_console_calendar as cal
 from tests.records.test_console_run import make as make_report
 from tests.records.test_console_snapshot import Panel, RUN2
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 SECTION = re.compile(r'<section id="system">.*?</section>\n', re.S)
-HOME_REST_SHA256 = "f3749b36299dd81ad4d47113804e94a0b075e375fb0793d08e4197308c73b18e"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain standing and still-owed sections)
+HOME_REST_SHA256 = "c80961e6d5b32a5cc34bb1f4d17347ee5592a2f07954707ea24751248b4f209d"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section)
 
 
 def put_received(project):
@@ -84,7 +85,8 @@ class Home(unittest.TestCase):
             self.assertTrue(all(row[k] not in (None, "") for k in ("agency", "what", "why", "age_hours", "link")))
         page = home.render_home(model, "unused")
         for text in ("Requests 1 · Follow-ups 2", "Status lines 2 · Packets 1", '<span class="overdue">OVERDUE 30 days</span>',
-                     "not a legal finding", "Site draft PR snapshot unavailable", "CON-REDACT-1", "CON-FIND-1", 'id="standing"', 'id="outstanding"'):
+                     "not a legal finding", "Website changes</a>: not known right now", "Not set up on this console: redactions to sign and findings to review.",
+                     'id="standing"', 'id="outstanding"'):
             self.assertIn(text, page)
         # CSS at-rules are not recipient data; the visible document must stay metadata-only.
         visible = page.split('</head>', 1)[1]
@@ -121,27 +123,40 @@ class Home(unittest.TestCase):
         self.assertIn('href="/approve">See all 1 approval</a>', page)
         self.assertIn('4 need your decision', page)
 
-    def test_approval_anchor_banner_follows_the_heading_and_defaults_to_unknown(self):
+    def test_approval_state_is_said_in_plain_words_and_only_a_wait_reaches_the_top(self):
+        # AGE-3184: the approval check reads as Settings says it, in System under More detail. Only "your approvals
+        # wait" changes what G should expect, so only that state is also said above Needs you.
         model = self.model()  # live source: no pinned export
         self.assertEqual((model["approval_anchor"], model["approval_anchor_pinned"]), ("unknown", False))
         page = home.render_home(model, "")
-        fragment = '<p role="status" id="approval-anchor">Approval anchor state: unknown (no pinned export).</p>'
-        self.assertLess(page.index("<h1>Home</h1>"), page.index(fragment))
-        self.assertLess(page.index(fragment), page.index('<p role="status">6 need your decision'))
+        self.assertIn('<li id="approval-anchor">Approvals: This page cannot tell. Each approval is still checked when '
+                      'it is used.</li>', SECTION.search(page)[0])
+        self.assertNotIn("approval-wait", page)
+        wait = ('<p role="status" class="approval-wait">Your approvals are saved, but they wait until the approval '
+                'check works again.</p>')
+        for state, on_top in (("ok", False), ("unknown", False), ("unavailable", True)):
+            page = home.render_home(dict(model, approval_anchor=state, approval_anchor_pinned=True), "")
+            self.assertEqual(wait in page, on_top, state)
+            self.assertEqual(page.count('id="approval-anchor"'), 1, state)
+            if on_top:
+                self.assertLess(page.index("<h1>Home</h1>"), page.index(wait))
+                self.assertLess(page.index(wait), page.index('<p role="status">6 need your decision'))
         old = {k: v for k, v in model.items() if not k.startswith("approval_anchor")}  # a model without the new fields
         page = home.render_home(old, "")
-        self.assertIn("unknown — approvals are recorded but DEFERRED until the trust anchor is available.", page)
-        self.assertNotIn("approvals verify", page)
+        self.assertIn("Approvals: Not known. This saved copy does not show whether the approval check works.", page)
+        self.assertNotIn("approval-wait", page)  # an old saved copy is not proof that approvals wait
+        for word in ("anchor", "export", "DEFERRED", "approvals verify"):
+            self.assertNotIn(word, visible_text(page))
 
-    # The campaign detail below the changed Home surfaces still matches the main fixture byte-for-byte; AGE-894 only
-    # moved the "More detail" opening tag up so that the detail sections sit inside it.
+    # The campaign detail below the changed Home surfaces is pinned byte-for-byte to the synthetic fixture: AGE-894
+    # moved the "More detail" opening tag up; AGE-3184 rewrote these sections in plain words (pinned here).
     def test_rest_of_home_is_byte_identical_to_main(self):
         page = home.render_home(self.model(), "")
         detail = page[page.index('<section id="week">'):].replace(
             '<section id="system">', '<details id="more"><summary>More detail</summary>\n<section id="system">', 1)
         detail = SECTION.sub('', detail)
         self.assertEqual(hashlib.sha256(detail.encode()).hexdigest(), HOME_REST_SHA256)
-        self.assertTrue(page.index('id="approval-anchor"') < page.index('<section id="decide">') <
+        self.assertTrue(page.index('<section id="decide">') <
                         page.index('<details id="more">') < page.index('<section id="week">') <
                         page.index('<section id="system">'))
         self.assertEqual(page.count('<section id="system">'), 1)
@@ -155,7 +170,7 @@ class Home(unittest.TestCase):
         start = page.index('<details id="more">')
         end = page.rindex('</details>')  # More detail closes last; its sections may fold their own lists (AGE-3184)
         self.assertLess(page.index('<section id="decide">'), start)
-        for text in ('id="standing"', 'id="outstanding"', 'Site draft PR snapshot unavailable', 'CON-REDACT-1', 'CON-FIND-1'):
+        for text in ('id="standing"', 'id="outstanding"', 'Website changes</a>: not known right now', 'Not set up on this console: redactions to sign and findings to review.'):
             self.assertTrue(start < page.index(text) < end, text)
         self.assertIn('<summary>More detail</summary>', page)
         # AGE-894: the three Home sections come first; the older detail sections sit inside More detail.
@@ -401,7 +416,7 @@ class UnknownCounts(unittest.TestCase):
         model['received'] = model['packets'] = {'state': 'unavailable'}
         html, page = overview()
         self.assertEqual(re.findall(r'href="([^"]+)"', html), [])
-        self.assertIn('Overdue requests: unknown — request data is incomplete', html)
+        self.assertIn('Not known which agencies are overdue: some request information could not be loaded.', html)
         self.assertNotIn('No agency is overdue', html)
         self.assertIn('unknown need your decision', page)
         self.assertNotIn('All caught up', page)
@@ -458,7 +473,7 @@ class UnknownCounts(unittest.TestCase):
         timeline = self.project / "run-outputs" / RUN / "outcomes/timeline.json"
         put(timeline, json.loads(timeline.read_text()) | {"requests": []})
         page = home.render_home(self.model(), '')
-        self.assertIn('Not known: received documents not loaded.', page)
+        self.assertIn('Not known: the list of records received could not be loaded.', page)
         self.assertNotIn('No requests waiting on agencies', page)
 
     def test_unreadable_decision_source_makes_decision_count_unknown(self):
@@ -491,10 +506,13 @@ class Week(unittest.TestCase):
         page = home.render_home(model, "")
         section = page.split('<section id="week">')[1].split('</section>')[0]
         self.assertIn('3 due in the next 7 days', page)
-        self.assertIn('Sun Nov 08 · Statutory due · ALPHA-PD · R-3 · UNVERIFIED', section)
+        self.assertIn('Sun, Nov 8 · ALPHA-PD · Answer due · request %d · not yet checked against the law'
+                      % home.console_calendar._request_numbers(model)[('alpha-pd', 'R-3')], section)
         self.assertEqual(section.count('/calendar?month=2026-11'), 3)
-        for request in ('R--1', 'R-9'):
-            self.assertNotIn(request, section)
+        for day in ('Wed, Nov 4', 'Sat, Nov 14'):  # the day before today and the day after the window
+            self.assertNotIn(day, section)
+        self.assertEqual(banned_words(section), [])  # no request codes, date labels or law-package names
+        self.assertIn('They are not a legal finding.', section)
         cal.build(self.project, [])
         self.assertIn('Nothing due in the next 7 days.', home.render_home(self.model(), ""))
 
@@ -525,7 +543,7 @@ class Week(unittest.TestCase):
         self.assertEqual(week[0]['kind'], 'link_expiry')
         section = home.render_home(model, '').split('<section id="week">')[1].split('</section>')[0]
         self.assertEqual(section.count('<li>'), 20)
-        self.assertNotIn('R-24', section)
+        self.assertNotIn('R-', section)
         self.assertIn('26 due in the next 7 days', home.render_home(model, ''))
 
     def test_week_failure_is_independent_and_escaped(self):
@@ -554,9 +572,8 @@ class Week(unittest.TestCase):
         self.assertEqual(len(model['calendar']['rows']), 1)
         page = home.render_home(model, '')
         self.assertIn('/calendar?month=2026-12', page)
-        self.assertIn('Meeting · &lt;Council&gt; ·  · DATED', page)
-        self.assertIn('(cancelled)', page)
-        self.assertIn('(stale source)', page)
+        self.assertIn('Tue, Dec 1 · &lt;Council&gt; · Meeting. The meeting list may be out of date. Cancelled. '
+                      'Time not known. Check the official agenda.', page)
         cal.build(self.project, [cal.row('alpha-pd', 'R-stale')])
         path = self.project / 'run-outputs' / RUN / 'outcomes/timeline.json'
         doc = json.loads(path.read_text())
@@ -599,13 +616,12 @@ class Waiting(unittest.TestCase):
         self.assertEqual([r['request_id'] for r in model['waiting']['rows']],
                          ['oldest', 'recent', 'sooner', 'future', 'unknown'])
         section = page.split('<section id="waiting">')[1].split('</section>')[0]
-        for text in ('OVERDUE 16 days</span> since 2026-10-20 (on our records; not a legal finding)',
-                     'class="overdue"', 'OVERDUE 2 days', '2026-10-01 (DATED)',
-                     '2026-11-09 (INFERRED; submission_proxy)', 'due in 4 days', 'due date unknown',
-                     'href="/agency?agency=alpha-pd"', 'Asked on', 'Due (basis)'):
+        for text in ('<span class="overdue">Past due 16 days, since Oct 20</span>', 'Past due 2 days, since Nov 3',
+                     'Sent Oct 1, 2026', 'Answer due Nov 9, 2026 (an estimate)', 'Answer due in 4 days',
+                     'Answer due date not known', 'href="/agency?agency=alpha-pd"', home.PAST_DUE_NOTE):
             self.assertIn(text, section)
-        for ident in ('ours', 'closed'):
-            self.assertNotIn('<td>' + ident + '</td>', section)
+        self.assertEqual(section.count('<li>'), 5)  # G's own request and the closed one are not waiting on an agency
+        self.assertEqual(banned_words(section), [])
         self.assertIn('· 5 waiting on agencies (2 overdue)', page)
 
     def test_cap_duplicate_and_empty(self):
@@ -613,10 +629,9 @@ class Waiting(unittest.TestCase):
         model, page = self.page(requests + [requests[0]])
         self.assertEqual(len(model['waiting']['rows']), 45)
         section = page.split('<section id="waiting">')[1].split('</section>')[0]
-        self.assertEqual(section.count('<tr>'), 41)  # header plus 40 requests
+        self.assertEqual(section.count('<li>'), 40)
         self.assertIn('href="/board?filter=waiting">5 more on the Agencies page</a>', section)
         self.assertIn('45 waiting on agencies (0 overdue)', page)
-        self.assertNotIn('<td>R-40</td>', section)
         self.assertIn('No requests waiting on agencies.', self.page([])[1])
 
     def test_failure_stale_and_unusable_dates(self):
@@ -639,10 +654,11 @@ class Waiting(unittest.TestCase):
         model, page = self.page([row])
         section = page.split('<section id="waiting">')[1].split('</section>')[0]
         self.assertIsNone(model['waiting']['rows'][0]['asked'])
-        for text in ('unknown (UNKNOWN)', 'due date unknown', '&lt;Agency&gt;', '&lt;request&gt;',
+        for text in ('Sent date not known', 'Answer due date not known', '&lt;Agency&gt;',
                      '/agency?agency=alpha%2F%3Cpd%3E'):
             self.assertIn(text, section)
         self.assertNotIn('<Agency>', section)
+        self.assertNotIn('request&gt;', section)  # the reference itself is never shown
         self.assertNotIn('2026-09-01', section)
 
 
@@ -661,27 +677,28 @@ class Waiting(unittest.TestCase):
         self.assertEqual([r['key'] for r in rows], ['beta-pd', 'alpha-pd', 'empty/pd'])
         self.assertEqual([e['date'] for e in rows[1]['events']], ['2026-10-05', '2026-10-04', '2026-10-03'])
         section = page.split('<section id="timeline">')[1].split('</section>')[0]
-        for text in ('&lt;Beta&gt;', '2026-11-01 (DATED) acknowledged', 'No events recorded.',
-                     'Next: unknown (UNKNOWN)', '2026-11-09 Statutory due (UNVERIFIED;',
-                     'Gov. Code § 7922.535', '/agency?agency=empty%2Fpd'):
+        for text in ('<strong>&lt;Beta&gt;</strong>', 'Nov 1: They confirmed they got it', 'Nothing recorded yet',
+                     'Next: not known', 'Next: Nov 9, Answer due (not yet checked against the law)',
+                     'Oct 5: Records arrived; Oct 4: Records arrived; Oct 3: Records arrived', '/agency?agency=empty%2Fpd'):
             self.assertIn(text, section)
         self.assertEqual(section.count('Full timeline</a>'), 3)
-        for text in ('denial', 'draft', '2026-10-02', '<Beta>'):
+        for text in ('They refused', 'Draft', 'Oct 2', '<Beta>'):
             self.assertNotIn(text, section)
+        self.assertEqual(banned_words(section), [])
         model['deadlines'] = {('alpha-pd', 'a'): {'determination_due': {
             'date': '2026-11-09', 'label': 'COMPUTED', 'package': 'us-ca sha256:' + 'a' * 64}}}
-        self.assertIn('Statutory due (COMPUTED;', home.render_progress(model, NOW.date()))
+        self.assertIn('Answer due (worked out from the law)', home.render_progress(model, NOW.date()))
         alpha['events'] += [{'type': 'promised date', 'date': '2026-10-05', 'new_dates': ['2026-11-07']}]
         model, _ = self.page([alpha])
-        self.assertIn('Next: 2026-11-07 promised date (DATED)', home.render_progress(model, NOW.date()))
+        self.assertIn('Next: Nov 7, Date they gave us', home.render_progress(model, NOW.date()))
         alpha['closed'] = True
         model, _ = self.page([alpha])
-        self.assertIn('Next: unknown (UNKNOWN)', home.render_progress(model, NOW.date()))
+        self.assertIn('Next: not known', home.render_progress(model, NOW.date()))
         alpha['closed'] = False
         alpha['events'] = [e for e in alpha['events'] if e['type'] != 'promised date']
         alpha['clocks'] = {'due': '2026-11-09', 'basis': 'submission_proxy', 'state': 'determined'}
         model, _ = self.page([alpha])
-        self.assertIn('Next: unknown (UNKNOWN)', home.render_progress(model, NOW.date()))
+        self.assertIn('Next: not known', home.render_progress(model, NOW.date()))
 
     def test_timeline_and_action_caps(self):
         requests = [self.request('r-%02d' % n, agency_key='agency-%02d' % n,
@@ -694,7 +711,7 @@ class Waiting(unittest.TestCase):
         section = home.render_progress(model, NOW.date()).split('<section id="next">')[1]
         self.assertEqual(section.count('<p>'), 10)
         self.assertEqual(section.count('Review reply'), 9)
-        self.assertIn('1 suggested drafts waiting', section)
+        self.assertIn('1 suggested draft waiting', section)
 
     def test_next_owners_drafts_dedup_status_and_empty(self):
         rows = [self.request('ours', next_action={'owner': 'G', 'action': '<Review reply>'}),
@@ -706,7 +723,7 @@ class Waiting(unittest.TestCase):
         model['queue']['rows'] = [template, template] + [template | {'id': s, 'status': s}
             for s in ('cancelled', 'expired', 'rejected', 'superseded', 'approved')]
         section = home.render_progress(model, NOW.date()).split('<section id="next">')[1]
-        for text in ('ALPHA-PD: &lt;Review reply&gt;', 'Gamma: Review records', '/next-steps', '1 suggested drafts waiting'):
+        for text in ('ALPHA-PD: &lt;Review reply&gt;', 'Gamma: Review records', '/next-steps', '1 suggested draft waiting'):
             self.assertIn(text, section)
         for text in ('Respond', '<Review reply>', 'No next steps recorded.'):
             self.assertNotIn(text, section)
@@ -722,7 +739,7 @@ class Waiting(unittest.TestCase):
             self.assertEqual(section.count('<p'), 1)
             self.assertIn(unavailable_note('Timeline', code), section)
             self.assertIn('Needs you', page)
-            self.assertIn('Next actions: unavailable until the request timeline loads.', page)
+            self.assertIn('Next steps: not known until the list of requests loads.', page)
             self.assertNotIn('No next steps recorded.', page)
         model, _ = self.page([self.request('r')])
         model['queue'] = {'state': 'unavailable', 'code': '<bad>'}
@@ -785,7 +802,7 @@ class Reminders(unittest.TestCase):
             if s == "rejected":
                 aq.reject(self.project, q["id"], "G", "not needed")
         model, initial_page = self.page(requests)
-        self.assertIn('Draft ready - <a href="/review?id=' + ids['drafted'], initial_page)
+        self.assertIn('Reminder draft ready - <a href="/review?id=' + ids['drafted'], initial_page)
         model['deadlines'] = {('alpha-pd', 'drafted'): {'determination_due': {
             'date': '2026-10-01', 'label': 'COMPUTED', 'package': 'us-ca sha256:' + 'a' * 64}}}
         self.assertIn('No reply since 2026-10-01 (COMPUTED due date;', home.render_home(model, ''))
@@ -795,9 +812,11 @@ class Reminders(unittest.TestCase):
         model["waiting"]["reminders"]["rows"] = fc.reminder_status(doc(register), fc.load_settings(self.project), queue, as_of="2026-11-05")
         page = home.render_home(model, '')
         section = page.split('<section id="waiting">')[1].split('</section>')[0]
-        for text in ('Reminder</th>', 'Draft ready - <a href="/review?id=' + ids['drafted'] + '">Review</a>',
-                     '>Approved<', '>Rejected<', 'Reminders are off for this agency (see Settings)', 'Reminder due 2026-11-08'):
+        for text in ('Reminder draft ready - <a href="/review?id=' + ids['drafted'] + '">Review</a>',
+                     '<br>Reminder approved.', '<br>Reminder turned down.',
+                     '<br>Reminders are off for this agency (see Settings).', '<br>Reminder due Nov 8.'):
             self.assertIn(text, section)
+        self.assertEqual(banned_words(section), [])
         self.assertIn('No reply since 2026-10-01 (UNVERIFIED due date; on our records, not a legal finding)', page)
         template = next(q for q in model["queue"]["rows"] if q["id"] == ids["drafted"])
         for kind in (*fc.REMINDERS, fc.NOTICE):
@@ -808,7 +827,7 @@ class Reminders(unittest.TestCase):
         self.assertEqual(sorted((str(p), p.read_bytes()) for p in self.project.rglob('*') if p.is_file()), before)
         with mock.patch.object(fc, 'reminder_status', side_effect=ValueError('private detail')):
             page = home.render_home(home.load(self.project, RUN, now=NOW), '')
-        self.assertIn('Reminder status unavailable', page)
+        self.assertIn('Reminder status not known.', page)
         self.assertNotIn('private detail', page)
 
     def test_reminder_column_distinguishes_confirmed_and_unknown_reply_status(self):
@@ -823,10 +842,54 @@ class Reminders(unittest.TestCase):
         cal.put(self.project / fc.SETTINGS_FILE, {"schema": fc.SETTINGS_SCHEMA, "default": {"autonomy": "draft"}})
         model, page = self.page(requests)
         section = page.split('<section id="waiting">')[1].split('</section>')[0]
-        self.assertEqual(section.count('reply arrived; record it first'), 1)
-        self.assertEqual(section.count('Reply status unclear; check the source'), 1)
-        self.assertNotIn('Request needs checking', section)
+        self.assertEqual(section.count('A reply arrived. Record it first.'), 1)
+        self.assertEqual(section.count('Not clear whether they replied. Check the email first.'), 1)
+        self.assertNotIn('needs a check before a reminder', section)
         self.assertEqual(section.count('/review?id='), 0)
+
+
+class PlainWordsOnHome(unittest.TestCase):
+    """AGE-3184 copy check for Home, More detail included: the served page over the shared synthetic board fixture has
+    no internal term, code, request reference or run id outside the collapsed technical boxes."""
+
+    def test_home_uses_plain_words(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            build(project)
+            (status, page), = served(project, ["/"]).values()
+        self.assertEqual(status, 200)
+        self.assertIn('<details id="more">', page)  # the detail sections are part of what is checked
+        for section in ('id="week"', 'id="waiting"', 'id="timeline"', 'id="system"'):
+            self.assertIn(section, page)
+        self.assertEqual(banned_words(page), [])
+
+    def test_every_reminder_status_reads_in_plain_words(self):
+        from campaign_tool.records import followup_clock as fc
+        reasons = ["No reminder draft queued", "Request closed", "Reminders are off for this agency (see Settings)",
+                   "Reminder due 2026-11-08", "Request needs checking before a reminder can be drafted", "Draft ready",
+                   "Approved", "Rejected", fc.RECORD_FIRST, fc.CHECK_REPLY_STATUS, fc.TIE_PENDING,
+                   fc.TIE_EVIDENCE_UNAVAILABLE, fc.TRACKER_ALIAS]
+        row = {"agency_key": "alpha-pd", "agency": "ALPHA-PD", "request_id": "R-1", "overdue": False, "days": None,
+               "since": None, "asked": None, "due_day": None, "basis": None}
+        reminders = {"state": "ok", "rows": [{"agency_key": "alpha-pd", "request_id": "R-1", "state": None, "reason": r}
+                                             for r in reasons]}
+        section = home.render_waiting({"state": "ok", "rows": [row], "reminders": reminders}, NOW.date())
+        self.assertEqual(section.count("<br>"), 1 + len(reasons))  # the dates line, then one line per status
+        self.assertIn("<br>No reminder drafted yet.", section)
+        self.assertIn("<br>Reminder due Nov 8.", section)
+        self.assertEqual(banned_words(section), [])
+        self.assertNotIn("request 1", section)  # without the agency page's numbering no number is guessed
+
+    def test_system_links_the_optional_pages_only_when_they_are_set_up(self):
+        model = {"queue": {"state": "unavailable"}, "approval_anchor": "ok", "approval_anchor_pinned": True}
+        both = home.render_system(dict(model, redactions_configured=True, findings_configured=True))
+        self.assertIn('<li><a href="/redactions">Redactions to sign</a></li><li><a href="/findings/review">'
+                      'Findings to review</a></li>', both)
+        self.assertNotIn("Not set up", both)
+        self.assertIn("Approvals: Your approvals can be checked and take effect.", both)
+        one = home.render_system(dict(model, redactions_configured=True))
+        self.assertIn("<li>Not set up on this console: findings to review.</li>", one)
+        self.assertNotIn('href="/findings/review"', one)
 
 
 class RefusalNext(unittest.TestCase):
@@ -871,4 +934,4 @@ class SystemSection(Panel):
         self.assertIn('/run?id=' + report["run_id"], section)
         self.assertIn('Drafts waiting for a decision</a>: unknown</li>', section)
         path.unlink()
-        self.assertIn('<a href="/runs">Last run</a>: unknown', SECTION.search(self.get("/"))[0])
+        self.assertIn('<a href="/runs">Last update</a>: unknown', SECTION.search(self.get("/"))[0])

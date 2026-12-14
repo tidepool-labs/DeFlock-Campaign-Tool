@@ -111,8 +111,9 @@ class Calendar(unittest.TestCase):
         self.assertIn("COMPUTED = date arithmetic from the law package", cc.render(model, TODAY, TODAY.replace(day=1)))
         home = console_home.load(self.project, RUN, now=NOW)
         page = console_home.render_home(home, "synthetic-token")
-        self.assertIn("COMPUTED", page)
-        self.assertIn(digest, page)
+        week = page.split('<section id="week">')[1].split("</section>")[0]
+        self.assertIn("Answer due · request 1 · worked out from the law", week)  # Home in plain words (AGE-3184)
+        self.assertNotIn(digest, page)  # the law package's name stays on the calendar's own details
 
     def test_mismatch_missing_package_and_stale_timeline_are_unverified(self):
         from campaign_tool import law
@@ -156,7 +157,9 @@ class Calendar(unittest.TestCase):
         page = home.render_home(home.load(self.project, RUN, now=NOW), "")
         self.assertNotIn("Nothing due in the next 7 days", page)
         self.assertIn("1 due in the next 7 days", page)
-        self.assertIn("R-only-due", page.split('<section id="week">')[1])
+        week = page.split('<section id="week">')[1].split("</section>")[0]
+        self.assertIn("Sun, Nov 8 · BETA-SO · Answer due · request 1 · not yet checked against the law", week)
+        self.assertNotIn("R-only-due", week)  # named by its number, never by its code (AGE-3184)
 
     def test_each_kind_with_basis_source_and_month_day(self):
         rows = [row("alpha-pd", "R-1"),
