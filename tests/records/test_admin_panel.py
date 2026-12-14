@@ -579,9 +579,10 @@ class NextStepsPageTests(ServerCase):
             self.assertIn("WHY-" + kind, html)
         self.assertIn("QUOTE &lt;b&gt;x&lt;/b&gt;", html)
         self.assertNotIn("BODY-reply-extension", html)
-        self.assertIn("Template draft", html)
+        self.assertIn("Written from a template.", html)
         self.assertIn("Approving records your decision on this draft only. Nothing is posted, published, edited or sent.", html)
-        self.assertIn("agency-wide", html)
+        self.assertIn("all their requests", html)
+        self.assertIn("<dt>Request</dt><dd>agency-wide</dd>", html)  # the raw value, under Technical details
         self.assertEqual(sum(1 for f in parse(html).forms if f["action"] == "/approvals/reject"), 3)
         self.assertEqual(sum(1 for f in parse(html).forms if f["action"] == "/approvals/approve"), 3)
         self.assertIn('href="/next-steps"', self.get("/dashboard")[2])
@@ -597,10 +598,13 @@ class NextStepsPageTests(ServerCase):
         status, headers, _ = self.post("/approvals/reject", followup, reason="not now", **{"return": "/next-steps"})
         self.assertEqual((status, headers["location"]), (303, "/next-steps"))
         html = self.get()[2]
-        self.assertIn("<dt>Status</dt><dd>approved-to-publish</dd>", html)
-        self.assertIn("<dt>Status</dt><dd>denied</dd>", html)
+        self.assertIn("<dt>State</dt><dd>approved-to-publish</dd>", html)
+        self.assertIn("<dt>State</dt><dd>denied</dd>", html)
+        self.assertIn("<summary>Caltrans: approved to post</summary>", html)
+        self.assertIn("<summary>Caltrans: turned down</summary>", html)
         self.assertIn("not now", html)
-        self.assertIn("proposed", html)  # the site update is untouched
+        self.assertIn("<dt>State</dt><dd>proposed</dd>", html)  # the site update is untouched
+        self.assertIn("<h2>1 suggestion waits for you</h2>", html)
         self.assertEqual(sum(1 for f in parse(html).forms if f["action"] == "/approvals/reject"), 1)
         self.assertEqual(self.http.send("GET", "/", headers={"Content-Length": None, "Content-Type": None})[0], 200)
         # no return field keeps the old target
@@ -632,6 +636,40 @@ class NextStepsPageTests(ServerCase):
         page = ap.render_next_steps(self.load())
         self.assertNotIn("<form", page)
         self.assertNotIn("csrf", page)
+        self.assertIn("This is a read-only copy. Nothing can be changed here.", page)
+
+    def test_next_steps_in_plain_words_with_one_main_button(self):
+        # Contract (AGE-3184, G 12-12): /next-steps speaks plain words with one main button to the first suggestion
+        # waiting for G; kinds, draft ids, request codes, record ids, the signing command and the exact text to sign
+        # stay in folded boxes, and the text to sign comes before the signature box that refers to it.
+        # Believable bug: the old page showed "caltrans, request: agency-wide", "Status: proposed",
+        # "policy_gap on page 3, record <64 hex>" and "Approve (approved-to-publish only)".
+        from tests.records.test_console_copy import banned_words
+        html = self.get()[2]
+        self.assertIn("<h1>Next steps</h1>", html)  # e2e_proof finds the page by this heading
+        self.assertIn("<h2>3 suggestions wait for you</h2>", html)
+        self.assertEqual(html.count('class="task-primary"'), 1)
+        self.assertIn('class="task-primary" href="#step-1">Read the first one</a>', html)
+        self.assertIn('id="step-1"', html)
+        for text in ("<h2>Social media posts: 1 waiting</h2>", "<h2>Website updates: 1 waiting</h2>",
+                     "<h2>Follow-up letters to agencies: 1 waiting</h2>", "<h3>Caltrans · all their requests</h3>",
+                     "Waiting for you. Written from a template.", "<strong>Why we suggest it:</strong> WHY-",
+                     "<li>Policy gap, page 3: <q>QUOTE &lt;b&gt;x&lt;/b&gt;</q></li>",
+                     ">Approve</button>", ">Turn down</button>", "Why not? (required)"):
+            self.assertIn(text, html)
+        self.assertLess(html.index("<summary>Text to sign</summary>"), html.index('name="signature"'))
+        self.assertNotIn("approved-to-publish only", html)
+        # the fixture's own bodies and reasons (BODY-next-site-update, WHY-...) carry the kind code on purpose
+        self.assertEqual([w for w in banned_words(html) if not w.startswith(("BODY-", "WHY-"))], [])
+        unread = ap.render_next_steps({"queue": {"state": "unavailable", "code": "queue_io"}}, csrf_token="t")
+        self.assertIn("<h2>The suggestions could not be read</h2>", unread)  # never "Nothing needs you"
+        self.assertNotIn("Nothing needs you", unread)
+        self.assertNotIn("0 waiting", unread)
+        self.assertIn("Approval queue: unavailable (queue_io)", unread)  # the code, folded
+        self.assertEqual(banned_words(unread), [])
+        empty = ap.render_next_steps({"queue": {"state": "ok", "drafts": []}}, csrf_token="t")
+        self.assertIn("<h2>Nothing needs you</h2>", empty)
+        self.assertNotIn('class="task-primary"', empty)
 
 class MailboxPanelTests(ServerCase):
     """The Mailbox cell and the optional post-approve placement hook (fake IMAP, nothing is sent)."""
