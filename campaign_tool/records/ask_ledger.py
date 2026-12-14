@@ -25,6 +25,9 @@ AMBIGUOUS = re.compile(r"(?im)^[ \t]*(?:[-*•]\s*|item\s+|#{1,6}[ \t]+)?(?:\(\d
                        r"(?:^|[.?!;]\s+)(?:\(\d+\)|\d+[.)])\s+|(?<!\w)\(\d{1,3}\)\s+\w|"
                        r"(?<!\w)1[.)]\s+[^\n]*\s2[.)]\s+\w")
 INLINE = re.compile(r"(?<!\S)([1-9][0-9]{0,2})[.)][ \t]+\w")
+# A day after a month name ("identified on August 7. Please ...") ends a sentence, not an item.
+MONTH_DAY = re.compile(r"(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|"
+                       r"june|july|august|september|october|november|december)\.?[ \t]+$")
 QUOTE = re.compile(r"(?im)^(?:[ \t]*>|On [^\n]{1,400} wrote:|[- ]*Original Message[- ]*$|From: .+@|-- *$)")
 UNREDACTED = re.compile(r"(?i)\b(?:https?://|www\.|password|access code|verification code|one-time code)"
                         r"|\S+@\S+|\b[a-z0-9_/-]{40,}\b")
@@ -58,7 +61,8 @@ def numbered(body):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(body)
         text = body[mark.end():end].strip()
         require(text and not number.startswith("0") and (not out or int(number) == int(out[-1]["number"]) + 1))
-        require(str(int(number) + 1) not in INLINE.findall(text.partition("\n")[0]))
+        line = text.partition("\n")[0]
+        require(all(m[1] != str(int(number) + 1) or MONTH_DAY.search(line[:m.start()]) for m in INLINE.finditer(line)))
         out.append({"number": number, "text": text})
     return out
 
