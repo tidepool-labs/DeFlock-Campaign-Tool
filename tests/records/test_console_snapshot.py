@@ -117,7 +117,7 @@ class ServedExport(Panel):
             approval_path = "/approve?id=" + self.pending_id
             self.assertIn(approval_path, home)
             queue_page = self.get(approval_path)
-            self.assertIn('1 of 1 · most overdue first', queue_page)
+            self.assertIn('Letter 1 of 1. Most overdue first', queue_page)
             self.assertIn('/review?id=' + self.pending_id, queue_page)
             for source in ("approval queue", "update packets", "sent-mail results", "public updates"):
                 self.assertNotIn(source + ": unavailable", home)
