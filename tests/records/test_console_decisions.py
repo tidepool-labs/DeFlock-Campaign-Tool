@@ -7,6 +7,7 @@ from datetime import datetime
 from unittest import mock
 
 from campaign_tool.records import console_journal as journal, console_page_decisions as decisions_page, console_pages, console_snapshot
+from campaign_tool.records import console_layout as layout
 from tests.records.test_console_copy import banned_words
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_journal import Journal, set_manifest
@@ -92,6 +93,7 @@ class DecisionHistory(Journal):
                          "apply it. Decide again if you still want it.",
             '<a class="task-primary" href="/public-updates">Open the public-update switch</a>')])
         self.assertEqual(banned_words(page), [])
+        self.assertIn(layout.TASK_STYLE, page)  # the redesigned page keeps the task shell
 
     def test_task_box_counts_waiting_and_unknown_and_says_all_done_only_when_every_decision_took_effect(self):
         # A deferred or unknown result must never read as "All done"; a refusal always comes first.
