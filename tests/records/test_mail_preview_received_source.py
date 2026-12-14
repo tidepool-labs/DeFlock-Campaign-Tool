@@ -43,16 +43,17 @@ class ReceivedSourceTests(Panel):
         self.make_export()
         source = cs.SnapshotSource(cs.Pinner(str(self.root)).pin())
         self.up()
-        for row, where in ((mail_row, "message part 1 (an email text part; it has no page number)"),
-                           (pdf_row, "page 1")):
+        for row, where in ((mail_row, "their email (text part 1; an email has no page numbers)"),
+                           (pdf_row, "page 1 of what they sent")):
             with self.subTest(kind=row["kind"]):
                 self.assertEqual(source.review_context(row["id"]), live[row["id"]])  # sealed == live
                 block = section(self.get("/review?id=" + row["id"]))
                 self.assertEqual(block, mail_preview.context_html(live[row["id"]]))
                 text = html.unescape(re.sub(r"<[^>]+>", "", block))
-                self.assertIn("This reply answers received item %s, %s." % (row["item_id"][:12], where), text)
+                self.assertIn("This reply answers %s. They wrote:" % where, text)
+                self.assertIn("<dt>Received item</dt><dd>%s</dd>" % row["item_id"][:12], block)  # Technical details
                 self.assertIn(dict(row["evidence"]["kind_basis"])["quote"], text)
-                self.assertNotIn("Sources unknown", block)
+                self.assertNotIn("Sources not given", block)
         mail_block = section(self.get("/review?id=" + mail_row["id"]))
         self.assertNotIn("page 1", mail_block)  # a mail body is never given a page
         self.assertNotIn("page None", mail_block)
@@ -62,7 +63,7 @@ class ReceivedSourceTests(Panel):
     def test_rows_without_a_received_item_citation_keep_the_old_wording(self):
         context = cs.LiveSource(self.live).review_context(self.pending_id)  # evidence {"source": "test"}
         self.assertIsNone(context["received_source"])
-        self.assertIn("Sources unknown: producer supplied no citation list.", mail_preview.context_html(context))
+        self.assertIn("Sources not given: the letter came with no list of records.", mail_preview.context_html(context))
         for evidence in ({}, None, {"kind_basis": {"page": None, "quote": None}, "item_id": "a" * 64}):
             with self.subTest(evidence=evidence):
                 self.assertIsNone(mail_preview.received_source(evidence))
@@ -91,25 +92,27 @@ class ReceivedSourceTests(Panel):
                 found = mail_preview.received_source(evidence)
                 self.assertEqual(found, {"invalid": True})
                 rendered = mail_preview.context_html({"received_source": found, "citations": None})
-                self.assertIn("Received-item citation unavailable", rendered)
+                self.assertIn("Cannot show what this reply answers", rendered)
                 self.assertNotIn("This reply answers", rendered)
-                self.assertNotIn("Sources unknown", rendered)
+                self.assertNotIn("Sources not given", rendered)
         # a hand-edited export object is re-checked at render time, not trusted
         for forged in ({"item_id": "b" * 64, "page": None, "quote": "x"}, {"item_id": "b" * 64, "page": 3},
                        {"item_id": "b" * 64, "part": "3", "quote": "x"}, ["b" * 64, 3, "x"], "page 3"):
             with self.subTest(forged=forged):
                 rendered = mail_preview.context_html({"received_source": forged, "citations": None})
-                self.assertIn("Received-item citation unavailable", rendered)
+                self.assertIn("Cannot show what this reply answers", rendered)
                 self.assertNotIn("This reply answers", rendered)
                 self.assertNotIn("page 3", rendered)
-                self.assertNotIn("message part 3", rendered)
+                self.assertNotIn("part 3", rendered)
 
     def test_supplied_citation_list_is_still_shown_beside_the_received_item(self):
         context = {"received_source": {"item_id": "d" * 64, "page": 4, "quote": "Fee: $4."},
                    "citations": [{"source_type": "tracker", "locator": "row 9"}]}
         rendered = mail_preview.context_html(context)
-        self.assertIn("received item <code>dddddddddddd</code>, page 4.", rendered)
-        self.assertIn("<li>source_type: tracker; locator: row 9</li>", rendered)
+        self.assertIn("This reply answers page 4 of what they sent.", rendered)
+        self.assertIn("<dt>Received item</dt><dd>dddddddddddd</dd>", rendered)
+        self.assertIn("<li>row 9. Our tracker. Not checked.</li>", rendered)
+        self.assertIn("<dd>source_type: tracker; locator: row 9</dd>", rendered)
 
     def test_citation_of_another_received_item_is_flagged_not_shown(self):
         # T20 finding: add_draft accepts evidence whose item_id differs from the row's own item_id. The review page
@@ -122,7 +125,7 @@ class ReceivedSourceTests(Panel):
         context = cs.LiveSource(self.live).review_context(crossed["id"])
         self.assertEqual(context["received_source"], {"invalid": True})
         rendered = mail_preview.context_html(context)
-        self.assertIn("Received-item citation unavailable", rendered)
+        self.assertIn("Cannot show what this reply answers", rendered)
         self.assertNotIn("This reply answers", rendered)
         self.assertNotIn(other["item_id"][:12], rendered)
         self.assertNotIn(PAGE_QUOTE.replace("$", ""), html.unescape(rendered).replace("$", ""))
@@ -134,7 +137,7 @@ class ReceivedSourceTests(Panel):
         self.assertEqual(source.review_context(crossed["id"])["received_source"], {"invalid": True})
         self.up()
         block = section(self.get("/review?id=" + crossed["id"]))
-        self.assertIn("Received-item citation unavailable", block)
+        self.assertIn("Cannot show what this reply answers", block)
         self.assertNotIn(other["item_id"][:12], block)
         # The direct reader keeps its earlier contract when no row item is given; with one, only equality passes.
         self.assertEqual(mail_preview.received_source(evidence)["item_id"], other["item_id"])

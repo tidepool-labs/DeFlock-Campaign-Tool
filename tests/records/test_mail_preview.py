@@ -4,6 +4,7 @@ from email import policy
 from unittest import mock
 
 from campaign_tool.records import mail_preview, mail_poll
+from tests.records.test_console_copy import banned_words
 from tests.records.test_mail_drafts import Base, DOC, USER, md, received_items
 
 
@@ -78,18 +79,20 @@ class PreviewTests(Base):
 
     def test_context_html_distinguishes_citation_list_states(self):
         context = mail_preview.review_context(self.project, self.row())
-        self.assertIn("Sources unknown: producer supplied no citation list.",
+        self.assertIn("Sources not given: the letter came with no list of records.",
                       mail_preview.context_html(context))
         without_citations = dict(context)
         without_citations.pop("citations")
         self.assertEqual(mail_preview.context_html(without_citations), mail_preview.context_html(context))
 
         empty = mail_preview.context_html({**context, "citations": []})
-        self.assertIn("No citations supplied by producer.", empty)
-        self.assertNotIn("Citations unavailable.", empty)
+        self.assertIn("The letter lists no records.", empty)
+        self.assertNotIn("The list of records cannot be read.", empty)
 
         populated = mail_preview.context_html({**context, "citations": [{"title": "<Draft & notes>"}]})
-        self.assertIn("<li>title: &lt;Draft &amp; notes&gt;</li>", populated)
+        self.assertIn("<li>Place in the record not given. Kind of record not given. Not checked. "
+                      "Title: &lt;Draft &amp; notes&gt;.</li>", populated)
+        self.assertIn("<dt>Record 1</dt><dd>title: &lt;Draft &amp; notes&gt;</dd>", populated)  # exact, for checking
         self.assertNotIn("<Draft & notes>", populated)
 
         # A malformed export object could render its keys as citations; a falsey
@@ -97,11 +100,40 @@ class PreviewTests(Base):
         for malformed in ({"invented-key": "invented-value"}, {}, "invented-value", "", 0, 42, False):
             with self.subTest(malformed=malformed):
                 rendered = mail_preview.context_html({**context, "citations": malformed})
-                self.assertIn("Citations unavailable.", rendered)
-                self.assertNotIn("No citations supplied by producer.", rendered)
-                self.assertNotIn("Sources unknown:", rendered)
+                self.assertIn("The list of records cannot be read.", rendered)
+                self.assertNotIn("The letter lists no records.", rendered)
+                self.assertNotIn("Sources not given:", rendered)
                 self.assertNotIn("<li>", rendered)
                 self.assertNotIn("invented-", rendered)
+
+    def test_context_reads_in_plain_words_with_codes_only_in_technical_details(self):
+        # AGE-3184 (G 12-12): the box beside each letter on Home, Approve and the review page shows no hash, file
+        # section, field name or source address; each caveat still reads in words, and the exact lines stay closed.
+        cites = [{"source_type": "public", "source_id": "https://example.test/view?view_id=46", "as_of": "2026-12-11",
+                  "locator": "Board minutes pp. 1-2", "verification": "verified"},
+                 {"source_type": "tracker", "source_id": "tracker-row-7", "locator": "row 7", "as_of": None,
+                  "verification": "missing-original", "limits": "Original not obtained", "odd_field": "kept"}]
+        context = {"recipient": "custodian@agency.example", "send_ready": True, "subject": "Records request",
+                   "reason": "operator-checked custodian", "why": "Ask for the closeout report.",
+                   "source_attachment_sha256": "b" * 64, "source_section": "draft-check-1212", "citations": cites}
+        rendered = mail_preview.context_html(context)
+        self.assertEqual(banned_words(rendered), [])
+        for shown in ("<dt>To</dt><dd>custodian@agency.example</dd>",
+                      "<dt>Email address</dt><dd>Found. You still send it yourself.</dd>",
+                      "<dt>Note</dt><dd>We checked this address by hand (custodian).</dd>",
+                      "<li>Board minutes pp. 1-2. Public record. Checked, as of Dec 11, 2026.</li>",
+                      "<li>row 7. Our tracker. We do not have the original, date not given. Original not obtained. "
+                      "Odd field: kept.</li>"):
+            self.assertIn(shown, rendered)
+        tech = rendered.split('<details class="tech"><summary>Technical details</summary>', 1)[1]
+        for kept in ("b" * 64, "draft-check-1212", "source_id: https://example.test/view?view_id=46",
+                     "as_of: not supplied", "verification: missing-original"):
+            self.assertIn(kept, tech)
+        unthreaded = mail_preview.context_html({"send_ready": False, "citations": None,
+                                                "reason": "no thread found (x): placement will be unthreaded"})
+        self.assertIn("<dt>Email address</dt><dd>Not ready to email</dd>", unthreaded)
+        self.assertIn("so it will start a new conversation.", unthreaded)
+        self.assertEqual(banned_words(unthreaded), [])
 
     def test_playbook_uses_same_provenance_as_placement(self):
         self.build_ledger()

@@ -4,7 +4,7 @@ import re
 from html import unescape
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, console_export as ce, console_review
+from campaign_tool.records import approval_queue as aq, console_review
 from campaign_tool.records import console_snapshot as cs, draft_import, mail_preview, mail_drafts
 from tests.records.test_console_snapshot import Panel
 from tests.records.test_console_export import tree_state
@@ -80,7 +80,7 @@ class ReviewContextTests(Panel):
         self.up()
         for path in ('/review?id=' + row['id'], '/', '/dashboard'):
             page = self.get(path)
-            self.assertIn('Target website', page)
+            self.assertIn('<dt>Website</dt><dd>https://example.test</dd>', page)
             self.assertIn('https://example.test', page)
             self.assertIn('source_type: tracker', page)
         self.assertIsNone(context['recipient'])
@@ -94,8 +94,8 @@ class ReviewContextTests(Panel):
         self.make_export()
         self.up()
         page = self.get('/review?id=' + row['id'])
-        self.assertIn('Not send-ready', page)
-        self.assertIn('Sources unknown', page)
+        self.assertIn('<dt>Email address</dt><dd>Not ready to email</dd>', page)
+        self.assertIn('Sources not given', page)
 
     def test_old_missing_and_stale_context_ask_refresh(self):
         row = self.imported()
