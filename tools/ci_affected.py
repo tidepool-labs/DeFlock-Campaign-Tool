@@ -169,7 +169,6 @@ RUNNING = ['(no test yet)']  # id of the last test TimedResult started, for fina
 # Python 3.13 added this warning. PR runs use 3.12 and cannot show it, so failing on it would turn main red for a leak
 # no PR check can see. It stays printed.
 MAIN_ONLY_LEAK = 'unclosed database in <sqlite3.Connection'
-PRINTERS = {}  # hook of an open finalizer_leaks block -> the hook that prints for it
 
 
 @contextlib.contextmanager
@@ -185,8 +184,10 @@ def finalizer_leaks():
     interpreter shutdown, after the verdict, and is not counted.
     """
     found, previous, was = [], sys.unraisablehook, RUNNING[0]
-    # A selector test can run a shard inside this interpreter: its block counts its own leaks and the outer one does not.
-    show = PRINTERS.get(previous, previous)
+    # A selector test can run a shard inside this interpreter: its block counts its own leaks and the outer one does
+    # not. The outer block is the CI run itself, this file started as a script, so another module object than the one
+    # the test imported: the printer travels on the hook, where both copies find it.
+    show = getattr(previous, 'finalizer_leaks_printer', previous)
 
     def hook(unraisable):
         if (isinstance(unraisable.exc_value, ResourceWarning)
@@ -195,14 +196,13 @@ def finalizer_leaks():
             found.append(f'ResourceWarning in a finalizer while {RUNNING[0]} ran: {text}'[:240])
         show(unraisable)
 
-    PRINTERS[hook] = show
+    hook.finalizer_leaks_printer = show
     sys.unraisablehook = hook
     try:
         yield found
         gc.collect()
     finally:
         sys.unraisablehook, RUNNING[0] = previous, was
-        del PRINTERS[hook]
 
 
 def slowest(seconds, limit=10):

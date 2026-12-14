@@ -1,5 +1,6 @@
 """ci_affected --jobs: real child processes on synthetic test modules only, never the repository suite."""
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -158,10 +159,14 @@ class ParallelShardTest(unittest.TestCase):
         code, text, _ = self.shard(['green', 'cycle'], 2)  # finalized only by the collection that ends the run
         self.assertEqual(code, 1, text)
         self.assertRegex(text, r'::error::chunk \d: exit 1, ok false; failed: ResourceWarning in a finalizer while ')
-        with self.flag(True):
-            with ci_affected.finalizer_leaks() as enclosing:  # the run this test is itself part of on CI
-                code, text, _ = self.shard(['green', 'drop'], 1)
-            self.assertEqual((code, enclosing), (1, []), text)
+        # On CI this test is itself part of a run: tools/ci_affected.py started as a script, which is another module
+        # object than the one imported here. That run's block must count none of the leaks made on purpose below.
+        spec = importlib.util.spec_from_file_location('ci_affected_as_script', ci_affected.__file__)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        with self.flag(True), script.finalizer_leaks() as enclosing:
+            code, text, _ = self.shard(['green', 'drop'], 1)
+            self.assertEqual(code, 1, text)
             self.assertIn('::error::' + leak % 1, text)
             code, text, _ = self.shard(['drop', 'green'], 1)  # the other order: the leaking test is named, not the last
             self.assertEqual(code, 1, text)
@@ -170,6 +175,7 @@ class ParallelShardTest(unittest.TestCase):
                 code, text, summary = self.shard(['green', 'green', 'drop'], 4)
             self.assertEqual((code, summary['ran']), (1, summary['expected']), text)
             self.assertIn('::error::chunk 2: ' + leak % 2, text)
+        self.assertEqual(enclosing, [])
         # Nearest allowed results. Without the flag the warning is no exception and the run passes as before.
         with self.flag(False):
             code, text, _ = self.shard(['green', 'drop'], 1)
