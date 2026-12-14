@@ -186,8 +186,8 @@ def _safe_404(pin):
     """Expected whole response from fixed copy and verified export metadata, never from a fetched page or queue."""
     from campaign_tool.records import admin_panel as ap, console_data_age, console_layout
 
-    page = console_layout.shell("Not found", '<h1>Not found</h1><p>%s</p><p><a href="/">Back to Home</a> '
-                                '<a href="/dashboard">Dashboard</a></p>' % ap.esc(ap.DETAIL[404]))
+    page = console_layout.shell("Not found", '<h1>Not found</h1><p>%s</p><p><a href="/">Back to Home</a></p>' % (
+        ap.esc(ap.DETAIL[404])))
     footer = '<footer class="muted"><p>Run %s, export %s, exported %s.</p></footer></main>' % (
         ap.esc(pin.run_id), ap.esc(pin.name), ap.esc(pin.exported_at))
     # The tour serves a single export with no run report. Age or layout drift may prevent a match, never prove one.
