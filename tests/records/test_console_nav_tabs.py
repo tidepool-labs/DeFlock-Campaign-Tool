@@ -22,9 +22,11 @@ class NavigationTabs(ServerCase):
         self.assertIn('class="tabs"', html)
         tabs = html.split('<nav aria-label="Sections" class="tabs">', 1)[1].split('</nav>', 1)[0]
         primary, more = tabs.split('<details class="more">', 1)
-        self.assertEqual(re.findall(r'<a href="([^"]+)"[^>]*>([^<]+)</a>', primary),
-                         [('/', 'Home'), ('/board', 'Requests'), ('/approve', 'Approve'), ('/timeline', 'Messages')])
-        self.assertIn('<summary>More</summary>', more)
+        # Home has the same bar as every other page: Home, Agencies, Approve, Findings, then System.
+        self.assertEqual(re.findall(r'<a href="([^"]+)"[^>]*>(?:<svg.*?</svg>)?([^<]+)</a>', primary),
+                         [('/', 'Home'), ('/board', 'Agencies'), ('/approve', 'Approve'), ('/findings', 'Findings')])
+        self.assertIn('System</summary>', more)
+        self.assertIn('<a href="/timeline">What happened</a>', more)
         self.assertIn('/settings', Markup(more).links)
         self.assertEqual(Markup(tabs).current, ['/'])
         self.assertNotIn('/send', Markup(tabs).links)

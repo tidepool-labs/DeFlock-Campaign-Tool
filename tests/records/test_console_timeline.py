@@ -144,8 +144,8 @@ class TimelinePage(Base):
         self.assertIn("OVERDUE (COMPUTED, basis DATED): " + tl.OVERDUE_LABEL, details)
         self.assertEqual(banned_words(body), [])
         self.assertIn(layout.TASK_STYLE, body)  # the redesigned page keeps the task shell
-        self.assertEqual(re.findall(r'aria-current="page">([^<]*)<', body), ["Timeline"])
-        self.assertIn('<a href="/timeline" aria-current="page">Timeline</a>', body)
+        self.assertEqual(re.findall(r'aria-current="page">([^<]*)<', body), ["What happened"])
+        self.assertIn('<a href="/timeline" aria-current="page">What happened</a>', body)  # menu name = heading
         self.assertNotIn('<details class="filters" open>', body)  # no filter in use: the filters stay folded
         # Each filter on its own, then together.
         rows, body = self.rows(get, "/timeline?agency=" + urllib.parse.quote(GAMMA, safe=""))
@@ -319,9 +319,8 @@ class TimelinePage(Base):
         self.assertNotIn("the date they gave", manual)
 
     def test_nav_timeline_link_points_at_the_page_and_home_keeps_its_section(self):
-        self.assertIn(("Messages", "/timeline"), layout.LINKS)
         write(self.project, mixed())
         status, body = self.live()("/")
         self.assertEqual(status, 200)
         self.assertIn('<section id="timeline">', body)
-        self.assertIn('<a href="/timeline">Messages</a>', body)
+        self.assertIn('<a href="/timeline">What happened</a>', body)  # in Home's System menu, as on every page

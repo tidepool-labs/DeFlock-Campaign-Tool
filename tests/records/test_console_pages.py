@@ -75,8 +75,9 @@ class ConsolePagesTests(Base):
                         self.assertIn('Fixture &lt;view&gt; &amp; more', html)
                         markup = Markup(html)
                         self.assertEqual(markup.current, ['/fixture-page'])
-                        self.assertEqual(markup.links, ['#content', *(url for _, url in layout.LINKS + layout.MORE),
-                                                        '/fixture-ahead', '/fixture-z', '/fixture-page', '/fixture-tail'])
+                        self.assertEqual(markup.links, ['#content', *Markup(layout.nav(task=True)).links])
+                        self.assertEqual([u for u in markup.links if u.startswith('/fixture')],
+                                         ['/fixture-ahead', '/fixture-z', '/fixture-page', '/fixture-tail'])
                     for path in ('/fixture-pages', '/fixture-page/', '/%66ixture-page'):
                         self.assertEqual(client.send('GET', path)[0], 404)
                     self.assertEqual(client.send('GET', '/fixture-tail')[0], 404)  # callback declined
