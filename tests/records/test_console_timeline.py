@@ -143,6 +143,7 @@ class TimelinePage(Base):
         self.assertIn("arithmetic on our records, not a legal finding", details)
         self.assertIn("OVERDUE (COMPUTED, basis DATED): " + tl.OVERDUE_LABEL, details)
         self.assertEqual(banned_words(body), [])
+        self.assertIn(layout.TASK_STYLE, body)  # the redesigned page keeps the task shell
         self.assertEqual(re.findall(r'aria-current="page">([^<]*)<', body), ["Timeline"])
         self.assertIn('<a href="/timeline" aria-current="page">Timeline</a>', body)
         self.assertNotIn('<details class="filters" open>', body)  # no filter in use: the filters stay folded
