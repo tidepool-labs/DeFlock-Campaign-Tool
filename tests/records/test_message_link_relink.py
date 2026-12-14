@@ -551,7 +551,7 @@ class JournalRelink(Apply):
 
 
 class Timeline(unittest.TestCase):
-    """The agency timeline lists each tied message with 'This tie is wrong'; an export without metadata asks for a refresh."""
+    """The agency page lists each matched email with 'Wrong request'; an export without metadata asks for a refresh."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -571,7 +571,7 @@ class Timeline(unittest.TestCase):
 
     def test_each_tied_message_of_the_agency_has_one_control_and_escapes(self):
         page = cb.render_agency(self.model(), "alpha-pd")
-        self.assertEqual(page.count("This tie is wrong"), 2)
+        self.assertEqual(page.count(">Wrong request</button>"), 2)
         for sha in (self.m1, self.m2):
             self.assertEqual(page.count('name="message_sha256" value="%s"' % sha), 1)
             self.assertIn('name="supersedes" value="%s"' % self.links[sha]["line_sha256"], page)
@@ -579,10 +579,10 @@ class Timeline(unittest.TestCase):
         self.assertIn('action="/message-links/relink"', page)
         self.assertIn("tok&lt;en&gt;", page)
         self.assertNotIn("tok<en>", page)
-        self.assertEqual(cb.render_agency(self.model(), "tracker:beta sheriff / coroner").count("This tie is wrong"), 1)
+        self.assertEqual(cb.render_agency(self.model(), "tracker:beta sheriff / coroner").count(">Wrong request</button>"), 1)
         hostile = {**self.links, self.m1: {**self.links[self.m1], "agency_id": "<b>x</b>"}}
         self.assertNotIn("<b>x</b>", cb.render_agency(self.model(links=hostile), "alpha-pd"))
-        self.assertNotIn("subject", page.lower().split("message ties")[1].split("</section>")[0])
+        self.assertNotIn("subject", page.lower().split("which request each email belongs to")[1].split("</section>")[0])
 
     def test_the_live_agency_page_lists_current_ties_and_names_an_unreadable_file(self):
         import http.client
@@ -599,7 +599,7 @@ class Timeline(unittest.TestCase):
                 return response.status, response.read().decode()
         status, body = get()
         self.assertEqual(status, 200)
-        self.assertEqual(body.count("This tie is wrong"), 2)
+        self.assertEqual(body.count(">Wrong request</button>"), 2)
         self.assertIn('name="csrf_token" value="%s"' % server.csrf_token, body)
         self.assertNotIn(self.m3, body)
         path = unmatched.links_path(self.project)
@@ -607,25 +607,25 @@ class Timeline(unittest.TestCase):
         os.link(path, self.project / "second-name")  # a file with two names is not a safe tie source
         status, body = get()
         self.assertEqual(status, 200)
-        self.assertIn("Message ties are unavailable", body)
-        self.assertNotIn("This tie is wrong", body)
+        self.assertIn("We could not load which email belongs to which request.", body)
+        self.assertNotIn("Wrong request</button>", body)
 
     def test_read_only_snapshot_age_and_old_export_say_so(self):
         page = cb.render_agency(self.model(token=None, age="export taken 2026-11-14T10:00:00Z"), "alpha-pd")
-        self.assertNotIn("This tie is wrong", page)
+        self.assertNotIn("Wrong request</button>", page)
         self.assertNotIn("/message-links/relink", page)
         self.assertIn("Read-only", page)
         self.assertIn("export taken 2026-11-14T10:00:00Z", page)
-        self.assertIn("the timeline above is not rewritten", page)
+        self.assertIn("This is a saved copy. Fixes made here do not change the history above.", page)
         old = self.model()
         old["message_links"] = {"state": "unavailable", "code": "message_links_missing"}
         text = cb.render_agency(old, "alpha-pd")
-        self.assertIn("Refresh the export", text)
-        self.assertNotIn("This tie is wrong", text)
+        self.assertIn("refresh the console copy", text)
+        self.assertNotIn("Wrong request</button>", text)
         empty = cb.render_agency(self.model(links={}), "alpha-pd")
-        self.assertIn("No received message is tied", empty)
-        self.assertNotIn("Refresh the export", empty)  # an empty set is not missing metadata
-        self.assertNotIn("Message ties", cb.render_agency(cb.load(self.project, tb.RUN), "alpha-pd"))  # no tie data: page unchanged
+        self.assertIn("No email from them is matched", empty)
+        self.assertNotIn("refresh the console copy", empty)  # an empty set is not missing metadata
+        self.assertNotIn("each email belongs to", cb.render_agency(cb.load(self.project, tb.RUN), "alpha-pd"))  # no tie data: page unchanged
 
     def test_export_and_snapshot_carry_the_same_current_ties_and_old_exports_are_refused(self):
         from tests.records import test_console_model as tm
@@ -662,7 +662,7 @@ class Timeline(unittest.TestCase):
 
     def test_the_approvals_document_describes_the_correction(self):
         text = (Path(__file__).resolve().parents[2] / "docs" / "RECORDS-CONSOLE-APPROVALS.md").read_text()
-        for needle in ("This tie is wrong", "supersedes", "message_link_stale", "next run"):
+        for needle in ("Wrong request", "supersedes", "message_link_stale", "next run"):
             self.assertIn(needle, text)
 
 

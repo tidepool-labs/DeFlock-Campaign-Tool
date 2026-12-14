@@ -21,7 +21,7 @@ Home links here for mail drafts ready for review, most overdue first. Routine em
 
 ### [Agencies](/board)
 Every request for every agency, with filters, then one page per agency ([agency page](/agency?agency=AGENCY_ID)) with refusals, stated retention and message ties. Source: export timeline, received items and retention table.
-Button: "This tie is wrong", on an agency page only when decisions are on; it queues a replacement for review and changes nothing until signed and applied at the next run. Link: "Add manual event", on every agency request; it opens a form (Type, Date, Summary, optional Corrects event id) with an "Append event" button. It needs `--manual-events DIR` (a private directory) and does not need `--decisions-dir`: saving appends at once to that separate manual-event journal. Nothing is sent or published, and the event shows on the agency timeline only after the next data refresh. Without `--manual-events` the hosted console refuses the save.
+Button: "Wrong request", on an agency page only when decisions are on; it queues a replacement for review and changes nothing until signed and applied at the next run. Link: "Add a call or note", on every agency request; it opens a form (Type, Date, Summary, optional Corrects event id) with an "Append event" button. It needs `--manual-events DIR` (a private directory) and does not need `--decisions-dir`: saving appends at once to that separate manual-event journal. Nothing is sent or published, and the event shows on the agency timeline only after the next data refresh. Without `--manual-events` the hosted console refuses the save.
 
 ### [Calendar](/calendar)
 One month grid and an agenda of due dates, marked DATED (recorded or stated) or INFERRED (arithmetic), with a Download .ics link. Source: export; `--meetings-dir` adds meetings.
@@ -52,6 +52,9 @@ Buttons: Turn auto-post OFF, Kill switch, Undo or Veto a line, Record line appro
 
 ### [Packets](/packets)
 Update packets awaiting G, with the exact text to sign. Source: export packets file.
+One task box first ("N updates to sign" and one button to the first, or "Nothing to sign"); each packet then says
+what it is, who it is about, when it ends and what it says, with the exact text to sign shown word for word. Ids,
+keys and the packets switch sit under Technical details and Run details.
 Buttons: Approve (pasted signature) and Reject (reason). Recorded only; nothing is sent, published or written to the site.
 
 ### [OCR pages](/ocr-review)
