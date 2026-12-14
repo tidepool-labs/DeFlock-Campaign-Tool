@@ -170,23 +170,37 @@ _NOTE_SWAPS = (
     (re.compile(r"\bAGE-\d+(?:\s?§\s?\d+)?"), "our task notes"),
     (re.compile(r"\bKB \d+\b"), "our research notes"),
 )
-# An email address or web address is the custodian's, not ours: an underscore or dot inside one is left alone.
-_LEFT_IN = re.compile(r"(?:%s|\brun_\w+)(?:\s+r\d+\b)?|(?<![\w.@/-])[A-Za-z]+_[A-Za-z0-9_]+\b(?![@.]\w|/)" % _HEX)
+# A code left after the stand-ins: a fingerprint, a saved-mail id, or an underscore name with a digit in it.
+_LEFT_IN = re.compile(r"(?:%s|\brun_\w+)(?:\s+r\d+\b)?|(?<![\w.@/-])[A-Za-z]+_[A-Za-z0-9_]*\d[A-Za-z0-9_]*\b(?![@.]\w|/)"
+                      % _HEX)
+# An underscore name of words only (``not_verified``) is a caveat or status: it reads as its words, never as a code.
+_WORDS_JOINED = re.compile(r"(?<![\w.@/-])[A-Za-z]+(?:_[A-Za-z]+)+\b(?![@.]\w|/)")
+# An email address or web address is the custodian's, not ours: no stand-in ever touches any part of one.
+_ADDRESS = re.compile(r"\b(?:https?://|www\.)[^\s<>()\"']*[^\s<>()\"'.,;:!?]|[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.I)
+
+
+def _plain_part(text):
+    for pattern, words in _NOTE_SWAPS:
+        text = pattern.sub(words, text)
+    text = _LEFT_IN.sub("one of our references", text)
+    return _WORDS_JOINED.sub(lambda m: m.group(0).replace("_", " "), text)
 
 
 def plain_note(text):
     """(text in plain words, True when that differs from the note as written). No word is dropped: a code left after
-    the stand-ins reads "one of our references", so every caveat stays; a note of codes only is None."""
+    the stand-ins reads "one of our references", a word-only underscore name reads as its words, so every caveat
+    stays; email and web addresses are kept exactly; a note of codes only is None."""
     original = str(text)
-    out = original
-    for pattern, words in _NOTE_SWAPS:
-        out = pattern.sub(words, out)
-    out = _LEFT_IN.sub("one of our references", out)
+    parts, last = [], 0
+    for found in _ADDRESS.finditer(original):
+        parts += [_plain_part(original[last:found.start()]), found.group(0)]
+        last = found.end()
+    out = "".join(parts + [_plain_part(original[last:])])
     out = re.sub(r"\s+([,;.])", r"\1", re.sub(r"\s{2,}", " ", out))
     out = re.sub(r"[;,]\s*(?=[.;]|$)", "", out)
     out = re.sub(r"^[\s;,.]+", "", out).strip()
     changed = out != original.strip()
-    out = out[:1].upper() + out[1:] if changed else out
+    out = out[:1].upper() + out[1:] if changed and not _ADDRESS.match(out) else out
     return (out or None), changed
 
 

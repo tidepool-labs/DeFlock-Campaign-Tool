@@ -198,6 +198,33 @@ class PreviewTests(Base):
         address = "Ask records_unit@agency.example or see https://agency.example/policy_v2/rules.md for the form."
         self.assertEqual(mail_preview.plain_note(address), (address, False))
 
+    def test_addresses_stay_whole_and_word_only_caveats_keep_their_words(self):
+        # AGE-3184 #2369 RETURN: a task-number pattern or file stand-in inside an email or web address rewrote the
+        # address, and a caveat like not_verified read as "one of our references", losing the warning.
+        for note in ("Contact AGE-1234@agency.example for the log.", "Form at https://agency.example/AGE-77/run_2/a.md.",
+                     "See www.agency.example/0e53a66c1/notes.json today.", "Mail ops_2@agency.example, not_x@b.example."):
+            with self.subTest(note=note):
+                self.assertEqual(mail_preview.plain_note(note), (note, False))
+        words, changed = mail_preview.plain_note("The record is not_verified and must not be relied on (AGE-12).")
+        self.assertEqual((words, changed), ("The record is not verified and must not be relied on.", True))
+        words, _ = mail_preview.plain_note("Write to AGE-9@agency.example (AGE-12); status tracker_only, see NOTES.md.")
+        self.assertEqual(words, "Write to AGE-9@agency.example; status tracker only, see our research notes.")
+        # An address that opens a changed note is not capitalized either.
+        self.assertEqual(mail_preview.plain_note("records@agency.example (AGE-12) has the log."),
+                         ("records@agency.example has the log.", True))
+        self.assertEqual(mail_preview.plain_note("Ref source_attachment_sha256 kept.")[0],
+                         "Ref one of our references kept.")
+        context = {"recipient": "custodian@agency.example", "send_ready": True, "subject": "Records request",
+                   "why": "Contact AGE-1234@agency.example (AGE-5).", "citations": None,
+                   "limits": ["The record is not_verified and must not be relied on."]}
+        rendered = mail_preview.context_html(context)
+        visible, tech = rendered.split('<details class="tech">', 1)
+        visible += tech.split("</details>", 1)[1]
+        self.assertIn("<dt>Why</dt><dd>Contact AGE-1234@agency.example.</dd>", visible)
+        self.assertIn("<p>The record is not verified and must not be relied on.</p>", visible)
+        self.assertNotIn("our task notes@", rendered)
+        self.assertNotIn("one of our references", rendered)
+
     def test_playbook_uses_same_provenance_as_placement(self):
         self.build_ledger()
         row = self.row(kind="followup-playbook", item_id="route:synthetic", evidence={
