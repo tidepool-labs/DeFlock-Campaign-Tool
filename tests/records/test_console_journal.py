@@ -114,6 +114,9 @@ class Decisions(Journal):
         self.assertIn("2026-11-01T00:00:00Z", page)
         self.assertIn("(15 days ago)", page)
         self.assertIn("It does not show whether this draft was approved or sent since.", page)
+        # The key was replaced after the update, with no new approval or send: the page must still say the old
+        # signature check is not proof of trust today.
+        self.assertIn("A signature checked then may no longer be trusted now.", page)
         self.assertEqual(self.lines(), [])
 
     def test_a_decision_between_two_refreshes_persists_while_export_and_project_stay_unchanged(self):

@@ -122,6 +122,23 @@ class ReviewTests(ServerCase):
         self.assertEqual(aq.history(self.project, self.draft_row["id"])["diff"], [])
         self.assertNotIn("Line ending", self.get()[2])
 
+    def test_changed_lines_that_look_like_comparison_headers_are_still_changes(self):
+        # Only the comparison's first two lines are its headers. A removed "-- sig" line reads "--- sig" and an added
+        # "++ sig" line reads "+++ sig"; both are real changes and must never read as "now the same as the original".
+        self.draft_row = self.draft(2, body="Hello\n-- sig\n")
+        aq.edit(self.project, self.draft_row["id"], "operator-1", "Hello\n++ sig\n")
+        self.assertEqual(aq.history(self.project, self.draft_row["id"])["diff"][2:],
+                         ["@@ -1,2 +1,2 @@", " Hello", "--- sig", "+++ sig"])
+        page = self.get()[2]
+        for text in ("<li><strong>Removed:</strong> -- sig</li>", "<li><strong>Added:</strong> ++ sig</li>"):
+            self.assertIn(text, page)
+        self.assertNotIn("The text is now the same as the original.", page)
+        # An edit back to the original bytes: changed twice, nothing left to show, and the page says so.
+        aq.edit(self.project, self.draft_row["id"], "operator-1", "Hello\n-- sig\n")
+        page = self.get()[2]
+        self.assertIn("The text is now the same as the original.", page)
+        self.assertNotIn("<strong>Removed:</strong>", page)
+
     def test_review_controls_and_changes_read_in_plain_words(self):
         # AGE-3184 copy check (G 12-12): what this page itself says around one draft - the draft count and links,
         # the envelope, the changes, why, the signing box and the turn-down form - has no internal term, code or
@@ -476,6 +493,7 @@ class ReviewTests(ServerCase):
                 page = review.export_note(SimpleNamespace(exported_at=stamp))
                 self.assertIn(expected, page)
                 self.assertIn("It does not show whether this draft was approved or sent since.", page)
+                self.assertIn("A signature checked then may no longer be trusted now.", page)
                 self.assertNotIn("<bad>", page)
                 self.assertEqual(banned_words(page), [])
             self.assertEqual(clock.now.call_count, len(cases))

@@ -205,11 +205,14 @@ def _at(stamp):
 
 
 def _changes(diff):
-    """The edit comparison in words: each removed and added line of the draft, never the comparison's own markers."""
+    """The edit comparison in words: each removed and added line of the draft, never the comparison's own markers.
+
+    Only the first two lines are file headers ("--- original", "+++ revision N"); a draft line that itself begins
+    "-- " or "++ " reads "--- " or "+++ " once marked as removed or added, so it is a change, not a header."""
     notes = {"\\ No newline at end of file": " (no line break at the end)"}
     items = []
-    for line in diff:
-        if line.startswith(("--- ", "+++ ", "@@")):
+    for number, line in enumerate(diff):
+        if (number < 2 and line.startswith(("--- ", "+++ "))) or line.startswith("@@"):
             continue
         if line.startswith("\\ ") and items:
             items[-1][1] += notes.get(line, " (line ending: %s)" % line.partition(": ")[2] if ": " in line else "")
@@ -225,6 +228,10 @@ def export_note(pin):
     """Age of this exact snapshot, not the historical run's as-of date, in plain words (AGE-3184)."""
     from .console_data_age import _ago, _when
 
+    # A key trusted when the records were updated may since have been withdrawn without any new approval or send,
+    # so "signature checked" on this page is history, never proof the key is trusted now.
+    since = ("It does not show whether this draft was approved or sent since. A signature checked then may no "
+             "longer be trusted now.")
     now = datetime.now(timezone.utc)
     try:
         stamp = datetime.fromisoformat(pin.exported_at.replace("Z", "+00:00"))
@@ -235,9 +242,8 @@ def export_note(pin):
         when = "%s (%s)" % (_when(stamp), _ago(now - stamp))
     except (ValueError, TypeError, AttributeError, OverflowError):
         return ("<p>When these records were last updated is not known, so this page may be out of date. "
-                "It does not show whether this draft was approved or sent since.</p>")
-    return ("<p>This page shows the records as of %s. It does not show whether this draft was approved or sent "
-            "since.</p>" % esc(when))
+                "%s</p>" % since)
+    return "<p>This page shows the records as of %s. %s</p>" % (esc(when), since)
 
 
 def recovery_note(marker):
