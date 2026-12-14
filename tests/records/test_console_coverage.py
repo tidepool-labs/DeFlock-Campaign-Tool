@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from campaign_tool.records import admin_panel as ap, console_page_coverage as page, console_runs_model as model
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_runs import fetch, make
 from tests.records.test_console_snapshot import Panel
 from tests.records.test_pipeline_health import NOW
@@ -70,6 +71,32 @@ class CoveragePage(unittest.TestCase):
         self.assertTrue(all(len(v) > 20 for v in block.values()))  # one plain sentence each
         self.assertEqual(rows(html)[0][1:7], ["scheduled", "13", "12", "4", "0", "7"])
         self.assertNotIn("unknown", html)
+
+    # AGE-3184: the visible page. Fails if a count, its change or "not known" is lost in the words, a mode or code shows
+    # outside Technical details, a test stand-in is not called out, or a change is shown across runs that cannot compare.
+    def test_visible_counts_read_in_plain_words(self):
+        html = self.show(cover(1, out=3, skipped=1, gap=1, portal=5), cover(2, out=4, skipped=1, gap=1, ocr=2, portal=5, kind="warn"))
+        self.assertEqual(banned_words(html), [])
+        self.assertEqual(html.count('class="task-primary"'), 1)
+        self.assertEqual(visible_text(html[html.index("<main"):]).strip(), (
+            "Coverage How many records the system has added, and how many are held back or still waiting. "
+            "Last update: Nov 1, 5:59 AM Worked, with a warning in adding new records. See what happened "
+            "Records added in all 4 Up 1 since the update before. Added in this update 4 Up 1 since the update before. "
+            "Held back with a known problem 1 Same as the update before. Waiting for text recognition 2 Up 2 since the "
+            "update before. Waiting at records portals 5 Same as the update before."))
+        for f in self.reports.glob("run_*"):
+            f.unlink()
+        shown = visible_text(self.show(cover(3, out=1), cover(4, out=2, kind="fail", stub=True)))
+        self.assertIn("This update used a test stand-in, so these counts are not real.", shown)
+        self.assertIn("Records added in all not known Added in this update not known Held back with a known problem not "
+                      "known Waiting for text recognition 0 Waiting at records portals 0", shown)
+        self.assertNotIn("the update before", shown)  # no change across a test stand-in
+        for f in self.reports.glob("run_*"):
+            f.unlink()
+        shown = visible_text(self.show(cover(5, out=1, stub=True), cover(6, out=2)))  # the stand-in is the older run
+        self.assertIn("Added in this update 2 Held back", shown)
+        self.assertNotIn("the update before", shown)
+        self.assertNotIn("test stand-in", shown)
 
     # Fails if a failed adoption stage's synthetic counts leak through, unknown shows as 0 or blank, or any change
     # mark appears on either side of an unknown.
@@ -162,6 +189,12 @@ class CoveragePage(unittest.TestCase):
             self.assertNotIn("<table", html)
             self.assertNotIn("Newest run", html)
             self.assertNotIn('/run?id=', html)
+            self.assertEqual(banned_words(html), [])
+        self.assertIn("This console does not show coverage.", visible_text(none))
+        self.assertIn("Coverage could not be read. This does not mean nothing was processed.", visible_text(missing))
+        self.assertNotIn("reports_missing", visible_text(missing))
+        self.assertIn("No finished updates yet.", visible_text(empty))
+        self.assertIn("No usable reports to show. 1 report could not be used and is not shown.", visible_text(rejected))
 
 
 class CoveragePages(Panel):
@@ -196,8 +229,10 @@ class CoveragePages(Panel):
             trend = re.findall(r"<table.*?</table>", html, re.S)[0]
             self.assertIn("Adopted: 4", latest(summary))
             self.assertEqual(rows(trend)[1][2], "2")
-            links = re.findall(r'href="(/run\?id=[^"]+)">([^<]+)</a>', summary)
-            self.assertEqual(links, [(newest_url, "Open newest run details")])
+            self.assertNotIn("/run?id=", summary)
+            task = html.split('<section class="task">', 1)[1].split("</section>", 1)[0]
+            links = re.findall(r'href="(/run\?id=[^"]+)">([^<]+)</a>', task)
+            self.assertEqual(links, [(newest_url, "See what happened")])
             self.assertEqual(re.findall(r'href="(/run\?id=[^"]+)"', trend), [newest_url, older_url])
             self.assertEqual(fetch(server, links[0][0])[0], 200)
             pages.append((summary, trend))

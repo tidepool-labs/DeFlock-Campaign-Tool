@@ -103,13 +103,15 @@ it tests. Keep the claim IDs out of the letter.
 **Plate-reader vendor.** Record each office's vendor once, from records we
 hold (its own or another custodian's, such as a payment or permit), for example
 ``- [VENDOR] `office` motorola-vigilant | Motorola Solutions (Vigilant) | R1 p.3``.
-Use `flock`, `motorola-vigilant`, `axon` or `other`, the name the letter
+Use `flock`, `motorola-vigilant` (its LEARN service counts too), `axon` or `other`, the name the letter
 uses, and held record locators joined by ` + `. An office that changed
 systems gets one line per vendor, and a letter may name any of them. If the records do not show
 the vendor, write ``- [VENDOR] `office` unknown | - | NO RECORDS`` as its only line.
 A letter that describes the cameras or their data must name the recorded
-vendor. Naming any other vendor, such as Flock for a Vigilant office or a name
-recorded only for another office, needs
+vendor. Naming any other vendor, such as Flock for a Vigilant office, a name
+recorded only for another office, or a system outside the list (Verkada,
+Genetec, Neology/PIPS, ELSAG, Rekor, OMNIQ, EPIC iO, Thomson Reuters CLEAR LPR) that no `other`
+line records for this office, needs
 changes and stops `draft-import` with `vendor_mismatch`. Without a valid line
 for the office, a letter that describes the system cannot clear.
 

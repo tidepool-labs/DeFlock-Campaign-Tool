@@ -30,11 +30,17 @@ def digest_tree(path):
 
 class AnalysisBridgeTests(unittest.TestCase):
     private, document, enroll = (_fs.FactSheetsTests.private, _fs.FactSheetsTests.document, _fs.FactSheetsTests.enroll)
+    TMP = None  # the packet fixture names the directory of an earlier build here, to put that build back on its own paths
 
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix="bridge-")
-        self.addCleanup(temp.cleanup)
-        self.tmp = Path(temp.name)
+        if self.TMP:
+            self.TMP.mkdir(mode=0o700)  # never an existing directory
+            self.addCleanup(shutil.rmtree, self.TMP)
+            self.tmp = self.TMP
+        else:
+            temp = tempfile.TemporaryDirectory(prefix="bridge-")
+            self.addCleanup(temp.cleanup)
+            self.tmp = Path(temp.name)
         self.project, self.root, self.method = self.tmp / "project", self.tmp / "root", self.tmp / "method"
         for name in " ".join(test_review.SCRIPTS.values()).split():
             test_review.write_stub(self.method, name)
