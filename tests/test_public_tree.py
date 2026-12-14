@@ -10,6 +10,15 @@ class PublicTreeTests(unittest.TestCase):
     def test_private_artifact_path_is_rejected(self):
         self.assertEqual(violations("private/message.eml", b"synthetic")[0][2], "private_path")
 
+    def test_request_tracker_and_its_proposal_are_rejected_anywhere(self):
+        for name in ("MASTER-REQUEST-TRACKER.csv", "MASTER-REQUEST-TRACKER.proposed.csv", "master-request-tracker.csv"):
+            for folder in ("", "data/slo-pilot/", "docs/examples/"):
+                with self.subTest(path=folder + name):
+                    self.assertEqual(violations(folder + name, b"request_id,agency\n"), [(folder + name, 0, "private_path")])
+        # the synthetic test fixture and prose that only names the file stay allowed
+        self.assertEqual(violations("tests/records/fixtures/tracker_proposal/proposed-tracker.csv", b"request_id\n"), [])
+        self.assertEqual(violations("docs/RECORDS-TRACKER-PROPOSAL.md", b"MASTER-REQUEST-TRACKER.proposed.csv\n"), [])
+
     def test_token_is_detected_without_echoing_value(self):
         token = b"ghp_" + b"a" * 36
         hits = violations("example.txt", b"line one\n" + token)
