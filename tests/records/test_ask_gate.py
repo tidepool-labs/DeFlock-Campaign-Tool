@@ -381,8 +381,14 @@ class Review(unittest.TestCase):
 
     def test_ambiguous_or_unaccounted_item_blocks(self):
         self.assertEqual(len(ledger.numbered("1. Please refer to item 7. Provide the related log.\n2. Calendar")), 2)
+        # A month-day date that ends a sentence is not an inline next item.
+        for value in ("5. Log\n6. The contract set identified on August 7. Please provide later amendments.",
+                      "1. Log\n2. Calendar from Dec 3. Plan", "1. Log\n2. Calendar since June 3) Plan"):
+            with self.subTest(value=value):
+                self.assertEqual(len(ledger.numbered(value)), 2)
         for value in ("1. Log\n1. Next", "1. Log\n3. Third", "1. First. 2. Next", "• 1. Item", "1. ",
-                      "1. First 2. Next", "1) First 2) Next", "1.First\n2.Second", "I. Log\nII. Amendment", "## 1. Plan"):
+                      "1. First 2. Next", "1) First 2) Next", "1.First\n2.Second", "I. Log\nII. Amendment", "## 1. Plan",
+                      "1. Log\n2. Calendar 3. Plan", "1. Log\n2. Calendar in 2026 3. Plan", "1. Log\n2. Mayor 3. Plan"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 ledger.numbered(value)
         self.row["body"] = BODY + "\n2. Inspection log"

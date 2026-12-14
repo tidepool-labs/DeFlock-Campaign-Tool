@@ -27,6 +27,8 @@ DENIED_NAMES = {
     "records-search.rsidx",  # tools/records_search.py private index: it holds record text
     "custody.md", "custody.json",  # tools/custody_report.py private artefacts: never in the public tree
     "historical-coverage.json", "historical-coverage-report.md",  # private reports: they hold record identity
+    # a project's request tracker and its proposed update: real requests, next steps and mail-store message ids
+    "master-request-tracker.csv", "master-request-tracker.proposed.csv",
 }  # compared against p.name.lower()
 
 
