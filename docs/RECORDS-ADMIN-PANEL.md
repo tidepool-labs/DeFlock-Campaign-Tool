@@ -617,7 +617,8 @@ latest INTENT always bounds the attempt that may have landed. If the INTENT cann
 `PROJECT_MISMATCH` (the entry's `source_project_id` is another project's) applies nothing and writes no
 receipt; a transient lock or I/O failure prints `DEFERRED` and is tried again at the next run. So does an approve the draft check still holds
 (`ask_review_required`, e.g. mail that arrived after G decided and is not yet classified): it appends nothing and lands only once the check passes
-for the exact revision G signed; after a later edit it is refused (`SIGNATURE_REFUSED` or `STALE_REVISION`), never applied. A damaged journal or receipt file exits 1 before anything is applied.
+for the exact revision G signed; after a later edit it is refused (`SIGNATURE_REFUSED` or `STALE_REVISION`), never applied. A phone tap keeps its
+validity window: a tap still held when its envelope expires is refused `REFUSED phone_expired` ("Tap again" on the Decisions page); only a typed signature or a reviewed-text click waits without a time limit. A damaged journal or receipt file exits 1 before anything is applied.
 
 `console-export` then writes `applied_journal_ids` (the `APPLIED` entries) and `apply_outcomes` (`{"outcome": code}`, plus `"refusal": code` when not
 applied) into `EXPORT.json`, so the panel's pending overlay clears or shows `not applied: <code>`. `run-records.sh` runs the apply just before the

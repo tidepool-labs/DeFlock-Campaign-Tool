@@ -37,7 +37,8 @@ STORE_FAULTS = {"queue_invalid", "queue_unwritable", "journal_invalid", "packets
                 "file_too_large", "project_invalid", "ocr_ledger_unreadable", "ocr_review_chain_broken"}
 # AGE-893: the draft check holding a letter (unclassified mail that arrived after G decided, a review not yet re-based) says
 # "not yet", not "no". The approve appends nothing and is tried again at the next run; it lands only when the check passes
-# for the exact revision G signed (a later edit refuses it). A letter still only reaches Drafts, never a send.
+# for the exact revision G signed (a later edit refuses it). A phone tap keeps its expiry: one still held when its envelope runs
+# out is refused phone_expired (G taps again); the expiry is never waived. A letter still only reaches Drafts, never a send.
 HELD = {"ask_review_required"}
 NOT_FINAL = TRANSIENT | STORE_FAULTS | HELD
 CODES = {"approval_unverified": "INVALID_TRANSITION", "stale_revision": "STALE_REVISION", "packet_stale": "STALE_REVISION", "approval_required": "SIGNATURE_REFUSED",
