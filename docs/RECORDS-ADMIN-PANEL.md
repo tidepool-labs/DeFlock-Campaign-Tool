@@ -615,7 +615,9 @@ revision, actor and recorded value) and receipts `APPLIED` instead of running it
 entry as normal; a retry that finds the target has moved on (a deferred attempt, then another organizer's change) writes a fresh INTENT with the new `base` first, so the
 latest INTENT always bounds the attempt that may have landed. If the INTENT cannot be written, nothing is mutated (`DEFERRED`).
 `PROJECT_MISMATCH` (the entry's `source_project_id` is another project's) applies nothing and writes no
-receipt; a transient lock or I/O failure prints `DEFERRED` and is tried again at the next run. A damaged journal or receipt file exits 1 before anything is applied.
+receipt; a transient lock or I/O failure prints `DEFERRED` and is tried again at the next run. So does an approve the draft check still holds
+(`ask_review_required`, e.g. mail that arrived after G decided and is not yet classified): it appends nothing and lands only once the check passes
+for the exact revision G signed; after a later edit it is refused (`SIGNATURE_REFUSED` or `STALE_REVISION`), never applied. A damaged journal or receipt file exits 1 before anything is applied.
 
 `console-export` then writes `applied_journal_ids` (the `APPLIED` entries) and `apply_outcomes` (`{"outcome": code}`, plus `"refusal": code` when not
 applied) into `EXPORT.json`, so the panel's pending overlay clears or shows `not applied: <code>`. `run-records.sh` runs the apply just before the
