@@ -90,7 +90,7 @@ class Decisions(Journal):
             if self.server is None:
                 self.up()
             page = self.get("/review?id=" + self.pending_id)
-            self.assertIn("Approval recorded but unverified", page)
+            self.assertIn("Your approval is saved, but its signature cannot be checked now", page)
             self.assertNotIn('id="approval-payload"', page)
             for route, fields in (("approve", {"signature": "signature"}), ("reject", {"reason": "no"})):
                 self.assertEqual(self.decide("/approvals/" + route, id=self.pending_id, **fields)[0], 409)
@@ -261,7 +261,12 @@ class Decisions(Journal):
         self.make_export(RUN3, set_manifest(applied_journal_ids=[first, second]))
         self.assertNotIn("pending apply", self.get("/review?id=" + self.pending_id))
         self.make_export(RUN4, set_manifest(applied_journal_ids=[first], apply_outcomes={second: {"refusal": "stale_revision"}}))
-        self.assertIn("not applied: stale_revision", self.get("/review?id=" + self.pending_id))
+        page = self.get("/review?id=" + self.pending_id)
+        self.assertIn("not applied: stale_revision", page)  # kept in Technical details
+        # AGE-3184: G reads the refusal in words; the saved note and its code stay in the closed box.
+        from tests.records.test_console_copy import visible_text
+        self.assertIn("Your last choice here could not be used. Technical details say why.", visible_text(page))
+        self.assertNotIn("stale_revision", visible_text(page))
 
     def test_pending_history_is_item_and_project_scoped_and_terminal_refusal_is_not_deferred(self):
         self.make_export()

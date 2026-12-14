@@ -77,7 +77,7 @@ class FullCycle(Apply):
         self.assertEqual({r["id"]: r["status"] for r in model["rows"]}[self.pending_id], "rejected")
         served = tree_state(self.root)
         page = self.get("/review?id=" + self.pending_id)
-        self.assertIn("Rejected: not ours", page)
+        self.assertIn("Turned down: not ours", page)
         self.assertNotIn("pending apply", page)
         self.assertEqual(tree_state(self.root), served)
         self.assertEqual(len(self.lines()), 1)  # the journal itself is never edited or truncated

@@ -120,8 +120,8 @@ class CopyImportTests(Base):
             self.assertNotIn(row["kind"], dt.NEXT_STEP_KINDS)
             for can_send in (False, True):
                 self.assertEqual(cr.approval_label(row, {"can_send": can_send}),
-                                 "Approve copy (draft-copy decision only; nothing is posted, sent or published)")
-                self.assertIn("draft-copy decision only", cr.approval_status(self.project, row, {"can_send": can_send}))
+                                 "Approve this copy. Nothing is posted, sent or published.")
+                self.assertIn("Approved. Nothing is posted, sent or published.", cr.approval_status(self.project, row, {"can_send": can_send}))
             with mock.patch.object(md, "_thread_for", side_effect=AssertionError("mail lookup")):
                 self.assertIsNone(mail_preview.preview(self.project, row)["to"])
             with self.assertRaises(ms.MailSendError) as error:
@@ -157,7 +157,7 @@ class CopyReviewTests(ServerCase):
         self.assertEqual(unescape(re.search(r'<textarea id="body"[^>]*>\n(.*?)</textarea>', page, re.S)[1]),
                          document_copy()["body"])
         for text in ("tracker-only", "missing-original", "not supplied", "<dt>Website</dt>", "prior_statement",
-                     "Approve copy (draft-copy decision only; nothing is posted, sent or published)"):
+                     "Approve this copy. Nothing is posted, sent or published."):
             self.assertIn(text, page)
         self.assertNotIn("Approve and send", page)
         self.http.send("GET", "/")
@@ -175,8 +175,8 @@ class CopyReviewTests(ServerCase):
         with mock.patch.object(md, "place", side_effect=AssertionError("placement")):
             self.assertEqual(self.post("approve", signature=sig)[0], 303)
         page = self.http.send("GET", path)[2]
-        self.assertIn("Approved copy; draft-copy decision only", page)
+        self.assertIn("Approved. Nothing is posted, sent or published.", page)
         self.assertNotIn('href="/send', page)
         self.assertEqual(cr.approval_label(self.draft_row, {"can_send": True}),
-                         "Approve copy (draft-copy decision only; nothing is posted, sent or published)")
-        self.assertIn("draft-copy decision only", cr.approval_status(self.project, self.row(), {"can_send": True}))
+                         "Approve this copy. Nothing is posted, sent or published.")
+        self.assertIn("Approved. Nothing is posted, sent or published.", cr.approval_status(self.project, self.row(), {"can_send": True}))

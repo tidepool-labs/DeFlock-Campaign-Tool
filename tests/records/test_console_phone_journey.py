@@ -54,6 +54,9 @@ def find_browser():
         return named if os.access(named, os.X_OK) else None
     return next(filter(None, map(shutil.which, BROWSERS)), None)
 
+# AGE-3184: a choice saved on the phone, as G reads it (the saved note itself is in Technical details).
+SAVED = "Your choice is saved. It takes effect after the next records update."
+
 
 class CdpError(Exception):
     pass
@@ -453,7 +456,7 @@ class PhoneJourney(Journal):
                                     value="Not our request: wrong agency", revision_seen=0)
         self.assertNotIn("choice", entry)
         self.assertEqual(self.phone.js("location.pathname + location.search"), "/review?id=" + self.reject_id)
-        self.assertIn("pending apply: reject", self.phone.text())
+        self.assertIn(SAVED, self.phone.text())
         self.fits("after reject")
         self.nothing_else_changed()
 
@@ -467,7 +470,7 @@ class PhoneJourney(Journal):
         entry = self.only_new_entry(0, action="edit", target_id=self.edit_id, route="/approvals/edit", value=new_text,
                                     revision_seen=0)
         self.assertNotIn("choice", entry)
-        self.assertIn("pending apply: edit", self.phone.text())
+        self.assertIn(SAVED, self.phone.text())
         self.fits("after edit")
         self.nothing_else_changed()
 
@@ -501,7 +504,7 @@ class PhoneJourney(Journal):
         entry = self.only_new_entry(len(before), action="approve", target_id=self.tie_id, route="/approvals/approve",
                                     value=SIGNATURE, revision_seen=0, choice="req-b")
         self.assertEqual(entry["choice"], "req-b")
-        self.assertIn("pending apply: approve", self.phone.text())
+        self.assertIn(SAVED, self.phone.text())
         self.fits("after tie")
         self.nothing_else_changed()
 
@@ -513,7 +516,7 @@ class PhoneJourney(Journal):
         entry = self.only_new_entry(len(before), action="approve", target_id=self.approve_id, route="/approvals/approve",
                                     value=SIGNATURE, revision_seen=0)
         self.assertNotIn("choice", entry)
-        self.assertIn("pending apply: approve", self.phone.text())
+        self.assertIn(SAVED, self.phone.text())
         self.fits("after approve")
         self.nothing_else_changed()
 
