@@ -128,7 +128,8 @@ class Outstanding(unittest.TestCase):
             self.assertEqual(len(re.findall(r'<details id="request-\d" open>', page)), 1)
             opened = page.split('<details id="%s" open>' % fragment, 1)[1].split('<details id="request-', 1)[0]
             self.assertTrue(opened.startswith("<summary>Request %s" % number))
-            self.assertIn("Reference %s</p>" % reference, opened)
+            # AGE-3184 #2301: the reference sits in this request's own folded box, with its ledger alias.
+            self.assertIn("Request reference %s / L-%s</p>" % (reference, reference), opened)
             self.assertIn(item, block)
         status, page = get("/agency?agency=tracker%3Abeta%20sheriff%20%2F%20coroner&request=L-R-4")  # ledger alias
         self.assertIn('<details id="request-3" open>', page)

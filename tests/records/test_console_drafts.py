@@ -9,6 +9,7 @@ from campaign_tool.records import admin_panel as ap, approval_queue as aq, conso
 from campaign_tool.records import ask_ledger, console_oversight, console_page_approve
 from campaign_tool.records.console_home import PLAIN_KINDS
 from tests.records.test_admin_panel import AS_OF, Http
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import Panel, RUN3, RUN4
 
@@ -63,8 +64,17 @@ def synthetic():
 
 
 def table(page):
-    return [[unescape(re.sub(r"<[^>]+>", "", c)) for c in re.findall(r"<td>(.*?)</td>", row)]
-            for row in re.findall(r"<tr>(.*?)</tr>", page.split("<tbody>")[-1])]
+    """[state code, what, agency, state in words, last changed, written, link] for each listed draft."""
+    block = re.search(r'<ul class="drafts">(.*?)</ul>', page, re.S)
+    return [[unescape(c) for c in (state, what, name, word, changed, made, href)]
+            for state, href, what, name, word, changed, made in re.findall(
+                r'<li data-state="([^"]*)"><a href="([^"]*)">(.*?)</a><span>(.*?) · (.*?)</span>'
+                r'<span>Last changed (.*?) · written (.*?)</span></li>', block[1] if block else "")]
+
+
+def requests(page):
+    """Request references of the listed drafts, in list order, from the Technical details box."""
+    return [unescape(r) for r in re.findall(r"<li>[^<]*: request ([^<]*), version \d+</li>", page)]
 
 
 class DraftHistory(unittest.TestCase):
@@ -107,25 +117,50 @@ class DraftHistory(unittest.TestCase):
         listed = table(page)
         self.assertEqual(len(listed), len(rows))
         self.assertEqual({r[0] for r in listed}, set(drafts.STATES))
-        self.assertEqual(listed[0][:8], ["pending", PLAIN_KINDS.get(rows[0]["kind"], rows[0]["kind"]), "alpha-pd", "req-0",
-                                         "2026-06-30 00:05 PDT", "2026-07-01 12:30 PDT", "0", "Review"])
-        self.assertEqual([r[5] for r in listed[1:]], sorted((r[5] for r in listed[1:]), reverse=True))  # newest change first
-        self.assertEqual(listed[1][5][-3:], "PST")
-        by_request = {r[3]: r for r in listed}
-        for row in rows:
-            self.assertEqual(by_request[row["request_id"]][1], PLAIN_KINDS.get(row["kind"], row["kind"]))
+        self.assertEqual(listed[0], ["pending", PLAIN_KINDS.get(rows[0]["kind"], rows[0]["kind"]), "Alpha pd", "Not decided",
+                                     "Jul 1, 2026, 12:30 pm", "Jun 30, 2026, 12:05 am", "/review?id=" + rows[0]["id"]])
+        # Newest change first: row 0 (July), then the January rows from the latest second down.
+        self.assertEqual([r[6] for r in listed], ["/review?id=" + r["id"] for r in [rows[0]] + rows[:0:-1]])
+        self.assertEqual(listed[1][4], "Jan 2, 2026, 2:00 am")  # 10:00 UTC in winter is 2:00 am Pacific
+        self.assertEqual(requests(page), [r["request_id"] for r in [rows[0]] + rows[:0:-1]])
+        for row, shown in zip([rows[0]] + rows[:0:-1], listed):
+            self.assertEqual(shown[1], drafts._what(row["kind"]))
+            self.assertNotIn(row["kind"], shown[1])  # never the raw code, even for a kind without a plain name
             self.assertIn('href="/review?id=%s"' % row["id"], page)
         self.assertIn("All %d: " % len(rows), page)
         for state in drafts.STATES:
-            self.assertIn(">%s %d</a>" % (state, sum(r["status"] == state for r in rows)), page)
+            self.assertIn(">%s %d</a>" % (drafts.STATE_WORDS[state], sum(r["status"] == state for r in rows)), page)
         for text in (PRIVATE, "SECRET", "<form", "<button", "/approvals/", "/send"):
             self.assertNotIn(text, page)
         self.assertIn("/review?id=a%2Fb%20c", get(Source([{**rows[0], "id": "a/b c"}]))[1])  # the id is encoded
         status, page = get(Source([{**rows[0], "updated_at": "bad"}, {**rows[1], "id": "0" * 63 + "9"}]))
-        self.assertEqual([r[5] for r in table(page)], ["2026-01-02 02:00 PST", "unknown"])  # unknown time sorts last
-        # Contract: a reader-accepted timestamp outside Pacific range (year 0001) shows "unknown", never a 500.
+        self.assertEqual([r[4] for r in table(page)], ["Jan 2, 2026, 2:00 am", "not known"])  # unknown time sorts last
+        # Contract: a reader-accepted timestamp outside Pacific range (year 0001) shows "not known", never a 500.
         status, page = get(Source([{**rows[0], "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"}]))
-        self.assertEqual((status, table(page)[0][4:6]), (200, ["unknown", "unknown"]))
+        self.assertEqual((status, table(page)[0][4:6]), (200, ["not known", "not known"]))
+
+    def test_drafts_page_speaks_plain_words_with_one_main_button(self):
+        # Contract (AGE-3184, G 12-12): outside Technical details the page shows no raw state, kind code, request
+        # reference, version number or time zone code, and its one button lists the drafts not decided yet.
+        # Bug caught: the old table printed "pending", "message_link", "req-0", "Revision" and "PST" to G.
+        rows = synthetic()
+        pending = sum(r["status"] == "pending" for r in rows)
+        for path in ("/drafts", "/drafts?state=pending", "/drafts?kind=message_link", "/drafts?agency=beta-sheriff&state=sent"):
+            with self.subTest(path=path):
+                status, page = get(Source(rows), path)
+                self.assertEqual((status, banned_words(page)), (200, []))
+                self.assertNotIn("req-", visible_text(page))
+                self.assertNotIn("PST", visible_text(page))
+                self.assertIn("<h2>%d drafts not decided yet</h2>" % pending, page)
+                self.assertEqual(page.count('class="task-primary"'), 0 if path == "/drafts?state=pending" else 1)
+        self.assertIn('<a class="task-primary" href="/drafts?state=pending">Show the ones not decided</a>', get(Source(rows))[1])
+        sent_beta = sum(r["status"] == "sent" and r["agency_id"] == "beta-sheriff" for r in rows)
+        self.assertIn("Showing %d: Sent, Beta sheriff. " % sent_beta, get(Source(rows), "/drafts?agency=beta-sheriff&state=sent")[1])
+        decided = [dict(r, status="approved") for r in rows]
+        self.assertIn("<h2>Every draft is decided</h2>", get(Source(decided))[1])
+        self.assertNotIn('class="task-primary"', get(Source(decided))[1])
+        for source in (Source([]), Source(error=OSError("x"))):
+            self.assertEqual(banned_words(get(source)[1]), [])
 
     def test_filters_intersect_and_unknown_or_duplicate_values_are_refused(self):
         # Contract: one each of state/agency/kind, intersecting; anything else is a 400, not an empty list.
@@ -134,9 +169,9 @@ class DraftHistory(unittest.TestCase):
         want = [r for r in rows if r["status"] == "approved" and r["agency_id"] == "beta-sheriff"]
         self.assertTrue(want)
         page = get(source, "/drafts?state=approved&agency=beta-sheriff")[1]
-        self.assertEqual({r[3] for r in table(page)}, {r["request_id"] for r in want})
+        self.assertEqual(set(requests(page)), {r["request_id"] for r in want})
         kind = want[0]["kind"]
-        self.assertEqual([r[3] for r in table(get(source, "/drafts?kind=" + kind)[1])], [want[0]["request_id"]])
+        self.assertEqual(requests(get(source, "/drafts?kind=" + kind)[1]), [want[0]["request_id"]])
         self.assertEqual(len(table(get(source, "/drafts?state=sent")[1])), sum(r["status"] == "sent" for r in rows))
         self.assertIn("No drafts match this filter.", get(source, "/drafts?state=pending&kind=" + kind)[1])
         self.assertIn("All %d" % len(rows), get(source, "/drafts?state=pending&kind=" + kind)[1])  # counts ignore filters
@@ -168,16 +203,16 @@ class DraftHistory(unittest.TestCase):
 
         _, page = get(source)
         # Labels distinguish draft purposes; without a selection, links must not emit blank query parameters.
-        self.assertIn("Filter by kind:", page)
+        self.assertIn("Show one kind of letter</summary>", page)
         self.assertEqual(links(page)["Reply about fees"], "/drafts?kind=fee-reply")
         self.assertEqual(links(page)["First request"], "/drafts?kind=first-request")
 
         _, page = get(source, "/drafts?" + urlencode({"agency": agency, "state": "approved", "kind": "first-request"}))
         status, page = get(source, links(page)["Reply about fees"])
-        self.assertEqual((status, [r[3] for r in table(page)]), (200, ["fee-approved"]))
+        self.assertEqual((status, requests(page)), (200, ["fee-approved"]))
         pending_count = sum(r["status"] == "pending" for r in rows)
-        status, page = get(source, links(page)[f"pending {pending_count}"])
-        self.assertEqual((status, [r[3] for r in table(page)]), (200, ["fee-pending"]))
+        status, page = get(source, links(page)[f"Not decided {pending_count}"])
+        self.assertEqual((status, requests(page)), (200, ["fee-pending"]))
         # Reset must clear all three dimensions rather than returning another filtered view.
         status, reset = get(source, links(page)["Show all"])
         self.assertEqual((status, table(reset)), (200, table(get(source)[1])))
@@ -186,7 +221,7 @@ class DraftHistory(unittest.TestCase):
         # Contract: a phone user picks a kind by its visible words, so no two kind links may share a label.
         # Bug caught: appeal-denial and followup-playbook both read "Reply to a refusal" via PLAIN_KINDS.
         _, page = get(Source(synthetic()))
-        block = page.split("Filter by kind:")[1].split("</p>")[0]
+        block = page.split("Show one kind of letter</summary>")[1].split("</p>")[0]
         found = [(unescape(label), unescape(href)) for href, label in re.findall(r'<a href="([^"]+)">([^<]+)</a>', block)]
         labels = [label for label, _ in found]
         self.assertEqual(len(labels), len(set(labels)), labels)
@@ -204,6 +239,7 @@ class DraftHistory(unittest.TestCase):
                 status, page = get(source)
                 self.assertEqual(status, 200)
                 self.assertIn("Drafts: unavailable.", page)
+                self.assertIn("The draft list could not be read. This does not mean there are none.", page)
                 self.assertIn(drafts.esc(drafts.console_layout.reason(code)), page)
                 for text in ("No drafts", "<table", "All ", 'href="/drafts?'):
                     self.assertNotIn(text, page)
@@ -218,7 +254,7 @@ class DraftHistory(unittest.TestCase):
         status, filtered = get(empty, unescape(link[1]))
         self.assertEqual(status, 200)
         for page in (page, filtered):
-            self.assertIn("No drafts in the approval queue.", page)
+            self.assertIn("<h2>No drafts yet</h2>", page)
 
 
 class DraftHistoryServed(Panel):
