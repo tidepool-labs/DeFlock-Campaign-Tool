@@ -200,6 +200,39 @@ class PhoneTap(Apply):
         self.assertEqual((row["status"], row["approved_by"]), ("approved", self.phone.principal))
         self.assertEqual(console_page_decisions.ACTIONS["phone_approve"][0], "Approve draft (phone)")
 
+    # AGE-893 (#2371 RETURN): a tap the draft check holds waits; it never outlives its envelope. Inside the window it lands
+    # once the check clears; past the expiry it is refused (phone_expired, "Tap again" on the Decisions page), never applied.
+    def test_a_held_tap_waits_inside_its_window_and_is_refused_after_it(self):
+        self.make_export()
+        self.up()
+        envelope, _ = self.offered("/review?id=" + self.pending_id)
+        self.assertEqual(self.decide(ROUTE, id=self.pending_id, expected_revision="0", **self.phone.tap(envelope))[0], 200)
+        expires = phone_approval.parse_envelope(envelope)["expires"]
+        held = aq.ApprovalQueueError("ask_review_required")
+        real, clock = phone_approval.verify_tap, [expires - 60]
+
+        def at_clock(tap, decision, payload, now=None):  # the apply's clock, read when the queue verifies the tap
+            return real(tap, decision, payload, now=clock[0])
+        with mock.patch("campaign_tool.records.ask_gate.require_clear", side_effect=held), \
+                mock.patch.object(phone_approval, "verify_tap", at_clock):
+            self.assertEqual(self.apply(), ["DEFERRED"])
+            self.assertEqual(self.row(self.pending_id)["status"], "pending")
+            clock[0] = expires + 1
+            self.assertEqual(self.apply(), ["REFUSED phone_expired"])
+        self.assertEqual(self.apply(), ["ALREADY"])  # final: the check clearing later does not revive it
+        self.assertEqual(self.row(self.pending_id)["status"], "pending")
+        self.assertIn("Tap again", console_page_decisions.REFUSALS["REFUSED phone_expired"])
+
+    def test_a_held_tap_lands_when_the_check_clears_inside_its_window(self):
+        self.make_export()
+        self.up()
+        envelope, _ = self.offered("/review?id=" + self.pending_id)
+        self.assertEqual(self.decide(ROUTE, id=self.pending_id, expected_revision="0", **self.phone.tap(envelope))[0], 200)
+        with mock.patch("campaign_tool.records.ask_gate.require_clear", side_effect=aq.ApprovalQueueError("ask_review_required")):
+            self.assertEqual(self.apply(), ["DEFERRED"])
+        self.assertEqual(self.apply(), ["APPLIED"])
+        self.assertEqual(self.row(self.pending_id)["status"], "approved")
+
     # Bug caught: a tap accepted for another row, an older revision, outside its window, with a used nonce, without the
     # CSRF token or without an assertion; or a refusal that still journals something.
     def test_refused_taps_journal_nothing(self):

@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, ask_gate as gate, ask_ledger as ledger
-from campaign_tool.records import case_builder, console_export, console_snapshot
+from campaign_tool.records import case_builder, console_apply, console_export, console_snapshot
 from campaign_tool.records.console_page_asks import assessment, panel
 from tests.approval_signing import Signer
 from tests.records import test_ask_ledger as fixture
@@ -1205,5 +1205,27 @@ class CurrentSource(Apply):
         source.sync["messages"] += 1
         source.sync["folders"][1]["messages"] += 1
         source.save()
-        self.assertEqual(self.apply(), ["REFUSED ask_review_required"])
+        self.assertEqual(self.apply(), ["DEFERRED"])  # AGE-893: held, not refused, and nothing appended
+        self.assertEqual(self.row(self.pending_id)["status"], "pending")
+        self.assertEqual(console_apply.receipts(self.live), {})
+        self.assertEqual(self.apply(), ["DEFERRED"])  # still held: still nothing
+        self.assertEqual(self.row(self.pending_id)["status"], "pending")
+        source.catalog["mail"]["e" * 64] = []  # the custodian classifies it (a non-case message)
+        source.save()
+        self.assertEqual(self.apply(), ["APPLIED"])  # G's own decision lands once the check passes
+        self.assertEqual(self.row(self.pending_id)["status"], "approved")
+
+    def test_a_held_approve_never_lands_on_changed_text(self):
+        """AGE-893: a deferred approve is bound to the text G signed; after an edit it is refused, never applied."""
+        self._review()
+        source = self.source
+        source.receipts.append(dict(source.receipts[-1], uid=12, sha256="e" * 64))
+        source.sync["messages"] += 1
+        source.sync["folders"][1]["messages"] += 1
+        source.save()
+        self.assertEqual(self.apply(), ["DEFERRED"])
+        aq.edit(self.live, self.pending_id, "other", "A changed letter.", expected_revision=0)
+        source.catalog["mail"]["e" * 64] = []
+        source.save()
+        self.assertEqual(self.apply(), ["SIGNATURE_REFUSED"])
         self.assertEqual(self.row(self.pending_id)["status"], "pending")

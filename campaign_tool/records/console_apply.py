@@ -6,7 +6,8 @@ the packet writer or the public-updates oversight writer. Those functions still 
 revisions on the live project; one ``delegated_tie_batch`` entry instead files the first message ties of one batch G approved
 in one message (AGE-2432, ``approval_queue.delegate_ties``), never anything outbound. Every final outcome is receipted in
 ``P/approvals/decisions-applied.jsonl`` (0600, append-only);
-a refused entry is never retried. An unreadable store is not a refusal: its entries are deferred (unreceipted) and tried again.
+a refused entry is never retried. An unreadable store or a draft check still holding the letter is not a refusal: its entries
+are deferred (unreceipted) and tried again.
 No key, verifier, switch or send is added here, and nothing is placed in a mailbox.
 """
 import argparse
@@ -34,7 +35,12 @@ TRANSIENT = {"approval_unavailable", "queue_busy", "queue_io", "queue_unsynced",
 # nothing about the decision itself: the entry is deferred like a transient fault, never receipted as a final refusal.
 STORE_FAULTS = {"queue_invalid", "queue_unwritable", "journal_invalid", "packets_unavailable", "switch_unavailable", "file_invalid",
                 "file_too_large", "project_invalid", "ocr_ledger_unreadable", "ocr_review_chain_broken"}
-NOT_FINAL = TRANSIENT | STORE_FAULTS
+# AGE-893: the draft check holding a letter (unclassified mail that arrived after G decided, a review not yet re-based) says
+# "not yet", not "no". The approve appends nothing and is tried again at the next run; it lands only when the check passes
+# for the exact revision G signed (a later edit refuses it). A phone tap keeps its expiry: one still held when its envelope runs
+# out is refused phone_expired (G taps again); the expiry is never waived. A letter still only reaches Drafts, never a send.
+HELD = {"ask_review_required"}
+NOT_FINAL = TRANSIENT | STORE_FAULTS | HELD
 CODES = {"approval_unverified": "INVALID_TRANSITION", "stale_revision": "STALE_REVISION", "packet_stale": "STALE_REVISION", "approval_required": "SIGNATURE_REFUSED",
          "invalid_transition": "INVALID_TRANSITION", "packet_not_open": "INVALID_TRANSITION"}
 
