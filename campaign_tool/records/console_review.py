@@ -1,7 +1,7 @@
 """One draft's editor; decisions reuse the existing signed approval POSTs."""
 import urllib.parse
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from . import approval_queue, console_followups, console_journal, console_layout, console_phone, console_snapshot, draft_templates, mail_drafts, mail_preview, mail_send
@@ -354,10 +354,26 @@ def candidate_url(ident, choice):
     return "/review?id=%s&choice=%s" % (urllib.parse.quote(ident), urllib.parse.quote(choice, safe=""))
 
 
-TIE_VERDICTS = {"ONE_CANDIDATE": "One possible request", "SEVERAL": "Several possible requests", "NONE": "No possible request"}
+# AGE-3184 (G 12-12, plain words): a message we could not match to a request. The person picks the request it answers,
+# or says it is not a reply. The codes (message fingerprint, request and agency keys, the signed choice line) stay
+# exactly as they are in the signed text and in a closed Technical details box.
+TIE_VERDICTS = {"ONE_CANDIDATE": "It may answer one request.", "SEVERAL": "It may answer one of several requests.",
+                "NONE": "We could not match it to any request."}
 SENDER_KINDS = {"agency_portal": "one agency's records portal", "records_portal": "a records portal several agencies share",
-                "agency_mail": "an agency contact address from the request tracker", "own_mailbox": "our own mailbox",
-                "other": "not an agency or portal we know", "unknown": "unknown"}
+                "agency_mail": "an agency address we have on file", "own_mailbox": "our own mailbox",
+                "other": "not an agency or portal we know", "unknown": "a sender we could not identify"}
+LINK_TITLE = "Which request does this message answer?"
+RELINK_TITLE = "Is this message under the right request?"
+# One full-width row per request, so the choice is one big tap (G: big obvious buttons).
+LINK_STYLE = """
+ul.request-choices{list-style:none;padding:0;margin:.5rem 0}ul.request-choices li{margin:.5rem 0}
+ul.request-choices a.request-choice{display:flex;width:100%;min-height:52px;padding:.5rem .9rem;border:2px solid var(--ink);
+    border-radius:.6rem;background:var(--card);color:var(--ink);font-weight:650;text-decoration:none}
+ul.request-choices a.request-choice:hover{background:var(--mint)}
+form label[for=reason]{display:block;margin:.5rem 0 .25rem}form input#reason{width:100%}
+"""
+LINK_STATUS = {"pending": "Waiting for you.", "approved": "Done. You chose its request.",
+               "rejected": "Done. You said it is not a reply"}
 
 
 def tie_evidence(source, row):
@@ -382,58 +398,154 @@ def offered(row, candidate):
     return line == f"choice: {request_id} (agency {agency_id})"
 
 
-def render_tie_evidence(row, evidence):
-    """Read-only hints beside the choice (C2): the verdict, the sender kind, the message date and each possible request.
-    Nothing here is a tie or offers one; the person still chooses and signs."""
-    out = ['<section id="tie-evidence"><h2>Evidence (sender and date only)</h2>']
+def request_names(project, run_id):
+    """{(agency key, request id): (agency name or None, day the request was first sent or None)} from this run's request
+    timeline, so a choice reads "Caltrans District 5, request sent Nov 5, 2026". {} when it cannot be read: the choices
+    still work, each named by its agency key in words."""
+    from . import console_board as cb
+    try:
+        rows = cb._requests(cb.load(project, run_id))
+    except Exception:  # names only help the reader; a missing or damaged run never takes the decision page down
+        return {}
+    found = {}
+    for r in rows if isinstance(rows, list) else []:
+        if not isinstance(r, dict):
+            continue
+        name = cb.agency_title(r.get("agency"), r.get("agency_key"))
+        try:
+            sent = cb._sent(r)
+        except (KeyError, TypeError, AttributeError, ValueError):
+            sent = None
+        for request in (r.get("request_id"), r.get("ledger_request_id")):
+            if request:
+                found.setdefault((r.get("agency_key"), request), (None if name == "Agency requests" else name, sent))
+    return found
+
+
+def _day(value):
+    """"Nov 5, 2026" for an ISO day; None when there is none."""
+    try:
+        day = date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+    return "%s %d, %d" % (day.strftime("%b"), day.day, day.year)
+
+
+def _pair(c):
+    return (c.get("agency_id"), c.get("request_id")) if isinstance(c, dict) else (None, None)
+
+
+def _shown_sent(pair, names, submitted):
+    """The ISO day a choice shows as sent: the run's request timeline first, then the message check's own date."""
+    sent = (names or {}).get(pair, (None, None))[1] or submitted
+    return str(sent)[:10] if sent else None
+
+
+def choice_labels(row, evidence=None, names=None):
+    """{(agency key, request id): words} for every request this page names: the agency's name (or its key in words) and the
+    day the request was sent. Two requests that would read the same get "choice 1", "choice 2"."""
+    names = names or {}
+    hinted = [c for c in (evidence.get("candidates") or [] if isinstance(evidence, dict) else []) if isinstance(c, dict)]
+    dates = {_pair(c): c.get("submitted_date") for c in hinted}
+    replaces = row["evidence"].get("replaces") if row["evidence"].get("supersedes") else None
+    pairs = []
+    for c in ([replaces] + list(row["evidence"].get("candidates") or []) + list(row["evidence"].get("any_request") or [])
+              + hinted):
+        if _pair(c) != (None, None) and _pair(c) not in pairs:
+            pairs.append(_pair(c))
+    labels = {}
+    for pair in pairs:
+        name, sent = names.get(pair, (None, None))
+        agency = name or console_layout.words(pair[0]) or "Agency not known"
+        sent = _day(_shown_sent(pair, names, dates.get(pair)) or "")
+        labels[pair] = "%s, request sent %s" % (agency, sent) if sent else "%s, request with no sent date" % agency
+    counts = {}
+    for label in labels.values():
+        counts[label] = counts.get(label, 0) + 1
+    seen = {}
+    for pair, label in labels.items():
+        if counts[label] > 1:
+            seen[label] = seen.get(label, 0) + 1
+            labels[pair] = "%s (choice %d)" % (label, seen[label])
+    return labels
+
+
+def _plural(n, one, many):
+    return "%d %s" % (n, one if n == 1 else many)
+
+
+def render_tie_evidence(row, evidence, labels=None, names=None):
+    """Read-only hints beside the choice (C2): what the computer found, who sent it and when, and each possible request.
+    Nothing here makes a choice or offers one; the person still chooses and signs. "Sent before this message came in"
+    is the message check's finding about its own sent date: it is said only when that is the date shown."""
+    labels = labels if labels is not None else choice_labels(row, evidence, names)
+    out = ['<section id="tie-evidence"><h2>What we know about this message</h2>']
     if not isinstance(evidence, dict) or evidence.get("verdict") not in TIE_VERDICTS:
-        out.append("<p>Evidence is not available for this message. Refresh the export to see it.</p></section>")
+        out.append("<p>We cannot show what we know about this message yet. It comes with the next records update. You "
+                   "can still choose below.</p></section>")
         return "".join(out)
     verdict = TIE_VERDICTS[evidence["verdict"]]
     if evidence.get("not_a_response_candidate"):
-        verdict += " - probably not a reply to a request"
+        verdict += " It is probably not a reply to a request."
     out.append('<p id="tie-verdict"><strong>%s</strong></p><ul>' % esc(verdict))
-    out.append("<li>Sender: %s (%s)</li>" % (esc(evidence.get("sender_domain") or "unknown"),
-                                             esc(SENDER_KINDS.get(evidence.get("sender_kind"), "unknown"))))
-    out.append("<li>Message date: %s</li>" % esc(evidence.get("received_date") or "unknown"))
+    out.append("<li>From: %s, %s</li>" % (esc(evidence.get("sender_domain") or "an address we do not know"),
+                                          esc(SENDER_KINDS.get(evidence.get("sender_kind"), SENDER_KINDS["unknown"]))))
+    received = evidence.get("received_date")
+    out.append("<li>Came in: %s</li>" % esc(_day(received) or received or "date not known"))
     later = evidence.get("later_requests_excluded")
     if isinstance(later, int) and later > 0:
-        out.append("<li>%d later request(s) left out: submitted after this message</li>" % later)
+        out.append("<li>We left out %s sent after it came in.</li>" % _plural(later, "request", "requests"))
     missing = evidence.get("contact_agencies_not_in_ledger")
     if isinstance(missing, int) and missing > 0:
-        out.append("<li>The sender matches %d agency contact(s) whose requests are not in the records ledger yet</li>" % missing)
+        out.append("<li>The sender is an address we have on file for %s with no request in our records yet.</li>"
+                   % _plural(missing, "agency", "agencies"))
     out.append("</ul>")
     candidates = [c for c in evidence.get("candidates") or [] if isinstance(c, dict)]
     if candidates:
         out.append('<ul class="tie-candidates">')
         for c in candidates:
-            when = ("submitted %s, on or before the message date" % c["submitted_date"] if c.get("dated_after_request")
-                    else "submitted %s" % (c.get("submitted_date") or "date unknown"))
-            note = "" if offered(row, c) else "; not offered for signing in this decision"
-            out.append("<li>%s (agency %s): %s%s</li>" % (esc(c.get("request_id") or "unknown"), esc(c.get("agency_id") or "unknown"),
-                                                       esc(when), esc(note)))
+            line = labels.get(_pair(c)) or "A request we cannot name"
+            if c.get("dated_after_request"):
+                checked = str(c.get("submitted_date") or "")[:10] or None
+                shown = _shown_sent(_pair(c), names, checked)
+                if shown == checked:
+                    line += ". Sent before this message came in"
+                else:  # the timeline's day is shown; the check compared another day, so it proves nothing here
+                    line += (". Our records give two sent dates for it, %s and %s, so we cannot tell if it was sent "
+                             "before this message came in" % (_day(shown) or shown, _day(checked) or checked))
+            if not offered(row, c):
+                line += ". You cannot choose it here"
+            out.append("<li>%s.</li>" % esc(line))
         out.append("</ul>")
-    out.append("<p>These are hints, not a decision. Nothing is tied until you choose a request and sign.</p></section>")
+    out.append("<p>These are hints. Nothing changes until you choose a request and sign.</p></section>")
     return "".join(out)
 
 
-def render_link(row, token, payload, refusal=None, *, read_only=False, choice=None, withheld=False, phone="", evidence=None):
-    """A message_link row, two steps. Step 1 lists the candidates (links, no signable text). Step 2 (``choice`` selected,
-    ``payload`` the exact text for that one candidate) shows the bound ``choice:`` line and the payload, and an approve form
-    carrying that choice. A selection whose exported payload is missing (``withheld``) offers rejection only."""
+def render_link(row, token, payload, refusal=None, *, read_only=False, choice=None, withheld=False, phone="", evidence=None,
+                names=None):
+    """A message_link row, two steps. Step 1 lists the possible requests (links, no signable text). Step 2 (``choice``
+    selected, ``payload`` the exact text for that one request) folds that text in a "Text to sign" box above an approve
+    form carrying that choice. A selection whose payload is missing (``withheld``) offers "Not a reply" only."""
     from . import admin_panel as ap
 
     pending = row["status"] == "pending"
-    replaces = row["evidence"].get("replaces") if row["evidence"].get("supersedes") else None  # a "This tie is wrong" replacement
-    title = "Replace the tie for this message" if isinstance(replaces, dict) else "Tie this message to a request"
-    out = ["<h1>%s</h1>" % esc(title), "<p role=\"status\">%s</p>" % esc(
-        "Pending" if pending else row["status"].capitalize() + (": " + str(row.get("reason") or "") if row.get("reason") else ""))
-           + pending_note(row),
-           "<pre>%s</pre>" % esc(row["body"])]
+    replaces = row["evidence"].get("replaces") if row["evidence"].get("supersedes") else None  # a "Wrong request" fix
+    labels = choice_labels(row, evidence, names)
+    title = RELINK_TITLE if isinstance(replaces, dict) else LINK_TITLE
+    status = LINK_STATUS.get(row["status"], console_layout.words(row["status"]) + ".")
+    if row.get("reason"):
+        status = "%s: %s" % (status.rstrip("."), row["reason"])
+    out = ["<h1>%s</h1>" % esc(title), "<p role=\"status\">%s</p>" % esc(status) + pending_note(row)]
+    if isinstance(evidence, dict) and evidence.get("verdict") in TIE_VERDICTS:
+        came = _day(evidence.get("received_date"))
+        out.append("<p>A message from %s came in%s.</p>" % (
+            esc(evidence.get("sender_domain") or "an address we do not know"), esc(" on " + came if came else "")))
+    elif not isinstance(replaces, dict):
+        out.append("<p>A message came in that we could not match to a request.</p>")
     if isinstance(replaces, dict):
-        out.append("<p>Currently tied to request <strong>%s</strong> (agency %s). Approving another request replaces that tie from "
-                   "the next run on; the earlier line and the evidence are kept, and nothing is sent.</p>" % (
-                       esc(replaces.get("request_id")), esc(replaces.get("agency_id"))))
+        out.append("<p>It is under <strong>%s</strong> now. If you choose another request, that one takes its place from "
+                   "the next records update. We keep the old choice and its reasons. Nothing is sent.</p>"
+                   % esc(labels.get(_pair(replaces)) or "a request we cannot name"))
     message, field_name, typed = refusal or (None, None, None)
     if message:
         out.append('<p role="alert" class="diag">%s. Nothing was saved or decided.</p>' % esc(message.rstrip(".")))
@@ -441,46 +553,70 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
     open_choices = (row["evidence"].get("any_request") or [] if pending and not candidates and not isinstance(replaces, dict)
                     else [])
     if pending:
-        out.append(render_tie_evidence(row, evidence))
+        out.append(render_tie_evidence(row, evidence, labels, names))
         out.append("<h2>Approve</h2>")
         if payload is None:
             if withheld:
                 out.append('<p role="alert" class="diag">%s</p>' % esc(
-                    "This export has no signing text for that request. Refresh the export before approving a tie."))
+                    "The words to sign for that request are not ready yet. They come with the next records update. "
+                    "You can still say it is not a reply."))
             if open_choices:
-                out.append('<p id="open-choice">Nothing links this item to a request. Choose one only if you know it from '
-                           "the item itself; otherwise press Not a response.</p>")
-            out.append("<p>Choose the request this message answers. The text to sign is shown for one request at a time.</p><ul>")
-            out.extend('<li><a class="request-choice" href="%s">%s (agency %s)</a></li>' % (
-                esc(candidate_url(row["id"], c["request_id"])), esc(c["request_id"]), esc(c["agency_id"]))
-                for c in candidates or open_choices if isinstance(c, dict) and "request_id" in c and "agency_id" in c)
-            out.append("</ul>")
+                out.append('<p id="open-choice">Nothing links this message to a request. Choose one only if the message '
+                           "itself tells you which. If it does not, press Not a reply.</p>")
+            links = ['<li><a class="request-choice" href="%s">%s</a></li>' % (
+                esc(candidate_url(row["id"], c["request_id"])), esc(labels.get(_pair(c)) or "A request we cannot name"))
+                for c in candidates or open_choices if isinstance(c, dict) and "request_id" in c and "agency_id" in c]
+            if links:
+                out.append('<p>Tap the request this message answers. Next you see the words to sign.</p>'
+                           '<ul class="request-choices">')
+                out.extend(links)
+                out.append("</ul>")
+            else:
+                out.append("<p>There is no request to choose here. If it is not a reply, say so below.</p>")
         else:
-            out.append('<p>Selected request: <strong id="selected-choice">%s</strong> '
-                       '(<a href="%s">choose another</a>)</p>' % (
-                           esc(approval_queue.message_link_choice_line(row, choice)), esc("/review?id=" + urllib.parse.quote(row["id"]))))
-            out.append('<pre id="approval-payload">%s</pre>' % esc(payload.decode("utf-8")))
+            picked = next((labels[_pair(c)] for c in candidates or row["evidence"].get("any_request") or []
+                           if isinstance(c, dict) and c.get("request_id") == choice and _pair(c) in labels),
+                          "the request you chose")
+            out.append('<p>Your choice: <strong id="selected-choice">%s</strong> (<a href="%s">choose another</a>)</p>' % (
+                esc(picked), esc("/review?id=" + urllib.parse.quote(row["id"]))))
+            out.append('<details class="tech"><summary>Text to sign</summary><pre id="approval-payload">%s</pre></details>'
+                       % esc(payload.decode("utf-8")))
             if read_only:
                 out.append("<p>%s</p>" % READ_ONLY)
             else:
-                out.append("<p>Sign the text above, which names this one request, with your approval key and paste the signature. "
-                           "The signature ties this message to that request only, from the next run on. Nothing is sent or published.</p>")
+                out.append("<p>Sign the words under Text to sign with your approval key and paste the signature below. "
+                           "It puts this message under this one request from the next records update. Nothing is sent "
+                           "or published.</p>")
                 out.append(ap._form("/approvals/approve", token, row["id"], "",
                                     '<input type="hidden" name="choice" value="%s">' % esc(choice) +
-                                    '<label for="signature">Your signature over the text above</label>'
+                                    '<label for="signature">Your signature over the words in "Text to sign"</label>'
                                     '<textarea id="signature" name="signature" required>%s</textarea>' % esc(
                                         typed if field_name == "signature" else ""),
-                                    "Approve: tie to the chosen request", back="review"))
+                                    "Approve: this is the request", back="review"))
                 out.append(phone)
         if not read_only:
+            out.append("<h2>If it is not a reply</h2>")
             out.append(ap._form("/approvals/reject", token, row["id"], "",
-                                '<label for="reason">Why is it not a response?</label>'
+                                '<label for="reason">Why is it not a reply?</label>'
                                 '<input id="reason" name="reason" required maxlength="2000" value="%s">' % esc(
-                                    typed if field_name == "reason" else ""), "Not a response", back="review"))
+                                    typed if field_name == "reason" else ""), "Not a reply", back="review"))
         elif payload is None:
             out.append("<p>%s</p>" % READ_ONLY)
+    out.append(_tech([("Message fingerprint", row.get("item_id")), ("Message as the computer wrote it", row.get("body")),
+                      ("Your choice, as signed", approval_queue_line(row, choice) if payload is not None else None)]
+                     # each reference under the exact words its choice shows, so two alike stay told apart
+                     + [(label + (" (its request now)" if isinstance(replaces, dict) and pair == _pair(replaces) else ""),
+                         "%s (agency %s)" % (pair[1], pair[0])) for pair, label in labels.items()]))
     out.append('<p><a href="/">Back</a></p>')
-    return console_layout.shell("Tie this message to a request", "\n".join(out), active="Approvals")
+    return console_layout.shell(title, "\n".join(out), active="Approvals", page_style=LINK_STYLE)
+
+
+def approval_queue_line(row, choice):
+    """The signed choice line for ``choice``, or None when it cannot be built (shown in Technical details only)."""
+    try:
+        return approval_queue.message_link_choice_line(row, choice)
+    except approval_queue.ApprovalQueueError:
+        return None
 
 
 def render(project, row, history, preview, token, payload, send_config=None, *, run_id=None, refusal=None, source=None,
@@ -827,7 +963,8 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
             evidence = tie_evidence(source, row) if row["status"] == "pending" else None
             handler._send(status, render_link(row, handler.csrf_token(), payload, refusal,
                                               read_only=pin is not None and not journal, choice=choice, withheld=withheld,
-                                              phone=phone, evidence=evidence))
+                                              phone=phone, evidence=evidence,
+                                              names=request_names(project, options.get("run_id"))))
             return True
         if choice is not None and status == 200:  # only a tie is selected by a candidate
             handler._fail(400)

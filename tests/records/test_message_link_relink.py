@@ -413,7 +413,7 @@ class Relink(unittest.TestCase):
         page = self.server()
         http = page[1]
         text = http.send("GET", "/review?id=" + row["id"], headers={"Content-Length": None, "Content-Type": None})[2]
-        self.assertIn("Replace the tie for this message", text)
+        self.assertIn("Is this message under the right request?", text)
         self.assertIn("/approvals/reject", text)
         self.assertNotIn("/approvals/approve", text)
         # a missing ledger makes no partial decision
@@ -460,8 +460,9 @@ class Relink(unittest.TestCase):
                              ({"message_sha256": "x"}, 400), ({"extra": "1"}, 400), ({"message_sha256": "cd" * 32}, 409)):
             self.assertEqual(post(**fields)[0], code, fields)
         page = http.send("GET", "/review?id=" + ident, headers={"Content-Length": None, "Content-Type": None})[2]
-        self.assertIn("Replace the tie for this message", page)
-        self.assertIn("Currently tied to request <strong>req-a</strong>", page)
+        self.assertIn("Is this message under the right request?", page)
+        self.assertIn("It is under <strong>Caltrans, request with no sent date (choice 1)</strong> now", page)
+        self.assertIn("<dd>req-a (agency caltrans)</dd>", page)  # the codes stay in Technical details
         sig = self.sign(ident, "req-c")
         unmatched.append_link(self.project, self.message, "other", "req-x", "someone", supersedes=h1)  # the line moves on
         moved = self.links.read_bytes()
@@ -502,7 +503,7 @@ class JournalRelink(Apply):
         live_before = tree_state(self.live)
         status, _, page = self.wrong()
         self.assertEqual(status, 200)
-        self.assertIn("Queued for next apply", page)
+        self.assertIn("You said this message is under the wrong request", page)
         self.assertNotIn("tie has changed", page)
         (entry_,) = self.lines()
         self.assertEqual((entry_["action"], entry_["target_id"], entry_["value"], entry_["revision_seen"], entry_["export_run_id"],

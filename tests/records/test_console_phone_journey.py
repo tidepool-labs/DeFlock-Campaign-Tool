@@ -483,7 +483,7 @@ class PhoneJourney(Journal):
         self.phone.tap(link_to(path), settle=True)
         self.at(path)
         page = self.phone.text()
-        self.assertIn("Tie this message to a request", page)
+        self.assertIn("Which request does this message answer?", page)
         before = self.entries()
         labels = self.phone.js("Array.from(document.querySelectorAll('a.request-choice'), link => {"
                                "const rect = link.getBoundingClientRect();"
@@ -494,7 +494,8 @@ class PhoneJourney(Journal):
             self.assertGreaterEqual(rect['width'], 44, 'request choice link is too narrow to tap')
         self.assertIsNone(self.phone.js("document.getElementById('approval-payload')"), "signable text before a selection")
         self.phone.tap(link_choice("req-b"), settle=True)  # step two: the exact text for this one request
-        self.assertIn("choice: req-b (agency caltrans)", self.phone.text())
+        self.assertIn("choice: req-b (agency caltrans)",
+                      self.phone.js("document.getElementById('approval-payload').textContent"))
         self.phone.type_into(by_label("Your signature"), SIGNATURE)
         self.phone.tap(submit_of("/approvals/approve"), settle=True)
         entry = self.only_new_entry(len(before), action="approve", target_id=self.tie_id, route="/approvals/approve",

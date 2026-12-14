@@ -16,7 +16,7 @@ PLAIN_KINDS = {
     "reply-extension": "Reply to an extension", "fee-reply": "Reply about fees",
     "followup-missing-records": "Ask for missing records", "next-social-post": "Suggested post",
     "next-site-update": "Suggested site update", "next-followup-probe": "Suggested follow-up",
-    "message_link": "Tie this message to a request",
+    "message_link": "Which request a message answers",
 }
 # Pages Home links to only when the console was started with their source (AGE-3184: said in words, never by code).
 OPTIONAL_PAGES = (("redactions_configured", "/redactions", "Redactions to sign", "redactions to sign"),
