@@ -29,13 +29,42 @@ FIELDS = {"cpra_response_deadline": "Answer to a records request on time", "usag
           "audit_process": "Checks on use: what the policy says", "audit_practice": "Checks on use: what they really do",
           "accuracy_correction": "Fixing wrong plate reads", "safeguards": "Security safeguards",
           "public_comment": "Public comment before they started"}
-CPRA_RULE = ("Determination within 10 calendar days of confirmed receipt; a qualified written unusual-circumstances extension "
-             "is at most 14 additional days. Not a production deadline.")  # outcomes/comparison._cpra_row's wording
+# The exact rule wording each plain rule below was written for (outcomes/comparison: _cpra_row and CRITERIA, 12-14).
+# Fixed copies on purpose: when the comparison writer rewords a rule, its new rows are shown as written until someone
+# writes new plain words here, never under the old explanation.
+WRITTEN = {
+    "cpra_response_deadline": "Determination within 10 calendar days of confirmed receipt; a qualified written "
+                              "unusual-circumstances extension is at most 14 additional days. Not a production deadline.",
+    "retention_practice": "Compare observed retention only to supplied operative policy bounds for the same data layer; "
+                          "policy modality and exceptions require review.",
+    "sharing_practice": "Reconcile cited actual disclosures (not configured network access) to operative policy recipient, "
+                        "purpose and approval restrictions; not a legal recipient determination.",
+    "audit_practice": "Reconcile complete cited native audit evidence to the operative policy's audit process; missing "
+                      "production is unknown, not proof no audit occurred.",
+    "usage_policy_published": "Written policy publicly available; conspicuous online if a website exists.",
+    "authorized_purposes": "Policy identifies authorized purposes.",
+    "authorized_users_training": "Policy identifies authorized personnel/designations and training requirements.",
+    "retention": "Policy states retention length and destruction decision process for the identified data layer; no "
+                 "universal numerical limit asserted.",
+    "sharing_limits": "Policy identifies sharing purposes, processes and restrictions; public-agency recipient scope, "
+                      "actual disclosure and exceptions need separate review.",
+    "audit_process": "End-user policy identifies monitoring and a periodic system-audit process; no fixed audit interval "
+                     "asserted.",
+    "access_logs": "Operator access records include date/time, query elements, username/affiliation and purpose; use "
+                   "limited to authorized policy purposes.",
+    "custodian": "Policy identifies responsible custodian/owner title.",
+    "accuracy_correction": "Policy describes reasonable accuracy and error-correction measures.",
+    "safeguards": "Operational, administrative, technical and physical safeguards are documented; adequacy not assessed.",
+    "public_comment": "Public-agency operator provided public comment at a regular governing-body meeting before "
+                      "implementation.",
+}
 UNMAPPED = ("No documentary comparison mapping supplied.", "We have no rule to compare this fact with.")
 RULES = {
+    # The writer moves a due date that falls on a weekend or holiday to the next working day (_cpra_row, rolled).
     "cpra_response_deadline": "Within 10 days of getting our request they must tell us whether they will release records. "
-                              "With a written reason for unusual circumstances they may take up to 14 more days. This is "
-                              "not the deadline to hand the records over.",
+                              "With a written reason for unusual circumstances they may take up to 14 more days. When a "
+                              "due date falls on a weekend or holiday, it moves to the next working day. This is not the "
+                              "deadline to hand the records over.",
     "retention_practice": "How long they really keep data should fit the limit in their own policy for the same kind of "
                           "data.",
     "sharing_practice": "Who they really gave data to, and why, should fit who, why and with what approval their own policy "
@@ -229,8 +258,7 @@ def _rule(r):
     """The plain rule, or None when the file's wording is not the one the plain words were written for."""
     if r["reason"] == "unmapped_fact_sheet_field":  # a fact-sheet field with no rule (outcomes/comparison.compare)
         return UNMAPPED[1] if r["expected"] == UNMAPPED[0] else None
-    written = CPRA_RULE if r["field"] == "cpra_response_deadline" else cmp.CRITERIA.get(r["field"], (None, None))[1]
-    return RULES.get(r["field"]) if r["expected"] == written else None
+    return RULES.get(r["field"]) if r["field"] in WRITTEN and r["expected"] == WRITTEN[r["field"]] else None
 
 
 def _row(r):

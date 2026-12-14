@@ -13,7 +13,7 @@ from campaign_tool.records.outcomes import comparison as cmp
 from tests.records.test_console_copy import banned_words
 from tests.records.test_console_runs import fetch
 from tests.records.test_console_snapshot import RUN, Panel
-from tests.records.test_outcome_comparison import fixture
+from tests.records.test_outcome_comparison import fixture, request_row
 
 ALLOW = {  # internal CPRA ValueError literals; public output collapses them to receipt_calendar_extension_or_determination_unresolved
     "receipt_or_calendar_unresolved", "calendar_coverage_or_request_date_unresolved", "holiday_calendar_unresolved",
@@ -134,6 +134,41 @@ class Comparison(Panel):
             self.assertEqual(html.count("The rule as written:"), 1)
             self.assertIn("<p><strong>The rule:</strong> %s</p>" % layout.esc(changed["expected"]), html)
             self.assertIn("<p><strong>The rule:</strong> %s</p>" % page.RULES[rows[1]["field"]], html)
+
+    def test_plain_rules_are_bound_to_the_wording_they_were_written_for(self):
+        # Terra RETURN on #2359: the guard compared a row with the live writer, so a reworded writer criterion and its
+        # new report both matched and the old plain rule was shown for a different rule. Each plain rule is now tied
+        # to a fixed copy of its wording. (1) Today's writer matches every fixed copy; if this fails, the writer
+        # reworded a rule: write new plain words for it. (2) A reworded writer criterion is shown as written.
+        self.assertEqual(set(page.WRITTEN), set(page.RULES))
+        for r in doc()["rows"]:
+            if r["field"] in page.WRITTEN:
+                self.assertEqual(r["expected"], page.WRITTEN[r["field"]], r["field"])
+        section, _, predicates = cmp.CRITERIA["custodian"]
+        with mock.patch.dict(cmp.CRITERIA, {"custodian": (section, "Policy names a new kind of owner.", predicates)}):
+            rows = [r for r in doc()["rows"] if r["field"] in ("custodian", "safeguards")]
+        for r in rows:
+            html = page._row(r)
+            if r["field"] == "custodian":
+                self.assertIn("<p><strong>The rule:</strong> Policy names a new kind of owner.</p>", html)
+                self.assertNotIn(page.RULES["custodian"], html)
+                self.assertNotIn("The rule as written:", html)
+            else:
+                self.assertIn("<p><strong>The rule:</strong> %s</p>" % page.RULES["safeguards"], html)
+
+    def test_the_deadline_rule_says_a_weekend_due_date_moves_to_the_next_working_day(self):
+        # Terra RETURN on #2359: received on a Wednesday, the tenth day is a Saturday; the writer moves it to Monday and
+        # a Monday answer matches. The plain rule must say so, not promise an answer by the Saturday.
+        request = fixture()[0]["requests"][0]
+        request.update(received_on="2026-04-08", determination_on="2026-04-20")
+        row = request_row(request)
+        self.assertEqual((row["due_on"], row["status"]), ("2026-04-20", "meets"))
+        html = page._row(row)
+        rule = re.search(r"<p><strong>The rule:</strong> (.*?)</p>", html).group(1)
+        self.assertEqual(rule, page.RULES["cpra_response_deadline"])
+        self.assertIn("When a due date falls on a weekend or holiday, it moves to the next working day.", rule)
+        self.assertIn('class="st-meets"', html)
+        self.assertEqual(banned_words(html[:html.index('<details class="tech">')]), [])
 
     def test_no_gaps_found_only_when_something_was_checked(self):
         # All unknown with facts supplied: still "Nothing checked yet", with no reason claimed; one match: "No gaps found".
