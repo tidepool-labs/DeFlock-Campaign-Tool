@@ -7,7 +7,7 @@ import { EXPORT_TABLES } from "../src/db.ts";
 import { exportResponse } from "../src/export.ts";
 import type { Env } from "../src/env.ts";
 import { defaultExecutors } from "../src/executors/index.ts";
-import { signatureHeaders, WINDOW_SECONDS } from "../src/routes/subscribe_webhook.ts";
+import { MAX_BODY_BYTES, SIGNATURE_HEADER, signatureHeaders, TIMESTAMP_HEADER, WINDOW_SECONDS } from "../src/routes/subscribe_webhook.ts";
 import * as V from "../src/views/screens.ts";
 import routeSource from "../src/routes/subscribe_webhook.ts?raw";
 import areaSource from "../src/subscribers.ts?raw";
@@ -343,6 +343,56 @@ describe("delivery verification", () => {
     }
     expect(logged.join("\n").toLowerCase()).not.toContain(ADDR);
     expect(await everythingOutsideSubscriberArea()).not.toContain(ADDR);
+  });
+
+  // A body sent without Content-Length (chunked) carries no declared size, and the route reads it
+  // before it can check the signature, so the read itself must stop at the cap.
+  function streamed(text: string, repeat = 1): { stream: ReadableStream<Uint8Array>; pulled: () => number } {
+    const piece = new TextEncoder().encode(text);
+    let sent = 0, pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls === repeat) { controller.close(); return; }
+        pulls += 1; sent += piece.byteLength; controller.enqueue(piece);
+      },
+    });
+    return { stream, pulled: () => sent };
+  }
+
+  it("an unsigned oversize body without a length is cut off at the cap, not read whole", async () => {
+    const big = streamed("x".repeat(4096), 1024); // 4 MiB offered
+    const headers = { [TIMESTAMP_HEADER]: String(Math.floor(Date.now() / 1000)), [SIGNATURE_HEADER]: "0".repeat(64), "content-type": "application/json" };
+    const request = new Request(URL_, { method: "POST", body: big.stream, headers, duplex: "half" } as RequestInit);
+    expect(request.headers.get("content-length")).toBeNull();
+    const res = await call(request, { SUBSCRIBE_WEBHOOK_SECRET: SECRET });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "too_large" });
+    expect(big.pulled()).toBeGreaterThan(MAX_BODY_BYTES);
+    expect(big.pulled()).toBeLessThanOrEqual(128 * 1024);
+    expect(await incident("too_large")).not.toBeNull();
+  });
+
+  it("a chunked body of exactly the cap is read and judged; one byte more is too_large", async () => {
+    const headers = () => ({ [TIMESTAMP_HEADER]: String(Math.floor(Date.now() / 1000)), [SIGNATURE_HEADER]: "0".repeat(64), "content-type": "application/json" });
+    const send = (n: number) => call(new Request(URL_, { method: "POST", body: streamed("x".repeat(n)).stream, headers: headers(), duplex: "half" } as RequestInit), { SUBSCRIBE_WEBHOOK_SECRET: SECRET });
+    const atCap = await send(MAX_BODY_BYTES);
+    expect(atCap.status).toBe(401);
+    expect(await atCap.json()).toEqual({ error: "bad_signature" });
+    const over = await send(MAX_BODY_BYTES + 1);
+    expect(over.status).toBe(413);
+    expect(await over.json()).toEqual({ error: "too_large" });
+  });
+
+  it("a signed delivery sent without a length is still verified and recorded", async () => {
+    const body = JSON.stringify(event("subscribed", ADDR));
+    const half = body.length >> 1;
+    const parts = [body.slice(0, half), body.slice(half)].map((p) => new TextEncoder().encode(p));
+    const stream = new ReadableStream<Uint8Array>({ pull(controller) { const next = parts.shift(); if (next) controller.enqueue(next); else controller.close(); } });
+    const request = new Request(URL_, { method: "POST", body: stream, headers: await signatureHeaders(SECRET, body), duplex: "half" } as RequestInit);
+    expect(request.headers.get("content-length")).toBeNull();
+    expect((await call(request, { SUBSCRIBE_WEBHOOK_SECRET: SECRET })).status).toBe(200);
+    expect((await deliver(event("confirmed", ADDR))).status).toBe(200);
+    expect(await latestCount()).toBe(1);
   });
 
   it("with BREVO_API_KEY absent the route still records and send_newsletter still fails brevo_not_configured", async () => {
