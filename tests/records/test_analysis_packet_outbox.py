@@ -327,5 +327,46 @@ class PacketOutboxTests(unittest.TestCase):
         self.assertEqual(outcome, "PACKET_ALL_HELD")
 
 
+class KeptHandoffTests(unittest.TestCase):
+    """The copy PacketOutboxTests.start keeps: the same build comes back, and a caller with a patch gets its own hand-off."""
+
+    def test_a_second_start_puts_the_same_build_back_and_a_start_under_a_patch_replays(self):
+        calls, real, document = [], tt.AnalysisTickTests.handoff, tb.AnalysisBridgeTests.document
+        before = dict(BUILT)
+        self.addCleanup(lambda: (BUILT.clear(), BUILT.update(before)))  # the builds made under this test's patches end with it
+        environ = patch.dict(os.environ)
+        environ.start()
+        self.addCleanup(environ.stop)
+        os.environ.pop("RECORDS_FRESH_HANDOFF", None)
+        counting = patch.object(tt.AnalysisTickTests, "handoff", lambda case: (calls.append(1), real(case))[1])
+        counting.start()  # a patch no kept build has seen: the first start below has to build
+        self.addCleanup(counting.stop)
+
+        def started():
+            fixture = PacketOutboxTests("test_empty_received_at_holds_the_finding_as_date_unavailable")
+            self.addCleanup(fixture.doCleanups)
+            fixture.start()
+            return fixture, {"directory": fixture.t.b.tmp, "review tree": read_tree(fixture.t.b.tmp),
+                             "fixture tree": read_tree(Path(tr.FIX).parent), "tick": plain(fixture.t), "bridge": plain(fixture.t.b),
+                             "out": fixture.out, "digest": fixture.digest, "cited": fixture.cited}
+
+        first, built = started()
+        self.assertEqual(len(calls), 1)
+        os.chmod(first.t.config(), 0o600)  # what a test body does to its fixture: a changed file, a new file, one more verb
+        first.t.config().write_text("{}")
+        (first.root / "added-by-the-test.txt").write_text("x")
+        first.t.verbs.append("dirt")
+        first.doCleanups()
+        second, again = started()
+        self.assertEqual(len(calls), 1)  # not replayed
+        for name in built:  # the same paths, names, modes, file times and bytes, and the tick's own counters
+            self.assertEqual(again[name], built[name], name)
+        self.assertIn("%s UNCHANGED DONE" % tt.SLUG, second.t.tick()[1])  # the product reads the copy as the finished review
+        second.doCleanups()
+        with patch.object(tb.AnalysisBridgeTests, "document", lambda case, *a, **k: document(case, *a, **k)):
+            started()
+        self.assertEqual(len(calls), 2)  # that build was made without this caller's patch
+
+
 if __name__ == "__main__":
     unittest.main()
