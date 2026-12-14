@@ -102,7 +102,8 @@ class DecisionHistory(Journal):
         manifest = json.loads(path.read_text())
         path.chmod(0o600)  # synthetic owner rewrite of the outcome claims, as in the invalid-outcome test below
         for outcome, expected in (
-                ("DEFERRED", [("Waiting", "1 decision takes effect at the next records update.", "")]),
+                ("DEFERRED", [("Waiting", "1 decision is waiting for the next records update.", "")]),
+                ("WAITING", [("Waiting", "1 decision is waiting for the next records update.", "")]),
                 ("UNKNOWN", [("Waiting", "We cannot tell yet what happened to 1 decision.", "")]),
                 ("APPLIED", [("All done", "Every decision you made here has taken effect.", "")]),
                 ("STALE_REVISION", [("Needs you", "Reject draft: not applied. The item changed after you decided. "
@@ -112,9 +113,13 @@ class DecisionHistory(Journal):
             with self.subTest(outcome=outcome):
                 applied = [done, other] if outcome == "APPLIED" else [done]
                 receipt = APPLIED if outcome == "APPLIED" else refusal(outcome)
-                path.write_text(json.dumps({**manifest, "applied_journal_ids": applied,
-                                            "apply_outcomes": {done: APPLIED, other: receipt}}))
-                self.assertEqual(task(self.get("/decisions")), expected)
+                outcomes = {done: APPLIED} if outcome == "WAITING" else {done: APPLIED, other: receipt}  # no receipt yet
+                path.write_text(json.dumps({**manifest, "applied_journal_ids": applied, "apply_outcomes": outcomes}))
+                page = self.get("/decisions")
+                self.assertEqual(task(page), expected)
+                # RETURN #2287: a waiting or deferred decision can still be refused, so nothing promises it takes effect
+                self.assertNotIn("take effect at", page)
+                self.assertNotIn("takes effect", page)
         self.assertIn("Not known yet", decisions_page._task([("Approve draft", None, decisions_page.UNAVAILABLE)], None))
 
     def test_invalid_outcome_does_not_claim_applied_or_echo_values(self):

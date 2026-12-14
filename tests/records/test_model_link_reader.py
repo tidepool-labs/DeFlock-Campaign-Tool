@@ -58,8 +58,10 @@ class MixedJournal(unittest.TestCase):
                 rendered=[]; page.serve(SimpleNamespace(pin=pin, server=SimpleNamespace(decisions_dir=directory), _send=lambda code,html:rendered.append((code,html))))
                 self.assertEqual(rendered[0][0],200); html=rendered[0][1]
                 self.assertIn('Reject draft',html); self.assertNotIn('Unknown action',html)
-                words = page.MODEL_WORDS[value]
+                words = page.MATCHED if expected == 'Matched automatically' else page.MODEL_WORDS[value]
                 self.assertIn(f'<span class="what">{words}</span><span>Email</span><span class="outcome">{expected}</span>', html)
+                # RETURN #2287: without its applied receipt a LINK reads as a suggestion, never as a match
+                self.assertEqual(html.count(page.MATCHED), int(expected == 'Matched automatically'))
                 self.assertIn(f'Model verdict: {value} (recorded actor/job: model:m1/j1)</p></details>', html)  # details only
                 self.assertEqual(html.count('Matched automatically'), int(expected=='Matched automatically'))
 

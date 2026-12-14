@@ -49,16 +49,18 @@ ACTIONS = {
     "ocr_reject": ("Reject a scanned page", "Scanned page", "/ocr-review"),
     console_journal.REDACTION_ACTION: ("Sign off on hidden text", "Hidden text", "/redactions"),
 }
-MODEL_WORDS = {"LINK": "The computer matched an email to a request",
+# A model LINK verdict is only a suggestion until its applied receipt (RETURN #2287); the matched words need that receipt.
+MODEL_WORDS = {"LINK": "The computer suggested a request for an email",
                "NONE": "The computer found no request for an email"}
+MATCHED = "The computer matched an email to a request"
 STYLE = """
 .decisions{list-style:none;padding:0;margin:.5rem 0}.decisions li{display:grid;gap:.1rem;padding:.7rem 0;
     border-bottom:1px solid var(--line)}
 .decisions .when{font-size:.9rem;color:var(--muted)}.decisions .what{font-weight:650}
 .decisions .refused{color:var(--coral);font-weight:650}
 """
-PURPOSE = ("Each decision you made here, newest first, and whether it took effect. Decisions take effect at the next "
-           "records update.")
+PURPOSE = ("Each decision you made here, newest first, and whether it took effect. A waiting decision is tried at the "
+           "next records update.")
 
 
 def _timestamp(value):
@@ -169,9 +171,9 @@ def _task(lines, evidence):
                 'again after the next records update.</p></section>')
     if waiting or unknown:
         text = []
-        if waiting:
-            text.append("%s at the next records update." % (
-                "1 decision takes effect" if waiting == 1 else "%d decisions take effect" % waiting))
+        if waiting:  # waiting or left for later: the update may still refuse it, so no promise (RETURN #2287)
+            text.append("1 decision is waiting for the next records update." if waiting == 1 else
+                        "%d decisions are waiting for the next records update." % waiting)
         if unknown:
             text.append("We cannot tell yet what happened to %s." % (
                 "1 decision" if unknown == 1 else "%d decisions" % unknown))
@@ -227,7 +229,7 @@ def serve(handler):
         what, item, link, detail, kind = _item(entry)
         status = _status(at, cutoff, ident, evidence)
         if status == APPLIED and entry.get("kind") == console_journal.MODEL_LINK_KIND and entry["value"] == "LINK":
-            status = "Matched automatically"
+            what, status = MATCHED, "Matched automatically"
         lines.append((what, link, status, kind))
         html.append(_line(local, what, item, status, detail))
     return send(200, _page(_task(lines, evidence) + '<ol class="decisions" role="list" aria-label="Decisions">%s</ol>'
