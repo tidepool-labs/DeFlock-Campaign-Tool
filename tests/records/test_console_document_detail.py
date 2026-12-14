@@ -59,9 +59,14 @@ class DocumentPlainWords(unittest.TestCase):
             self.assertIn(code, page)  # the evidence is kept, under Technical details
         self.assertEqual(visible_text(page[page.index("<main"):]).strip(), (
             "Records from Alpha pd What this document is, whether its text can be used, and what it answers. Nothing here "
-            "is public. Back to documents 2 scanned pages to check Received Aug 31, 2026 · request R-1 · 2 pages. "
+            "is public. Back to documents 2 scanned pages to check Received Aug 31, 2026 · 2 pages. "
             "Check scanned pages Scanned pages (2) Page 1 · hard to read · not checked yet Page 2 · easy to read · not "
-            "checked yet What it answers 1 question for request R-1: 1 sent. The download link expired on Nov 1, 2026."))
+            "checked yet What it answers 1 question: 1 sent. The download link expired on Nov 1, 2026."))
+        # Several requests are told apart without their codes; the codes stay in Technical details (AGE-3184).
+        two = doc._plain_answers([("R-1", "a1", "produced"), ("R-2", "a2", "produced"), ("R-2", "a3", "produced")])
+        self.assertEqual(visible_text(two).strip(), "1 question for one request: 1 sent. "
+                                                    "2 questions for another request: 2 sent.")
+        self.assertEqual(banned_words(two), [])
 
     def test_document_with_nothing_to_do(self):
         status, page = self.get("/document?id=" + H2[:12])
@@ -71,7 +76,7 @@ class DocumentPlainWords(unittest.TestCase):
         self.assertEqual(visible_text(page[page.index("<main"):]).strip(), (
             "A refusal from Beta so What this document is, whether its text can be used, and what it answers. Nothing "
             "here is public. Back to documents Whether its text can be used is not known Received Sep 30, 2026 · "
-            "request R-2 · number of pages not known. What it answers It does not answer any of our questions that "
+            "number of pages not known. What it answers It does not answer any of our questions that "
             "we know of."))
 
 
