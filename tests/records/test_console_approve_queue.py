@@ -55,6 +55,10 @@ class ApproveQueue(ServerCase):
         from tests.records.test_console_copy import banned_words, visible_text
         held = [self.draft_row | {'id': c * 64, 'kind': 'reminder-no-response', 'status': 'pending'} for c in 'ab']
         texts = [cpa.GUIDE, cpa.send_yourself(), cpa.held_note(held, []), cpa.held_note(held[:1], [])]
+        # RETURN #2324: after Approve, /approve?done= shows the NEXT letter, so the guide (one string, the same on
+        # every letter's page) must send G back to the same approved letter, never to "copy the letter from here".
+        self.assertIn('reopen this same letter (Draft history lists it)', cpa.GUIDE)
+        self.assertNotIn('from here', cpa.GUIDE)
         self.assertIn('2 drafts are on hold, so not shown here.', texts[2])
         self.assertIn('1 draft is on hold, so not shown here.', texts[3])
         row = self.draft_row | {'status': 'approved', 'revision': 3, 'request_id': 'R-1', 'agency_id': 'alpha-city-pd'}
@@ -95,11 +99,20 @@ class ApproveQueue(ServerCase):
         source = mock.Mock()
         source.send_results.return_value = []
         source.mail_drafts.return_value = [{'queue_id': row['id'], 'revision': 2, 'state': 'placed'}]
-        self.assertEqual('Approved, but not in your mail Drafts yet: it has not been saved there yet.', receipt(source, row))
+        unknown = 'Approved. We do not know yet whether it is in your mail Drafts. Look there before you save or send another copy.'
+        self.assertEqual(unknown, receipt(source, row))  # only an older version was saved: not known, never "not there"
         source.mail_drafts.return_value += [{'queue_id': row['id'], 'revision': 3, 'state': 'found_existing'}]
         self.assertIn('In your mail Drafts ✓', receipt(source, row))
         source.mail_drafts.return_value += [{'queue_id': row['id'], 'revision': 3, 'state': 'superseded'}]
-        self.assertEqual('Approved, but not in your mail Drafts yet: a newer version replaced it.', receipt(source, row))
+        self.assertEqual('Approved. A newer version replaced the copy in your mail Drafts.', receipt(source, row))
+        source.mail_drafts.return_value = [{'queue_id': row['id'], 'revision': 3, 'state': 'failed'}]
+        self.assertEqual('Approved. Saving it to your mail Drafts failed.', receipt(source, row))
+        source.mail_drafts.return_value = []
+        self.assertEqual(unknown, receipt(source, row))  # no record at all (e.g. an interrupted save) stays uncertain
+        recorded = receipt(source, row | {'status': 'pending', 'pending_apply': 'pending apply: approve'})
+        self.assertIn('we do not know yet whether it is in your mail Drafts', recorded)
+        for text in (unknown, recorded):
+            self.assertNotIn('not in your mail Drafts', text)
         source.mail_drafts.side_effect = OSError
         self.assertEqual('Approved. We could not check whether it is in your mail Drafts.', receipt(source, row))
         with mock.patch.object(aq, 'load_queue', return_value=[]):

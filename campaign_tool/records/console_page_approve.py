@@ -17,8 +17,9 @@ ERRORS = (approval_queue.ApprovalQueueError, mail_drafts.MailDraftError, mail_se
 GUIDE = ('<div class="approve-guide" id="approve-guide"><p><strong>How to send this</strong></p><ol>'
          '<li>Read the letter below. To change it, tap Edit draft, then Save edit.</li>'
          '<li>Tap Approve. Your phone asks for Face ID or your passcode.</li>'
-         '<li>Come back to this letter later, once the system has checked your approval. If it is in your mail '
-         'app’s Drafts, send that copy. If not, copy the letter from here. Press Send in your mail app once.</li></ol>'
+         '<li>Later, once the system has checked your approval, reopen this same letter (Draft history lists it). '
+         'If it is in your mail app’s Drafts, send that copy. If not, copy the approved letter from that page. '
+         'Press Send in your mail app once.</li></ol>'
          '<p>Nothing is ever sent from this console.</p>'
          '<p><a href="#draft-editor">Read and edit</a> <a href="#phone-approval">Approve</a></p></div>')
 def send_yourself():
@@ -87,7 +88,8 @@ def receipt(source, row, office=None):
     if row.get('approval_unverified'):
         return 'Your approval is saved. The system has not checked it yet.'
     if row['status'] != 'approved':
-        return ('Your approval is saved. The system has not checked it yet, and it is not in your mail Drafts yet.'
+        return ('Your approval is saved. The system has not checked it yet, and we do not know yet whether it is in '
+                'your mail Drafts.'
                 if row.get('pending_apply') in RECORDED else 'This letter is not approved yet.')
     try:
         revision = row['revision']
@@ -105,10 +107,12 @@ def receipt(source, row, office=None):
         return mail_drafts.sent_note(placed[-1])
     if placements and placements[-1] in ('placed', 'found_existing'):
         return 'In your mail Drafts ✓ %s (at the last check).' % (office or console_layout.words(row['agency_id']))
-    reason = {'failed': 'saving it there failed', 'refused': 'saving it there was refused',
-              'superseded': 'a newer version replaced it'}.get(placements[-1] if placements else '',
-                                                               'it has not been saved there yet')
-    return 'Approved, but not in your mail Drafts yet: %s.' % reason
+    # A known result is said plainly. No result is not proof of absence (an interrupted save may have worked).
+    return {'failed': 'Approved. Saving it to your mail Drafts failed.',
+            'refused': 'Approved. Saving it to your mail Drafts was refused.',
+            'superseded': 'Approved. A newer version replaced the copy in your mail Drafts.'}.get(
+        placements[-1] if placements else '',
+        'Approved. We do not know yet whether it is in your mail Drafts. Look there before you save or send another copy.')
 
 
 def serve(handler):

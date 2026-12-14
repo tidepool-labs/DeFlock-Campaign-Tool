@@ -127,6 +127,8 @@ class PhoneTap(Apply):
         guide = page.index('id="approve-guide"')
         self.assertLess(guide, page.index('id="phone-approval"'))
         self.assertIn('Nothing is ever sent from this console.', page)
+        self.assertIn('reopen this same letter (Draft history lists it)', page)  # RETURN #2324: not "from here"
+        self.assertNotIn('copy the letter from here', page)
         self.assertIn('<a href="#phone-approval">Approve</a>', page)
         self.assertNotIn('id="approve-guide"', self.get('/review?id=' + self.pending_id))  # Full review keeps its layout
         offered = self.offered(path)
@@ -141,7 +143,8 @@ class PhoneTap(Apply):
         done = '/approve?done=' + self.pending_id
         self.assertIn(f'href="{done}"', recorded)
         continued = self.get(done)
-        self.assertIn('The system has not checked it yet, and it is not in your mail Drafts yet.', continued)
+        self.assertIn('The system has not checked it yet, and we do not know yet whether it is in your mail Drafts.',
+                      continued)
         self.assertNotIn('In your mail Drafts ✓', continued)
         self.assertNotIn(path, continued)
         self.assertEqual(self.get(path, status=404).count('phone-approve-button'), 0)
