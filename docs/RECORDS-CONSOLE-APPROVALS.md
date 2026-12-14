@@ -100,6 +100,21 @@ per claim with its question IDs, date, locator, speaker, statement, finding
 A missing or extra row holds the office. Each reviewed item cites the claims
 it tests. Keep the claim IDs out of the letter.
 
+When a search of the office's meetings finds no claim on an open question,
+record it as one line, for example
+``- [NO MEETING CLAIM] `office/question` | Searched Council agendas, minutes and video 2026-01-01 to 2026-12-10 | through 2026-12-10 | reason``.
+Name the kind of source searched (agendas, minutes, video, transcripts,
+captions, recordings, staff reports or slides) and the dates searched as
+`YYYY-MM-DD to YYYY-MM-DD`, ending on the last meeting date covered, then why
+nothing qualified, in at least three words. A line that carries a
+`[MEETING]` or `[NO MEETING CLAIM]` marker but does not parse (indented, a
+different bullet or spelling) holds its office, or the whole page if it names
+no office. The item then cites
+`office/question` instead of a claim row, in its private citations
+(`claim:office/question`, as of the covered date) and in the reader's
+receipt. A search dated after the mail check does not count, and a search
+for a question that a claim row also tests holds the whole office.
+
 **Plate-reader vendor.** Record each office's vendor once, from records we
 hold (its own or another custodian's, such as a payment or permit), for example
 ``- [VENDOR] `office` motorola-vigilant | Motorola Solutions (Vigilant) | R1 p.3``.

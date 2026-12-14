@@ -43,6 +43,7 @@ jobs:
       - name: Allow unprivileged user namespaces (rootlesskit)
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo bash tools/ci_skip_unused_apt_sources.sh /etc/apt/sources.list.d
           sudo apt-get update -q && sudo apt-get install -y -q uidmap
           grep -q "^$(id -un):" /etc/subuid || echo "$(id -un):100000:65536" | sudo tee -a /etc/subuid
           grep -q "^$(id -un):" /etc/subgid || echo "$(id -un):100000:65536" | sudo tee -a /etc/subgid
