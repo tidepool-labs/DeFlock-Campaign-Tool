@@ -140,6 +140,11 @@ class PreviewTests(Base):
             self.assertNotIn(hidden, visible)
         self.assertIn("original_sha256: " + "c" * 64, tech)
         self.assertEqual(banned_words(with_original), [])
+        for order in ([original, cites[0]], [cites[0], original]):  # beside a plain citation, in both orders
+            shown = mail_preview.context_html({**context, "citations": order}).split('<details class="tech">', 1)[0]
+            self.assertIn("Contract p. 4. Original record.", shown)
+            self.assertIn("Board minutes pp. 1-2. Public record.", shown)
+            self.assertNotIn("c" * 64, shown)
         unthreaded = mail_preview.context_html({"send_ready": False, "citations": None,
                                                 "reason": "no thread found (x): placement will be unthreaded"})
         self.assertIn("<dt>Email address</dt><dd>Not ready to email</dd>", unthreaded)
