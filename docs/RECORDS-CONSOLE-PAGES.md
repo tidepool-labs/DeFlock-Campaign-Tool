@@ -39,9 +39,8 @@ Read-only: whether sending is set up and on, stop files, the Drafts mailbox, rem
 
 ## More
 
-### [Dashboard](/dashboard)
-The pipeline in six parts: mail, documents, stage status, findings, deadlines and drafts. Source: export and run report; `--kit-root` adds deadlines and `--as-of` fixes the day.
-Buttons (only with decisions on): Reject, Save edit, and Approve, which marks the draft approved-to-send only. A Review link opens the draft.
+### Old overview page (`/dashboard`, not in the menu)
+Retired. One box says there is nothing to do here, with one button: Go to Home. The old six-part view (mail, documents, stage status, findings, deadlines and drafts) is folded under Technical details, kept only to help find problems; its Reject, Save edit and Approve forms still work there with decisions on.
 
 ### [Oversight](/oversight)
 Now, Stuck and Needs G: recent runs, arrivals waiting, overdue and idle requests, links about to expire, pending approvals and the switch. Source: run report and export. Buttons: none.

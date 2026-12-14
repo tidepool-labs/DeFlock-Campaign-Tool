@@ -5,7 +5,7 @@ from .outcomes.reading import BANNER, esc
 LINKS = (("Home", "/"), ("Requests", "/board"), ("Approve", "/approve"), ("Messages", "/timeline"))
 TASK_LINKS = (("Home", "/"), ("Agencies", "/board"), ("Approve", "/approve"), ("Findings", "/findings"))
 MORE = (("Settings", "/settings"), ("Calendar", "/calendar"), ("Library", "/documents"),
-        ("Dashboard", "/dashboard"), ("Oversight", "/oversight"),
+        ("Oversight", "/oversight"),
         ("Public updates", "/public-updates"), ("Packets", "/packets"), ("OCR pages", "/ocr-review"), ("Finding review", "/findings/review"), ("Automation", "/automation"), ("Jobs", "/jobs"),
         ("Drafts and next steps", "/next-steps"))
 # Colours and type follow the pilot's public campaign site: ink, cream, paper, coral and mint (AGE-894).
