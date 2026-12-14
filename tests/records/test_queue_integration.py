@@ -16,7 +16,7 @@ class QueueIntegrationTests(unittest.TestCase):
         self.stages = stages
         self.fixture = StageTests()
         self.fixture.setUp()
-        self.addCleanup(self.fixture.tearDown)
+        self.addCleanup(self.fixture.doCleanups)  # its own fixture's tearDown is a cleanup of this one
         self.facts = {self.fixture.subject: {"document_type": "policy"}}
 
     def now(self):

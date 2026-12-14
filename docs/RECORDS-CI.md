@@ -73,6 +73,19 @@ runs the smoke contract, and nothing is broadened. The modules run by `affected`
 or `full` together are the same as without the flag. A local pre-push run does
 not pass the flag and selects as described above.
 
+Both jobs start Python with `-W error::ResourceWarning`. A leak whose warning is
+raised inside a finalizer cannot fail its test (Python prints `Exception ignored
+in ...` and goes on), so `ci_affected.py` counts those itself: a chunk, the
+in-process run or the SERIAL modules fail when one was raised, and the error line
+names the test that was running. Garbage in a reference cycle is finalized when
+the collector runs, so the leak is in the named test or an earlier one of the
+same process; the runner collects once before the verdict so the count does not
+depend on that timing. Two limits. What is still referenced at the verdict (a
+module global) is finalized at interpreter shutdown and is not counted. And
+`unclosed database`, which only Python 3.13 and later raise, is printed and not
+counted: no PR job runs 3.13, so it would turn main red for a leak no PR check
+can show.
+
 WP5/recovery/runner source checks run for unknown paths too. Existing required
 package/image check names still report on PRs, but artifact steps do not run.
 There are no PR wheel builds, Docker image builds or rootless daemon rehearsals.

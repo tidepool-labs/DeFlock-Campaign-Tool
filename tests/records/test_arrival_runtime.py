@@ -261,6 +261,13 @@ class LockContentionTests(ArrivalRuntime):
 
 
 class DrainTests(ArrivalRuntime):
+    @staticmethod
+    def reap(holder):
+        holder.kill()
+        holder.wait()
+        holder.stdout.close()  # both pipes were left to their finalizers: eight unclosed files in every CI run
+        holder.stderr.close()
+
     def start_holder(self, *args):
         self.stage_spec("sync").update(sleep_seconds=3)
         self.write_fixture()
@@ -270,7 +277,7 @@ class DrainTests(ArrivalRuntime):
             args = ("--target", "TEST", *args)
         holder = subprocess.Popen(["/bin/sh", str(self.script), *args], env=env,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.addCleanup(holder.kill)
+        self.addCleanup(self.reap, holder)
         self.assertTrue(self.wait_for(lambda: (self.target_dir / "run-records.log").exists()
                                       and "docker ready" in self.log()), "holder never reached its stages")
         if args == ("--arrival",):  # an arrival parent claims its batch after "docker ready"

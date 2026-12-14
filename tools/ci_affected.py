@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import contextlib
 from datetime import datetime, timezone
 import faulthandler
+import gc
 import json
 import os
 from pathlib import Path
@@ -155,12 +156,53 @@ class TimedResult(unittest.TextTestResult):
 
     def startTest(self, test):
         self._start = time.perf_counter()
+        RUNNING[0] = test.id()
         super().startTest(test)
 
     def stopTest(self, test):
         super().stopTest(test)
         module = type(test).__module__
         self.seconds[module] = self.seconds.get(module, 0.0) + time.perf_counter() - self._start
+
+
+RUNNING = ['(no test yet)']  # id of the last test TimedResult started, for finalizer_leaks
+# Python 3.13 added this warning. PR runs use 3.12 and cannot show it, so failing on it would turn main red for a leak
+# no PR check can see. It stays printed.
+MAIN_ONLY_LEAK = 'unclosed database in <sqlite3.Connection'
+
+
+@contextlib.contextmanager
+def finalizer_leaks():
+    """-> list of 'ResourceWarning in a finalizer while <test> ran: ...' lines, complete when the block has ended.
+
+    -W error::ResourceWarning turns a leak's warning into an exception, but a finalizer cannot raise: Python prints
+    "Exception ignored in ..." and the test that leaked passes. This hook counts those. A warning under any other
+    filter is not an exception and is not counted, so a run without the flag behaves as before.
+    Garbage in a reference cycle is finalized whenever the collector runs, so a line names the test running at that
+    moment: the leak is in that test or an earlier one of the same process. One collection when the block ends makes
+    the count independent of when the collector ran. What is still referenced then (a module global) is finalized at
+    interpreter shutdown, after the verdict, and is not counted.
+    """
+    found, previous, was = [], sys.unraisablehook, RUNNING[0]
+    # A selector test can run a shard inside this interpreter: its block counts its own leaks and the outer one does
+    # not. The outer block is the CI run itself, this file started as a script, so another module object than the one
+    # the test imported: the printer travels on the hook, where both copies find it.
+    show = getattr(previous, 'finalizer_leaks_printer', previous)
+
+    def hook(unraisable):
+        if (isinstance(unraisable.exc_value, ResourceWarning)
+                and not str(unraisable.exc_value).startswith(MAIN_ONLY_LEAK)):
+            text = ' '.join(str(unraisable.exc_value).split())  # one line: it goes into a record and an ::error:: line
+            found.append(f'ResourceWarning in a finalizer while {RUNNING[0]} ran: {text}'[:240])
+        show(unraisable)
+
+    hook.finalizer_leaks_printer = show
+    sys.unraisablehook = hook
+    try:
+        yield found
+        gc.collect()
+    finally:
+        sys.unraisablehook, RUNNING[0] = previous, was
 
 
 def slowest(seconds, limit=10):
@@ -177,10 +219,13 @@ def case_runner(stream=None, resultclass=None):
 
 def run_timed(suite, shard, stream=None):
     start = time.perf_counter()
-    result = case_runner(stream, TimedResult).run(suite)
+    with finalizer_leaks() as leaks:
+        result = case_runner(stream, TimedResult).run(suite)
+    for leak in leaks:
+        print(f'::error::{leak}', flush=True)
     print(json.dumps({'shard': shard, 'total_seconds': round(time.perf_counter() - start, 1),
                       'slowest': slowest(result.seconds)}, sort_keys=True), flush=True)
-    return 0 if result.wasSuccessful() else 1
+    return 0 if result.wasSuccessful() and not leaks else 1
 
 
 # Full jobs have 35 minutes; leave room above the heaviest known module
@@ -270,9 +315,11 @@ def run_modules(names, record_path):
     block-buffered flush); the record file is written once here and nothing else opens it.
     """
     sys.path.insert(0, str(ROOT))
-    result = case_runner(resultclass=TimedResult).run(ModuleSuite(names, load_modules(names)))
-    ok = result.wasSuccessful() and result.testsRun > 0
+    with finalizer_leaks() as leaks:
+        result = case_runner(resultclass=TimedResult).run(ModuleSuite(names, load_modules(names)))
+    ok = result.wasSuccessful() and result.testsRun > 0 and not leaks
     bad = [test.id() for test, _ in result.failures + result.errors] + [t.id() for t in result.unexpectedSuccesses]
+    bad += leaks
     line = RESULT + json.dumps({'ran': result.testsRun, 'failures': len(result.failures), 'errors': len(result.errors),
                                 'skipped': len(result.skipped), 'ok': ok, 'failed': bad[:NAMED]}, sort_keys=True)
     print(json.dumps({'chunk_slowest': slowest(result.seconds)}), flush=True)
@@ -353,8 +400,10 @@ def run_parallel(names, files, jobs, weights, expected, shard, loaded):
                 verdicts_by_chunk[k] = chunk_verdict(done.result(), written, text)
         verdicts = [verdicts_by_chunk[k] for k in range(len(chunks))]
     if serial:
-        result = case_runner().run(ModuleSuite(serial, loaded))
-        verdicts.append((result.testsRun, None if result.wasSuccessful() else 'SERIAL modules failed'))
+        with finalizer_leaks() as leaks:
+            result = case_runner(resultclass=TimedResult).run(ModuleSuite(serial, loaded))
+        problems = ([] if result.wasSuccessful() else ['SERIAL modules failed']) + leaks[:NAMED]
+        verdicts.append((result.testsRun, '; '.join(problems) or None))
     code, ran = aggregate(verdicts, expected)
     print(json.dumps({'shard': shard, 'jobs': jobs, 'cpu_count': os.cpu_count(), 'expected': expected,
                       'ran': ran, 'chunks': len(chunks)}), flush=True)
