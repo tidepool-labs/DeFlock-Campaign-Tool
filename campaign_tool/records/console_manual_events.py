@@ -201,19 +201,34 @@ def _agency_name(options, agency, request):
     return "This agency" if re.search(r"[0-9a-fA-F]{12,}", agency) else console_layout.words(agency)
 
 
+def _request_words(options, agency, request):
+    """The request as the agency page names it, by its number there and the day it was sent, never by its code
+    (AGE-3184). A request the agency page does not list, or an unreadable history, reads as 'One of their requests'."""
+    from . import console_board
+    try:
+        views = console_board.agency_view(console_board.load(options["project"], options["run_id"]), agency)
+    except (OSError, ValueError):  # the note can still be saved without the agency page's numbering
+        views = []
+    number = console_board.request_numbers(views).get(request)
+    if not number:
+        return "One of their requests"
+    return "Request %d · %s" % (number, console_board._sent_words(views[number - 1]))
+
+
 def can_save(server):
     """False exactly when admin_panel refuses POST /manual-event (read_only_export): a pinned export console started
     without --manual-events. The form is then not offered, so nobody types a note that cannot be kept."""
     return getattr(server, "pinner", None) is None or bool(getattr(server, "manual_events_dir", None))
 
 
-def render_form(agency, request, name, actor, hidden, back):
+def render_form(agency, request, name, actor, hidden, back, which="One of their requests"):
     """Plain words first (AGE-3184): what the form is for, who it is about, three fields and one Save button.
-    The agency key, the attribution note and the field for replacing an earlier note sit in collapsed boxes.
+    which names the request as the agency page does; its code, the agency key, the attribution note and the field
+    for replacing an earlier note sit in collapsed boxes.
     hidden None (this console cannot save notes) shows why and one way back instead of the form."""
     kinds = "".join('<option value="%s">%s</option>' % (esc(k), esc(KIND_WORDS[k])) for k in TYPES)
     body = ["<h1>Add a call or note</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE),
-            '<p class="for"><strong>%s</strong> · Request %s</p>' % (esc(name), esc(request))]
+            '<p class="for"><strong>%s</strong> · %s</p>' % (esc(name), esc(which))]
     tech = ["<p>Agency %s; request %s.</p>" % (esc(agency), esc(request))]
     if hidden is None:
         body.append('<section class="task"><h2>Notes cannot be saved here yet</h2><p>This console has no place to keep '
@@ -268,7 +283,7 @@ def serve(handler):
         back = "/agency?" + urllib.parse.urlencode({"agency": agency})
         hidden = dict(csrf_token=handler.server.csrf_token, id=ident, ticket=signed) if can_save(handler.server) else None
         handler._send(200, render_form(agency, request, _agency_name(options, agency, request), handler.server.actor,
-                                       hidden, back))
+                                       hidden, back, _request_words(options, agency, request)))
     except ManualError as error:
         handler._fail(error.status)
     except (OSError, ValueError, aq.ApprovalQueueError):
