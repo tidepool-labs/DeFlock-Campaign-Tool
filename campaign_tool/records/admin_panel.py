@@ -603,11 +603,140 @@ def _next_sections(model, token):
 
 
 def render_next_steps(model, *, csrf_token=None):
-    """Next Steps page. csrf_token=None renders the static, non-actionable snapshot (no forms, no token)."""
-    mode = ("Live: a decision is recorded only; nothing is sent or published." if csrf_token is not None
-            else "Static snapshot — decisions unavailable")
-    return console_layout.shell("Next steps", '<header><h1>Next steps</h1><p class="notice">' + esc(mode)
-                                + '</p></header>' + _next_sections(model, csrf_token))
+    """Next steps in plain words (AGE-3184): one task box with one button to the first suggestion waiting for G, then
+    the three kinds (stable ids social, site, followup), waiting ones open and decided ones folded. Kinds, ids,
+    request codes, record ids and saved-choice notes sit under Technical details; the exact text to sign in a
+    "Text to sign" box above the signature box. Every form posts the same fields to the same routes as before.
+    csrf_token=None renders the static, non-actionable copy (no forms, no token)."""
+    q = model["queue"]
+    ok = q["state"] == "ok"
+    groups, number, waiting, total = [], 0, [], 0
+    for ident, title, kind, approved_word in NEXT_SECTIONS:
+        every = [d for d in q["drafts"] if d["kind"] == kind] if ok else []
+        every.sort(key=lambda d: d["status"] != "pending")  # waiting first, each group in queue order, then the limit
+        pending = sum(d["status"] == "pending" for d in every)
+        total += pending
+        cards = []
+        for d in every[:ROW_LIMIT]:
+            number += 1
+            if d["status"] == "pending":
+                waiting.append(number)
+            cards.append(_step_card(d, number, approved_word, csrf_token))
+        more = len(every) - ROW_LIMIT
+        if more > 0:
+            cards.append("<p>%s</p>" % esc("%d more not shown here." % more))
+        groups.append((ident, kind, cards, pending))
+    out = [console_layout.start("Next steps", page_style=STEPS_STYLE, task=True), "<h1>Next steps</h1>",
+           '<p class="purpose">%s</p>' % esc(STEPS_PURPOSE),
+           console_layout.sources_banner([] if ok else ["the list of suggested drafts"]),
+           _steps_task(q, waiting, total, csrf_token)]
+    for ident, kind, cards, pending in groups:
+        title = STEP_TITLES[kind]
+        out.append('<section class="task-list" id="%s"><h2>%s</h2>%s</section>' % (
+            ident, esc("%s: %s" % (title, "not known" if not ok else "%d waiting" % pending)),
+            "".join(cards) or "<p>%s</p>" % esc(STEP_EMPTY[kind] if ok else "Not known: the list could not be read.")))
+    if not ok:
+        out.append('<details class="tech"><summary>Technical details</summary>%s</details>' % _source_note(
+            "Approval queue", q))
+    out.append(console_layout.run_details("<p>%s</p>" % esc(
+        "Live: a decision is recorded only; nothing is sent or published." if csrf_token is not None
+        else "Static copy: decisions are not available here.")))
+    return "\n".join(out) + console_layout.END + "\n"
+
+
+STEPS_PURPOSE = ("Posts, website updates and follow-up letters we suggest. Approve or turn down each one. "
+                 + NEXT_CAVEAT)
+STEPS_STYLE = """
+.step{border-top:1px solid var(--line);padding:.75rem 0 1rem}.step h3{font-size:1.05rem;margin:0 0 .25rem}
+.step pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);border-radius:.5rem;padding:.75rem}
+.decide{display:grid;gap:.6rem;margin-top:.6rem}.decide form{display:grid;gap:.4rem}.decide button{width:100%}
+.fold>summary{font-weight:600;padding:.6rem 0}.tech{font-size:.9rem;color:var(--muted)}
+"""
+STEP_TITLES = {"next-social-post": "Social media posts", "next-site-update": "Website updates",
+               "next-followup-probe": "Follow-up letters to agencies"}
+STEP_EMPTY = {"next-social-post": "No suggested posts.", "next-site-update": "No suggested website updates.",
+              "next-followup-probe": "No suggested follow-up letters."}
+STEP_DONE = {"approved-to-publish": "Approved to post", "approved-to-send": "Approved to send"}
+
+
+def _steps_task(q, waiting, total, token):
+    """total counts every waiting suggestion, also ones past ROW_LIMIT; waiting holds the shown card numbers."""
+    if q["state"] != "ok":
+        box = ('<section class="task"><h2>The suggestions could not be read</h2><p>This does not mean there are none. '
+               'Try again after the next records update.</p></section>')
+    elif not total:
+        box = '<section class="task"><h2>Nothing needs you</h2><p>No suggestion waits for you.</p></section>'
+    else:
+        box = ('<section class="task"><h2>%s for you</h2><p>Read each one, then approve it or turn it down.</p>'
+               '<a class="task-primary" href="#step-%d">Read the first one</a></section>' % (
+                   esc("%d suggestion%s" % (total, " waits" if total == 1 else "s wait")), waiting[0]))
+    if token is None:
+        box = box.replace("</section>", "<p>This is a read-only copy. Nothing can be changed here.</p></section>", 1)
+    return box
+
+
+def _step_saved(note):
+    if str(note).startswith("not applied"):
+        return "Your last choice here could not be used. Technical details say why."
+    return "Your choice is saved. It takes effect after the next records update."
+
+
+def _step_card(d, number, approved_word, token):
+    """One suggestion: who it is for, where it stands, why, its text and what it is based on, then (live, waiting)
+    the Text to sign box, the signature box with Approve, and Turn down with a reason. Codes are folded."""
+    ev = d.get("evidence") if isinstance(d.get("evidence"), dict) else {}
+    who = console_layout.words(d.get("office_name") or d["agency_id"]) or "Agency not known"
+    scope = "all their requests" if d["request_id"] == "agency-wide" else "one request"
+    state = {"pending": "Waiting for you.", "approved": STEP_DONE.get(approved_word, "Approved") + ".",
+             "rejected": "Turned down."}.get(d["status"], console_layout.words(d["status"]) + ".")
+    wording = ("Written from a template." if ev.get("wording") == "template"
+               else "Written with a computer's help. Check every word.")
+    out = ['<article class="step" id="step-%d" aria-label="Suggestion %d"><h3>%s · %s</h3><p>%s %s</p>' % (
+        number, number, esc(who), esc(scope), esc(state), esc(wording))]
+    if ev.get("why"):
+        out.append("<p><strong>Why we suggest it:</strong> %s</p>" % esc(_text(ev.get("why"), 400)))
+    if d.get("reason"):
+        out.append("<p><strong>Why it was turned down:</strong> %s</p>" % esc(d["reason"]))
+    if d.get("approved_by"):
+        out.append("<p>Approved by %s.</p>" % esc(d["approved_by"]))
+    elif d["status"] == "rejected" and d.get("actor"):
+        out.append("<p>Turned down by %s.</p>" % esc(d["actor"]))
+    out.append("<p><strong>The text:</strong></p><pre>%s</pre>" % esc(d["body"]))
+    based = [p for p in ev.get("proposals") or [] if isinstance(p, dict)]
+    if based:
+        out.append("<p><strong>Based on:</strong></p><ul>%s</ul>" % "".join(
+            "<li>%s%s<q>%s</q></li>" % (esc(console_layout.words(_text(p.get("type"), 40)) or "A passage"),
+                                         esc(", page %s: " % p["page"] if p.get("page") is not None else ": "),
+                                         esc(_text(p.get("quote"), 600))) for p in based))
+    if d.get("pending_apply"):
+        out.append('<p role="status">%s</p>' % esc(_step_saved(d["pending_apply"])))
+    if token is not None and d["status"] == "pending":
+        forms = []
+        if d.get("edit_pending"):
+            forms.append("<p>An edit is still being saved. You can sign after the next records update.</p>")
+        elif d.get("payload") is not None:
+            forms.append('<details class="tech"><summary>Text to sign</summary><p>Sign these exact words with your '
+                         'approver key (<code>ssh-keygen -Y sign -n deflock-approval</code>) and paste the signature '
+                         'below.</p><pre>%s</pre></details>' % esc(d["payload"]))
+            forms.append(_form("/approvals/approve", token, d["id"], "", (
+                approval_fields(d) + '<label for="sig-%d">Your signature over the words in "Text to sign" above'
+                '</label><textarea id="sig-%d" name="signature" rows="5" required></textarea>' % (number, number)),
+                "Approve", "/next-steps"))
+        forms.append(_form("/approvals/reject", token, d["id"], "", (
+            '<label for="rej-%d">Why not? (required)</label><input type="text" id="rej-%d" name="reason" required '
+            'maxlength="2000">' % (number, number)), "Turn down", "/next-steps"))
+        out.append('<div class="decide">%s</div>' % "".join(forms))
+    tech = [("Kind", d["kind"]), ("Draft", d["id"]), ("Office", d["agency_id"]), ("Request", d["request_id"]),
+            ("State", _next_label(d, approved_word)), ("Saved choice", d.get("pending_apply")),
+            ("Last change", "%s at %s" % (d.get("actor"), d.get("updated_at")) if d.get("updated_at") else None),
+            ("Records quoted", ", ".join(str(p.get("item_id")) for p in based if p.get("item_id")))]
+    out.append('<details class="tech"><summary>Technical details</summary><dl>%s</dl></details></article>' % "".join(
+        "<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in tech if v))
+    card = "".join(out)
+    if d["status"] == "pending":
+        return card
+    return '<details class="fold"><summary>%s</summary>%s</details>' % (
+        esc("%s: %s" % (who, state.rstrip(".").lower())), card)
 
 
 def _mailbox_cell(model, d):

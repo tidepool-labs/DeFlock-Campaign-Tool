@@ -11,7 +11,8 @@ import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import console_jobs as jobs, console_layout, pipeline_health, run_report
+from . import console_codes as codes, console_jobs as jobs, console_layout, console_page_runs as runs, pipeline_health
+from . import console_runs_model, run_report
 from .outcomes.reading import esc
 
 # Include missing pilot companion units: absence must remain visible, not all-clear.
@@ -23,6 +24,54 @@ UNREPORTED = ("Arrival", "OCR", "Facts", "Policy comparison", "Gap proposals", "
               "Findings lane", "Packets", "Console export", "Decisions apply")
 CODE = re.compile(r"[a-z][a-z_]{0,63}")
 STALE_HOURS = pipeline_health.LIMITS["run_max_hours"]
+# Plain words (AGE-3184): what G reads first. Unit names, codes and the full tables stay under Technical details.
+PURPOSE = "Whether the jobs that run on their own are working. Nothing here starts, stops or sends anything."
+NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update job",
+         "records-arrival.path": "New mail trigger", "records-analysis.timer": "Document analysis",
+         "records-health.timer": "System health check", "records-console-check.timer": "Console health check",
+         "records-backup-check.timer": "Backup check", "records-console.service": "This console",
+         "deflock-console-hosted.service": "Online console", "deflock-admin-tunnel.service": "Online console connection",
+         "deflock-backup.timer": "Daily backup", "deflock-deadlines.timer": "Deadline check",
+         "deflock-reconcile.timer": "Matching records to requests", "deflock-run-report-review.timer": "Update review",
+         "deflock-site-build.timer": "Website build", "deflock-stale-check.timer": "Old data check",
+         "deflockslo-daily-mail.timer": "Daily mail summary", "flock-daily.timer": "Daily campaign tasks",
+         "inbox-watch.timer": "Inbox watch", "deflock-analysis-cards.timer": "Analysis summaries",
+         "deflock-console-health.timer": "Online console health check"}
+JOB_STATE = {"ok": "Worked last time", "failed": "Failed last time", "skipped": "Skipped last time",
+             "disabled": "Turned off", "never": "Has not run yet", "not_installed": "Not set up",
+             "unknown": "Not confirmed"}
+TIMER_PROBLEM = {"failed": "failed last time", "skipped": "was skipped last time because another run was still going",
+                 "disabled": "is turned off, so it will not run on its own", "never": "has not run yet",
+                 "not_installed": "is not set up", "unknown": "could not be confirmed as working"}
+SERVICE_STATE = {"RUNNING": "Running", "FAILED": "Stopped with an error", "NOT INSTALLED": "Not set up",
+                 "UNKNOWN": "Not known", "INACTIVE": "Not running"}
+SERVICE_PROBLEM = {"FAILED": "stopped with an error", "NOT INSTALLED": "is not set up",
+                   "UNKNOWN": "could not be checked"}
+REPORT_PROBLEM = {"run_report_not_configured": "This console is not set up to read the last update's report.",
+                  "run_report_missing_invalid_or_future": "The last update's report could not be read, so what it did "
+                                                          "is not known."}
+ALARMS = {"arrival_not_consumed": "New mail has waited more than %d minutes to be processed."
+                                  % pipeline_health.LIMITS["arrival_max_minutes"],
+          "mail_poll_stale": "Mail has not been fetched recently.",
+          "run_report_invalid": "The last update's report is not valid.",
+          "run_report_future": "The last update's report has a time in the future.",
+          "no_recent_run": "No update has finished in the last %d hours." % STALE_HOURS,
+          "repeated_failures": "Several updates in a row have failed.", "latest_run_failed": "The last update failed.",
+          "outputs_degraded": "Recent updates could not refresh some lists and pages.",
+          "notify_failed": "The summary message could not be sent.",
+          "missed_slot": "A scheduled update did not happen.", "schedule_missed": "A scheduled update did not happen.",
+          "schedule_gaps": "Some scheduled updates finished with problems.",
+          "analysis_stale": "Document analysis has stopped checking in.",
+          "analysis_error": "Document analysis reported an error.",
+          "console_export_stale": "The data on this console is out of date.",
+          "release_links_expired": "Some agency download links have expired.",
+          "release_links_expiring": "Some agency download links expire soon.",
+          "disk_critical": "The disk is almost full.", "disk_low": "Disk space is running low."}
+SYSTEMD_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})")
+STYLE = """
+.problems{padding-left:1.1rem}.problems li{margin:.45rem 0}.jobs{padding-left:1.1rem}.jobs li{margin:.45rem 0}
+.jobs span{color:var(--muted)}.roster{margin:1rem 0}.tech{font-size:.9rem;color:var(--muted)}
+"""
 
 
 def _read(path):
@@ -114,6 +163,14 @@ def _service(unit, runner):
                     props.get("UnitFileState", "unknown"), result, status))
 
 
+def _archived(path, data, now):
+    """Whether /run can open this report: it reads only the reports archive, never run-report.json itself."""
+    if not data:
+        return False
+    history = console_runs_model.load_history(path, now)
+    return history["state"] == "ok" and any(r["run_id"] == data["run_id"] for r in history["reports"])
+
+
 def load(path=None, *, units=None, runner=jobs.system_runner, now=None):
     now = now or datetime.now(timezone.utc)
     units = sorted(set(jobs.discover(extra=COMPANIONS) if units is None else units))
@@ -121,8 +178,9 @@ def load(path=None, *, units=None, runner=jobs.system_runner, now=None):
     for row in timers:
         if row["state"] == "ok" and row["active"] != "active":
             row.update(state="unknown", detail="last service succeeded but the trigger is not active")
-    return {"now": now.isoformat(), "report": report(path, now), "alarms": alarms(path),
-            "timers": timers, "services": [_service(unit, runner) for unit in SERVICES]}
+    current = report(path, now)
+    return {"now": now.isoformat(), "report": current, "archived": _archived(path, current["data"], now),
+            "alarms": alarms(path), "timers": timers, "services": [_service(unit, runner) for unit in SERVICES]}
 
 
 def _table(caption, headers, rows):
@@ -134,10 +192,128 @@ def _table(caption, headers, rows):
                 "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % esc(v) for v in row) for row in rows))
 
 
-def render(model):
+def _name(unit):
+    return NAMES.get(unit) or console_layout.words(unit.rsplit(".", 1)[0])
+
+
+def _moment(value):
+    """A systemd time ("Sat 2026-11-07 03:00:12 PST", the host's own clock) as G reads it; "" when there is none."""
+    found = SYSTEMD_TIME.search(value or "")
+    if found:
+        year, month, day, hour, minute = map(int, found.groups())
+        return runs.when(datetime(year, month, day, hour, minute))
+    return "never" if value == "never" else ""
+
+
+def _job_line(row):
+    facts = []
+    if row["last_trigger"] == "n/a (path unit)":
+        facts.append("Runs when something arrives")
+    else:
+        last, upcoming = _moment(row["last_trigger"]), _moment(row["next_run"])
+        facts += (["Last ran " + last] if last else []) + (["Next " + upcoming] if upcoming else [])
+    return "<li><strong>%s</strong> · %s%s</li>" % (
+        esc(_name(row["unit"])), esc(JOB_STATE[row["state"]]),
+        "<br><span>%s</span>" % esc(" · ".join(facts)) if facts else "")
+
+
+def _service_line(row):
+    idle = row["unit"] == "records-run.service" and row["state"] == "INACTIVE"  # it only runs during an update
+    state = "Waits for the next update" if idle else SERVICE_STATE.get(row["state"], "Not running")
+    return "<li><strong>%s</strong> · %s</li>" % (esc(_name(row["unit"])), esc(state))
+
+
+def _service_problem(row):
+    if row["state"] in ("UNKNOWN", "FAILED", "NOT INSTALLED"):
+        return "%s %s." % (_name(row["unit"]), SERVICE_PROBLEM[row["state"]])
+    if row["unit"] != "records-run.service" and row["state"] != "RUNNING":  # the update job is idle between runs
+        return "%s is not running." % _name(row["unit"])
+    return None
+
+
+def _alarm(check, reason, state):
+    text = ALARMS.get(reason) or ("A health check about %s %s." % (
+        console_layout.words(check).lower(), "stopped the system" if state == "stop" else "raised a warning"))
+    return text + (" This stops the system until it is fixed." if state == "stop" and reason in ALARMS else "")
+
+
+def problems(model):
+    """Each thing that is not working, one plain sentence each, in the order the old table listed them."""
     rep, alarm = model["report"], model["alarms"]
     data = rep["data"]
-    out = ['<h1>Automation</h1><p>Read-only. Nothing here runs, retries, starts, stops, sends or publishes. '
+    out = []
+    if rep["state"] == "unknown":
+        out.append(REPORT_PROBLEM.get(rep["code"], REPORT_PROBLEM["run_report_missing_invalid_or_future"]))
+    elif rep["state"] == "stale":
+        out.append("No update has finished in the last %d hours." % STALE_HOURS)
+    out += ["%s %s." % (_name(r["unit"]), TIMER_PROBLEM[r["state"]]) for r in model["timers"] if r["state"] != "ok"]
+    out += [text for text in map(_service_problem, model["services"]) if text]
+    if data:
+        upstream = 0
+        for stage in data["stages"]:
+            if stage["status"] in ("fail", "warn"):
+                out.append("In the last update, %s %s: %s" % (
+                    runs.step(stage["name"]), "failed" if stage["status"] == "fail" else "had a warning",
+                    codes.plain(stage["error_code"]) if stage["error_code"] else "no reason was given."))
+            elif stage["status"] == "skipped" and stage["error_code"] == "UPSTREAM_FAILED":
+                upstream += 1  # only skips caused by an earlier failure fold into one line
+            elif stage["status"] == "skipped":
+                out.append("In the last update, %s was skipped: %s" % (
+                    runs.step(stage["name"]), codes.plain(stage["error_code"]) if stage["error_code"]
+                    else "no reason was given."))
+        if upstream:
+            out.append("In the last update, %d later step%s did not run." % (upstream, "" if upstream == 1 else "s"))
+        for item in data["needs_g"]:
+            out.append("%s waiting for you in %s: %s" % (
+                item["count"], runs.step(item["stage"]), codes.plain(item["code"])))
+    if alarm["state"] != "read":
+        out.append("Saved health warnings could not be read, so some problems may not show here.")
+    out += [_alarm(*row) for row in alarm["rows"]]
+    if alarm["notify_markers"]:
+        count = alarm["notify_markers"]
+        out.append("The summary message could not be sent %s before. It may be fixed now." % (
+            "once" if count == 1 else "%d times" % count))
+    return out
+
+
+def _task(model, found):
+    data = model["report"]["data"]
+    title = "Everything is working" if not found else "%d thing%s need%s a look" % (
+        len(found), "" if len(found) == 1 else "s", "s" if len(found) == 1 else "")
+    checked = "Checked %s." % runs.when(datetime.fromisoformat(model["now"]).astimezone(runs.ZONE))
+    if data:
+        line = "Last update: %s · %s" % (runs.when(runs.start_time(data)), runs.summary(data))
+        # /run reads only the saved list of updates; a link to a report not in it would lead nowhere.
+        button = ('<a class="task-primary" href="%s">See the last update</a>' % runs._url(data) if model.get("archived")
+                  else "<p>The full details of this update are not saved on this console yet.</p>")
+    else:
+        line, button = "The last update could not be read.", '<a class="task-primary" href="/runs">See all updates</a>'
+    return '<section class="task"><h2>%s</h2><p>%s</p><p>%s</p>%s</section>' % (
+        esc(title), esc(line), esc(checked), button)
+
+
+def render(model):
+    found = problems(model)
+    body = ["<h1>Automation</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE), _task(model, found)]
+    if found:
+        body.append('<h2>What needs a look</h2><ul class="problems">%s</ul>' % "".join(
+            "<li>%s</li>" % esc(text) for text in found))
+    else:
+        body.append("<p>Nothing wrong was found in what could be checked.</p>")
+    body.append('<details class="roster"><summary>All automatic jobs (%d)</summary><ul class="jobs">%s</ul>'
+                '<h2>Services that stay on</h2><ul class="jobs">%s</ul></details>' % (
+                    len(model["timers"]), "".join(map(_job_line, sorted(model["timers"], key=lambda r: _name(r["unit"])))),
+                    "".join(map(_service_line, model["services"]))))
+    body.append('<details class="tech"><summary>Technical details</summary>%s</details>' % "\n".join(_technical(model)))
+    return (console_layout.start("Automation", "Automation", page_style=STYLE, task=True) + "\n".join(body) + "\n" +
+            console_layout.run_details("") + console_layout.END + "\n")
+
+
+def _technical(model):
+    """The full evidence as the page showed it before AGE-3184: codes, unit names, tables and caveats."""
+    rep, alarm = model["report"], model["alarms"]
+    data = rep["data"]
+    out = ['<p>Read-only. Nothing here runs, retries, starts, stops, sends or publishes. '
            'Reported success is machine-valid and review-required, not semantic acceptance.</p>',
            '<p>Checked %s. Run metadata and systemd are separate sources; an export may be older.</p>' % esc(model["now"])]
     out.append('<h2>Open alarms and gaps</h2>')
@@ -195,7 +371,7 @@ def render(model):
     out.append('<h2>Companion services</h2>')
     out.append(_table("Service lifecycle (not stage acceptance)", ("Unit", "State", "Last exit / activation", "Next run", "Detail"),
                       [(r["unit"], r["state"], r["last"], r["next"], r["detail"]) for r in model["services"]]))
-    return console_layout.shell("Automation", "\n".join(out), active="Automation")
+    return out
 
 
 def serve(handler):
