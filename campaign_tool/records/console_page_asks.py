@@ -75,9 +75,11 @@ def _refs(text):
 def _claim(ref, claim):
     # data-claim keeps the exact reference for checking which claim is shown; it is not visible text.
     topic = _words(ref.replace("/", "#").rpartition("#")[2])
-    if "finding" not in claim:  # A recorded search of the meetings that found no claim.
-        return '<p data-claim="%s">%s: nothing was said about this at meetings we checked, through %s.</p>' % (
-            esc(ref), esc(topic.capitalize()), esc(_date_words(claim["date"])))
+    if "finding" not in claim:
+        # A recorded search found no claim that qualified. Something may still have been said (too vague to
+        # compare, say), so never read this as "nothing was said".
+        return ('<p data-claim="%s">%s: we found no clear claim about this in the meetings we checked, through %s.</p>'
+                % (esc(ref), esc(topic.capitalize()), esc(_date_words(claim["date"]))))
     return '<p data-claim="%s">%s: %s, %s, %s. %s.</p>' % tuple(map(esc, (
         ref, topic.capitalize(), SOURCE_WORDS.get(claim["source"], "Meeting record"), _date_words(claim["date"]),
         _place(claim["source"], claim["locator"]),

@@ -29,7 +29,8 @@ requests and replies** jumps from the draft to this office's history. Open
 **Review details** (closed by default) to see the exact decision and review reference. Each item
 lists, in plain words, what was said at public meetings that the question checks: the record (minutes,
 staff report, slides or meeting recording), its date, the page, slide or time, and whether our records
-back it up, say otherwise or do not back it up. **Ready
+back it up, say otherwise or do not back it up. A recorded search with no qualifying claim reads
+"we found no clear claim about this in the meetings we checked", never "nothing was said". **Ready
 for your review** means a person can now decide whether to approve the draft.
 Keep the [request](#new-request) neutral.
 Use the [follow-up](#targeted-follow-up) only

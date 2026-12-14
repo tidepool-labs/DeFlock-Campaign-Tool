@@ -195,9 +195,24 @@ class Review(unittest.TestCase):
         self.assertTrue(gate.eligible(model, self.row))
         self.assertNotIn("Council minutes", json.dumps(model))
         self.assertNotIn("No speaker described", json.dumps(model))
+        line = ('<p data-claim="city/timing">Timing: we found no clear claim about this in the meetings we checked, '
+                'through Mar 5, 2026.</p>')
         for html in (panel(model, "city"), assessment(model, self.row)):
-            self.assertIn('<p data-claim="city/timing">Timing: nothing was said about this at meetings we checked, '
-                          'through Mar 5, 2026.</p>', html)
+            self.assertIn(line, html)
+        # AGE-3184 review: a search where something was said, but too vaguely to qualify, reads the same narrow
+        # result. The page never claims that nothing was said.
+        self.path.write_text(page.replace("No speaker described retention or removals.",
+                                          "Speakers mentioned timing but were too vague to compare."))
+        self.data = gate.drafting_data(self.project)  # The page changed, so its draft check is redone.
+        self.make_receipt()
+        self.file()
+        vague = ledger.model(self.project)
+        self.assertTrue(gate.eligible(vague, self.row))
+        self.assertEqual(vague["strategy"]["searched"]["city"], model["strategy"]["searched"]["city"])
+        for html in (panel(vague, "city"), assessment(vague, self.row)):
+            self.assertIn(line, html)
+            self.assertNotIn("nothing was said", html.lower())
+            self.assertEqual(banned_words(html), [])
         model["strategy"].pop("searched")
         self.assertFalse(gate.eligible(model, self.row))
 
