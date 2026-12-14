@@ -379,16 +379,81 @@ class WorkflowContract(unittest.TestCase):
         own, newer = 'a' * 40, 'b' * 40
         leg = {'GITHUB_EVENT_NAME': 'push', 'GITHUB_REF': 'refs/heads/main', 'GITHUB_RUN_ATTEMPT': '1',
                'LEG_PYTHON': '3.13', 'GITHUB_SHA': own}
-        self.assertEqual(ci_main_tip.decide(leg, lambda: newer), (True, f'main moved on to {newer}'))
-        self.assertEqual(ci_main_tip.decide({**leg, 'LEG_PYTHON': '3.11'}, lambda: newer)[0], True)
+
+        def decide(env, newest=newer, after=(newer, 6)):
+            return ci_main_tip.decide(env, lambda: newest, lambda commit: after, lambda commit: None)
+        self.assertEqual(decide(leg), (True, f'main moved on to {newer} 6 s after this commit'))
+        self.assertEqual(decide({**leg, 'LEG_PYTHON': '3.11'})[0], True)
+        self.assertEqual(decide(leg, after=(newer, ci_main_tip.WINDOW))[0], True)
         for fact, value in (('GITHUB_EVENT_NAME', 'schedule'), ('GITHUB_EVENT_NAME', 'workflow_dispatch'),
                             ('GITHUB_EVENT_NAME', 'pull_request'), ('GITHUB_EVENT_NAME', 'merge_group'),
                             ('GITHUB_REF', 'refs/heads/release'), ('GITHUB_RUN_ATTEMPT', '2'), ('GITHUB_RUN_ATTEMPT', ''),
                             ('LEG_PYTHON', '3.12'), ('LEG_PYTHON', ''), ('LEG_PYTHON', 'pypy'), ('GITHUB_SHA', own[:12])):
-            with self.subTest(fact=fact, value=value):  # one fact changed: the tests run and main is not even read
-                self.assertFalse(ci_main_tip.decide({**leg, fact: value}, lambda: self.fail('looked up'))[0])
-        self.assertEqual(ci_main_tip.decide(leg, lambda: own), (False, 'this commit is the newest on main'))
-        self.assertEqual(ci_main_tip.decide(leg, lambda: None), (False, 'main could not be read'))
+            with self.subTest(fact=fact, value=value):  # one fact changed: the tests run, main is not waited for or read
+                def stop(*_):
+                    self.fail('waited for main or read it')
+                self.assertFalse(ci_main_tip.decide({**leg, fact: value}, stop, stop, stop)[0])
+        self.assertEqual(decide(leg, newest=own), (False, 'this commit is the newest on main'))
+        self.assertEqual(decide(leg, newest=None), (False, 'main could not be read'))
+        # Bug caught (the first rule, main pushes dcf37c7a, f768828f and 0f671c7d: no 3.13 leg ran on any of them): a
+        # burst's last commit lost its legs because they started after the next burst. When main moved on decides.
+        self.assertEqual(decide(leg, after=(newer, ci_main_tip.WINDOW + 1)),
+                         (False, 'main moved on 121 s after this commit, later than the 120 s of one burst'))
+        self.assertEqual(decide(leg, after=None), (False, 'main moved on, but when could not be read'))
+        self.assertFalse(decide(leg, after=(newer, -5))[0])
+        order = []
+        ci_main_tip.decide(leg, lambda: order.append('read') or newer, lambda commit: order.append('next') or (newer, 6),
+                           lambda commit: order.append('wait'))
+        self.assertEqual(order, ['wait', 'read', 'next'])  # the second merge of a pass lands seconds after the first
+
+        def waited(stdout, now, code=0, error=None):
+            slept = []
+
+            def run(argv, **_):
+                if error:
+                    raise error
+                self.assertEqual(argv, ['git', 'log', '-1', '--format=%ct', own])
+                return subprocess.CompletedProcess(argv, code, stdout, '')
+            ci_main_tip.wait_for_a_second_merge(own, run=run, now=lambda: now, sleep=slept.append)
+            return slept
+        self.assertEqual(waited('1000\n', 1003), [27])  # a 3.11 leg, started 3 s after its commit
+        self.assertEqual(waited('1000\n', 1030), [])
+        self.assertEqual(waited('1000\n', 2000), [])  # a 3.13 leg, minutes later
+        self.assertEqual(waited('1000\n', 900), [30])  # a runner clock behind: never longer than SETTLE
+        for unreadable in ('', 'yesterday\n'):
+            self.assertEqual(waited(unreadable, 1003), [], unreadable)
+        self.assertEqual(waited('1000\n', 1003, code=128), [])
+        self.assertEqual(waited('1000\n', 1003, error=subprocess.TimeoutExpired('git', 30)), [])
+
+        def following(log, fail=None, error=None):
+            seen = []
+
+            def run(argv, **_):
+                seen.append(argv)
+                if error and 'fetch' in argv:
+                    raise error
+                code = 1 if fail in argv else 0
+                if argv[1] == 'remote':
+                    return subprocess.CompletedProcess(argv, code, 'https://example.invalid/repo\n', '')
+                return subprocess.CompletedProcess(argv, code, log if 'log' in argv else '', '')
+            found = ci_main_tip.next_on_main(own, run=run)
+            # Everything after the address is done in a directory of its own, gone afterwards: never in the checkout.
+            elsewhere = {argv[2] if argv[1] == '-C' else argv[-1] for argv in seen[1:]}
+            self.assertTrue(len(elsewhere) <= 1 and not any(os.path.exists(path) for path in elsewhere), seen)
+            return found
+        third, base = 'c' * 40, 'd' * 40
+        self.assertEqual(following(f'{third} 1700 {newer}\n{newer} 1006 {own}\n{own} 1000 {base}\n'), (newer, 6))
+        self.assertEqual(following(f'{newer} 1700 {own}\n{own} 1000 \n'), (newer, 700))  # own is the oldest commit read
+        for unknown in (f'{third} 1700 {newer}\n{newer} 1006 {base}\n',  # own is older than what was read
+                        f'{own} 1000 {base}\n',  # nothing follows it
+                        f'{newer} 1006 {base} {own}\n{own} 1000 {base}\n',  # follows it as a merge's second parent only
+                        f'{newer} soon {own}\n{own} 1000 {base}\n', f'{newer[:39]} 1006 {own}\n{own} 1000 {base}\n', ''):
+            self.assertIsNone(following(unknown), unknown)
+        good = f'{newer} 1006 {own}\n{own} 1000 {base}\n'
+        for stage in ('remote', 'init', 'fetch', 'log'):
+            self.assertIsNone(following(good, fail=stage), stage)
+        self.assertIsNone(following(good, error=subprocess.TimeoutExpired('git', 60)))
+        self.assertIsNone(following(good, error=FileNotFoundError('git')))
 
         def answer(stdout='', code=0, error=None):
             def run(argv, **_):
@@ -405,34 +470,41 @@ class WorkflowContract(unittest.TestCase):
         self.assertIsNone(answer(error=subprocess.TimeoutExpired('git', 30)))
         self.assertIsNone(answer(error=FileNotFoundError('git')))
 
-        # The step as the workflow runs it, against a real git remote: a checkout of the older of two main commits.
+        # The step as the workflow runs it, against a real git remote: three main commits, the second 6 s after the
+        # first (one burst) and the third 700 s after the second (the next burst). All are an hour old: no waiting.
         with tempfile.TemporaryDirectory() as directory:
-            def git(*argv, cwd):
+            def git(*argv, cwd, at=None):
+                when = {'GIT_COMMITTER_DATE': f'@{at} +0000', 'GIT_AUTHOR_DATE': f'@{at} +0000'} if at else {}
                 done = subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *argv],
-                                      cwd=cwd, capture_output=True, text=True, check=True)
+                                      cwd=cwd, env={**os.environ, **when}, capture_output=True, text=True, check=True)
                 return done.stdout.strip()
             remote, checkout, output = (Path(directory) / name for name in ('remote', 'checkout', 'output'))
             remote.mkdir()
             git('init', '-q', '-b', 'main', cwd=remote)
-            commits = []
-            for message in ('older', 'newest'):
-                git('commit', '-q', '--allow-empty', '-m', message, cwd=remote)
+            commits, start = [], int(time.time()) - 3600
+            for message, seconds in (('first of a burst', 0), ('last of that burst', 6), ('next burst', 706)):
+                git('commit', '-q', '--allow-empty', '-m', message, cwd=remote, at=start + seconds)
                 commits.append(git('rev-parse', 'HEAD', cwd=remote))
             git('clone', '-q', str(remote), str(checkout), cwd=directory)
-            for commit, wrote in ((commits[0], 'superseded=true\n'), (commits[1], '')):
+
+            def step(commit):
                 output.write_text('')
                 env = {**os.environ, **leg, 'GITHUB_SHA': commit, 'GITHUB_OUTPUT': str(output)}
                 done = subprocess.run([sys.executable, '-B', str(ci_affected.ROOT / 'tools/ci_main_tip.py')], cwd=checkout,
                                       env=env, capture_output=True, text=True)
-                self.assertEqual((done.returncode, output.read_text()), (0, wrote), done.stdout + done.stderr)
-                self.assertEqual(f'::notice title=Python 3.13 not run on this commit::main moved on to {commits[1]}'
-                                 in done.stdout, bool(wrote), done.stdout)
+                self.assertEqual((done.returncode, done.stderr), (0, ''))
+                return output.read_text(), done.stdout
+            self.assertEqual(step(commits[0]), (
+                'superseded=true\n', f'::notice title=Python 3.13 not run on this commit::main moved on to {commits[1]} 6 s '
+                f'after this commit, so the tests of {commits[0]} on Python 3.13 are left to the last commit of that burst. '
+                'This job is green without having run a test.\n'))
+            # The last commit of the burst runs although main has moved on since: the leg only started late.
+            self.assertEqual(step(commits[1]), ('', 'The tests run: main moved on 700 s after this commit, later than the '
+                                                    '120 s of one burst.\n'))
+            self.assertEqual(step(commits[2]), ('', 'The tests run: this commit is the newest on main.\n'))
+            self.assertFalse((checkout / '.git' / 'FETCH_HEAD').exists())  # main was read elsewhere, not into the checkout
             git('remote', 'set-url', 'origin', str(remote) + '-gone', cwd=checkout)  # a remote that cannot be read
-            env = {**os.environ, **leg, 'GITHUB_SHA': commits[0], 'GITHUB_OUTPUT': str(output)}
-            done = subprocess.run([sys.executable, '-B', str(ci_affected.ROOT / 'tools/ci_main_tip.py')], cwd=checkout,
-                                  env=env, capture_output=True, text=True)
-            self.assertEqual((done.returncode, output.read_text(), done.stdout),
-                             (0, '', 'The tests run: main could not be read.\n'), done.stderr)
+            self.assertEqual(step(commits[0]), ('', 'The tests run: main could not be read.\n'))
 
 
 if __name__ == '__main__':

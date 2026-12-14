@@ -62,10 +62,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      # AGE-4166: main pushes come in bursts. A 3.11 or 3.13 leg of a first-attempt main push whose commit is no
-      # longer main's newest when the leg starts leaves its tests to the newer commit's run (tools/ci_main_tip.py;
-      # the job then ends green with a notice and no test run). 3.12 runs on every merge; pull requests, merge
-      # groups, the nightly run, dispatches and re-runs are never skipped. A look-up or step that fails runs the tests.
+      # AGE-4166: main pushes come in bursts (one merge-driver pass merges several pull requests seconds apart). A
+      # 3.11 or 3.13 leg of a first-attempt main push whose commit was followed on main within two minutes leaves
+      # its tests to the last commit of that burst (tools/ci_main_tip.py; the job then ends green with a notice and
+      # no test run). When the leg starts does not count: the last commit of a burst always runs its legs. 3.12 runs
+      # on every merge; pull requests, merge groups, the nightly run, dispatches and re-runs are never skipped. A
+      # look-up or step that fails runs the tests.
       - name: Leave a 3.11 or 3.13 leg to the newer commit when main has moved on (main pushes only)
         id: tip
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.python != '3.12' && github.run_attempt == '1'
