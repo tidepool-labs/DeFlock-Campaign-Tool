@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from tests.records.reviewed_mail import reviewed_mail
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -69,6 +70,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
+        reviewed_mail(self, self.base)
         self.root = self.project("project")
 
     def project(self, name):

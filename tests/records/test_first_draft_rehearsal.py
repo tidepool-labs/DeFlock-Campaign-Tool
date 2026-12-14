@@ -91,7 +91,9 @@ class FirstDraft(Base):
         # The place/join must use the exact revision actually queued, not a fixture row.
         self.queue_tie([{'agency_id': 'ag2', 'request_id': 'r2', 'why': 'fictional choice'}])
         before, out = self.files(), []
-        with patch('smtplib.SMTP', side_effect=AssertionError('SMTP opened')), \
+        # Keep the disposable copy within this test's reviewed-mail fixture.
+        with patch.object(rehearsal.tempfile, 'tempdir', str(self.root.parent)), \
+                patch('smtplib.SMTP', side_effect=AssertionError('SMTP opened')), \
                 patch('imaplib.IMAP4_SSL', side_effect=AssertionError('IMAP opened')):
             rehearsal.run(self.root, ties.RUN, 'ag1', out.append)
         self.assertEqual(self.files(), before)
