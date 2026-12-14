@@ -1,6 +1,7 @@
 """Read-only placement headers and draft warnings; no mailbox access or approval."""
 import hashlib
 import re
+from datetime import date
 
 from . import approval_queue
 from .outcomes.reading import esc
@@ -68,7 +69,7 @@ def preview(project, row, drafts_config_path=None):
     }
 
 
-REFRESH = "Refresh the export to see recipient and sources"
+REFRESH = "Who it goes to and its sources show after the next update"
 
 
 def evidence_sha256(row):
@@ -110,11 +111,10 @@ def _received_ok(source):
 
 def _received_html(source):
     if not _received_ok(source):
-        return "<p>Received-item citation unavailable: the draft's source record is malformed.</p>"
-    where = ("message part %s (an email text part; it has no page number)" % source["part"] if "part" in source
-             else "page %d" % source["page"])
-    return ("<p>This reply answers received item <code>%s</code>, %s. The agency wrote:</p><blockquote>%s</blockquote>"
-            % (esc(source["item_id"][:12]), esc(where), esc(source["quote"])))
+        return "<p>Cannot show what this reply answers: the letter's link to their message is broken.</p>"
+    where = ("their email (text part %s; an email has no page numbers)" % source["part"] if "part" in source
+             else "page %d of what they sent" % source["page"])
+    return ("<p>This reply answers %s. They wrote:</p><blockquote>%s</blockquote>" % (esc(where), esc(source["quote"])))
 
 
 def review_context(project, row):
@@ -140,39 +140,112 @@ def review_context(project, row):
             "preview": prepared}
 
 
+# Plain words for the letter's context (AGE-3184, G 12-12: no codes or internal labels on G's pages). The data and
+# every caveat are unchanged; hashes, file sections, source addresses and the exact citation lines sit in a closed
+# Technical details box.
+TARGET_WORDS = {"website": "Website", "page": "Page", "section": "Part of the page"}
+TYPE_WORDS = {"original": "Original record", "tracker": "Our tracker", "public": "Public record",
+              "timeline": "Our own notes"}
+CHECK_WORDS = {"verified": "Checked", "unverified": "Not checked", "tracker-only": "Only in our tracker, not checked "
+               "against the original", "missing-original": "We do not have the original"}
+CITE_KNOWN = ("locator", "source_type", "verification", "as_of", "limits", "source_id")
+
+
+def _words(text):
+    return str(text).replace("_", " ").replace("-", " ")
+
+
+def _date_words(value):
+    try:
+        day = date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return str(value)
+    return "%s %d, %d" % (day.strftime("%b"), day.day, day.year)
+
+
+def _note(reason):
+    """The address note in words, and the code it replaced (for Technical details), or the note as given."""
+    if not reason:
+        return None, None
+    text = str(reason)
+    if text in ("Not mail: review only", "Review copy only"):
+        return "Not an email. It is for review only.", None
+    if text == "from the agency's last message in this thread":
+        return "Address taken from their last email in this conversation.", None
+    if text.startswith("operator-checked "):
+        return "We checked this address by hand (%s)." % _words(text[len("operator-checked "):]), None
+    if text.endswith(": placement will refuse until envelope provenance is resolved"):
+        return "It cannot go to your Drafts folder yet: its address is not confirmed.", text
+    if text.endswith(": placement will refuse until thread provenance is resolved"):
+        return "It cannot go to your Drafts folder yet: the earlier emails with them are not confirmed.", text
+    if text.endswith(": placement will be unthreaded"):
+        return "No earlier email with them was found, so it will start a new conversation.", text
+    return text, None
+
+
+def _citation_line(citation):
+    """One record the letter relies on, in words. Every caveat stays visible; unknown fields are shown as given."""
+    parts = [str(citation.get("locator") or "Place in the record not given")]
+    kind = citation.get("source_type")
+    parts.append(TYPE_WORDS.get(kind, _words(kind).capitalize()) if kind else "Kind of record not given")
+    check = citation.get("verification")
+    check = CHECK_WORDS.get(check, _words(check).capitalize()) if check else "Not checked"
+    parts.append(check + (", as of " + _date_words(citation["as_of"]) if citation.get("as_of") else
+                          ", date not given" if "as_of" in citation else ""))
+    if citation.get("limits"):
+        parts.append(str(citation["limits"]).rstrip("."))
+    # A file fingerprint (original_sha256 and the like) is a code, not words: it stays in Technical details only.
+    parts += ["%s: %s" % (_words(k).capitalize(), v if v is not None else "not given")
+              for k, v in citation.items() if k not in CITE_KNOWN and not str(k).endswith("sha256")]
+    return ". ".join(parts) + "."
+
+
+def _raw_citation(citation):
+    # The exact typed provenance, kept for checking: every key and value, a missing value as "not supplied".
+    return ('; '.join('%s: %s' % (k, v if v is not None else 'not supplied') for k, v in citation.items())
+            if isinstance(citation, dict) else str(citation))
+
+
 def context_html(context):
     """Shared index/detail presentation; source strings are always escaped."""
     if context is None:
         return '<section class="review-context"><p role="status">%s</p></section>' % REFRESH
-    out = ['<section class="review-context"><h2>Recipient, sources and purpose</h2><dl>']
+    out = ['<section class="review-context"><h2>Who it goes to and what it is based on</h2><dl>']
     target = context.get("target")
-    fields = [("Target " + k, v) for k, v in target.items()] if target else [
-        ("Recipient", context.get("recipient") or "Unknown"),
-        ("Recipient context", "Resolved (not send authorization)" if context.get("send_ready") else "Not send-ready")]
-    fields += [("Subject", context.get("subject") or "Not supplied"), ("Context note", context.get("reason")),
-               ("Purpose", context.get("why") or "Not supplied")]
-    fields += [(key, context[key]) for key in ("source_attachment_sha256", "source_section") if context.get(key)]
+    fields = [(TARGET_WORDS.get(k, _words(k).capitalize()), v) for k, v in target.items()] if target else [
+        ("To", context.get("recipient") or "Not known yet"),
+        ("Email address", "Found. You still send it yourself." if context.get("send_ready") else "Not ready to email")]
+    note, note_code = _note(context.get("reason"))
+    fields += [("Subject", context.get("subject") or "Not given")] + ([("Note", note)] if note else [])
+    fields += [("Why", context.get("why") or "Not given")]
     for label, value in fields:
         out.append('<dt>%s</dt><dd>%s</dd>' % (esc(label), esc(value)))
-    out.append('</dl><h3>Cited records (review only)</h3>')
+    out.append('</dl><h3>Records it relies on</h3>')
+    tech = [("Address note", note_code)] if note_code else []
+    tech += [(key, context[key]) for key in ("source_attachment_sha256", "source_section") if context.get(key)]
     source = context.get("received_source")
     if source is not None:
         out.append(_received_html(source))
+        if _received_ok(source):
+            tech.append(("Received item", source["item_id"][:12]))
     citations = context.get("citations")
     if citations is None:
         if source is None:
-            out.append('<p>Sources unknown: producer supplied no citation list.</p>')
+            out.append('<p>Sources not given: the letter came with no list of records.</p>')
     elif not isinstance(citations, list):
-        out.append('<p>Citations unavailable.</p>')
+        out.append('<p>The list of records cannot be read.</p>')
     elif not citations:
-        out.append('<p>No citations supplied by producer.</p>')
+        out.append('<p>The letter lists no records.</p>')
     else:
         out.append('<ul>')
         for citation in citations:
             # Preserve typed provenance and all caveats, including missing-original/tracker-only facts.
-            out.append('<li>%s</li>' % esc('; '.join('%s: %s' % (k, v if v is not None else 'not supplied')
-                                                  for k, v in citation.items()) if isinstance(citation, dict) else str(citation)))
+            out.append('<li>%s</li>' % esc(_citation_line(citation) if isinstance(citation, dict) else str(citation)))
         out.append('</ul>')
+        tech += [("Record %d" % n, _raw_citation(c)) for n, c in enumerate(citations, 1)]
+    if tech:
+        out.append('<details class="tech"><summary>Technical details</summary><dl>%s</dl></details>' % "".join(
+            '<dt>%s</dt><dd>%s</dd>' % (esc(label), esc(value)) for label, value in tech))
     limits = context.get("limits") or []
     for limit in limits if isinstance(limits, list) else [limits]:
         out.append('<p>%s</p>' % esc(limit))

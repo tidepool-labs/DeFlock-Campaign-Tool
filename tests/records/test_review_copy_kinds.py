@@ -156,7 +156,7 @@ class CopyReviewTests(ServerCase):
         self.assertEqual(status, 200)
         self.assertEqual(unescape(re.search(r'<textarea id="body"[^>]*>\n(.*?)</textarea>', page, re.S)[1]),
                          document_copy()["body"])
-        for text in ("tracker-only", "missing-original", "not supplied", "Target website", "prior_statement",
+        for text in ("tracker-only", "missing-original", "not supplied", "<dt>Website</dt>", "prior_statement",
                      "Approve copy (draft-copy decision only; nothing is posted, sent or published)"):
             self.assertIn(text, page)
         self.assertNotIn("Approve and send", page)

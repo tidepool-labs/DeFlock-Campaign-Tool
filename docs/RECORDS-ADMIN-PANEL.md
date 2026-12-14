@@ -23,14 +23,19 @@ editable preview override. This map never authorizes placement or sending.
 
 `SnapshotSource.review_context(id)` reads only the sealed model. It does not open
 originals, mail or mailbox configuration or recompute the source project's identity.
-Old exports without context, or entries whose binding is stale, ask **Refresh the
-export to see recipient and sources**. A producer whose recipient cannot be resolved
-shows **Unknown / Not send-ready**; a missing citation list means sources unknown,
-not zero citations. A resolved recipient is not send authorization.
+Old exports without context, or entries whose binding is stale, say **Who it goes to
+and its sources show after the next update**. A producer whose recipient cannot be
+resolved shows **To: Not known yet / Email address: Not ready to email**; a missing
+citation list says **Sources not given**, not zero citations. A resolved recipient is
+not send authorization ("Found. You still send it yourself.").
 
 Home's queue index, dashboard queue and `/review?id=...` show every citation and
 its original/tracker type, locator, as-of, verification and supplied caveats outside
-the signing JSON. Source text is escaped; no original hash, date or verification
+the signing JSON, in plain words (AGE-3184): "Board minutes pp. 1-2. Public record.
+Checked, as of Dec 11, 2026." An unknown field is shown as given. The exact citation
+lines, the source address, the attachment hash, the file section, a received item's
+id and the address-check code sit in the box's closed Technical details.
+Source text is escaped; no original hash, date or verification
 is invented. The complete draft body remains available at the existing size cap.
 **Skip for now** and **Next draft** follow sorted stable pending ids (wrapping to the
 first remaining id). They are GET navigation only: no decision, snooze, deletion
