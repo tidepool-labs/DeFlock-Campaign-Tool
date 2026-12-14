@@ -9,7 +9,7 @@ import os
 import urllib.parse
 from datetime import datetime, timezone
 
-from . import approval_queue as aq, console_export as ce, console_layout, console_snapshot as snap
+from . import approval_queue as aq, console_documents, console_export as ce, console_layout, console_snapshot as snap
 from .console_data_age import _pacific
 from .outcomes import analysis_ready, changes
 from .outcomes.reading import esc
@@ -227,12 +227,26 @@ def _clock(row):
     return "changed"
 
 
-def _plain(name, kind, row):
-    """(html) of one change in plain words; links only go to this run's own pages, never for a removed source."""
+def _numbers(handler):
+    """{agency: {request reference: its number on that agency's page}} for the run this page shows, or None when the
+    request list cannot be read (RETURN #2281: a request reads as the Agency page numbers it, never by its code)."""
+    project, run = handler.options.get("project"), handler.options.get("run_id")
+    return console_documents.agency_page_numbers(project, run) if project and run else None
+
+
+def _request(row, numbers):
+    """'request 2', the number the agency page gives it; 'a request' when that page does not list it or is unread."""
+    number = ((numbers or {}).get(row.get("agency_id")) or {}).get(row.get("request_id"))
+    return "request %d" % number if number else "a request"
+
+
+def _plain(name, kind, row, numbers=None):
+    """(html) of one change in plain words; links only go to this run's own pages, never for a removed source.
+    A request is named by its agency-page number (numbers: _numbers()); its reference stays in the technical box."""
     agency, linked = row.get("agency_id"), kind != "removed"
-    request = "" if row.get("request_id") is None else " for request %s" % row["request_id"]
+    request = "" if row.get("request_id") is None else " for " + _request(row, numbers)
     if name == "register":
-        return "%s: request %s %s." % (_agency("/agency", agency), esc(row["request_id"]), esc(_clock(row)))
+        return "%s: %s %s." % (_agency("/agency", agency), esc(_request(row, numbers)), esc(_clock(row)))
     if name == "received":
         return "%s: a new document arrived." % _agency(None, agency)
     if name == "facts":
@@ -275,8 +289,8 @@ def _task(result):
         total, "" if total == 1 else "s", " Some parts were not compared." if partial else "", button)
 
 
-def render_pair(result, sides):
-    """The page body for one admitted pair; sides = ((dir, run_id, time text) older, newer)."""
+def render_pair(result, sides, numbers=None):
+    """The page body for one admitted pair; sides = ((dir, run_id, time text) older, newer); numbers: _numbers()."""
     (_, old_id, old_time), (_, new_id, new_time) = sides
     out = ["<h1>What changed</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE), _task(result)]
     broken = [label for name, label in PLAIN_SECTIONS if isinstance(result[name], str)]
@@ -291,7 +305,7 @@ def render_pair(result, sides):
         out.append('<details%s><summary>%s: %d</summary><ul>%s</ul><details class="tech"><summary>Technical details'
                    '</summary><ul>%s</ul></details></details>' % (
                        " open" if name == "register" else "", esc(label), len(items),
-                       "".join("<li>%s</li>" % _plain(name, kind, row) for kind, row in items),
+                       "".join("<li>%s</li>" % _plain(name, kind, row, numbers) for kind, row in items),
                        "".join("<li>%s %s</li>" % (TECH_KIND[kind], _rows(name, kind, row)) for kind, row in items)))
     if quiet:
         out.append("<p>No changes to: %s.</p>" % esc(", ".join(quiet)))
@@ -330,7 +344,7 @@ def build(handler):
             return 200, _not_compared(DIAG_WORDS.get(error.code, "The two records updates could not be compared."),
                                       "Changes: unavailable: %s. %s" % (
                                           error.code, DIAG.get(error.code, "The two runs could not be compared.")))
-        return 200, render_pair(result, sides)
+        return 200, render_pair(result, sides, _numbers(handler))
     except _Unavailable as error:
         return 200, _not_compared(DIAG_WORDS.get(error.code, "The two records updates could not be compared."),
                                   "Changes: unavailable: %s. %s" % (error.code, DIAG.get(error.code, "")))
