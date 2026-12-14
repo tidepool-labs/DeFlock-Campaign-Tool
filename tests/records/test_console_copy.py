@@ -30,7 +30,14 @@ BANNED = re.compile(
     r"|\b[0-9a-f]{12,}\b", re.I)  # digests and ids
 PAGES = ("/board", "/board?filter=overdue", "/board?filter=waiting", "/board?filter=ours", "/board?filter=closed",
          "/findings", "/findings/review", "/agency?agency=alpha-pd", "/agency?agency=tracker%3Abeta%20sheriff%20%2F%20coroner",
-         "/settings", "/calendar")
+         "/settings", "/calendar",
+         # AGE-3184: every other page in the 27-page audit and the menus, so a new page or message with an internal word
+         # fails here even when its own tests do not run the copy check.
+         "/", "/approve", "/asks", "/automation", "/changes", "/comparison", "/coverage", "/dashboard", "/decisions",
+         "/documents", "/drafts", "/facts", "/golive", "/health", "/jobs", "/next-steps", "/ocr-review", "/oversight",
+         "/packets", "/public-updates", "/redactions", "/runs", "/site-prs", "/stages", "/timeline")
+# The messages G gets for an incomplete link or an unknown page (AGE-3184 #2354), with their status.
+ERROR_PAGES = {"/review": 400, "/document": 400, "/manual-event": 400, "/send": 404, "/phone/enrol": 404}
 _VOID = {"br", "input", "meta", "img", "hr", "link", "wbr", "source", "col"}
 
 
@@ -91,6 +98,11 @@ class PlainWords(unittest.TestCase):
             for path, (status, page) in served(project, PAGES).items():
                 with self.subTest(path=path):
                     self.assertEqual(status, 200)
+                    self.assertEqual(banned_words(page), [])
+            for path, (status, page) in served(project, ERROR_PAGES).items():
+                with self.subTest(path=path):
+                    self.assertEqual(status, ERROR_PAGES[path])
+                    self.assertTrue(visible_text(page).strip())
                     self.assertEqual(banned_words(page), [])
 
     def test_agency_page_with_refusals_retention_and_matched_emails_uses_plain_words(self):
