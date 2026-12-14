@@ -107,10 +107,16 @@ class ManualEvents(unittest.TestCase):
         other = "agency-two <North> & West"
         doc["requests"].append(doc["requests"][0] | {"agency": other, "agency_key": other})
         register.write_text(json.dumps(doc))
+        tl.write_run_timeline(self.project, RUN)
+        timeline = self.project / "run-outputs" / RUN / "outcomes" / "timeline.json"
+        sent = json.loads(timeline.read_text())  # only agency two's request has a sent day; it must not leak across
+        next(r for r in sent["requests"] if r["agency_key"] == other)["events"].append(
+            {"date": "2026-08-24", "type": "sent", "summary": "request sent", "source": {"kind": "outbox_receipt"}})
+        timeline.write_text(json.dumps(sent))
 
         # Looking up visible context by request alone could label both forms with the first agency.
-        first_label = '<p class="for"><strong>Agency one</strong> · Request REF-1</p>'
-        second_label = '<p class="for"><strong>agency-two &lt;North&gt; &amp; West</strong> · Request REF-1</p>'
+        first_label = '<p class="for"><strong>Agency one</strong> · Request not sent yet</p>'
+        second_label = '<p class="for"><strong>agency-two &lt;North&gt; &amp; West</strong> · Request sent Aug 24, 2026</p>'
         for agency, expected, opposite in (
             ("agency-one", first_label, second_label), (other, second_label, first_label),
         ):
@@ -134,7 +140,13 @@ class ManualEvents(unittest.TestCase):
 
     def test_form_reads_in_plain_words_with_one_save_button_and_never_a_raw_key(self):
         """AGE-3184: the form says what it is for and who it is about; the agency key, attribution and the field that
-        replaces an earlier note are folded. A digest-like register name falls back to the key in words."""
+        replaces an earlier note are folded. A digest-like register name falls back to the key in words.
+        The request is named by the day it was sent, as on the Agency page; its reference code stays folded."""
+        timeline = self.project / "run-outputs" / RUN / "outcomes" / "timeline.json"
+        sent = json.loads(timeline.read_text())
+        sent["requests"][0]["events"].append({"date": "2026-08-24", "type": "sent", "summary": "request sent",
+                                              "source": {"kind": "outbox_receipt"}})
+        timeline.write_text(json.dumps(sent))
         register = self.project / "run-outputs" / RUN / "CURRENT-REQUEST-REGISTER.json"
         doc = json.loads(register.read_text())
         for name, shown in (("Alpha Police Department", "Alpha Police Department"), ("ab" * 32, "Agency one")):
@@ -145,8 +157,8 @@ class ManualEvents(unittest.TestCase):
                 self.assertEqual(status, 200)
                 text = visible_text(page)
                 self.assertEqual(text[text.index("Add a call or note " + cm.PURPOSE):].strip(), (
-                    "Add a call or note " + cm.PURPOSE + " " + shown + " · Request REF-1 What happened Phone call "
-                    "Checked the records portal Other note When What was said or found Save note Cancel"))
+                    "Add a call or note " + cm.PURPOSE + " " + shown + " · Request sent Aug 24, 2026 What happened "
+                    "Phone call Checked the records portal Other note When What was said or found Save note Cancel"))
                 self.assertEqual(banned_words(page), [])
                 self.assertEqual(page.count('class="task-primary"'), 1)
                 self.assertEqual(page.count("<button"), 1)
