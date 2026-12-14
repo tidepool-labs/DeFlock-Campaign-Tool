@@ -125,6 +125,34 @@ class DocumentPlainWords(unittest.TestCase):
         self.assertIn(doc.UNREADABLE, page.split('<details class="tech">', 1)[1])
         self.assertEqual(banned_words(page), [])
 
+    # RETURN #2297 (repeat): with no page list for a scanned document, because the page ledger is busy or has no row
+    # for it, the page must not read as "nothing to check"; it says so and keeps the button. A document that is not
+    # scanned gets no button either way.
+    def test_scanned_document_without_its_page_list_keeps_the_check_button(self):
+        ledger = self.project / console_export.LEDGER
+        journal = ledger.with_name(ledger.name + "-journal")
+        cases = (("busy", lambda: journal.write_bytes(b"x")),  # a writer is mid-change: snapshot_ro raises LedgerBusy
+                 ("no rows", lambda: journal.unlink() or self._clear_pages()))
+        for name, arrange in cases:
+            arrange()
+            with self.subTest(name):
+                status, page = self.get("/document?id=" + H1[:12])
+                self.assertEqual(status, 200)
+                shown = visible_text(page[page.index("<main"):])
+                self.assertIn("Its scanned text is not checked yet", shown)
+                self.assertIn("We could not read which scanned pages still need checking.", shown)
+                self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), ["/ocr-review"])
+                self.assertIn(doc.UNREADABLE, page.split('<details class="tech">', 1)[1])
+                self.assertEqual(banned_words(page), [])
+                status, other = self.get("/document?id=" + H2[:12])
+                self.assertEqual(status, 200)
+                self.assertNotIn('class="task-primary"', other)
+                self.assertNotIn("scanned pages", visible_text(other[other.index("<main"):]))
+
+    def _clear_pages(self):
+        with closing(sqlite3.connect(self.project / console_export.LEDGER)) as db, db:
+            db.execute("DELETE FROM page_state")
+
 
 TEXT_ROUTE = doc.TEXT_ROUTES["ocr_unreviewed"]
 
