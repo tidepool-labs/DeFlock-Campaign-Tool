@@ -112,8 +112,11 @@ class Decisions(Journal):
             page = self.get("/review?id=" + self.approved_id)
         self.assertIn("Approved by", page)  # historical truth, not a new live verification
         self.assertIn("2026-11-01T00:00:00Z", page)
-        self.assertIn("15 days, 0 hours, 0 minutes old", page)
-        self.assertIn("as of export; not proof of current trust or delivery", page)
+        self.assertIn("(15 days ago)", page)
+        self.assertIn("It does not show whether this draft was approved or sent since.", page)
+        # The key was replaced after the update, with no new approval or send: the page must still say the old
+        # signature check is not proof of trust today.
+        self.assertIn("A signature checked then may no longer be trusted now.", page)
         self.assertEqual(self.lines(), [])
 
     def test_a_decision_between_two_refreshes_persists_while_export_and_project_stay_unchanged(self):
@@ -143,7 +146,7 @@ class Decisions(Journal):
             self.assertIn("pending apply: reject", page, path)
             self.assertIn(name, page)
         approved = self.get("/review?id=" + self.approved_id)
-        self.assertIn("signature verified on the live project", approved)
+        self.assertIn("The signature was checked.", approved)
         self.assertNotIn("pending apply", approved)
         self.assertEqual(len(self.lines()), 1)
 

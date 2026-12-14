@@ -32,9 +32,10 @@ Home's queue index, dashboard queue and `/review?id=...` show every citation and
 its original/tracker type, locator, as-of, verification and supplied caveats outside
 the signing JSON. Source text is escaped; no original hash, date or verification
 is invented. The complete draft body remains available at the existing size cap.
-**Leave pending** and **Next** follow sorted stable pending ids (wrapping to the
+**Skip for now** and **Next draft** follow sorted stable pending ids (wrapping to the
 first remaining id). They are GET navigation only: no decision, snooze, deletion
 or bulk action. Rejection changes only that row and leaves others reachable.
+**All drafts** returns Home.
 
 ## Per-ask machine reading (FLK-REC-8)
 
@@ -282,11 +283,16 @@ residue warnings and body-header line warnings. Attachment names are evidence
 metadata, not a promise that placement attaches files. Unknown headers stay Unknown.
 The reason and evidence limits are escaped text, never document-provided links.
 
-**Save edit** returns to this page with the journal's edit history, actor/time,
-SHA-256 hashes and bounded unified diff. **Reject with reason** records the reason;
-**Approve** requires the existing detached signature over the exact current payload.
+**Save edit** returns to this page. **Changes to this draft** says, in words, how many
+times it changed, who changed it and when, and lists each removed and added line; the
+SHA-256 fingerprints, version numbers and the bounded unified diff stay in its closed
+**Technical details** box. **Turn down** (with "Why not?") records the reason;
+**Approve** requires the existing detached signature over the exact current payload,
+which is shown whole in the closed **Text to sign** box with the signing command.
 A signature from before an edit is refused. No key is held here and approval does
 not send or publish. Approved/rejected drafts have a read-only body and no forms.
+Raw address and sender notes, the approval's project, update time, version and
+signature fingerprint also sit in closed **Technical details** boxes (AGE-3184).
 **Back** returns Home. These forms use the existing decision routes and CSRF/Origin
 checks; only the literal `return=review` adds a new success redirect. Static
 `--render` output is unchanged and includes no editor.

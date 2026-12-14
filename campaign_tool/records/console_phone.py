@@ -116,21 +116,27 @@ def section(handler, row, payload, choice=None, *, in_queue=False):
         return ""
     issued = int(_now())
     envelope = phone_approval.envelope(row["id"], payload, issued, secrets.token_hex(16), phone_approval.DEFAULT_TTL)
-    expires = datetime.fromtimestamp(issued + phone_approval.DEFAULT_TTL, PACIFIC).strftime("%Y-%m-%d %H:%M %Z")
+    local = datetime.fromtimestamp(issued + phone_approval.DEFAULT_TTL, PACIFIC)
+    expires = "%s %d at %d:%s %s %s" % (local.strftime("%b"), local.day, local.hour % 12 or 12, local.strftime("%M"),
+                                        "AM" if local.hour < 12 else "PM", local.strftime("%Z"))
     hidden = [("csrf_token", handler.csrf_token()), ("id", row["id"]), ("expected_revision", str(row["revision"]))]
     hidden += [("choice", choice)] if choice is not None else []
     hidden += [("envelope", envelope)] + [(name, "") for name in ASSERTION]
     handler.allow_script = True
+    # AGE-3184: plain words first; what the phone signs (the envelope and the fingerprint of the exact approval text)
+    # is kept for checking in a closed Technical details box. The script reads only the form, never these boxes.
     return ('<section id="phone-approval"><h2>Approve with phone</h2>'
-            '<p>Your phone signs the envelope below with its passkey (Face ID or passcode). It names this draft and the '
-            'sha256 of the exact approval text shown above, which starts <code id="phone-payload-sha256">%s</code>. '
-            'It expires <span id="phone-expires">%s</span>. The tap is recorded here and verified and applied at the next '
-            'records run. Approval does not send or publish.</p><pre id="phone-envelope">%s</pre>'
+            '<p>Your phone approves this draft with its passkey (Face ID or passcode). This button works until '
+            '<span id="phone-expires">%s</span>. Your tap is saved here and takes effect at the next records update. '
+            'Approving does not send or publish anything.</p>'
+            '<details class="tech"><summary>Technical details</summary><p>The phone signs this, naming this draft and '
+            'the fingerprint of the exact text to sign, which starts <code id="phone-payload-sha256">%s</code>.</p>'
+            '<pre id="phone-envelope">%s</pre></details>'
             '<form id="phone-approve" method="post" action="%s" data-challenge="%s">%s'
             '<button type="submit" id="phone-approve-button" disabled>%s</button>'
             '<p id="phone-status" role="status">Needs a browser with a passkey for this site. '
             'The typed signature still works.</p></form><script src="%s"></script></section>') % (
-        esc(hashlib.sha256(payload).hexdigest()[:12]), esc(expires), esc(envelope), esc(ROUTE),
+        esc(expires), esc(hashlib.sha256(payload).hexdigest()[:12]), esc(envelope), esc(ROUTE),
         esc(_b64url(phone_approval.challenge(envelope))),
         "".join('<input type="hidden" name="%s" value="%s">' % (esc(k), esc(v)) for k, v in hidden),
         "Approve" if in_queue else "Approve with phone", esc(SCRIPT))
