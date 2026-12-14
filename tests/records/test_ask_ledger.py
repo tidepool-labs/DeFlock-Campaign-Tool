@@ -27,6 +27,13 @@ EXTENSION = ("When can the first rolling production be sent?", "What written sta
              "Which records are ready for release?")
 
 
+def comparison(key, topics="timing", *, cite="NO RECORDS", name="retention", day="2026-03-01"):
+    return (f"- [MEETING] `{key}/{day}` | Transcript T9 | Minutes M1 | Staff report R2 | 1\n"
+            f"| `{key}#{name}` | {topics} | {day} | transcript | 00:14:25 | Clerk | "
+            f"The office removes expired files every week. | UNSUPPORTED | {cite} | "
+            "The actual disposal dates are missing. |\n")
+
+
 def stage_brief(case, *agencies):
     """A real private projection for existing synthetic outputs-stage tests."""
     demo = Ledger()
@@ -46,7 +53,9 @@ def stage_brief(case, *agencies):
                  "Which requested window was withheld?", "Was a template or substitute supplied?",
                  "What legal basis supports the itemized estimate?", "Is there confirmation of electronic copies?",
                  "Is a fee waiver or reduction available?")
-    page.write_text("".join(f"- `{key}/gap-{i}` {q}\n" for key in agencies for i, q in enumerate(questions)))
+    topics = ",".join(f"gap-{i}" for i in range(len(questions)))
+    page.write_text("".join(f"- `{key}/gap-{i}` {q}\n" for key in agencies for i, q in enumerate(questions))
+                    + "".join(comparison(key, topics) for key in agencies))
     page.chmod(0o600)
 
 
@@ -127,6 +136,26 @@ class Ledger(unittest.TestCase):
             self.assertEqual([(a["status"], a["refs"]) for a in city["asks"][:2]],
                              [(expected, ["R1 · F1 p.1"])] * 2)
             self.assertFalse(city["asks"][2]["refs"])
+
+    def test_restatement_is_searchable_but_never_presented_as_original_wording(self):
+        from campaign_tool.records import ask_gate
+        from campaign_tool.records.console_page_asks import panel
+        item = dict(agency="city", request="B", date="2026-03-01", restated=True,
+                    cite="Clerk letter ¶3–6", text="Records about the office\n1. Audit workpapers\n2. Notices")
+        self.catalog["submissions"] = [item]
+        self.save()
+        data = ledger.load(self.project)
+        city = data["agencies"]["city"]
+        self.assertEqual(city["messages"][0]["type"], "restated")
+        self.assertEqual([(a["text"], a["status"]) for a in city["asks"][:2]],
+                         [("Audit workpapers", "unknown"), ("Notices", "unknown")])
+        self.assertEqual(ask_gate.matches("Audit workpapers", ask_gate.prior_asks(city)), ["Clerk letter ¶3–6#1"])
+        self.assertEqual(panel(data, "city").count("Restated by the agency"), 3)
+        for change in (dict(quoted=True), dict(restated="yes")):
+            self.catalog["submissions"] = [dict(item, **change)]
+            self.save()
+            with self.assertRaises(ValueError):
+                ledger.load(self.project)
 
     def test_readback_pin_and_private_export(self):
         dest = self.project.parent / "copy"
