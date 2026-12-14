@@ -203,3 +203,75 @@ def render(reading, agency_key, request_id, *, ledger_request_id=None, draft_run
     out.append("<dt>Route pattern</dt><dd>%s</dd><dt>Route reason</dt><dd>%s</dd></dl>" % (
         esc((row["pattern"] or "none") if routed else "unknown"), esc(row["reason"] if routed else "unknown")))
     return "".join(out + ["</section>"])
+
+
+# ---- the same reading in plain words (AGE-3184) ---------------------------------------------------------------
+# One entry per value of the fixed vocabularies above; a value with no words is left out, never shown as a code.
+STATE_WORDS = {
+    "closed": "They closed the request.",
+    "clarification": "They asked us to make the request clearer.",
+    "unknown": "We could not tell where this request stands.",
+    "silence": "Their answer is overdue and they have not replied.",
+    "extension": "They gave themselves more time.",
+    "withheld": "They held back some records.",
+    "partial": "They answered some of our asks. We could not tell about the rest.",
+    "no_records": "They said they have no records for some of our asks.",
+    "answered": "They answered every ask.",
+    "waiting": "We are waiting for their answer.",
+}
+GROUP_WORDS = (("produced", "They sent records for %s."), ("withheld", "They held back records for %s."),
+               ("audit_no_records", "They said they have no records for %s (logs or audits)."),
+               ("other_no_records", "They said they have no records for %s."),
+               # Not proof of no answer: unrated, not found in the text read, or mixed signals (yes and no).
+               ("not_addressed", "We could not tell from their reply whether they answered %s."))
+# These states only sum up the ask lines, so the ask lines say it instead.
+_SUMMED = frozenset({"withheld", "partial", "no_records", "answered"})
+FLAG_WORDS = {
+    "open_tier1": "At least one main ask is still open.",
+    "audit_items_no_records": "They said they have no logs or audit records.",
+    "extension_limit_exceeded": "Their extra time adds up to more than 14 days, by our count.",
+    "items_not_rated": "Their reply has not been checked ask by ask yet.",
+    "register_issues": "Our list of requests has a question about this one.",
+}
+PATTERN_WORDS = {
+    "blanket_denial": "challenge their refusal to release records",
+    "audit_no_documents": "ask again for the logs and audit records they say do not exist",
+    "no_records": "ask how they searched for the records they say do not exist",
+    "partial_production": "ask for the records they have not sent yet",
+    "closed_new_request": "send a new request, because they closed this one",
+    "silence": "remind them that their answer is overdue",
+    "extension": "ask when the records will come",
+    "records_contradict_policy": "point out that what they sent does not match their own policy",
+    "vague_answer": "ask them for a clear answer",
+}
+
+
+def _asks(numbers):
+    words = [str(n) for n in numbers]
+    return ("ask " if len(words) == 1 else "asks ") + (
+        words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1])
+
+
+def plain(reading, agency_key, request_id, *, ledger_request_id=None, draft_run_id=None):
+    """The reading for one request as short plain sentences, or None when there is none to read (missing, not in
+    this copy, unreadable or no row): the caller then shows no claim at all. Ids, run names and codes stay in
+    ``render``, for the Technical details box."""
+    state = reading.get("state") if type(reading) is dict else None
+    row = find(reading, agency_key, request_id, ledger_request_id) if state == "ok" else None
+    if row is None:
+        return None
+    out = []
+    if row["state_source"] == "ok":
+        lines = [words % _asks(row["item_needs"][group]) for group, words in GROUP_WORDS if row["item_needs"][group]]
+        if row["display_state"] in STATE_WORDS and not (lines and row["display_state"] in _SUMMED):
+            out.append(STATE_WORDS[row["display_state"]])
+        out += lines
+        out += [FLAG_WORDS[f] for f in row["flags"] if f in FLAG_WORDS
+                and not (f == "audit_items_no_records" and row["item_needs"]["audit_no_records"])]  # said above
+    else:
+        out.append(FLAG_WORDS["items_not_rated"])
+    if row["route_source"] == "ok" and row["pattern"] in PATTERN_WORDS:
+        out.append("Likely next letter: %s." % PATTERN_WORDS[row["pattern"]])
+    if draft_run_id and draft_run_id != reading["run_id"]:
+        out.append("This letter was written from an older update of our records.")
+    return out
