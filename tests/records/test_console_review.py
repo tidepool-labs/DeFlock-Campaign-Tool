@@ -150,7 +150,6 @@ class ReviewTests(ServerCase):
         status, _, page = self.get()
         self.assertEqual(status, 200)
         own = page.split('<nav aria-label="Draft navigation">', 1)[1]
-        own = re.sub(r'<section class="machine-reading".*?</section>', "", own, flags=re.S)
         # The email's own subject is shown exactly as it will be sent (here it names the request), so it is not ours
         # to reword.
         own = re.sub(r"<dt>Subject</dt><dd>.*?</dd>", "", own)

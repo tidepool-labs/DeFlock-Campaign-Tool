@@ -328,13 +328,22 @@ def refusal_panel(project, row, run_id):
 
 
 def machine_reading(project, row, run_id, source, export):
-    """The selected run's machine reading for this draft's request (FLK-REC-8); a failure is contained here as 'unknown'."""
+    """The selected run's machine reading for this draft's request (FLK-REC-8); a failure is contained here as 'unknown'.
+    AGE-3184: G reads it in plain sentences; the raw reading (run, state and route codes) stays in a closed box. With
+    no reading for this request the page makes no claim, and only the closed box remains."""
     selected = export.run_id if export is not None else run_id  # a pinned export's own run, never the draft's older run
     try:
         reading = (source or console_snapshot.LiveSource(project)).followup_reading(selected) if selected else None
     except Exception:
         reading = None
-    return console_followups.render(reading, row["agency_id"], row["request_id"], draft_run_id=row.get("source_run_id"))
+    raw = console_followups.render(reading, row["agency_id"], row["request_id"], draft_run_id=row.get("source_run_id"))
+    lines = console_followups.plain(reading, row["agency_id"], row["request_id"], draft_run_id=row.get("source_run_id"))
+    if not lines:
+        return '<details class="tech"><summary>Computer reading of their reply: not available</summary>%s</details>' % raw
+    return ('<section class="reply-reading"><h2>Their reply, as our computer reads it</h2><ul>%s</ul>'
+            '<p class="muted">A computer reading, not a legal finding. Check their reply before you rely on it.</p>'
+            '<details class="tech"><summary>Technical details</summary>%s</details></section>' % (
+                "".join("<li>%s</li>" % esc(line) for line in lines), raw))
 
 
 def pending_note(row):
