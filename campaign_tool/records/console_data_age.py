@@ -6,7 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import console_automation, pipeline_health, run_report
-from .outcomes.reading import esc
+
 
 DEFAULT_STALE_HOURS = 13
 MAX_STALE_HOURS = 168
@@ -60,31 +60,60 @@ def _pacific(stamp):
     return stamp.astimezone(PACIFIC).strftime("%H:%M PT, %Y-%m-%d")
 
 
+# Plain words (AGE-3184, G 12-12): the strip says when the records were last updated, never a run id or "export".
+# The exact run and export stay in the page footer, folded under Technical details.
+UNKNOWN = "Last updated: unknown"
+
+
+def _when(stamp):
+    local = stamp.astimezone(PACIFIC)
+    return f"{local:%b} {local.day}, {local.hour % 12 or 12}:{local:%M} {'AM' if local.hour < 12 else 'PM'}"
+
+
+def _ago(age):
+    hours = age // timedelta(hours=1)
+    if hours < 1:
+        return "less than an hour ago"
+    if hours < 48:
+        return "1 hour ago" if hours == 1 else f"{hours} hours ago"
+    return f"{age.days} days ago"
+
+
 def _export_label(pin, path, now, stale_hours):
     try:
         exported = datetime.fromisoformat(pin.exported_at)
         if exported.tzinfo is None or exported > now:
-            return "Data age: unknown", None
+            return UNKNOWN, None
         exported = exported.astimezone(timezone.utc)
-        stamp = _pacific(exported)
+        stamp = _when(exported)
     except (TypeError, ValueError, OverflowError):
-        return "Data age: unknown", None
+        return UNKNOWN, None
     age = now - exported
-    label = f"Data from run {esc(pin.run_id)}, exported {stamp} ({age // timedelta(hours=1)} h ago)"
+    label = f"Last updated {stamp} ({_ago(age)})"
     if age > timedelta(hours=stale_hours):
-        reason = f"this export is more than {stale_hours} hours old."
+        reason = f"more than {stale_hours} hours old."
     elif _newer_run(path, pin, exported, now):
-        reason = "a newer run has completed since the run in this export."
+        reason = "a newer update has finished but is not shown here yet."
     else:
         return label, None
     return label, reason
+
+
+def _fold_footer(body):
+    """Fold the footer's run and export names (admin_panel._send) under Technical details; the bytes stay intact."""
+    page, footer, tail = body.rpartition('<footer class="muted">')
+    content, end, rest = tail.partition("</footer>")
+    if not footer or not content.startswith("<p>Run ") or not rest.startswith("</main>"):
+        return body
+    return (page + footer + '<details class="tech"><summary>Technical details</summary>' + content + "</details>" +
+            end + rest)
 
 
 def insert(body, *, live=False, pin=None, now=None, report_path=None, stale_hours=DEFAULT_STALE_HOURS, static=False):
     """Insert after the shared header; preserve empty redirects and headerless result fragments."""
     if not body:
         return body
-    label, reason = "Data age: unknown", None
+    label, reason = UNKNOWN, None
     if live:
         label = "Live project data"
         if static:
@@ -92,7 +121,7 @@ def insert(body, *, live=False, pin=None, now=None, report_path=None, stale_hour
     elif pin is not None:
         label, reason = _export_label(pin, report_path, now, stale_hours)
     if reason:
-        label += f' <strong style="color:#b00020">STALE: {reason}</strong>'
+        label += f' <strong style="color:#b00020">Out of date: {reason}</strong>'
     strip = f'<div class="data-age" style="grid-column:1/-1;overflow-wrap:anywhere">{label}</div>'
     if "<!--run-stamp-->" in body:
         # The panel appends the pin footer just before </main>. Keep the exact
@@ -103,10 +132,12 @@ def insert(body, *, live=False, pin=None, now=None, report_path=None, stale_hour
             strip += footer + content + end
             body = page + rest
         body = body.replace("<!--run-stamp-->", strip, 1)
-        if not reason and label != "Data age: unknown":
+        if not reason and label != UNKNOWN:
             return body
         warning = "This data may be out of date." if reason else "We could not check when this data was updated."
         strip = ('<p class="freshness" role="status"><strong>' + warning +
                  '</strong> Check the latest records before acting.</p>')
+    elif pin is not None:
+        body = _fold_footer(body)
     head, header, rest = body.partition("</header>")
     return head + header + strip + rest if header else body

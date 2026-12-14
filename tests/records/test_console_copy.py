@@ -114,7 +114,8 @@ class PlainWords(unittest.TestCase):
             unmatched.append_link(project, "11" * 32, "alpha-pd", "L-R-1", "t")
             (status, page), = served(project, ["/agency?agency=alpha-pd"]).values()
         self.assertEqual(status, 200)
-        for shown in ("<th>The law they cited (we have not checked it)</th>", "<td>Order form, page 2</td>",
+        for shown in ("<th>The law they cited (we have not checked it)</th>",
+                      '<td><a href="/document?id=aaaaaaaaaaaa">Order form, page 2</a></td>',
                       ">Wrong request</button>", "Email 1 is on request 1.", "<td>Request 1</td>",
                       "request reference L-R-1</li>", "Refusal 1: request reference R-1</li>"):
             self.assertIn(shown, page)
