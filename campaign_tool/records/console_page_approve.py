@@ -137,7 +137,9 @@ def serve(handler):
         note = ''
         if field == 'done':
             _, office = model['mail_offices'].get(ident, (None, None))
-            note = '<p class="draft" role="status">%s</p>' % esc(receipt(source, rows[ident], office))
+            # The page below shows the next letter, so the guide's "this same letter" is not the one just approved.
+            note = ('<p class="draft" role="status">%s</p><p><a href="/review?id=%s">Open the letter you just '
+                    'approved</a></p>' % (esc(receipt(source, rows[ident], office)), esc(ident)))
         queue = pending(rows.values(), model, datetime.now(ZoneInfo('America/Los_Angeles')).date())
         blocked = held_note(rows.values(), queue)
         ids = [row['id'] for row in queue]

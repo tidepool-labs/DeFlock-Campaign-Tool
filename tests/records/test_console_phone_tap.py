@@ -146,9 +146,27 @@ class PhoneTap(Apply):
         self.assertIn('The system has not checked it yet, and we do not know yet whether it is in your mail Drafts.',
                       continued)
         self.assertNotIn('In your mail Drafts ✓', continued)
+        # RETURN #2324: the done page shows the second pending letter with its guide, and sends G back to the
+        # letter he just approved (not "this same letter" on screen) before any copying.
+        self.assertIn('Another draft.', continued)
+        self.assertIn('Letter 1 of 1.', continued)
+        nxt = self.offered(done)
+        assert nxt is not None
+        self.assertEqual(phone_approval.parse_envelope(nxt[0])['decision'], self.other_id)
+        back = continued.index(f'<a href="/review?id={self.pending_id}">Open the letter you just approved</a>')
+        self.assertLess(back, continued.index('id="approve-guide"'))
+        self.assertIn('reopen this same letter (Draft history lists it)', continued)
         self.assertNotIn(path, continued)
         self.assertEqual(self.get(path, status=404).count('phone-approve-button'), 0)
         self.assertEqual(len(self.lines()), 1)
+        # Variant: approving the second letter empties the list; the link back names that second letter.
+        status, _, _ = self.tap(self.other_id, nxt[0])
+        self.assertEqual(status, 200)
+        last = self.get('/approve?done=' + self.other_id)
+        self.assertIn('All caught up', last)
+        self.assertIn(f'<a href="/review?id={self.other_id}">Open the letter you just approved</a>', last)
+        self.assertNotIn(f'href="/review?id={self.pending_id}"', last)
+        self.assertEqual(len(self.lines()), 2)
 
     # Bug caught: a good tap not journaled (or journaled twice), the CRLF a browser form sends breaking the envelope,
     # the console touching the live project, or a journaled tap that decisions-apply cannot apply.
