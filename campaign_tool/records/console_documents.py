@@ -382,7 +382,8 @@ TEXT_WORDS = {"text_reviewed": "text checked", "ocr_flagged": "scanned, flagged 
               "could_not_be_read": "could not be read", "waiting": "waiting to be read"}
 TO_CHECK = frozenset({"ocr_flagged", "ocr_unreviewed"})
 ASK_WORDS = {"produced": "sent", "withheld": "withheld", "exemption cited": "refused, citing an exemption",
-             "no records stated": "they say no records exist", "not addressed": "not answered",
+             # "not addressed" = rating "missing": not found in the reply text read, not proof of no answer
+             "no records stated": "they say no records exist", "not addressed": "not found in their reply",
              "unclear": "unclear", "not rated": "not read yet"}
 LEAD_WORDS = {"high": "Strong lead", "medium": "Possible lead", "low": "Weak lead"}
 # item_tiers: these ratings are a computer's reading that needs review, never a legal finding.

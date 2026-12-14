@@ -20,7 +20,7 @@ from tests.records.test_console_snapshot import Panel, RUN2
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 SECTION = re.compile(r'<section id="system">.*?</section>\n', re.S)
-HOME_REST_SHA256 = "c80961e6d5b32a5cc34bb1f4d17347ee5592a2f07954707ea24751248b4f209d"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section)
+HOME_REST_SHA256 = "a37ab86b0ef67c0f47436ca7bc7b891115b1f04dbc5d7f75df831cb14a6e07e8"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply")
 
 
 def put_received(project):
