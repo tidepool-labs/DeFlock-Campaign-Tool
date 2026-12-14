@@ -290,8 +290,10 @@ class ComprehensionContractTests(unittest.TestCase):
     def mutable_copy(self):
         target = synthetic_output_root() / ('contract-' + uuid.uuid4().hex)
         target.parent.mkdir(exist_ok=True)
+        # Exclusive: a target that exists belongs to another run and is never ours to remove.
+        target.mkdir()
         self.addCleanup(shutil.rmtree, target)
-        shutil.copytree(self.root, target)
+        shutil.copytree(self.root, target, dirs_exist_ok=True)
         self.root = target
         return target
 
@@ -374,6 +376,31 @@ class ComprehensionContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, '^fixture_materialization_changed$'):
                     build_runtime_fixture(fresh)
                 connect.assert_not_called()
+
+    def test_mutable_copy_removes_only_directories_it_created(self):
+        # out/ is shared with other runs. A cleanup registered before the copy owns
+        # its target would remove another run's directory on a name collision.
+        parent = Path(tempfile.mkdtemp(prefix='contract-claim-', dir=synthetic_output_root()))
+        self.addCleanup(shutil.rmtree, parent)
+        taken = uuid.UUID(int=1)
+        other = parent / ('contract-' + taken.hex)
+        other.mkdir()
+        (other / 'sentinel').write_bytes(b'another run')
+        inner = ComprehensionContractTests()
+        inner.root = self.root
+        with mock.patch(__name__ + '.TEST_OUT', parent):
+            before = inner.mutable_copy()
+            with mock.patch.object(uuid, 'uuid4', return_value=taken):
+                with self.assertRaises(FileExistsError):
+                    inner.mutable_copy()
+            self.assertEqual(inner.root, before)
+            after = inner.mutable_copy()
+        self.assertEqual({before.parent, after.parent}, {parent})
+        self.assertTrue((after / 'inventory.json').is_file())
+        inner.doCleanups()
+        self.assertEqual([path.name for path in parent.iterdir()], [other.name])
+        self.assertEqual([path.name for path in other.iterdir()], ['sentinel'])
+        self.assertEqual((other / 'sentinel').read_bytes(), b'another run')
 
     def test_public_scanner_still_rejects_database_paths_and_private_content(self):
         from campaign_tool.records.public_scan import violations
