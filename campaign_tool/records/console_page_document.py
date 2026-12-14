@@ -61,6 +61,10 @@ def _ocr_text(method, status, reason):
     return method in OCR_METHODS and status == "partial" and reason != "ocr_skipped_machine_text"
 
 
+TRUNCATED = "Only part of the OCR review queue is in this export."
+UNREADABLE = "The OCR review queue could not be read."
+
+
 def _live_ocr_rows(project, digest, pages):
     # LiveSource.ocr_pages() reads page text to build the review screen; this route must not call it.
     rows = [{"original_sha256": digest, "page_no": page, "confidence": confidence, "derivative_sha256": derivative}
@@ -77,6 +81,7 @@ def _live_ocr_rows(project, digest, pages):
 
 
 def _ocr(options, digest, pages, state):
+    """(flagged rows, note): rows None when the review data is not known; note TRUNCATED or UNREADABLE (technical)."""
     source = options["source"]
     try:
         if source.snapshot:
@@ -87,7 +92,7 @@ def _ocr(options, digest, pages, state):
         else:
             return None, ""
     except (console_ocr.OcrPagesError, OSError, ValueError, TypeError, KeyError):
-        return None, ""
+        return None, UNREADABLE  # RETURN #2297: an unreadable review source is not an empty one
     methods = {row[0]: row[1:4] for row in pages}
     flagged = {}
     for row in doc["rows"]:
@@ -104,7 +109,7 @@ def _ocr(options, digest, pages, state):
             continue  # without a known method or confidence, the model alone is not OCR evidence
         band = "Not recorded" if confidence is None else ("Below 80" if ocr_review.bucket(confidence) == "hold" else "80 or above")
         flagged[n] = (n, band, OCR_REVIEW[review])
-    note = "Only part of the OCR review queue is in this export." if doc["truncated"] else ""
+    note = TRUNCATED if doc["truncated"] else ""
     return [flagged[n] for n in sorted(flagged)], note
 
 
@@ -221,21 +226,26 @@ def _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, find
     waiting = [row for row in ocr or () if row[2] == "Awaiting review"]
     head = ("%s to check" % cd._count(len(waiting), "scanned page") if waiting else
             TEXT_HEAD.get(state or "") or TEXT_HEAD.get(route) or "Whether its text can be used is not known")
+    # RETURN #2297: a cut-short or unreadable review list is not an empty one. For a scanned document G is told so and
+    # keeps the button, since pages left out of the list may still wait for him.
+    gap = ("Only some scanned pages are listed here, so there may be more to check." if note == TRUNCATED else
+           "We could not read which scanned pages still need checking." if ocr is None and note == UNREADABLE else "")
+    scanned = state in ("ocr_unreviewed", "ocr_flagged") or route == "OCR"
+    check = bool(waiting) or bool(gap) and scanned
     day = next((d for d in (cd._day(i.get("received_at")) for i in items if i.get("received_at")) if d), None)
     facts = ["Received " + day if day else "Date received not known"]
     facts.append(cd._count(len(pages), "page") if pages else "number of pages not known")
     out = ["<h1>%s</h1>" % esc(title),
            '<p class="purpose">%s <a href="/documents">Back to documents</a></p>' % esc(PURPOSE),
-           '<section class="task"><h2>%s</h2><p>%s.</p>%s</section>' % (
-               esc(head), esc(" · ".join(facts)),
-               '<a class="task-primary" href="/ocr-review">Check scanned pages</a>' if waiting else "")]
+           '<section class="task"><h2>%s</h2><p>%s.</p>%s%s</section>' % (
+               esc(head), esc(" · ".join(facts)), "<p>%s</p>" % esc(gap) if gap and (scanned or waiting) else "",
+               '<a class="task-primary" href="/ocr-review">Check scanned pages</a>' if check else "")]
     if len(metadata) > 1:
         out.append("<p>It came in %s.</p>" % esc(cd._count(len(metadata), "time")))
     if ocr:
-        out.append('<details class="pages"><summary>Scanned pages (%d)</summary><ul class="facts">%s</ul>%s</details>' % (
+        out.append('<details class="pages"><summary>Scanned pages (%d)</summary><ul class="facts">%s</ul></details>' % (
             len(ocr), "".join("<li>Page %d · %s · %s</li>" % (n, esc(QUALITY[band]), esc(PAGE_REVIEW[review]))
-                              for n, band, review in ocr),
-            "<p>Only some scanned pages are shown here.</p>" if note else ""))
+                              for n, band, review in ocr)))
     out.append("<h2>What it answers</h2>" + _plain_answers(asks))
     if expiries is None:
         out.append("<p>Its download link could not be read.</p>")
