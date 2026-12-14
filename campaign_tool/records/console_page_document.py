@@ -206,24 +206,23 @@ def _plain_answers(asks):
     for request, _ask, state in asks:
         by_request.setdefault(request, []).append(cd.ASK_WORDS.get(state, "not read yet"))
     lines = []
-    for request, states in sorted(by_request.items()):
+    # A request is never named by its code here (AGE-3184); the codes stay in Technical details.
+    for i, (_request, states) in enumerate(sorted(by_request.items())):
         counts = ", ".join("%d %s" % (n, word) for word, n in sorted(Counter(states).items(), key=lambda kv: -kv[1]))
-        lines.append("<li>%s for request %s: %s.</li>" % (
-            esc(cd._count(len(states), "question")), esc(request if request != "Unknown" else "(no number)"), esc(counts)))
+        which = "" if len(by_request) == 1 else " for one request" if i == 0 else " for another request"
+        lines.append("<li>%s%s: %s.</li>" % (esc(cd._count(len(states), "question")), which, esc(counts)))
     return '<ul class="facts">%s</ul>' % "".join(lines)
 
 
 def _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, findings, analysis_on):
     """What G reads first: what the document is, whether its text can be used, the one thing to do, what it answers."""
-    agency, request, _received_at, kind = next(iter(metadata), ("Unknown",) * 4)
+    agency, _request, _received_at, kind = next(iter(metadata), ("Unknown",) * 4)
     title = "%s from %s" % (KIND_WORDS.get(kind, "A document"), cd._name(None if agency == "Unknown" else agency))
     waiting = [row for row in ocr or () if row[2] == "Awaiting review"]
     head = ("%s to check" % cd._count(len(waiting), "scanned page") if waiting else
             TEXT_HEAD.get(state or "") or TEXT_HEAD.get(route) or "Whether its text can be used is not known")
     day = next((d for d in (cd._day(i.get("received_at")) for i in items if i.get("received_at")) if d), None)
     facts = ["Received " + day if day else "Date received not known"]
-    if request != "Unknown":
-        facts.append("request " + request)
     facts.append(cd._count(len(pages), "page") if pages else "number of pages not known")
     out = ["<h1>%s</h1>" % esc(title),
            '<p class="purpose">%s <a href="/documents">Back to documents</a></p>' % esc(PURPOSE),
