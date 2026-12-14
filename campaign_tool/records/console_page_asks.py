@@ -1,4 +1,6 @@
 """Private, read-only agency correspondence and the cited questions we have already asked."""
+import re
+from datetime import date
 from urllib.parse import parse_qs, quote
 
 from . import ask_gate, ask_ledger as ledger, console_layout, meeting_claims
@@ -36,11 +38,50 @@ def _checked(stamp):
         return "Last mail check unknown"
 
 
+# Plain words for what was said at meetings (AGE-3184, G 12-12: no codes). The claim's reference and raw fields stay
+# in the private model; the page names the meeting record, the place in it and what our records show.
+SOURCE_WORDS = {"transcript": "Meeting recording", "minutes": "Minutes", "staff report": "Staff report",
+                "slides": "Slides"}
+FINDING_WORDS = {"SUPPORTED": "our records back this up", "CONTRADICTED": "our records say otherwise",
+                 "UNSUPPORTED": "our records do not back this up"}
+CLAIMS_HEAD = "What was said at public meetings that this question checks"
+
+
+def _date_words(iso):
+    try:
+        day = date.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return "an unknown date"
+    return "%s %d, %d" % (day.strftime("%b"), day.day, day.year)
+
+
+def _place(source, locator):
+    if source == "transcript":
+        return "%s into the recording" % locator
+    page = re.fullmatch(r"(p\. ?|page |slide )(\d+)", locator or "", re.I)
+    if not page:
+        return "place not recorded"
+    return ("slide " if page[1].lower().startswith("slide") else "page ") + page[2]
+
+
+def _words(name):
+    return name.replace("-", " ").replace("_", " ")
+
+
+def _refs(text):
+    return '<details class="tech"><summary>Technical details</summary><small>%s</small></details>' % esc(text)
+
+
 def _claim(ref, claim):
+    # data-claim keeps the exact reference for checking which claim is shown; it is not visible text.
+    topic = _words(ref.replace("/", "#").rpartition("#")[2])
     if "finding" not in claim:  # A recorded search of the meetings that found no claim.
-        return "<p>%s</p>" % esc(" · ".join((ref, "No meeting claim found", "Searched through " + claim["date"])))
-    return "<p>%s</p>" % esc(" · ".join((ref, claim["date"], claim["source"], claim["locator"],
-                                         claim["finding"].capitalize())))
+        return '<p data-claim="%s">%s: nothing was said about this at meetings we checked, through %s.</p>' % (
+            esc(ref), esc(topic.capitalize()), esc(_date_words(claim["date"])))
+    return '<p data-claim="%s">%s: %s, %s, %s. %s.</p>' % tuple(map(esc, (
+        ref, topic.capitalize(), SOURCE_WORDS.get(claim["source"], "Meeting record"), _date_words(claim["date"]),
+        _place(claim["source"], claim["locator"]),
+        FINDING_WORDS.get(claim["finding"], "not compared with our records yet").capitalize())))
 
 
 def panel(data, key):
@@ -63,19 +104,19 @@ def panel(data, key):
     sources = {m["cite"]: SECONDARY[m["type"]] for m in messages if m["type"] in SECONDARY}
     for ask in reversed(asks):
         refs = " · ".join([ask["id"], *ask["refs"]])
-        if ask["cite"] in sources:
-            refs += " · " + sources[ask["cite"]]
-        out.append('<details><summary><strong>Item %s</strong> · %s<br><small>%s</small></summary>'
-                   '<small>Request %s · %s</small><p>%s</p></details>' % tuple(map(esc, (
-                       ask["number"], STATUS.get(ask["status"], "Outcome unknown"), ask["date"],
-                       ask["request"], refs, ask["text"]))))
+        source = sources.get(ask["cite"])
+        # The request and filing references are codes; they sit in a closed box for checking (AGE-3184).
+        out.append('<details><summary><strong>Item %s</strong> · %s<br><small>%s</small></summary>%s<p>%s</p>%s'
+                   '</details>' % (esc(ask["number"]), esc(STATUS.get(ask["status"], "Outcome unknown")),
+                                   esc(ask["date"]), "<p>%s.</p>" % esc(source) if source else "", esc(ask["text"]),
+                                   _refs("Request %s · %s" % (ask["request"], refs))))
     out.append('<h3 id="past-messages">Messages · %d</h3>' % len(messages))
     if not messages:
         out.append("<p>No messages in the available history.</p>")
     for msg in reversed(messages):
         label = sources.get(msg["cite"], "Sent" if msg["type"] == "sent context" else msg["type"].capitalize())
-        out.append('<details><summary>%s · %s</summary><small>Request %s · %s</small><p>%s</p></details>' %
-                   tuple(map(esc, (msg["date"], label, msg["request"], msg["cite"], msg["text"]))))
+        out.append('<details><summary>%s · %s</summary><p>%s</p>%s</details>' % (
+            esc(msg["date"]), esc(label), esc(msg["text"]), _refs("Request %s · %s" % (msg["request"], msg["cite"]))))
     for group, label in (("questions", "Open questions"), ("holds", "Questions on hold")):
         questions = data.get("strategy", {}).get(group, {}).get(key, {})
         if not questions:
@@ -115,25 +156,29 @@ def assessment(data, row):
             kind += " · 1 possible match" if len(refs) == 1 else " · %d possible matches" % len(refs)
         out.append('<details><summary>%s · %s</summary>' % (esc(title), kind))
         if "specificity" in item:
-            out.append('<p>%s of 4 required details · %s</p>' % (esc(item["specificity"]), esc(item.get("verdict", ""))))
+            # The item's kind (new question or follow-up) is already in its summary line, in words.
+            out.append('<p>%s of 4 required details</p>' % esc(item["specificity"]))
         for label, field in (("Open question", "purpose"), ("Office", "custodian"), ("Record", "record"),
                              ("From", "from"), ("Through", "through"), ("Earlier", "earlier"),
                              ("Remaining gap", "reason"), ("Excluded", "exclude")):
             if item.get(field):
                 out.append("<p><strong>%s</strong> %s</p>" % (label, esc(item[field])))
         if item.get("claims"):
-            out.append("<strong>Meeting claims this item tests</strong>")
+            out.append("<strong>%s</strong>" % CLAIMS_HEAD)
             claims = meeting_claims.registry(data["strategy"], result["agency"])
             out.extend(_claim(ref, claims[ref]) for ref in item["claims"] if ref in claims)
         for problem in item.get("problems", []):
             out.append('<p class="diag">%s</p>' % esc(problem))
         if item.get("paused"):
-            out.append('<p class="diag">On hold · %s</p>' % esc(" · ".join(item["paused"])))
+            out.append('<p class="diag">On hold: it matches a question we are holding back (%s).</p>' % esc(
+                ", ".join(map(_words, item["paused"]))))
         if refs:
-            out.append("<p>Compare with %s</p>" % esc(" · ".join(refs)))
+            # The matches are filing references; the summary line already counts them (AGE-3184).
+            out.append(_refs("Compare with " + " · ".join(refs)))
         out.append("</details>")
-    # SEND is the reviewer's assessment of the text. Never present it as an instruction to send.
-    out.append('<details class="ask-report"><summary>Review details</summary><p>Draft check · %s</p>' %
+    # SEND is the reviewer's assessment of the text. Never present it as an instruction to send. The review codes and
+    # the reviewer's reference stay in this box for checking, kept apart from G's plain reading (AGE-3184).
+    out.append('<details class="ask-report tech"><summary>Review details</summary><p>Draft check · %s</p>' %
                esc(result["verdict"]))
     if result.get("reviewer"):
         out.append("<p>Independent review %s · %s</p>" % (esc(result["reviewer"]), esc(result["recommendation"])))

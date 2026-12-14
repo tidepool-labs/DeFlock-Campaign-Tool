@@ -2,6 +2,7 @@
 from datetime import timedelta
 import io
 import json
+import re
 import sys
 import unittest
 from unittest import mock
@@ -12,6 +13,7 @@ from campaign_tool.records.console_page_asks import assessment, panel
 from tests.approval_signing import Signer
 from tests.records import test_ask_ledger as fixture
 from tests.records.test_console_apply import Apply
+from tests.records.test_console_copy import banned_words
 from tests.records.test_console_export import unlock
 from tests.records.test_console_model import RUN
 
@@ -99,10 +101,15 @@ class Review(unittest.TestCase):
         model = ledger.model(self.project)
         self.assertTrue(gate.eligible(model, self.row))
         card = assessment(model, self.row)
-        self.assertIn("city#retention", card)
+        self.assertIn('data-claim="city#retention"', card)
         self.assertNotIn("city#charges", card)
-        self.assertIn("Unsupported", card)
-        self.assertIn("city#charges", panel(model, "city"))
+        # AGE-3184: the claim reads in plain words, never by its reference or a raw finding code.
+        self.assertIn("Retention: Meeting recording, Mar 1, 2026, 00:14:25 into the recording. Our records do not "
+                      "back this up.", card)
+        self.assertNotIn("Unsupported", card)
+        self.assertEqual(banned_words(card), [])
+        self.assertEqual(banned_words(panel(model, "city")), [])
+        self.assertIn('data-claim="city#charges"', panel(model, "city"))
         self.assertNotIn("park#retention", panel(model, "city"))
         self.assertNotIn("expired files", json.dumps(model))
         self.assertNotIn("actual disposal dates", json.dumps(model))
@@ -189,7 +196,8 @@ class Review(unittest.TestCase):
         self.assertNotIn("Council minutes", json.dumps(model))
         self.assertNotIn("No speaker described", json.dumps(model))
         for html in (panel(model, "city"), assessment(model, self.row)):
-            self.assertIn("city/timing · No meeting claim found · Searched through 2026-03-05", html)
+            self.assertIn('<p data-claim="city/timing">Timing: nothing was said about this at meetings we checked, '
+                          'through Mar 5, 2026.</p>', html)
         model["strategy"].pop("searched")
         self.assertFalse(gate.eligible(model, self.row))
 
@@ -1089,6 +1097,13 @@ class CurrentSource(Apply):
         for phrase in ("Ready for your review", "Draft check · SEND", "Independent review test-1", "Sent:5#4", "INBOX:8",
                        "4 of 4 required details", 'id="approval-payload"', 'formaction="/approvals/approve"'):
             self.assertIn(phrase, page)
+        # AGE-3184 copy check: the letter's checks and the office history beside it read in plain words; the codes
+        # above sit only in their closed Technical details and Review details boxes.
+        parts = re.findall(r'<section class="asks[^"]*".*?</section>', page, re.S)
+        self.assertEqual(len(parts), 2)
+        for part in parts:
+            self.assertEqual(banned_words(part), [])
+        self.assertEqual(banned_words(self.get("/asks?agency=city")), [])
         fields = self.approve_fields(ident)
         signature = self.sign(self.exported("queue.json", ident))
         self.assertEqual(self.decide("/approvals/approve", id=ident, signature=signature, **fields)[0], 303)

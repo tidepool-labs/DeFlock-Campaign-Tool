@@ -23,9 +23,13 @@ semantic, legal or privacy acceptance. No approval publishes by itself.
 Open **Past requests** (`/asks`) and the campaign's private `SOURCE-OF-TRUTH.md`. Read every
 thread for the office, including other dockets and attachments already indexed.
 Record the specific question and remaining gap in the [private brief](#private-drafting-brief).
-Expand an item to see its exact wording and sources. On a phone, **Read past
+Expand an item to see its wording; its request and filing references sit in that item's closed
+**Technical details** box. On a phone, **Read past
 requests and replies** jumps from the draft to this office's history. Open
-**Review details** to see the exact decision and review reference. **Ready
+**Review details** (closed by default) to see the exact decision and review reference. Each item
+lists, in plain words, what was said at public meetings that the question checks: the record (minutes,
+staff report, slides or meeting recording), its date, the page, slide or time, and whether our records
+back it up, say otherwise or do not back it up. **Ready
 for your review** means a person can now decide whether to approve the draft.
 Keep the [request](#new-request) neutral.
 Use the [follow-up](#targeted-follow-up) only
