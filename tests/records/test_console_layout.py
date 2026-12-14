@@ -7,7 +7,7 @@ from campaign_tool.records.outcomes.reading import BANNER
 from tests.records.test_admin_panel import Base, Http, RUN, AS_OF, tree_state
 
 # Pages already in the approved task shell (AGE-3184): grouped System menu, icon tabs. Each redesign adds its path.
-TASK_SHELL = ("/findings", "/board", "/findings/review", "/facts", "/ocr-review", "/runs", "/drafts")
+TASK_SHELL = ("/findings", "/board", "/findings/review", "/facts", "/ocr-review", "/runs", "/packets", "/drafts")
 
 
 class Markup(HTMLParser):
@@ -109,7 +109,8 @@ class LayoutTests(Base):
                         self.assertIn(BANNER, html)
                         active = {'/': '/', '/approve': '/approve', '/board': '/board', '/calendar': '/calendar',
                                   '/documents': '/documents', '/timeline': '/timeline', '/settings': '/settings', '/agency?agency=alpha-pd': '/board',
-                                  '/automation': '/automation', '/ocr-review': '/ocr-review', '/findings/review': '/findings'}
+                                  '/automation': '/automation', '/ocr-review': '/ocr-review', '/findings/review': '/findings',
+                                  '/packets': '/packets'}
                         current = active.get(path, path if path in registered else None)
                         self.assertEqual(parsed.current, [current] if current else [])
                         if path == '/':
