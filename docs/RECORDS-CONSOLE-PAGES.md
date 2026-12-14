@@ -21,7 +21,7 @@ Home links here for mail drafts ready for review, most overdue first. Routine em
 
 ### [Agencies](/board)
 Every request for every agency, with filters, then one page per agency ([agency page](/agency?agency=AGENCY_ID)) with refusals, stated retention and message ties. Source: export timeline, received items and retention table.
-Button: "This tie is wrong", on an agency page only when decisions are on; it queues a replacement for review and changes nothing until signed and applied at the next run. Link: "Add manual event", on every agency request; it opens a form (Type, Date, Summary, optional Corrects event id) with an "Append event" button. It needs `--manual-events DIR` (a private directory) and does not need `--decisions-dir`: saving appends at once to that separate manual-event journal. Nothing is sent or published, and the event shows on the agency timeline only after the next data refresh. Without `--manual-events` the hosted console refuses the save.
+Button: "Wrong request", on an agency page only when decisions are on; it queues a replacement for review and changes nothing until signed and applied at the next run. Link: "Add a call or note", on every agency request; it opens a form (What happened, When, What was said or found, and a folded field to replace an earlier note) with a "Save note" button. It needs `--manual-events DIR` (a private directory) and does not need `--decisions-dir`: saving appends at once to that separate manual-event journal. Nothing is sent or published, and the event shows on the agency timeline only after the next data refresh. Without `--manual-events` the hosted console refuses the save.
 
 ### [Calendar](/calendar)
 One month grid and an agenda of due dates, marked DATED (recorded or stated) or INFERRED (arithmetic), with a Download .ics link. Source: export; `--meetings-dir` adds meetings.
@@ -56,6 +56,9 @@ Buttons: Approve (pasted signature) and Reject (reason). Recorded only; nothing 
 
 ### [OCR pages](/ocr-review)
 Scanned pages whose text a person must compare with the original; one page at `/ocr-review?id=`. Source: export OCR file.
+Headline "Check scanned pages" (its System menu name), one task box ("N pages to check" with one button to the first
+waiting page, most cited first), then each page named by who sent it and when. Item ids, file hashes, confidence bands
+and raw times sit under Technical details.
 Buttons: Confirm this page (after ticking that you compared it) and Reject this page; applied at the next records run. Needs `--export-root` plus `--decisions-dir`, else read-only.
 
 ### [Finding review](/findings/review)
@@ -79,7 +82,7 @@ The newest 30 finished runs: start (Pacific time), trigger, state, duration, sta
 A verdict (worst of stop, warn, unknown, ok), the pipeline checks, open alerts, a Backups section, free disk and whether the export matches the newest run. Source: run report, its `alerts` folder, the export and disk; Backups reads the backup-check alerts folder. Buttons: none. Needs `--run-report`; `--analysis-root` adds the analysis check; `--backup-alerts-dir` fills Backups (without it: "not configured on this console"; an unreadable folder: "unavailable"; no open alarm says so but is not proof that a backup exists or was verified); `--no-system` makes disk readings "unavailable".
 
 ### [Draft history](/drafts)
-Every approval-queue draft in every state, times in Pacific; filter by state, agency or kind, for instance [pending](/drafts?state=pending). No body, no controls. Source: export queue. A draft opens in the [review page](/review?id=DRAFT_ID) with its full text and Save edit, Approve and Reject with reason (recorded only; read-only without decisions).
+Every approval-queue draft in every state, newest change first, in plain words: what the letter is, the agency, whether it is decided, and when it was written and last changed (Pacific). The box at the top counts the drafts not decided yet, with one button that lists only those ([not decided](/drafts?state=pending)); filter by state, agency or kind of letter. Request references and version numbers sit under Technical details. No body, no controls. Source: export queue. A draft opens in the [review page](/review?id=DRAFT_ID) with its full text and Save edit, Approve and Reject with reason (recorded only; read-only without decisions).
 
 ### [Decisions](/decisions)
 Every decision this console recorded and its outcome: "Waiting for the next records run", Applied, Refused, or "Outcomes unavailable". Source: the decision journal and the export's apply results. Buttons: none. Without `--decisions-dir`: "not configured on this console".
@@ -97,6 +100,6 @@ Every finding in every review state, never marked publishable. The top box count
 | `--analysis-root` | Findings, Finding review, Library citing findings, Home line |
 | `--public-origin`, `--access-config`, `--access-keys` | hosted decisions behind Access |
 | `--meetings-dir`, `--kit-root` | Calendar meetings, Dashboard deadlines |
-| `--manual-events` | the agency page's "Append event" button (works without `--decisions-dir`) |
+| `--manual-events` | the agency page's "Add a call or note" form and its "Save note" button (works without `--decisions-dir`) |
 | `--timer-unit`, `--no-system` | Jobs, Automation, Health disk |
 | `--backup-alerts-dir` | System health Backups section |

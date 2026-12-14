@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import time
+from tests.records.reviewed_mail import reviewed_mail
 import unittest
 from pathlib import Path
 
@@ -34,6 +35,7 @@ class ModelBase(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.live = self.tmp / "live"
+        reviewed_mail(self, self.tmp)
         (self.live / "run-outputs" / RUN).mkdir(parents=True)
         (self.live / "run-outputs" / RUN / "text-state.json").write_text("{}")
         self.signer = Signer()

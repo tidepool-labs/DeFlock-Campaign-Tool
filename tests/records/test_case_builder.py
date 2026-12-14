@@ -124,6 +124,19 @@ class CaseTests(unittest.TestCase):
         self.assertEqual(out["status"], "needs edit")
         self.assertEqual(cb.build(route, request(), data)["slots"]["prior_asks_note"], cb.PRIOR_NOTE)
 
+    def test_drafter_does_not_repeat_solved_or_uncertain_questions(self):
+        previous = {"Retention policy": "answered", "Vendor agreement": "closed",
+                    "Access history": "denied", "Completed audits": "no-records", "Search logs": "unknown"}
+        data = items(*(ask(i, text, "missing") for i, text in enumerate([*previous, "Facility diagram"], 1)))
+        route = {"pattern": "partial_production", "asks_for": list(range(1, 7))}
+        rows = [{"item_text": text, "state": state} for text, state in previous.items()]
+        case = cb.build(route, request(), data, asks_rows=rows)
+        out = fd.draft(pb.load(), case)
+        self.assertEqual([a["number"] for a in out["open_asks"]], [6])
+        self.assertEqual([d["text"] for d in out["dropped"]], list(previous))
+        self.assertNotIn("already produced", out["body"])
+        self.assertIn("unknown", out["dropped"][-1]["reason"])
+
     def test_refuses_unmapped_duplicate_missing_and_wrong_scope(self):
         route = {"pattern": "closed_new_request", "asks_for": [1]}
         data = items(ask(1, "ALPR search logs", "missing"))

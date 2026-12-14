@@ -342,10 +342,12 @@ def _table(headers, rows, caption, *, item_prefixes=None, page_links=None, page_
     return "".join(out) + "</tbody></table>"
 
 
-def _technical(v):
+def _technical(v, numbers=None):
     """The data's own terms (ids, codes, tiers) for checking; the plain list above carries the links and anchors."""
     out = ['<details class="tech"><summary>Technical details</summary><p>Office: %s</p><p class="notice">%s</p>' % (
         esc(v["agency_id"] if v["agency_id"] is not None else NO_AGENCY), esc(v["label"]))]
+    if numbers:
+        out.append("<p>%s</p>" % esc("; ".join("Request %d = %s" % (n, ref) for ref, n in numbers.items())))
     out.append("<h3>Received items</h3>" + _table(
         ("Received", "Item", "Kind", "Request", "Pages", "Text state", "Answers asked items", "Findings"),
         [(i["received_at"], i["item_id"], i["kind"], i["request_id"],
@@ -383,6 +385,8 @@ ASK_WORDS = {"produced": "sent", "withheld": "withheld", "exemption cited": "ref
              "no records stated": "they say no records exist", "not addressed": "not answered",
              "unclear": "unclear", "not rated": "not read yet"}
 LEAD_WORDS = {"high": "Strong lead", "medium": "Possible lead", "low": "Weak lead"}
+# item_tiers: these ratings are a computer's reading that needs review, never a legal finding.
+ANSWERS_CAVEAT = "A computer sorted these answers. A person has not checked them yet, and this is not a legal finding."
 STYLE = """
 .office{border-top:1px solid var(--line)}.office>summary{padding:.75rem 0}
 .office ul{padding-left:1.1rem;margin:.25rem 0 .75rem}.office li{margin:.4rem 0}
@@ -409,7 +413,18 @@ def _name(agency):
     return "Not linked to an office" if agency is None else (console_layout.words(agency) or agency)
 
 
-def _document(i):
+def _requests(v):
+    """Each request of this office numbered 1, 2, ... in the order it first appears, so G reads "request 1", never a
+    reference code (the copy check bans codes such as R-1); Technical details maps each number to its reference."""
+    refs = [i["request_id"] for i in v["items"]] + [d["request_id"] for d in v["dispositions"]]
+    numbers = {}
+    for ref in refs:
+        if ref and ref not in numbers:
+            numbers[ref] = len(numbers) + 1
+    return numbers
+
+
+def _document(i, numbers=None):
     """One received document as a line: what and when (linked when it has a detail page), then the facts G needs."""
     what = console_layout.words(i["kind"]) if i["kind"] else "Document"
     when = _day(i["received_at"])
@@ -417,8 +432,9 @@ def _document(i):
     if i.get("document_prefix"):
         title = '<a href="/document?id=%s">%s</a>' % (esc(i["document_prefix"]), title)
     bits = []
-    if i["request_id"]:
-        bits.append("for request " + i["request_id"])
+    number = (numbers or {}).get(i["request_id"])
+    if number:
+        bits.append("for request %d" % number)
     if i["pages"]:
         bits.append(_count(i["pages"], "page"))
     if i["text_state"] in TEXT_WORDS:
@@ -443,10 +459,12 @@ def _link_line(l):
     return "<li>%s · %s</li>" % (esc(l["host"] or "A download site"), esc(when))
 
 
-def _answers(d):
+def _answers(d, numbers=None):
     asks = d["asks"]
     sent = sum(a["state"] in item_tiers.DONE for a in asks)
-    head = "Request %s: %s of %s answered." % (d["request_id"] or "(no number)", sent, _count(len(asks), "question"))
+    number = (numbers or {}).get(d["request_id"])
+    head = "%s: %s of %s answered." % ("Request %d" % number if number else "A request", sent,
+                                        _count(len(asks), "question"))
     rows = "".join("<li>%s · %s</li>" % (esc(a["text"][:200] or "A question"), esc(ASK_WORDS.get(a["state"], "not read yet")))
                    for a in asks)
     return "<p>%s</p><ul>%s</ul>" % (esc(head), rows) if rows else "<p>%s</p>" % esc(head)
@@ -469,35 +487,49 @@ def _lead(p, proposal_ids):
 def render_agency(v, *, proposal_ids=frozenset(), opened=False):
     """One office as a folded block: a one-line summary, then documents, download links, answers and leads."""
     name = _name(v["agency_id"])
+    numbers = _requests(v)
     counts = [_count(len(v["items"]), "document")]
     if v["findings"]:
         counts.append(_count(len(v["findings"]), "possible finding"))
     out = ['<details class="office"%s><summary><strong>%s</strong> · %s</summary>' % (
         " open" if opened else "", esc(name), esc(" · ".join(counts)))]
-    out.append("<h3>Documents</h3>" + ("<ul>%s</ul>" % "".join(_document(i) for i in v["items"]) if v["items"]
+    out.append("<h3>Documents</h3>" + ("<ul>%s</ul>" % "".join(_document(i, numbers) for i in v["items"]) if v["items"]
                                        else "<p>None received.</p>"))
     if v["release_links"]:
         out.append("<h3>Download links they sent</h3><p>We list these; we do not open them.</p><ul>%s</ul>"
                    % "".join(_link_line(l) for l in v["release_links"]))
     if v["dispositions"]:
-        out.append("<h3>What they answered</h3>" + "".join(_answers(d) for d in v["dispositions"]))
+        out.append("<h3>What they answered</h3><p>%s</p>" % esc(ANSWERS_CAVEAT)
+                   + "".join(_answers(d, numbers) for d in v["dispositions"]))
     if v["findings"]:
         out.append("<h3>Possible findings</h3><p>A lead is a reason to ask, not proof.</p><ul>%s</ul>"
                    % "".join(_lead(p, proposal_ids) for p in v["findings"]))
-    out.append(_technical(v))
+    out.append(_technical(v, numbers))
     return "".join(out) + "</details>"
 
 
-def _task(views):
-    """The one task box: what arrived, and one button to the scanned pages still to check."""
+def _task(views, received_ok=True):
+    """The one task box: what arrived, and one button to the scanned pages still to check.
+
+    It never says "no documents" or "nothing to check" when the list it would rest on could not be read."""
+    if not received_ok:
+        return ('<section class="task"><h2>Documents could not be loaded</h2><p>We cannot say what arrived. '
+                'Check the original records before acting.</p></section>')
     docs = sum(len(v["items"]) for v in views)
     offices = sum(1 for v in views if v["items"] and v["agency_id"] is not None)
     check = sum(1 for v in views for i in v["items"] if i["text_state"] in TO_CHECK)
+    unknown = sum(1 for v in views for i in v["items"] if i["text_state"] not in TEXT_WORDS)
     if not docs:
         return '<section class="task"><h2>No documents yet</h2><p>Nothing has been received in this update.</p></section>'
     text = "%s from %s." % (_count(docs, "document"), _count(offices, "office"))
+    if unknown:
+        text += " We could not tell whether %s %s checking." % (_count(unknown, "document"),
+                                                               "needs" if unknown == 1 else "need")
     if not check:
-        return '<section class="task"><h2>Documents received</h2><p>%s Nothing to check.</p></section>' % esc(text)
+        if not unknown:
+            return '<section class="task"><h2>Documents received</h2><p>%s Nothing to check.</p></section>' % esc(text)
+        return ('<section class="task"><h2>Documents received</h2><p>%s</p>'
+                '<a class="task-primary" href="/ocr-review">Check scanned pages</a></section>' % esc(text))
     return ('<section class="task"><h2>%s to check</h2><p>%s Scanned text is not checked until you look at it.</p>'
             '<a class="task-primary" href="/ocr-review">Check scanned pages</a></section>'
             % (esc(_count(check, "scanned document")), esc(text)))
@@ -515,10 +547,12 @@ def render(model, now, agency=..., *, detail_links=False):
     proposal_ids = frozenset(ident for ident, count in counts.items() if ident and count == 1 and AGENCY.fullmatch(ident))
     views = [view(model, a, now, detail_links=detail_links) for a in chosen]
     # Material linked to no office shows only when there is some; one office opens on its own.
-    shown = [v for v in views if v["agency_id"] is not None or v["items"] or v["release_links"] or v["findings"]]
+    shown = [v for v in views if v["agency_id"] is not None or v["items"] or v["release_links"] or v["findings"]
+             or v["dispositions"]]
     body = [render_agency(v, proposal_ids=proposal_ids, opened=len(shown) == 1) for v in shown]
     head = [console_layout.start("Documents and findings", "Documents", task=True, page_style=STYLE),
-            "<h1>Documents and findings</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE), _task(views)]
+            "<h1>Documents and findings</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE),
+            _task(views, received_ok=model["received"]["state"] == "ok")]
     details = "<p>Run %s. %s Nothing is fetched, sent or published.</p>%s" % (
         esc(model["run_id"]), esc(LABEL), '<p><a href="/holds">Holds</a></p>' if detail_links else "")
     return "\n".join(head + notes + ['<section class="task-list" aria-label="Offices">'] + body + ["</section>",

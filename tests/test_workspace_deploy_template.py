@@ -56,7 +56,7 @@ class DeployTemplate(unittest.TestCase):
         self.assertEqual([b["binding"] for b in self.cfg["d1_databases"]], ["DB"])
         self.assertEqual([b["binding"] for b in self.cfg["kv_namespaces"]], ["CACHE"])
         allowed = {"name", "main", "compatibility_date", "compatibility_flags", "workers_dev", "preview_urls",
-                   "observability", "d1_databases", "kv_namespaces", "triggers"}
+                   "observability", "upload_source_maps", "d1_databases", "kv_namespaces", "triggers"}
         self.assertEqual(set(self.cfg) - allowed, set())
         for absent in ("r2_buckets", "queues", "vars", "services", "durable_objects", "send_email"):
             self.assertNotIn(absent, self.cfg)
@@ -66,6 +66,8 @@ class DeployTemplate(unittest.TestCase):
         self.assertIs(self.cfg["workers_dev"], True)
         self.assertIs(self.cfg["preview_urls"], False)
         self.assertIs(self.cfg["observability"]["logs"]["invocation_logs"], False)
+        # Wrangler >= 4.173 defaults upload_source_maps to observability.enabled; the template must turn it off.
+        self.assertIs(self.cfg["upload_source_maps"], False)
 
     def test_matches_dev_config_identity(self):
         dev = json.loads(strip_jsonc((WORKSPACE / "wrangler.jsonc").read_text(encoding="utf-8")))

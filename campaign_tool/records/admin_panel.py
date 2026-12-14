@@ -22,7 +22,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, mail_drafts, mail_send, run_report, schedule, site_prs
-from . import console_origin, console_automation
+from . import ask_gate, ask_ledger, console_origin, console_automation
 from . import console_access, console_export, console_journal, console_layout, console_review, console_settings, console_snapshot
 from . import console_data_age, console_pages, console_phone, console_phone_enrol
 from .ledger import store
@@ -59,6 +59,7 @@ REASONS = {400: "Bad request", 403: "Refused", 404: "Not found", 405: "Method no
            413: "Request too large", 415: "Unsupported media type", 503: "A source is unavailable"}
 NOTHING = "Nothing was saved or decided."
 DETAIL = {  # one plain sentence per refusal: what happened and what to do (S2-03 beyond the review page)
+    "ask_review_required": "Approval is on hold. Check the agency history and independent review for this draft.",
     400: "The form was incomplete or not in the expected shape. " + NOTHING + " Go back, check the form and try again.",
     403: "The console refused this request. " + NOTHING + " Reload the page and try again; if it keeps happening, the page was opened from another address.",
     404: "That page or item does not exist (it may have been replaced by a newer run). Go back to Home.",
@@ -245,11 +246,14 @@ def _load_queue(project, source=None):
     except OSError:
         return _diag("queue_io")
     drafts = []
+    history = source.ask_history() if any(r["kind"] in ask_gate.MAIL for r in rows) else None
     for row in rows:
         row = dict(row)
+        if history and row["kind"] in ask_gate.MAIL:
+            row["office_name"] = ask_ledger.display_office(history, row)[1]
         row["payload"] = None
         row["review_context"] = source.review_context(row["id"])
-        if row["status"] == "pending":
+        if row["status"] == "pending" and ask_gate.eligible(history, row):
             try:
                 row["payload"] = source.queue_payload(row["id"]).decode("utf-8", "replace")
             except (approval_queue.ApprovalQueueError, OSError):
@@ -615,17 +619,24 @@ def _mailbox_cell(model, d):
         return "<dt>Mailbox</dt><dd>Placement state unavailable: %s</dd>" % esc(mb.get("code", "unknown"))
     mine = {r["revision"]: r for r in mb["rows"] if r["queue_id"] == d["id"]}
     now = mine.get(d["revision"])
+    sent = {rev: mail_drafts.sent_note(r) for rev, r in mine.items() if mail_drafts.sent_note(r)}
+    sent_lines = ["Revision %s: %s" % (esc(rev), esc(note)) for rev, note in sorted(sent.items())]
     if d["status"] != "approved":
-        earlier = [r for r in mine.values() if r["state"] in ("placed", "found_existing")]
-        if not earlier:
+        earlier = [r for r in mine.values() if r["state"] in ("placed", "found_existing") and r["revision"] not in sent]
+        if not earlier and not sent:
             return ""
-        return ("<dt>Mailbox</dt><dd>Earlier revision %s is in Drafts; the edited text is not placed until it is "
-                "approved. Draft only. Nothing has been sent.</dd>" % esc(max(r["revision"] for r in earlier)))
+        lines = ["Earlier revision %s is in Drafts; the edited text is not placed until it is approved."
+                 % esc(max(r["revision"] for r in earlier))] if earlier else []
+        lines += sent_lines or ["Draft only. Nothing has been sent."]
+        return "<dt>Mailbox</dt><dd>%s</dd>" % "<br>".join(lines)
     lines = []
     if now is None:
         lines.append("Not placed yet")
     elif now["state"] == "failed":
         lines.append("Placement failed: %s" % esc(now.get("code", "unknown")))
+    elif d["revision"] in sent:
+        mid = str(now.get("message_id") or "")
+        lines.append("Message-ID <code>%s</code>" % esc(mid))
     else:
         mid = str(now.get("message_id") or "")
         lines.append("In Drafts (%s)" % ("threaded" if now.get("threaded")
@@ -636,7 +647,7 @@ def _mailbox_cell(model, d):
     for r in sorted(mine.values(), key=lambda r: r["revision"]):
         if r["state"] == "superseded":
             lines.append("Revision %s superseded by revision %s" % (esc(r["revision"]), esc(r.get("superseded_by"))))
-    lines.append("Draft only. Nothing has been sent.")
+    lines += sent_lines or ["Draft only. Nothing has been sent."]
     return "<dt>Mailbox</dt><dd>%s</dd>" % "<br>".join(lines)
 
 
@@ -654,7 +665,7 @@ def _drafts_section(model, token):
     for d in q["drafts"][:ROW_LIMIT]:
         i = esc(d["id"])
         out.append('<article class="draft" aria-label="Draft %s"><h3>%s draft for %s</h3>' % (
-            i[:12], esc(d["kind"]), esc(d["agency_id"])))
+            i[:12], esc(d["kind"]), esc(d.get("office_name") or d["agency_id"])))
         out.append("<dl><dt>Status</dt><dd>%s (revision %s)</dd><dt>Audit</dt><dd>last action by %s at %s; created %s"
                    "</dd><dt>Item / request / run</dt><dd>%s / %s / %s</dd>" % (
                        esc(d["status"] + (" (%s)" % d["pending_apply"] if d.get("pending_apply") else "")),
@@ -897,6 +908,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     OSError, ValueError, KeyError, TypeError):
                 self._fail(503, "journal_unavailable")
                 return False
+        source.ask_fallback = pinner.last_code is not None
         self.options = {**self.server.options, "project": self.pin.path, "run_id": self.pin.run_id, "source": source}
         return True
 
@@ -1102,6 +1114,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._stale(ident)
             if row["kind"] != approval_queue.CORRESPONDENCE:
                 return self._fail(400)
+            if body != row["body"]:
+                return self._approve_refused("approve_unsaved_text")
+            if not ask_gate.eligible(self.options["source"].ask_history(), row):
+                return self._fail(409, "ask_review_required")
             value = console_journal._canon({"body": body, "claims": claims})
             console_journal.append(self.server.decisions_dir, self.pin, self.actor, self.path, "edit_click_approve",
                                    ident, int(revision), value, guard_queue=True)
@@ -1202,6 +1218,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._stale(ident)
             if fields["body"].replace("\r\n", "\n") != row["body"].replace("\r\n", "\n"):
                 return self._approve_refused("approve_unsaved_text")
+            if row.get("edit_pending"):
+                return self._approve_refused("approve_edit_pending")
+            if (row["kind"] in ask_gate.MAIL and row["status"] == "pending" and not row.get("approval_unverified")
+                    and not ask_gate.eligible(self.options["source"].ask_history(), row)):
+                return self._fail(409, "ask_review_required")
         if self.server.decisions_dir is not None:  # journal mode: validated against the snapshot, journaled, never written
             if console_journal.queue(self, action, ident, value, row, fields.get("expected_revision"), choice):
                 self._send(303, "", location="/review?id=" + urllib.parse.quote(ident) if back == "review" else back)

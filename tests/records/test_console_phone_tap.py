@@ -26,6 +26,25 @@ ROUTE = console_phone.ROUTE
 
 
 class PhoneTap(Apply):
+    def test_missing_agency_evidence_withholds_both_controls_and_refuses_direct_posts(self):
+        self.make_export(mutate=lambda dest: (dest / "console-model" / "ask-ledger.json").unlink())
+        self.up()
+        page = self.get("/review?id=" + self.pending_id)
+        self.assertIn("Draft check · HOLD", page)
+        self.assertIn("Save edit", page)
+        self.get("/approve?id=" + self.pending_id, 404)
+        queue = self.get("/approve")
+        self.assertIn("/drafts?state=pending", queue)
+        self.assertNotIn("All caught up", queue)
+        for page in (page, queue):
+            for control in ('id="approval-payload"', 'id="phone-approval"', 'formaction="/approvals/approve"'):
+                self.assertNotIn(control, page)
+        status, _, page = self.tap(self.pending_id, self.envelope(self.pending_id))
+        self.assertEqual(status, 409)
+        self.assertIn("ask_review_required", page)
+        self.assertEqual(self.decide("/approvals/approve", id=self.pending_id, signature="example")[0], 409)
+        self.assertEqual(self.lines(), [])
+
     def setUp(self):
         super().setUp()
         self.phone = Phone()
@@ -108,6 +127,8 @@ class PhoneTap(Apply):
         guide = page.index('id="approve-guide"')
         self.assertLess(guide, page.index('id="phone-approval"'))
         self.assertIn('Nothing is ever sent from this console.', page)
+        self.assertIn('reopen this same letter (Draft history lists it)', page)  # RETURN #2324: not "from here"
+        self.assertNotIn('copy the letter from here', page)
         self.assertIn('<a href="#phone-approval">Approve</a>', page)
         self.assertNotIn('id="approve-guide"', self.get('/review?id=' + self.pending_id))  # Full review keeps its layout
         offered = self.offered(path)
@@ -122,11 +143,30 @@ class PhoneTap(Apply):
         done = '/approve?done=' + self.pending_id
         self.assertIn(f'href="{done}"', recorded)
         continued = self.get(done)
-        self.assertIn('No Drafts placement confirmed', continued)
-        self.assertNotIn('In Drafts ✓', continued)
+        self.assertIn('The system has not checked it yet, and we do not know yet whether it is in your mail Drafts.',
+                      continued)
+        self.assertNotIn('In your mail Drafts ✓', continued)
+        # RETURN #2324: the done page shows the second pending letter with its guide, and sends G back to the
+        # letter he just approved (not "this same letter" on screen) before any copying.
+        self.assertIn('Another draft.', continued)
+        self.assertIn('Letter 1 of 1.', continued)
+        nxt = self.offered(done)
+        assert nxt is not None
+        self.assertEqual(phone_approval.parse_envelope(nxt[0])['decision'], self.other_id)
+        back = continued.index(f'<a href="/review?id={self.pending_id}">Open the letter you just approved</a>')
+        self.assertLess(back, continued.index('id="approve-guide"'))
+        self.assertIn('reopen this same letter (Draft history lists it)', continued)
         self.assertNotIn(path, continued)
         self.assertEqual(self.get(path, status=404).count('phone-approve-button'), 0)
         self.assertEqual(len(self.lines()), 1)
+        # Variant: approving the second letter empties the list; the link back names that second letter.
+        status, _, _ = self.tap(self.other_id, nxt[0])
+        self.assertEqual(status, 200)
+        last = self.get('/approve?done=' + self.other_id)
+        self.assertIn('All caught up', last)
+        self.assertIn(f'<a href="/review?id={self.other_id}">Open the letter you just approved</a>', last)
+        self.assertNotIn(f'href="/review?id={self.pending_id}"', last)
+        self.assertEqual(len(self.lines()), 2)
 
     # Bug caught: a good tap not journaled (or journaled twice), the CRLF a browser form sends breaking the envelope,
     # the console touching the live project, or a journaled tap that decisions-apply cannot apply.

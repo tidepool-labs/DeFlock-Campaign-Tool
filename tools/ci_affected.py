@@ -252,7 +252,11 @@ class ModuleSuite(unittest.TestSuite):
 # (run 41399248333, shard 0: tearDownModule A6).
 # tests.records.test_host_check: NoMutation.test_real_host_class_runs_only_fixed_readonly_commands snapshots the whole
 # repo and saw a sibling chunk's build/outcome-comparison/ writes (PR #1035, 'affected (4)', head 25b3b925).
-SERIAL = frozenset({'tests.test_fa21_report_finite', 'tests.test_fa24_notice_href', 'tests.records.test_host_check'})
+# tests.records.test_fa97: its whole-repo copy lost a sibling chunk's scratch directory in the middle of the copy
+# (run 49179822137, 'full (3.12, 3)'; run 48690400519, 'full (3.12, 0)' and 'full (3.11, 0)': shutil.Error,
+# No such file or directory: <checkout>/tmp????????).
+SERIAL = frozenset({'tests.test_fa21_report_finite', 'tests.test_fa24_notice_href', 'tests.records.test_host_check',
+                    'tests.records.test_fa97'})
 RESULT = 'CI_CHUNK_RESULT '
 
 
@@ -413,7 +417,11 @@ def main(argv=None):
     parser.add_argument('--jobs', type=int, default=1, help='child processes per shard; 0 = os.cpu_count()')
     parser.add_argument('--run-modules', nargs='+', help=argparse.SUPPRESS)
     parser.add_argument('--record', help=argparse.SUPPRESS)
+    parser.add_argument('--skip-full-tier', action='store_true',
+                        help='PR tier inside a workflow run whose full tier also runs: leave that tier\'s modules to it')
     args = parser.parse_args(argv)
+    if args.skip_full_tier and args.tier != 'pr':
+        parser.error('--skip-full-tier belongs to --tier pr')
     if args.self_test:
         return self_test()
     if args.run_modules:
@@ -449,11 +457,15 @@ def main(argv=None):
     # Every shard set covers this smoke contract once, even for very narrow changes.
     smoke = 'tests.test_comprehension_contract'
     selected.add(smoke)
-    if len(selected) < args.shards:
+    if args.skip_full_tier:
+        # The full tier of the same workflow run executes these modules on the same commit; a second run here adds
+        # no coverage. What stays is what only this tier runs, and a shard left with nothing runs the smoke contract.
+        selected = selected - ({name for name in modules if owner(name, 'full') == 'offline'} - {smoke})
+    elif len(selected) < args.shards:
         selected = available | {smoke}
     weights = load_weights()
     buckets = partition(selected, files, args.shards, weights)
-    names = buckets[args.shard]
+    names = buckets[args.shard] or ([smoke] if args.skip_full_tier else [])
     if not names:
         raise RuntimeError('empty shard; refusing silent success')
     print(json.dumps({'tier': args.tier, 'shard': args.shard, 'selected_modules': names}), flush=True)
