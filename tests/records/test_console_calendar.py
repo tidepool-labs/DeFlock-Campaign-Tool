@@ -205,6 +205,12 @@ class Calendar(unittest.TestCase):
                       '<a class="task-primary" href="/agency?agency=alpha-pd">Open ALPHA-PD</a></section>', html)
         self.assertEqual(html.count('class="task-primary"'), 1)
         self.assertEqual(banned_words(html), [])
+        # A request is named by its number on the agency page; its reference code stays in Details (AGE-3184).
+        numbers = cc._request_numbers(model)
+        self.assertIn('<span>ALPHA-PD · %s · request %d</span>' % (cc.PLAIN_KINDS["overdue"], numbers[("alpha-pd", "R-4")]),
+                      html)
+        self.assertIn("<p>Request reference R-4.</p>", html)
+        self.assertEqual(cc._request_numbers({**model, "timeline": {"state": "unavailable"}}), {})
         self.model_ics(model)
         agenda = self.assert_calendar_jumps(html)
         self.assertLess(agenda.index("<h3>Past due</h3>"), agenda.index('<span class="when">Oct 20</span>'))
