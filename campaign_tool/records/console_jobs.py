@@ -21,9 +21,11 @@ import re
 import stat
 import subprocess
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import console_layout
+from .console_page_runs import ZONE, when
 from .outcomes.reading import esc
 
 DEPLOY_ROOT = Path(__file__).resolve().parents[2] / "deploy"
@@ -42,6 +44,26 @@ REPO_SLUG = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 MAX_TOKEN = 4096
 SHOWN = {"ok": "ok", "failed": "FAILED", "skipped": "SKIPPED (not a pass)", "disabled": "DISABLED",
          "never": "installed, never run", "not_installed": "NOT INSTALLED", "unknown": "UNKNOWN (not a pass)"}
+# Plain words (AGE-3184), shared with /automation: a plain name per unit, a state in words, a time as G reads it.
+NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update job",
+         "records-arrival.path": "New mail trigger", "records-analysis.timer": "Document analysis",
+         "records-health.timer": "System health check", "records-console-check.timer": "Console health check",
+         "records-backup-check.timer": "Backup check", "records-console.service": "This console",
+         "deflock-console-hosted.service": "Online console", "deflock-admin-tunnel.service": "Online console connection",
+         "deflock-backup.timer": "Daily backup", "deflock-deadlines.timer": "Deadline check",
+         "deflock-reconcile.timer": "Matching records to requests", "deflock-run-report-review.timer": "Update review",
+         "deflock-site-build.timer": "Website build", "deflock-stale-check.timer": "Old data check",
+         "deflockslo-daily-mail.timer": "Daily mail summary", "flock-daily.timer": "Daily campaign tasks",
+         "inbox-watch.timer": "Inbox watch", "deflock-analysis-cards.timer": "Analysis summaries",
+         "deflock-console-health.timer": "Online console health check"}
+JOB_STATE = {"ok": "Worked last time", "failed": "Failed last time", "skipped": "Skipped last time",
+             "disabled": "Turned off", "never": "Has not run yet", "not_installed": "Not set up",
+             "unknown": "Not confirmed"}
+SYSTEMD_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})")
+PURPOSE = "Each job that runs on its own, and how it went last time. Nothing here starts or stops a job."
+STYLE = """
+.jobs{padding-left:1.1rem}.jobs li{margin:.45rem 0}.jobs span{color:var(--muted)}.tech{font-size:.9rem;color:var(--muted)}
+"""
 
 
 def discover(deploy_root=DEPLOY_ROOT, extra=()):
@@ -138,6 +160,32 @@ def inspect(unit, runner=system_runner):
     return dict(row, state="ok", detail="last run succeeded")
 
 
+def name(unit):
+    return NAMES.get(unit) or console_layout.words(unit.rsplit(".", 1)[0])
+
+
+def moment(value):
+    """A systemd time ("Sat 2026-11-07 03:00:12 PST", the host's own clock) as G reads it; "" when there is none."""
+    found = SYSTEMD_TIME.search(value or "")
+    if found:
+        year, month, day, hour, minute = map(int, found.groups())
+        return when(datetime(year, month, day, hour, minute))
+    return "never" if value == "never" else ""
+
+
+def job_line(row):
+    """One job as G reads it: its plain name, its state in words, and when it last ran and runs next."""
+    facts = []
+    if row["last_trigger"] == "n/a (path unit)":
+        facts.append("Runs when something arrives")
+    else:
+        last, upcoming = moment(row["last_trigger"]), moment(row["next_run"])
+        facts += (["Last ran " + last] if last else []) + (["Next " + upcoming] if upcoming else [])
+    return "<li><strong>%s</strong> · %s%s</li>" % (
+        esc(name(row["unit"])), esc(JOB_STATE[row["state"]]),
+        "<br><span>%s</span>" % esc(" · ".join(facts)) if facts else "")
+
+
 def load_token(environ=None):
     """(token or None, reason). The token is never rendered."""
     environ = os.environ if environ is None else environ
@@ -197,24 +245,64 @@ def github_runs(environ=None, fetch=default_fetch):
     return {"state": "ok", "rows": rows, "reason": ""}
 
 
+def _check_line(row):
+    state = {"ok": "Passed", "failed": "Failed"}.get(row["state"], "Not known")
+    stamp = ""
+    try:
+        stamp = "Last checked " + when(datetime.strptime(row["when"], "%Y-%m-%dT%H:%M:%SZ")
+                                       .replace(tzinfo=timezone.utc).astimezone(ZONE))
+    except ValueError:
+        stamp = "No check found" if row["text"] == "no run found" else ""
+    return "<li><strong>%s</strong> · %s%s</li>" % (
+        esc(console_layout.words(row["workflow"])), esc(state), "<br><span>%s</span>" % esc(stamp) if stamp else "")
+
+
 def render(units, runner=system_runner, github=None):
-    out = ["<h1>Jobs</h1><p>Read-only. Shows what systemd reports for each scheduled job; nothing here starts, "
+    rows = [inspect(unit, runner) for unit in units]
+    github = github or {"state": "not_configured", "rows": [], "reason": "not configured"}
+    problems = sum(row["state"] != "ok" for row in rows) + (
+        sum(row["state"] != "ok" for row in github["rows"]) if github["state"] == "ok" else github["state"] != "not_configured")
+    if not units:
+        title = "The job list could not be found"
+    elif not problems:
+        title = "Every job worked last time"
+    else:
+        title = "%d thing%s need%s a look" % (problems, "" if problems == 1 else "s", "s" if problems == 1 else "")
+    body = ["<h1>Jobs</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE),
+            '<section class="task"><h2>%s</h2>%s</section>' % (esc(title), "<p>Jobs that need a look are listed first.</p>"
+                                                                if any(row["state"] != "ok" for row in rows) else "")]
+    if units:
+        ordered = sorted(rows, key=lambda row: (row["state"] == "ok", name(row["unit"])))  # problems first
+        body.append('<ul class="jobs">%s</ul>' % "".join(map(job_line, ordered)))
+    body.append("<h2>Website and code checks</h2>")
+    if github["state"] == "ok":
+        body.append('<ul class="jobs">%s</ul>' % "".join(map(_check_line, github["rows"])))
+    else:
+        body.append("<p>%s</p>" % ("Not set up on this console." if github["state"] == "not_configured" else
+                                   "These could not be checked right now."))
+    body.append('<details class="tech"><summary>Technical details</summary>%s</details>' % "\n".join(_technical(rows, units, github)))
+    return (console_layout.start("Jobs", None, page_style=STYLE, task=True) + "\n".join(body) + "\n" +
+            console_layout.run_details("") + console_layout.END + "\n")
+
+
+def _technical(rows, units, github):
+    """The page as it read before AGE-3184: unit names, systemd states and details, the online checks table."""
+    out = ["<p>Read-only. Shows what systemd reports for each scheduled job; nothing here starts, "
            "stops or changes a job. Missing, skipped, held or unknown is never shown as passed.</p>"]
     if not units:
         out.append('<p class="diag" role="status">No unit files found under deploy/: job list unknown.</p>')
     else:
-        out.append("<table><thead><tr><th>Job</th><th>State</th><th>Installed</th><th>Enabled</th>"
+        out.append('<div class="scroll" role="region" tabindex="0" aria-label="Jobs"><table style="min-width:48rem">'
+                   "<thead><tr><th>Job</th><th>State</th><th>Installed</th><th>Enabled</th>"
                    "<th>Last trigger</th><th>Last result</th><th>Next run</th></tr></thead><tbody>")
-        for unit in units:
-            row = inspect(unit, runner)
+        for row in rows:
             cls = "" if row["state"] == "ok" else ' class="overdue"' if row["state"] == "failed" else ' class="muted"'
             out.append("<tr><td><code>%s</code></td><td%s>%s<br><small>%s</small></td><td>%s</td><td>%s</td>"
                        "<td>%s</td><td>%s</td><td>%s</td></tr>" % (
-                           esc(unit), cls, esc(SHOWN[row["state"]]), esc(row["detail"]), esc(row["installed"]),
+                           esc(row["unit"]), cls, esc(SHOWN[row["state"]]), esc(row["detail"]), esc(row["installed"]),
                            esc(row["enabled"]), esc(row["last_trigger"]), esc(row["last_result"]), esc(row["next_run"])))
-        out.append("</tbody></table>")
+        out.append("</tbody></table></div>")
     out.append("<h2>GitHub Actions</h2>")
-    github = github or {"state": "not_configured", "rows": [], "reason": "not configured"}
     if github["state"] != "ok":
         out.append("<p>GitHub Actions: %s.</p>" % esc(github["reason"]))
     else:
@@ -224,7 +312,7 @@ def render(units, runner=system_runner, github=None):
                                                           "UNKNOWN (not a pass): " + row["text"])
             out.append("<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (esc(row["workflow"]), esc(text), esc(row["when"])))
         out.append("</tbody></table>")
-    return console_layout.shell("Jobs", "\n".join(out), active=None)
+    return out
 
 
 def _disabled(args):
