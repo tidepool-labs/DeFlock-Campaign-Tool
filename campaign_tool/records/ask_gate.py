@@ -64,8 +64,9 @@ def strategy(text):
         lessons[key][cite] = parts
     superseded = SUPERSEDED.findall(text)
     ledger.require(questions and len(superseded) == len(re.findall(r"(?im)^\s*-\s*\[superseded\]", text)))
+    claims, searched = meeting_claims.index(text, questions, holds)
     return {"sha256": ledger.digest(text), "questions": questions, "holds": holds,
-            "claims": meeting_claims.index(text, questions, holds), "vendors": camera_vendor.index(text),
+            "claims": claims, "searched": searched, "vendors": camera_vendor.index(text),
             "lessons": lessons, "superseded": superseded, "exceptions": exceptions, "weeks": weeks}
 
 
@@ -152,7 +153,7 @@ def automatic(data, key, body, *, topics=()):
     # A playbook letter can refer to its actual missing records above the numbered questions.
     items.extend({"number": "subject", "text": topic} for topic in topics)
     office = terms(agency["name"])
-    covered = {q for claim in data["strategy"]["claims"][key].values() for q in claim["questions"]}
+    covered = {q for entry in meeting_claims.registry(data["strategy"], key).values() for q in entry["questions"]}
     questions = [q for q in _topics(data, key, "questions") if q["id"] in covered]
     return (all(matches(item["text"], questions, office_terms=office) for item in items)
             and not any(hit["prior"] or hit["held"] or hit["answers"] or hit["paused"]
@@ -445,7 +446,7 @@ def check(data, row, receipt, now=None):
         # original also has the drafter's citations, which the reader must confirm.
         authored = (meeting_claims.references(page, key, row)
                     if row["kind"] == draft_import.KIND and row["revision"] == 0 else {})
-        private = any(ref.casefold() in row["body"].casefold() for ref in page.get("claims", {}).get(key, {}))
+        private = any(ref.casefold() in row["body"].casefold() for ref in meeting_claims.registry(page, key))
         for item, detail in zip(review["items"], receipt["asks"]):
             if (meeting_claims.cites(page, key, item.get("question"), detail.get("claims"))
                     and (not authored or set(authored.get(item["number"], [])) == set(detail["claims"]))):
@@ -562,7 +563,7 @@ def main():
         doc = {"agency": args.agency, "synced": data["synced"], "coverage": agency["coverage"],
                "strategy": data["strategy"]["sha256"], "gaps": gaps(data, args.agency),
                "questions": list(data["strategy"]["questions"].get(args.agency, {})),
-               "claims": {ref: c["questions"] for ref, c in data["strategy"]["claims"].get(args.agency, {}).items()},
+               "claims": {ref: c["questions"] for ref, c in meeting_claims.registry(data["strategy"], args.agency).items()},
                "vendors": [v["name"] for v in data["strategy"]["vendors"].get(args.agency, [])],
                "holds": list(data["strategy"]["holds"].get(args.agency, {})),
                "messages": [m["cite"] for m in agency["messages"]],
