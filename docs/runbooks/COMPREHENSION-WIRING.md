@@ -212,13 +212,14 @@ copy, and assert exact positive/blocked identities. They reject missing required
 bindings, duplicate/unsorted identities, changed bytes, unsafe paths/symlinks,
 unsupported versions, changed run/source identities and receipt/rule mismatches.
 The byte-hash negative deliberately disables only that gate on inert whitespace
-and proves the otherwise-valid control proceeds. Mutation outputs are retained
-under a new candidate out/contract-<uuid> each run, never under fixtures.
+and proves the otherwise-valid control proceeds. Mutation outputs go to a new
+candidate out/contract-<uuid> each run, never under fixtures.
 
 The committed canonical.sql is a text export of the original synthetic database,
 not a renamed database binary. Each test builds a database in a fresh temporary
-out/contract-runtime-<random> directory; these synthetic outputs are retained,
-not automatically deleted. Schema objects (including indexes and triggers), all
+out/contract-runtime-<random> directory. Each test removes the entries it
+created under out/ when it ends and leaves the rest of out/ alone. Schema
+objects (including indexes and triggers), all
 table rows, the logical dump and user_version are checked against independently
 frozen original-database identities in source-pins.json. SQLite binary page
 layout is not a portable fixture identity. The frozen JSON fixtures still

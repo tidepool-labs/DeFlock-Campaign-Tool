@@ -9,6 +9,7 @@ import io
 import json
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -195,6 +196,7 @@ class CheckerTests(unittest.TestCase):
     def test_actual_producer_and_snapshot_adapter(self):
         out = REPO.parent / "out" / ("producer-" + uuid.uuid4().hex)
         out.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, out)
         with patch.object(tempfile, "tempdir", str(out)):
             p = make_packet(self)
             self.assertEqual(self.validate(p)["synthetic_k"], 2)
@@ -466,6 +468,7 @@ class CheckerTests(unittest.TestCase):
         import os
         out = REPO.parent / "out" / ("unsafe-input-" + uuid.uuid4().hex)
         out.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, out)
         link = out / "link"
         link.symlink_to(FIXTURE)
         with self.assertRaisesRegex(check.CheckError, "^symlink_input$"):

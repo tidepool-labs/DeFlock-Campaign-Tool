@@ -1,4 +1,4 @@
-"""F-043 frozen synthetic acceptance; all outputs retained under candidate/out.
+"""F-043 frozen synthetic acceptance; each test removes its own directory under candidate/out.
 
 Uses the REAL structured adapter and canonical_joins against synthetic SQLite.
 The F-042 wrapper/F-044 result shapes are pinned to parent native sources; no
@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import stat
 import tempfile
@@ -65,6 +66,7 @@ class DigestTests(unittest.TestCase):
     def setUp(self):
         OUT.mkdir(exist_ok=True)
         self.root = Path(tempfile.mkdtemp(prefix="digest-", dir=OUT))
+        self.addCleanup(shutil.rmtree, self.root)
         self.ctx = fixture(self.root)
 
     def report(self):

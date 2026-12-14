@@ -276,9 +276,10 @@ def validate_handoff(envelope, root, *, expected_run_id, expected_source_manifes
 
 class ComprehensionContractTests(unittest.TestCase):
     def setUp(self):
-        # Retain fresh temporary roots like the existing mutation outputs: no
-        # cleanup/deletion authority is inferred by this test-only change.
+        # Each test removes the entries it created under out/ and nothing else:
+        # the directory is shared with other checkouts and other test runs.
         self.root = Path(tempfile.mkdtemp(prefix='contract-runtime-', dir=synthetic_output_root()))
+        self.addCleanup(shutil.rmtree, self.root)
         self.envelope = build_runtime_fixture(self.root)
         self.expected = {'expected_run_id': self.envelope['run_id'],
                          'expected_source_manifest_sha256': self.envelope['source_manifest_sha256']}
@@ -289,6 +290,7 @@ class ComprehensionContractTests(unittest.TestCase):
     def mutable_copy(self):
         target = synthetic_output_root() / ('contract-' + uuid.uuid4().hex)
         target.parent.mkdir(exist_ok=True)
+        self.addCleanup(shutil.rmtree, target)
         shutil.copytree(self.root, target)
         self.root = target
         return target
@@ -356,6 +358,7 @@ class ComprehensionContractTests(unittest.TestCase):
                     copytree.assert_not_called()
         alias = TEST_OUT / ('contract-alias-' + uuid.uuid4().hex)
         alias.symlink_to(self.root, target_is_directory=True)
+        self.addCleanup(alias.unlink)
         for root, reason in ((alias, 'symlink_forbidden'), (self.root, 'fixture_root_not_empty')):
             with self.subTest(root=str(root)):
                 with mock.patch('sqlite3.connect') as connect, mock.patch.object(shutil, 'copytree') as copytree:
@@ -365,6 +368,7 @@ class ComprehensionContractTests(unittest.TestCase):
                     copytree.assert_not_called()
         # Isolate broken token restoration with otherwise unchanged valid inputs.
         fresh = Path(tempfile.mkdtemp(prefix='contract-anchor-control-', dir=synthetic_output_root()))
+        self.addCleanup(shutil.rmtree, fresh)
         with mock.patch(__name__ + '.restore_fixture_hashes', side_effect=lambda raw: raw):
             with mock.patch('sqlite3.connect') as connect:
                 with self.assertRaisesRegex(ValueError, '^fixture_materialization_changed$'):
@@ -462,6 +466,7 @@ class ComprehensionContractTests(unittest.TestCase):
         parent.symlink_to(root, target_is_directory=True)
         rootlink = root.parent / (root.name + '-alias')
         rootlink.symlink_to(root, target_is_directory=True)
+        self.addCleanup(rootlink.unlink)
         for tree, relative in ((root, 'linked.json'), (root, 'linked-dir/inventory.json'), (rootlink, 'inventory.json')):
             with self.subTest(tree=str(tree), relative=relative):
                 with self.assertRaisesRegex(ValueError, '^symlink_forbidden$'):

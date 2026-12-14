@@ -5,13 +5,14 @@ Native units: intake/folder.py at baseline93995a1: csv_header at302 (string
 array), docx_paragraph at348 (part/paragraph), workbook_row at363-365 (dict
 cells in both JSON text and data.cells), text_line at386 (line). PDF uses page=1.
 These synthetic fixtures are NOT workbook/preservation qualification. Native
-XLSX's cached-values issue still holds other/low. Outputs are retained in a new
-candidate out/test-kind-UUID on each run, never written under fixtures.
+XLSX's cached-values issue still holds other/low. Outputs go to a new candidate
+out/test-kind-UUID on each run, removed when the test ends, never under fixtures.
 """
 import copy
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import unittest
@@ -397,6 +398,7 @@ class CliTests(unittest.TestCase):
         self.source = self.root / "inputs"
         self.output = self.root / "outputs"
         self.source.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, self.root)
         self.output.mkdir()
         self.values = args()
         self.receipt = self.source / "extraction.json"
