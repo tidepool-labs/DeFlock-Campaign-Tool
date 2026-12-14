@@ -129,6 +129,17 @@ class PreviewTests(Base):
         for kept in ("b" * 64, "draft-check-1212", "source_id: https://example.test/view?view_id=46",
                      "as_of: not supplied", "verification: missing-original"):
             self.assertIn(kept, tech)
+        # A valid original citation carries its file fingerprint (draft_import allows original_sha256): the
+        # fingerprint and its field name stay out of the visible line and are kept exactly in Technical details.
+        original = {"source_type": "original", "source_id": "doc-1", "locator": "Contract p. 4",
+                    "as_of": "2026-12-01", "verification": "verified", "original_sha256": "c" * 64, "page": 4}
+        with_original = mail_preview.context_html({**context, "citations": [original]})
+        visible, tech = with_original.split('<details class="tech"><summary>Technical details</summary>', 1)
+        self.assertIn("<li>Contract p. 4. Original record. Checked, as of Dec 1, 2026. Page: 4.</li>", visible)
+        for hidden in ("c" * 64, "sha256", "Original sha256"):
+            self.assertNotIn(hidden, visible)
+        self.assertIn("original_sha256: " + "c" * 64, tech)
+        self.assertEqual(banned_words(with_original), [])
         unthreaded = mail_preview.context_html({"send_ready": False, "citations": None,
                                                 "reason": "no thread found (x): placement will be unthreaded"})
         self.assertIn("<dt>Email address</dt><dd>Not ready to email</dd>", unthreaded)

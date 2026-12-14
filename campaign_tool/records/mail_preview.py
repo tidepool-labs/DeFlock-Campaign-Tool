@@ -194,8 +194,9 @@ def _citation_line(citation):
                           ", date not given" if "as_of" in citation else ""))
     if citation.get("limits"):
         parts.append(str(citation["limits"]).rstrip("."))
+    # A file fingerprint (original_sha256 and the like) is a code, not words: it stays in Technical details only.
     parts += ["%s: %s" % (_words(k).capitalize(), v if v is not None else "not given")
-              for k, v in citation.items() if k not in CITE_KNOWN]
+              for k, v in citation.items() if k not in CITE_KNOWN and not str(k).endswith("sha256")]
     return ". ".join(parts) + "."
 
 
