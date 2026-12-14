@@ -15,6 +15,7 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap, approval_queue
 from campaign_tool.records import console_board as cb
 from campaign_tool.records.outcomes import timeline as tl
+from tests.records.reviewed_mail import reviewed_mail
 
 RUN = "run_1"
 TODAY = date(2026, 11, 5)
@@ -200,6 +201,12 @@ class Boards(unittest.TestCase):
             row = approval_queue.add_draft(self.project, item_id=f"{number:064x}", kind="reply-extension",
                                            agency_id=agency, request_id="R-2", body="Private body sentinel",
                                            evidence={"why": "Fictional reason"}, source_run_id=RUN)
+        # A pending draft without its independent check stays in history.
+        status, held = served_agency(self.project, "alpha-pd")
+        self.assertEqual(status, 200)
+        self.assertNotIn("/approve?id=", held)
+        self.assertIn('href="/drafts?agency=alpha-pd">Check draft history', held)
+        reviewed_mail(self, self.project)
         status, page = served_agency(self.project, "alpha-pd")
         self.assertEqual(status, 200)
         self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), ["/approve?id=" + row["id"]])
@@ -250,6 +257,10 @@ class Boards(unittest.TestCase):
         source.ask_history.return_value = None
         model = self.model()
         row = dict(id="e" * 64, agency_id="alpha-pd", request_id="R-2", status="pending", kind="reply-extension")
+        # Reach the independent status, duplicate and malformed ID checks.
+        self.enterContext(mock.patch("campaign_tool.records.ask_gate.eligible", return_value=True))
+        source.queue_rows.return_value = [row]
+        self.assertEqual(cb._agency_draft(self.project, source, model, "alpha-pd")["id"], row["id"])
         for fields in (dict(approval_unverified=True), dict(pending_apply="pending apply: phone_approve"),
                        dict(pending_apply="pending apply: approve"), dict(status="approved"),
                        dict(agency_id="other"), dict(kind="message_link")):
@@ -281,6 +292,8 @@ class Boards(unittest.TestCase):
         with mock.patch.object(console_oversight, "_load_queue", return_value=state):
             def draft(agency):
                 return cb._agency_draft(self.project, None, model, agency)
+            self.assertEqual(draft("alpha-pd"), {"history": "/drafts"})
+            state["ready_mail"] = {row["id"]}
             self.assertEqual(draft("alpha-pd")["id"], row["id"])
             self.assertEqual(draft("filing-pd"), {"history": "/drafts"})
             row.update(status="approved")
@@ -487,6 +500,7 @@ class Boards(unittest.TestCase):
         draft = approval_queue.add_draft(self.project, item_id="a" * 64, kind="first-request",
                                          agency_id="new-pd", request_id="R-1", body="New request fixture",
                                          evidence={"why": "Request records"}, source_run_id=RUN)
+        reviewed_mail(self, self.project)
         before = approval_queue.load_queue(self.project)
         _, page = get("/agency?agency=new-pd")
         target, = re.findall(r'class="task-primary" href="([^"]+)"', page)

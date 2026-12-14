@@ -10,7 +10,12 @@ class ClickApprovalTests(DelegatedDraftTests):
         row = self.imported('click-letter')
         proof = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123,
                  'token_sha256': 'a' * 64}
-        body = 'Edited synthetic letter'
+        before = self.queue_bytes()
+        with self.assertRaisesRegex(aq.ApprovalQueueError, 'approve_unsaved_text'):
+            aq.edit_and_click_approve(self.project, row['id'], 'actor via Access', 'Edited synthetic letter',
+                                      proof, expected_revision=0)
+        self.assertEqual(self.queue_bytes(), before)
+        body = row['body']
         done = aq.edit_and_click_approve(self.project, row['id'], 'actor via Access', body, proof,
                                          expected_revision=0)
         self.assertEqual((done['status'], done['body'], done['revision']), ('approved', body, 2))
@@ -35,7 +40,7 @@ class ClickApprovalTests(DelegatedDraftTests):
         row = self.imported('apply-click')
         claims = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123, 'token_sha256': 'a' * 64}
         entry = {'action': 'edit_click_approve', 'target_id': row['id'], 'revision_seen': 0,
-                 'actor': 'actor via Access', 'value': json.dumps({'body': 'New letter', 'claims': claims})}
+                 'actor': 'actor via Access', 'value': json.dumps({'body': row['body'], 'claims': claims})}
         self.assertEqual(console_apply.outcome(self.project, entry), 'APPLIED')
         self.assertTrue(console_apply._landed(self.project, entry, 0))
         self.assertEqual(console_apply.outcome(self.project, entry), 'APPLIED')

@@ -22,7 +22,7 @@ MAX_MODEL = 64 * 1024 * 1024
 MAX_MANIFEST = 8 * 1024 * 1024
 LINK = re.compile(r"exports/(" + ce.NAME.pattern + ")")
 PROJECT_ID = re.compile(r"[0-9a-f]{16}")
-Pin = namedtuple("Pin", "path run_id source_project_id name exported_at")
+Pin = namedtuple("Pin", "path run_id source_project_id name exported_at ask_digest", defaults=[None])
 
 
 class SnapshotError(Exception):
@@ -184,7 +184,8 @@ class Pinner:
                 self.verified.add(key)
             exported_at = manifest.get("exported_at")
             return Pin(os.path.join(self.root, "exports", name), run_id, pid, name,
-                       exported_at if isinstance(exported_at, str) else "unknown time"), raw
+                       exported_at if isinstance(exported_at, str) else "unknown time",
+                       files.get(ce.MODEL_DIR + "/" + ce.ask_ledger.MODEL)), raw
         finally:
             os.close(root_fd)
             if fd is not None:
@@ -209,6 +210,11 @@ class LiveSource:
 
     def queue_rows(self):
         return aq.load_queue(self.project)
+
+    def ask_history(self):
+        from . import ask_ledger
+        data = ask_ledger.model(self.project)
+        return data if "agencies" in data else None
 
     def queue_payload(self, ident, choice=None):
         return aq.approval_payload(self.project, ident, choice=choice)
@@ -296,6 +302,10 @@ class SnapshotSource:
             raw = None if model is None else _read_file(model, name, MAX_MODEL)
             if raw is None:
                 return "console_model_missing"
+            # A cached pin verifies the tree only once. Always check the decision input
+            # against the same manifest that supplied the pin, even on later requests.
+            if name == ce.ask_ledger.MODEL and hashlib.sha256(raw).hexdigest() != self.pin.ask_digest:
+                return "export_hash_mismatch"
             if self.expected is not None and self.expected.get(ce.MODEL_DIR + "/" + name) != hashlib.sha256(raw).hexdigest():
                 return "export_hash_mismatch"
             doc = aq._strict_load(raw, "console_model_invalid")
@@ -326,6 +336,14 @@ class SnapshotSource:
 
     def queue_rows(self):
         return self._doc("queue.json", aq.ApprovalQueueError, "rows", list)
+
+    def ask_history(self):
+        from . import ask_ledger
+        try:
+            doc = self._doc(ask_ledger.MODEL, aq.ApprovalQueueError)
+            return {**doc, "healthy": False} if getattr(self, "ask_fallback", False) else doc
+        except aq.ApprovalQueueError:
+            return None  # Older exports never consult a live or neighboring project.
 
     def _queue_item(self, key, ident):
         found = self._doc("queue.json", aq.ApprovalQueueError, key, dict)
