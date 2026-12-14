@@ -342,10 +342,12 @@ def _table(headers, rows, caption, *, item_prefixes=None, page_links=None, page_
     return "".join(out) + "</tbody></table>"
 
 
-def _technical(v):
+def _technical(v, numbers=None):
     """The data's own terms (ids, codes, tiers) for checking; the plain list above carries the links and anchors."""
     out = ['<details class="tech"><summary>Technical details</summary><p>Office: %s</p><p class="notice">%s</p>' % (
         esc(v["agency_id"] if v["agency_id"] is not None else NO_AGENCY), esc(v["label"]))]
+    if numbers:
+        out.append("<p>%s</p>" % esc("; ".join("Request %d = %s" % (n, ref) for ref, n in numbers.items())))
     out.append("<h3>Received items</h3>" + _table(
         ("Received", "Item", "Kind", "Request", "Pages", "Text state", "Answers asked items", "Findings"),
         [(i["received_at"], i["item_id"], i["kind"], i["request_id"],
@@ -411,7 +413,18 @@ def _name(agency):
     return "Not linked to an office" if agency is None else (console_layout.words(agency) or agency)
 
 
-def _document(i):
+def _requests(v):
+    """Each request of this office numbered 1, 2, ... in the order it first appears, so G reads "request 1", never a
+    reference code (the copy check bans codes such as R-1); Technical details maps each number to its reference."""
+    refs = [i["request_id"] for i in v["items"]] + [d["request_id"] for d in v["dispositions"]]
+    numbers = {}
+    for ref in refs:
+        if ref and ref not in numbers:
+            numbers[ref] = len(numbers) + 1
+    return numbers
+
+
+def _document(i, numbers=None):
     """One received document as a line: what and when (linked when it has a detail page), then the facts G needs."""
     what = console_layout.words(i["kind"]) if i["kind"] else "Document"
     when = _day(i["received_at"])
@@ -419,8 +432,9 @@ def _document(i):
     if i.get("document_prefix"):
         title = '<a href="/document?id=%s">%s</a>' % (esc(i["document_prefix"]), title)
     bits = []
-    if i["request_id"]:
-        bits.append("for request " + i["request_id"])
+    number = (numbers or {}).get(i["request_id"])
+    if number:
+        bits.append("for request %d" % number)
     if i["pages"]:
         bits.append(_count(i["pages"], "page"))
     if i["text_state"] in TEXT_WORDS:
@@ -445,10 +459,12 @@ def _link_line(l):
     return "<li>%s · %s</li>" % (esc(l["host"] or "A download site"), esc(when))
 
 
-def _answers(d):
+def _answers(d, numbers=None):
     asks = d["asks"]
     sent = sum(a["state"] in item_tiers.DONE for a in asks)
-    head = "Request %s: %s of %s answered." % (d["request_id"] or "(no number)", sent, _count(len(asks), "question"))
+    number = (numbers or {}).get(d["request_id"])
+    head = "%s: %s of %s answered." % ("Request %d" % number if number else "A request", sent,
+                                        _count(len(asks), "question"))
     rows = "".join("<li>%s · %s</li>" % (esc(a["text"][:200] or "A question"), esc(ASK_WORDS.get(a["state"], "not read yet")))
                    for a in asks)
     return "<p>%s</p><ul>%s</ul>" % (esc(head), rows) if rows else "<p>%s</p>" % esc(head)
@@ -471,23 +487,24 @@ def _lead(p, proposal_ids):
 def render_agency(v, *, proposal_ids=frozenset(), opened=False):
     """One office as a folded block: a one-line summary, then documents, download links, answers and leads."""
     name = _name(v["agency_id"])
+    numbers = _requests(v)
     counts = [_count(len(v["items"]), "document")]
     if v["findings"]:
         counts.append(_count(len(v["findings"]), "possible finding"))
     out = ['<details class="office"%s><summary><strong>%s</strong> · %s</summary>' % (
         " open" if opened else "", esc(name), esc(" · ".join(counts)))]
-    out.append("<h3>Documents</h3>" + ("<ul>%s</ul>" % "".join(_document(i) for i in v["items"]) if v["items"]
+    out.append("<h3>Documents</h3>" + ("<ul>%s</ul>" % "".join(_document(i, numbers) for i in v["items"]) if v["items"]
                                        else "<p>None received.</p>"))
     if v["release_links"]:
         out.append("<h3>Download links they sent</h3><p>We list these; we do not open them.</p><ul>%s</ul>"
                    % "".join(_link_line(l) for l in v["release_links"]))
     if v["dispositions"]:
         out.append("<h3>What they answered</h3><p>%s</p>" % esc(ANSWERS_CAVEAT)
-                   + "".join(_answers(d) for d in v["dispositions"]))
+                   + "".join(_answers(d, numbers) for d in v["dispositions"]))
     if v["findings"]:
         out.append("<h3>Possible findings</h3><p>A lead is a reason to ask, not proof.</p><ul>%s</ul>"
                    % "".join(_lead(p, proposal_ids) for p in v["findings"]))
-    out.append(_technical(v))
+    out.append(_technical(v, numbers))
     return "".join(out) + "</details>"
 
 

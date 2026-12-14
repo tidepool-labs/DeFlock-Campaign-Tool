@@ -128,13 +128,15 @@ class ScreenC(unittest.TestCase):
         self.assertIn('<h2>1 scanned document to check</h2><p>2 documents from 2 offices.', page)
         self.assertIn('href="/ocr-review">Check scanned pages</a>', page)
         for line in ('<summary><strong>Alpha pd</strong> · 1 document · 2 possible findings</summary>',
-                     'Records, received Aug 31, 2026</a> · for request R-1 · scanned, not checked yet · answers 1 of our '
+                     'Records, received Aug 31, 2026</a> · for request 1 · scanned, not checked yet · answers 1 of our '
                      'questions · 1 possible finding</li>',
                      '<summary><strong>Beta so</strong> · 1 document</summary>', 'Denial, received Sep 30, 2026',
-                     'Request R-1: 1 of 2 questions answered.', '<li>Search logs for January · sent</li>',
+                     'Request 1: 1 of 2 questions answered.', '<li>Search logs for January · sent</li>',
                      '<li>The vendor contract · not answered</li>', '<li>files.example.test · expired</li>',
                      '<li>other.example.test · no end date given</li>'):
             self.assertIn(line, page)
+        # Main's copy check bans request codes (R-1): G reads "request 1"; the code stays in Technical details.
+        self.assertIn("<p>Request 1 = R-1</p>", page.split('<details class="tech">', 1)[1])
         self.assertLess(page.index("Strong lead."), page.index("Weak lead."))  # high confidence first
         self.assertNotIn('<details class="office" open', page)  # several offices: all folded
         one = cd.render(self.model(), NOW, "beta-so")
@@ -181,10 +183,15 @@ class ScreenC(unittest.TestCase):
         doc = json.loads(path.read_text())
         doc["requests"].append({"agency_key": None, "request_id": "R-9", "flags": [], "asks": [
             {"ask_id": "a9", "text": "Unlinked ask", "rating": "answered", "evidence": [], "flags": []}]})
+        doc["requests"].append({"agency_key": None, "request_id": "R-8", "flags": [], "asks": [
+            {"ask_id": "a8", "text": "Second ask", "rating": "answered", "evidence": [], "flags": []}]})
         put(path, doc)
         page = cd.render(self.model(), NOW)
         unlinked = page.split("<strong>Not linked to an office</strong>", 1)[1]
-        self.assertIn("Request R-9: 1 of 1 question answered.", unlinked)
+        self.assertIn("Request 1: 1 of 1 question answered.", unlinked)
+        self.assertIn("Request 2: 1 of 1 question answered.", unlinked)  # two requests in one block: 1, then 2
+        self.assertLess(unlinked.index("Unlinked ask"), unlinked.index("Second ask"))
+        self.assertIn("<p>Request 1 = R-9; Request 2 = R-8</p>", unlinked)  # codes only inside Technical details
         self.assertIn("<li>Unlinked ask · sent</li>", unlinked)
         self.assertEqual(page.count("<h3>What they answered</h3><p>%s</p>" % cd.ANSWERS_CAVEAT), 2)
 
