@@ -7,7 +7,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import approval_queue as aq, ask_ledger as ledger, draft_templates
+from . import approval_queue as aq, ask_ledger as ledger, camera_vendor, draft_templates, meeting_claims
 from .outcomes.response_items import content_words
 
 MAIL = frozenset(draft_templates.KINDS) - frozenset(draft_templates.NON_MAIL_KINDS)
@@ -42,7 +42,7 @@ RECORD = re.compile(r"\b(?:records?|information|documents?|materials?|items?|dat
 
 
 def strategy(text):
-    """Read questions and reply lessons from the one private strategy page, never from a draft."""
+    """Read questions, meeting comparisons and reply lessons from one private strategy page."""
     questions, holds, lessons, exceptions, weeks = {}, {}, {}, {}, {}
     for key, name, question, note in QUESTION.findall(text):
         active, paused = questions.setdefault(key, {}), holds.setdefault(key, {})
@@ -65,6 +65,7 @@ def strategy(text):
     superseded = SUPERSEDED.findall(text)
     ledger.require(questions and len(superseded) == len(re.findall(r"(?im)^\s*-\s*\[superseded\]", text)))
     return {"sha256": ledger.digest(text), "questions": questions, "holds": holds,
+            "claims": meeting_claims.index(text, questions, holds), "vendors": camera_vendor.index(text),
             "lessons": lessons, "superseded": superseded, "exceptions": exceptions, "weeks": weeks}
 
 
@@ -138,7 +139,7 @@ def automatic(data, key, body, *, topics=()):
     """Select only unasked, on-strategy proposals. Exceptions need a specific, authored follow-up."""
     if data is None:  # Offline template
         return True
-    if gaps(data, key) or GENERIC.search(body) or ADVOCACY.search(body):
+    if gaps(data, key) or GENERIC.search(body) or ADVOCACY.search(body) or camera_vendor.misnamed(data["strategy"], key, body):
         return False
     try:
         items = _items(body)
@@ -151,7 +152,8 @@ def automatic(data, key, body, *, topics=()):
     # A playbook letter can refer to its actual missing records above the numbered questions.
     items.extend({"number": "subject", "text": topic} for topic in topics)
     office = terms(agency["name"])
-    questions = _topics(data, key, "questions")
+    covered = {q for claim in data["strategy"]["claims"][key].values() for q in claim["questions"]}
+    questions = [q for q in _topics(data, key, "questions") if q["id"] in covered]
     return (all(matches(item["text"], questions, office_terms=office) for item in items)
             and not any(hit["prior"] or hit["held"] or hit["answers"] or hit["paused"]
                         for hit in _compare(data, key, items)))
@@ -361,9 +363,11 @@ def screen(data, row, review, details):
             if name in detail:
                 ledger.require(isinstance(detail[name], str) and len(detail[name]) <= 1200)
                 item["earlier" if name == "prior" else name] = detail[name]
+    review["vendor"] = camera_vendor.problems(data, key, row["body"])
     if row["status"] != "pending" or any(i["paused"] or closed.intersection(i["prior"]) for i in review["items"]):
         return "HOLD"
-    if review.get("first_contact", {}).get("problems") or any(item["problems"] for item in review["items"]):
+    if (review.get("first_contact", {}).get("problems") or review["vendor"]
+            or any(item["problems"] for item in review["items"])):
         return "FIX"
     return "SEND"
 
@@ -388,6 +392,8 @@ def gaps(data, key, now=None):
     if not page.get("questions", {}).get(key):
         problems.append("All questions for this office are on hold." if page.get("holds", {}).get(key)
                         else "Identify an open question for this office in the campaign notes.")
+    elif not meeting_claims.ready(data, key):
+        problems.append("Compare this office’s meeting claims with the records before drafting.")
     # A delayed or forwarded message can sort before a previously checked
     # message by its authored date. Use the inbox arrival order for lessons.
     inbound = sorted((m["cite"] for m in data["agencies"][key]["messages"] if m["type"] == "received"),
@@ -433,6 +439,23 @@ def check(data, row, receipt, now=None):
         ledger.require(receipt["basis"] == review["basis"] and receipt["verdict"] in ("SEND", "FIX", "HOLD"))
         _independent(receipt)
         reading = screen(data, row, review, receipt["asks"])
+        from . import draft_import
+        page = data["strategy"]
+        # Earlier letters and edits get their own per-revision notes. An imported
+        # original also has the drafter's citations, which the reader must confirm.
+        authored = (meeting_claims.references(page, key, row)
+                    if row["kind"] == draft_import.KIND and row["revision"] == 0 else {})
+        private = any(ref.casefold() in row["body"].casefold() for ref in page.get("claims", {}).get(key, {}))
+        for item, detail in zip(review["items"], receipt["asks"]):
+            if (meeting_claims.cites(page, key, item.get("question"), detail.get("claims"))
+                    and (not authored or set(authored.get(item["number"], [])) == set(detail["claims"]))):
+                item["claims"] = detail["claims"]
+            else:
+                item["problems"].append("Cite the meeting claims this item tests for the open question.")
+            if private:
+                item["problems"].append("Keep internal claim references out of the letter.")
+            if item["problems"] and reading == "SEND":
+                reading = "FIX"
     except ledger.ERRORS:
         problems.append("An independent reader needs to check this draft and its sources.")
         return review
@@ -480,7 +503,9 @@ def result(data, row, now=None):
             if not data["agencies"][key]["messages"]:
                 ledger.require(not review["first_contact"]["problems"])
             ledger.require(review["recommendation"] == "SEND" and review["reviewer"] and review["items"]
+                           and not camera_vendor.problems(data, key, row["body"])
                            and all(not i["problems"] and not i["paused"] and i["specificity"] == 4
+                                   and meeting_claims.cites(data["strategy"], key, i["question"], i["claims"])
                                    for i in review["items"]))
         return {**review, "gaps": gaps, "verdict": "HOLD" if gaps else review["verdict"]}
     except ledger.ERRORS:
@@ -537,6 +562,8 @@ def main():
         doc = {"agency": args.agency, "synced": data["synced"], "coverage": agency["coverage"],
                "strategy": data["strategy"]["sha256"], "gaps": gaps(data, args.agency),
                "questions": list(data["strategy"]["questions"].get(args.agency, {})),
+               "claims": {ref: c["questions"] for ref, c in data["strategy"]["claims"].get(args.agency, {}).items()},
+               "vendors": [v["name"] for v in data["strategy"]["vendors"].get(args.agency, [])],
                "holds": list(data["strategy"]["holds"].get(args.agency, {})),
                "messages": [m["cite"] for m in agency["messages"]],
                "asks": [[a["id"], a["status"], a["refs"]] for a in agency["asks"]]}
