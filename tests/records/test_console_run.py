@@ -90,8 +90,8 @@ ZERO = "Counts: input 0, output 0, failed 0, skipped 0."
 MISSING = "breakdown not recorded by this engine"
 NO_GAPS = "No coded adoption gaps."
 ITEM = "%s (%s): needs action, %d"
-CODED = "Some messages could not be adopted and were recorded as known gaps."
-UNACCEPTED = "A gap in the mail has not been accepted by a person yet."
+CODED = "Some emails could not be added to our records. Each one is noted with the reason."
+UNACCEPTED = "An email that could not be added has not been looked at by a person yet."
 TABLE = "Adoption gaps | Gap | Messages | Disposition ; "
 # Recorded gap partitions per stage: GA_ accepted, GB_ blocking, GAP_NONE the receipts without a coded gap.
 GAPS = {
@@ -122,8 +122,8 @@ def pager(html):
     return [(label, href) for href, label in re.findall(r'<a href="([^"]*)">([^<]*)</a>', nav[0])] if len(nav) == 1 else nav
 
 
-WARN_EXTRACT = ("5. extract: warn | %s | Counts: input 3, output 2, failed 0, skipped 1. | Needs attention: | A document is extracted but its "
-                "original is not preserved yet. (EXTRACT_PRESERVE_PENDING): for information, 1 | %s: needs action, 2")
+WARN_EXTRACT = ("5. extract: warn | %s | Counts: input 3, output 2, failed 0, skipped 1. | Needs attention: | A document was read, but a "
+                "safe copy of the original is not kept yet. (EXTRACT_PRESERVE_PENDING): for information, 1 | %s: needs action, 2")
 
 
 class RunDetail(unittest.TestCase):
@@ -169,17 +169,17 @@ class RunDetail(unittest.TestCase):
         clean_html, warn_html, fail_html = (self.detail(i) for i in range(3))
         self.assertEqual(lines(clean_html), golden(0))
         warn = golden(1, "warn", 1)  # extract warned with two needs-G items; new data counted
-        warn[5] = WARN_EXTRACT % ("Some documents were put off to a later run. (EXTRACT_BACKLOG_DEFERRED)",
-                                  "A scanned document is waiting for text recognition (OCR). (AWAITING_OCR)")
+        warn[5] = WARN_EXTRACT % ("Some documents were left for a later update. (EXTRACT_BACKLOG_DEFERRED)",
+                                  "A scanned document is waiting to be read. (AWAITING_OCR)")
         warn[9] = "New data this run: documents 2, pages 7, extracted units 0, portal releases 0, request status changes 0."
         self.assertEqual(lines(warn_html), warn)
         fail = golden(2, "fail")
         fail[1] = "1. sync: fail | The latest mail could not be fetched. (SYNC_FAILED) | " + ZERO
         for n in range(2, 9):
-            fail[n] = "%d. %s: skipped | An earlier stage failed, so this stage was skipped. (UPSTREAM_FAILED) | %s" % (n, NAMES[n - 1], ZERO)
+            fail[n] = "%d. %s: skipped | An earlier step failed, so this step was skipped. (UPSTREAM_FAILED) | %s" % (n, NAMES[n - 1], ZERO)
         fail[2] += " | " + MISSING  # delta and adoption: skipped, nothing recorded
         fail[3] += " | " + MISSING
-        fail[8] += " | Not sent: An earlier stage failed, so this stage was skipped. (UPSTREAM_FAILED)"
+        fail[8] += " | Not sent: An earlier step failed, so this step was skipped. (UPSTREAM_FAILED)"
         self.assertEqual(lines(fail_html), fail)
         self.assertNotIn("was sent", fail[8])
         # Adjacent links: older is run 0, newer is run 2; the oldest and newest runs show only the link that exists.
@@ -214,8 +214,8 @@ class RunDetail(unittest.TestCase):
             "Mar 1, 3:59 AM · Started by hand · took 1 min Worked. All 8 steps worked. Nothing new came in. "
             "The summary message was sent. Newer run All runs",
             "Mar 1, 4:59 AM · Started by hand · took 1 min Worked, with a warning in reading documents. What happened "
-            "Reading documents had a warning. Some documents were put off to a later run. The other 7 steps worked. "
-            "Needs you A scanned document is waiting for text recognition (OCR). Count: 2. New this time: 2 documents, 7 pages. "
+            "Reading documents had a warning. Some documents were left for a later update. The other 7 steps worked. "
+            "Needs you A scanned document is waiting to be read. Count: 2. New this time: 2 documents, 7 pages. "
             "The summary message was sent. Older run Newer run All runs",
             "Mar 1, 5:59 AM · Started by hand · took 1 min Failed at fetching mail and files. What happened Fetching mail "
             "and files failed. The latest mail could not be fetched. 7 later steps were skipped because of this. "
@@ -232,7 +232,7 @@ class RunDetail(unittest.TestCase):
                       "Technical details.", unmapped)
         self.assertNotIn("ZZZ_", unmapped)
         self.assertIn("ZZZ_NEW_STAGE_CODE", self.detail(0))  # still there for debugging
-        self.assertIn("Sending the summary was skipped. The summary notification had not been sent", pending)
+        self.assertIn("Sending the summary was skipped. The summary message had not been sent", pending)
         self.assertNotIn("was sent", pending)
 
     # AGE-3184 review of #2293: a step skipped with no reason code is valid in a run report. Fails if that step is left
@@ -271,8 +271,8 @@ class RunDetail(unittest.TestCase):
         (self.target / "reports" / (IDS[0] + ".json")).write_text(json.dumps(data))
         html = self.detail(0)
         needs = visible_text(html.split("<h2>Needs you</h2>", 1)[1].split("</ul>", 1)[0]).strip()
-        self.assertEqual(needs, "Urgent: Findings were proposed and are waiting for a person to review them. Count: 1. "
-                         "Review findings A scanned document is waiting for text recognition (OCR). Count: 2. "
+        self.assertEqual(needs, "Urgent: New findings are waiting for a person to review them. Count: 1. "
+                         "Review findings A scanned document is waiting to be read. Count: 2. "
                          "%s Count: 2. %s Count: 1." % (CODED, UNACCEPTED))  # urgent first, info-only left out
         self.assertEqual(html.split("<main", 1)[1].count('<a href="/findings/review">Review findings</a>'), 1)
         nav = SHORTCUTS.findall(html)
@@ -295,13 +295,13 @@ class RunDetail(unittest.TestCase):
     # shadows a fixed entry or changes other unknown codes, or a notification prefix bypasses unsafe-token refusal.
     def test_unmapped_codes_keep_their_token_and_use_the_appropriate_fallback(self):
         self.put("notify-unmapped", "unmapped", "notify-failed")
-        unmapped_notify = "NOTIFY_FIXTURE_TRANSPORT_ERROR: The summary notification could not be sent."
-        known_notify = "The summary notification could not be sent. (NOTIFY_FAILED)"
+        unmapped_notify = "NOTIFY_FIXTURE_TRANSPORT_ERROR: The summary message could not be sent."
+        known_notify = "The summary message could not be sent. (NOTIFY_FAILED)"
         for i, explanation in ((0, unmapped_notify), (2, known_notify)):
             with self.subTest(run=i):
                 self.assertEqual(self.lines(i)[8], f"8. notify: fail | {explanation} | {ZERO} | Not sent: {explanation}")
         self.assertIn("5. extract: warn | ZZZ_NEW_STAGE_CODE: no description yet | Counts: input 3, output 2, failed 0, skipped 1. | "
-                      "Needs attention: | A document is extracted but its original is not preserved yet. (EXTRACT_PRESERVE_PENDING): "
+                      "Needs attention: | A document was read, but a safe copy of the original is not kept yet. (EXTRACT_PRESERVE_PENDING): "
                       "for information, 1 | ZZZ_NEW_GAP_CODE: no description yet: needs action, 2", self.lines(1))
         for unsafe in ("<script>x</script>", "NOTIFY_<script>x</script>", None):
             with self.subTest(unsafe=unsafe):
@@ -335,13 +335,13 @@ class RunDetail(unittest.TestCase):
         got = self.gap_page("mixed", "warn", 1)
         needs = lambda coded, blocking: (ITEM % (CODED, "ADOPTION_CODED_GAPS", coded), ITEM % (UNACCEPTED, "ADOPTION_UNACCEPTED_GAP", blocking))
         row = lambda text, code, count, disposition: "%s (%s) | %d | %s" % (text, code, count, disposition)
-        delta = (row("This nested email part could not be adopted; this gap does not block the run.", "UNSUPPORTED_RFC822_PART", 5, "accepted"),
-                 row("The ledger already holds this original with a different size.", "ORIGINAL_BYTES_CONFLICT", 2, "blocking"),
-                 row("The message's source file does not match the checksum its receipt declares.", "SOURCE_HASH_MISMATCH", 2, "blocking"))
-        adoption = (row("The original's scope is not yet resolved; this gap does not block the run.", "ORIGINAL_SCOPE_UNRESOLVED", 2, "accepted"),
-                    row("Additional adoption gaps are grouped here.", "OTHER", 1, "accepted"),
-                    row("Additional adoption gaps are grouped here.", "OTHER", 1, "blocking"),
-                    row("The resolution policy does not cover this message.", "RESOLUTION_NOT_IN_POLICY", 1, "blocking"))
+        delta = (row("An email attached inside another email could not be added. This does not stop the update.", "UNSUPPORTED_RFC822_PART", 5, "accepted"),
+                 row("We already hold this original, but at a different size.", "ORIGINAL_BYTES_CONFLICT", 2, "blocking"),
+                 row("The saved email file does not match the fingerprint its note gives.", "SOURCE_HASH_MISMATCH", 2, "blocking"))
+        adoption = (row("We have not decided yet whether this original belongs to the project. This does not stop the update.", "ORIGINAL_SCOPE_UNRESOLVED", 2, "accepted"),
+                    row("Other emails that could not be added are counted here.", "OTHER", 1, "accepted"),
+                    row("Other emails that could not be added are counted here.", "OTHER", 1, "blocking"),
+                    row("The filing rules for old mail do not cover this email.", "RESOLUTION_NOT_IN_POLICY", 1, "blocking"))
         self.assertEqual(got[2], self.stage(2, "ok", "No problem reported.", 13, "Needs attention:", *needs(9, 4), TABLE + " ; ".join(delta)))
         self.assertEqual(got[3], self.stage(3, "warn", CODED + " (ADOPTION_CODED_GAPS)", 7, "Needs attention:", *needs(5, 2),
                                             TABLE + " ; ".join(adoption)))  # delta stays ok: the status never sets a disposition
@@ -369,8 +369,8 @@ class RunDetail(unittest.TestCase):
     # Owner: the outputs queue code. Fails if the new stage code is hidden or shown without its operator sentence.
     def test_unwritable_queue_code_shows_the_operator_sentence(self):
         self.put("unwritable")
-        sentence = ("The system cannot save drafts for approval because their folder cannot be written; an operator must "
-                    "create it with the records runner as owner.")
+        sentence = ("Drafts cannot be saved for your approval because their folder cannot be written to. Someone who looks "
+                    "after the system must set the folder up for the records program.")
         got = self.lines(0)[7]
         self.assertIn("7. outputs: warn | %s (OUTPUTS_APPROVAL_QUEUE_UNWRITABLE)" % sentence, got)
         self.assertIn("%s (OUTPUTS_APPROVAL_QUEUE_UNWRITABLE): needs action, 1" % sentence, got)
@@ -381,7 +381,7 @@ class RunDetail(unittest.TestCase):
         html = self.detail(0)
         self.assertIsNone(SHORTCUTS.search(html))  # a skipped stage with a code must not enable shortcuts
         notify = lines(html)[8]
-        self.assertIn("Not sent yet: The summary notification had not been sent when this report was written. (NOTIFY_PENDING)", notify)
+        self.assertIn("Not sent yet: The summary message had not been sent yet when this report was written. (NOTIFY_PENDING)", notify)
         self.assertNotIn("was sent.", notify)
 
     # Owner: the route contract. Fails if a missing, repeated, extra, malformed or path-like id is accepted as a lookup or a
