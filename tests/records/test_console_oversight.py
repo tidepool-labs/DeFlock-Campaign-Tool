@@ -15,6 +15,7 @@ from campaign_tool.records import console_oversight as co
 from campaign_tool.records import public_updates as pu
 from tests.records import test_console_board as tcb
 from tests.records import test_pipeline_health as tph
+from tests.records.test_console_copy import banned_words
 
 NOW = datetime(2026, 11, 5, 12, 0, tzinfo=timezone.utc)
 T0 = int(NOW.timestamp())
@@ -64,9 +65,17 @@ class ScreenE(Base):
         self.assertEqual([r["request_id"] for r in co.overdue_requests(m)], ["R-1"])
         self.assertEqual([x["host"] for x in co.expiring_links(m)], ["files.example.test"])
         page = co.render_oversight(m)
-        for text in ("Now", "Stuck", "Needs G", "Run health:", "PRESERVE_PENDING", "files.example.test",
-                     "Open the approval queue", "Auto-post switch: <strong>OFF</strong>", "R-1"):
+        for text in ("<h1>What needs attention</h1>", "<h2>1 request is past due</h2>", "Past due: 1",
+                     "has not answered in time. You sent the request on Sep 20, 2026.", "Requests waiting on you: 1",
+                     "Stuck on our side for 3 days or more: 2", "nothing new for 35 days.",
+                     "files.example.test (Alpha pd): the download link expires Nov 12, in 7 days.",
+                     "The newest finished Nov 5, 2:00 AM and worked.", "2 documents are on hold.",
+                     "Automatic posting is off. 0 updates are waiting to post.", "Letters to approve: 0"):
             self.assertIn(text, page)
+        self.assertEqual(page.count('class="task-primary"'), 1)  # one main button: the past-due requests
+        self.assertIn('class="task-primary" href="/board?filter=overdue"', page)
+        self.assertEqual(banned_words(page), [])  # run ids, stage and reason codes only under Technical details
+        self.assertIn("run_20261105T095900Z_00000002", page.split('<details class="tech">', 1)[1])
         self.assertNotIn("<form", page)
 
     def test_stuck_means_ours_open_and_idle_over_72_hours(self):
@@ -95,17 +104,78 @@ class ScreenE(Base):
         self.assertEqual(m["timeline"]["state"], "ok")
         self.assertEqual(m["health"]["state"], "ok")  # health reports the bad report itself
         page = co.render_oversight(m)
-        self.assertIn("release links: unavailable", page)
+        self.assertIn("Some information could not be loaded: release links.", page)
+        self.assertIn("Download links that expire within 14 days: not known", page)
+        self.assertIn("links: unavailable (", page)  # the code stays under Technical details
         self.assertIn("R-1", page)
         no_report = co.load(self.project, tcb.RUN, None, now=NOW)
         self.assertEqual(no_report["runs"]["code"], "run_report_not_configured")
-        self.assertIn("runs: unavailable", co.render_oversight(no_report))
+        page = co.render_oversight(no_report)
+        self.assertIn("Updates: not known. The update history could not be read.", page)
+        self.assertIn("Documents on hold: not known.", page)
+        self.assertEqual(banned_words(page), [])
+
+    def test_unread_approval_list_is_not_known_never_nothing_needs_you(self):
+        """The failure a happy fixture hides: an unreadable approval list must not read as 0 letters or as nothing
+        to do. With the timeline gone too, the task box says the page may be incomplete."""
+        with mock.patch.object(co, "_load_queue", return_value={"state": "unavailable", "code": "queue_io"}):
+            (self.project / "run-outputs" / tcb.RUN / "outcomes" / "timeline.json").unlink()
+            page = co.render_oversight(self.model())
+        self.assertIn("Letters to approve: not known", page)
+        self.assertNotIn("Letters to approve: 0", page)
+        self.assertNotIn("No letters wait for your approval.", page)
+        self.assertIn("Nothing found, but some information could not be loaded, so this may be incomplete.", page)
+        self.assertNotIn("Nothing is late or waiting for you.", page)
+        # RETURN #2326: the heading itself must not read as an all-clear when a list that may hold work is unread
+        self.assertIn('<section class="task"><h2>Could not check everything</h2>', page)
+        self.assertNotIn("Nothing needs you", page)
+        self.assertIn("could not be loaded: the request timeline, the approval list.", page)  # both named
+        self.assertEqual(banned_words(page), [])
+        self.assertNotIn('class="task-primary"', page)
+
+    def test_either_unread_list_withholds_the_all_clear_heading(self):
+        """RETURN #2326: with nothing known to do, the heading reads "Nothing needs you" only when both lists that
+        hold G's work (the approval list and the request timeline) were read."""
+        for gone in ("approval", "timeline"):
+            with self.subTest(unread=gone), mock.patch.object(co, "overdue_requests", return_value=[]), \
+                    mock.patch.object(co, "g_decisions", return_value=[]):
+                m = self.model()
+                m["queue" if gone == "approval" else "timeline"] = {"state": "unavailable", "code": "x"}
+                page = co.render_oversight(m)
+                self.assertIn("<h2>Could not check everything</h2>", page)
+                self.assertNotIn("Nothing needs you", page)
+        with mock.patch.object(co, "overdue_requests", return_value=[]), \
+                mock.patch.object(co, "g_decisions", return_value=[]):
+            self.assertIn("<h2>Nothing needs you</h2><p>Nothing is late or waiting for you.</p>",
+                          co.render_oversight(self.model()))  # both lists read and empty: the real all-clear
+
+    def test_letters_link_to_approve_with_plain_wait_and_unknown_age(self):
+        row = {"id": "a" * 64, "kind": "followup-missing-records", "agency_id": "alpha-pd", "request_id": "R-2",
+               "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
+        rows = [row, dict(row, id="b" * 64, created_at=None, kind="unknown-kind"),
+                dict(row, id="c" * 64, created_at=None, kind="reminder-no-response")]
+        with mock.patch.object(co.approval_queue, "load_queue", return_value=rows):
+            m = self.model()
+        m["queue"]["ready_mail"] = {r["id"] for r in rows}
+        page = co.render_oversight(m)
+        self.assertIn("<h2>2 letters wait for your approval</h2>", page)
+        self.assertIn('class="task-primary" href="/approve">Approve letters</a>', page)
+        self.assertEqual(page.count('class="task-primary"'), 1)
+        self.assertIn('<a href="/approve?id=%s">alpha-pd</a>: ask for missing records, waiting 2 days.' % ("a" * 64), page)
+        self.assertIn('<a href="/approve?id=%s">alpha-pd</a>: ' % ("c" * 64), page)
+        self.assertIn("waiting time not known.", page)
+        # RETURN #2326: a pending item that is not a letter is counted, never linked to a page that cannot open it
+        self.assertNotIn("/approve?id=%s" % ("b" * 64), page)
+        self.assertIn("1 other draft is also waiting, but not ready to approve here yet.", page)
+        self.assertEqual(banned_words(page), [])
 
     def test_missing_timeline_degrades_without_error(self):
         (self.project / "run-outputs" / tcb.RUN / "outcomes" / "timeline.json").unlink()
         page = co.render_oversight(self.model())
-        self.assertIn("the request timeline: unavailable", page)
-        self.assertIn("unavailable without a timeline", page)
+        self.assertIn("Some information could not be loaded: the request timeline.", page)
+        self.assertIn("Past due: not known", page)
+        self.assertIn("Not known: the request timeline could not be read.", page)
+        self.assertNotIn("Nothing is past due.", page)
 
     def test_escaping(self):
         m = self.model()

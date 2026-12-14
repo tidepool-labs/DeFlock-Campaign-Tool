@@ -44,7 +44,7 @@ The pipeline in six parts: mail, documents, stage status, findings, deadlines an
 Buttons (only with decisions on): Reject, Save edit, and Approve, which marks the draft approved-to-send only. A Review link opens the draft.
 
 ### [Oversight](/oversight)
-Now, Stuck and Needs G: recent runs, arrivals waiting, overdue and idle requests, links about to expire, pending approvals and the switch. Source: run report and export. Buttons: none.
+What needs attention, in plain words: one task box with one main button (Approve letters, else See past-due requests, else See requests waiting on you), then folded lists with their counts first: letters to approve, requests waiting on you, past due, stuck on our side for 3 days or more, download links that expire soon, how the system is doing and portals. A list whose source cannot be read says "not known", never 0. Run ids and codes sit under Technical details. Source: run report and export. Buttons: none.
 
 ### [Public updates](/public-updates)
 The auto-post switch and each status line (proposed, holding, posted, retracted, refused). Source: export public-update file.
@@ -66,7 +66,7 @@ Findings held for a human review, with cited facts and the exact text to sign; t
 Buttons: Record approval (signature) and Record rejection (reason), applied at the next analysis run. Needs `--analysis-root` (else "needs configuration") and, for the buttons, `--export-root` plus `--decisions-dir`.
 
 ### [Automation](/automation)
-Stages, open alarms and gaps, timers and companion services; substeps the report does not list stay "unknown". Source: run report and host timers. Buttons: none. Needs `--run-report`; `--timer-unit` adds timers; `--no-system` leaves unit state unknown.
+Whether the jobs that run on their own are working, in plain words (AGE-3184). One task box: "Everything is working" or "3 things need a look", the last update in one sentence (the same sentence as Run history) and one "See the last update" button to [that run](/run?id=RUN_ID) ("See all updates" when the report cannot be read). Below it, each problem in one sentence (a job not set up, turned off, failed or skipped; a service not running; a step of the last update that failed or warned, with later skipped steps as one count; what waits for G; each saved health warning; summary messages that could not be sent). Saved health warnings that cannot be read count as a problem, so the page never says "Everything is working" without them. Every job and service with its state and last and next run time is folded under "All automatic jobs". Unit names, codes, the run id, stage evidence and the old tables are under Technical details; substeps the report does not list stay "unknown" there. Source: run report and host timers. Buttons: none besides that one link. Needs `--run-report`; `--timer-unit` adds timers; `--no-system` leaves unit state unknown.
 
 ### [Jobs](/jobs)
 Every scheduled job and what the host reports (installed, enabled, last result, next run). A GitHub Actions part says "not configured" unless a read-only setting is given. Buttons: none; nothing starts or stops. `--timer-unit` adds jobs.

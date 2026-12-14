@@ -1,10 +1,12 @@
 """DFGL-07g: the analysis tick turns each PUBLIC-OK finding of a DONE review into a finding packet in the host outbox."""
+import copy
 import csv
 import datetime
 import importlib.util
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -29,34 +31,102 @@ def facts_module():
     return module
 
 
+BUILT = {}  # (claim, at) -> the last fixture this process built for them (PacketOutboxTests.start)
+
+
+def read_tree(root):
+    """{relative path: (mode, mtime_ns, bytes; None for a directory)}, parents first; None if anything else is in the tree."""
+    tree = {}
+    for path in sorted(root.rglob("*")):
+        info = path.lstat()
+        if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            return None
+        tree[str(path.relative_to(root))] = (stat.S_IMODE(info.st_mode), info.st_mtime_ns,
+                                             None if stat.S_ISDIR(info.st_mode) else path.read_bytes())
+    return tree
+
+
+def write_tree(root, tree):
+    """The same files, modes and times again under an empty `root` (the review fingerprints its inputs by size and mtime)."""
+    for rel, (_, _, data) in tree.items():
+        if data is None:
+            (root / rel).mkdir(mode=0o700)
+        else:
+            with open(os.open(root / rel, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
+                handle.write(data)
+    for rel, (mode, mtime, _) in reversed(list(tree.items())):
+        os.chmod(root / rel, mode)
+        os.utime(root / rel, ns=(mtime, mtime))
+
+
+def plain(case):
+    """What a hand-off changes on a fixture object besides files: its counters and the lists of what it ran and printed."""
+    return copy.deepcopy({k: v for k, v in vars(case).items()
+                          if not k.startswith("_") and isinstance(v, (int, float, str, list, tuple, dict, set))})
+
+
+def seams():
+    """Every attribute of the loaded project modules and of their classes. A fixture built while a caller had one of them
+    patched (test_analysis_ocr_flags patches `document`) is only for that caller: a kept build is used again only while
+    each attribute is still the same object. Read before the build, so the patches start() makes itself are not in it;
+    the modules the hand-off loads on its way are added after it. A value changed in place and a patched
+    standard-library name are not seen."""
+    owners = [m for name, m in list(sys.modules.items()) if m and name.split(".")[0] in ("campaign_tool", "tests", "tools")]
+    owners += [v for m in owners for v in list(vars(m).values()) if isinstance(v, type) and v.__module__ == m.__name__]
+    return [(owner, key, value) for owner in owners for key, value in list(vars(owner).items()) if not key.startswith("__")]
+
+
 class PacketOutboxTests(unittest.TestCase):
     def start(self, claim=None, at="2026-11-02T18:00:00Z"):
-        """A tick fixture whose facts cite the real received document (its sha) and whose fact ids are recomputed for it."""
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        fixtures = Path(scratch.name) / "flock"
-        shutil.copytree(tr.FIX, fixtures)
+        """A tick fixture whose facts cite the real received document (its sha) and whose fact ids are recomputed for it.
+
+        The hand-off to DONE starts about 45 child processes. The last one this process built for (claim, at) is kept in
+        memory with its paths; a later call makes the same directories again and puts the same files, modes and times back
+        instead of replaying it. A call replays it when the day or the environment has changed, when a project name is
+        patched differently than at that build (see seams), when either directory exists (another fixture is alive) or when
+        RECORDS_FRESH_HANDOFF is set. test_analysis_tick owns the hand-off and always replays it.
+        """
+        mark = {"day": (datetime.date.today(), datetime.datetime.now(datetime.timezone.utc).date()), "environ": dict(os.environ),
+                "seams": seams()}
+        fresh = bool(os.environ.get("RECORDS_FRESH_HANDOFF"))
+        kept = None if fresh else BUILT.get((claim, at))
+        if kept and (kept["day"] != mark["day"] or kept["environ"] != mark["environ"] or kept["home"].exists() or kept["tmp"].exists()
+                     or any(vars(owner).get(key) is not value for owner, key, value in kept["seams"])):
+            kept = None
         self.t = tt.AnalysisTickTests("test_command_is_registered_and_lane_off_writes_nothing")
-        probe = tb.AnalysisBridgeTests("test_dry_run_writes_nothing_and_the_run_store_is_never_modified")
-        probe.setUp()
-        digest = probe.document(tb.PAGES, tb.AGY)[0]
-        probe.doCleanups()
-        module, old = facts_module(), "b" * 64
-        with open(fixtures / "compare-facts.csv", newline="") as handle:
-            rows = list(csv.DictReader(handle))
-        ids = {module.fact_id(r): module.fact_id(dict(r, source_sha256=digest)) for r in rows}
-        for path in fixtures.rglob("*"):
-            if path.is_file() and path.suffix in (".csv", ".json", ".txt", ".md"):
-                text = path.read_text().replace(old, digest)
-                for was, now in ids.items():
-                    text = text.replace(was, now)
-                if claim and path.name == "findings-sample.csv":
-                    text = text.replace("The sample search log has no search-purpose field.", claim)
-                path.write_text(text)
+        if kept:
+            home, digest = kept["home"], kept["digest"]
+            home.mkdir(mode=0o700)
+            self.addCleanup(shutil.rmtree, home)
+            write_tree(home, kept["fixtures"])
+            fixtures = home / "flock"
+        else:
+            scratch = tempfile.TemporaryDirectory()
+            self.addCleanup(scratch.cleanup)
+            home = Path(scratch.name)
+            fixtures = home / "flock"
+            shutil.copytree(tr.FIX, fixtures)
+            probe = tb.AnalysisBridgeTests("test_dry_run_writes_nothing_and_the_run_store_is_never_modified")
+            probe.setUp()
+            digest = probe.document(tb.PAGES, tb.AGY)[0]
+            probe.doCleanups()
+            module, old = facts_module(), "b" * 64
+            with open(fixtures / "compare-facts.csv", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+            ids = {module.fact_id(r): module.fact_id(dict(r, source_sha256=digest)) for r in rows}
+            for path in fixtures.rglob("*"):
+                if path.is_file() and path.suffix in (".csv", ".json", ".txt", ".md"):
+                    text = path.read_text().replace(old, digest)
+                    for was, now in ids.items():
+                        text = text.replace(was, now)
+                    if claim and path.name == "findings-sample.csv":
+                        text = text.replace("The sample search log has no search-purpose field.", claim)
+                    path.write_text(text)
         patcher = patch.object(tr, "FIX", fixtures)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.t.setUp()
+        with patch.object(tb.AnalysisBridgeTests, "TMP", kept and kept["tmp"]):
+            self.t.setUp()
         self.signer = Signer()  # the throwaway human approver of findings; trusted in this process only
         self.addCleanup(self.signer.close)
         trust = self.signer.trust()
@@ -69,7 +139,21 @@ class PacketOutboxTests(unittest.TestCase):
             first = self.t.sync_agency
             self.t.sync_agency = lambda *a, **k: first(*a, at=at, **k)
         self.digest, self.root = digest, self.t.root
-        self.out = self.t.handoff()
+        if kept:
+            shutil.rmtree(self.t.b.tmp)
+            self.t.b.tmp.mkdir(mode=0o700)
+            write_tree(self.t.b.tmp, kept["tree"])
+            vars(self.t).update(copy.deepcopy(kept["t"]))
+            vars(self.t.b).update(copy.deepcopy(kept["b"]))
+            self.out = kept["out"]
+        else:
+            self.out = self.t.handoff()
+            tree, held = read_tree(self.t.b.tmp), read_tree(home)
+            known = {id(owner) for owner, _, _ in mark["seams"]}
+            mark["seams"] += [seam for seam in seams() if id(seam[0]) not in known]  # modules the hand-off itself loaded
+            if tree and held and not fresh:
+                BUILT[(claim, at)] = dict(mark, home=home, tmp=self.t.b.tmp, digest=digest, fixtures=held, tree=tree,
+                                          t=plain(self.t), b=plain(self.t.b), out=self.out)
         self.store = self.out / "facts" / "store"
         self.facts = self.store / "agencies" / tt.SLUG / "FACTS.csv"
         self.log = self.facts.with_name("FACT-REVIEWS.csv")
@@ -241,6 +325,47 @@ class PacketOutboxTests(unittest.TestCase):
             self.assertEqual(by_finding["A1"]["provenance"]["withheld_policy_refs"], ["P-3ee5198a9319#435.6(c)"])
         outcome = bridge._packets(self.root, tt.SLUG, config)[0]  # the package on disk is draft but the retained ready says reviewed
         self.assertEqual(outcome, "PACKET_ALL_HELD")
+
+
+class KeptHandoffTests(unittest.TestCase):
+    """The copy PacketOutboxTests.start keeps: the same build comes back, and a caller with a patch gets its own hand-off."""
+
+    def test_a_second_start_puts_the_same_build_back_and_a_start_under_a_patch_replays(self):
+        calls, real, document = [], tt.AnalysisTickTests.handoff, tb.AnalysisBridgeTests.document
+        before = dict(BUILT)
+        self.addCleanup(lambda: (BUILT.clear(), BUILT.update(before)))  # the builds made under this test's patches end with it
+        environ = patch.dict(os.environ)
+        environ.start()
+        self.addCleanup(environ.stop)
+        os.environ.pop("RECORDS_FRESH_HANDOFF", None)
+        counting = patch.object(tt.AnalysisTickTests, "handoff", lambda case: (calls.append(1), real(case))[1])
+        counting.start()  # a patch no kept build has seen: the first start below has to build
+        self.addCleanup(counting.stop)
+
+        def started():
+            fixture = PacketOutboxTests("test_empty_received_at_holds_the_finding_as_date_unavailable")
+            self.addCleanup(fixture.doCleanups)
+            fixture.start()
+            return fixture, {"directory": fixture.t.b.tmp, "review tree": read_tree(fixture.t.b.tmp),
+                             "fixture tree": read_tree(Path(tr.FIX).parent), "tick": plain(fixture.t), "bridge": plain(fixture.t.b),
+                             "out": fixture.out, "digest": fixture.digest, "cited": fixture.cited}
+
+        first, built = started()
+        self.assertEqual(len(calls), 1)
+        os.chmod(first.t.config(), 0o600)  # what a test body does to its fixture: a changed file, a new file, one more verb
+        first.t.config().write_text("{}")
+        (first.root / "added-by-the-test.txt").write_text("x")
+        first.t.verbs.append("dirt")
+        first.doCleanups()
+        second, again = started()
+        self.assertEqual(len(calls), 1)  # not replayed
+        for name in built:  # the same paths, names, modes, file times and bytes, and the tick's own counters
+            self.assertEqual(again[name], built[name], name)
+        self.assertIn("%s UNCHANGED DONE" % tt.SLUG, second.t.tick()[1])  # the product reads the copy as the finished review
+        second.doCleanups()
+        with patch.object(tb.AnalysisBridgeTests, "document", lambda case, *a, **k: document(case, *a, **k)):
+            started()
+        self.assertEqual(len(calls), 2)  # that build was made without this caller's patch
 
 
 if __name__ == "__main__":

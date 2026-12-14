@@ -2,7 +2,9 @@
 
 Read-only. The reports come from the run-history reader (``console_runs_model``) and every count from
 ``run_coverage.coverage_counts``, the sole home of the coverage contract. Processing metadata only: not evidence
-review, approval or proof that records were read. ``None`` (unknown) is never shown as zero or blank."""
+review, approval or proof that records were read. ``None`` (unknown) is never shown as zero or blank. Plain words first
+(AGE-3184): the newest update's counts in words with the change since the update before, one button to that update;
+the 30-run table, run modes and change marks sit under Technical details."""
 import urllib.parse
 from datetime import datetime, timezone
 
@@ -19,6 +21,15 @@ COUNTS = (("adopted", "Adopted", "Records adopted in total, not counting those h
 UNKNOWN = "unknown"
 STUB = "Stub run"
 MARKS = {1: "\u2191 up", -1: "\u2193 down", 0: "= same"}
+PURPOSE = "How many records the system has added, and how many are held back or still waiting."
+WORDS = (("adopted", "Records added in all"), ("adopted_this_run", "Added in this update"),
+         ("coded_gap", "Held back with a known problem"), ("awaiting_ocr", "Waiting for text recognition"),
+         ("portal_held", "Waiting at records portals"))
+STYLE = """
+.counts{list-style:none;padding:0;margin:.5rem 0}.counts li{display:grid;grid-template-columns:1fr auto;gap:.1rem 1rem;
+    padding:.55rem 0;border-bottom:1px solid var(--line)}.counts strong{text-align:right}
+.counts .change{grid-column:1/-1;color:var(--muted);font-size:.9rem}.tech{font-size:.9rem;color:var(--muted)}
+"""
 
 
 def _show(value):
@@ -46,40 +57,87 @@ def _row(report, now, older):
     return "<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells)
 
 
-def _latest(report, now):
+def _latest(now):
     items = "".join("<dt>%s: %s</dt><dd>%s</dd>" % (esc(label), _show(now[key]), esc(text)) for key, label, text in COUNTS)
     items += "<dt>Mode: %s</dt><dd>How the engine ran this report.</dd>" % esc(now["mode"])
     items += "<dt>%s</dt><dd>%s</dd>" % ((STUB, "A stub backend was used, so these counts are not evidence of real processing.") if now["stub"] else (
         "Stub backend: none reported", "No stub backend was reported for this run."))
-    return '<h2>Newest run</h2><p><a href="%s">Open newest run details</a></p><dl>%s</dl>' % (_run_url(report), items)
+    return "<h2>Newest run</h2><dl>%s</dl>" % items
+
+
+def comparable(now, older):
+    """The older run's counts when the two can be compared (same mode, neither a test stand-in), else None."""
+    if older is None or now["stub"] or older["stub"] or now["mode"] != older["mode"]:
+        return None
+    return older
+
+
+def change(new, old):
+    """'Up 2 since the update before.'; "" when either side is not known."""
+    if new is None or old is None:
+        return ""
+    if new == old:
+        return "Same as the update before."
+    return "%s %d since the update before." % ("Up" if new > old else "Down", abs(new - old))
+
+
+def _count(label, new, old):
+    moved = change(new, old) if old is not None else ""
+    return "<li>%s <strong>%s</strong>%s</li>" % (esc(label), "not known" if new is None else new,
+                                                 ' <span class="change">%s</span>' % moved if moved else "")
+
+
+def _plain(report, now, older):
+    older = comparable(now, older)
+    facts = [runs.when(runs.start_time(report)), runs.started_by(report)]
+    lines = "".join(_count(label, now[key], older[key] if older else None) for key, label in WORDS)
+    stub = ("<p><strong>This update used a test stand-in, so these counts are not real.</strong></p>" if now["stub"] else "")
+    return ('<section class="task"><h2>Last update: %s</h2><p>%s</p><a class="task-primary" href="%s">See what happened</a>'
+            '</section>%s<ul class="counts">%s</ul>' % (esc(" · ".join(f for f in facts if f)), esc(runs.summary(report)),
+                                                        _run_url(report), stub, lines))
+
+
+def _tech(rows):
+    return '<details class="tech"><summary>Technical details</summary>%s</details>' % "".join(rows)
 
 
 def render(history):
-    body = ["<h1>Coverage</h1><p>Read-only processing counts from run reports. Not evidence review or approval; a finished run is "
-            "machine-valid, not semantically accepted. Unknown means the report did not give a usable value.</p>"]
+    body = ["<h1>Coverage</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE)]
     state = history["state"]
     if state == "not_configured":
-        body.append('<p role="status">coverage: not configured on this console</p>')
+        body.append('<p role="status">This console does not show coverage.</p>')
+        body.append(_tech(['<p>coverage: not configured on this console</p>']))
     elif state != "ok":
-        body.append('<p role="status" class="diag">Coverage: unavailable (%s): %s.</p>' % (
-            esc(history["code"]), esc(runs.UNAVAILABLE.get(history["code"], "it could not be read"))))
+        body.append('<p role="status" class="diag">Coverage could not be read. This does not mean nothing was processed.</p>')
+        body.append(_tech(["<p>Coverage: unavailable (%s): %s.</p>" % (
+            esc(history["code"]), esc(runs.UNAVAILABLE.get(history["code"], "it could not be read")))]))
     else:
-        reports = history["reports"]
+        reports, skipped = history["reports"], history["skipped"]
         counts = [run_coverage.coverage_counts(r) for r in reports[:runs.SHOWN + 1]]  # the extra one only baselines the last row
+        tech = []
         if reports:
+            body.append(_plain(reports[0], counts[0], counts[1] if len(counts) > 1 else None))
             rows = "".join(_row(r, counts[i], counts[i + 1] if i + 1 < len(counts) else None) for i, r in enumerate(reports[:runs.SHOWN]))
             heads = ("Started (Pacific)", "Mode") + tuple(label for _, label, _ in COUNTS) + ("Run",)
-            body.append(_latest(reports[0], counts[0]))
-            body.append('<div class="scroll" role="region" tabindex="0" aria-label="Coverage by run"><table style="min-width:60rem">'
+            tech.append(_latest(counts[0]))
+            tech.append('<div class="scroll" role="region" tabindex="0" aria-label="Coverage by run"><table style="min-width:60rem">'
                         "<caption>Newest %d valid runs; change marks compare with the run before</caption><thead><tr>%s</tr></thead>"
                         "<tbody>%s</tbody></table></div>" % (runs.SHOWN, "".join('<th scope="col">%s</th>' % esc(h) for h in heads), rows))
-        elif history["skipped"]:
-            body.append("<p>Coverage: no valid reports to show.</p>")
+        elif skipped:
+            body.append("<p>No usable reports to show.</p>")
+            tech.append("<p>Coverage: no valid reports to show.</p>")
         else:
-            body.append("<p>Coverage: no completed runs yet.</p>")
-        body.append('<p role="status">Older valid runs not listed: %d. Reports not shown: %d (invalid or finished in the future).</p>' % (
-            max(0, len(reports) - runs.SHOWN), history["skipped"]))
-    return console_layout.shell("Coverage", "\n".join(body), active=NAV[0])
+            body.append("<p>No finished updates yet.</p>")
+            tech.append("<p>Coverage: no completed runs yet.</p>")
+        if skipped:
+            body.append("<p>%d report%s could not be used and %s not shown.</p>" % (
+                skipped, "" if skipped == 1 else "s", "is" if skipped == 1 else "are"))
+        tech.append('<p role="status">Older valid runs not listed: %d. Reports not shown: %d (invalid or finished in the future).</p>' % (
+            max(0, len(reports) - runs.SHOWN), skipped))
+        body.append(_tech(tech))
+    return (console_layout.start("Coverage", NAV[0], page_style=STYLE, task=True) + "\n".join(body) + "\n" +
+            console_layout.run_details("<p>Processing counts only: not evidence review or approval. A finished run is "
+                                       "machine-valid, not semantically accepted.</p>") + console_layout.END + "\n")
 
 
 def serve(handler):
