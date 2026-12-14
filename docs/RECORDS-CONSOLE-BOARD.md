@@ -2,8 +2,8 @@
 
 Private, read-only pages served by `records panel` (stdlib, loopback only):
 
-- `GET /board[?filter=overdue|waiting|ours|closed]` — Screen A, titled "Agencies". One task box opens the agency that needs attention first (past due, then a draft for G, then the team's work; no button when nothing needs G), then counts (requests, past due, drafts to review, release links ending within 14 days). Filters: All, Past due, Waiting for them, Waiting for us, Closed. Each request is one collapsed row: agency, reference and status; open it for where it stands, the next step, the answer due date and how it was counted, any promised date, last contact, records received, and logs and audits, all in plain words. Sorted needs-action-first (overdue, then ours, then waiting on agency, then closed). Run id, legend and unavailable-source notes sit under "Run details and caveats". `tests/records/test_console_copy.py` keeps internal terms off this page.
-- `GET /agency?agency=KEY` — Screen B. Per request: clocks with basis, overdue marks, the "extension total exceeds 14 days on our records" flag, the stage ladder, next action and owner, asked items with tier and state, and the events oldest first with their source (message id, tracker row, approval journal, manual entry). Links to Documents (Screen C) and Drafts. A closing "Facts and policy" section summarises the fact sheets (fields with a supported statement) and this agency's comparison rows (meets, gap, unknown) from the same readers as `/facts` and `/comparison`, with links to both; each half says `unknown` on its own when its file is unavailable, and "not in this run's file" when the agency is absent.
+- `GET /board[?filter=overdue|waiting|ours|closed]` — Screen A, titled "Agencies". One task box opens the agency that needs attention first (past due, then a draft for G, then the team's work; no button when nothing needs G), then counts (requests, past due, drafts to review, release links ending within 14 days). Filters: All, Past due, Waiting for them, Waiting for us, Closed. Each request is one collapsed row: agency, the day the request was first sent ("Sent Aug 24, 2026", "Not sent yet" or "Sent date not known") and status; the request's reference codes sit under Technical details inside the row, and the task box names the request by that day too; open it for where it stands, the next step, the answer due date and how it was counted, any promised date, last contact, records received, and logs and audits, all in plain words. Sorted needs-action-first (overdue, then ours, then waiting on agency, then closed). Run id, legend and unavailable-source notes sit under "Run details and caveats". `tests/records/test_console_copy.py` keeps internal terms off this page.
+- `GET /agency?agency=KEY` — Screen B. Requests are numbered (Request 1, Request 2) and named by the day they were first sent; matched emails and refusals point to that number, and reference codes sit only in the collapsed boxes. Per request: clocks with basis, overdue marks, the "extension total exceeds 14 days on our records" flag, the stage ladder, next action and owner, asked items with tier and state, and the events oldest first with their source (message id, tracker row, approval journal, manual entry). Links to Documents (Screen C) and Drafts. A closing "Facts and policy" section summarises the fact sheets (fields with a supported statement) and this agency's comparison rows (meets, gap, unknown) from the same readers as `/facts` and `/comparison`, with links to both; each half says `unknown` on its own when its file is unavailable, and "not in this run's file" when the agency is absent.
 
 Data: `run-outputs/<run>/outcomes/timeline.json` (REC-TL-1), plus `release-links.json` and `response-items.json`. Each source fails alone and is named unavailable. Nothing is sent, fetched, approved or published; overdue marks are arithmetic on our records, not a legal finding. Agency keys are data and are matched exactly against the timeline.
 
@@ -19,11 +19,15 @@ The unchanged pipeline dashboard is now at `GET /dashboard`.
 
 ## Manual events (REC-CON-4)
 
-Each request links to `GET /manual-event?agency=KEY&request=REF`. Choose call,
-portal check or hand note, enter the event's ISO date and a one-line summary,
-then append. Cancel merely returns to the agency; it writes nothing. Attribution
+Each request links to `GET /manual-event?agency=KEY&request=REF` ("Add a call or
+note"). The form names the agency and request, then asks What happened (Phone
+call, Checked the records portal or Other note; saved as call, portal check or
+hand note), When (the event's ISO date) and What was said or found (a one-line
+summary), with one "Save note" button. Cancel merely returns to the agency; it
+writes nothing. Attribution
 comes from the panel's startup `--actor`, not an editable form field; this is
-local single-operator attribution, not authenticated identity.
+local single-operator attribution, not authenticated identity. The agency key
+and the attribution note sit under Technical details.
 
 `POST /manual-event` uses the same Host, Origin, body and CSRF checks as the
 approval forms. A signed, one-hour form ticket binds the run, request, event id
@@ -34,7 +38,8 @@ id with changed content refuses with 409.
 Events append to private `<project>/manual-events.jsonl` (0600) under the
 existing private journal lock. Nothing rewrites old lines or writes the
 coordinator ledger. To correct a fact, submit a new event with the earlier
-manual event id in **Corrects event id**; it must belong to the same request.
+manual event id in the folded **Replace an earlier note** field; it must belong
+to the same request.
 Both remain on the timeline, with the earlier entry marked superseded.
 Hand notes do not advance the contact date or stage.
 

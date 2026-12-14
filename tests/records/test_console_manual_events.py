@@ -15,6 +15,7 @@ from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import console_board as cb
 from campaign_tool.records import console_manual_events as cm
 from campaign_tool.records.outcomes import timeline as tl
+from tests.records.test_console_copy import banned_words, visible_text
 
 RUN = "run_1"
 
@@ -108,8 +109,8 @@ class ManualEvents(unittest.TestCase):
         register.write_text(json.dumps(doc))
 
         # Looking up visible context by request alone could label both forms with the first agency.
-        first_label = "<p>Agency agency-one</p>"
-        second_label = "<p>Agency agency-two &lt;North&gt; &amp; West</p>"
+        first_label = '<p class="for"><strong>Agency one</strong> · Request REF-1</p>'
+        second_label = '<p class="for"><strong>agency-two &lt;North&gt; &amp; West</strong> · Request REF-1</p>'
         for agency, expected, opposite in (
             ("agency-one", first_label, second_label), (other, second_label, first_label),
         ):
@@ -118,7 +119,7 @@ class ManualEvents(unittest.TestCase):
                     "agency": agency, "request": "REF-1",
                 }))
                 self.assertEqual(status, 200)
-                self.assertIn("<p>Request REF-1; actor Operator &lt;one&gt;", page)
+                self.assertIn("<p>Saved as Operator &lt;one&gt;: the name this console was started with", page)
                 self.assertIn(expected, page)
                 self.assertNotIn(opposite, page)
                 self.assertNotIn(f"<p>Agency {other}</p>", page)
@@ -129,6 +130,29 @@ class ManualEvents(unittest.TestCase):
         self.request("GET", "/agency?agency=agency-one")
         self.assertFalse(self.journal.exists())
         self.assertEqual(self.request("GET", "/manual-event?agency=other&request=REF-1")[0], 404)
+        self.assertFalse(self.journal.exists())
+
+    def test_form_reads_in_plain_words_with_one_save_button_and_never_a_raw_key(self):
+        """AGE-3184: the form says what it is for and who it is about; the agency key, attribution and the field that
+        replaces an earlier note are folded. A digest-like register name falls back to the key in words."""
+        register = self.project / "run-outputs" / RUN / "CURRENT-REQUEST-REGISTER.json"
+        doc = json.loads(register.read_text())
+        for name, shown in (("Alpha Police Department", "Alpha Police Department"), ("ab" * 32, "Agency one")):
+            doc["requests"][0]["agency"] = name
+            register.write_text(json.dumps(doc))
+            with self.subTest(name=name):
+                status, page, _ = self.request("GET", "/manual-event?agency=agency-one&request=REF-1")
+                self.assertEqual(status, 200)
+                text = visible_text(page)
+                self.assertEqual(text[text.index("Add a call or note " + cm.PURPOSE):].strip(), (
+                    "Add a call or note " + cm.PURPOSE + " " + shown + " · Request REF-1 What happened Phone call "
+                    "Checked the records portal Other note When What was said or found Save note Cancel"))
+                self.assertEqual(banned_words(page), [])
+                self.assertEqual(page.count('class="task-primary"'), 1)
+                self.assertEqual(page.count("<button"), 1)
+                for kind in cm.TYPES:  # the saved value stays the journal's type; only the label is in words
+                    self.assertIn('<option value="%s">%s</option>' % (kind, cm.KIND_WORDS[kind]), page)
+                self.assertIn('<input name="corrects" maxlength="128">', page)
         self.assertFalse(self.journal.exists())
 
     def test_duplicate_retry_is_idempotent_and_changed_retry_conflicts(self):
