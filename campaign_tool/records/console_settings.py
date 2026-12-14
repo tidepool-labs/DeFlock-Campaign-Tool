@@ -5,7 +5,7 @@ stay in the collapsed "Technical details" and "Run details and caveats" boxes.
 """
 import os
 
-from . import approval_anchor_status, console_layout, console_snapshot, followup_clock, mail_send, public_packets, public_updates
+from . import approval_anchor_status, console_layout, console_snapshot, followup_clock, mail_drafts, mail_send, public_packets, public_updates
 from .outcomes.reading import esc
 
 PURPOSE = "What this console may send, and when it drafts reminders. Nothing can be changed on this page."
@@ -17,10 +17,17 @@ STYLE = """
 @media(max-width:420px){.settings dl{grid-template-columns:1fr;gap:0}.settings dd{margin-bottom:.5rem}}
 """
 _SWITCH = {"ON": "On", "OFF": "Off", "KILLED": "Stopped by the emergency stop"}
-_WAITING = "Your approvals are saved, but they wait until the approval check works again."
 _APPROVALS = {approval_anchor_status.OK: "Your approvals can be checked and take effect.",
-              approval_anchor_status.UNAVAILABLE: _WAITING, approval_anchor_status.UNKNOWN: _WAITING}
+              approval_anchor_status.UNAVAILABLE:
+                  "Your approvals are saved, but they wait until the approval check works again.",
+              # An older or unreadable saved copy is not proof that the check is broken (AGE-3184 review).
+              approval_anchor_status.UNKNOWN: "Not known. This saved copy does not show whether the approval check works."}
 _UNPINNED = "This page cannot tell. Each approval is still checked when it is used."
+# A supplied drafts setting is not a checked mailbox: only placing a letter touches the mailbox.
+_DRAFTS = {None: "Not set up. Approved letters are not put in your email Drafts.",
+           True: "Set up. Approved letters go to your email Drafts. The mailbox is only checked when a letter "
+                 "is placed, and you are told if that fails.",
+           False: "The drafts folder settings could not be read, so approved letters cannot go to your Drafts."}
 NO_SAVED_REMINDERS = "This saved copy of the records does not include the reminder settings."
 
 
@@ -137,12 +144,24 @@ def _switches(source):
     return rows, tech
 
 
+def _drafts_readable(drafts_config):
+    """None when no drafts setting was given, else whether it loads. Reads the settings file only: no mailbox,
+    no password file contents."""
+    if not drafts_config:
+        return None
+    try:
+        mail_drafts.load_config(drafts_config)
+    except mail_drafts.MailDraftError:
+        return False
+    return True
+
+
 def render(project, send_config=None, drafts_config=None, source=None):
     source = source or console_snapshot.LiveSource(project)
     headline, sending_rows, sending_tech = _sending(project, send_config)
     anchor, pinned = approval_anchor_status.from_source(source), approval_anchor_status.pinned(source)
     switch_rows, switch_tech = _switches(source)
-    drafts = ('Connected. Approved letters can be placed in your email Drafts.' if drafts_config else 'Not connected.')
+    drafts = _drafts_readable(drafts_config)
     out = [console_layout.start('Settings', 'Settings', task=True, page_style=STYLE),
            '<h1>Settings</h1><p class="purpose">%s</p>' % esc(PURPOSE),
            '<section class="task"><h2>Right now</h2><p role="status">%s</p></section>' % esc(headline),
@@ -151,7 +170,10 @@ def render(project, send_config=None, drafts_config=None, source=None):
            '<section class="task-list settings"><h2>Your approvals</h2><p>%s</p></section>' % esc(
                _APPROVALS[anchor] if pinned else _UNPINNED),
            '<section class="task-list settings"><h2>Email drafts folder</h2><p>%s</p>%s</section>' % (
-               esc(drafts), _tech('Change the console\u2019s <code>records panel --mail-drafts-config ...</code> option.')),
+               esc(_DRAFTS[drafts]), _tech('Drafts settings file: %s. Change the console\u2019s <code>records panel '
+                                           '--mail-drafts-config ...</code> option.' % (
+                                               'not given' if drafts is None else 'given and valid' if drafts
+                                               else 'given but invalid or unavailable'))),
            '<section class="task-list settings"><h2>Reminders</h2>%s</section>' % _reminders(project, source),
            '<section class="task-list settings"><h2>Public updates</h2><dl>%s</dl>%s</section>' % (
                ''.join(switch_rows), _tech(*switch_tech))]
