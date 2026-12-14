@@ -433,10 +433,14 @@ existing project journal and immediate timeline refresh remain unchanged.
 ## Navigation
 
 Every console page shares a plain left navigation: Home, Approvals, Agencies,
-Calendar, Timeline and Library. The small More line retains Dashboard, Oversight,
+Calendar, Timeline and Library. The small More line retains Oversight,
 Public updates, Packets, and Drafts and next steps. On narrow screens the nav
 stacks above the page; overdue notices are bold red (on our records, not a legal finding).
 A short phone guide to every page, its sources, buttons and options is in [RECORDS-CONSOLE-PAGES.md](RECORDS-CONSOLE-PAGES.md). More: Changes (`GET /changes`) shows what is new in the selected run against the newest older installed export (or, live, the previous settled run), read-only. It opens on one count of changes with one "Open <agency>" button for the first agency whose request changed, then one collapsed box per section in plain words (Requests, Documents received, Statements in the records, Policy checks, Suggested follow-ups) with the raw rows under Technical details; a request is named by its number on that agency's page ("a request" when that page does not list it); run ids, times and counts sit under Run details.
+
+The old all-in-one `GET /dashboard` is retired from the navigation (AGE-3184 audit). It still answers 200 for old
+links, forms and `records e2e`: one box with one button to Home, and the old view folded whole, byte for byte, under
+Technical details for debugging. The static `--render` file keeps the old layout.
 
 ## Jobs
 

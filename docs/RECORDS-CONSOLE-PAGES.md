@@ -39,9 +39,8 @@ Read-only, in plain words: one line on whether anything can be sent, then sendin
 
 ## More
 
-### [Dashboard](/dashboard)
-The pipeline in six parts: mail, documents, stage status, findings, deadlines and drafts. Source: export and run report; `--kit-root` adds deadlines and `--as-of` fixes the day.
-Buttons (only with decisions on): Reject, Save edit, and Approve, which marks the draft approved-to-send only. A Review link opens the draft.
+### Old overview page (`/dashboard`, not in the menu)
+Retired. One box says there is nothing to do here, with one button: Go to Home. The old six-part view (mail, documents, stage status, findings, deadlines and drafts) is folded under Technical details, kept only to help find problems; its Reject, Save edit and Approve forms still work there with decisions on.
 
 ### [Oversight](/oversight)
 What needs attention, in plain words: one task box with one main button (Approve letters, else See past-due requests, else See requests waiting on you), then folded lists with their counts first: letters to approve, requests waiting on you, past due, stuck on our side for 3 days or more, download links that expire soon, how the system is doing and portals. A list whose source cannot be read says "not known", never 0. Run ids and codes sit under Technical details. Source: run report and export. Buttons: none.
