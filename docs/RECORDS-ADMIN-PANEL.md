@@ -436,7 +436,7 @@ Every console page shares a plain left navigation: Home, Approvals, Agencies,
 Calendar, Timeline and Library. The small More line retains Dashboard, Oversight,
 Public updates, Packets, and Drafts and next steps. On narrow screens the nav
 stacks above the page; overdue notices are bold red (on our records, not a legal finding).
-A short phone guide to every page, its sources, buttons and options is in [RECORDS-CONSOLE-PAGES.md](RECORDS-CONSOLE-PAGES.md). More: Changes (`GET /changes`) shows what is new in the selected run against the newest older installed export (or, live, the previous settled run), read-only.
+A short phone guide to every page, its sources, buttons and options is in [RECORDS-CONSOLE-PAGES.md](RECORDS-CONSOLE-PAGES.md). More: Changes (`GET /changes`) shows what is new in the selected run against the newest older installed export (or, live, the previous settled run), read-only. It opens on one count of changes with one "Open <agency>" button for the first agency whose request changed, then one collapsed box per section in plain words (Requests, Documents received, Statements in the records, Policy checks, Suggested follow-ups) with the raw rows under Technical details; a request is named by its number on that agency's page ("a request" when that page does not list it); run ids, times and counts sit under Run details.
 
 ## Jobs
 
