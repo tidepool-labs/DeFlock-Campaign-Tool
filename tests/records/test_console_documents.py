@@ -132,7 +132,7 @@ class ScreenC(unittest.TestCase):
                      'questions · 1 possible finding</li>',
                      '<summary><strong>Beta so</strong> · 1 document</summary>', 'Denial, received Sep 30, 2026',
                      'Request 1: 1 of 2 questions answered.', '<li>Search logs for January · sent</li>',
-                     '<li>The vendor contract · not answered</li>', '<li>files.example.test · expired</li>',
+                     '<li>The vendor contract · not found in their reply</li>', '<li>files.example.test · expired</li>',
                      '<li>other.example.test · no end date given</li>'):
             self.assertIn(line, page)
         # Main's copy check bans request codes (R-1): G reads "request 1"; the code stays in Technical details.

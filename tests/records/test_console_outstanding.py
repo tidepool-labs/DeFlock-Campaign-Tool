@@ -52,7 +52,7 @@ class Outstanding(unittest.TestCase):
         # Agencies in tier order: alpha's missing logs item (tier 1) comes first; each item says what happened.
         self.assertLess(page.index("<summary>ALPHA-PD · 2 items</summary>"),
                         page.index("<summary>BETA SHERIFF / CORONER · 4 items</summary>"))
-        self.assertIn("<li>Search logs: Not answered</li><li>Vendor contract: Held back</li>", page)
+        self.assertIn("<li>Search logs: Not found in their reply</li><li>Vendor contract: Held back</li>", page)
         self.assertIn("<li>Vendor contract: Answer unclear (they closed the request)</li>", page)
         self.assertIn('<a href="/agency?agency=tracker%3Abeta%20sheriff%20%2F%20coroner&amp;request=R-3#request-1">Open BETA SHERIFF / '
                       'CORONER</a>', page)
@@ -73,10 +73,10 @@ class Outstanding(unittest.TestCase):
         put(self.path, self.doc)
         page = co.render_outstanding(self.model())
         self.assertIn("<summary>ALPHA-PD · 3 items</summary>", page)
-        self.assertIn('<p class="request">Request 1, sent Sep 20, 2026</p><ul><li>Search logs: Not answered</li>'
+        self.assertIn('<p class="request">Request 1, sent Sep 20, 2026</p><ul><li>Search logs: Not found in their reply</li>'
                       '<li>Vendor contract: Held back</li></ul><p><a href="/agency?agency=alpha-pd&amp;request=R-1#request-1">'
                       'Open request 1</a></p><p class="request">Request 2, sent date not known</p><ul><li>Audit trail: Not '
-                      'answered</li></ul><p><a href="/agency?agency=alpha-pd&amp;request=R-2#request-2">Open request 2</a>'
+                      'found in their reply</li></ul><p><a href="/agency?agency=alpha-pd&amp;request=R-2#request-2">Open request 2</a>'
                       '</p>', page)
         self.assertNotIn("Open ALPHA-PD", page)
         self.assertIn('<a href="/agency?agency=tracker%3Abeta%20sheriff%20%2F%20coroner&amp;request=R-3#request-1">'
@@ -84,6 +84,18 @@ class Outstanding(unittest.TestCase):
         self.assertEqual(banned_words(page), [])
         for code in ("R-1<", "R-2<", "L-R-3<"):
             self.assertNotIn(code, page)
+
+    # AGE-3184 (Terra RETURN on #2356, same flaw here): the rating "missing" means only that the ask was not found in
+    # the reply text read (response_items.LIMITS), so Home and the Documents page must not tell G "Not answered".
+    def test_an_ask_not_found_in_the_reply_never_reads_as_not_answered(self):
+        from campaign_tool.records import console_documents, item_tiers
+        from campaign_tool.records.outcomes import response_items
+        self.assertIn("not mentioned in the response text read", response_items.LIMITS[2])
+        state = item_tiers.state_of("missing")
+        for words in (co.STATE_WORDS[state], console_documents.ASK_WORDS[state]):
+            self.assertEqual(words.lower(), "not found in their reply")
+        for words in (*co.STATE_WORDS.values(), *console_documents.ASK_WORDS.values()):
+            self.assertNotIn("not answered", words.lower())
 
     # #2312 review 3: Home's link must land on the same request on the agency page. Beta gets a third request listed
     # first that owes nothing; Home holds one request by its ledger alias and lists them in the other order.

@@ -6,9 +6,10 @@ from . import console_board as cb, console_layout, item_tiers
 from .outcomes.reading import esc
 
 LABEL = "From a machine reading of their replies. Check before relying on it; it does not prove the records exist."
-# Plain words for item_tiers.STATES (AGE-3184); "produced" items are not listed here.
+# Plain words for item_tiers.STATES (AGE-3184); "produced" items are not listed here. "not addressed" is the machine
+# rating "missing": the ask was not found in the reply text read, which is not proof they did not answer it.
 STATE_WORDS = {"withheld": "Held back", "exemption cited": "Held back, citing an exemption",
-               "no records stated": "They say they have none", "not addressed": "Not answered",
+               "no records stated": "They say they have none", "not addressed": "Not found in their reply",
                "unclear": "Answer unclear", item_tiers.NOT_RATED: "Not checked yet"}
 
 
