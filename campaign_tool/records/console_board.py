@@ -978,9 +978,28 @@ def _agency_sections(model, agency):
         out.append("</table>")
         if sources:
             out.append(_tech("Which document each line comes from", "<ul>%s</ul>" % "".join(sources)))
-    out.extend("<p>%s</p>" % esc(line) for line in agency_retention.compare(retention, agency))
+    out.extend("<p>%s</p>" % _plain_compare(line, retention) for line in agency_retention.compare(retention, agency))
     out.append("<p>%s</p></section>" % esc(READING_LABEL))
     return out
+
+
+SOURCE_REF = re.compile(r"\(([0-9a-fA-F]{64}) p\.(\d+)\)")
+CODE_WORD = re.compile(r"\b[a-z]+(?:_[a-z]+)+\b")
+
+
+def _plain_compare(line, rows):
+    """agency_retention.compare's line for G: a document fingerprint becomes a link named by its kind and page,
+    and a data code such as downloaded_data reads as words. Returns HTML."""
+    kinds = {str(r.get("doc_sha256") or "").lower(): r["source_kind"] for r in rows}
+    out, at = [], 0
+    for m in SOURCE_REF.finditer(line):
+        digest = m.group(1).lower()
+        out.append(esc(CODE_WORD.sub(lambda c: console_layout.words(c.group(0)).lower(), line[at:m.start()])))
+        out.append('(<a href="/document?id=%s">%s, page %s</a>)' % (
+            digest[:12], esc(console_layout.words(kinds.get(digest)) or "Document"), esc(m.group(2))))
+        at = m.end()
+    out.append(esc(CODE_WORD.sub(lambda c: console_layout.words(c.group(0)).lower(), line[at:])))
+    return "".join(out)
 
 
 def _source(src, docs_href):

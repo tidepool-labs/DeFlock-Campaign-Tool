@@ -605,6 +605,18 @@ class AgencySections(unittest.TestCase):
             self.assertIn('<a href="/document?id=%s">Order form, page 2</a>' % digest[:12], page)
             self.assertIn("<li>ALPR, Order form, page 2: %s</li>" % digest, page)
         self.assertIn("<summary>Which document each line comes from</summary>", page)
+        # The comparison line names each document by its kind and page, with a link; no fingerprint in view.
+        self.assertIn('<p>Different stated periods for the same data: 30 days (<a href="/document?id=aaaaaaaaaaaa">Order '
+                      'form, page 2</a>) and 60 days (<a href="/document?id=bbbbbbbbbbbb">Order form, page 2</a>). '
+                      'Review.</p>', page)
+        from tests.records.test_console_copy import banned_words
+        self.assertEqual(banned_words(page), [])
+        policy = dict(first, data_layer="downloaded_data", source_kind="policy", stated_period="365 days",
+                      period_days="365", doc_sha256="c" * 64)
+        self.write_retention([first, policy])
+        self.assertIn("<p>flock detections: 30 days (order form). Policy, downloaded data: 365 days. These cover "
+                      "different data; they differ in scope, not necessarily in conflict.</p>",
+                      cb.render_agency(self.model(), "alpha-pd"))
 
     def test_empty_sources_stale_denials_and_invalid_retention_degrade_alone(self):
         page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
