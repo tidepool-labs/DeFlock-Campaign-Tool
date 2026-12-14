@@ -302,6 +302,25 @@ def _child(source,sha,form,dest,root,wrap_image=False,*,limits=None):
         with folder.private_file(dest/'digest.json') as stream:
             stream.write(json.dumps(metadata,sort_keys=True,ensure_ascii=True)+'\n')
 
+PARSER_PACKAGES = ("PIL", "pypdf", "openpyxl", "extract_msg", "olefile")
+
+
+def parser_libraries():
+    """PYTHONPATH directories that hold a parser package, in PYTHONPATH order.
+
+    The isolated child (-I, environment TMPDIR only) ignores PYTHONPATH. A parser library the operator put on
+    PYTHONPATH beside the engine (the records container's pylib-pillow) must reach the child explicitly, or the
+    child decodes without it. Only absolute directories holding one of PARSER_PACKAGES are passed.
+    """
+    found = []
+    for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+        if os.path.isabs(entry) and any(os.path.isdir(os.path.join(entry, name)) for name in PARSER_PACKAGES):
+            path = os.path.realpath(entry)
+            if path not in found:
+                found.append(path)
+    return found
+
+
 def run_bounded(args, timeout, *, workdir):
     """Private diagnostics are discarded; timeout terminates the whole child group."""
     proc = subprocess.Popen(
@@ -530,6 +549,7 @@ def extract(source,expected_sha,output_root,form=None,timeout=180,ocr_output_roo
             sys.executable, "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()),
             "_worker", str(pinned), expected_sha, form, str(dest), str(run), "--timeout", str(timeout),
         ]
+        for library in parser_libraries():args += ['--library', library]
         if form in IMAGES and ocr_config is not None:args.append('wrap-image')
         try:
             child=run_bounded(args, timeout, workdir=dest)
@@ -633,10 +653,15 @@ def _worker(source, sha, form, dest, root, *options):
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--timeout", type=int, default=folder.LIMITS["seconds"])
+    parser.add_argument("--library", action="append", default=[])
     parser.add_argument("wrapper", nargs="?", choices=("wrap-image",))
     args = parser.parse_args(options)
     if not 1 <= args.timeout <= 600:
         raise ValueError("timeout bound")
+    if not all(os.path.isabs(path) and os.path.isdir(path) for path in args.library):
+        raise ValueError("parser library bound")
+    # After the engine root and before site-packages, where PYTHONPATH would have put them.
+    sys.path[1:1] = args.library
     os.umask(0o077)
     memory = folder.apply_resource_limit(resource.RLIMIT_AS, folder.LIMITS["memory_bytes"])
     # Native output files have a tighter ceiling than ordinary intake members.
