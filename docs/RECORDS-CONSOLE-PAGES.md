@@ -28,7 +28,7 @@ One task box first: past-due deadlines, else what is due today, else the next da
 Buttons: "Open <agency>" (a link; month arrows are links). Dates are not legal deadlines.
 
 ### [Timeline](/timeline)
-"What happened": every agency's events, newest first, 100 per page, in plain words (when, what happened, agency and request). One task box first: how many open requests are past due on our records, with one "See past-due requests" button (or "Open <agency>" when one agency is chosen); "Which deadlines passed" lists them in a collapsed box with the not-a-legal-finding caveat. A person's own words show for calls and notes; machine sentences do not. Run id, legend, date-basis codes and the raw overdue marks sit under Run details. Source: the pinned run's timeline in the export.
+"What happened": every agency's events, newest first, 100 per page, in plain words (when, what happened, agency and request). One task box first: how many open requests are past due on our records, with one "See past-due requests" button (or "Open <agency>" when one agency is chosen); "Which deadlines passed" lists them in a collapsed box with the not-a-legal-finding caveat. A person's own words show for calls and notes; machine sentences do not. An extension our tracker recorded reads "Notice date not known", with the latest reply date given as our own count. Run id, legend, date-basis codes and the raw overdue marks sit under Run details. Source: the pinned run's timeline in the export.
 Button: "Show", in the collapsed "Pick an agency, type or month" box, only applies the filters (a read). Needs nothing extra.
 
 ### [Library](/documents)

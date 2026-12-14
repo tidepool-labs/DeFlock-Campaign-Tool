@@ -464,12 +464,16 @@ class Boards(unittest.TestCase):
         self.assertNotIn("<strong>OVERDUE</strong> unknown", page)
 
     def test_register_only_extension_keeps_its_notice_date_unknown(self):
-        # outcomes/timeline.py dates a tracker-only extension by its new due date; it holds no notice date.
+        # outcomes/timeline.py dates a tracker-only extension by its calculated limit; it holds no notice date, and the
+        # limit is our count, never a new due date the agency gave (RETURN #2286).
         page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
-        self.assertIn("<li><strong>Notice date not known</strong><span>They said they need more time. New due date: "
-                      "Nov 23, 2026</span>", page)
+        self.assertIn("<li><strong>Notice date not known</strong><span>They said they need more time. By our count, "
+                      "the latest reply date with the extra time is Nov 23, 2026</span>", page)
         self.assertNotIn("<strong>Nov 23, 2026</strong><span>They said they need more time", page)
+        self.assertNotIn("New due date", page)
         self.assertIn("extension recorded in the register (no notice date held)", page)
+        self.assertEqual(cb.event_words({"type": "extension notice", "date": None, "source": {"kind": "register"}}),
+                         "They said they need more time. We could not count the latest reply date")
 
     def test_documents_links_work_for_tracker_keys(self):
         m = self.model()
@@ -865,7 +869,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "24d75584b9100e6e270972a2af116b08f3015e93330c8d1fdb552a9d0a022536", TRACKER: "4ddb40d49fe1993200ce158b2e70b6ec849529c8862127facdd26348664a769a"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
+        digests = {"alpha-pd": "24d75584b9100e6e270972a2af116b08f3015e93330c8d1fdb552a9d0a022536", TRACKER: "2f1259f1851cad24eebeb064fad5ad8c9e85210fe01b1993379ca54eb62b9102"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)

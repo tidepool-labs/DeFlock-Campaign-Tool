@@ -701,8 +701,11 @@ def event_words(e):
     elif source.get("kind") == "manual" and e.get("summary") and e["summary"] != e["type"]:
         what += ": " + e["summary"]
     if _register_notice(e):
-        # The tracker holds only the new due date, not the day of their notice (outcomes/timeline.py).
-        what += ". New due date: %s" % _date(e.get("date"))
+        # The tracker holds no date for their notice; its date is our own count of the latest reply date with the
+        # extra time, never a new due date the agency gave (RETURN #2286). Shown on the agency page and Timeline.
+        day = _day(e.get("date"))
+        what += (". By our count, the latest reply date with the extra time is %s" % day.strftime("%b %d, %Y") if day
+                 else ". We could not count the latest reply date")
     if e.get("superseded"):
         what += " (replaced by a correction)"
     return what

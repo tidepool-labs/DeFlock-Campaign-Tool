@@ -116,10 +116,17 @@ class TimelinePage(Base):
         promised = next(r for r in rows if "They gave a date to reply by" in r and day_of(r) == "2026-11-20")
         self.assertEqual((basis_of(promised), "This is the date they gave.</span>" in promised), ("INFERRED", True))
         computed = next(r for r in rows if day_of(r) == "2026-11-23")
-        self.assertEqual((basis_of(computed), "Latest reply date with the extra time, by our count." in computed), ("COMPUTED", True))
+        # RETURN #2286: the tracker holds no notice date; its date is our count of the latest reply date, said so in
+        # words, never shown as the event's date or called a new due date. Order and filters still use that day.
+        self.assertEqual(basis_of(computed), "COMPUTED")
+        self.assertIn("<span>Notice date not known</span><span class=\"what\">They said they need more time. By our "
+                      "count, the latest reply date with the extra time is Nov 23, 2026</span>", computed)
+        self.assertNotIn("<time", computed)
         self.assertNotIn("extension limit", computed)  # a machine sentence is not shown; only a person's words are
-        self.assertEqual(basis_of(rows[-1]), "UNKNOWN")
-        self.assertIn("<span>No date</span>", rows[-1])
+        self.assertEqual(basis_of(rows[-1]), "UNKNOWN")  # the undated tracker extension: still last
+        self.assertIn("<span>Notice date not known</span><span class=\"what\">They said they need more time. We could "
+                      "not count the latest reply date</span>", rows[-1])
+        self.assertNotIn("New due date", body)
         self.assertEqual(basis_of(next(r for r in rows if "same day</span>" in r)), "DATED")
         # The one task: the past-due request, with one button to the past-due list; the caveat stays visible.
         task = re.search(r'<section class="task">(.*?)</section>', body)[1]
@@ -148,6 +155,9 @@ class TimelinePage(Base):
         self.assertEqual(re.findall(r'<a class="task-primary" href="([^"]*)">([^<]*)</a>', body),
                          [("/agency?agency=alpha-pd", "Open ALPHA-PD")])
         self.assertEqual(len(self.rows(get, "/timeline?kind=call")[0]), 4)
+        # RETURN #2286: the tracker extension keeps its counted day for the month filter, though not shown as its date
+        self.assertEqual([basis_of(r) for r in self.rows(get, "/timeline?month=2026-11&kind=extension%20notice")[0]],
+                         ["COMPUTED"])
         self.assertEqual(len(self.rows(get, "/timeline?month=2026-10")[0]), 9 + 1)  # the Pacific Oct 31 call counts as October
         rows, body = self.rows(get, "/timeline?month=2026-11&agency=alpha-pd&kind=sent")
         self.assertEqual(len(rows), 1)
