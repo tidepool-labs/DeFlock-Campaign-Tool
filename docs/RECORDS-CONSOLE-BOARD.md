@@ -19,11 +19,15 @@ The unchanged pipeline dashboard is now at `GET /dashboard`.
 
 ## Manual events (REC-CON-4)
 
-Each request links to `GET /manual-event?agency=KEY&request=REF`. Choose call,
-portal check or hand note, enter the event's ISO date and a one-line summary,
-then append. Cancel merely returns to the agency; it writes nothing. Attribution
+Each request links to `GET /manual-event?agency=KEY&request=REF` ("Add a call or
+note"). The form names the agency and request, then asks What happened (Phone
+call, Checked the records portal or Other note; saved as call, portal check or
+hand note), When (the event's ISO date) and What was said or found (a one-line
+summary), with one "Save note" button. Cancel merely returns to the agency; it
+writes nothing. Attribution
 comes from the panel's startup `--actor`, not an editable form field; this is
-local single-operator attribution, not authenticated identity.
+local single-operator attribution, not authenticated identity. The agency key
+and the attribution note sit under Technical details.
 
 `POST /manual-event` uses the same Host, Origin, body and CSRF checks as the
 approval forms. A signed, one-hour form ticket binds the run, request, event id
@@ -34,7 +38,8 @@ id with changed content refuses with 409.
 Events append to private `<project>/manual-events.jsonl` (0600) under the
 existing private journal lock. Nothing rewrites old lines or writes the
 coordinator ledger. To correct a fact, submit a new event with the earlier
-manual event id in **Corrects event id**; it must belong to the same request.
+manual event id in the folded **Replace an earlier note** field; it must belong
+to the same request.
 Both remain on the timeline, with the earlier entry marked superseded.
 Hand notes do not advance the contact date or stage.
 
