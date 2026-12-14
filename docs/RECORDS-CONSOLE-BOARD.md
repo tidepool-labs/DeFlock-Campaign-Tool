@@ -48,9 +48,9 @@ refuse further writes. The form does not send, approve or publish anything.
 
 The agency page's Retention section reads `<project>/agency-retention.csv` (header
 `agency,system,vendor,data_layer,stated_period,period_days,bound,source_kind,quote,doc_sha256,page,confidence,checked`,
-validated by `agency_retention.load`). An absent file shows one plain line, "No retention statements recorded for
-this campaign (agency-retention.csv in the project folder).", not a validation problem; a present symlinked,
-non-regular, oversized or malformed file shows the validation-problem count. The repository's
+validated by `agency_retention.load`). An absent file shows one plain line, "No statements yet on how long agencies
+keep data.", not a problem count; a present symlinked,
+non-regular, oversized or malformed file shows the problem count. The repository's
 `data/slo-pilot/agency-retention.csv` is the SLO pilot's reviewed copy and is no longer read by the console: an
 operator copies it into the SLO project folder as `agency-retention.csv`.
 
