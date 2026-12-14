@@ -89,10 +89,11 @@ still referenced at the verdict (a module global) is finalized at interpreter
 shutdown and is not counted. And
 `unclosed database`, which only Python 3.13 and later raise, is printed and not
 counted: no PR job runs 3.13, so it would turn main red for a leak no PR check
-can show. A test that collects inside its own stderr capture to prove it leaves
-nothing to a finalizer therefore reads `sys.unraisablehook` for that
-(`tests/records/test_fa65_quality_config.py`); its capture alone would no longer
-show it.
+can show. Because nothing counts that one, only another test's connection goes
+to the log: an audit hook notes inside which test's run each connection was
+opened. A connection the running test opened itself, or one opened outside any
+test (import, a class or module fixture), is printed where Python prints it, so
+a test that captures stderr around its own leak still fails on 3.13.
 
 WP5/recovery/runner source checks run for unknown paths too. Existing required
 package/image check names still report on PRs, but artifact steps do not run.

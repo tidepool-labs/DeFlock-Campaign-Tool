@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -19,7 +20,8 @@ HEAD = 'import gc, os, signal, sys, unittest\n\n\nclass Case(unittest.TestCase):
 GREEN = HEAD + '    def test_a(self):\n        pass\n\n    def test_b(self):\n        pass\n'
 QUIET = ('import contextlib, io, sqlite3\n' + HEAD
          + '    def test_a_leaves(self):\n        gc.disable()\n        box = [%s]\n        box.append(box)\n\n'
-         '    def test_b_captures(self):\n        seen = io.StringIO()\n'
+         '    def test_b_captures(self):\n        own = [%s]\n        own.append(own)\n        del own\n'
+         '        seen = io.StringIO()\n'
          '        with contextlib.redirect_stderr(seen):\n            gc.collect()\n'
          '        self.assertEqual(seen.getvalue(), "")\n\n'
          '    def test_c_other(self):\n        class Loud:\n            def __del__(self):\n'
@@ -47,8 +49,10 @@ BODIES = {
            '                raise ValueError("not a leak")\n        Loud()\n',
     # Child only (the collector is off): test_a leaves garbage, test_b collects it while it captures stderr and
     # expects silence, test_c expects another finalizer exception in its own capture.
-    'quietfile': QUIET % 'open(__file__)',
-    'quietdb': QUIET % 'sqlite3.connect(":memory:")',  # warned about by Python 3.13 and later only
+    'quietfile': QUIET % ('open(__file__)', 'None'),
+    'quietdb': QUIET % ('sqlite3.connect(":memory:")', 'None'),  # warned about by Python 3.13 and later only
+    # The capturing test leaves the connection itself: its capture must still show it.
+    'quietown': QUIET % ('None', 'sqlite3.connect(":memory:")'),
     # Exits 0 silently, but only in a child given this synthetic package (never in the loading parent).
     'exit0': 'import os, sys\nif any(a.startswith(__name__.split(".")[0] + ".") for a in sys.argv):\n    os._exit(0)\n'
              + GREEN,
@@ -218,6 +222,43 @@ class ParallelShardTest(unittest.TestCase):
         code, text, summary = self.shard(['green', 'quietdb'], 2)
         self.assertEqual((code, summary['ran'], 'ResourceWarning: unclosed database' in text),
                          (0, 5, sys.version_info >= (3, 13)), text)
+        # Nearest forbidden result (review of 5f1b4ff0): the capturing test left the connection itself. That warning is
+        # not counted, so the capture is the only thing that can fail on it, and on a Python that warns it must.
+        code, text, summary = self.shard(['green', 'quietown'], 2)
+        own = sys.version_info >= (3, 13)
+        self.assertEqual((code, summary['ran']), (1 if own else 0, 5), text)
+        self.assertEqual(f'failed: {victim % "quietown"}\n' in text, own, text)
+        # The same decision on every Python: the hook is handed the warning as 3.13 raises it, for connections opened
+        # at each moment of a real result's run. Every way of making a connection is noted, not only sqlite3.connect:
+        # one made another way would take the address, and with it the note, of an earlier test's closed connection.
+        earlier_test, was = ParallelShardTest('test_skips_count_and_stay_green'), ci_affected.INSIDE[0]
+        python_hands = []  # sys has no name for the type of the hook's argument
+        with mock.patch.object(sys, 'unraisablehook', lambda args: python_hands.append(type(args))):
+            type('Loud', (), {'__del__': lambda self: 1 / 0})()
+        with contextlib.redirect_stderr(io.StringIO()) as log, ci_affected.finalizer_leaks() as found:
+            def reaches_the_capture(connection):
+                self.addCleanup(connection.close)
+                warning = ResourceWarning(f'unclosed database in {connection!r}')
+                with contextlib.redirect_stderr(io.StringIO()) as seen:
+                    sys.unraisablehook(python_hands[0]((ResourceWarning, warning, None, None, connection)))
+                return 'ResourceWarning: unclosed database' in seen.getvalue()
+            result = ci_affected.TimedResult(None, False, 0)
+            result.startTest(earlier_test)
+            earlier = sqlite3.connect(':memory:')
+            freed = [sqlite3.connect(':memory:') for _ in range(8)]
+            while freed:
+                freed.pop().close()
+            result.stopTest(earlier_test)
+            fixture = sqlite3.connect(':memory:')  # between two tests: a class or module fixture
+            result.startTest(self)
+            mine = [sqlite3.Connection(':memory:') for _ in range(8)] + [sqlite3.connect(':memory:')]
+            unseen = sqlite3.connect(':memory:')
+            del ci_affected.OPENED[id(unseen)]  # as one opened before the first block
+            # Another test's connection: the log. The running test's own, a fixture's and an unseen one: the capture.
+            self.assertEqual([reaches_the_capture(c) for c in (earlier, fixture, unseen, *mine)],
+                             [False] + [True] * 11)
+        self.assertEqual((found, log.getvalue().count('ResourceWarning: unclosed database')), ([], 1))
+        self.assertEqual(ci_affected.INSIDE[0], was)  # this test was still inside its run when the block ended
 
     def test_skips_count_and_stay_green(self):
         code, text, summary = self.shard(['green', 'skip'], 2)

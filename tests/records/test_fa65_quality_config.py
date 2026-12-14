@@ -263,19 +263,14 @@ class ControlOutputRegression(unittest.TestCase):
         # runs. Collect it here, on the real stderr, so this capture holds only
         # the controls' own output; the second collect, inside the capture,
         # makes any resource the controls themselves leak fail this test.
-        # tools/ci_affected.py writes a finalizer's ResourceWarning to its own
-        # log, not to this capture, so the leak is read where Python reports it.
         gc.collect()
-        in_finalizers = []
-        with redirect_stdout(stdout), redirect_stderr(stderr), \
-                mock.patch.object(sys, "unraisablehook", in_finalizers.append):
+        with redirect_stdout(stdout), redirect_stderr(stderr):
             result = unittest.TextTestRunner(stream=report, verbosity=2).run(suite)
             gc.collect()
         self.assertTrue(result.wasSuccessful(), report.getvalue())
         self.assertEqual(result.testsRun, 2, report.getvalue())
         self.assertEqual(stdout.getvalue(), "")
         self.assertEqual(stderr.getvalue(), "")
-        self.assertEqual([repr(error.exc_value) for error in in_finalizers], [])
 
     def test_unexpected_inner_result_fails_outer_process_with_diagnostics(self):
         # Use a real script/process, not an inline interpreter or a mock exit.

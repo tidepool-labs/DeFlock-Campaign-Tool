@@ -157,11 +157,12 @@ class TimedResult(unittest.TextTestResult):
 
     def startTest(self, test):
         self._start = time.perf_counter()
-        RUNNING[0] = test.id()
+        RUNNING[0] = INSIDE[0] = test.id()
         super().startTest(test)
 
     def stopTest(self, test):
         super().stopTest(test)
+        INSIDE[0] = None
         module = type(test).__module__
         self.seconds[module] = self.seconds.get(module, 0.0) + time.perf_counter() - self._start
 
@@ -170,6 +171,17 @@ RUNNING = ['(no test yet)']  # id of the last test TimedResult started, for fina
 # Python 3.13 added this warning. PR runs use 3.12 and cannot show it, so failing on it would turn main red for a leak
 # no PR check can see. It stays printed.
 MAIN_ONLY_LEAK = 'unclosed database in <sqlite3.Connection'
+INSIDE = [None]  # the same id as RUNNING, but only between that test's startTest and stopTest
+OPENED = {}  # id() of a sqlite connection -> INSIDE[0] when it was opened; an id is unique while its object lives
+HOOKED = []
+
+
+def note_connection(event, args, opened=OPENED, inside=INSIDE, key=id):
+    """Audit hook: every sqlite connection made in this process, however it is made (sqlite3.connect, a patched or
+    saved connect, the class itself). Its names are bound here because it still runs while the interpreter shuts down.
+    """
+    if event == 'sqlite3.connect/handle':
+        opened[key(args[0])] = inside[0]
 
 
 @contextlib.contextmanager
@@ -186,12 +198,20 @@ def finalizer_leaks():
     For the same reason such a warning is written to the stream that was sys.stderr when the block began (the run's
     log), not to the one in place when the collector ran: a test that captures stderr would get the text of an earlier
     test's leak in its capture and fail in its place. Any other exception in a finalizer is printed as before.
+    One warning goes to the log only for another test's connection: MAIN_ONLY_LEAK is not counted, so a test's stderr
+    capture is the only thing that can fail on it. note_connection records the test inside whose run a connection
+    was opened. A connection opened inside another test's run goes to the log. One the running test opened, one
+    opened outside any test (import, a class or module fixture) and one opened before the first block are printed
+    where Python prints them, so a test that captures stderr around its own leak still fails.
     """
-    found, previous, was, log = [], sys.unraisablehook, RUNNING[0], sys.stderr
+    found, previous, was, log = [], sys.unraisablehook, (RUNNING[0], INSIDE[0]), sys.stderr
     # A selector test can run a shard inside this interpreter: its block counts its own leaks and the outer one does
     # not. The outer block is the CI run itself, this file started as a script, so another module object than the one
     # the test imported: the printer travels on the hook, where both copies find it.
     show = getattr(previous, 'finalizer_leaks_printer', previous)
+    if not HOOKED:  # an audit hook cannot be removed; outside a block it only keeps its notes
+        sys.addaudithook(note_connection)
+        HOOKED.append(True)
 
     def hook(unraisable):
         if not isinstance(unraisable.exc_value, ResourceWarning):
@@ -199,6 +219,8 @@ def finalizer_leaks():
         if not str(unraisable.exc_value).startswith(MAIN_ONLY_LEAK):
             text = ' '.join(str(unraisable.exc_value).split())  # one line: it goes into a record and an ::error:: line
             found.append(f'ResourceWarning in a finalizer while {RUNNING[0]} ran: {text}'[:240])
+        elif OPENED.pop(id(unraisable.object), None) in (None, INSIDE[0]):
+            return show(unraisable)
         # Python's own wording, without putting sys.stderr aside for it: another thread may be writing there.
         where = '' if unraisable.object is None else f' {unraisable.object!r}'
         lines = traceback.format_exception(unraisable.exc_type, unraisable.exc_value, unraisable.exc_traceback)
@@ -211,7 +233,7 @@ def finalizer_leaks():
         yield found
         gc.collect()
     finally:
-        sys.unraisablehook, RUNNING[0] = previous, was
+        sys.unraisablehook, (RUNNING[0], INSIDE[0]) = previous, was
 
 
 def slowest(seconds, limit=10):
