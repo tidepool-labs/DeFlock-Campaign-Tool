@@ -323,9 +323,10 @@ step_resources() {
   sed -e "s/<D1_DATABASE_ID>/$DB_ID/" -e "s/<KV_NAMESPACE_ID>/$KV_ID/" "$WS/wrangler.deploy.example.jsonc" > "$WS/$CFG"
   chmod 600 "$WS/$CFG"
   ! grep -Eq '<(D1_DATABASE_ID|KV_NAMESPACE_ID)>' "$WS/$CFG" || die "the deploy config still has a placeholder."
-  [ "$(grep -c 'upload_source_maps' "$WS/$CFG")" -eq 1 ] \
-    && grep -Eq '^[[:space:]]*"upload_source_maps":[[:space:]]*false,?[[:space:]]*$' "$WS/$CFG" \
-    || die "the deploy config does not turn off source-map upload (exactly one upload_source_maps: false)."
+  if [ "$(grep -c 'upload_source_maps' "$WS/$CFG")" -ne 1 ] \
+    || ! grep -Eq '^[[:space:]]*"upload_source_maps":[[:space:]]*false,?[[:space:]]*$' "$WS/$CFG"; then
+    die "the deploy config does not turn off source-map upload (exactly one upload_source_maps: false)."
+  fi
   [ -z "$(git -C "$REPO" status --porcelain)" ] || die "the working tree is no longer clean after writing the config."
   say "Wrote workers/workspace/$CFG (private, git-ignored)."
   kv_put db_id "$DB_ID"; kv_put kv_id "$KV_ID"
