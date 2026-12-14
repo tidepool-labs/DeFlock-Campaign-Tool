@@ -55,9 +55,23 @@ def _pattern(entry):
 
 
 def misnamed(page, key, body):
-    """Vendors the letter names that our records do not show for the office, including an office with none."""
-    recorded = {e["vendor"] for e in page.get("vendors", {}).get(key, ())}
-    return sorted(m.group(0) for vendor, rx in KNOWN.items() if vendor not in recorded and (m := rx.search(body)))
+    """Vendors the letter names that our records do not show for the office, including an office with none.
+
+    A name recorded only for another office counts too, unless that mention is part of this office's own name.
+    """
+    vendors = page.get("vendors", {})
+    own = vendors.get(key, ())
+    recorded = {e["vendor"] for e in own}
+    wrong = {m.group(0) for vendor, rx in KNOWN.items() if vendor not in recorded and (m := rx.search(body))}
+    mine = [m.span() for e in own if e["vendor"] != "unknown" for m in _pattern(e).finditer(body)]
+    for office, entries in vendors.items():
+        for e in entries:
+            if office != key and e["vendor"] == "other":
+                m = next((m for m in _pattern(e).finditer(body)
+                          if not any(s < m.end() and m.start() < t for s, t in mine)), None)
+                if m:
+                    wrong.add(m.group(0))
+    return sorted(wrong)
 
 
 def shown(entries):

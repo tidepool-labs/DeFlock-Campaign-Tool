@@ -202,6 +202,46 @@ class Review(unittest.TestCase):
         exported = {"city": dict(messages=[]), "park": dict(messages=[])}
         self.assertEqual(camera_vendor.problems(dict(strategy=page, agencies=exported), "city", body), [])
 
+    def test_another_offices_recorded_vendor_name_is_a_wrong_vendor(self):
+        from campaign_tool.records import camera_vendor, draft_import
+        from tests.records.test_draft_import import document
+        own = "- [VENDOR] `city` other | Genetec AutoVu | F1 p.1\n"
+        page = STRATEGY + own + "- [VENDOR] `park` other | Rekor | F1 p.1\n- [VENDOR] `park` other | Genetec | F1 p.1\n"
+        system = BODY.replace("district notebooks", "the %s license plate reader cameras")
+        self.path.write_text(page)
+        self.data = gate.drafting_data(self.project)
+        # The office's own name contains another office's name. Only a separate mention counts.
+        self.assertEqual(camera_vendor.misnamed(self.data["strategy"], "city", system % "Genetec AutoVu"), [])
+        self.assertEqual(camera_vendor.misnamed(self.data["strategy"], "city", system % "Genetec AutoVu and Rekor"),
+                         ["Rekor"])
+        self.assertEqual(camera_vendor.misnamed(self.data["strategy"], "park", system % "Genetec AutoVu"), [])
+        self.assertFalse(gate.automatic(self.data, "city", "1. The Genetec AutoVu and Rekor retention schedule."))
+        self.row["body"] = system % "Genetec AutoVu and Rekor"
+        self.make_receipt()
+        review = gate.check(self.data, self.row, self.receipt, self.now)
+        self.assertEqual((review["verdict"], review["vendor"]), ("FIX", [
+            "The letter names Rekor, but our records show Genetec AutoVu for this office."]))
+        # Import refuses the wrong name and queues the recorded one.
+        path = self.project / "draft.json"
+        doc = dict(document(), agency_id="city", citations=[*document()["citations"], claim("city#retention")])
+        for vendor, action in (("Genetec AutoVu", "would_queue"), ("Genetec AutoVu or Rekor", None)):
+            fixture.write(path, dict(doc, body=doc["body"] + "\nFor the %s system." % vendor))
+            with self.subTest(vendor=vendor):
+                if action:
+                    self.assertEqual(draft_import.import_draft(self.project, path)["action"], action)
+                else:
+                    with self.assertRaisesRegex(aq.ApprovalQueueError, "vendor_mismatch"):
+                        draft_import.import_draft(self.project, path)
+        # A pinned export has names without sources and still rechecks the exact letter.
+        for vendor, ok in (("Genetec AutoVu", True), ("Genetec AutoVu and Rekor", False)):
+            self.row = aq.add_draft(self.project, item_id="vendor-" + str(ok), agency_id="city", request_id="A",
+                                    kind=aq.CORRESPONDENCE, source_run_id="example-run", body=system % vendor,
+                                    evidence={})
+            self.make_receipt()
+            self.file()
+            with self.subTest(vendor=vendor):
+                self.assertEqual(gate.eligible(ledger.model(self.project), self.row), ok)
+
     def test_independence_and_exact_binding(self):
         self.assertEqual(self.outcome(), "SEND")
         for field, value in (("family", " X "), ("model", "One"), ("agent", "d"), ("model", "unknown")):

@@ -108,7 +108,8 @@ uses, and held record locators joined by ` + `. An office that changed
 systems gets one line per vendor, and a letter may name any of them. If the records do not show
 the vendor, write ``- [VENDOR] `office` unknown | - | NO RECORDS`` as its only line.
 A letter that describes the cameras or their data must name the recorded
-vendor. Naming any other vendor, such as Flock for a Vigilant office, needs
+vendor. Naming any other vendor, such as Flock for a Vigilant office or a name
+recorded only for another office, needs
 changes and stops `draft-import` with `vendor_mismatch`. Without a valid line
 for the office, a letter that describes the system cannot clear.
 
