@@ -52,8 +52,7 @@ button:disabled{background:var(--paper);color:var(--muted);cursor:not-allowed}
 :focus-visible{outline:3px solid var(--coral)}
 details>summary{cursor:pointer;font-weight:650}
 """
-# Home and Agency are the two task views. Keep the rest of the console's shell
-# unchanged while these views are evaluated. No fonts, scripts or remote icons.
+# The console's one shell: every page gets this header and bar (layout.shell included). No fonts, scripts or remote icons.
 TASK_STYLE = """
 body>header{padding:.55rem 1rem}body>header::before{content:none}
 body>header .notice{color:var(--cream);font-size:.7rem;letter-spacing:.015em;text-align:center}
