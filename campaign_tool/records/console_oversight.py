@@ -180,7 +180,8 @@ def stuck_requests(model):
             continue
         idle = model["now"] - datetime.combine(max(days), datetime.min.time(), tzinfo=timezone.utc)
         if idle > timedelta(hours=STUCK_HOURS):
-            out.append({"agency": r.get("agency") or r.get("agency_key"), "request_id": r.get("request_id"),
+            out.append({"agency": r.get("agency") or r.get("agency_key"), "agency_key": r.get("agency_key"),
+                        "request_id": r.get("request_id"),
                         "stage": r.get("stage"), "idle_days": idle.days, "owner": r["next_action"]["owner"],
                         "action": r["next_action"].get("action")})
     return sorted(out, key=lambda x: (-x["idle_days"], x["agency"] or "", x["request_id"] or ""))
@@ -231,8 +232,17 @@ def pending_approvals(model):
     return sorted(out, key=lambda x: (-(x["age_hours"] if x["age_hours"] is not None else -1), x["id"]))
 
 
+def approvable_ids(model):
+    """The pending letters the Approve page itself opens: ready mail it would show (its /approve?id= is a 404 for
+    any other pending item, such as a non-mail item or a letter whose approval is unverified or being applied)."""
+    from .console_page_approve import _awaiting
+    ready = model["queue"].get("ready_mail", ())
+    return {row["id"] for row in (model["queue"].get("rows") or []) if _awaiting(row) and row["id"] in ready}
+
+
 def g_decisions(model):
-    return [{"agency": r.get("agency") or r.get("agency_key"), "request_id": r.get("request_id"),
+    return [{"agency": r.get("agency") or r.get("agency_key"), "agency_key": r.get("agency_key"),
+             "request_id": r.get("request_id"),
              "action": r["next_action"].get("action")}
             for r in cb._requests(model) if r["next_action"].get("owner") == "G" and not r.get("closed")]
 
@@ -266,68 +276,191 @@ def _ago(hours):
     return "unknown" if hours is None else ("%d h" % hours if hours < 48 else "%d days" % (hours // 24))
 
 
-def render_oversight(model):
-    out = _head("Project oversight", model)
-    out.append("<h2>Now</h2>")
-    runs = model["runs"]
-    if runs["state"] != "ok":
-        out.append("<p>Runs: unavailable.</p>")
-    else:
+OVERSIGHT_PURPOSE = "Everything that is late, stuck or waiting for you, across all agencies. Tap a row to see it."
+OVERSIGHT_STYLE = """
+.lines{padding-left:1.1rem}.lines li{margin:.5rem 0}.fold>summary{font-weight:600;padding:.6rem 0}
+.tech{font-size:.9rem;color:var(--muted)}
+"""
+SOURCE_NAMES = {"runs": "the update history", "health": "system health", "queue": "the approval list"}
+RUN_WORDS = {"ok": "worked", "warn": "worked, with warnings", "fail": "failed"}
+SWITCH_WORDS = {"OFF": "Automatic posting is off.", "ON": "Automatic posting is on.",
+                "KILLED": "Automatic posting is stopped for good."}
+
+
+def _n(count, one, many):
+    return "%d %s" % (count, one if count == 1 else many)
+
+
+def _waited(hours):
+    if hours is None:
+        return "waiting time not known"
+    if hours < 1:
+        return "waiting less than an hour"
+    return "waiting %s" % (_n(hours, "hour", "hours") if hours < 48 else _n(hours // 24, "day", "days"))
+
+
+def _pacific(moment):
+    from .console_page_runs import ZONE, when
+    return when(moment.astimezone(ZONE))
+
+
+def _agency_link(key, name):
+    shown = name or console_layout.words(key) or "Agency not known"
+    if not key:
+        return esc(shown)
+    return '<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(key, safe="")), esc(shown))
+
+
+def _fold(title, count, items, empty, *, opened=False):
+    """A folded list whose heading gives the count first; an empty list says so in one sentence."""
+    body = '<ul class="lines">%s</ul>' % "".join("<li>%s</li>" % i for i in items) if items else "<p>%s</p>" % esc(empty)
+    return '<details class="fold"%s><summary>%s</summary>%s</details>' % (
+        " open" if opened and items else "", esc("%s: %s" % (title, count)), body)
+
+
+def _expiry(link):
+    day = cb._day(link["expiry"])
+    shown = "%s %d" % (day.strftime("%b"), day.day) if day else "on a date not known"
+    left = "today" if link["days"] == 0 else "in " + _n(link["days"], "day", "days")
+    names = ", ".join(console_layout.words(a) for a in link["agencies"]) or "no agency recorded"
+    return esc("%s (%s): the download link expires %s, %s." % (link["host"] or "Unknown site", names, shown, left))
+
+
+def _oversight_task(approvals, late, waiting, complete):
+    if approvals:
+        head, button = "%s for your approval" % _n(approvals, "letter waits", "letters wait"), ("Approve letters", "/approve")
+    elif late:
+        head, button = "%s past due" % _n(late, "request is", "requests are"), ("See past-due requests",
+                                                                                 "/board?filter=overdue")
+    elif waiting:
+        head, button = "%s on you" % _n(waiting, "request waits", "requests wait"), ("See requests waiting on you",
+                                                                                     "/board?filter=ours")
+    elif complete:
+        return '<section class="task"><h2>Nothing needs you</h2><p>Nothing is late or waiting for you.</p></section>'
+    else:  # an unread list may hold work: never a heading that reads as all clear
+        return ('<section class="task"><h2>Could not check everything</h2><p>Nothing found, but some information '
+                'could not be loaded, so this may be incomplete.</p></section>')
+    return '<section class="task"><h2>%s</h2><a class="task-primary" href="%s">%s</a></section>' % (
+        esc(head), esc(button[1]), esc(button[0]))
+
+
+def _oversight_tech(model, runs, health, latest):
+    """The old tables, kept for debugging behind Technical details."""
+    out = []
+    for key, src in sources(model).items():
+        if src["state"] != "ok":
+            out.append("<p>%s: unavailable (%s). %s</p>" % (esc(key), esc(src.get("code")), esc(console_layout.reason(src.get("code")))))
+    if runs["state"] == "ok":
         out.append(_table("Runs in the last %d hours" % RUN_WINDOW_HOURS, ("Run", "Finished (UTC)", "Trigger", "Status",
                                                                          "Items in", "Items processed"),
                           [(x["run_id"], x["finished"].strftime("%Y-%m-%d %H:%M"), x["trigger"], x["status"],
                             x["items_in"], x["items_processed"]) for x in runs["runs"]]))
-    health = model["health"]
     if health["state"] == "ok":
-        rep = health["report"]
-        out.append('<p role="status">Arrivals waiting: %s%s.</p>' % (
-            esc(rep.get("waiting")), esc("; oldest %s min" % rep["oldest_waiting_minutes"]
-                                         if rep.get("oldest_waiting_minutes") is not None else "")))
-    out.append("<h2>Stuck</h2>")
-    if health["state"] == "ok":
-        out.append('<p role="status">%s</p>' % esc(health["line"]))
-        bad = [c for c in health["report"]["checks"] if c["state"] != "ok"]
-        if bad:
-            out.append("<ul>%s</ul>" % "".join("<li>%s: %s (%s)</li>" % (esc(c["check"]), esc(c["reason_code"]), esc(c["state"]))
-                                                for c in bad))
-    else:
-        out.append("<p>Pipeline health: unavailable.</p>")
-    latest = runs.get("latest") if runs["state"] == "ok" else None
-    out.append('<p>PRESERVE_PENDING documents (read only; the coordinator owns them) in the latest run: %s. '
-               '<a href="/holds">Holds</a></p>' % (
-        esc("unknown" if not latest or latest["preserve_pending"] is None else latest["preserve_pending"])))
+        out.append("<p>%s</p>" % esc(health["line"]))
+        out.append("<ul>%s</ul>" % "".join("<li>%s: %s (%s)</li>" % (esc(c["check"]), esc(c["reason_code"]), esc(c["state"]))
+                                            for c in health["report"]["checks"] if c["state"] != "ok"))
+    out.append("<p>PRESERVE_PENDING documents in the latest run: %s.</p>" % esc(
+        "unknown" if not latest or latest["preserve_pending"] is None else latest["preserve_pending"]))
     if model["timeline"]["state"] == "ok":
-        out.append(_table("Overdue requests (labelled arithmetic, not a legal finding)", ("Agency", "Request", "Overdue", "Owner"),
-                          [(r["agency"], r["request_id"], "; ".join(r["overdue"]), r["owner"]) for r in overdue_requests(model)]))
-        out.append(_table("Open requests idle for more than %d hours with the ball in our court" % STUCK_HOURS,
-                          ("Agency", "Request", "Stage", "Days idle", "Owner", "Next action"),
+        out.append(_table("Idle requests", ("Agency", "Request", "Stage", "Days idle", "Owner", "Next action"),
                           [(s["agency"], s["request_id"], s["stage"], s["idle_days"], s["owner"], s["action"])
                            for s in stuck_requests(model)]))
-    else:
-        out.append("<p>Overdue and idle requests: unavailable without a timeline.</p>")
-    if model["links"]["state"] == "ok":
-        out.append(_table("Release links expiring within %d days (not fetched)" % EXPIRING_DAYS, ("Host", "Agencies", "Expires", "Days left"),
-                          [(x["host"], ", ".join(x["agencies"]), x["expiry"], x["days"]) for x in expiring_links(model)]))
-    out.append("<h2>Needs G</h2>")
     if model["queue"]["state"] == "ok":
-        out.append(_table("Pending approvals, oldest first", ("Draft", "Kind", "Agency", "Request", "Waiting"),
+        out.append(_table("Pending approvals", ("Draft", "Kind", "Agency", "Request", "Waiting"),
                           [(p["id"][:12], p["kind"], p["agency"], p["request"], _ago(p["age_hours"]))
-                           for p in pending_approvals(model)]) + '<p><a href="/next-steps">Open the approval queue</a></p>')
-    if model["timeline"]["state"] == "ok":
-        out.append(_table("Open G decisions from the timeline", ("Agency", "Request", "Decision needed"),
-                          [(d["agency"], d["request_id"], d["action"]) for d in g_decisions(model)]))
-    if model["links"]["state"] == "ok":
-        out.append(_table("Portals with release links (a login may be needed; nothing is fetched)", ("Host", "Platform", "Agencies"),
-                          [(p["host"], p["platform"], ", ".join(p["agencies"])) for p in portal_logins(model)]))
-    pub = model["public"]
+                           for p in pending_approvals(model)]))
+    return '<details class="tech"><summary>Technical details</summary>%s</details>' % "".join(out)
+
+
+def render_oversight(model):
+    """What needs attention, in plain words (AGE-3184): one task box with the one main button, then folded lists
+    whose headings give their counts. Request ids, run ids, stage and reason codes sit under Technical details.
+    A source that cannot be read is named and its counts read "not known", never zero."""
+    from .console_home import PLAIN_KINDS
+    runs, health, queue, pub = model["runs"], model["health"], model["queue"], model["public"]
+    timeline_ok, links_ok = model["timeline"]["state"] == "ok", model["links"]["state"] == "ok"
+    missing = [SOURCE_NAMES.get(k) or console_layout.plain([k])[0] for k, s in sources(model).items() if s["state"] != "ok"]
+    pending = pending_approvals(model) if queue["state"] == "ok" else []
+    approvable = approvable_ids(model) if queue["state"] == "ok" else set()
+    letters = [p for p in pending if p["id"] in approvable]
+    others = len(pending) - len(letters)
+    late = overdue_requests(model) if timeline_ok else []
+    decisions = g_decisions(model) if timeline_ok else []
+    stuck = stuck_requests(model) if timeline_ok else []
+    expiring = expiring_links(model) if links_ok else []
+    latest = runs.get("latest") if runs["state"] == "ok" else None
+    out = [console_layout.start("What needs attention", page_style=OVERSIGHT_STYLE, task=True),
+           "<h1>What needs attention</h1>", '<p class="purpose">%s</p>' % esc(OVERSIGHT_PURPOSE),
+           console_layout.sources_banner(missing),
+           _oversight_task(len(letters), len(late), len(decisions), queue["state"] == "ok" and timeline_ok)]
+
+    def unknown(ok, items, title, empty, why, opened=False):
+        if not ok:
+            return _fold(title, "not known", [], why)
+        return _fold(title, len(items), items, empty, opened=opened)
+
+    timeline_why = "Not known: the request timeline could not be read."
+    letter_fold = unknown(queue["state"] == "ok", ['<a href="/approve?id=%s">%s</a>: %s, %s.' % (
+        esc(urllib.parse.quote(p["id"], safe="")), esc(p["agency"] or "Agency not known"),
+        esc((PLAIN_KINDS.get(p["kind"]) or "a letter").lower()), esc(_waited(p["age_hours"]))) for p in letters],
+        "Letters to approve", "No letters wait for your approval.",
+        "Not known: the approval list could not be read.", opened=True)
+    if others:  # pending, but not something the Approve page can open: say so and where to see them
+        letter_fold = letter_fold.replace("</details>", '<p>%s <a href="/drafts?state=pending">See the drafts not '
+                                          'decided</a></p></details>' % esc(
+                                              "%s also waiting, but not ready to approve here yet." % _n(
+                                                  others, "other draft is", "other drafts are")))
+    out.append(letter_fold)
+    out.append(unknown(timeline_ok, ["%s: %s" % (_agency_link(d["agency_key"], d["agency"]),
+                                                 esc(cb.plain_step(d["action"], "G"))) for d in decisions],
+                       "Requests waiting on you", "No request waits on you.", timeline_why))
+    out.append(unknown(timeline_ok, ["%s %s" % (esc(cb._late_text(r)), _agency_link(r["agency_key"], "Open " + cb._name(r)))
+                                     for r in late],
+                       "Past due", "Nothing is past due.", timeline_why))
+    out.append(unknown(timeline_ok, ["%s: nothing new for %s. Next: %s" % (
+        _agency_link(s["agency_key"], s["agency"]), esc(_n(s["idle_days"], "day", "days")),
+        esc(cb.plain_step(s["action"], s["owner"]))) for s in stuck],
+        "Stuck on our side for %d days or more" % (STUCK_HOURS // 24), "Nothing is stuck with us.", timeline_why))
+    out.append(unknown(links_ok, [_expiry(x) for x in expiring],
+                       "Download links that expire within %d days" % EXPIRING_DAYS, "No download link expires soon.",
+                       "Not known: the list of download links could not be read."))
+    system = []
+    if runs["state"] == "ok":
+        recent = runs["runs"]
+        system.append(esc("%s in the last %d hours." % (_n(len(recent), "update", "updates"), RUN_WINDOW_HOURS)) + (
+            esc(" The newest finished %s and %s." % (_pacific(recent[0]["finished"]),
+                                                    RUN_WORDS.get(recent[0]["status"], "ended"))) if recent else ""))
+    else:
+        system.append(esc("Updates: not known. The update history could not be read."))
+    if health["state"] == "ok":
+        bad = sum(1 for c in health["report"]["checks"] if c["state"] != "ok")
+        waiting = health["report"].get("waiting")
+        system.append(esc("%s need a look." % _n(bad, "check", "checks") if bad else "All checks are fine.")
+                      + ' <a href="/health">See System health</a>')
+        if waiting is not None:
+            system.append(esc("%s waiting to be read." % _n(waiting, "new arrival", "new arrivals")))
+    else:
+        system.append(esc("System health: not known.") + ' <a href="/health">See System health</a>')
+    held = None if not latest else latest["preserve_pending"]
+    system.append(esc("Documents on hold: not known." if held is None else "%s on hold." % _n(held, "document is", "documents are"))
+                  + ' <a href="/holds">See documents on hold</a>')
     if pub["state"] == "ok":
         holding = lines_in(model, "holding")
-        out.append('<p role="status">Auto-post switch: <strong>%s</strong>. Lines holding: %d. <a href="/public-updates">Public updates and kill switch</a></p>' % (
-            esc(pub["switch"]), len(holding)))
-        out.append(_table("Public-update hold queue", ("Line", "Agency", "Text", "Hold ends (UTC)"),
-                          [(r["id"], r["agency_key"], r["text"],
-                            datetime.fromtimestamp(r["hold_until"], timezone.utc).strftime("%Y-%m-%d %H:%M")) for r in holding]))
-    return "\n".join(out + ["</main></body></html>"]) + "\n"
+        system.append(esc("%s %s waiting to post." % (SWITCH_WORDS.get(pub["switch"], "Automatic posting: not known."),
+                                                    _n(len(holding), "update is", "updates are")))
+                      + ' <a href="/public-updates">See public updates</a>')
+    else:
+        system.append(esc("Public updates: not known.") + ' <a href="/public-updates">See public updates</a>')
+    out.append('<details class="fold"><summary>How the system is doing</summary><ul class="lines">%s</ul></details>'
+               % "".join("<li>%s</li>" % s for s in system))
+    if links_ok:
+        out.append(_fold("Portals with download links (you may need to sign in)", len(portal_logins(model)), [
+            esc("%s: %s" % (p["host"] or "Unknown site", ", ".join(console_layout.words(a) for a in p["agencies"])
+                            or "no agency recorded")) for p in portal_logins(model)], "None recorded."))
+    out.append(_oversight_tech(model, runs, health, latest))
+    out.append("<p>%s Nothing is fetched, sent or published from this page.</p>" % esc(
+        "Past due and stuck are counted from our own records, not a legal finding."))
+    return "\n".join(out + [console_layout.END]) + "\n"
 
 
 def _form(path, token, label, fields=()):

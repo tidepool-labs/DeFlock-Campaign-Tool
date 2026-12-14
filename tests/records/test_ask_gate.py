@@ -242,6 +242,43 @@ class Review(unittest.TestCase):
             with self.subTest(vendor=vendor):
                 self.assertEqual(gate.eligible(ledger.model(self.project), self.row), ok)
 
+    def test_a_vendor_outside_the_vocabulary_is_still_a_wrong_vendor(self):
+        from campaign_tool.records import camera_vendor
+        own = "- [VENDOR] `city` flock | Flock Safety | F1 p.1\n- [VENDOR] `park` other | Verkada | F1 p.2\n"
+        self.path.write_text(STRATEGY + own)
+        self.data = gate.drafting_data(self.project)
+        system = BODY.replace("district notebooks", "the %s license plate reader cameras")
+        # Second systems seen in public sources: vehicle and street cameras, and query access to LEARN or CLEAR.
+        for named, wrong in (("Flock Safety and Verkada", ["Verkada"]), ("Flock and Genetec AutoVu", ["Genetec AutoVu"]),
+                             ("Flock and Neology PIPS", ["Neology", "PIPS"]), ("Flock and ELSAG", ["ELSAG"]),
+                             ("Flock and OMNIQ or EPIC iO", ["EPIC iO", "OMNIQ"]),
+                             ("Flock and LEARN", ["LEARN"]), ("Flock and CLEAR LPR", ["CLEAR LPR"]),
+                             ("Flock Safety", []), ("Flock, which deputies learn to clear", [])):
+            with self.subTest(named=named):
+                self.assertEqual(camera_vendor.misnamed(self.data["strategy"], "city", system % named), wrong)
+                if wrong:
+                    self.assertFalse(gate.automatic(self.data, "city", system % named))
+        self.assertEqual(camera_vendor.misnamed(self.data["strategy"], "park", system % "Verkada"), [])
+        self.assertEqual(camera_vendor.problems(self.data, "city", system % "Flock Safety and Verkada"),
+                         ["The letter names Verkada, but our records show Flock Safety for this office."])
+        # An office with no vendor on record gets the same request to record one first.
+        none = dict(self.data, strategy=gate.strategy(STRATEGY))
+        self.assertEqual(camera_vendor.problems(none, "city", "1. The Verkada retention schedule."),
+                         ["Record this office’s plate-reader vendor and its source before the letter describes the system."])
+        # Import refuses the unlisted name and queues the recorded one.
+        from campaign_tool.records import draft_import
+        from tests.records.test_draft_import import document
+        path = self.project / "draft.json"
+        doc = dict(document(), agency_id="city", citations=[*document()["citations"], claim("city#retention")])
+        for vendor, action in (("Flock Safety", "would_queue"), ("Flock Safety and Genetec", None)):
+            fixture.write(path, dict(doc, body=doc["body"] + "\nFor the %s system." % vendor))
+            with self.subTest(vendor=vendor):
+                if action:
+                    self.assertEqual(draft_import.import_draft(self.project, path)["action"], action)
+                else:
+                    with self.assertRaisesRegex(aq.ApprovalQueueError, "vendor_mismatch"):
+                        draft_import.import_draft(self.project, path)
+
     def test_independence_and_exact_binding(self):
         self.assertEqual(self.outcome(), "SEND")
         for field, value in (("family", " X "), ("model", "One"), ("agent", "d"), ("model", "unknown")):
@@ -381,8 +418,14 @@ class Review(unittest.TestCase):
 
     def test_ambiguous_or_unaccounted_item_blocks(self):
         self.assertEqual(len(ledger.numbered("1. Please refer to item 7. Provide the related log.\n2. Calendar")), 2)
+        # A month-day date that ends a sentence is not an inline next item.
+        for value in ("5. Log\n6. The contract set identified on August 7. Please provide later amendments.",
+                      "1. Log\n2. Calendar from Dec 3. Plan", "1. Log\n2. Calendar since June 3) Plan"):
+            with self.subTest(value=value):
+                self.assertEqual(len(ledger.numbered(value)), 2)
         for value in ("1. Log\n1. Next", "1. Log\n3. Third", "1. First. 2. Next", "• 1. Item", "1. ",
-                      "1. First 2. Next", "1) First 2) Next", "1.First\n2.Second", "I. Log\nII. Amendment", "## 1. Plan"):
+                      "1. First 2. Next", "1) First 2) Next", "1.First\n2.Second", "I. Log\nII. Amendment", "## 1. Plan",
+                      "1. Log\n2. Calendar 3. Plan", "1. Log\n2. Calendar in 2026 3. Plan", "1. Log\n2. Mayor 3. Plan"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 ledger.numbered(value)
         self.row["body"] = BODY + "\n2. Inspection log"

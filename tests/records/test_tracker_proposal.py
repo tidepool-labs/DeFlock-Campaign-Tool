@@ -12,7 +12,10 @@ from campaign_tool.records import tracker_update_proposals as up
 from campaign_tool.records.cli import COMMANDS
 from campaign_tool.records.outcomes.register import read_tracker
 
-PROPOSED = Path(__file__).resolve().parents[2] / "data" / "slo-pilot" / "MASTER-REQUEST-TRACKER.proposed.csv"
+# Synthetic rows only (invented agencies, ids and dates). A real project's tracker or proposal never belongs in this
+# public repository; campaign_tool.records.public_scan refuses both file names.
+PROPOSED = Path(__file__).parent / "fixtures" / "tracker_proposal" / "proposed-tracker.csv"
+ROW_COUNT = 6
 
 
 class TrackerProposalTests(unittest.TestCase):
@@ -32,15 +35,15 @@ class TrackerProposalTests(unittest.TestCase):
             w.writerows(rows)
         return out
 
-    def test_shipped_proposal_is_clean_with_seventeen_rows(self):
+    def test_synthetic_proposal_is_clean(self):
         rows, problems = tp.check_proposal(PROPOSED)
         self.assertEqual(problems, [])
-        self.assertEqual(len(rows), 17)
+        self.assertEqual(len(rows), ROW_COUNT)
 
     def test_existing_register_reader_accepts_it(self):
         rows, gaps = read_tracker(PROPOSED)
         self.assertEqual(gaps, [])
-        self.assertEqual(len(rows), 17)
+        self.assertEqual(len(rows), ROW_COUNT)
         self.assertTrue(all(r["submitted_at"] and r["received_at"] for r in rows))
 
     def test_every_row_has_receipt_basis_and_source(self):
@@ -84,9 +87,27 @@ class TrackerProposalTests(unittest.TestCase):
         out = self.rewrite(lambda rows: rows[0].update({"source_message_ids": tp.NO_MAIL, "non_mail_sources": ""}))
         self.assertTrue(any(p.endswith(":no_mail_source_without_other_source") for p in tp.check_proposal(out)[1]))
 
+    def test_fixture_keeps_every_shape_the_checker_reads(self):
+        # The fixture replaced a real 17-row file. If a later edit drops one of these shapes, the checker's
+        # handling of it would go untested without any test failing, so the shapes are pinned here.
+        rows, _ = tp.check_proposal(PROPOSED)
+        ids = [r["source_message_ids"] for r in rows]
+        items = " || ".join(r["asked_items"] for r in rows)
+        self.assertEqual({r["receipt_basis"] for r in rows}, set(tp.BASES))
+        self.assertEqual({r["status"] for r in rows}, set(tp.STATUSES))
+        self.assertIn(tp.NO_MAIL, ids)
+        self.assertTrue(any(".." in i for i in ids) and any(";" in i for i in ids) and "Sent:33" in ids)
+        self.assertEqual({f for i in ids for f, _ in tp.expand_ids(i)[0]}, {"INBOX", "Sent"})
+        for marker in ("[T1]", "[T2]", "[T3]", "[T?]", "unnumbered [T?]"):
+            self.assertIn(marker, items)
+        self.assertTrue(any(r["submitted_at"] != r["agency received date"] for r in rows))
+        self.assertTrue(any(not r["non_mail_sources"] for r in rows) and any(not r["related_refs"] for r in rows))
+        self.assertTrue(any("," in r["asked_items"] for r in rows))  # quoted cells
+        self.assertEqual(len(rows[0]), 18)  # four columns beyond the required fourteen
+
     def test_cli_exit_codes(self):
-        self.assertEqual(tp.main([str(PROPOSED), "--expect-rows", "17"]), 0)
-        self.assertEqual(tp.main([str(PROPOSED), "--expect-rows", "16"]), 1)
+        self.assertEqual(tp.main([str(PROPOSED), "--expect-rows", str(ROW_COUNT)]), 0)
+        self.assertEqual(tp.main([str(PROPOSED), "--expect-rows", str(ROW_COUNT - 1)]), 1)
 
 
 COLS = ["request_id", "agency", "scope", "submitted_at", "agency received date", "receipt_basis", "extension",
