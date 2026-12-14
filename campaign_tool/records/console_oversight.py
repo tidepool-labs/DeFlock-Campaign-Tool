@@ -576,6 +576,10 @@ def _public_task(pub, soon, waiting, packets, token):
         head, text, button = ("%s to post" % _n(len(waiting), "update waits", "updates wait"),
                               "Read each one. Sign an update to let it post, or stop it.",
                               ("Read the updates", "#line-%d" % waiting[0]))
+    elif packets is None:  # RETURN #2336: unread packets never read as nothing waiting
+        head, text, button = ("The update packets could not be read",
+                              "Some may be waiting for your signature. Check the update packets page.",
+                              ("Open update packets", "/packets"))
     elif packets:
         head, text, button = ("%s for your signature" % _n(len(packets), "update packet waits", "update packets wait"),
                               "They are signed on the update packets page.", ("Open update packets", "/packets"))

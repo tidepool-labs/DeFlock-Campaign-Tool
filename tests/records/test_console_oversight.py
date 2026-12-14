@@ -224,6 +224,23 @@ class ScreenF(Base):
         self.assertIn("Public updates journal: unavailable (journal_invalid)", page)  # the code, folded
         self.assertEqual(banned_words(page), [])
 
+    def test_unread_packets_with_an_empty_journal_never_read_as_nothing_waiting(self):
+        # RETURN #2336: a packet read failure became None and the task box said "Nothing needs you" while
+        # packets could be waiting for G; the warning only came at the end of the page.
+        def unreadable(now):
+            raise co.public_packets.PacketError("fixture-packets-error")
+        m = self.model()
+        m["source"] = mock.Mock(packets_pending=unreadable)
+        page = co.render_public(m, "tok")
+        self.assertIn("<h2>The update packets could not be read</h2><p>Some may be waiting for your signature.", page)
+        self.assertIn('class="task-primary" href="/packets">Open update packets</a>', page)
+        self.assertNotIn("Nothing needs you", page)
+        self.assertNotIn("No update is waiting to post", page)
+        self.assertIn("Update packets: not known. They could not be read.", page)
+        self.assertEqual(banned_words(page), [])
+        m["source"] = mock.Mock(packets_pending=lambda now: [])
+        self.assertIn("<h2>Nothing needs you</h2><p>No update is waiting to post.</p>", co.render_public(m, "tok"))
+
     def section(self, page, anchor):
         return page.split('id="%s">' % anchor, 1)[1].split("</section>\n", 1)[0].split("</details>\n", 1)[0]
 
