@@ -42,22 +42,52 @@ class _Stub:
 
 class ErrorPages(unittest.TestCase):
     def test_every_refusal_says_what_happened_and_how_to_go_back(self):
+        from tests.records.test_console_copy import banned_words
+
         for status in ap.REASONS:
             stub = _Stub()
             ap._Handler._fail(stub, status)
             body = stub.sent[0][1]
-            self.assertIn(ap.REASONS[status], body)
+            self.assertIn("<h1>%s</h1>" % ap.REASONS[status], body)
             self.assertIn(ap.DETAIL.get(status, ap.NOTHING), body)
             self.assertIn('href="/"', body)
+            self.assertEqual(banned_words(body), [], status)  # AGE-3184: system messages in plain words too
 
     def test_named_refusals_and_empty_dashboard_field_get_plain_detail(self):
-        for code in ("read_only_export", "export_unavailable", "journal_unavailable"):
+        # AGE-3184 (G 12-12): a refusal that passes its internal code (journal_unavailable, approve_edit_pending, a
+        # phone code or one added later) never shows that code as the page heading or in the words G reads; the code
+        # stays in a closed Technical details box for debugging. The believable bug: "<h1>journal_unavailable</h1>".
+        from tests.records.test_console_copy import banned_words, visible_text
+
+        for code in (*ap.TITLES, "read_only_export", "export_unavailable", "journal_unavailable", "brand_new_code"):
+            with self.subTest(code=code):
+                stub = _Stub()
+                ap._Handler._fail(stub, 503, code)
+                body = stub.sent[0][1]
+                self.assertIn("<h1>%s</h1>" % ap.TITLES.get(code, ap.REASONS[503]), body)
+                if code in ap.DETAIL:
+                    self.assertIn(ap.DETAIL[code].replace("'", "&#x27;"), body)
+                self.assertNotIn(code, visible_text(body))
+                self.assertIn('<summary>Technical details</summary><p>Code: %s</p>' % code, body)
+                self.assertEqual(banned_words(body), [])
+        stub = type("Refuser", (_Stub,), {"_fail": ap._Handler._fail})()
+        ap._Handler._approve_refused(stub, "approve_edit_pending")
+        self.assertEqual(stub.sent[0][0], 409)
+        self.assertIn("<h1>Your edit is still being applied</h1>", stub.sent[0][1])
+        self.assertEqual(banned_words(stub.sent[0][1]), [])
+        # Headings passed as words stay exactly as given, with no details box.
+        for heading in (ap.ACCESS_REFUSED, ap.SIGN_IN_UNCHECKED, "Saved, not yet confirmed",
+                        "Approved. The copy in Drafts is not confirmed yet", "Unknown agency"):
             stub = _Stub()
-            ap._Handler._fail(stub, 503, code)
-            self.assertIn(ap.DETAIL[code], stub.sent[0][1])
+            ap._Handler._fail(stub, 403, heading)
+            self.assertIn("<h1>%s</h1>" % heading, stub.sent[0][1])
+            self.assertNotIn("Technical details", stub.sent[0][1])
+            self.assertEqual(banned_words(stub.sent[0][1]), [], heading)
         stub = _Stub()
         ap._Handler._fail(stub, 400, detail="%s. %s" % (ap.EMPTY_FIELD["reject"], ap.NOTHING))
-        self.assertIn("Say why you are rejecting. Nothing was saved or decided.", stub.sent[0][1])
+        self.assertIn("Say why you are turning it down. Nothing was saved or decided.", stub.sent[0][1])
+        for detail in (ap.UNSYNCED_DETAIL, ap.PLACED_UNSYNCED_DETAIL, *ap.EMPTY_FIELD.values()):
+            self.assertEqual(banned_words("<p>%s</p>" % detail), [], detail)
 
 
 class HomeNeverReadsAllClear(unittest.TestCase):

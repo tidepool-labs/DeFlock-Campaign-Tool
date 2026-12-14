@@ -445,7 +445,7 @@ class PhoneJourney(Journal):
         self.phone.type_into(by_label("Why not?"), "   ")  # spaces pass the phone's own check, not the server's
         self.phone.tap(submit_of("/approvals/reject"), settle=True)
         self.assertEqual(self.entries(), before)
-        self.assertIn("Say why you are rejecting", self.phone.text())
+        self.assertIn("Say why you are turning it down", self.phone.text())
         self.fits("refused reject")
         self.phone.type_into(by_label("Why not?"), "Not our request: wrong agency")
         self.phone.tap(submit_of("/approvals/reject"), settle=True)

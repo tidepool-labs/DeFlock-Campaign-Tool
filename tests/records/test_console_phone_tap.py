@@ -214,11 +214,11 @@ class PhoneTap(Apply):
             ("stale revision", self.tap(self.pending_id, mine, revision="1"), 409, "Draft changed"),
             ("expired", self.tap(self.pending_id, self.envelope(self.pending_id, issued=now - 2 * 86400)), 409, "phone_expired"),
             ("future", self.tap(self.pending_id, self.envelope(self.pending_id, issued=now + 3600)), 409, "phone_expired"),
-            ("approved row", self.tap(self.approved_id, self.envelope(self.approved_id)), 409, "Conflict"),
-            ("bad envelope", self.tap(self.pending_id, mine.replace("nonce", "nonse")), 400, "Bad request"),
+            ("approved row", self.tap(self.approved_id, self.envelope(self.approved_id)), 409, "Not possible right now"),
+            ("bad envelope", self.tap(self.pending_id, mine.replace("nonce", "nonse")), 400, "Something was missing"),
             ("no assertion", self.decide(ROUTE, id=self.pending_id, expected_revision="0", envelope=mine,
-                                         authenticator_data="", client_data="", signature=""), 400, "Bad request"),
-            ("wrong csrf", self.tap(self.pending_id, mine, csrf_token="x" * 43), 403, "Refused"),
+                                         authenticator_data="", client_data="", signature=""), 400, "Something was missing"),
+            ("wrong csrf", self.tap(self.pending_id, mine, csrf_token="x" * 43), 403, "Not allowed"),
         )
         for name, (status, _, page), code, text in cases:
             self.assertEqual(status, code, name)

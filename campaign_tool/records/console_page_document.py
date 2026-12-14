@@ -312,7 +312,7 @@ def serve(handler):
         if key != "id" or not PREFIX.fullmatch(prefix):
             raise ValueError
     except ValueError:
-        handler._fail(400, "Use one 12-character lowercase hex document ID")
+        handler._fail(400, "That document link is not complete", "Open the document again from its list. Nothing was saved or decided.")
         return True
     options = handler.options
     try:
@@ -320,7 +320,7 @@ def serve(handler):
     except ValueError:
         model = None
     if model is None or "items" not in (model["received"].get("doc") or {}):
-        handler._fail(503, "Received documents unavailable for this run")
+        handler._fail(503, "The documents are not available right now")
         return True
     matches = {}
     for item in cd._items(model):
@@ -330,7 +330,7 @@ def serve(handler):
     if not matches:
         handler._fail(404, "Document not found")
     elif len(matches) > 1:
-        handler._fail(409, "This ID matches more than one document")
+        handler._fail(409, "That link matches more than one document", "Open the document again from its list. Nothing was saved or decided.")
     else:
         (digest, items), = matches.items()
         handler._send(200, _render(options, model, digest, items, handler.server.analysis_root))

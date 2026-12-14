@@ -119,7 +119,7 @@ def _render(prefix, page, row, omitted):
 def serve(handler):
     query = _query(handler.path)
     if query is None:
-        handler._fail(400, "Use one 12-character lowercase hex document and a page number")
+        handler._fail(400, "That page link is not complete", "Open the page again from its document. Nothing was saved or decided.")
         return True
     prefix, page = query
     options = handler.options
@@ -129,19 +129,19 @@ def serve(handler):
     except (ValueError, OSError, KeyError, AttributeError):
         model = received = None
     if not model or model.get("state") != "ok" or received is None or "items" not in (received["received"].get("doc") or {}):
-        handler._fail(503, "Cited pages unavailable for this run")
+        handler._fail(503, "The quoted pages are not available right now")
         return True
     digests = {r["original_sha256"] for r in model["pages"] + model["not_exported"]}
     digests |= {i["original_sha256"] for i in cd._items(received) if isinstance(i.get("original_sha256"), str)}
     matches = {d for d in digests if d.startswith(prefix)}
     if len(matches) > 1:
-        handler._fail(409, "This ID matches more than one document")
+        handler._fail(409, "That link matches more than one document", "Open the page again from its document. Nothing was saved or decided.")
         return True
     digest = next(iter(matches), None)
     row = next((r for r in model["pages"] if r["original_sha256"] == digest and r["page"] == page), None)
     skipped = next((r for r in model["not_exported"] if r["original_sha256"] == digest and r["page"] == page), None)
     if row is None and skipped is None:
-        handler._fail(404, "Page not found among the cited pages")
+        handler._fail(404, "That page is not one of the quoted pages")
     else:
         handler._send(200, _render(prefix, page, row, skipped and skipped["reason"]))
     return True
