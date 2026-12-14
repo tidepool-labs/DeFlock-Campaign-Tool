@@ -249,7 +249,10 @@ def build(sync, tables, catalog):
             kind = "sent" if folder == "Sent" else "received"
             _message(agencies[route["agency"]], route, f"{folder}:{uid}", kind, answers)
     for item in catalog.get("submissions", []):
-        _message(agencies[item["agency"]], item, item["cite"], "quoted" if item.get("quoted") is True else "submitted", answers)
+        quoted, restated = item.get("quoted", False), item.get("restated", False)
+        require(type(quoted) is bool and type(restated) is bool and not (quoted and restated))
+        kind = "quoted" if quoted else "restated" if restated else "submitted"
+        _message(agencies[item["agency"]], item, item["cite"], kind, answers)
     for key, agency in agencies.items():
         if missing[key]:
             agency["gaps"].append("Messages still to check for this office · %d" % missing[key])
@@ -346,6 +349,12 @@ def model(project, now=None):
         data = ask_gate.evaluated(project, now=now)
         if "strategy" in data:
             data["strategy"].pop("lessons", None)
+            for claims in data["strategy"].get("claims", {}).values():
+                for claim in claims.values():
+                    claim.pop("evidence", None)
+            for entries in data["strategy"].get("vendors", {}).values():
+                for vendor in entries:
+                    vendor.pop("evidence", None)
         for agency in data["agencies"].values():
             del agency["held"], agency["subjects"]
         return data
