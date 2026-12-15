@@ -181,6 +181,31 @@ class DecisionHistory(Journal):
         self.assertEqual(sum("Refused." in r for r in rows(page)), 5)  # the history still shows every refusal
         self.assertEqual(banned_words(page), [])
 
+    def test_a_decision_in_the_same_second_never_settles_a_refusal(self):
+        # AGE-3184 #2400 RETURN: times are kept to the second and an entry's id is a content hash, so a tie said
+        # nothing about which decision came later, yet the id decided it. Contract: only a decision recorded at a later
+        # second settles a refusal; a tie leaves it with G. Fails if an applied decision in the same second (older in
+        # the journal) hides the refusal, in either id order.
+        pairs, orders = [], set()
+        for n in range(1, 40):
+            target = "%064x" % n
+            done = self.record("edit_click_approve", 2, target)  # appended first: the older decision
+            refused = self.record("edit", 2, target)  # same second, appended after it
+            pairs.append((done, refused))
+            orders.add(done > refused)
+            if len(orders) == 2 and len(pairs) >= 2:
+                break
+        self.assertEqual(orders, {True, False})  # both id orders are covered
+        self.make_export(mutate=set_manifest(exported_at=CUTOFF, applied_journal_ids=[d for d, _ in pairs],
+                                             apply_outcomes={**{d: APPLIED for d, _ in pairs},
+                                                             **{r: refusal("STALE_REVISION") for _, r in pairs}}))
+        self.up()
+        page = self.get("/decisions")
+        (heading, text, _), = task(page)
+        self.assertEqual(heading, "Needs you")
+        self.assertTrue(text.startswith("%d decisions were not applied." % len(pairs)), text)
+        self.assertEqual(banned_words(page), [])
+
     def test_all_done_says_a_refusal_was_made_again(self):
         first, again = self.record("approve", 1), self.record("edit_click_approve", 2)
         self.make_export(mutate=set_manifest(exported_at=CUTOFF, applied_journal_ids=[again], apply_outcomes={

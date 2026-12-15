@@ -228,10 +228,10 @@ def serve(handler):
                                "Outcomes unavailable. No export is available for this request."))
     try:
         records = []
-        for entry in console_journal.read(directory):
+        for position, entry in enumerate(console_journal.read(directory)):  # oldest first: the append order
             if entry["source_project_id"] == pin.source_project_id:
                 at = _timestamp(entry.get("at"))
-                records.append((at, entry["entry_id"], at.astimezone(PACIFIC), entry))
+                records.append((at, position, entry["entry_id"], at.astimezone(PACIFIC), entry))
         records.sort(key=lambda record: record[:2], reverse=True)
     except (OSError, ValueError, KeyError, OverflowError, console_journal.JournalError, console_snapshot.SnapshotError):
         return send(503, _page('<section class="task"><h2>Not available</h2><p>Your recorded decisions could not be '
@@ -246,18 +246,21 @@ def serve(handler):
     if not records:
         return send(200, _page('<section class="task"><h2>Nothing yet</h2><p>You have not made any decisions here yet.'
                                '</p></section>', technical))
-    lines, html, done = [], [], set()
-    for at, ident, local, entry in records:  # newest first: `done` holds (item, action) a newer decision carried out
+    lines, html, done = [], [], {}
+    for at, _, ident, local, entry in records:
+        # newest first: `done` holds (item, action) -> the latest time a decision carried it out. Only a decision
+        # recorded at a later second settles a refusal: times are kept to the second, so a tie proves nothing.
         what, item, link, detail, kind = _item(entry)
         status = _status(at, cutoff, ident, evidence)
         if status == APPLIED and entry.get("kind") == console_journal.MODEL_LINK_KIND and entry["value"] == "LINK":
             what, status = MATCHED, "Matched automatically"
         target = entry.get("target_id") if isinstance(entry.get("target_id"), str) and entry.get("target_id") else None
         action = entry.get("action") if isinstance(entry.get("action"), str) else ""
-        redone = target is not None and any((target, a) in done for a in SATISFIED_BY.get(action, (action,)))
+        redone = target is not None and any(done.get((target, a), at) > at
+                                            for a in SATISFIED_BY.get(action, (action,)))
         lines.append((what, link, status, kind, status.startswith("Refused") and redone))
         if status == APPLIED and target is not None:
-            done.add((target, action))
+            done[(target, action)] = max(at, done.get((target, action), at))
         html.append(_line(local, what, item, status, detail))
     listed = '<ol class="decisions" role="list" aria-label="Decisions">%s</ol>' % "".join(html[:OPEN])
     if len(html) > OPEN:  # the live page listed 158 decisions open (AGE-3184 census 12-15): older ones wait folded
