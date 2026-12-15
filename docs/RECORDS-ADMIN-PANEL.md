@@ -125,7 +125,7 @@ words requires a new signature. An older tab receives 409; reload instead of
 retrying it. Opening, Back and Next do not save anything.
 
 In live mode the save updates the queue, never places or sends. In hosted journal
-mode it records an intent only: **Waiting for edit to apply** does not mean live
+mode it records an intent only: **Your edit is saved and still being applied** does not mean live
 approval is already cleared. Wait for real apply and a fresh live-derived export,
 reread the complete saved words and new payload, then sign with a currently trusted
 key and Approve again. Do not reuse the old signature, or sign the pre-edit export.
@@ -707,7 +707,7 @@ Approve is not Save: the server refuses unsaved words (`approve_unsaved_text`,
 CRLF/LF-only differences are normalized; other text differences must be saved
 and reviewed first. The live writer rechecks both preconditions under its lock.
 
-On a hosted export, **Waiting for edit to apply** replaces the signing payload
+On a hosted export, **Your edit is saved and still being applied** replaces the signing payload
 and approval button while any same-item edit awaits application anywhere in the
 journal history. A later action cannot hide it. Save does not recompute a payload,
 change project identity, or sign. Wait for live apply and a fresh live-derived
