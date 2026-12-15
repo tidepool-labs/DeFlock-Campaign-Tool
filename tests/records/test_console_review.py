@@ -170,6 +170,60 @@ class ReviewTests(ServerCase):
         self.assertIn("The text is now the same as the original.", page)
         self.assertNotIn("<strong>Removed:</strong>", page)
 
+    def test_what_changed_waits_in_one_closed_box_under_a_one_line_summary(self):
+        # AGE-3184 live census 12-15 06:45 (GET only): one draft's page showed every changed line open, 1,565 words
+        # between the editor and the approval. Contract: the "Changed N times. Last change by ..." line stays open;
+        # the change times and every removed and added line sit in one closed box whose line counts them; an empty
+        # line reads "(an empty line)", never a bare "Added:". Fails if a changed line is open, lost or miscounted,
+        # or the box is missing when the text went back to the original.
+        self.draft_row = self.draft(2, body="Hello\nold line\n")
+        aq.edit(self.project, self.draft_row["id"], "operator-1", "Hello\nnew line\n\nsecond new line\n")
+        page = self.get()[2]
+        section = page.split("<h2>Changes to this draft</h2>", 1)[1].split("<h2>", 1)[0]
+        opened = re.sub(r"<details.*?</details>", "", section, flags=re.S).strip()
+        self.assertRegex(opened, r"^<p>Changed once\. Last change by Operator 1 on [^<]*\.</p>$")
+        box = re.findall(r'<details class="changes-list"><summary>([^<]*)</summary>(.*?)</details>', section, re.S)
+        self.assertEqual([summary for summary, _ in box], ["See what changed: 1 line removed, 3 lines added"])
+        self.assertEqual(re.findall(r"<li><strong>(\w+):</strong> ([^<]*)</li>", box[0][1]), [
+            ("Removed", "old line"), ("Added", "new line"), ("Added", "(an empty line)"), ("Added", "second new line")])
+        self.assertIn("<li>Change 1: ", box[0][1])
+        self.assertEqual(banned_words(section), [])
+        # Back to the original: the page says so and the change times stay folded.
+        aq.edit(self.project, self.draft_row["id"], "operator-1", "Hello\nold line\n")
+        section = self.get()[2].split("<h2>Changes to this draft</h2>", 1)[1].split("<h2>", 1)[0]
+        self.assertIn("<p>Changed 2 times. ", section)
+        self.assertIn("<p>The text is now the same as the original.</p>", section)
+        self.assertEqual(re.findall(r'<details class="changes-list"><summary>([^<]*)</summary>', section),
+                         ["When it was changed"])
+        self.assertNotIn("<strong>Added:</strong>", section)
+
+    def test_a_change_too_long_to_list_never_reads_as_the_whole_change(self):
+        # Terra RETURN on #2408: the comparison is cut after 400 lines. Replacing 500 lines with 500 others cuts it
+        # inside the removals, so counting the listed lines would say "lines removed" with nothing added. Contract:
+        # no counts in the summary, which names it as only the start; an open line outside the box says the list is
+        # not whole and points at the full text. Fails if a count or the bare "See what changed:" summary comes back,
+        # or the warning sits only inside the closed box.
+        self.draft_row = self.draft(2, body="".join("old %d\n" % n for n in range(500)))
+        aq.edit(self.project, self.draft_row["id"], "operator-1", "".join("new %d\n" % n for n in range(500)))
+        history = aq.history(self.project, self.draft_row["id"])
+        self.assertTrue(history["diff_truncated"])
+        self.assertFalse(any(line.startswith("+new") for line in history["diff"]))  # the start holds no addition
+        section = self.get()[2].split("<h2>Changes to this draft</h2>", 1)[1].split("<h2>", 1)[0]
+        opened = re.sub(r"<details.*?</details>", "", section, flags=re.S)
+        self.assertIn('<p role="status">This change is too long to list in full. The Draft text box above shows the '
+                      'whole letter. Read it before you approve.</p>', opened)
+        self.assertEqual(re.findall(r'<details class="changes-list"><summary>([^<]*)</summary>', section),
+                         ["See the start of what changed"])
+        self.assertNotRegex(section, r"\d+ lines? (removed|added)")
+        self.assertIn("<li><strong>Removed:</strong> old 0</li>", section)
+        self.assertIn("<p>Only the first 400 lines of the comparison are listed.</p>", section)
+        self.assertEqual(banned_words(section), [])
+        # A short change keeps its counted summary and no warning.
+        aq.edit(self.project, self.draft_row["id"], "operator-1", "".join("old %d\n" % n for n in range(499)) + "x\n")
+        section = self.get()[2].split("<h2>Changes to this draft</h2>", 1)[1].split("<h2>", 1)[0]
+        self.assertIn("<summary>See what changed: 1 line removed, 1 line added</summary>", section)
+        self.assertNotIn("too long to list", section)
+
     def test_review_controls_and_changes_read_in_plain_words(self):
         # AGE-3184 copy check (G 12-12): what this page itself says around one draft - the draft count and links,
         # the envelope, the changes, why, the signing box and the turn-down form - has no internal term, code or

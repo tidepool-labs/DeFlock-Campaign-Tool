@@ -123,6 +123,18 @@ def _claim(ref, claim):
         FINDING_WORDS.get(claim["finding"], "not compared with our records yet").capitalize())))
 
 
+SHOWN = 5
+
+
+def _newest(items, many):
+    """The newest SHOWN items open, the rest in one closed box that says how many (AGE-3184 live census 12-15: 25
+    questions and 40 messages listed open on a letter's page, one row each, before the open questions)."""
+    if len(items) <= SHOWN + 1:  # a box for one more row saves nothing
+        return "".join(items)
+    return "".join(items[:SHOWN]) + '<details class="older"><summary>Show %d older %s</summary>%s</details>' % (
+        len(items) - SHOWN, many, "".join(items[SHOWN:]))
+
+
 def panel(data, key):
     agency = data["agencies"][key]
     asks, messages = agency["asks"], agency["messages"]
@@ -134,28 +146,32 @@ def panel(data, key):
     vendors = data.get("strategy", {}).get("vendors", {}).get(key)
     if vendors:
         out.append("<p>Plate-reader vendor in our records · %s</p>" % esc(
-            "Not shown" if vendors[0]["vendor"] == "unknown" else " · ".join(v["name"] for v in vendors)))
+            "Not known" if vendors[0]["vendor"] == "unknown" else " · ".join(v["name"] for v in vendors)))
     if asks and messages:
         out.append('<br><a href="#past-messages">%s</a>' % esc(_messages_link(messages)))
     out.append("<h3>Questions we asked · %d</h3>" % len(asks))
     if not asks:
         out.append("<p>No numbered questions in the available history.</p>")
     sources = {m["cite"]: SECONDARY[m["type"]] for m in messages if m["type"] in SECONDARY}
+    items = []
     for ask in reversed(asks):
         refs = " · ".join([ask["id"], *ask["refs"]])
         source = sources.get(ask["cite"])
         # The request and filing references are codes; they sit in a closed box for checking (AGE-3184).
-        out.append('<details><summary><strong>Item %s</strong> · %s<br><small>%s</small></summary>%s<p>%s</p>%s'
-                   '</details>' % (esc(ask["number"]), esc(STATUS.get(ask["status"], "Outcome unknown")),
-                                   esc(_day(ask["date"])), "<p>%s.</p>" % esc(source) if source else "", esc(ask["text"]),
-                                   _refs("Request %s · %s" % (ask["request"], refs))))
+        items.append('<details><summary><strong>Item %s</strong> · %s<br><small>%s</small></summary>%s<p>%s</p>%s'
+                     '</details>' % (esc(ask["number"]), esc(STATUS.get(ask["status"], "Outcome unknown")),
+                                     esc(_day(ask["date"])), "<p>%s.</p>" % esc(source) if source else "", esc(ask["text"]),
+                                     _refs("Request %s · %s" % (ask["request"], refs))))
+    out.append(_newest(items, "questions"))
     out.append('<h3 id="past-messages">Messages · %d</h3>' % len(messages))
     if not messages:
         out.append("<p>No messages in the available history.</p>")
+    items = []
     for msg in reversed(messages):
         label = sources.get(msg["cite"], "Sent" if msg["type"] == "sent context" else msg["type"].capitalize())
-        out.append('<details><summary>%s · %s</summary><p>%s</p>%s</details>' % (
+        items.append('<details><summary>%s · %s</summary><p>%s</p>%s</details>' % (
             esc(_day(msg["date"])), esc(label), esc(msg["text"]), _refs("Request %s · %s" % (msg["request"], msg["cite"]))))
+    out.append(_newest(items, "messages"))
     # Open questions repeat the letter's own items on Approve, so they sit folded with a count; " · internal only" is
     # gone (the page is private already; AGE-3184 live census 12-15).
     for group, label in (("questions", "Open questions"), ("holds", "Questions on hold")):
@@ -330,12 +346,19 @@ def serve(handler):
             return True
         out.append(panel(data, key))
     else:
-        out.append('<p>Choose an agency to see what we asked and how it replied.</p><ul class="ask-list">')
+        out.append('<p>Choose an agency to see what we asked and how it replied.</p>')
+        # AGE-3184 live census 12-15: 17 of 21 lines ended " · Incomplete", a word that did not say what was missing.
+        # A stale or failed mail check touches every office, so it is said once above the list; an office's own
+        # unchecked files or messages read "Not fully checked yet" on its line. Its page lists each reason.
+        if data["healthy"] is not True or not ledger.fresh(data["synced"]):
+            out.append('<p class="diag">The last mail check did not finish or is too old, so any office below may be '
+                       'missing messages.</p>')
+        out.append('<ul class="ask-list">')
         for key, agency in sorted(data["agencies"].items(), key=lambda item: item[1]["name"]):
             n, m = len(agency["asks"]), len(agency["messages"])
             out.append('<li><a href="/asks?agency=%s"><strong>%s</strong><small>%d question%s · %d message%s%s</small></a></li>' %
                        (quote(key, safe=""), esc(agency["name"]), n, "" if n == 1 else "s", m, "" if m == 1 else "s",
-                        " · Incomplete" if ledger.gaps(data, key) else ""))
+                        " · Not fully checked yet" if agency["gaps"] else ""))
         out.append("</ul>")
     handler._send(200, console_layout.shell(NAV[0], "".join(out), NAV[0], page_style=STYLE))
     return True

@@ -226,7 +226,24 @@ class Comparison(Panel):
                       "facts were supplied.</p>", html)
         self.assertNotIn("No gaps found", html)
         self.assertNotIn('<p role="status">No checked agency facts', html)
-        self.assertIn(">A two</a>: 0 gaps, 0 matching, 15 not known</li>", flat(html))
+        # Nothing known anywhere (AGE-3184 live census 12-15: "0 gaps, 0 matching, 15 not known" for each of 15
+        # agencies): no per-agency tally list and no filters, since every filter would show the same; each agency
+        # still has its own section. Fails if the list or filters come back, or an agency section is lost.
+        self.assertNotIn('class="cmp-agencies"', html)
+        self.assertNotIn('<nav class="filters"', html)
+        self.assertEqual(re.findall(r'<section class="task-list" aria-label="([^"]*)"><h2>', html), ["A one", "A two"])
+        # A filter in use keeps the list and the way back to All.
+        gaps_only = self.live_get("/comparison?status=gap")
+        self.assertIn(">A two</a>: 0 gaps, 0 matching, 15 not known</li>", flat(gaps_only))
+        self.assertIn('<nav class="filters"', gaps_only)
+        # Terra RETURN on #2409: an agency filter alone keeps its list line and the status filters too, and the page
+        # still links to the unfiltered comparison. Fails if only the status filter counts as a filter in use.
+        one_agency = self.live_get("/comparison?agency=a-two")
+        self.assertIn('<a href="/comparison?agency=a-two">A two</a>: 0 gaps, 0 matching, 15 not known</li>',
+                      flat(one_agency))
+        self.assertIn('<nav class="filters"', one_agency)
+        self.assertIn('href="/comparison?agency=a-two&amp;status=gap"', one_agency)
+        self.assertIn('href="/comparison"', one_agency)
         self.assertNotIn("Fact sheets were supplied", html)
         (self.live / "run-outputs" / RUN / "comparison.json").unlink()
         missing = self.live_get("/comparison")
@@ -350,7 +367,7 @@ class Comparison(Panel):
         pinned = main_html(self.get("/comparison"))
         self.put(doc([{"agency_id": "changed-later"}], "fact_sheets_missing"))
         self.assertEqual(main_html(self.get("/comparison")), pinned)
-        self.assertIn("changed-later", self.live_get("/comparison"))
+        self.assertIn("<h2>Changed later</h2>", self.live_get("/comparison"))  # the live page reads the new file
 
 
 if __name__ == "__main__":

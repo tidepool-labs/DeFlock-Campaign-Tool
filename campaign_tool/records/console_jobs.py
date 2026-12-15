@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import console_layout
-from .console_page_runs import ZONE, when
+from .console_page_runs import ZONE, listed, when
 from .outcomes.reading import esc
 
 DEPLOY_ROOT = Path(__file__).resolve().parents[2] / "deploy"
@@ -260,7 +260,11 @@ def _check_line(row):
 def render(units, runner=system_runner, github=None):
     rows = [inspect(unit, runner) for unit in units]
     github = github or {"state": "not_configured", "rows": [], "reason": "not configured"}
-    problems = sum(row["state"] != "ok" for row in rows) + (
+    # AGE-3184 live census 12-15: six of the eight lines that needed a look read "... · Not set up", one line each.
+    # Two or more jobs that are not set up share one line and count as one thing to look at; one keeps its own line.
+    missing = [row for row in rows if row["state"] == "not_installed"]
+    grouped = len(missing) > 1
+    problems = sum(row["state"] != "ok" for row in rows) - (len(missing) - 1 if grouped else 0) + (
         sum(row["state"] != "ok" for row in github["rows"]) if github["state"] == "ok" else github["state"] != "not_configured")
     if not units:
         title = "The job list could not be found"
@@ -273,7 +277,11 @@ def render(units, runner=system_runner, github=None):
                                                                 if any(row["state"] != "ok" for row in rows) else "")]
     if units:
         ordered = sorted(rows, key=lambda row: (row["state"] == "ok", name(row["unit"])))  # problems first
-        body.append('<ul class="jobs">%s</ul>' % "".join(map(job_line, ordered)))
+        lines = [job_line(row) for row in ordered if not (grouped and row["state"] == "not_installed")]
+        if grouped:  # after the other problems, before the jobs that worked
+            lines.insert(sum(row["state"] not in ("ok", "not_installed") for row in rows),
+                         "<li><strong>Not set up</strong> · %s</li>" % esc(listed(sorted(name(r["unit"]) for r in missing))))
+        body.append('<ul class="jobs">%s</ul>' % "".join(lines))
     body.append("<h2>Website and code checks</h2>")
     if github["state"] == "ok":
         body.append('<ul class="jobs">%s</ul>' % "".join(map(_check_line, github["rows"])))

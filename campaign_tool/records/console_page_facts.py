@@ -159,13 +159,22 @@ def _list(doc):
     agencies = doc["agencies"]
     if not agencies:
         return ['<section class="task"><h2>No agencies yet</h2><p>The fact sheets do not list any agency yet.</p></section>']
-    with_quotes = sum(1 for a in agencies if any(st for _, _, st in _quotes(a)))
-    out = ['<section class="task"><h2>%d agenc%s</h2><p>Quotes found for %d of %d agencies.</p></section>' % (
-        len(agencies), "y" if len(agencies) == 1 else "ies", with_quotes, len(agencies)), '<ul class="agencies">']
-    for a in agencies:
-        out.append('<li><a href="/facts?agency=%s">%s</a><br><span>%s</span></li>' % (
-            esc(urllib.parse.quote(a["agency_id"], safe="")), esc(_name(a)), _summary(a)))
-    out.append("</ul>")
+    found = [a for a in agencies if any(st for _, _, st in _quotes(a))]
+    # AGE-3184 live census 12-15: "Quotes found for 0 of 14 agencies", then 14 lines each saying "No quotes found
+    # yet". Agencies with quotes are listed open; the ones with none share one closed box with their count.
+    out = ['<section class="task"><h2>%s</h2><p>Quotes found for %d of %d agencies.</p></section>' % (
+        "%d agenc%s" % (len(agencies), "y" if len(agencies) == 1 else "ies") if found else "No quotes found yet",
+        len(found), len(agencies))]
+    if found:
+        out.append('<ul class="agencies">%s</ul>' % "".join(
+            '<li><a href="/facts?agency=%s">%s</a><br><span>%s</span></li>' % (
+                esc(urllib.parse.quote(a["agency_id"], safe="")), esc(_name(a)), _summary(a)) for a in found))
+    none = [a for a in agencies if a not in found]
+    if none:
+        out.append('<details class="none-found"><summary>%s · %d</summary><ul class="agencies">%s</ul></details>' % (
+            "No quotes found yet" if found else "See the agencies", len(none), "".join(
+                '<li><a href="/facts?agency=%s">%s</a></li>' % (esc(urllib.parse.quote(a["agency_id"], safe="")),
+                                                                esc(_name(a))) for a in none)))
     out.append("<p>%s</p>" % esc(NOT_FOUND_WORDS))
     out.append(_tech(["<ul>%s</ul>" % "".join("<li>%s: %s</li>" % (esc(_name(a)), esc(a["agency_id"])) for a in agencies)]))
     return out

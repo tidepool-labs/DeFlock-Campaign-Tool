@@ -522,7 +522,11 @@ def render_overview(overdue, waiting=None):
                            esc(urllib.parse.quote(key, safe="")), esc(agency["name"] or key or "Agency not identified"),
                            esc(days), _requests(agency["count"])))
         out.append('</ul>')
-    out.append('<p><a href="/board?filter=overdue">See all %s past due</a></p>' % _requests(overdue))
+    # AGE-3184 live census 12-15: "See all 1 request past due" for a single request; and no link to an empty list
+    # under "No agency is past due".
+    if overdue:
+        out.append('<p><a href="/board?filter=overdue">%s</a></p>' % (
+            "See the request past due" if overdue == 1 else "See all %s past due" % _requests(overdue)))
     return "".join(out + ['</section>'])
 
 
@@ -565,19 +569,24 @@ def render_home(model, token):
     if model.get("approval_anchor_pinned", True) and model.get("approval_anchor") == approval_anchor_status.UNAVAILABLE:
         # Only a state that changes what G should expect is said up here; More detail > System always says it.
         out.append('<p role="status" class="approval-wait">%s</p>' % esc(approval_words(model)))
-    out += ['<p role="status">%s need your decision · %s due in the next 7 days · %s</p>' % (decision_count, week_count, waiting_count)
+    out += ['<p role="status">%s need%s your decision · %s due in the next 7 days · %s</p>' % (
+                decision_count, "s" if decision_count == "1" else "", week_count, waiting_count)
            + ('<p role="status" class="diag">%d open request%s no usable due date, so the 7-day count may be low.</p>' % (
               no_clock, " has" if no_clock == 1 else "s have") if no_clock else ""),
            '<section id="decide"><h2>Needs you</h2>']
     if queue["state"] == "ok":
         out.append('<p class="drafts-count"><strong>%d</strong> draft%s to review</p>' % (
             len(approvals), "" if len(approvals) == 1 else "s") + blocked)
-    if approvals:
+    # AGE-3184 live census 12-15: "See all 1 approval" and "Follow-ups 1" only repeated the one card below them. The
+    # link to the approvals list stays when there is more than one, or when the one approval has no card here; the
+    # count by kind stays only when the cards are of more than one kind.
+    carded = {row["id"] for row in rows if row["source"] == "queue"}
+    if len(approvals) > 1 or (approvals and approvals[0]["id"] not in carded):
         out.append('<a class="approve-all" href="/approve">See all %d approval%s</a>' %
                    (len(approvals), 's' if len(approvals) != 1 else ''))
     counts = ["%s %d" % (label, count) for group, label in zip(GROUPS, LABELS)
               if (count := sum(r["kind_group"] == group for r in rows))]
-    if counts:
+    if len(counts) > 1:
         out.append("<p>" + " · ".join(counts) + "</p>")
     for source in ("timeline", "queue", "public", "packets", "sends"):
         state = model[source]
@@ -626,8 +635,10 @@ def render_home(model, token):
             label = {"request": "Review request draft", "site-update": "Review site suggestion",
                      "social-post": "Review post suggestion"}.get(row["kind_group"], "Review follow-up draft")
         link = '<a class="decision-action" href="%s" aria-describedby="%s">%s</a>' % (esc(href), context_id, esc(label))
-        out.append('<li><h3>%s</h3><div id="%s">%s</div><p>%s</p>%s</li>' % (
-            agency, context_id, what, esc(co._ago(row["age_hours"])), link))
+        # AGE-3184: a bare "2 days" beside "Past due" read as a deadline; say what it counts. An unknown wait is
+        # left out rather than printed as "unknown".
+        waited = "" if row["age_hours"] is None else "<p>%s</p>" % esc(co._waited(row["age_hours"]).capitalize())
+        out.append('<li><h3>%s</h3><div id="%s">%s</div>%s%s</li>' % (agency, context_id, what, waited, link))
     if rows:
         out.append('</ul>')
     # AGE-894: Home shows three sections (Needs you, Agencies past due, Not working yet); the rest sits under More detail.
