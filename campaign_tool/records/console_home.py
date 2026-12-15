@@ -516,11 +516,14 @@ def render_overview(overdue, waiting=None):
         out.append('<p class="muted">Days past the due date on our records; not a legal finding.</p>'
                    '<ul class="agency-cards" role="list">')
         for key, agency in list(agencies.items())[:8]:
-            days = "Past due" if agency["days"] is None else "Past due " + _days(agency["days"])
-            out.append('<li><a href="/agency?agency=%s"><strong>%s</strong><span class="overdue">%s</span>'
-                       '<span class="muted">%s past due</span></a></li>' % (
-                           esc(urllib.parse.quote(key, safe="")), esc(agency["name"] or key or "Agency not identified"),
-                           esc(days), _requests(agency["count"])))
+            # AGE-3184 live census 12-15: each card said "Past due" twice ("Past due 127 days · 1 request past due")
+            # under the heading "Agencies past due". It now says "127 days past due"; the number of requests only when
+            # an agency has more than one.
+            days = "Past due" if agency["days"] is None else _days(agency["days"]) + " past due"
+            count = '<span class="muted">%s</span>' % _requests(agency["count"]) if agency["count"] > 1 else ""
+            out.append('<li><a href="/agency?agency=%s"><strong>%s</strong><span class="overdue">%s</span>%s</a></li>'
+                       % (esc(urllib.parse.quote(key, safe="")), esc(agency["name"] or key or "Agency not identified"),
+                          esc(days), count))
         out.append('</ul>')
     # AGE-3184 live census 12-15: "See all 1 request past due" for a single request; and no link to an empty list
     # under "No agency is past due".

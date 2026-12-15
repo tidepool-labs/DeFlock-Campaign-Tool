@@ -431,7 +431,10 @@ class UnknownCounts(unittest.TestCase):
         html, page = overview()
         self.assertEqual(re.findall(r'href="([^"]+)"', html), ['/agency?agency=alpha-pd', '/board?filter=overdue'])
         self.assertIn('<h2>Agencies past due</h2>', html)
-        self.assertIn('<span class="overdue">Past due 30 days</span><span class="muted">1 request past due</span>', html)
+        # AGE-3184 live census 12-15: "Past due" once per card, and no "1 request" line for a single request
+        self.assertIn('<strong>ALPHA-PD</strong><span class="overdue">30 days past due</span></a>', html)
+        self.assertNotIn('1 request past due', html)
+        self.assertEqual(html.count('Past due'), 0)
         self.assertIn('not a legal finding', html)
         self.assertIn('>See the request past due<', html)  # AGE-3184: never "See all 1 request"
         self.assertNotIn('OVERDUE', page)
@@ -464,10 +467,11 @@ class UnknownCounts(unittest.TestCase):
         self.assertEqual(re.findall(r'href="([^"]+)"', html),
                          ['/agency?agency=b%2F%3Cpd%3E', '/agency?agency=alpha-pd', '/agency?agency=delta',
                           '/board?filter=overdue'])
-        self.assertIn('<strong>&lt;Beta&gt;</strong><span class="overdue">Past due 40 days</span>'
-                      '<span class="muted">2 requests past due</span>', html)
-        self.assertIn('<span class="overdue">Past due</span><span class="muted">1 request past due</span>', html)
-        self.assertIn('<span class="overdue">Past due 1 day</span>', html)  # one day, not "1 days"
+        self.assertIn('<strong>&lt;Beta&gt;</strong><span class="overdue">40 days past due</span>'
+                      '<span class="muted">2 requests</span></a>', html)
+        self.assertIn('<strong>ALPHA-PD</strong><span class="overdue">Past due</span></a>', html)  # days not known
+        self.assertIn('<strong>Delta</strong><span class="overdue">1 day past due</span></a>', html)  # not "1 days"
+        self.assertNotIn('1 request past due', html)
         self.assertNotIn('Gamma', html)
         self.assertNotIn('<Beta>', html)
 
