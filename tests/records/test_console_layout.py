@@ -48,7 +48,9 @@ class LayoutTests(Base):
     def test_shell_escapes_title_and_is_asset_free(self):
         html = layout.shell('<b>x</b>', '<p class="overdue">OVERDUE</p>')
         self.assertIn('<title>&lt;b&gt;x&lt;/b&gt;</title>', html)
-        self.assertIn(BANNER, html)
+        # The privacy line in plain words (AGE-3184), never the reports' upper-case banner.
+        self.assertIn('<p class="notice">Private. Do not share or publish anything on this page.</p>', html)
+        self.assertNotIn(BANNER, html)
         self.assertIn('noindex,nofollow', html)
         self.assertIn('.overdue{color:var(--coral);font-weight:700}', html)
         self.assertIn('--coral:#b83d2c', html)  # the public site's coral, not a new colour
@@ -112,7 +114,8 @@ class LayoutTests(Base):
                         self.assertEqual(parsed.tags.count('main'), 1)
                         self.assertEqual(parsed.ids.count('content'), 1)
                         self.assertIn(layout.STYLE, html)
-                        self.assertIn(BANNER, html)
+                        self.assertEqual(html.count('<p class="notice">' + layout.NOTICE + '</p>'), 1)
+                        self.assertNotIn(BANNER, html)
                         active = {'/': '/', '/approve': '/approve', '/board': '/board', '/calendar': '/calendar',
                                   '/documents': '/documents', '/timeline': '/timeline', '/settings': '/settings', '/agency?agency=alpha-pd': '/board',
                                   '/automation': '/automation', '/ocr-review': '/ocr-review', '/findings/review': '/findings',
