@@ -156,7 +156,9 @@ def render(rows, code, found):
     seen = {}
     for row in rows:
         seen[row["state"]] = seen.get(row["state"], 0) + 1
-    counts = [(s, seen.get(s, 0)) for s in STATES] + sorted((s, n) for s, n in seen.items() if s not in STATES)
+    # A state with no drafts is left out: "Replaced by a newer draft 0 · Sent 0" (live 12-15) only gave G links
+    # to empty lists (AGE-3184).
+    counts = [(s, seen[s]) for s in STATES if seen.get(s)] + sorted((s, n) for s, n in seen.items() if s not in STATES)
     state_filters = {k: found[k] for k in ("agency", "kind") if k in found}
     out.append("<p>All %d: %s</p>" % (len(rows), " · ".join(
         '<a href="%s">%s %d</a>' % (_link(state=s, **state_filters), esc(_state(s)), n) for s, n in counts)))

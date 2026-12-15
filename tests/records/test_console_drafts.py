@@ -346,6 +346,21 @@ class DraftHistoryShort(unittest.TestCase):
         self.assertIn("<span>Date not known</span>", unknown)
         self.assertNotIn("Written not known", unknown)
 
+    def test_a_state_with_no_drafts_is_left_out_of_the_counts(self):
+        # AGE-3184 live 12-15: "All 357: Not decided 59 · Approved 201 · Rejected 97 · Replaced by a newer draft 0 ·
+        # Sent 0" linked to two empty lists. Only states with drafts are counted; nearest allowed: every non-zero
+        # state keeps its count and link, and the total stays.
+        rows = [r for r in synthetic() if r["status"] in ("pending", "approved")]
+        page = get(Source(rows))[1]
+        line = re.search(r"<p>All \d+: (.*?)</p>", page).group(1)
+        self.assertIn("All %d: " % len(rows), page)
+        for state in ("pending", "approved"):
+            self.assertIn(">%s %d</a>" % (drafts.STATE_WORDS[state], sum(r["status"] == state for r in rows)), line)
+        for state in ("rejected", "superseded", "sent"):
+            self.assertNotIn(drafts.STATE_WORDS[state], visible_text(line))
+            self.assertNotIn("state=%s" % state, line)
+        self.assertNotIn(" 0</a>", page)
+
 
 if __name__ == "__main__":
     unittest.main()
