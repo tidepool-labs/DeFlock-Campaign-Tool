@@ -84,13 +84,18 @@ def correspondence_calendar(messages, today):
     return ''.join(out) + '</ol></section>'
 
 
-def correspondence_context(model, row):
-    """Only use a unique request's own non-superseded correspondence events."""
+def _matching_requests(model, row):
+    """Every request on our records that this row's agency and request id point at (0, 1 or more)."""
     from . import console_board
 
-    requests = [r for r in console_board._requests(model)
-                if row['agency_id'] and r.get('agency_key') == row['agency_id'] and row['request_id']
-                and row['request_id'] in (r.get('request_id'), r.get('ledger_request_id'))]
+    return [r for r in console_board._requests(model)
+            if row['agency_id'] and r.get('agency_key') == row['agency_id'] and row['request_id']
+            and row['request_id'] in (r.get('request_id'), r.get('ledger_request_id'))]
+
+
+def correspondence_context(model, row):
+    """Only use a unique request's own non-superseded correspondence events."""
+    requests = _matching_requests(model, row)
     if len(requests) != 1:
         return row['agency_id'], None
     request = requests[0]
@@ -117,9 +122,13 @@ def correspondence_context(model, row):
     return request.get('agency') or row['agency_id'], messages
 
 
-def correspondence_subtitle(row, model, today, agency):
+def correspondence_subtitle(row, model, today, agency, first_letter=False):
     """What the letter is and whether its request is past due, in plain words. Uses the agency page's computed
-    past-due value, never a hand-typed date.
+    past-due value, never a hand-typed date. None when there is nothing useful to say: ``first_letter`` (the office
+    has no earlier messages on record) with no request on our records at all. A first letter is not yet a
+    request, so it cannot be past due; "We cannot tell if it is past due" only made G wonder (AGE-3184 live 12-15).
+    Terra RETURN on #2429: two or more matching requests are not "no request"; the deadline is unresolved, so the
+    sentence stays.
 
     AGE-3184 live census 12-15: a first request that was not past due read "This draft concerns the request to ...;
     the overdue date is unknown on our records", which says it is past due. Now: past due by N days; closed; not past
@@ -136,14 +145,17 @@ def correspondence_subtitle(row, model, today, agency):
     days = (console_home._overdue(model, row['agency_id'], row['request_id'], today)[0]
             if messages is not None else None)
     kind = (row.get('evidence') or {}).get('followup_kind') or row.get('kind')
-    action = {
+    actions = {
         'reminder-no-response': 'This letter reminds %s to answer our request.',
         'reminder-promised-date': 'This letter asks %s about the reply they promised.',
         'formal-notice-no-response': 'This letter reminds %s to answer our request.',
-    }.get(kind, 'This letter is about our request to %s.') % agency
+    }
+    action = actions.get(kind, 'This letter is about our request to %s.') % agency
     if days is not None:
         return action + ' It is %d %s past due on our records.' % (days, 'day' if days == 1 else 'days')
     if messages is None:
+        if first_letter and kind not in actions and not _matching_requests(model, row):
+            return None
         return action + ' We cannot tell if it is past due.'
     request = next(r for r in console_board._requests(model) if r.get('agency_key') == row['agency_id']
                    and row['request_id'] in (r.get('request_id'), r.get('ledger_request_id')))
@@ -754,7 +766,13 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         if 'class="ask-pair"' in pair:
             edit_link = ""  # AGE-3184: Edit sits on the letter itself; the page does not offer it twice
     if simple:
-        out.append('<p>%s</p>' % esc(correspondence_subtitle(timeline_row, review_model, today, agency)))
+        try:  # the office's history as the draft check reads it (ask_gate.packet: no messages = first contact)
+            first_letter = not prior["agencies"][office]["messages"]
+        except (TypeError, KeyError):
+            first_letter = False  # no history or no confirmed office: not known, so the past-due sentence stays
+        subtitle = correspondence_subtitle(timeline_row, review_model, today, agency, first_letter)
+        if subtitle:
+            out.append('<p>%s</p>' % esc(subtitle))
         if messages is not None:
             out.append(correspondence_calendar(messages, today))
         out.append('<p>To: %s<br>Subject: %s</p>' % (esc(preview.get('to') or 'Unknown'),

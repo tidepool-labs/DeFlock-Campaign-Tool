@@ -259,6 +259,35 @@ class Ledger(unittest.TestCase):
         self.assertIn('<a class="ask-jump" href="#office-history">Past questions (%d)</a>' % len(city["asks"]), page)
         self.assertNotIn("#past-messages", page)
 
+    def test_first_letter_office_history_says_it_once(self):
+        # AGE-3184 live census 12-15: a first letter to an office offered "Past questions (0)" (a link to nothing),
+        # then "Questions we asked · 0", "No numbered questions in the available history.", "Messages · 0" and "No
+        # messages in the available history.". Contract: no link and one line; the open questions stay. Nearest
+        # allowed result: an office with questions but no messages keeps its link and its two lists.
+        from campaign_tool.records.console_page_asks import beside, panel
+        from tests.records.test_console_copy import banned_words
+        data = ledger.load(self.project)
+        city = data["agencies"]["city"]
+        data["strategy"] = {"questions": {"city": {"q-when": "When did the office act?"}}}
+        row = dict(id="item", agency_id="city", request_id="new", revision=0, body="1. Draft")
+        empty = dict(data, agencies=dict(data["agencies"], city=dict(city, asks=[], messages=[])))
+        page = beside(row, empty)
+        self.assertNotIn("ask-jump", page)
+        self.assertEqual(page.count("<p>No earlier questions or messages for this office.</p>"), 1)
+        for old in ("Past questions", "· 0", "available history", "Questions we asked", 'id="past-messages"'):
+            self.assertNotIn(old, page)
+        folded = panel(data, "city").split('<details class="open-questions">', 1)
+        self.assertEqual(len(folded), 2)  # an open question is set above, so its fold is really compared
+        self.assertIn("When did the office act?", folded[1])
+        self.assertTrue(panel(empty, "city").endswith('<details class="open-questions">' + folded[1]))
+        self.assertEqual(banned_words(page), [])
+        asks_only = dict(data, agencies=dict(data["agencies"], city=dict(city, messages=[])))
+        page = beside(row, asks_only)
+        self.assertIn("Past questions (%d)" % len(city["asks"]), page)
+        self.assertIn("Questions we asked · %d" % len(city["asks"]), page)
+        self.assertIn("<p>No messages in the available history.</p>", page)
+        self.assertNotIn("No earlier questions or messages", page)
+
     def test_missing_or_repeated_file_unit_does_not_clear_a_file(self):
         self.csv("RECEIVED-FILES.csv", [dict(self.unit, title="Inspection register", count="2")])
         one = dict(self.page, pages_in_record="2")
