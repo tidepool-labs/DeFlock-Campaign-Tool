@@ -1,5 +1,7 @@
 """Private synthetic review receipts. These exercises never send, sign for an owner, or place anything."""
 from datetime import timedelta
+import ast
+import inspect
 import io
 import json
 import re
@@ -22,6 +24,18 @@ STRATEGY = """- \x60city/timing\x60 Does the retention schedule match actual rem
 - \x60park/timing\x60 Which maintenance dates are missing?
 """ + fixture.comparison("city", cite="F1 p.1") + fixture.comparison("park")
 BODY = "For January 1 through March 31, 2026, please provide\n1. The signed disposal register for district notebooks."
+
+
+def gate_notes():
+    """Every short note ask_gate can attach to one letter item (_item and screen), read from its source."""
+    out = set()
+    for fn in ast.parse(inspect.getsource(gate)).body:
+        if isinstance(fn, ast.FunctionDef) and fn.name in ("_item", "screen"):
+            for node in ast.walk(fn):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "append"
+                        and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
+                    out.add(node.args[0].value)
+    return out
 
 
 def claim(ref, number="letter", day="2026-03-01"):
@@ -456,6 +470,48 @@ class Review(unittest.TestCase):
         self.data["agencies"]["city"]["asks"][1]["status"] = "closed"
         self.make_receipt()
         self.assertEqual(self.outcome(), "HOLD")
+
+    def test_letter_item_reads_in_plain_words_with_dates_in_words_and_the_earlier_reference_kept_aside(self):
+        # AGE-3184: G reads the item's period as dates, the check's notes as sentences, and never the earlier
+        # question's filing reference outside the technical box. Clean and failing receipts, both shown.
+        self.row["body"] = BODY.replace("disposal register", "permit history disposition")
+        self.detail.update(record="permit history", verdict="FOLLOW-UP", prior="Sent:5#5",
+                           reason="The release omitted the permit history")
+        cases = ((dict(), "SEND", []),
+                 (dict(reason=""), "FIX", ["Say which earlier question this follows and what is still missing."]),
+                 (dict(verdict=""), "FIX", ["Mark this item as a new question or a follow-up."]),
+                 (dict(**{"from": "soon"}), "FIX", ["Give a start date and an end date for this item."]))
+        for change, verdict, notes in cases:
+            with self.subTest(change=change), mock.patch.dict(self.detail, change):
+                self.make_receipt()
+                self.assertEqual(self.outcome(), verdict)
+                data = dict(self.data, reviews={self.row["id"]: gate.check(self.data, self.row, self.receipt, self.now)})
+                card = assessment(data, self.row)
+                plain = card.split('<details class="tech">')[0] + "".join(
+                    part.split("</details>", 1)[1] for part in card.split('<details class="tech">')[1:])
+                self.assertIn("<p><strong>Through</strong> Mar 31, 2026</p>", card)
+                self.assertIn("<p><strong>From</strong> %s</p>" % ("soon" if change.get("from") else "Jan 1, 2026"), card)
+                self.assertNotIn("2026-03-31", card)
+                self.assertIn("Follows up an earlier question.", plain)
+                self.assertNotIn("Sent:5#5", plain)
+                self.assertIn("Earlier question Sent:5#5", card)
+                for note in notes:
+                    self.assertIn('<p class="diag">%s</p>' % note, plain)
+                for raw in gate_notes():
+                    self.assertNotIn(">%s<" % raw, card)
+                self.assertNotIn("FOLLOW-UP", plain)
+                self.assertEqual(banned_words(card), [])
+
+    def test_every_letter_item_note_has_plain_words(self):
+        # A note added to ask_gate without words for G fails here, before it reaches the page as a code.
+        from campaign_tool.records.console_page_asks import ITEM_PROBLEMS
+        notes = gate_notes()
+        self.assertGreaterEqual(len(notes), 14)
+        self.assertEqual(sorted(notes - set(ITEM_PROBLEMS)), [])
+        for words in ITEM_PROBLEMS.values():
+            self.assertEqual(banned_words("<p>%s</p>" % words), [])
+            self.assertNotRegex(words, r"\b[A-Z]{4,}\b")
+            self.assertTrue(words[0].isupper() and words.endswith("."))
 
     def test_unnumbered_prior_letter_uses_message_citation_and_ignores_quotes(self):
         self.data["agencies"]["city"]["messages"].append(

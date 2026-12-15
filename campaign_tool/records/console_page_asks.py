@@ -47,12 +47,40 @@ FINDING_WORDS = {"SUPPORTED": "our records back this up", "CONTRADICTED": "our r
 CLAIMS_HEAD = "What was said at public meetings that this question checks"
 
 
+# What the letter check found wrong with one numbered item (ask_gate._item and screen), as G reads it (AGE-3184).
+# ask_gate keeps its short notes; an unmapped note is shown as written.
+ITEM_PROBLEMS = {
+    "missing open strategy question": "Link this item to one of our open questions.",
+    "wrong or missing custodian": "Name the right records office for this item.",
+    "name a record in this item": "Name the record you want in this item.",
+    "missing or invalid period": "Give a start date and an end date for this item.",
+    "narrow the scope": "This item asks for too much. Ask for less.",
+    "keep the campaign purpose in the private brief": "Take out why we want the records. Keep that in our own notes.",
+    "overlaps earlier evidence": "We may have asked this before or already have these records. Check the earlier "
+                                 "questions and answers first.",
+    "cite the earlier item and explain the remaining gap": "Say which earlier question this follows and what is still "
+                                                           "missing.",
+    "earlier item has a disposition": "The earlier question is already settled. Ask a new question instead.",
+    "cited item differs from the overlap": "This item names one earlier question but repeats another. Check which one.",
+    "unchanged repeat": "This asks the same thing as the earlier question. Change it or take it out.",
+    "exclude the records already held": "Leave out the records we already have.",
+    "missing NEW or FOLLOW-UP verdict": "Mark this item as a new question or a follow-up.",
+    "strategy question is on hold": "This question is on hold. Leave it out for now.",
+}
+
+
 def _date_words(iso):
     try:
         day = date.fromisoformat(iso)
     except (TypeError, ValueError):
         return "an unknown date"
     return "%s %d, %d" % (day.strftime("%b"), day.day, day.year)
+
+
+def _day(value):
+    """A letter item's start or end date in words; anything that is not a date is shown as written."""
+    words = _date_words(value)
+    return value if words == "an unknown date" else words
 
 
 def _place(source, locator):
@@ -161,16 +189,20 @@ def assessment(data, row):
             # The item's kind (new question or follow-up) is already in its summary line, in words.
             out.append('<p>%s of 4 required details</p>' % esc(item["specificity"]))
         for label, field in (("Open question", "purpose"), ("Office", "custodian"), ("Record", "record"),
-                             ("From", "from"), ("Through", "through"), ("Earlier", "earlier"),
-                             ("Remaining gap", "reason"), ("Excluded", "exclude")):
+                             ("From", "from"), ("Through", "through"), ("Why we ask", "reason"),
+                             ("Leaves out", "exclude")):
             if item.get(field):
-                out.append("<p><strong>%s</strong> %s</p>" % (label, esc(item[field])))
+                value = _day(item[field]) if field in ("from", "through") else item[field]
+                out.append("<p><strong>%s</strong> %s</p>" % (label, esc(value)))
+        if item.get("earlier"):
+            # The earlier question is named by its filing reference, a code: kept for checking only (AGE-3184).
+            out.append("<p>Follows up an earlier question.</p>" + _refs("Earlier question " + item["earlier"]))
         if item.get("claims"):
             out.append("<strong>%s</strong>" % CLAIMS_HEAD)
             claims = meeting_claims.registry(data["strategy"], result["agency"])
             out.extend(_claim(ref, claims[ref]) for ref in item["claims"] if ref in claims)
         for problem in item.get("problems", []):
-            out.append('<p class="diag">%s</p>' % esc(problem))
+            out.append('<p class="diag">%s</p>' % esc(ITEM_PROBLEMS.get(problem, problem)))
         if item.get("paused"):
             out.append('<p class="diag">On hold: it matches a question we are holding back (%s).</p>' % esc(
                 ", ".join(map(_words, item["paused"]))))
