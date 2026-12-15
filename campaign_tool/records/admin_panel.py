@@ -647,11 +647,14 @@ def render_next_steps(model, *, csrf_token=None):
            '<p class="purpose">%s</p>' % esc(STEPS_PURPOSE),
            console_layout.sources_banner([] if ok else ["the list of suggested drafts"]),
            _steps_task(q, waiting, total, csrf_token)]
+    # AGE-3184 live 12-15: under "Nothing needs you" the page went on "Social media posts: 0 waiting. No suggested
+    # posts." for each of the three kinds. A kind with no suggestions at all (or an unread list, which the box
+    # already names) gets no section; one with only decided suggestions keeps its section and folded cards.
     for ident, kind, cards, pending in groups:
-        title = STEP_TITLES[kind]
+        if not cards:
+            continue
         out.append('<section class="task-list" id="%s"><h2>%s</h2>%s</section>' % (
-            ident, esc("%s: %s" % (title, "not known" if not ok else "%d waiting" % pending)),
-            "".join(cards) or "<p>%s</p>" % esc(STEP_EMPTY[kind] if ok else "Not known: the list could not be read.")))
+            ident, esc("%s: %d waiting" % (STEP_TITLES[kind], pending)), "".join(cards)))
     if not ok:
         out.append('<details class="tech"><summary>Technical details</summary>%s</details>' % _source_note(
             "Approval queue", q))
@@ -671,8 +674,6 @@ STEPS_STYLE = """
 """
 STEP_TITLES = {"next-social-post": "Social media posts", "next-site-update": "Website updates",
                "next-followup-probe": "Follow-up letters to agencies"}
-STEP_EMPTY = {"next-social-post": "No suggested posts.", "next-site-update": "No suggested website updates.",
-              "next-followup-probe": "No suggested follow-up letters."}
 STEP_DONE = {"approved-to-publish": "Approved to post", "approved-to-send": "Approved to send"}
 
 
