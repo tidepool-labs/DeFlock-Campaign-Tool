@@ -93,7 +93,7 @@ class Base(unittest.TestCase):
 class TimelinePage(Base):
     def test_timeline_combines_agencies_filters_then_pages(self):
         # Contract: one newest-first list over all agencies; each filter narrows it; unknown input is 400; the
-        # filter applies before paging at 100. Fails if filters run after paging, or a UTC day shifts a Pacific one.
+        # filter applies before paging at 25 (PAGE_SIZE). Fails if filters run after paging, or a UTC day shifts a Pacific one.
         write(self.project, mixed())
         get = self.live()
         rows, body = self.rows(get, "/timeline")
@@ -204,11 +204,15 @@ class TimelinePage(Base):
                 self.assertEqual(get("/timeline?" + query)[0], 400)
         self.assertEqual(self.rows(get, "/timeline?agency=&month=&kind=")[0].__len__(), len(self.rows(get, "/timeline")[0]))  # blank form fields
 
-    def test_timeline_pages_at_100_after_filtering_and_keeps_filters_in_links(self):
-        busy = [event("call", "2026-10-%02d" % (1 + i % 28), "busy %03d" % i) for i in range(300)]
+    def test_timeline_pages_at_25_after_filtering_and_keeps_filters_in_links(self):
+        # AGE-3184: 25 rows a page (about two phone screens). Fails if the page size grows back to 100 or paging
+        # happens before filtering.
+        from campaign_tool.records import console_page_timeline as page_module
+        self.assertEqual(page_module.PAGE_SIZE, 25)
+        busy = [event("call", "2026-10-%02d" % (1 + i % 28), "busy %03d" % i) for i in range(75)]
         busy += [event("call", "2026-10-29", "newest matching call"),
                  event("call", "2026-11-02"), event("promised date", "2026-10-30")]
-        quiet = [event("sent", "2026-10-05", "quiet %d" % i) for i in range(100)]
+        quiet = [event("sent", "2026-10-05", "quiet %d" % i) for i in range(25)]
         write(self.project, [request(GAMMA, "R-1", busy), request(BETA, "R-2", quiet + [event("call", "2026-10-31")])])
         get = self.live()
         path = "/timeline?agency=tracker%3Agamma+%2F+coroner&month=2026-10&kind=call"
@@ -217,9 +221,9 @@ class TimelinePage(Base):
         href = path.replace("&", "&amp;")
         second, third, fourth = (href + "&amp;page=%d" % n for n in (2, 3, 4))
         first = (href, "First page")
-        cases = ((1, 100, [(second, "Next page")]),
-                 (2, 100, [(href, "Previous page"), (third, "Next page")]),
-                 (3, 100, [first, (second, "Previous page"), (fourth, "Next page")]),
+        cases = ((1, 25, [(second, "Next page")]),
+                 (2, 25, [(href, "Previous page"), (third, "Next page")]),
+                 (3, 25, [first, (second, "Previous page"), (fourth, "Next page")]),
                  (4, 1, [first, (third, "Previous page")]))
         for page, count, expected in cases:
             with self.subTest(page=page):
@@ -242,11 +246,11 @@ class TimelinePage(Base):
                     # Follow the rendered link through the real GET parser: a reset link that
                     # drops any active filter could put a newer nonmatching event first.
                     newest, _ = self.rows(get, unescape(header_links[0][0]))
-                    self.assertEqual(len(newest), 100)
+                    self.assertEqual(len(newest), 25)
                     self.assertIn("newest matching call</span>", newest[0])
         self.assertEqual(get(path + "&page=5")[0], 400)
 
-        for query, count in (("kind=sent", 100), ("month=2025-01", 0)):
+        for query, count in (("kind=sent", 25), ("month=2025-01", 0)):
             with self.subTest(query=query), patch.object(cb.cd, "_read", wraps=cb.cd._read) as read:
                 rows, body = self.rows(get, "/timeline?" + query)
                 self.assertEqual(len(rows), count)

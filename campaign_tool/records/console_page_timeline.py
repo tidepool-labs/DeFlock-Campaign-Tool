@@ -19,7 +19,8 @@ from .outcomes.reading import esc
 
 PATHS = ("/timeline",)
 NAV = None  # the Messages tab links here until it has its own page.
-PAGE_SIZE = 100
+# 25 rows is about two phone screens; 100 made the live page 10.6 screens long at 390 px (AGE-3184 census 12-15).
+PAGE_SIZE = 25
 PARAMS = ("agency", "month", "kind", "page")
 PACIFIC = ZoneInfo("America/Los_Angeles")
 _MONTH = re.compile(r"\d{4}-\d{2}")
