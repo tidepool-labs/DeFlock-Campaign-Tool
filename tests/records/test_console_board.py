@@ -698,8 +698,26 @@ class AgencySections(unittest.TestCase):
                      'href="/review?id=draft-1"', "Not drafted", "&lt;script&gt;Withheld&lt;/script&gt;"):
             self.assertIn(text, section)
         self.assertNotIn("<script>", section)
-        self.assertEqual(page.count(cb.READING_LABEL), 2)
+        # AGE-3184 live 12-15: the caveat follows the refusal table once; the Retention section of this agency has no
+        # statement ("No retention statement on file."), so no caveat there.
+        self.assertEqual(section.count(cb.READING_LABEL), 1)
+        self.assertEqual(page.count(cb.READING_LABEL), 1)
+        self.assertNotIn(cb.READING_LABEL, page.split("<h2>Retention</h2>")[1].split("</section>")[0])
         self.assertNotIn("<form", page)
+
+    def test_the_computer_reading_caveat_only_follows_rows_that_are_shown(self):
+        """Live 12-15: 'Some rows were read by a computer ...' stood under 'No refusals on our records.' and under
+        'No statements yet ...'. No rows: no caveat. A retention statement shown: the caveat follows it."""
+        self.retention_path.unlink()
+        page = cb.render_agency(self.model(), "beta-so")
+        self.assertIn("No refusals on our records.", page)
+        self.assertIn(cb.RETENTION_ABSENT, page)
+        self.assertNotIn(cb.READING_LABEL, page)
+        self.write_retention([dict(self.statement(), agency="beta-so")])
+        section = cb.render_agency(self.model(), "beta-so").split("<h2>Retention</h2>")[1].split("</section>")[0]
+        self.assertIn("<table>", section)
+        self.assertEqual(section.count(cb.READING_LABEL), 1)
+        self.assertLess(section.index("</table>"), section.index(cb.READING_LABEL))
 
     def test_reply_states_cancelled_expired_duplicate_and_stale_receipts(self):
         from unittest.mock import patch
@@ -917,7 +935,7 @@ class FactsAndPolicy(unittest.TestCase):
                       cmp_row("alpha-pd", "unknown", request="R-1"), cmp_row(TRACKER, "gap")], input_status="fact_sheets_missing")
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
                          "<p>Fact sheets: 2 of 10 questions answered from the records</p><p>Policy comparison: 1 met, 1 missing, 2 not known</p>"
-                         "<p>No reviewed comparison input is installed; every row is unknown</p>" + self.links("alpha-pd"))
+                         "<p>No checked agency facts were supplied yet, so most checks are not known.</p>" + self.links("alpha-pd"))
 
     def test_facts_and_policy_golden_agency_in_one_file(self):
         from tests.records import test_console_facts as tf
@@ -925,7 +943,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.put_cmp([cmp_row(TRACKER, "gap")], input_status="fact_sheets_missing")
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
                          "<p>Fact sheets: 0 of 10 questions answered from the records</p><p>Policy comparison: none yet for this agency</p>"
-                         "<p>No reviewed comparison input is installed; every row is unknown</p>" + self.links("alpha-pd"))
+                         "<p>No checked agency facts were supplied yet, so most checks are not known.</p>" + self.links("alpha-pd"))
         self.put_facts([tf.sheet(TRACKER, {"cost": [tf.statement("Cost: $2.")]})])
         self.put_cmp([cmp_row(TRACKER, "gap"), cmp_row("alpha-pd-extra", "meets")])
         self.assertEqual(self.section(TRACKER), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
@@ -949,7 +967,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "b3d9becdd7a5bd74e0b69c1949557b72bee31466941cc7b0bbe81d91247d923f", TRACKER: "855cc066ba8d6f22e2fb34fb0b2f61605f15e4fc8df8c43add52bb8e8a9a4a5b"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (both re-pinned: only dates changed, "Oct 1, 2026" not "Oct 01, 2026")
+        digests = {"alpha-pd": "da4dfe5763833e128f695aeeb5a0a53dfd1a390ddbaa492e44b98194b2e8d918", TRACKER: "6dee4ccd88b654241ed803c2a99f2b47bf16ab6f728818f7846d52803311e0c6"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the only change is the computer-reading caveat leaving the empty Refusals and Retention sections)
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)
