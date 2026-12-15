@@ -195,6 +195,14 @@ class ReviewCorrespondenceContextTests(unittest.TestCase):
                          'This letter is about our request to Sample Agency. It is %d days past due on our records.'
                          % days)
 
+    def test_first_letter_with_two_matching_requests_keeps_past_due_doubt(self):
+        # Terra RETURN on #2429: two records matching the same request (with past-due marks) and an office with no
+        # earlier messages must still say the deadline is unresolved; only zero matches drops the sentence.
+        self.model['timeline']['doc']['requests'].append(dict(self.request))
+        first = dict(self.row, kind='first-request')
+        self.assertEqual(console_review.correspondence_subtitle(first, self.model, self.today, 'Sample Agency', True),
+                         'This letter is about our request to Sample Agency. We cannot tell if it is past due.')
+
     def test_ambiguous_request_never_borrows_overdue_clock(self):
         self.model['timeline']['doc']['requests'].append(dict(self.request))
         agency, messages = console_review.correspondence_context(self.model, self.row)
