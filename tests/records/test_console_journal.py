@@ -408,7 +408,7 @@ class Decisions(Journal):
                                                                     "refusal": "STALE_REVISION"}}))
         note = console_journal.overlay(str(self.j), console_snapshot.Pinner(str(self.root)).pin())[self.approved_id]
         self.assertEqual(note, "not applied: STALE_REVISION")
-        why = "The item changed after you decided. Decide again if you still want it."
+        why = "It changed after you decided. Decide again if you still want it."
         self.assertEqual([say(note) for say in (ap._step_saved, console_oversight._saved_note, console_packets._saved)],
                          ["Your last choice here could not be used. " + why] * 2 +
                          ["Your last decision could not be used. " + why])

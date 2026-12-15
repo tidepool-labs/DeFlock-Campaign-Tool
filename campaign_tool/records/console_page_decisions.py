@@ -21,13 +21,16 @@ STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 WAITING = "Waiting for the next records update"
 UNAVAILABLE = "Not known yet"
 APPLIED = "Done"
+# A refused decision's status starts with this; the checks below key on it (AGE-3184: G reads "Not used.", not
+# "Refused.").
+NOT_USED = "Not used."
 REFUSALS = {
     "DEFERRED": "Not done yet. The records update left it for later.",
-    "STALE_REVISION": "Refused. The item changed after you decided.",
-    "SIGNATURE_REFUSED": "Refused. Your approval signature could not be checked.",
-    "INVALID_TRANSITION": "Refused. The item could no longer take this decision.",
-    "REFUSED phone_expired": "Refused. The phone approval ran out before the update. Tap again.",
-    "REFUSED phone_replay": "Refused. This phone approval was already used. Tap again.",
+    "STALE_REVISION": "Not used. It changed after you decided.",
+    "SIGNATURE_REFUSED": "Not used. Your approval signature could not be checked.",
+    "INVALID_TRANSITION": "Not used. It was no longer at a step where this choice could be used.",
+    "REFUSED phone_expired": "Not used. The phone approval ran out before the update. Tap again.",
+    "REFUSED phone_replay": "Not used. This phone approval was already used. Tap again.",
 }
 GENERIC_REFUSAL = re.compile(r"REFUSED [a-z_]{1,64}")  # console_apply.outcome's generic refusal envelope
 ACTIONS = {
@@ -139,7 +142,7 @@ def _status(at, cutoff, ident, evidence):
     if code in REFUSALS:
         return REFUSALS[code]
     if GENERIC_REFUSAL.fullmatch(code):
-        return "Refused. The records update did not apply it."
+        return "Not used. The records update did not apply it."
     return UNAVAILABLE
 
 
@@ -167,7 +170,7 @@ def _when(local):
 
 
 def _line(local, what, item, status, technical):
-    refused = status.startswith("Refused")
+    refused = status.startswith(NOT_USED)
     return ('<li class="decision"><span class="when">%s</span><span class="what">%s</span><span>%s</span>'
             '<span class="%s">%s</span>%s</li>' % (
                 esc(_when(local)), esc(what), item, "refused" if refused else "outcome", esc(status),
@@ -225,8 +228,8 @@ def _task(lines, evidence):
     "All done" only when every decision took effect. A refusal G later made again, and which then took effect
     (line[4] true, see SATISFIED_BY), no longer needs G: the live page called 9 refusals "Needs you" when a later
     edit and approval of the same draft was already Done (AGE-3184 census 12-15)."""
-    refused = [line for line in lines if line[2].startswith("Refused") and not (len(line) > 4 and line[4])]
-    settled = sum(1 for line in lines if line[2].startswith("Refused") and len(line) > 4 and line[4])
+    refused = [line for line in lines if line[2].startswith(NOT_USED) and not (len(line) > 4 and line[4])]
+    settled = sum(1 for line in lines if line[2].startswith(NOT_USED) and len(line) > 4 and line[4])
     waiting = sum(1 for line in lines if line[2] in (WAITING, REFUSALS["DEFERRED"]))
     unknown = sum(1 for line in lines if line[2] == UNAVAILABLE)
     if refused:
@@ -312,7 +315,7 @@ def serve(handler):
         action = entry.get("action") if isinstance(entry.get("action"), str) else ""
         redone = target is not None and any(done.get((target, a), at) > at
                                             for a in SATISFIED_BY.get(action, (action,)))
-        lines.append((what, link, status, kind, status.startswith("Refused") and redone))
+        lines.append((what, link, status, kind, status.startswith(NOT_USED) and redone))
         if status == APPLIED and target is not None:
             done[(target, action)] = max(at, done.get((target, action), at))
         html.append((local, what, item, status, detail, link, kind, target))
