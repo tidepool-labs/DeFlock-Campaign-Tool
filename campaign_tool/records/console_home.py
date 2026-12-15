@@ -7,7 +7,7 @@ from .outcomes.reading import esc
 from . import approval_anchor_status, console_calendar, console_layout, console_not_working, console_snapshot, followup_clock, site_prs
 
 GROUPS = ("request", "follow-up", "send", "site-update", "social-post", "status-line", "packet")
-LABELS = ("Requests", "Follow-ups", "Sends", "Site updates", "Social posts", "Status lines", "Packets")
+LABELS = ("Requests", "Follow-ups", "Sends", "Site updates", "Social posts", "Public updates", "Packets")
 PLAIN_KINDS = {
     "first-request": "First request", "reminder-no-response": "Reminder: no reply",
     "reminder-promised-date": "Reminder: promised date passed",
@@ -161,7 +161,7 @@ def decision_rows(model, today):
         instants[len(rows)] = when
         overdue, day, mark = _overdue(model, agency, request, today)
         rows.append({"id": ident, "kind_group": group, "kind": kind, "agency": agency, "request": request,
-                     "what": {"public": "Public status line", "packets": "Update packet"}.get(source, PLAIN_KINDS.get(kind, kind)), "why": why, "age_hours": age,
+                     "what": {"public": "Public update", "packets": "Update packet"}.get(source, PLAIN_KINDS.get(kind, kind)), "why": why, "age_hours": age,
                      "overdue_days": overdue, "overdue_date": day, "overdue_kind": mark,
                      "hours_left": hours, "link": link, "source": source})
 
@@ -206,7 +206,7 @@ def decision_rows(model, today):
         when = _epoch(line.get("proposed_at"))
         add(line["id"], "status-line", line["state"], line["agency_key"], line.get("request_id"), why,
             _age(now, when), "/public-updates", "public", hours, when)
-        rows[-1]["what"] = "Public status line (%s, %s)" % (line.get("template") or "no template", event.get("date") or "no date")
+        rows[-1]["what"] = _public_what(event)
     for packet in model["packets"].get("rows", []):
         if packet["status"] != "proposed":
             continue
@@ -249,6 +249,15 @@ def _days(count):
 
 def _full_day(day):
     return "%s, %d" % (console_calendar._short(day), day.year)
+
+
+def _public_what(event):
+    """A public update card's title (AGE-3184): what it reports and when, never its template code or an ISO date:
+    "Public update: Request sent, Nov 4, 2026". The exact words that would post are on /public-updates."""
+    day = cb._day(event.get("date"))
+    kind = event.get("type")
+    what = cb.EVENT_WORDS.get(kind) if isinstance(kind, str) else None
+    return "Public update%s, %s" % (": " + what if what else "", _full_day(day) if day else "date not known")
 
 
 def _no_reply(day, label):
@@ -553,6 +562,7 @@ def render_home(model, token):
         out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>'
                    if decision_count == "unknown" else '<p>All caught up. Nothing needs you.</p>')
     seen, total = {}, {}
+    numbers = console_calendar._request_numbers(model)  # each request named by its number on the agency page
     for row in rows:
         total[(row["agency"], row["what"])] = total.get((row["agency"], row["what"]), 0) + 1
     if rows:
@@ -563,7 +573,8 @@ def render_home(model, token):
         key = (row["agency"], row["what"])
         if total[key] > 1:  # identical rows differ only by their link target: say which of several this is (S2-11)
             seen[key] = seen.get(key, 0) + 1
-            what += " (%sitem %d of %d)" % (esc(row["request"]) + ", " if row["request"] else "", seen[key], total[key])
+            request = numbers.get((row["agency"], row["request"])) if row["request"] else None
+            what += " (%sitem %d of %d)" % ("request %d, " % request if request else "", seen[key], total[key])
         if row["overdue_days"] is not None:
             what += ' <span class="overdue">OVERDUE %d days</span> (on our records; not a legal finding)' % row["overdue_days"]
         if row["kind"] in (*followup_clock.REMINDERS, followup_clock.NOTICE) or row["why"] == UNCLEAR_SEND:
@@ -595,7 +606,6 @@ def render_home(model, token):
     # AGE-894: Home shows three sections (Needs you, Overdue agencies, Not working yet); the rest sits under More detail.
     out.extend(('</section>', render_overview(overdue, waiting), console_not_working.render(model.get("not_working", {})),
                 '<details id="more"><summary>More detail</summary>', '<section id="week"><h2>Next 7 days</h2>'))
-    numbers = console_calendar._request_numbers(model)  # each request named by its number on the agency page
     if calendar["state"] != "ok":
         out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note("Calendar", calendar.get("code"))))
     elif not known:

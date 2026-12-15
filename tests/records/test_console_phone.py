@@ -1,11 +1,13 @@
 """Phone fixes for the records console (DFB-10): layout rules, plain error pages, Home never reads "all clear"
 when a source is missing, and identical decision rows tell themselves apart. Synthetic data only."""
+import json
 import re
 import tempfile
 import unittest
 from pathlib import Path
 
-from campaign_tool.records import admin_panel as ap, console_home as home, console_layout as layout
+from campaign_tool.records import admin_panel as ap, console_home as home, console_layout as layout, public_updates as pu
+from tests.records.test_console_copy import visible_text
 from tests.records.test_console_home import NOW, RUN, fixture
 
 
@@ -110,9 +112,41 @@ class HomeNeverReadsAllClear(unittest.TestCase):
             project.chmod(0o700)
             fixture(project)
             page = home.render_home(home.load(project, RUN, now=NOW), "")
-        self.assertIn("Public status line (L1, 2026-11-04) (item 1 of 2)", page)
-        self.assertIn("Public status line (L1, 2026-11-04) (item 2 of 2)", page)
+        self.assertIn("Public update: Request sent, Nov 4, 2026 (item 1 of 2)", page)
+        self.assertIn("Public update: Request sent, Nov 4, 2026 (item 2 of 2)", page)
         self.assertNotIn("Reply about fees (item", page)  # a row that is not repeated stays as it was
+
+    def test_repeated_cards_name_the_request_by_its_number_not_its_code(self):
+        """AGE-3184: two cards that read the same for one agency say which request each is the way the agency page
+        numbers it ("request 2"), never by the reference code ("R-1"). Agency page: R-1 is request 1, R-2 request 2.
+        Here: two public updates about requests sent the same day; a request the page cannot number shows none."""
+        for refs, want in ((["R-1", "R-2"], {"request 1, ", "request 2, "}), (["R-1", "R-77"], {"request 1, ", ""}),
+                           (["R-77", "R-1"], {"request 1, ", ""})):  # an unnumbered request in either order
+            with self.subTest(refs=refs), tempfile.TemporaryDirectory() as tmp:
+                project = Path(tmp)
+                project.chmod(0o700)
+                fixture(project)
+                journal = project / pu.JOURNAL
+                events = [json.loads(line) for line in journal.read_text().splitlines()]
+                lines = [e for e in events if e["event"] == "line"]
+                for event, ref in zip(lines, refs):
+                    event["line"]["request_id"] = ref
+                journal.write_text("".join(json.dumps(e) + "\n" for e in events))
+                page = home.render_home(home.load(project, RUN, now=NOW), "")
+            cards = page.split('<ul class="decision-cards" role="list">', 1)[1].split("</ul>", 1)[0]
+            named = re.findall(r"Public update: Request sent, Nov 4, 2026 \(((?:request \d, )?)item (\d) of 2\)", cards)
+            self.assertEqual({n for n, _ in named}, want)
+            self.assertEqual(sorted(i for _, i in named), ["1", "2"])
+            self.assertNotRegex(visible_text(cards), r"\bR-\d+\b")
+
+    def test_public_update_card_reads_what_and_when_in_words(self):
+        """The card title says what the update reports and its date in words; a template code, an ISO date or an
+        unknown event type never reaches it, and a missing or unreadable date reads as not known."""
+        self.assertEqual(home._public_what({"type": "sent", "date": "2026-11-04"}), "Public update: Request sent, Nov 4, 2026")
+        self.assertEqual(home._public_what({"type": "production", "date": "2026-12-01T08:00:00Z"}),
+                         "Public update: Records arrived, Dec 1, 2026")
+        self.assertEqual(home._public_what({"type": "odd_code", "date": "soon"}), "Public update, date not known")
+        self.assertEqual(home._public_what({"type": ["sent"]}), "Public update, date not known")
 
 
 if __name__ == "__main__":

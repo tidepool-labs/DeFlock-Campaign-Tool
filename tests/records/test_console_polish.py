@@ -288,7 +288,7 @@ class CalendarSummaryTests(ServerCase):
 
 
 class StatusLineRowTests(ServerCase):
-    def test_two_status_lines_show_template_and_date(self):
+    def test_two_status_lines_show_what_and_date_in_words(self):
         from campaign_tool.records import console_home as ch
         model = {"now": datetime(2026, 11, 5, tzinfo=timezone.utc),
                  "queue": {"rows": []}, "sends": {"rows": []}, "packets": {"rows": []},
@@ -300,4 +300,4 @@ class StatusLineRowTests(ServerCase):
         with mock.patch.object(ch, "_overdue", return_value=(None, None, None)):
             rows = ch.decision_rows(model, date(2026, 11, 5))
         what = sorted(r["what"] for r in rows)
-        self.assertEqual(what, ["Public status line (t-ack, 2026-11-01)", "Public status line (t-closed, 2026-11-03)"])
+        self.assertEqual(what, ["Public update, Nov 1, 2026", "Public update: Closed, Nov 3, 2026"])  # AGE-3184: no template code
