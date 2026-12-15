@@ -116,8 +116,18 @@ def correspondence_context(model, row):
 
 
 def correspondence_subtitle(row, model, today, agency):
-    """Use the agency page's computed overdue value, never a hand-typed date."""
-    from . import console_home
+    """What the letter is and whether its request is past due, in plain words. Uses the agency page's computed
+    past-due value, never a hand-typed date.
+
+    AGE-3184 live census 12-15: a first request that was not past due read "This draft concerns the request to ...;
+    the overdue date is unknown on our records", which says it is past due. Now: past due by N days; closed; not past
+    due on our records; or we cannot tell (no single matched request, a mark with no usable date or of unknown kind,
+    or a deadline that is missing or has passed since the records were last updated).
+
+    Terra RETURN on #2417: past-due marks are made on the day of the records update, so a timeline made before a
+    deadline has no mark when viewed after it. "Not past due" is said only when today is on or before the request's
+    due date and every date they promised, checked against today, not the update day."""
+    from . import console_board, console_home
 
     # A duplicate request match is not a reliable basis for any deadline claim.
     _, messages = correspondence_context(model, row)
@@ -125,13 +135,48 @@ def correspondence_subtitle(row, model, today, agency):
             if messages is not None else None)
     kind = (row.get('evidence') or {}).get('followup_kind') or row.get('kind')
     action = {
-        'reminder-no-response': 'This draft reminds %s to respond to our request',
-        'reminder-promised-date': 'This draft follows up with %s about its promised response',
-        'formal-notice-no-response': 'This draft reminds %s to respond to our request',
-    }.get(kind, 'This draft concerns the request to %s') % agency
-    return action + ('; it is %d %s overdue on our records.' %
-                     (days, 'day' if days == 1 else 'days') if days is not None else
-                     '; the overdue date is unknown on our records.')
+        'reminder-no-response': 'This letter reminds %s to answer our request.',
+        'reminder-promised-date': 'This letter asks %s about the reply they promised.',
+        'formal-notice-no-response': 'This letter reminds %s to answer our request.',
+    }.get(kind, 'This letter is about our request to %s.') % agency
+    if days is not None:
+        return action + ' It is %d %s past due on our records.' % (days, 'day' if days == 1 else 'days')
+    if messages is None:
+        return action + ' We cannot tell if it is past due.'
+    request = next(r for r in console_board._requests(model) if r.get('agency_key') == row['agency_id']
+                   and row['request_id'] in (r.get('request_id'), r.get('ledger_request_id')))
+    marks = request.get('overdue_marks') or []
+    if any(not isinstance(m, dict) or m.get('kind') == 'unknown' or not console_board._day(m.get('date'))
+           for m in marks):
+        return action + ' We cannot tell if it is past due.'
+    if request.get('closed') is True:
+        return action + ' This request is closed.'
+    if _ahead(request, today, console_board._day):
+        return action + ' It is not past due on our records.'
+    return action + ' We cannot tell if it is past due.'
+
+
+def _ahead(request, today, day):
+    """True only when the request's due date is known and today is on or before it, and so is every date they
+    promised or gave in an extension notice, by the latest one (live events only); an unreadable date counts as
+    not known."""
+    due = day((request.get('clocks') or {}).get('due'))
+    if due is None or due < today:
+        return False
+    latest = None
+    for event in request.get('events') or ():
+        if event.get('superseded') or event.get('type') not in ('promised date', 'extension notice'):
+            continue
+        dates = event.get('new_dates') or []
+        if not isinstance(dates, list):
+            return False
+        for value in dates:
+            promised = day(value)
+            if promised is None:
+                return False
+            latest = max(latest, promised) if latest else promised
+    # As in outcomes/timeline._marks: a promised date counts as passed only when no later one is still ahead.
+    return latest is None or latest >= today
 
 
 RESIDUE = {"edit_placeholder": "[EDIT ME] placeholder left", "draft_heading": "Draft heading left",
@@ -722,9 +767,9 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                        '<input type="hidden" name="csrf_token" value="%s">'
                        '<input type="hidden" name="id" value="%s">%s'
                        '<input type="hidden" name="body" value="%s">'
-                       '<button type="submit">Approve reviewed draft</button>'
-                       '<p>To change the wording, save an edit below and request a new review.</p>'
-                       '<p>Approval is for Drafts placement only. Nothing is sent; you send from Drafts.</p></form>' %
+                       '<button type="submit">Approve this letter</button>'
+                       '<p>Approving is for your mail Drafts only. Nothing is sent. The Approve page then says '
+                       'whether it got there.</p></form>' %
                        (esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"])))
         elif decisions and not click_available:
             out.append('<p>Sign in first to approve with one tap.</p>')

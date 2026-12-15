@@ -41,7 +41,15 @@ class HostedClickTests(home.HostedDecisions):
         fields = {'id': ident, 'body': 'Edited synthetic letter', 'expected_revision': '0'}
         page = self.public('GET', '/review?id=' + ident, token)
         self.assertEqual(page[0], 200)
-        self.assertIn('Approve reviewed draft', page[2])
+        self.assertIn('<button type="submit">Approve this letter</button>', page[2])
+        # AGE-3184: one line under the button; no "request a new review" (there is none to request) and no
+        # "Drafts placement". Terra RETURN on #2417: the click is only recorded, so the line never promises the letter
+        # is in Drafts; it says where to check.
+        self.assertIn('<p>Approving is for your mail Drafts only. Nothing is sent. The Approve page then says whether '
+                      'it got there.</p></form>', page[2])
+        self.assertNotIn('puts it in your Drafts', page[2])
+        for old_words in ('Approve reviewed draft', 'request a new review', 'Drafts placement'):
+            self.assertNotIn(old_words, page[2])
         self.assertEqual(self.public('POST', route, None, **fields)[0], 403)
         self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
         self.assertEqual(self.lines(), [])
