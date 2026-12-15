@@ -67,7 +67,23 @@ def strategy(text):
     claims, searched = meeting_claims.index(text, questions, holds)
     return {"sha256": ledger.digest(text), "questions": questions, "holds": holds,
             "claims": claims, "searched": searched, "vendors": camera_vendor.index(text),
-            "lessons": lessons, "superseded": superseded, "exceptions": exceptions, "weeks": weeks}
+            "lessons": lessons, "superseded": superseded, "exceptions": exceptions, "weeks": weeks,
+            "office_sha256": _office_digests(text)}
+
+
+def _office_digests(text):
+    # Keep the complete entries (including private reasons and sources) bound, but carry
+    # only their digests into the export, which deliberately drops some of those fields.
+    entries = {}
+    for pattern in (QUESTION, LESSON, camera_vendor.LINE):
+        for match in pattern.finditer(text):
+            entries.setdefault(match[1], []).append(match[0])
+    for line in text.splitlines():
+        for pattern in (meeting_claims.MEETING, meeting_claims.ROW, meeting_claims.SEARCHED):
+            if match := pattern.fullmatch(line):
+                entries.setdefault(match[1], []).append(line)
+                break
+    return {key: ledger.digest(lines) for key, lines in entries.items()}
 
 
 def terms(text):
@@ -97,17 +113,24 @@ def matches(text, candidates, *, office_terms=frozenset()):
     return [ref for _, _, ref in sorted(found, reverse=True)]
 
 
-def basis(data, row, key, revision=False):
+def basis(data, row, key, revision=False, *, whole_page=False):
     """Bind a reading to the letter's bytes and sources, so a Save that changes nothing keeps it.
     revision=True is the form receipts were recorded in before 12-15 (see _read_before)."""
     fields = ("id", "kind", "agency_id", "request_id", "body", "evidence") + (("revision",) if revision else ())
     subject = {k: row[k] for k in fields}
-    return ledger.digest([data["agencies"][key]["coverage"], data["strategy"]["sha256"], key, subject])
+    page = data["strategy"]
+    scope = page["sha256"] if revision or whole_page else [
+        page["office_sha256"].get(key),
+        [ref for ref in page["superseded"] if ref.partition("@")[0] == row["id"]],
+    ]
+    return ledger.digest([data["agencies"][key]["coverage"], scope, key, subject])
 
 
 def _read_before(data, row, key, value):
-    """A receipt recorded before 12-15 names the revision read; it holds while these bytes are what was read."""
-    return any(value == basis(data, {**row, "revision": r}, key, revision=True) for r in range(row["revision"], -1, -1))
+    """Older receipts bind the whole page; the earliest also name the revision read."""
+    return (value == basis(data, row, key, whole_page=True)
+            or any(value == basis(data, {**row, "revision": r}, key, revision=True)
+                   for r in range(row["revision"], -1, -1)))
 
 
 def _superseded(data, row):
@@ -505,7 +528,7 @@ def attach(project, data, rows, now=None):
 
 
 def result(data, row, now=None):
-    """Recheck the exact queue row and clock even for an otherwise valid pinned export."""
+    """Recheck the office basis, exact queue row and clock in the pinned export."""
     try:
         key = ledger.custodian(data, row)
         review = data["reviews"][row["id"]]
