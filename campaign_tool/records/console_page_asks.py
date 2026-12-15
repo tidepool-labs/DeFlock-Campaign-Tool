@@ -268,12 +268,12 @@ def assessment(data, row):
         kind = {"NEW": "New question", "FOLLOW-UP": "Follow-up"}.get(item.get("verdict"), "Needs review")
         if item.get("problems"):
             kind = "Check this item"
-        if refs:
-            kind += " · 1 possible match" if len(refs) == 1 else " · %d possible matches" % len(refs)
+        if refs:  # earlier questions, their answers and held questions this item resembles
+            kind += (" · Looks like 1 earlier question or answer" if len(refs) == 1
+                     else " · Looks like %d earlier questions or answers" % len(refs))
         out.append('<details><summary>%s · %s</summary>' % (esc(title), kind))
-        if "specificity" in item:
-            # The item's kind (new question or follow-up) is already in its summary line, in words.
-            out.append('<p>%s of 4 required details</p>' % esc(item["specificity"]))
+        # AGE-3184 live 12-15: "4 of 4 required details" told G nothing to do; a missing detail is already named
+        # below in words ("Name the record you want in this item."), so the count is not shown.
         for label, field in (("Open question", "purpose"), ("Office", "custodian"), ("Record", "record"),
                              ("From", "from"), ("Through", "through"), ("Why we ask", "reason"),
                              ("Leaves out", "exclude")):
