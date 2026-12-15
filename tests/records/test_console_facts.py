@@ -74,7 +74,9 @@ class Facts(Panel):
         self.assertIn('<li><a href="/facts?agency=synthetic-mesa-pd">MESA-PD</a><br><span>3 quotes: Cost (2), Retention (1)'
                       '</span></li>', html)
         self.assertIn('<a href="/facts?agency=synthetic-harbor-pd">HARBOR-PD</a><br><span>1 quote: Vendor (1)</span>', html)
-        self.assertIn('<a href="/facts?agency=synthetic-cedar-pd">CEDAR-PD</a><br><span>No quotes found yet</span>', html)
+        # AGE-3184 live census 12-15: an agency with no quote waits in one closed box with the count, not a line each.
+        self.assertIn('<details class="none-found"><summary>No quotes found yet · 1</summary><ul class="agencies"><li>'
+                      '<a href="/facts?agency=synthetic-cedar-pd">CEDAR-PD</a></li></ul></details>', html)
         self.assertEqual(html.count('href="/facts?agency=synthetic-cedar-pd"'), 1)
         self.assertNotIn("<table", html)
         self.assertNotIn("synthetic-mesa-pd", visible_text(html))  # the key stays in the link and Technical details
@@ -109,6 +111,21 @@ class Facts(Panel):
                 self.assertIn("Synthetic mesa pd", html)
                 self.assertNotIn("></a>", html)
                 self.assertEqual(banned_words(html), [])
+
+    # AGE-3184 live census 12-15: with no quote anywhere, the list gave every one of 14 agencies its own "No quotes
+    # found yet" line. Contract: the box says it once and the agencies wait in one closed box, each still one tap from
+    # its sheet. Believable bug: an agency link is lost, or the open list comes back.
+    def test_no_quotes_anywhere_is_said_once(self):
+        agencies = [sheet(AGENCIES[2]), sheet("synthetic-birch-pd")]
+        status, html = page.render({"state": "ok", "report": doc(agencies=agencies)})
+        self.assertEqual(status, 200)
+        self.assertIn('<section class="task"><h2>No quotes found yet</h2><p>Quotes found for 0 of 2 agencies.</p>', html)
+        self.assertEqual(html.count('<ul class="agencies">'), 1)
+        self.assertIn('<details class="none-found"><summary>See the agencies · 2</summary><ul class="agencies">', html)
+        for agency in (AGENCIES[2], "synthetic-birch-pd"):
+            self.assertEqual(html.count('href="/facts?agency=%s"' % agency), 1)
+        self.assertEqual(visible_text(html).count("No quotes found yet"), 1)
+        self.assertEqual(banned_words(html), [])
 
     # Owner: the agency filter. Fails if an unknown id renders an empty detail (200) instead of 404, or a blank, duplicate or
     # extra query value is accepted or reflected; unavailable data is never 404.
