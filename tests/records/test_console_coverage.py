@@ -97,6 +97,14 @@ class CoveragePage(unittest.TestCase):
         self.assertIn("Added in this update 2 Held back", shown)
         self.assertNotIn("the update before", shown)
         self.assertNotIn("test stand-in", shown)
+        # AGE-3184 live census 12-15: five counts each read "Same as the update before." Fails if an update where no
+        # count moved says it per count. Nearest allowed: one moved count (above) keeps the per-count words.
+        for f in self.reports.glob("run_*"):
+            f.unlink()
+        shown = visible_text(self.show(cover(7, out=2, gap=1, portal=5), cover(8, out=2, gap=1, portal=5)))
+        self.assertEqual(shown.count("the update before"), 1, shown)
+        self.assertIn("Waiting at records portals 5 No change since the update before.", shown)
+        self.assertNotIn("Same as", shown)
 
     # Fails if a failed adoption stage's synthetic counts leak through, unknown shows as 0 or blank, or any change
     # mark appears on either side of an unknown.
