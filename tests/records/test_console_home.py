@@ -306,7 +306,17 @@ class Home(unittest.TestCase):
             rows = home.decision_rows(model, NOW.date())
             self.assertEqual(sum(r["kind_group"] == "send" for r in rows), count)
             if state in ("unknown", "attempt"):
-                self.assertIn("reconcile", next(r["why"] for r in rows if r["kind_group"] == "send"))
+                send_row = next(r for r in rows if r["kind_group"] == "send")
+                self.assertEqual(send_row["why"], home.UNCLEAR_SEND)
+                # AGE-3184: the warning is on the Home card itself, and never sends G to Sent mail (our sends leave
+                # no copy there).
+                shown = visible_text(home.render_home(model, ""))
+                self.assertIn("We cannot tell if it went out. Do not send it again until someone checks what happened.",
+                              shown)
+                self.assertNotIn("Sent mail", shown)
+                self.assertNotIn("reconcile", shown)
+            elif count:
+                self.assertNotIn("We cannot tell if it went out", visible_text(home.render_home(model, "")))
         model["sends"]["configured"] = False
         self.assertFalse(any(r["kind_group"] == "send" for r in home.decision_rows(model, NOW.date())))
         for kind, (group, _) in home.NEXT.items():
@@ -806,7 +816,10 @@ class Reminders(unittest.TestCase):
         self.assertIn('Reminder draft ready - <a href="/review?id=' + ids['drafted'], initial_page)
         model['deadlines'] = {('alpha-pd', 'drafted'): {'determination_due': {
             'date': '2026-10-01', 'label': 'COMPUTED', 'package': 'us-ca sha256:' + 'a' * 64}}}
-        self.assertIn('No reply since 2026-10-01 (COMPUTED due date;', home.render_home(model, ''))
+        page = home.render_home(model, '')
+        self.assertIn('No reply since Oct 1, 2026. Due date: worked out from the law. Counted from our records, not a '
+                      'legal finding.', page)
+        self.assertNotIn('COMPUTED', visible_text(page))  # AGE-3184: the date's label code stays out of G's words
         model['deadlines'] = {}
         # Synthetic projection of an already-approved queue row; no approval operation occurs here.
         queue = [q | {"status": "approved"} if q["id"] == ids["approved"] else q for q in model["queue"]["rows"]]
@@ -818,11 +831,16 @@ class Reminders(unittest.TestCase):
                      '<br>Reminders are off for this agency (see Settings).', '<br>Reminder due Nov 8.'):
             self.assertIn(text, section)
         self.assertEqual(banned_words(section), [])
-        self.assertIn('No reply since 2026-10-01 (UNVERIFIED due date; on our records, not a legal finding)', page)
+        self.assertIn('No reply since Oct 1, 2026. Due date: not yet checked against the law. Counted from our records, '
+                      'not a legal finding.', page)
+        self.assertNotIn('UNVERIFIED', visible_text(page))
         template = next(q for q in model["queue"]["rows"] if q["id"] == ids["drafted"])
         for kind in (*fc.REMINDERS, fc.NOTICE):
             model["queue"]["rows"] = [template | {"kind": kind, "evidence": {"clock_kind": "promised", "clock_date": "<date>"}}]
-            self.assertIn('No reply since &lt;date&gt; (DATED due date;', home.render_home(model, ''))
+            page = home.render_home(model, '')
+            # An unreadable date is shown as given (escaped); a promised date reads as a date on record.
+            self.assertIn('No reply since &lt;date&gt;. Due date: a date we have on record.', page)
+            self.assertNotIn('DATED', visible_text(page))
         before = sorted((str(p), p.read_bytes()) for p in self.project.rglob('*') if p.is_file())
         home.load(self.project, RUN, now=NOW)
         self.assertEqual(sorted((str(p), p.read_bytes()) for p in self.project.rglob('*') if p.is_file()), before)
