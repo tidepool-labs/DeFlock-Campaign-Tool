@@ -97,8 +97,11 @@ def matches(text, candidates, *, office_terms=frozenset()):
     return [ref for _, _, ref in sorted(found, reverse=True)]
 
 
-def basis(data, row, key):
-    subject = {k: row[k] for k in ("id", "revision", "kind", "agency_id", "request_id", "body", "evidence")}
+def basis(data, row, key, revision=False):
+    """Bind a reading to the letter's bytes and sources, so a Save that changes nothing keeps it.
+    revision=True is the form receipts were recorded in before 12-15; it holds only its own revision."""
+    fields = ("id", "kind", "agency_id", "request_id", "body", "evidence") + (("revision",) if revision else ())
+    subject = {k: row[k] for k in fields}
     return ledger.digest([data["agencies"][key]["coverage"], data["strategy"]["sha256"], key, subject])
 
 
@@ -437,7 +440,8 @@ def check(data, row, receipt, now=None):
         problems.append("Check the earlier decision or the edit in progress.")
     review.update(verdict="HOLD", gaps=problems)
     try:
-        ledger.require(receipt["basis"] == review["basis"] and receipt["verdict"] in ("SEND", "FIX", "HOLD"))
+        ledger.require(receipt["basis"] in (review["basis"], basis(data, row, key, revision=True))
+                       and receipt["verdict"] in ("SEND", "FIX", "HOLD"))
         _independent(receipt)
         reading = screen(data, row, review, receipt["asks"])
         from . import draft_import
