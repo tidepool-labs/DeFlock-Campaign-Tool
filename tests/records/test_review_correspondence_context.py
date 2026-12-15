@@ -55,6 +55,7 @@ class ReviewCorrespondenceContextTests(unittest.TestCase):
         # mark still gives the days. Fails if a missing or unknown mark is read as "not past due", or the old words
         # come back.
         row = dict(self.row, kind='first-request')
+        self.request['clocks'] = {'due': '2026-12-20'}  # still ahead of today (Dec 10)
         cases = [([{'kind': 'statutory', 'date': '2026-12-20'}], 'It is not past due on our records.'),
                  ([], 'It is not past due on our records.'),
                  ([{'kind': 'unknown', 'date': None}], 'We cannot tell if it is past due.'),
@@ -74,6 +75,43 @@ class ReviewCorrespondenceContextTests(unittest.TestCase):
         self.assertEqual(console_review.correspondence_subtitle(promised, self.model, self.today, 'Sample Agency'),
                          'This letter asks Sample Agency about the reply they promised. It is not past due on our '
                          'records.')
+
+    def test_a_timeline_made_before_a_deadline_never_reads_as_not_past_due_after_it(self):
+        # Terra RETURN on #2417: past-due marks are made on the records update day, so a real timeline built on Nov 5
+        # for a reply due Nov 9 has no mark. Viewed on Nov 6 it is not past due; viewed on Nov 12 it must never read
+        # "not past due". Same for a promised date that passed after the update, unless a later one is still ahead.
+        # A closed request says so. Fails if the all-clear comes from the missing mark alone.
+        from campaign_tool.records.outcomes import timeline
+        from tests.records.test_timeline import reg, row
+
+        report = timeline.build_timeline(reg(row()), {'items': []}, [], [], [], run_id='run1')
+        self.assertEqual(report['requests'][0]['overdue_marks'], [])
+        model = {'timeline': {'doc': report}}
+        letter = {'agency_id': 'ag1', 'request_id': 'L-1', 'kind': 'first-request'}
+
+        def words(today):
+            return console_review.correspondence_subtitle(letter, model, today, 'Agency One').split('. ', 1)[1]
+
+        self.assertEqual(words(date(2026, 11, 6)), 'It is not past due on our records.')
+        self.assertEqual(words(date(2026, 11, 9)), 'It is not past due on our records.')
+        self.assertEqual(words(date(2026, 11, 12)), 'We cannot tell if it is past due.')
+        request = report['requests'][0]
+        request['events'].append({'type': 'promised date', 'date': '2026-11-03', 'new_dates': ['2026-11-07'],
+                                  'source': {'kind': 'manual'}})
+        self.assertEqual(words(date(2026, 11, 6)), 'It is not past due on our records.')
+        self.assertEqual(words(date(2026, 11, 8)), 'We cannot tell if it is past due.')
+        request['events'].append({'type': 'extension notice', 'date': '2026-11-04', 'new_dates': ['2026-11-08'],
+                                  'source': {'kind': 'manual'}})
+        self.assertEqual(words(date(2026, 11, 8)), 'It is not past due on our records.')  # a later date still ahead
+        request['events'][-1]['superseded'] = True
+        self.assertEqual(words(date(2026, 11, 8)), 'We cannot tell if it is past due.')
+        request['events'][-1] = {'type': 'promised date', 'new_dates': ['soon'], 'source': {'kind': 'manual'}}
+        self.assertEqual(words(date(2026, 11, 6)), 'We cannot tell if it is past due.')
+        request['clocks']['due'] = None
+        request['events'] = []
+        self.assertEqual(words(date(2026, 11, 6)), 'We cannot tell if it is past due.')
+        request['closed'] = True
+        self.assertEqual(words(date(2026, 11, 12)), 'This request is closed.')
 
     def test_calendar_uses_pacific_day_for_timestamped_messages(self):
         page = console_review.correspondence_calendar(

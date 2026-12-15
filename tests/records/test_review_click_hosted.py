@@ -43,8 +43,11 @@ class HostedClickTests(home.HostedDecisions):
         self.assertEqual(page[0], 200)
         self.assertIn('<button type="submit">Approve this letter</button>', page[2])
         # AGE-3184: one line under the button; no "request a new review" (there is none to request) and no
-        # "Drafts placement".
-        self.assertIn('<p>Approving puts it in your Drafts folder. You send it from there.</p></form>', page[2])
+        # "Drafts placement". Terra RETURN on #2417: the click is only recorded, so the line never promises the letter
+        # is in Drafts; it says where to check.
+        self.assertIn('<p>Approving is for your mail Drafts only. Nothing is sent. The Approve page then says whether '
+                      'it got there.</p></form>', page[2])
+        self.assertNotIn('puts it in your Drafts', page[2])
         for old_words in ('Approve reviewed draft', 'request a new review', 'Drafts placement'):
             self.assertNotIn(old_words, page[2])
         self.assertEqual(self.public('POST', route, None, **fields)[0], 403)
