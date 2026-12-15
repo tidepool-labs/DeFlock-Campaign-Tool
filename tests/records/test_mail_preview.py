@@ -173,8 +173,8 @@ class PreviewTests(Base):
         visible += after
         self.assertEqual(banned_words(rendered), [])
         for shown in ("<dt>Why</dt><dd>First contact per the owner&#x27;s correction and our research notes; replaces "
-                      "one of our references, which is rejected for scope.</dd>",
-                      "<li>Our task notes, scope and prior requests; supersedes one of our references. Our own notes. "
+                      "an earlier draft, which is rejected for scope.</dd>",
+                      "<li>Our task notes, scope and prior requests; supersedes an earlier draft. Our own notes. "
                       "Checked, as of Dec 12, 2026.</li>",
                       "<li>Policy 3, page 5. Public record. Checked, as of Dec 12, 2026. Posted policy, not proof of "
                       "current practice.</li>",
@@ -197,6 +197,34 @@ class PreviewTests(Base):
         # The custodian's own email or web address is never read as one of our references.
         address = "Ask records_unit@agency.example or see https://agency.example/policy_v2/rules.md for the form."
         self.assertEqual(mail_preview.plain_note(address), (address, False))
+
+    def test_a_draft_named_by_its_id_reads_as_an_earlier_draft_even_when_the_id_is_all_digits(self):
+        # AGE-3184 live GET census 12-15: Home showed "Why: Replaces 91409083 r0." A draft is named by the start of its
+        # id and its revision; an id start of digits only slipped past the fingerprint pattern (it needs a letter).
+        # Contract: "replaces/supersedes <id> rN" reads "an earlier draft", any other "<id> rN" reads "one of our
+        # references", and the note as written stays in Technical details. Believable bugs: a phone number, a count or
+        # an agency's own hyphenated number read as our reference.
+        for note, words in (
+                ("Replaces 91409083 r0. New request: later changes.", "Replaces an earlier draft. New request: later "
+                                                                     "changes."),
+                ("Replaces db7e3ea1 r2; supersedes 1234567 r0.", "Replaces an earlier draft; supersedes an earlier draft."),
+                ("Same ask as 91409083 r1, narrower.", "Same ask as one of our references, narrower."),
+                ("Follow-up (91409083 r0) for the closeout.", "Follow-up for the closeout.")):
+            with self.subTest(note=note):
+                self.assertEqual(mail_preview.plain_note(note), (words, True))
+        for note in ("Call 8055551234 before noon.", "Project 001 for FFY 2019, 12345678 pages.",
+                     "Grant 2019-0012345 r1 is theirs.", "See agency.example/91409083 r0 form."):
+            with self.subTest(note=note):
+                self.assertEqual(mail_preview.plain_note(note), (note, False))
+        context = {"recipient": "custodian@agency.example", "send_ready": True, "subject": "Records request",
+                   "why": "Replaces 91409083 r0. County OES: later changes.", "citations": None, "limits": []}
+        rendered = mail_preview.context_html(context)
+        visible, tech = rendered.split('<details class="tech">', 1)
+        visible += tech.split("</details>", 1)[1]
+        self.assertIn("<dt>Why</dt><dd>Replaces an earlier draft. County OES: later changes.</dd>", visible)
+        self.assertNotIn("91409083", visible)
+        self.assertIn("<dt>Why, as written</dt><dd>Replaces 91409083 r0.", tech)
+        self.assertEqual(banned_words(rendered), [])
 
     def test_addresses_stay_whole_and_word_only_caveats_keep_their_words(self):
         # AGE-3184 #2369 RETURN: a task-number pattern or file stand-in inside an email or web address rewrote the

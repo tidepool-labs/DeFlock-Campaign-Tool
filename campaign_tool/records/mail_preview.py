@@ -160,8 +160,12 @@ def _words(text):
 # are left out; every other word, caveat included, stays as written, and the note as written sits in Technical
 # details whenever anything was changed (AGE-3184, G 12-12).
 _HEX = r"\b(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b"
-_REF = r"(?:AGE-\d+(?:\s?§\s?\d+)?|%s(?:\s+r\d+)?|run_\w+)" % _HEX
+# A draft is named by the start of its id and its revision ("d3f2527c r0"). The id start can be all digits
+# ("91409083 r0" on the live Home page 12-15), which _HEX alone does not catch; the revision mark says it is ours.
+_DRAFT = r"(?<![\w.@/-])[0-9a-f]{7,}\s+r\d+\b"
+_REF = r"(?:AGE-\d+(?:\s?§\s?\d+)?|%s|%s(?:\s+r\d+)?|run_\w+)" % (_DRAFT, _HEX)
 _NOTE_SWAPS = (
+    (re.compile(r"\b(replaces|supersedes)\s+%s" % _DRAFT, re.I), r"\1 an earlier draft"),
     (re.compile(r"(?:\b(?:PDF|file)\s+)?\bsha256[:\s]+[0-9a-f]{16,}\b", re.I), ""),
     (re.compile(r"\bin (?:the )?(?:mail )?export run_\w+"), "in our saved mail"),
     (re.compile(r"\s*\(\s*%s(?:[\s,;]+%s)*\s*\)" % (_REF, _REF)), ""),
@@ -171,8 +175,8 @@ _NOTE_SWAPS = (
     (re.compile(r"\bKB \d+\b"), "our research notes"),
 )
 # A code left after the stand-ins: a fingerprint, a saved-mail id, or an underscore name with a digit in it.
-_LEFT_IN = re.compile(r"(?:%s|\brun_\w+)(?:\s+r\d+\b)?|(?<![\w.@/-])[A-Za-z]+_[A-Za-z0-9_]*\d[A-Za-z0-9_]*\b(?![@.]\w|/)"
-                      % _HEX)
+_LEFT_IN = re.compile(r"%s|(?:%s|\brun_\w+)(?:\s+r\d+\b)?|(?<![\w.@/-])[A-Za-z]+_[A-Za-z0-9_]*\d[A-Za-z0-9_]*\b(?![@.]\w|/)"
+                      % (_DRAFT, _HEX))
 # An underscore name of words only (``not_verified``) is a caveat or status: it reads as its words, never as a code.
 _WORDS_JOINED = re.compile(r"(?<![\w.@/-])[A-Za-z]+(?:_[A-Za-z]+)+\b(?![@.]\w|/)")
 # An email address or web address is the custodian's, not ours: no stand-in ever touches any part of one.
