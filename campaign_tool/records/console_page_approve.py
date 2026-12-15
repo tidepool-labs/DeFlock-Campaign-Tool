@@ -38,12 +38,21 @@ def _awaiting(row):
             and not row.get('approval_unverified') and row.get('pending_apply') not in RECORDED)
 
 
-def held_note(rows, approvals):
+def held_note(rows, approvals, held=None, offices=None):
+    """How many letters wait and, when the reasons are known (mail_context's held_mail), each one by office with its
+    one plain reason and a link to it (AGE-4824: the old link opened every undecided draft, 42 live, not these)."""
+    shown = {row['id'] for row in approvals}
+    waiting = [r for r in rows if _awaiting(r) and r['id'] not in shown]
     count = sum(_awaiting(r) for r in rows) - len(approvals)
     if not count:
         return ''
-    return ('<p role="status">%d draft%s on hold, so not shown here. <a href="/drafts?state=pending">See the drafts '
-            'not decided</a></p>' % (count, 's are' if count != 1 else ' is'))
+    head = '%d draft%s on hold, so not shown here.' % (count, 's are' if count != 1 else ' is')
+    if not held or any(r['id'] not in held for r in waiting) or len(waiting) != count:
+        return ('<p role="status">%s <a href="/drafts?state=pending">See the drafts not decided</a></p>' % head)
+    items = ''.join('<li><a href="/review?id=%s">%s</a>: %s</li>' % (
+        esc(r['id']), esc((offices or {}).get(r['id'], (None, None))[1] or console_layout.words(r['agency_id'])),
+        esc(held[r['id']])) for r in waiting)
+    return '<section class="held-letters" role="status"><p>%s</p><ul>%s</ul></section>' % (head, items)
 
 
 def pending(rows, model, today):
@@ -145,7 +154,7 @@ def serve(handler):
             note = ('<p class="draft" role="status">%s</p><p><a href="/review?id=%s">Open the letter you just '
                     'approved</a></p>' % (esc(receipt(source, rows[ident], office)), esc(ident)))
         queue = pending(rows.values(), model, datetime.now(ZoneInfo('America/Los_Angeles')).date())
-        blocked = held_note(rows.values(), queue)
+        blocked = held_note(rows.values(), queue, model.get('held_mail'), model.get('mail_offices'))
         ids = [row['id'] for row in queue]
         if field == 'id' and ident not in ids:
             return handler._fail(404) or True

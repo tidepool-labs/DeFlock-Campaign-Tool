@@ -1332,7 +1332,10 @@ class CurrentSource(Apply):
             self.assertIn('/approve?id=' + second + '">Skip', card)
             self.assertIn('/review?id=' + first, card)
             self.assertIn('id="approval-payload"', card)
-        self.assertNotIn(old["id"], page)
+        self.assertNotIn("/approve?id=" + old["id"], page)
+        # AGE-4824: the held letter is named on Approve with its reason and a link to it, never offered.
+        self.assertIn('<a href="/review?id=%s">' % old["id"], page)
+        self.assertIn("A later letter replaced this draft", page)
         self.get("/approve?id=" + old["id"], 404)
         home = self.get("/")
         self.assertIn("/approve?id=" + other["id"], home)
@@ -1366,7 +1369,10 @@ class CurrentSource(Apply):
             page = self.get(path)
             self.assertNotIn("All caught up", page)
             self.assertNotIn("/approve?id=" + self.pending_id, page)
-            self.assertIn("/drafts?state=pending", page)
+            # AGE-4824: the held letter itself, by office, with what it needs: not the list of every undecided draft.
+            self.assertIn('<li><a href="/review?id=%s">City</a>: The letter needs changes. Open it to see what to '
+                          'fix.</li>' % self.pending_id, page)
+        self.assertNotIn("/drafts?state=pending", self.get("/approve"))
         self.get("/approve?id=" + self.pending_id, 404)
         page = self.get("/review?id=" + self.pending_id)
         self.assertIn("Changes needed", page)
