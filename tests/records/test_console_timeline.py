@@ -104,7 +104,7 @@ class TimelinePage(Base):
         self.assertEqual(dates, sorted(dates[:-1], reverse=True) + ["undated"])  # newest first, undated last
         evening = next(r for r in rows if "evening Nov 1 in Pacific" in r)
         self.assertEqual(day_of(evening), "2026-11-01")  # 2026-11-02T03:30Z is the evening of 11-01 in Pacific
-        self.assertIn('<time datetime="2026-11-01">Nov 01, 2026</time>', evening)
+        self.assertIn('<time datetime="2026-11-01">Nov 1, 2026</time>', evening)
         late = next(r for r in rows if "late Oct 31 in Pacific" in r)
         self.assertEqual(day_of(late), "2026-10-31")
         # A request is named by its number on the agency page, never by its code (AGE-3184, main's copy check).

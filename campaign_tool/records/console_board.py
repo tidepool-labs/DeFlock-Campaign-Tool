@@ -386,7 +386,7 @@ def _due(row):
     day = _day(row["due"])
     if day is None:
         return "Not known"
-    return "%s (%s)" % (day.strftime("%b %d, %Y"), DUE_BASIS.get(row["basis"], "start date not known"))
+    return "%s (%s)" % (console_layout.day(day), DUE_BASIS.get(row["basis"], "start date not known"))
 
 
 def _status(row):
@@ -401,7 +401,7 @@ def _status(row):
     if row["clock_unknown"]:
         return "Due date not known"
     day = _day(row["due"])
-    return "Due " + esc(day.strftime("%b %d, %Y")) if day else "Waiting for them"
+    return "Due " + esc(console_layout.day(day)) if day else "Waiting for them"
 
 
 def _agency_href(row):
@@ -419,7 +419,7 @@ def _name(row):
 def _sent_words(row):
     """The request named by the day it was sent, never by its reference code."""
     if row.get("sent"):
-        return "Sent " + row["sent"].strftime("%b %d, %Y")
+        return "Sent " + console_layout.day(row["sent"])
     return "Not sent yet" if row.get("stage") in ("not_started", "drafted") else "Sent date not known"
 
 
@@ -435,7 +435,7 @@ def _board_item(row):
               ("Answer due", esc(_due(row)))]
     if row["promised"]:
         day = _day(row["promised"])
-        fields.append(("They promised", esc(day.strftime("%b %d, %Y") if day else row["promised"])))
+        fields.append(("They promised", esc(console_layout.day(day) if day else row["promised"])))
     fields += [("Last contact", esc(_ago(row["last_contact_days"]))), ("Records received", _received_cell(row)),
                ("Logs and audits", esc("Not known" if row["tier1"] == "not available" else row["tier1"]))]
     return ('<details><summary>%s<span>%s · %s</span></summary><section aria-label="%s, request %s">'
@@ -457,7 +457,7 @@ def _late_text(row):
     else:
         text = "A date we recorded for %s has passed." % _name(row)
     if row.get("sent"):
-        text += " You sent the request on %s." % row["sent"].strftime("%b %d, %Y")
+        text += " You sent the request on %s." % console_layout.day(row["sent"])
     return text
 
 
@@ -664,7 +664,7 @@ def _request_summary(view, number):
     elif view["overdue_marks"] or due is None or view["clocks"].get("state") == "unknown":
         status = "Due date unknown"
     else:
-        status = "Estimated due date " + esc(due.strftime("%b %d, %Y"))
+        status = "Estimated due date " + esc(console_layout.day(due))
     title = "Request %d" % number
     if stage in STAGE_WORDS:
         title += " · " + STAGE_WORDS[stage]
@@ -687,7 +687,7 @@ MARK_WORDS = {"statutory_date_passed": "The legal deadline passed on %s.",
 
 def _date(value):
     day = _day(value)
-    return day.strftime("%b %d, %Y") if day else "date not known"
+    return console_layout.day(day) if day else "date not known"
 
 
 def event_words(e):
@@ -704,7 +704,7 @@ def event_words(e):
         # The tracker holds no date for their notice; its date is our own count of the latest reply date with the
         # extra time, never a new due date the agency gave (RETURN #2286). Shown on the agency page and Timeline.
         day = _day(e.get("date"))
-        what += (". By our count, the latest reply date with the extra time is %s" % day.strftime("%b %d, %Y") if day
+        what += (". By our count, the latest reply date with the extra time is %s" % console_layout.day(day) if day
                  else ". We could not count the latest reply date")
     if e.get("superseded"):
         what += " (replaced by a correction)"

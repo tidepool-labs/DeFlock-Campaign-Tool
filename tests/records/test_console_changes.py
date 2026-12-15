@@ -266,7 +266,7 @@ class Plain(unittest.TestCase):
         self.assertEqual(page._clock(row("unknown", "not_started")), "is now not started yet (was due date not known)")
         self.assertEqual(page._clock(row("running", "determined")), "is now answered (was waiting for their answer)")
         # a state code this page does not know never shows raw: the date change, else "changed"
-        self.assertEqual(page._clock(row("running", "on_hold", new_due="2030-02-01")), "has a new answer date: Feb 01, 2030")
+        self.assertEqual(page._clock(row("running", "on_hold", new_due="2030-02-01")), "has a new answer date: Feb 1, 2030")
         self.assertEqual(page._clock(row("running", "on_hold")), "changed")
 
     def test_real_shaped_request_references_never_show_outside_the_technical_box(self):

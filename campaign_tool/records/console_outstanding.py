@@ -74,7 +74,7 @@ def _items(rows):
 
 def _request_words(row):
     """A request named as the agency page numbers it and by the day it was sent, never by its reference code."""
-    sent = (", sent " + row["sent"].strftime("%b %d, %Y")) if row["sent"] else ", sent date not known"
+    sent = (", sent " + console_layout.day(row["sent"])) if row["sent"] else ", sent date not known"
     return ("Request %d" % row["number"] if row["number"] else "A request not in our tracker") + sent
 
 
