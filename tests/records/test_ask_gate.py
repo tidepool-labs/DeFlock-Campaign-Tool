@@ -320,6 +320,9 @@ class Review(unittest.TestCase):
                                                                  "name": "Motorola Solutions (Vigilant)"}])
         self.assertTrue(gate.eligible(model, self.row))
         self.assertIn("Plate-reader vendor in our records · Motorola Solutions (Vigilant)", panel(model, "city"))
+        # AGE-3184: an unknown vendor reads "Not known", not "Not shown".
+        unknown = dict(model, strategy=dict(model["strategy"], vendors={"city": [{"vendor": "unknown", "name": ""}]}))
+        self.assertIn("Plate-reader vendor in our records · Not known</p>", panel(unknown, "city"))
         model["strategy"]["vendors"]["city"][0]["vendor"] = "flock"
         self.assertFalse(gate.eligible(model, self.row))
         model["strategy"].pop("vendors")
