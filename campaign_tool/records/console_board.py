@@ -455,10 +455,15 @@ def _board_item(row):
         fields.append(("They promised", esc(console_layout.day(day) if day else row["promised"])))
     fields += [("Last contact", esc(_ago(row["last_contact_days"]))), ("Records received", _received_cell(row)),
                ("Logs and audits", esc("Not known" if row["tier1"] == "not available" else row["tier1"]))]
-    return ('<details><summary>%s<span>%s · %s</span></summary><section aria-label="%s, request %s">'
+    sent = _sent_words(row)
+    # AGE-3184 live census 12-15: 17 of 18 rows on the Agencies list began "Sent date not known · ". Said on every
+    # row it tells G nothing, so the list line leaves it out; "Sent Aug 24" and "Not sent yet" stay. The row's own
+    # box (Where it stands) and the agency page still say what is known about the sending.
+    shown = "" if sent == "Sent date not known" else esc(sent) + " · "
+    return ('<details><summary>%s<span>%s%s</span></summary><section aria-label="%s, request %s">'
             '<dl>%s</dl><p><a href="%s">Open %s</a></p>%s</section></details>' % (
-                esc(_name(row)), esc(_sent_words(row)), _status(row),
-                esc(_name(row)), esc(_sent_words(row)[0].lower() + _sent_words(row)[1:]),
+                esc(_name(row)), shown, _status(row),
+                esc(_name(row)), esc(sent[0].lower() + sent[1:]),
                 "".join("<dt>%s</dt><dd>%s</dd>" % (label, value) for label, value in fields),
                 esc(_agency_href(row)), esc(_name(row)), _reference_box(row.get("request_id"), row.get("ledger_request_id"))))
 
