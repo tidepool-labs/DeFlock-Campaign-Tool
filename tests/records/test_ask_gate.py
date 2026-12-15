@@ -533,14 +533,22 @@ class Review(unittest.TestCase):
         from campaign_tool.records.console_page_approve import receipt
         self.assertEqual(receipt(None, row),
                          "An approval is on record, but we could not confirm it came from you, so it was not used.")
-        with signer.trust(), mock.patch.object(approval, "_require_root", side_effect=approval.TrustUnavailable("missing")):
-            row = next(r for r in aq.load_queue(self.project) if r["id"] == ident)
-        self.assertEqual(row["approval_unverified"], "unavailable")
-        card = assessment(data, row)
-        self.assertIn("<h2>Waiting for a check</h2>", card)
-        self.assertIn("Your approval is saved, but the system cannot check approvals right now.", card)
-        self.assertNotIn("could not confirm it came from you", card)
-        self.assertEqual(receipt(None, row), "Your approval is saved, but the system cannot check approvals right now.")
+        # #2385 RETURN: with verification unavailable a forged record gets the same "unavailable" mark as a genuine one,
+        # so neither may read as G's approval. Re-read under the signing key and under a key that never signed it.
+        for name, key in (("signing key", signer), ("other key", other)):
+            with self.subTest(name), key.trust(), mock.patch.object(
+                    approval, "_require_root", side_effect=approval.TrustUnavailable("missing")):
+                row = next(r for r in aq.load_queue(self.project) if r["id"] == ident)
+                self.assertEqual(row["approval_unverified"], "unavailable")
+                card = assessment(data, row)
+                self.assertIn("<h2>Approval not checked</h2>", card)
+                self.assertIn("An approval is on record, but the system cannot check whether it came from you, so it is "
+                              "not used yet.", card)
+                for wrong in ("Your approval", "Nothing for you to do now", "could not confirm it came from you"):
+                    self.assertNotIn(wrong, card)
+                self.assertEqual(receipt(None, row), "An approval is on record, but the system cannot check whether it "
+                                                     "came from you, so it is not used yet.")
+                self.assertEqual(banned_words(card), [])
 
     def test_a_check_attach_could_not_read_is_unknown_never_no_review(self):
         # #2384 RETURN: attach leaves no reading when it cannot read the brief or a row's check raises. That proves

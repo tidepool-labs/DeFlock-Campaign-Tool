@@ -90,7 +90,8 @@ class Decisions(Journal):
             if self.server is None:
                 self.up()
             page = self.get("/review?id=" + self.pending_id)
-            self.assertIn("Your approval is saved, but its signature cannot be checked now", page)
+            self.assertIn("An approval is on record, but it cannot be checked now", page)
+            self.assertNotIn("Your approval is saved", page)  # an unverified record's origin is unknown (#2385)
             self.assertNotIn('id="approval-payload"', page)
             for route, fields in (("approve", {"signature": "signature"}), ("reject", {"reason": "no"})):
                 self.assertEqual(self.decide("/approvals/" + route, id=self.pending_id, **fields)[0], 409)

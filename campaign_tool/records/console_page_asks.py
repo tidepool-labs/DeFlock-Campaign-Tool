@@ -170,12 +170,12 @@ def hold_reason(data, row):
     if row.get("status") != "pending":
         return CHECK["HOLD"], "This letter is no longer waiting for your decision."
     unverified = row.get("approval_unverified")
-    if unverified == "unavailable":  # approval_queue: no trust anchor to verify against, nothing turned down
-        return "Waiting for a check", ("Your approval is saved, but the system cannot check approvals right now. It is "
-                                       "not used until it can. Nothing for you to do now.")
-    if unverified:  # "untrusted": verification ran and failed (a changed key or a forged signature), never G's approval
+    if unverified == "untrusted":  # verification ran and failed (a changed key or a forged signature), never G's approval
         return "Approval not confirmed", ("An approval is on record, but we could not confirm it came from you, so it "
                                           "was not used. To approve this letter, edit it first.")
+    if unverified:  # "unavailable" (or a newer marker): not verified at all, so its origin is unknown, never "yours"
+        return "Approval not checked", ("An approval is on record, but the system cannot check whether it came from "
+                                        "you, so it is not used yet.")
     if row.get("pending_apply") in RECORDED - {"pending apply: edit_click_approve"}:
         return "Waiting for a check", "Your approval is saved. The system has not checked it yet. Nothing for you to do now."
     if row.get("edit_pending"):
