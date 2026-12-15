@@ -243,6 +243,27 @@ class Boards(unittest.TestCase):
         self.assertIn("<dt>Where it stands</dt><dd>Sent, date not known</dd>", agency)
         self.assertNotIn("Not sent yet", agency)
 
+    def test_two_passed_dates_share_one_past_due_line(self):
+        # AGE-3184 (sibling of the "Which deadlines passed" fix): the agency page said "Past due. ... This is from our
+        # records, not a legal finding." once per passed date. Fails if a request with two passed dates gets two such
+        # lines. Nearest allowed: one passed date keeps the same single line; an unknown due date stays its own line.
+        statutory = {"kind": "statutory_date_passed", "date": "2026-10-16"}
+        promised = {"kind": "promised_date_passed", "date": "2026-10-30"}
+        for marks in ([statutory, promised], [promised, statutory]):
+            lines = cb._plain_marks({"overdue_marks": marks, "extension_chain": {}})
+            self.assertEqual(len(lines), 1, lines)
+            self.assertEqual(lines[0].count("Past due."), 1)
+            self.assertEqual(lines[0].count("not a legal finding"), 1)
+            self.assertIn("The legal deadline passed on Oct 16, 2026.", lines[0])
+            self.assertIn("The date they promised, Oct 30, 2026, has passed.", lines[0])
+        self.assertEqual(cb._plain_marks({"overdue_marks": [statutory], "extension_chain": {}}), [
+            '<p class="overdue"><strong>Past due.</strong> The legal deadline passed on Oct 16, 2026. This is from our '
+            'records, not a legal finding.</p>'])
+        unknown = cb._plain_marks({"overdue_marks": [{"kind": "unknown"}, statutory, {"kind": "unknown"}],
+                                   "extension_chain": {}})
+        self.assertEqual(len(unknown), 2)
+        self.assertEqual(unknown[1], '<p class="clock-unknown">We do not know when their answer is due.</p>')
+
     def test_board_task_does_not_say_not_answered_when_only_a_promised_date_passed(self):
         # Terra RETURN on #2274: an office that answered but missed the date it gave must not read as "has not answered".
         register = {"as_of": "2026-11-05", "requests": [

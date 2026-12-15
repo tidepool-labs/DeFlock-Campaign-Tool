@@ -184,6 +184,30 @@ class TimelinePage(Base):
         self.assertIn("1 open request is past due on our records. For 1 open request we do not know when the answer "
                       "is due.", get("/timeline")[1])
 
+    def test_a_request_with_two_passed_dates_is_one_line(self):
+        # AGE-3184 live census 12-15: "Which deadlines passed" listed "San Luis Obispo County Sheriff-Coroner, request
+        # 2" twice, once per passed date. Fails if a request gets more than one line. Nearest allowed: another
+        # request with one passed date keeps its own line, in either order.
+        two = [{"kind": "statutory_date_passed", "label": tl.OVERDUE_LABEL, "date": "2026-10-16", "basis": "computed"},
+               {"kind": "promised_date_passed", "label": tl.OVERDUE_LABEL, "date": "2026-10-30", "basis": "stated_date"}]
+        one = [{"kind": "statutory_date_passed", "label": tl.OVERDUE_LABEL, "date": "2026-09-03", "basis": "computed"}]
+        get = self.live()
+        for rows in ([request(ALPHA, "R-1", [event("sent", "2026-09-01")], two),
+                      request(BETA, "R-2", [event("sent", "2026-08-01")], one)],
+                     [request(BETA, "R-2", [event("sent", "2026-08-01")], one),
+                      request(ALPHA, "R-1", [event("sent", "2026-09-01")], two[::-1])]):
+            write(self.project, rows)
+            code, body = get("/timeline")
+            self.assertEqual(code, 200)
+            passed = body.split("<summary>Which deadlines passed</summary><ul>", 1)[1].split("</ul>", 1)[0]
+            self.assertEqual(passed.count("<li>"), 2, passed)
+            self.assertEqual(passed.count("ALPHA-PD"), 1)
+            self.assertRegex(passed, r"<li>ALPHA-PD, request 1: (The legal deadline passed on Oct 16, 2026\. The date "
+                                     r"they promised, Oct 30, 2026, has passed\.|The date they promised, Oct 30, 2026, "
+                                     r"has passed\. The legal deadline passed on Oct 16, 2026\.)</li>")
+            self.assertIn("request 1: The legal deadline passed on Sep 3, 2026.</li>", passed)
+            self.assertEqual(banned_words(body), [])
+
     def test_a_draft_kind_that_is_not_text_does_not_crash(self):
         # AGE-3184 self-review: event_words looks the draft kind up in a dict; a list there raised TypeError (500).
         write(self.project, [request(ALPHA, "R-1", [event("draft", "2026-10-01", draft_kind=["x"])])])

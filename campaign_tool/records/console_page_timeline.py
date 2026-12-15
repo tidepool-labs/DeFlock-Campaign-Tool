@@ -184,13 +184,20 @@ def _dates_passed(model, agency):
     lines = []
     numbers = _request_numbers(model)
     for r in _scope(model, agency):
+        texts = []
         for m in r["overdue_marks"]:
             if m.get("kind") == "unknown":
                 text = "We do not know when their answer is due."
             else:
                 text = cb.MARK_WORDS.get(m.get("kind"), "A deadline passed on %s.") % cb._date(m.get("date"))
+            if text not in texts:
+                texts.append(text)
+        # AGE-3184 live census 12-15: a request with two passed dates had two lines, the name said twice. Now one
+        # line per request names it once and says each date.
+        if texts:
             lines.append("<li>%s, %s: %s</li>" % (esc(_who(r)), esc(_request_words(numbers, r.get("agency_key"),
-                                                                                    r.get("request_id"))), esc(text)))
+                                                                                    r.get("request_id"))),
+                                                  esc(" ".join(texts))))
     if not lines:
         return ""
     return ('<details class="passed"><summary>Which deadlines passed</summary><ul>%s</ul><p class="muted">These dates are '
