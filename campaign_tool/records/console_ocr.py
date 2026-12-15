@@ -346,10 +346,12 @@ def status_words(row):
         return "Rejected; its text is not used"
     if row["state"] == "corrected":
         return CORRECTED
+    # Who saved it is not in the note: a model check saves confirms through the same journal (ocr_model_check), so
+    # the words never say "you" (#2394 review).
     if note.startswith("pending apply: ocr_confirm"):
-        return "You confirmed it; saved but not used yet"
+        return "Confirmed; saved but not used yet"
     if note.startswith("pending apply: ocr_reject"):
-        return "You rejected it; saved but not used yet"
+        return "Rejected; saved but not used yet"
     if note:
         return "Awaiting confirmation (your last choice could not be used; Technical details say why)"
     return "Awaiting confirmation"

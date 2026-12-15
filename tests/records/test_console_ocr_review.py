@@ -349,7 +349,7 @@ class Decisions(OcrBase):
         self.assertEqual(tree_state(self.live), before_live)  # and neither is the live project, until the next apply
         self.assertFalse(self.reviews.exists())
         page = self.get("/ocr-review?id=" + self.id_a)
-        self.assertIn("You confirmed it; saved but not used yet", page)
+        self.assertIn("Confirmed; saved but not used yet", page)
         self.assertNotIn("next records", page)  # never a promise that the choice applies
         self.assertNotIn("<form", page)  # one decision per page
         for action, fields in forms.items():  # a second post from the same stale form is refused
@@ -380,7 +380,7 @@ class Decisions(OcrBase):
         (entry,) = self.lines()
         self.assertEqual((entry["route"], entry["action"], entry["target_id"]), ("/ocr-review/reject", "ocr_reject", self.id_b))
         self.assertEqual(json.loads(entry["value"])["confidence"], None)
-        self.assertIn("You rejected it; saved but not used yet", self.get("/ocr-review?id=" + self.id_b))
+        self.assertIn("Rejected; saved but not used yet", self.get("/ocr-review?id=" + self.id_b))
         self.assertEqual(self.apply_journal(), ["APPLIED"])
         (review,) = self.review_lines()
         self.assertEqual((review["decision"], review["reviewer_label"]), ("rejected", "console-reviewer"))
@@ -408,7 +408,7 @@ class Decisions(OcrBase):
         listing = self.get("/ocr-review")
         self.assertIn(button % first, listing)
         self.assertIn("<h2>1 page to check</h2><p>1 choice saved but not used yet.", listing)
-        self.assertIn("You rejected it; saved but not used yet", listing)
+        self.assertIn("Rejected; saved but not used yet", listing)
         self.post("confirm", first)
         listing = self.get("/ocr-review")
         self.assertNotIn('class="task-primary"', listing)
@@ -678,12 +678,12 @@ class PhoneWidth(OcrBase):
         (entry,) = self.lines()
         self.assertEqual((entry["action"], entry["target_id"]), ("ocr_confirm", self.id_a))
         self.assertEqual(self.phone.js("location.pathname"), "/ocr-review")
-        self.assertIn("You confirmed it", self.phone.text())
+        self.assertIn("Confirmed; saved but not used yet", self.phone.text())
         self.fits("list after confirm")
         self.phone.tap(link_to("/ocr-review?id=" + self.id_b), settle=True)
         self.phone.tap(submit_of("/ocr-review/reject"), settle=True)
         self.assertEqual([e["action"] for e in self.lines()], ["ocr_confirm", "ocr_reject"])
-        self.assertIn("You rejected it", self.phone.text())
+        self.assertIn("Rejected; saved but not used yet", self.phone.text())
         self.fits("list after reject")
 
 
@@ -744,11 +744,22 @@ class ShortList(unittest.TestCase):
         rows = self.rows(2)
         rows[0]["pending_apply"] = "pending apply: ocr_confirm 2026-12-15"
         page = self.listing(rows, cites={})
-        self.assertIn("You confirmed it; saved but not used yet", page)
+        self.assertIn("Confirmed; saved but not used yet", page)
         self.assertIn("1 choice saved but not used yet.", page)
         self.assertNotIn("next records run", page)
         self.assertNotIn("counts at the next", page)
         self.assertIn(console_ocr.LATER, console_ocr.NOTE)
+
+    def test_a_saved_choice_never_says_who_made_it(self):
+        # #2394 review: the saved note does not name who saved it, and a model check saves confirms the same way, so
+        # "You confirmed it" would tell G they checked a page they never saw. Fails on any "you" in the saved words.
+        for action, words in (("ocr_confirm", "Confirmed; saved but not used yet"),
+                              ("ocr_reject", "Rejected; saved but not used yet")):
+            (row,) = self.rows(1, pending_apply="pending apply: " + action)
+            self.assertEqual(console_ocr.status_words(row), words)
+            shown = visible_text(self.listing([row], cites={}))
+            self.assertIn(words, shown)
+            self.assertNotRegex(shown.split("Check scanned pages", 2)[-1], r"\b[Yy]ou (confirmed|rejected)\b")
 
 
 if __name__ == "__main__":

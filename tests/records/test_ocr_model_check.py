@@ -72,7 +72,9 @@ class ModelCheck(ModelCheckBase):
         self.assertEqual((entry["action"], entry["target_id"], entry["actor"], entry["route"]),
                          ("ocr_confirm", self.id_a, "model:vision-m1/" + SCOPE, omc.ROUTE))
         self.assertEqual(json.loads(entry["value"]), {"confidence": 91.0, "derivative_sha256": page_a["derivative_sha256"]})
-        self.assertIn("You confirmed it; saved but not used yet", self.get("/ocr-review?id=" + self.id_a))
+        shown = self.get("/ocr-review?id=" + self.id_a)  # saved by the model: never "you confirmed" (#2394 review)
+        self.assertIn("Confirmed; saved but not used yet", shown)
+        self.assertNotIn("You confirmed", shown)
         code, out, _ = self.record("--apply")  # a second run journals nothing new
         self.assertEqual((code, len(self.lines())), (1, 1))
         self.assertIn("REFUSED %s not_waiting" % self.id_a, out)
