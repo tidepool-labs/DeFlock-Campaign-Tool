@@ -57,12 +57,13 @@ def _says(payload, title):
 
 
 def _saved(note):
-    """A decision recorded on this console but not yet applied, in plain words."""
+    """A decision recorded on this console but not yet applied, in plain words. A records update can defer it
+    with no reason or refuse it (a stale revision), so no result or reason is promised."""
     if not note:
         return ""
     if str(note).startswith("not applied:"):
         return "Your last decision could not be used. Technical details say why."
-    return "Your decision is saved. It takes effect after the next records update."
+    return "Your decision is saved but not used yet. A later records update may use it or turn it down."
 
 
 def _waiting(row):

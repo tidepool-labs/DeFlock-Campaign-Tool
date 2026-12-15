@@ -80,11 +80,20 @@ in-process run or the SERIAL modules fail when one was raised, and the error lin
 names the test that was running. Garbage in a reference cycle is finalized when
 the collector runs, so the leak is in the named test or an earlier one of the
 same process; the runner collects once before the verdict so the count does not
-depend on that timing. Two limits. What is still referenced at the verdict (a
-module global) is finalized at interpreter shutdown and is not counted. And
+depend on that timing. For the same reason the runner writes such a warning to
+its own log, not to whatever stream `sys.stderr` is when the collector runs: a
+test that captures stderr and compares it would otherwise fail in place of the
+test that leaked (main 3f268856 and 8c12a5fa, `full (3.13, 2)`). Any other
+exception in a finalizer is printed where Python prints it. Two limits. What is
+still referenced at the verdict (a module global) is finalized at interpreter
+shutdown and is not counted. And
 `unclosed database`, which only Python 3.13 and later raise, is printed and not
 counted: no PR job runs 3.13, so it would turn main red for a leak no PR check
-can show.
+can show. Because nothing counts that one, only another test's connection goes
+to the log: an audit hook notes inside which test's run each connection was
+opened. A connection the running test opened itself, or one opened outside any
+test (import, a class or module fixture), is printed where Python prints it, so
+a test that captures stderr around its own leak still fails on 3.13.
 
 WP5/recovery/runner source checks run for unknown paths too. Existing required
 package/image check names still report on PRs, but artifact steps do not run.

@@ -979,7 +979,7 @@ def _agency_sections(model, agency):
     rows = [r for r in refusals.get("entries", []) if r["agency_key"] == agency]
     if refusals["state"] != "available":
         out.append("<p>We could not load their refusals.</p>%s" % _tech(
-            "Technical details", "<p>%s</p>" % esc(console_layout.unavailable_note("Refusals", refusals.get("code")))))
+            "Technical details", "<p>%s</p>" % esc(console_layout.coded_note("Refusals", refusals.get("code")))))
     elif not rows:
         out.append("<p>No refusals on our records.</p>")
     else:

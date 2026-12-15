@@ -20,8 +20,10 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import mail_drafts as md
+from campaign_tool.records import mail_send as ms
 from campaign_tool.records.ledger import store
 from tests.approval_signing import Signer
+from tests.records.test_console_copy import visible_text
 
 REPO = Path(__file__).resolve().parents[2]
 EXAMPLE = REPO / "examples" / "run-report" / "records-run-report-v1.synthetic.json"
@@ -204,8 +206,14 @@ class ReadTests(Base):
         self.assertEqual(denied["queue"], {"state": "unavailable", "code": "queue_unwritable"})
         self.assertNotIn("<form", ap.render_dashboard(denied, csrf_token="t"))
         self.assertEqual(ap.console_layout.unavailable_note("Suggested drafts", "queue_unwritable"),
-                         "Suggested drafts: unavailable. The records runner cannot write the approval queue folder; "
-                         "an operator must create it with the runner as owner.")
+                         "Suggested drafts: unavailable. The list of drafts could not be saved. Ask the team to "
+                         "check it.")
+        # AGE-3184 RETURN at a963a4c3: the failed writer may be the records runner and the store is the private
+        # list of drafts, not the mail Drafts folder, so the words name neither a folder nor an access change.
+        unwritable = ap.console_layout.reason("queue_unwritable").lower()
+        for wrong in ("folder", "access", "console cannot", "records system"):
+            self.assertNotIn(wrong, unwritable)
+        self.assertNotEqual(unwritable, ap.console_layout.reason("queue_io").lower())  # saving, not reading
         # bad inputs per source
         target = self.outputs / "received-items.json"
         for bad in ('{"a":1,"a":2}', '{"schema":"records-received-item-v1","items":[NaN]}', '"\\ud800"'):
@@ -671,6 +679,22 @@ class NextStepsPageTests(ServerCase):
         self.assertIn("<h2>Nothing needs you</h2>", empty)
         self.assertNotIn('class="task-primary"', empty)
 
+    def test_a_saved_choice_on_a_suggestion_keeps_its_status_and_is_never_promised(self):
+        # AGE-3184 (sibling of the #2372 RETURN): the next records update can defer or refuse a saved choice (a stale
+        # revision), so the card never says it "takes effect"; the card's own status stays first.
+        card = lambda note: ap._step_card({"kind": "next-followup-letter", "id": "d" * 64, "agency_id": "caltrans",
+                                           "request_id": "agency-wide", "status": "pending",
+                                           "body": "B", "evidence": {"wording": "template"}, "pending_apply": note},
+                                          1, "approved-to-send", None)
+        saved = card("pending apply: approve")
+        self.assertNotIn("takes effect", saved)
+        self.assertLess(saved.index("Waiting for you."), saved.index(
+            '<p role="status">Your choice is saved but not used yet. A later records update may use it or '
+            'turn it down.</p>'))
+        refused = card("not applied: stale_revision")
+        self.assertIn("Your last choice here could not be used. Technical details say why.", refused)
+        self.assertNotIn("not used yet", refused)
+
     def test_a_waiting_suggestion_past_the_row_limit_is_shown_and_counted(self):
         # Contract: the count and the one button cover every waiting suggestion. Believable bug: the row limit cut
         # the queue (in id order) before waiting ones were put first, so a decided row could push a waiting one off
@@ -949,14 +973,16 @@ class SendPanelTests(ServerCase):
         server = self.start(send_config=str(self.send))
         page = self.page(server)
         self.assertIn("<button type=\"button\" disabled>Approve and send</button>", page)
-        self.assertIn("The kill switch file is present", page)
+        self.assertIn(ms.REASONS["kill_switch"], page)
         self.assertNotIn('action="/send"', page)
         status, _, body = Http(server.server_address[1]).post("/send", self.fields(server))
         self.assertEqual(status, 409)
         self.assertIn("kill_switch", body)
         status, _, body = Http(server.server_address[1]).send("GET", "/send?id=" + self.draft_row["id"], headers={
             "Content-Length": None, "Content-Type": None})
-        self.assertIn("Not sendable: kill_switch", body)
+        # AGE-3184: the send check says why in words; the code is only under Technical details.
+        self.assertIn("Not sent. Sending is stopped by the emergency stop. Nothing has changed.", body)
+        self.assertNotIn("kill_switch", visible_text(body))
 
     def test_button_appears_only_when_on_and_never_in_a_static_snapshot(self):
         self.stop.unlink()

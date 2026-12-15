@@ -639,7 +639,7 @@ class Waiting(unittest.TestCase):
         for failure in (OSError('private detail'), ValueError('private detail')):
             with mock.patch.object(home.co, 'load', return_value=dict(base)), mock.patch.object(home.cb, 'load', side_effect=failure):
                 page = home.render_home(home.load(self.project, RUN, now=NOW), '')
-            self.assertIn('Waiting on agencies: unavailable. The agencies board could not be read.', page)
+            self.assertIn('Waiting on agencies: unavailable. The list of agencies could not be read.', page)
             self.assertIn('waiting on agencies: unknown', page)
             self.assertNotIn('private detail', page)
         for mutate, code in (({'run_id': 'stale'}, 'run_mismatch'), ({'requests': None}, 'shape_invalid')):
@@ -745,7 +745,8 @@ class Waiting(unittest.TestCase):
         model['queue'] = {'state': 'unavailable', 'code': '<bad>'}
         page = home.render_progress(model, NOW.date())
         self.assertIn('Full timeline</a>', page)
-        self.assertIn('Suggested drafts: unavailable. It could not be read; ask the operator to check the file (&lt;bad&gt;).', page)
+        self.assertIn('Suggested drafts: unavailable. It could not be read. Ask the team to check it.', page)
+        self.assertNotIn('&lt;bad&gt;', page)  # an unknown code is never shown in the words
         self.assertNotIn('No next steps recorded.', page)
 
 

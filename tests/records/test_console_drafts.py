@@ -291,7 +291,8 @@ class DraftHistoryServed(Panel):
         self.assertEqual({r[0] for r in rows}, {"pending", "approved", "rejected"})
         self.make_export(RUN3, self.drop_queue)
         page = self.get("/drafts")
-        self.assertIn("The export has no copy of this data (console_model_missing)", page)
+        self.assertIn("This copy of the console does not have this. Ask the team to check it. Code: console_model_missing.",
+                      page)  # the words for G, the code only in Technical details
         self.assertNotIn("No drafts", page)
         self.get("/drafts?state=bogus", 400)
         self.make_export(RUN4, self.foreign_queue)

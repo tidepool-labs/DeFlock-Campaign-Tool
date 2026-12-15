@@ -50,13 +50,13 @@ class BoardReceived(unittest.TestCase):
         self.assertEqual((rows["R-1"]["received"], rows["R-2"]["received"]), (2, 1))
         self.assertEqual(sum(r["received"] for r in rows.values()), 3)
         self.assertNotIn("aliases", cb.sources(model))
-        self.assertNotIn("aliases:", html)
+        self.assertNotIn("other names for agencies:", html)
 
     def test_alias_invalid_fails_closed(self):
         self.aliases("agency_key\talias\nalpha-pd\talphaca\nbeta-pd\talphaca\n")
         model, rows, html = self.run_board()
         self.assertEqual(rows["R-1"]["received"], 2)
-        self.assertIn("aliases: unavailable", html)
+        self.assertIn("other names for agencies: unavailable", html)
         self.assertIn("Answer due", html)
         self.assertIn("R-4", html)
 
