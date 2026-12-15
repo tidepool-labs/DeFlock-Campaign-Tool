@@ -162,14 +162,55 @@ def panel(data, key):
     return "".join(out) + "</section>"
 
 
+def hold_reason(data, row):
+    """(heading, one plain sentence) for a letter the check could not rate. ask_gate.result gives one general note
+    for all of these; G needs to know which it is and whether anything waits on him (AGE-4824, live 12-14)."""
+    from .console_page_approve import RECORDED
+
+    if row.get("status") != "pending":
+        return CHECK["HOLD"], "This letter is no longer waiting for your decision."
+    unverified = row.get("approval_unverified")
+    if unverified == "untrusted":  # verification ran and failed (a changed key or a forged signature), never G's approval
+        return "Approval not confirmed", ("An approval is on record, but we could not confirm it came from you, so it "
+                                          "was not used. To approve this letter, edit it first.")
+    if unverified:  # "unavailable" (or a newer marker): not verified at all, so its origin is unknown, never "yours"
+        return "Approval not checked", ("An approval is on record, but the system cannot check whether it came from "
+                                        "you, so it is not used yet.")
+    if row.get("pending_apply") in RECORDED - {"pending apply: edit_click_approve"}:
+        return "Waiting for a check", "Your approval is saved. The system has not checked it yet. Nothing for you to do now."
+    if row.get("edit_pending"):
+        what = "edit and approval are" if row.get("pending_apply") == "pending apply: edit_click_approve" else "edit is"
+        return "Waiting for a check", ("Your %s saved but not used yet. If you changed the words, an independent reader "
+                                       "checks the new letter before it can go. Nothing for you to do now." % what)
+    try:
+        review = data["reviews"].get(row["id"])
+        # A letter with no recorded check still gets a reading from ask_gate.check (its own "agency" result), so a
+        # missing entry means attach could not read the brief or check this row: unknown, never "nobody checked".
+        if not review:
+            return CHECK["HOLD"], ("We could not read the independent check of this letter, so it cannot be approved "
+                                   "yet.")
+        key = ledger.custodian(data, row)
+        if review.get("agency") != key or review.get("basis") != ask_gate.basis(data, row, key):
+            return CHECK["HOLD"], ("The letter or the records behind it changed after the independent check. It needs "
+                                   "a new check before you can approve it. Nothing for you to do now.")
+    except ledger.ERRORS:
+        pass
+    return CHECK["HOLD"], "We could not check this letter against past messages, so it cannot be approved yet."
+
+
 def assessment(data, row):
     result = ask_gate.result(data, row)
-    out = ['<section class="asks ask-gate"><h2>%s</h2>' % CHECK.get(result["verdict"], "Draft on hold")]
+    heading, gaps = CHECK.get(result["verdict"], "Draft on hold"), result["gaps"]
+    if result["verdict"] == "HOLD" and "agency" not in result:
+        # ask_gate.result's general fallback (no review read): say which case it is instead.
+        heading, reason = hold_reason(data, row)
+        gaps = [reason]
+    out = ['<section class="asks ask-gate"><h2>%s</h2>' % heading]
     if result["verdict"] == "SEND":
         out.append("<p>Read the letter before you decide. Approving it does not send it.</p>")
     elif result["verdict"] == "FIX":
         out.append("<p>Check the items below. Save any changes for a new review.</p>")
-    for gap in result["gaps"]:
+    for gap in gaps:
         out.append('<p class="diag">%s</p>' % esc(gap))
     contact = result.get("first_contact")
     if contact:

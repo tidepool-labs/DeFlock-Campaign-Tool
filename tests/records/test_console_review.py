@@ -455,7 +455,7 @@ class ReviewTests(ServerCase):
         self.addCleanup(new.close)
         with new.trust():
             page = self.get()[2]
-            for text in ("Your approval is saved, but its signature cannot be checked now", "may no longer be trusted", "If the same key is trusted again",
+            for text in ("An approval is on record, but it cannot be checked now", "may no longer be trusted", "If the same key is trusted again",
                          "wait for the next records update", "current key", 'action="/approvals/edit"'):
                 self.assertIn(text, page)
             for control in ('id="approval-payload"', 'formaction="/approvals/approve"', 'action="/approvals/reject"'):

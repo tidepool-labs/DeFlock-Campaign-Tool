@@ -87,8 +87,10 @@ def inbound(row, model):
 
 
 def receipt(source, row, office=None):
-    if row.get('approval_unverified'):
-        return 'Your approval is saved. The system has not checked it yet.'
+    if row.get('approval_unverified') == 'untrusted':  # its check ran and failed, so never call it G's approval
+        return 'An approval is on record, but we could not confirm it came from you, so it was not used.'
+    if row.get('approval_unverified'):  # not verified at all: its origin is unknown
+        return 'An approval is on record, but the system cannot check whether it came from you, so it is not used yet.'
     if row['status'] != 'approved':
         return ('Your approval is saved. The system has not checked it yet, and we do not know yet whether it is in '
                 'your mail Drafts.'

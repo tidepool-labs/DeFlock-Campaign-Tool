@@ -256,9 +256,9 @@ def recovery_note(marker):
     if marker == "unavailable":
         text = "We cannot check this approval right now. It has not been turned down."
     elif marker == "untrusted":
-        text = "Your approval is saved, but the key that signed it may no longer be trusted here."
+        text = "An approval is on record, but the key that signed it may no longer be trusted here."
     else:
-        text = "Your approval is saved but not checked yet, so no decision can be made here."
+        text = "An approval is on record but not checked yet, so no decision can be made here."
     return "<p role=\"status\">%s If the same key is trusted again, the approval may come back without an edit. " \
            "To change the draft instead: edit it, save, wait for the next records update, check it, then approve " \
            "with a current key. Approving or turning it down again cannot replace the saved approval.</p>" % esc(text)
@@ -674,7 +674,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     if not unsent and row["status"] != "approved":
         status = esc(delivery)
     if unverified:
-        status = esc("Your approval is saved, but its signature cannot be checked now. This is not a new draft.")
+        status = esc("An approval is on record, but it cannot be checked now. This is not a new draft.")
     message, field_name, typed = refusal or (None, None, None)
     live = export is None or journal  # a read-only export (no journal) renders no form
     out = ["<h1>%s</h1><p role=\"status\">%s</p>" % (esc(title), saved_status(row, status)) + saved_tech(row)]
