@@ -199,6 +199,38 @@ class Automation(unittest.TestCase):
         self.assertIn('records-console.service</td><td>INACTIVE', alarms)
         self.assertNotIn('records-run.service</td><td>INACTIVE', alarms)
 
+    # AGE-3184 live census 12-15 06:45: 26 lines, 10 of them "X is not set up." and three warnings said twice (once as
+    # the step's warning, once as its "waiting for you" line). Contract: everything not set up shares one sentence
+    # after the other job problems; one alone keeps its own sentence; a warning is dropped only when the same step's
+    # waiting line has the same reason. Fails if a problem is lost, a failure is folded away, or a warning with another
+    # reason (or a failed step) is dropped.
+    def test_not_set_up_shares_one_sentence_and_a_warning_is_said_once(self):
+        first, second = self.data["stages"][3]["name"], self.data["stages"][4]["name"]
+        data = {"stages": [{"name": first, "status": "warn", "error_code": "EXTRACT_NOT_ACCEPTED"},
+                           {"name": second, "status": "warn", "error_code": "EXTRACT_NOT_ACCEPTED"},
+                           {"name": first, "status": "fail", "error_code": "EXTRACT_NOT_ACCEPTED"}],
+                "needs_g": [{"stage": second, "code": "EXTRACT_NOT_ACCEPTED", "count": 2},
+                            {"stage": first, "code": "OTHER_CODE", "count": 1}]}
+        model = {"report": {"state": "ok", "code": None, "data": data},
+                 "alarms": {"state": "read", "rows": [], "notify_markers": 0},
+                 "timers": [{"unit": "records-arrival.path", "state": "not_installed"},
+                            {"unit": "records-run.timer", "state": "failed"},
+                            {"unit": "records-health.timer", "state": "not_installed"}],
+                 "services": [{"unit": "records-console.service", "state": "NOT INSTALLED"},
+                              {"unit": "deflock-console-hosted.service", "state": "FAILED"}]}
+        got = ca.problems(model)
+        step = ca.runs.step
+        reason = ca.codes.plain("EXTRACT_NOT_ACCEPTED")
+        self.assertEqual(got, [
+            "Scheduled update failed last time.", "Online console stopped with an error.",
+            "Not set up: New mail trigger, System health check and This console.",
+            "In the last update, %s had a warning: %s" % (step(first), reason),  # its waiting line has another reason
+            "In the last update, %s failed: %s" % (step(first), reason),  # a failure is never folded away
+            "2 waiting for you in %s: %s" % (step(second), reason),
+            "1 waiting for you in %s: %s" % (step(first), ca.codes.plain("OTHER_CODE"))])
+        model["timers"], model["services"] = [{"unit": "records-arrival.path", "state": "not_installed"}], []
+        self.assertIn("New mail trigger is not set up.", ca.problems(model))
+
     # AGE-3184: the visible page. Fails if a problem the old table listed is dropped from the plain list, a unit name,
     # code or run id shows outside Technical details, the page claims "Everything is working" while saved health
     # warnings could not be read, or there is not exactly one main button pointing at the last update.
@@ -214,13 +246,11 @@ class Automation(unittest.TestCase):
         self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), ["/run?id=" + self.data["run_id"]])
         self.assertEqual(visible_text(page[page.index("<main"):]).strip(), (
             "Automation Whether the jobs that run on their own are working. Nothing here starts, stops or sends anything. "
-            "8 things need a look Last update: Nov 4, 2:24 PM · Worked, with a warning in reading documents. "
-            "Checked Nov 4, 2:30 PM. See the last update What needs a look New mail trigger is not set up. "
-            "System health check is not set up. This console is not set up. Online console is not set up. "
-            "Online console connection is not set up. In the last update, reading documents had a warning: A document "
-            "was turned away by the rules for which documents we read. 2 waiting for you in reading documents: A "
-            "document was turned away by the rules for which documents we read. Saved health warnings could not be "
-            "read, so some problems may not show here. "
+            "3 things need a look Last update: Nov 4, 2:24 PM · Worked, with a warning in reading documents. "
+            "Checked Nov 4, 2:30 PM. See the last update What needs a look Not set up: New mail trigger, System health "
+            "check, This console, Online console and Online console connection. 2 waiting for you in reading "
+            "documents: A document was turned away by the rules for which documents we read. Saved health warnings "
+            "could not be read, so some problems may not show here. "
             "All automatic jobs (3) New mail trigger · Not set up Scheduled update · Worked last time Last ran Nov 7, "
             "3:00 AM · Next Nov 8, 3:00 AM System health check · Not set up Services that stay on Update job · Waits "
             "for the next update This console · Not set up Online console · Not set up Online console connection · "
