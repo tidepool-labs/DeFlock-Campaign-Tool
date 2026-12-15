@@ -369,7 +369,7 @@ def saved_status(row, status):
     if not note:
         return status
     if note.startswith("not applied"):
-        return status + esc(" Your last choice here could not be used. Technical details say why.")
+        return status + esc(" " + console_layout.not_used(note))
     return status + esc(" " + SAVED_WAITING)
 
 

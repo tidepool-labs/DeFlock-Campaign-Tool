@@ -352,6 +352,8 @@ def status_words(row):
         return "Confirmed; saved but not used yet"
     if note.startswith("pending apply: ocr_reject"):
         return "Rejected; saved but not used yet"
+    if note.startswith("not applied"):
+        return "Awaiting confirmation. " + console_layout.not_used(note, "Your last choice could not be used.")
     if note:
         return "Awaiting confirmation (your last choice could not be used; Technical details say why)"
     return "Awaiting confirmation"

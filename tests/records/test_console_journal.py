@@ -390,6 +390,44 @@ class Decisions(Journal):
             self.assertIn("could not be used. Technical details say why.", say(note))
             self.assertNotIn("not used yet", say(note))
 
+    def test_a_refused_choice_says_why_in_words(self):
+        # AGE-3184 live census 12-15: Approve read "Your last choice here could not be used. Technical details say
+        # why." Contract: for each refusal code console_apply writes, every page that shows the saved note gives the
+        # reason in words, never the code; an unknown code still points at Technical details. Fails if a known
+        # reason is dropped, the code is shown, or an off/kill note's tail hides the reason.
+        from campaign_tool.records import console_layout, console_ocr, console_oversight, console_packets, console_review
+        self.make_export()
+        self.up()
+        console_journal.append(str(self.j), console_snapshot.Pinner(str(self.root)).pin(), "operator",
+                               "/approvals/edit", "edit", self.approved_id, 0, "new words")
+        entry = self.lines()[0]["entry_id"]
+        self.make_export(RUN2, set_manifest(apply_outcomes={entry: {"outcome": "STALE_REVISION",
+                                                                    "refusal": "STALE_REVISION"}}))
+        note = console_journal.overlay(str(self.j), console_snapshot.Pinner(str(self.root)).pin())[self.approved_id]
+        self.assertEqual(note, "not applied: STALE_REVISION")
+        why = "The item changed after you decided. Decide again if you still want it."
+        self.assertEqual([say(note) for say in (ap._step_saved, console_oversight._saved_note, console_packets._saved)],
+                         ["Your last choice here could not be used. " + why] * 2 +
+                         ["Your last decision could not be used. " + why])
+        self.assertEqual(html.unescape(console_review.saved_status({"pending_apply": note}, "Waiting for you.")),
+                         "Waiting for you. Your last choice here could not be used. " + why)
+        self.assertEqual(console_ocr.status_words({"state": "pending", "pending_apply": note}),
+                         "Awaiting confirmation. Your last choice could not be used. " + why)
+        from tests.records.test_console_copy import visible_text
+        page = visible_text(self.get("/review?id=" + self.approved_id))
+        self.assertIn("could not be used. " + why, page)
+        self.assertNotIn("STALE_REVISION", page)
+        for code, reason in console_layout.REFUSAL_REASONS.items():
+            for tail in ("", " (%s)" % console_journal.LATER):  # an off/kill note carries the later-apply tail
+                with self.subTest(code=code, tail=bool(tail)):
+                    said = console_layout.not_used("not applied: " + code + tail)
+                    self.assertEqual(said, "Your last choice here could not be used. " + reason)
+                    self.assertNotIn(code, said)
+        for unknown in ("not applied: REFUSED queue_io", "not applied: stale_revision", "not applied:", "not applied: x (y)"):
+            with self.subTest(unknown=unknown):
+                self.assertEqual(console_layout.not_used(unknown),
+                                 "Your last choice here could not be used. Technical details say why.")
+
 
 class StartRefusals(Journal):
     def refused(self, code, **kw):
