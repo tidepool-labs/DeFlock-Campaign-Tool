@@ -160,22 +160,25 @@ class DecisionHistory(Journal):
         # approval of the same draft was already Done. Only a newer decision that does the same thing (an edit and
         # approve counts as an edit or approval) to the same item, and took effect, settles a refusal. Fails if a
         # different later decision, an older one, or one on another item settles it.
-        a, b, c, d, e = ("%02x" % n * 32 for n in (161, 178, 195, 212, 229))
+        a, b, c, d, e, f = ("%02x" % n * 32 for n in (161, 178, 195, 212, 229, 246))
         stale = refusal("STALE_REVISION")
         ids = {"a_edit": self.record("edit", 1, a), "a_done": self.record("edit_click_approve", 2, a),
                "b_reject": self.record("reject", 3, b), "b_done": self.record("edit_click_approve", 4, b),
                "c_done": self.record("edit_click_approve", 5, c), "c_edit": self.record("edit", 6, c),
-               "d_edit": self.record("edit", 7, d), "e_done": self.record("edit_click_approve", 8, e)}
+               "d_edit": self.record("edit", 7, d), "e_done": self.record("edit_click_approve", 8, e),
+               "f_edit": self.record("edit", 9, f)}
+        self.record("edit", 31, f)  # made again after the records copy: still waiting, so it settles nothing yet
         done = [ids[k] for k in ids if k.endswith("_done")]
         self.make_export(mutate=set_manifest(exported_at="2026-07-14T06:30:00Z", applied_journal_ids=done, apply_outcomes={
-            **{i: APPLIED for i in done}, **{ids[k]: stale for k in ("a_edit", "b_reject", "c_edit", "d_edit")}}))
+            **{i: APPLIED for i in done},
+            **{ids[k]: stale for k in ("a_edit", "b_reject", "c_edit", "d_edit", "f_edit")}}))
         self.up()
         page = self.get("/decisions")
         self.assertEqual(task(page), [(
-            "Needs you", "3 decisions were not applied. The newest: Edit draft. The item changed after you decided. "
+            "Needs you", "4 decisions were not applied. The newest: Edit draft. The item changed after you decided. "
                          "Decide again if you still want it.",
-            '<a class="task-primary" href="/review?id=%s">Open the draft</a>' % d)])
-        self.assertEqual(sum("Refused." in r for r in rows(page)), 4)  # the history still shows every refusal
+            '<a class="task-primary" href="/review?id=%s">Open the draft</a>' % f)])
+        self.assertEqual(sum("Refused." in r for r in rows(page)), 5)  # the history still shows every refusal
         self.assertEqual(banned_words(page), [])
 
     def test_all_done_says_a_refusal_was_made_again(self):
