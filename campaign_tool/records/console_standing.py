@@ -128,15 +128,17 @@ def _groups(row):
     return {row["rank"]}
 
 
-def _line(row):
-    """One plain sentence per agency (AGE-3184): where it stands and, when someone on our side acts, what is next."""
+def _line(row, today):
+    """One plain sentence per agency (AGE-3184): where it stands and, when someone on our side acts, what is next.
+    A past-due day keeps its year when it is not this year's (the line is the only place the day is shown)."""
     status = "Waiting for you" if row["rank"] == "ours" and "you" in _groups(row) else STATUS[row["rank"]]
     if row["rank"] == "waiting" and row["clock_unknown"]:
         status = "Due date not known"
     text = esc(status)
     if row["rank"] == "overdue":
         day = cb._day((row["overdue"] or {}).get("date"))
-        text = '<strong class="overdue">Past due</strong>' + (" since " + esc(console_layout.day(day, year=False)) if day else "")
+        since = console_layout.day(day, year=day.year != today.year) if day else None
+        text = '<strong class="overdue">Past due</strong>' + (" since " + esc(since) if since else "")
         if row["basis"] == "INFERRED":
             text += " (estimated from the day we sent it)"
     if row["rank"] in ("overdue", "ours"):
@@ -171,7 +173,7 @@ def render_standing(model, today):
     out.append('<p class="counts">%s</p>' % " · ".join("%d %s" % (n, words) for n, words in counts if n))
     out.append('<details><summary>See %s %d agenc%s%s</summary><ul>%s</ul></details>' % (
         "the" if partial else "all", len(rows), "y" if len(rows) == 1 else "ies", " with a request" if partial else "",
-        "".join(_line(r) for r in rows)))
+        "".join(_line(r, today) for r in rows)))
     if any(r["rank"] == "overdue" for r in rows):
         out.append('<p class="muted">Past due is counted from our records. It is not a legal finding.</p>')
     return "\n".join(out + ["</section>"])
