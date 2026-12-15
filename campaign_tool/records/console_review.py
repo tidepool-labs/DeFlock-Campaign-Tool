@@ -212,7 +212,8 @@ def _at(stamp):
 
 
 def _changes(diff):
-    """The edit comparison in words: each removed and added line of the draft, never the comparison's own markers.
+    """The edit comparison in words: (how many lines were removed and added, each removed and added line of the
+    draft), never the comparison's own markers; None when no line differs. An empty line reads "(an empty line)".
 
     Only the first two lines are file headers ("--- original", "+++ revision N"); a draft line that itself begins
     "-- " or "++ " reads "--- " or "+++ " once marked as removed or added, so it is a change, not a header."""
@@ -226,9 +227,15 @@ def _changes(diff):
         elif line[:1] in ("-", "+"):
             items.append(["Removed" if line[0] == "-" else "Added", line[1:]])
     if not items:
-        return ""
-    return '<ul class="changes">%s</ul>' % "".join(
-        "<li><strong>%s:</strong> %s</li>" % (kind, esc(text)) for kind, text in items)
+        return None
+    removed = sum(kind == "Removed" for kind, _ in items)
+    added = len(items) - removed
+    count = ", ".join(part for part in (
+        "%d line%s removed" % (removed, "" if removed == 1 else "s") if removed else "",
+        "%d line%s added" % (added, "" if added == 1 else "s") if added else "") if part)
+    return count, '<ul class="changes">%s</ul>' % "".join(
+        "<li><strong>%s:</strong> %s</li>" % (kind, esc(text) if text.strip() else "(an empty line)")
+        for kind, text in items)
 
 
 def export_note(pin):
@@ -862,17 +869,24 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         out.extend((warning_html, field))
     edits = history["edits"]
     # AGE-3184: the changes in words (what was removed and added); fingerprints, version numbers and the exact
-    # line-by-line comparison stay in closed Technical details boxes for checking.
+    # line-by-line comparison stay in closed Technical details boxes for checking. Only the one-line summary is open:
+    # the live page showed every changed line open (1,565 words on one draft), between the editor and the approval.
     out.append("<h2>Changes to this draft</h2>")
     if edits:
         last = edits[-1]
-        out.append("<p>Changed %s. Last change by %s on %s.</p><ul>" % (
+        out.append("<p>Changed %s. Last change by %s on %s.</p>" % (
             "once" if len(edits) == 1 else "%d times" % len(edits), esc(_who(last["actor"])), esc(_at(last["at"]))))
-        for number, edit in enumerate(edits, 1):
-            out.append("<li>Change %d: %s, by %s</li>" % (number, esc(_at(edit["at"])), esc(_who(edit["actor"]))))
-        out.append("</ul>%s" % (_changes(history["diff"]) or "<p>The text is now the same as the original.</p>"))
-        if history["diff_truncated"]:
-            out.append("<p>Only the first 400 changed lines are shown.</p>")
+        when = "<ul>%s</ul>" % "".join("<li>Change %d: %s, by %s</li>" % (number, esc(_at(edit["at"])),
+                                                                         esc(_who(edit["actor"])))
+                                       for number, edit in enumerate(edits, 1))
+        changed = _changes(history["diff"])
+        if changed:
+            out.append('<details class="changes-list"><summary>See what changed: %s</summary>%s%s%s</details>' % (
+                changed[0], when, changed[1],
+                "<p>Only the first 400 changed lines are shown.</p>" if history["diff_truncated"] else ""))
+        else:
+            out.append('<p>The text is now the same as the original.</p><details class="changes-list"><summary>'
+                       'When it was changed</summary>%s</details>' % when)
         out.append('<details class="tech"><summary>Technical details</summary><dl><dt>Original fingerprint</dt>'
                    '<dd>%s</dd><dt>Current fingerprint</dt><dd>%s</dd>%s</dl><pre>%s</pre></details>' % (
                        esc(history["original"]["sha256"][:12]), esc(history["current"]["sha256"][:12]),
