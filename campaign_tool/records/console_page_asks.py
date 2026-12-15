@@ -53,7 +53,9 @@ ITEM_PROBLEMS = {
     "missing open strategy question": "Link this item to one of our open questions.",
     "wrong or missing custodian": "Name the right records office for this item.",
     "name a record in this item": "Name the record you want in this item.",
-    "missing or invalid period": "Give a start date and an end date for this item.",
+    # ask_gate also gives this note when both dates are real but out of order or not the period the letter names.
+    "missing or invalid period": "Give this item a start date and an end date, start first, and use the same "
+                                 "dates in the letter.",
     "narrow the scope": "This item asks for too much. Ask for less.",
     "keep the campaign purpose in the private brief": "Take out why we want the records. Keep that in our own notes.",
     "overlaps earlier evidence": "We may have asked this before or already have these records. Check the earlier "

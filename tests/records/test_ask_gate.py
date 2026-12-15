@@ -477,10 +477,16 @@ class Review(unittest.TestCase):
         self.row["body"] = BODY.replace("disposal register", "permit history disposition")
         self.detail.update(record="permit history", verdict="FOLLOW-UP", prior="Sent:5#5",
                            reason="The release omitted the permit history")
+        period = "Give this item a start date and an end date, start first, and use the same dates in the letter."
         cases = ((dict(), "SEND", []),
                  (dict(reason=""), "FIX", ["Say which earlier question this follows and what is still missing."]),
                  (dict(verdict=""), "FIX", ["Mark this item as a new question or a follow-up."]),
-                 (dict(**{"from": "soon"}), "FIX", ["Give a start date and an end date for this item."]))
+                 (dict(**{"from": "soon"}), "FIX", [period]),
+                 # Two real dates the letter does not name, and two real dates in the wrong order: the note must
+                 # still say what to correct, not only ask for dates the page already shows.
+                 (dict(**{"from": "2026-02-01"}), "FIX", [period]),
+                 (dict(**{"from": "2026-04-01"}), "FIX", [period]))
+        shown = {"soon": "soon", "2026-02-01": "Feb 1, 2026", "2026-04-01": "Apr 1, 2026"}
         for change, verdict, notes in cases:
             with self.subTest(change=change), mock.patch.dict(self.detail, change):
                 self.make_receipt()
@@ -490,7 +496,7 @@ class Review(unittest.TestCase):
                 plain = card.split('<details class="tech">')[0] + "".join(
                     part.split("</details>", 1)[1] for part in card.split('<details class="tech">')[1:])
                 self.assertIn("<p><strong>Through</strong> Mar 31, 2026</p>", card)
-                self.assertIn("<p><strong>From</strong> %s</p>" % ("soon" if change.get("from") else "Jan 1, 2026"), card)
+                self.assertIn("<p><strong>From</strong> %s</p>" % shown.get(change.get("from", ""), "Jan 1, 2026"), card)
                 self.assertNotIn("2026-03-31", card)
                 self.assertIn("Follows up an earlier question.", plain)
                 self.assertNotIn("Sent:5#5", plain)
