@@ -120,8 +120,26 @@ class Home(unittest.TestCase):
                 row['approval_unverified'] = True
         page = home.render_home(model, '')
         self.assertNotIn(f'/approve?id={followup}', page)
-        self.assertIn('href="/approve">See all 1 approval</a>', page)
+        # AGE-3184 live census 12-15: one approval left, and its own card already opens it, so no "See all 1
+        # approval" link repeats it. Fails if the one card is lost or the repeat comes back.
+        section = page.split('<section id="decide">', 1)[1].split('<section id="home-overview">', 1)[0]
+        self.assertNotIn('class="approve-all"', section)
+        self.assertEqual(section.count('aria-describedby="decision-context-1">Review and approve</a>'), 1)
         self.assertIn('4 need your decision', page)
+        self.assertIn("<p>Follow-ups 1 · Public updates 2 · Packets 1</p>", section)  # more than one kind: kept
+        # Only the letter left: the count reads "1 needs", and "Follow-ups 1" no longer repeats the one card.
+        model['public']['lines'], model['packets']['rows'] = [], []
+        page = home.render_home(model, '')
+        section = page.split('<section id="decide">', 1)[1].split('<section id="home-overview">', 1)[0]
+        self.assertIn('<p role="status">1 needs your decision · ', page)
+        self.assertNotIn("Follow-ups 1", page)
+        self.assertEqual(section.count('<li><h3>'), 1)
+        self.assertIn('<p>Waiting 2 days</p><a class="decision-action"', section)
+        # An approval with no card of its own (a kind Home does not card) keeps the link to the list.
+        rows = home.decision_rows(model, model['now'].date())
+        with mock.patch.object(home, 'decision_rows', return_value=[r for r in rows if r['source'] != 'queue']):
+            page = home.render_home(model, '')
+        self.assertIn('href="/approve">See all 1 approval</a>', page)
 
     def test_approval_state_is_said_in_plain_words_and_only_a_wait_reaches_the_top(self):
         # AGE-3184: the approval check reads as Settings says it, in System under More detail. Only "your approvals
@@ -415,15 +433,15 @@ class UnknownCounts(unittest.TestCase):
         self.assertIn('<h2>Agencies past due</h2>', html)
         self.assertIn('<span class="overdue">Past due 30 days</span><span class="muted">1 request past due</span>', html)
         self.assertIn('not a legal finding', html)
-        self.assertIn('>See all 1 request past due<', html)
+        self.assertIn('>See the request past due<', html)  # AGE-3184: never "See all 1 request"
         self.assertNotIn('OVERDUE', page)
         self.assertIn('6 need your decision', page)
         model['waiting']['rows'] = []
         model['queue']['rows'] = model['public']['lines'] = model['packets']['rows'] = []
         html, page = overview()
-        self.assertEqual(re.findall(r'href="([^"]+)"', html), ['/board?filter=overdue'])
+        self.assertEqual(re.findall(r'href="([^"]+)"', html), [])  # AGE-3184: no link to an empty list
         self.assertIn('No agency is past due on our records.', html)
-        self.assertIn('>See all 0 requests past due<', html)
+        self.assertNotIn('See all', html)
         self.assertIn('All caught up. Nothing needs you.', page)
         model['received'] = model['packets'] = {'state': 'unavailable'}
         html, page = overview()
