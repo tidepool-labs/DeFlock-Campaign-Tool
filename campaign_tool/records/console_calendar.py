@@ -493,13 +493,16 @@ def _request_numbers(model):
         return {}
 
 
-def _agenda_item(e, numbers):
+def _agenda_item(e, numbers, heading_says_kind=False):
+    """One date. ``heading_says_kind``: the list's heading already names this kind ("Past due"), so the row does not
+    say it again (AGE-3184 live census 12-15: every row under "Past due" read "... · Past due · request 1")."""
     number = numbers.get((e["agency_key"], e["request"])) if e["request"] else None
-    what = PLAIN_KINDS[e["kind"]] + (" · request %d" % number if number else "")
+    parts = [_who(e)] + ([] if heading_says_kind else [PLAIN_KINDS[e["kind"]]]) + (
+        ["request %d" % number] if number else [])
     status = _status(e)
-    return ('<li%s><span class="when">%s</span><span>%s · %s</span>%s<details class="tech"><summary>Details</summary>'
+    return ('<li%s><span class="when">%s</span><span>%s</span>%s<details class="tech"><summary>Details</summary>'
             '<p>%s</p><p>Date type: %s (%s). Source: %s.</p>%s</details></li>' % (
-                ' class="late"' if e["kind"] == "overdue" else "", esc(_short(e["date"])), esc(_who(e)), esc(what),
+                ' class="late"' if e["kind"] == "overdue" else "", esc(_short(e["date"])), esc(" · ".join(parts)),
                 '<span>%s</span>' % esc(status) if status else "", esc(e["label"]),
                 esc(PLAIN_BASIS.get(e["basis"], e["basis"])), esc(e["basis"]), esc(e["source"]),
                 "<p>Request reference %s.</p>" % esc(e["request"]) if e["request"] else ""))
@@ -580,7 +583,8 @@ def render(model, today, first):
     numbers = _request_numbers(model)
     for title, rows in zip(("Past due", "Today", "Coming up", "Earlier"), groups):
         if rows:
-            out.append("<h3>%s</h3><ul>%s</ul>" % (title, "".join(_agenda_item(e, numbers) for e in rows)))
+            out.append("<h3>%s</h3><ul>%s</ul>" % (title, "".join(
+                _agenda_item(e, numbers, heading_says_kind=title == "Past due") for e in rows)))
     if not ordered:
         out.append("<p>Nothing dated in this window.</p>")
     out += ['</section>',
