@@ -84,7 +84,7 @@ class Home(unittest.TestCase):
         for row in rows:
             self.assertTrue(all(row[k] not in (None, "") for k in ("agency", "what", "why", "age_hours", "link")))
         page = home.render_home(model, "unused")
-        for text in ("Requests 1 · Follow-ups 2", "Status lines 2 · Packets 1", '<span class="overdue">OVERDUE 30 days</span>',
+        for text in ("Requests 1 · Follow-ups 2", "Public updates 2 · Packets 1", '<span class="overdue">OVERDUE 30 days</span>',
                      "not a legal finding", "Website changes</a>: not known right now", "Not set up on this console: redactions to sign and findings to review.",
                      'id="standing"', 'id="outstanding"'):
             self.assertIn(text, page)
@@ -189,7 +189,7 @@ class Home(unittest.TestCase):
         self.assertEqual(re.findall(r'<a class="decision-action" href="([^"]+)" aria-describedby="decision-context-\d+">([^<]+)</a>',
                                     cards), expected)
         self.assertEqual({r["link"] for r in rows if r["source"] == "packets"}, {"/packets"})
-        self.assertEqual({r["what"] for r in rows if r["source"] == "public"}, {"Public status line (L1, 2026-11-04)"})
+        self.assertEqual({r["what"] for r in rows if r["source"] == "public"}, {"Public update: Request sent, Nov 4, 2026"})
         self.assertEqual({r["what"] for r in rows if r["source"] == "packets"}, {"Update packet"})
 
     def test_label_map_unknown_escaping_and_age_ties(self):
