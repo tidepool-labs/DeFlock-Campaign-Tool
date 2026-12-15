@@ -20,7 +20,7 @@ from tests.records.test_console_snapshot import Panel, RUN2
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 SECTION = re.compile(r'<section id="system">.*?</section>\n', re.S)
-HOME_REST_SHA256 = "dc49cc128d8240a330359923da4785df7530ef68667932bfb1725f075e846458"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply"; Next steps say "Review the draft: Ask for missing records." not the followup-missing-records code; "since Oct 6" not "Oct 06"; waiting rows drop "Sent date not known" and say "Reminder status not known" once)
+HOME_REST_SHA256 = "24fafbecaa5f0274a8e5c566c9f77ef3892b9c0b3baa5f7f819c5e26fbc78f3e"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply"; Next steps say "Review the draft: Ask for missing records." not the followup-missing-records code; "since Oct 6" not "Oct 06"; waiting rows drop "Sent date not known" and say "Reminder status not known" once; the legal note is said once, under Agencies past due, not in Next 7 days, Waiting on agencies or Where each agency stands)
 
 
 def put_received(project):
@@ -549,9 +549,15 @@ class Week(unittest.TestCase):
         for day in ('Wed, Nov 4', 'Sat, Nov 14'):  # the day before today and the day after the window
             self.assertNotIn(day, section)
         self.assertEqual(banned_words(section), [])  # no request codes, date labels or law-package names
-        self.assertIn('They are not a legal finding.', section)
+        # AGE-3184: Home says its legal note once, under Agencies past due, even when only due dates are shown.
+        self.assertNotIn('legal finding', section)
+        self.assertEqual(page.count('legal finding'), 1)
+        overview = page.split('<section id="home-overview">')[1].split('</section>')[0]
+        self.assertIn('<p class="muted legal-note">%s</p>' % home.LEGAL_NOTE, overview)
         cal.build(self.project, [])
-        self.assertIn('Nothing due in the next 7 days.', home.render_home(self.model(), ""))
+        page = home.render_home(self.model(), "")
+        self.assertIn('Nothing due in the next 7 days.', page)
+        self.assertNotIn('legal finding', page)  # nothing dated on the page, so no note
 
     def test_week_warns_when_open_request_has_no_parseable_due_date(self):
         for due, closed, state, expected in (
@@ -655,8 +661,19 @@ class Waiting(unittest.TestCase):
         section = page.split('<section id="waiting">')[1].split('</section>')[0]
         for text in ('<span class="overdue">Past due 16 days, since Oct 20</span>', 'Past due 2 days, since Nov 3',
                      'Sent Oct 1, 2026', 'Answer due Nov 9, 2026 (an estimate)', 'Answer due in 4 days',
-                     'Answer due date not known', 'href="/agency?agency=alpha-pd"', home.PAST_DUE_NOTE):
+                     'Answer due date not known', 'href="/agency?agency=alpha-pd"'):
             self.assertIn(text, section)
+        self.assertNotIn('legal finding', section)  # said once for Home, under Agencies past due
+        self.assertEqual(page.count(home.LEGAL_NOTE), 1)
+        self.assertIn(home.PAST_DUE_NOTE, home.render_waiting(model['waiting'], NOW.date()))  # another caller keeps it
+        # Nearest case: the waiting list cannot be read and nothing is due this week, but Where each agency stands
+        # still shows past-due agencies, so Home still says the note once.
+        model['waiting'] = {'state': 'unavailable', 'code': 'received_unreadable', 'rows': []}
+        model['calendar'] = dict(model['calendar'], rows=[])
+        unread = home.render_home(model, '')
+        self.assertIn('class="overdue">Past due</strong>', unread.split('<section id="standing">')[1])
+        self.assertEqual(unread.count(home.LEGAL_NOTE), 1)
+        self.assertEqual(unread.count('legal finding'), 1)
         self.assertEqual(section.count('<li>'), 5)  # G's own request and the closed one are not waiting on an agency
         self.assertEqual(banned_words(section), [])
         self.assertIn('· 5 waiting on agencies (2 past due)', page)
@@ -916,8 +933,8 @@ class Reminders(unittest.TestCase):
         model['deadlines'] = {('alpha-pd', 'drafted'): {'determination_due': {
             'date': '2026-10-01', 'label': 'COMPUTED', 'package': 'us-ca sha256:' + 'a' * 64}}}
         page = home.render_home(model, '')
-        self.assertIn('No reply since Oct 1, 2026. Due date: worked out from the law. Counted from our records, not a '
-                      'legal finding.', page)
+        self.assertIn('No reply since Oct 1, 2026. Due date: worked out from the law.<', page)
+        self.assertEqual(page.count('legal finding'), 1)  # AGE-3184: once for Home, not again on the card
         self.assertNotIn('COMPUTED', visible_text(page))  # AGE-3184: the date's label code stays out of G's words
         model['deadlines'] = {}
         # Synthetic projection of an already-approved queue row; no approval operation occurs here.
@@ -930,8 +947,8 @@ class Reminders(unittest.TestCase):
                      '<br>Reminders are off for this agency (see Settings).', '<br>Reminder due Nov 8.'):
             self.assertIn(text, section)
         self.assertEqual(banned_words(section), [])
-        self.assertIn('No reply since Oct 1, 2026. Due date: not yet checked against the law. Counted from our records, '
-                      'not a legal finding.', page)
+        self.assertIn('No reply since Oct 1, 2026. Due date: not yet checked against the law.<', page)
+        self.assertEqual(page.count('legal finding'), 1)
         self.assertNotIn('UNVERIFIED', visible_text(page))
         template = next(q for q in model["queue"]["rows"] if q["id"] == ids["drafted"])
         for kind in (*fc.REMINDERS, fc.NOTICE):
