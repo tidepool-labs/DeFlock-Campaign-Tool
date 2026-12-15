@@ -308,7 +308,13 @@ class Decisions(Journal):
             line = status()
             self.assertTrue(line.startswith(before), line)  # the draft's own status first, unchanged
             self.assertIn(console_review.SAVED_WAITING, html.unescape(line))
-            self.assertNotIn("takes effect", visible_text(self.get("/review?id=" + self.approved_id)))
+            page = visible_text(self.get("/review?id=" + self.approved_id))
+            self.assertNotIn("takes effect", page)
+            # AGE-3184 RETURN at d9e40b6d: a deferred choice stays waiting with no reason after that update, so the
+            # waiting line never promises what the next update does or that this page will say why.
+            for promise in ("The next records update uses", "says why it could not", "next records update uses it"):
+                self.assertNotIn(promise, html.unescape(line))
+            self.assertNotIn("could not be used", html.unescape(line))
         self.make_export(RUN3, set_manifest(apply_outcomes={edit: {"outcome": "STALE_REVISION", "refusal": "stale_revision"}}))
         line = html.unescape(status())
         self.assertTrue(line.startswith(html.unescape(before)), line)
