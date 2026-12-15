@@ -707,8 +707,11 @@ def render_home(model, token):
         out.append('</ul>')
     waiting_html = render_waiting(waiting, today, numbers, legal_note=False)
     standing_html = console_standing.render_standing(model, today, legal_note=False)
-    # The one legal note: whenever any part of Home shows a day past due or a due date.
-    dated = (dated or bool(overdue) or (known and bool(week))
+    # The one legal note: whenever any part of Home shows a day past due or a due date (#2454 review: also an answer
+    # due later than this week on Waiting on agencies, and a next expected date on Latest from each agency).
+    waiting_dated = waiting["state"] == "ok" and any(r["overdue"] or r["due_day"] for r in waiting["rows"][:40])
+    latest_dated = model["timeline"]["state"] == "ok" and any(r["next"] for r in timeline_rows(model, today)[:30])
+    dated = (dated or bool(overdue) or (known and bool(week)) or waiting_dated or latest_dated
              or any('class="overdue"' in part for part in (*out, waiting_html, standing_html)))
     # AGE-894: Home shows three sections (Needs you, Agencies past due, Not working yet); the rest sits under More detail.
     out.extend(('</section>', render_overview(overdue, waiting, LEGAL_NOTE if dated else None),

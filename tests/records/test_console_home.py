@@ -649,6 +649,22 @@ class Waiting(unittest.TestCase):
         model = home.load(self.project, RUN, now=NOW)
         return model, home.render_home(model, '')
 
+    def test_legal_note_when_the_only_dates_are_later_than_this_week(self):
+        """#2454 review: one request due in 30 days, nothing past due and nothing in the next 7 days. Waiting on agencies
+        and Latest from each agency still show a date, so Home says its legal note once. With no due date at all, none."""
+        model, _ = self.page([self.request('later', due='2026-12-05')])
+        model['calendar'] = dict(model['calendar'], rows=[])  # the fixture's download-link day is in this week
+        page = home.render_home(model, '')
+        self.assertNotIn('class="overdue"', page)
+        self.assertIn('Answer due in 30 days', page.split('<section id="waiting">')[1].split('</section>')[0])
+        self.assertEqual(page.count(home.LEGAL_NOTE), 1)
+        self.assertEqual(page.count('legal finding'), 1)
+        model, _ = self.page([self.request('undated', due=None)])
+        model['calendar'] = dict(model['calendar'], rows=[])
+        page = home.render_home(model, '')
+        self.assertIn('Answer due date not known', page)
+        self.assertNotIn('legal finding', page)
+
     def test_order_dates_basis_counts_and_exclusions(self):
         requests = [self.request('unknown', due=None), self.request('future'),
             self.request('recent', overdue='2026-11-03'),
