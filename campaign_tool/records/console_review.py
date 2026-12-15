@@ -677,11 +677,18 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         status = esc("An approval is on record, but it cannot be checked now. This is not a new draft.")
     message, field_name, typed = refusal or (None, None, None)
     live = export is None or journal  # a read-only export (no journal) renders no form
+    revise = row["status"] == "approved" and unsent
+    editable = live and unsent and (pending or revise)
+    edit_link = ('<a class="draft-editor-link" href="#draft-editor">%s</a>' % (
+        "Revise draft" if revise else "Edit draft")) if editable else ""
     out = ["<h1>%s</h1><p role=\"status\">%s</p>" % (esc(title), saved_status(row, status)) + saved_tech(row)]
     if row["kind"] in MAIL_KINDS:
         if pending:
             out.append(console_page_asks.assessment(prior, row))
-        out.append(console_page_asks.beside(row, prior))
+        pair = console_page_asks.beside(row, prior, edit_link)
+        out.append(pair)
+        if 'class="ask-pair"' in pair:
+            edit_link = ""  # AGE-3184: Edit sits on the letter itself; the page does not offer it twice
     if simple:
         out.append('<p>%s</p>' % esc(correspondence_subtitle(timeline_row, review_model, today, agency)))
         if messages is not None:
@@ -723,8 +730,6 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                    "so far.</p>")
     if delivery:
         out.append("<p>%s</p>" % esc(delivery))
-    revise = row["status"] == "approved" and unsent
-    editable = live and unsent and (pending or revise)
     if row.get("edit_pending"):
         # AGE-3184 (#2376 RETURN): this copy may be older than the live record, so say only what it can show.
         # A live apply may already have cleared the approval; never claim it is still there.
@@ -770,9 +775,8 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                    '<textarea id="approved-message" rows="12" readonly>\n%s</textarea></p>' % esc(row["body"]))
     if message:
         out.append('<p role="alert" class="diag">%s. Nothing was saved or decided.</p>' % esc(message.rstrip(".")))
-    if editable:
-        out.append('<p><a class="draft-editor-link" href="#draft-editor">%s</a></p>' % (
-            "Revise draft" if revise else "Edit draft"))
+    if edit_link:
+        out.append('<p>%s</p>' % edit_link)
     out.append(mail_preview.context_html(context))
     if not in_queue:
         out.append(navigation(row, pending_rows))
