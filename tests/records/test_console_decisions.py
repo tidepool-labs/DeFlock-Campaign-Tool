@@ -155,6 +155,55 @@ class DecisionHistory(Journal):
                 self.assertNotIn("sentinel", page)
                 self.assertNotIn("unsafe-target", page)
 
+    def test_a_refusal_made_again_later_no_longer_needs_g(self):
+        # AGE-3184 live census 12-15 01:50 (GET only): "Needs you: 9 decisions were not applied" while a later edit and
+        # approval of the same draft was already Done. Only a newer decision that does the same thing (an edit and
+        # approve counts as an edit or approval) to the same item, and took effect, settles a refusal. Fails if a
+        # different later decision, an older one, or one on another item settles it.
+        a, b, c, d, e = ("%02x" % n * 32 for n in (161, 178, 195, 212, 229))
+        stale = refusal("STALE_REVISION")
+        ids = {"a_edit": self.record("edit", 1, a), "a_done": self.record("edit_click_approve", 2, a),
+               "b_reject": self.record("reject", 3, b), "b_done": self.record("edit_click_approve", 4, b),
+               "c_done": self.record("edit_click_approve", 5, c), "c_edit": self.record("edit", 6, c),
+               "d_edit": self.record("edit", 7, d), "e_done": self.record("edit_click_approve", 8, e)}
+        done = [ids[k] for k in ids if k.endswith("_done")]
+        self.make_export(mutate=set_manifest(exported_at="2026-07-14T06:30:00Z", applied_journal_ids=done, apply_outcomes={
+            **{i: APPLIED for i in done}, **{ids[k]: stale for k in ("a_edit", "b_reject", "c_edit", "d_edit")}}))
+        self.up()
+        page = self.get("/decisions")
+        self.assertEqual(task(page), [(
+            "Needs you", "3 decisions were not applied. The newest: Edit draft. The item changed after you decided. "
+                         "Decide again if you still want it.",
+            '<a class="task-primary" href="/review?id=%s">Open the draft</a>' % d)])
+        self.assertEqual(sum("Refused." in r for r in rows(page)), 4)  # the history still shows every refusal
+        self.assertEqual(banned_words(page), [])
+
+    def test_all_done_says_a_refusal_was_made_again(self):
+        first, again = self.record("approve", 1), self.record("edit_click_approve", 2)
+        self.make_export(mutate=set_manifest(exported_at=CUTOFF, applied_journal_ids=[again], apply_outcomes={
+            first: refusal("STALE_REVISION"), again: APPLIED}))
+        self.up()
+        self.assertEqual(task(self.get("/decisions")), [(
+            "All done", "Nothing needs you. 1 decision was not applied, but you made it again later and that took effect.",
+            "")])
+
+    def test_only_the_newest_decisions_are_open_and_older_ones_fold(self):
+        # AGE-3184 live census 12-15: 158 decisions listed open. Fails if more than OPEN show before the fold, any is
+        # lost or the order changes.
+        for minute in range(decisions_page.OPEN + 3):
+            self.record("ocr_confirm", minute, "%064x" % minute)
+        self.make_export(mutate=set_manifest(exported_at=CUTOFF))
+        self.up()
+        page = self.get("/decisions")
+        self.assertEqual(len(rows(page)), decisions_page.OPEN + 3)
+        before, fold, after = page.partition('<details class="decisions-more"><summary>Show 3 older decisions</summary>')
+        self.assertTrue(fold)
+        self.assertEqual(len(rows(before)), decisions_page.OPEN)
+        self.assertIn("11:%02d PM" % (decisions_page.OPEN + 2), rows(before)[0])  # newest first
+        self.assertEqual(len(rows(after)), 3)
+        self.assertIn("11:00 PM", rows(after)[-1])
+        self.assertEqual(banned_words(page), [])
+
     def test_every_action_the_records_update_applies_has_plain_words(self):
         # Live 12-14: 20 of the journal's decisions read "Unknown action / Unknown item". In the code, the only applied
         # actions without words were an edited-then-approved draft and the computer's scanned-page fix. Every action
