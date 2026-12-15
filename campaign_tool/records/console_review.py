@@ -116,8 +116,14 @@ def correspondence_context(model, row):
 
 
 def correspondence_subtitle(row, model, today, agency):
-    """Use the agency page's computed overdue value, never a hand-typed date."""
-    from . import console_home
+    """What the letter is and whether its request is past due, in plain words. Uses the agency page's computed
+    past-due value, never a hand-typed date.
+
+    AGE-3184 live census 12-15: a first request that was not past due read "This draft concerns the request to ...;
+    the overdue date is unknown on our records", which says it is past due. Now: past due by N days; not past due on
+    our records (one matched request, every past-due mark dated and still ahead); or we cannot tell (no single
+    matched request, or a mark with no usable date or of unknown kind)."""
+    from . import console_board, console_home
 
     # A duplicate request match is not a reliable basis for any deadline claim.
     _, messages = correspondence_context(model, row)
@@ -125,13 +131,21 @@ def correspondence_subtitle(row, model, today, agency):
             if messages is not None else None)
     kind = (row.get('evidence') or {}).get('followup_kind') or row.get('kind')
     action = {
-        'reminder-no-response': 'This draft reminds %s to respond to our request',
-        'reminder-promised-date': 'This draft follows up with %s about its promised response',
-        'formal-notice-no-response': 'This draft reminds %s to respond to our request',
-    }.get(kind, 'This draft concerns the request to %s') % agency
-    return action + ('; it is %d %s overdue on our records.' %
-                     (days, 'day' if days == 1 else 'days') if days is not None else
-                     '; the overdue date is unknown on our records.')
+        'reminder-no-response': 'This letter reminds %s to answer our request.',
+        'reminder-promised-date': 'This letter asks %s about the reply they promised.',
+        'formal-notice-no-response': 'This letter reminds %s to answer our request.',
+    }.get(kind, 'This letter is about our request to %s.') % agency
+    if days is not None:
+        return action + ' It is %d %s past due on our records.' % (days, 'day' if days == 1 else 'days')
+    if messages is None:
+        return action + ' We cannot tell if it is past due.'
+    request = next(r for r in console_board._requests(model) if r.get('agency_key') == row['agency_id']
+                   and row['request_id'] in (r.get('request_id'), r.get('ledger_request_id')))
+    marks = request.get('overdue_marks') or []
+    if any(not isinstance(m, dict) or m.get('kind') == 'unknown' or not console_board._day(m.get('date'))
+           for m in marks):
+        return action + ' We cannot tell if it is past due.'
+    return action + ' It is not past due on our records.'
 
 
 RESIDUE = {"edit_placeholder": "[EDIT ME] placeholder left", "draft_heading": "Draft heading left",
@@ -715,9 +729,8 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                        '<input type="hidden" name="csrf_token" value="%s">'
                        '<input type="hidden" name="id" value="%s">%s'
                        '<input type="hidden" name="body" value="%s">'
-                       '<button type="submit">Approve reviewed draft</button>'
-                       '<p>To change the wording, save an edit below and request a new review.</p>'
-                       '<p>Approval is for Drafts placement only. Nothing is sent; you send from Drafts.</p></form>' %
+                       '<button type="submit">Approve this letter</button>'
+                       '<p>Approving puts it in your Drafts folder. You send it from there.</p></form>' %
                        (esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"])))
         elif decisions and not click_available:
             out.append('<p>Sign in first to approve with one tap.</p>')

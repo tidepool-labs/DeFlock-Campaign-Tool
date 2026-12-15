@@ -45,8 +45,35 @@ class ReviewCorrespondenceContextTests(unittest.TestCase):
     def test_subtitle_uses_shared_computation(self):
         days = console_home._overdue(self.model, 'agency-a', 'ledger-a', self.today)[0]
         text = console_review.correspondence_subtitle(self.row, self.model, self.today, 'Sample Agency')
-        self.assertIn('respond to our request', text)
-        self.assertIn('%d days overdue on our records' % days, text)
+        self.assertEqual(text, 'This letter reminds Sample Agency to answer our request. It is %d days past due on '
+                               'our records.' % days)
+
+    def test_subtitle_says_not_past_due_only_when_the_records_show_it(self):
+        # AGE-3184 live census 12-15: a first request that was not past due read "the overdue date is unknown on our
+        # records", which says it is past due. Contract: one matched request whose every past-due mark is dated and
+        # still ahead reads "not past due"; a mark of unknown kind or with no usable date reads "cannot tell"; a past
+        # mark still gives the days. Fails if a missing or unknown mark is read as "not past due", or the old words
+        # come back.
+        row = dict(self.row, kind='first-request')
+        cases = [([{'kind': 'statutory', 'date': '2026-12-20'}], 'It is not past due on our records.'),
+                 ([], 'It is not past due on our records.'),
+                 ([{'kind': 'unknown', 'date': None}], 'We cannot tell if it is past due.'),
+                 ([{'kind': 'statutory', 'date': None}], 'We cannot tell if it is past due.'),
+                 ([{'kind': 'statutory', 'date': 'soon'}], 'We cannot tell if it is past due.'),
+                 ([{'kind': 'unknown', 'date': None}, {'kind': 'statutory', 'date': '2026-12-08'}],
+                  'It is 2 days past due on our records.'),
+                 ([{'kind': 'statutory', 'date': '2026-12-09'}], 'It is 1 day past due on our records.')]
+        for marks, words in cases:
+            with self.subTest(marks=marks):
+                self.request['overdue_marks'] = marks
+                text = console_review.correspondence_subtitle(row, self.model, self.today, 'Sample Agency')
+                self.assertEqual(text, 'This letter is about our request to Sample Agency. ' + words)
+                self.assertNotIn('overdue', text)
+        self.request['overdue_marks'] = []
+        promised = dict(self.row, kind='reminder-promised-date')
+        self.assertEqual(console_review.correspondence_subtitle(promised, self.model, self.today, 'Sample Agency'),
+                         'This letter asks Sample Agency about the reply they promised. It is not past due on our '
+                         'records.')
 
     def test_calendar_uses_pacific_day_for_timestamped_messages(self):
         page = console_review.correspondence_calendar(
@@ -92,8 +119,8 @@ class ReviewCorrespondenceContextTests(unittest.TestCase):
         agency, messages = console_review.correspondence_context(self.model, self.row)
         self.assertIsNone(messages)
         text = console_review.correspondence_subtitle(self.row, self.model, self.today, agency)
-        self.assertIn('overdue date is unknown on our records', text)
-        self.assertNotIn('28 days overdue', text)
+        self.assertEqual(text, 'This letter reminds agency-a to answer our request. We cannot tell if it is past due.')
+        self.assertNotIn('28 days', text)
 
     def test_split_request_only_uses_verified_recipient_for_calendar_and_priority(self):
         envelope = {'to': 'other@example.test'}
@@ -116,7 +143,7 @@ class ReviewCorrespondenceContextTests(unittest.TestCase):
                                  ('', 'Unconfirmed office'))
                 draft = dict(row, agency_id=key)
                 self.assertIsNone(console_review.correspondence_context(self.model, draft)[1])
-                self.assertIn('overdue date is unknown', console_review.correspondence_subtitle(
+                self.assertIn('We cannot tell if it is past due.', console_review.correspondence_subtitle(
                     draft, self.model, self.today, name))
                 self.model['mail_offices'] = offices
                 self.assertEqual(console_page_approve.pending(rows, self.model, self.today)[0], other)
