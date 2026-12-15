@@ -110,10 +110,21 @@ def started_by(report):
     return TRIGGER_WORDS.get(_trigger(report), "")
 
 
-def _line(report):
+SAME = "Same as above."
+
+
+def _line(report, above=None):
+    """One run. When it worked exactly like the run listed above it (and that was more than "Worked."), it reads
+    "Same as above." instead of repeating the same long sentence row after row (live census 12-15: every row read
+    "Worked, with a warning in adding new records, checking records portals and reading documents."). A run that
+    failed or only finished always says so in full."""
     facts = [f for f in (started_by(report), "took\u00a0" + took(report["duration_seconds"])) if f]
+    said = summary(report)
+    if (above is not None and report["overall_status"] in ("ok", "warn") and said == summary(above)
+            and said != "Worked."):
+        said = SAME
     return '<li><a href="%s">%s</a> · <strong>%s</strong><br><span>%s</span></li>' % (
-        _url(report), esc(when(start_time(report))), esc(summary(report)), esc(" · ".join(facts)))
+        _url(report), esc(when(start_time(report))), esc(said), esc(" · ".join(facts)))
 
 
 def _task(newest):
@@ -141,7 +152,9 @@ def render(history):
         tech = []
         if reports:
             body.append(_task(reports[0]))
-            body.append('<ul class="runs">%s</ul>' % "".join(_line(r) for r in reports[:SHOWN]))
+            shown = reports[:SHOWN]
+            body.append('<ul class="runs">%s</ul>' % "".join(
+                _line(r, shown[i - 1] if i else None) for i, r in enumerate(shown)))
             rows = "".join(_row(r) for r in reports[:SHOWN])
             tech.append('<div class="scroll" role="region" tabindex="0" aria-label="Run history"><table style="min-width:60rem">'
                         "<caption>Newest %d completed runs</caption><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>" % (

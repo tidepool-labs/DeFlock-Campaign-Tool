@@ -403,7 +403,7 @@ class Boards(unittest.TestCase):
             self.assertIn(text, page)  # and the same facts in plain words
         self.assertNotIn("tracker:beta sheriff / coroner", page.replace('href="/documents?agency=alpha-pd"', ""))
         self.assertLess(page.index("2026-09-20"), page.index("2026-10-01"))  # oldest first
-        self.assertLess(page.index("Sep 20, 2026"), page.index("Oct 01, 2026"))
+        self.assertLess(page.index("Sep 20, 2026"), page.index("Oct 1, 2026"))
 
     def test_escaping_and_no_action_forms(self):
         page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
@@ -870,7 +870,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "185bfa33e7a02ec4c18e8e5d2d62ea3a564ee37cae63671b986481f8f2be2c68", TRACKER: "289a043b458b603ab68b14f966abba828bdb0ceeb787cb3982caee83b9b71855"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
+        digests = {"alpha-pd": "b3d9becdd7a5bd74e0b69c1949557b72bee31466941cc7b0bbe81d91247d923f", TRACKER: "855cc066ba8d6f22e2fb34fb0b2f61605f15e4fc8df8c43add52bb8e8a9a4a5b"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (both re-pinned: only dates changed, "Oct 1, 2026" not "Oct 01, 2026")
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)

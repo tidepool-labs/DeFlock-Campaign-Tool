@@ -22,9 +22,11 @@ _TEXT = ("id", "status", "kind", "agency_id", "request_id")
 _KIND_LINK = {"appeal-denial": "Reply to a refusal (appeal)", "followup-playbook": "Reply to a refusal (automatic follow-up)"}
 _KIND_WORDS = {draft_templates.MESSAGE_LINK: "Match a message to its request"}
 PURPOSE = "Every letter written for an agency, newest change first. Open one to read it."
+OPEN = 20  # drafts listed open; the rest sit under one closed "Show the other N drafts"
 STYLE = """
 .drafts{list-style:none;padding:0;margin:.5rem 0}.drafts li{padding:.55rem 0;border-bottom:1px solid var(--line)}
 .drafts span{display:block;color:var(--muted);font-size:.95rem}.drafts a{font-weight:650}
+.drafts-more>summary{padding:.65rem 0}
 .tech{font-size:.9rem;color:var(--muted)}
 """
 
@@ -65,8 +67,10 @@ def _project(queue):
         _, made = _time(row.get("created_at"))
         changed_at, changed = _time(row.get("updated_at"))
         agency, name = offices.get(row["id"], (row["agency_id"], None))
+        # a message not yet matched carries the placeholder agency "unmatched" (outcomes/unmatched.py): say so in words
+        unmatched = agency == "unmatched" and "Agency not known yet"
         out.append({"id": row["id"], "state": row["status"], "kind": row["kind"], "what": _what(row["kind"]),
-                    "agency": agency, "name": name or console_layout.words(agency) or "Agency not known",
+                    "agency": agency, "name": name or unmatched or console_layout.words(agency) or "Agency not known",
                     "request": row["request_id"], "revision": row["revision"],
                     "created": made, "changed": changed, "changed_at": changed_at})
     return sorted(out, key=lambda r: (r["changed_at"] is None, -(r["changed_at"] or 0), r["id"]))
@@ -168,13 +172,24 @@ def render(rows, code, found):
     if rows and not shown:
         out.append("<p>No drafts match this filter.</p>")
     elif shown:
-        out.append('<ul class="drafts">%s</ul>' % "".join(
-            '<li data-state="%s"><a href="%s">%s</a><span>%s · %s</span><span>Last changed %s · written %s</span></li>' % (
-                esc(r["state"]), esc("/review?id=" + urllib.parse.quote(r["id"], safe="")), esc(r["what"]),
-                esc(r["name"]), esc(_state(r["state"])), esc(r["changed"]), esc(r["created"])) for r in shown))
+        items = ['<li data-state="%s"><a href="%s">%s</a><span>%s · %s</span><span>%s</span></li>' % (
+            esc(r["state"]), esc("/review?id=" + urllib.parse.quote(r["id"], safe="")), esc(r["what"]),
+            esc(r["name"]), esc(_state(r["state"])), esc(_when(r))) for r in shown]
+        out.append('<ul class="drafts">%s</ul>' % "".join(items[:OPEN]))
+        if len(items) > OPEN:  # the live list held 342 drafts, all open (AGE-3184 census 12-15): the rest wait folded
+            rest = len(items) - OPEN
+            out.append('<details class="drafts-more"><summary>Show the other %d draft%s</summary><ul class="drafts">%s</ul>'
+                       '</details>' % (rest, "" if rest == 1 else "s", "".join(items[OPEN:])))
         out.append(_tech(["<ul>%s</ul>" % "".join("<li>%s, %s: request %s, version %d</li>" % (
             esc(r["what"]), esc(r["name"]), esc(r["request"]), r["revision"]) for r in shown)]))
     return _page(out + ["</section>"])
+
+
+def _when(row):
+    """When it was written, and when it last changed only if that is a different time."""
+    if row["changed"] == row["created"]:
+        return "Date not known" if row["created"] == "not known" else "Written %s" % row["created"]
+    return "Last changed %s · written %s" % (row["changed"], row["created"])
 
 
 def serve(handler):

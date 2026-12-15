@@ -312,14 +312,14 @@ STYLE = """
 
 
 def _day(value):
-    """An ISO time as a Pacific calendar day ("Nov 02, 2026"); None when it is not a time."""
+    """An ISO time as a Pacific calendar day ("Nov 2, 2026"); None when it is not a time."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
     try:
         moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return None if moment.tzinfo is None else moment.astimezone(ZoneInfo("America/Los_Angeles")).strftime("%b %d, %Y")
+    return None if moment.tzinfo is None else console_layout.day(moment.astimezone(ZoneInfo("America/Los_Angeles")))
 
 
 def _name(row, items):

@@ -220,6 +220,12 @@ def words(code):
     return text[:1].upper() + text[1:]
 
 
+def day(value, year=True):
+    """A date as G reads it: "Sep 3, 2026" (or "Sep 3"), never a zero-padded "Sep 03, 2026" (AGE-3184)."""
+    return ("%s %d, %d" % (value.strftime("%b"), value.day, value.year) if year
+            else "%s %d" % (value.strftime("%b"), value.day))
+
+
 def sources_banner(unavailable, notes=()):
     """Top-of-page notice naming each source that could not be loaded; "" when nothing is missing."""
     text = []

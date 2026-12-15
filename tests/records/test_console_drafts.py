@@ -64,12 +64,18 @@ def synthetic():
 
 
 def table(page):
-    """[state code, what, agency, state in words, last changed, written, link] for each listed draft."""
-    block = re.search(r'<ul class="drafts">(.*?)</ul>', page, re.S)
-    return [[unescape(c) for c in (state, what, name, word, changed, made, href)]
-            for state, href, what, name, word, changed, made in re.findall(
-                r'<li data-state="([^"]*)"><a href="([^"]*)">(.*?)</a><span>(.*?) · (.*?)</span>'
-                r'<span>Last changed (.*?) · written (.*?)</span></li>', block[1] if block else "")]
+    """[state code, what, agency, state in words, last changed, written, link] for each listed draft, open or folded.
+    "Written X" (written and last changed at the same time) reads as X twice; "Date not known" as "not known" twice."""
+    out = []
+    for block in re.findall(r'<ul class="drafts">(.*?)</ul>', page, re.S):
+        for state, href, what, name, word, when in re.findall(
+                r'<li data-state="([^"]*)"><a href="([^"]*)">(.*?)</a><span>(.*?) · (.*?)</span><span>(.*?)</span></li>',
+                block):
+            both = re.fullmatch(r"Last changed (.*?) · written (.*)", when)
+            changed, made = both.groups() if both else (("not known",) * 2 if when == "Date not known"
+                                                        else (when.removeprefix("Written "),) * 2)
+            out.append([unescape(c) for c in (state, what, name, word, changed, made, href)])
+    return out
 
 
 def requests(page):
@@ -297,6 +303,48 @@ class DraftHistoryServed(Panel):
         self.get("/drafts?state=bogus", 400)
         self.make_export(RUN4, self.foreign_queue)
         self.assertIn("console_model_mismatch", self.get("/drafts"))
+
+
+class DraftHistoryShort(unittest.TestCase):
+    """AGE-3184 live census 12-15 01:50 (GET only): /drafts listed all 342 drafts open (7,900 visible words), each with
+    "Last changed X · written X" twice over when nothing changed, and unmatched messages under the agency "Unmatched".
+    Fails if more than OPEN rows show before the fold, a row is lost or reordered, the same time is said twice, or the
+    placeholder agency reaches the page."""
+
+    def rows(self, n):
+        return [dict(synthetic()[1], id="%064x" % (100 + k), request_id="req-%d" % k,
+                     updated_at="2026-02-%02dT10:00:00Z" % (1 + k), created_at="2026-02-%02dT10:00:00Z" % (1 + k))
+                for k in range(n)]
+
+    def test_only_the_newest_drafts_are_open_and_the_rest_fold_under_one_line(self):
+        rows = self.rows(drafts.OPEN + 5)
+        status, page = get(Source(rows))
+        self.assertEqual(status, 200)
+        listed = table(page)
+        self.assertEqual(len(listed), drafts.OPEN + 5)  # every draft is still on the page, newest first
+        self.assertEqual([r[6] for r in listed], ["/review?id=" + r["id"] for r in rows[::-1]])
+        before, fold, after = page.partition('<details class="drafts-more"><summary>Show the other 5 drafts</summary>')
+        self.assertTrue(fold)
+        self.assertEqual(len(table(before)), drafts.OPEN)
+        self.assertEqual(len(table(after.split("</details>")[0])), 5)
+        self.assertNotIn('<details class="drafts-more"', get(Source(rows[:drafts.OPEN]))[1])  # nothing to fold
+        self.assertIn("Show the other 1 draft</summary>", get(Source(rows[:drafts.OPEN + 1]))[1])
+        self.assertEqual(banned_words(page), [])
+
+    def test_a_time_is_said_once_and_an_unmatched_message_has_no_agency_code(self):
+        same, moved = self.rows(2)
+        moved["updated_at"] = "2026-02-05T18:30:00Z"
+        unmatched = dict(same, id="%064x" % 7, kind=drafts.draft_templates.MESSAGE_LINK, agency_id="unmatched")
+        page = get(Source([same, moved, unmatched]))[1]
+        shown = visible_text(page)
+        self.assertIn("Written Feb 1, 2026, 2:00 am", shown)
+        self.assertNotIn("Last changed Feb 1", shown)
+        self.assertIn("Last changed Feb 5, 2026, 10:30 am · written Feb 2, 2026, 2:00 am", shown)
+        self.assertIn("Agency not known yet · ", shown)
+        self.assertNotIn("Unmatched", shown)
+        unknown = get(Source([dict(same, created_at=None, updated_at=None)]))[1]
+        self.assertIn("<span>Date not known</span>", unknown)
+        self.assertNotIn("Written not known", unknown)
 
 
 if __name__ == "__main__":

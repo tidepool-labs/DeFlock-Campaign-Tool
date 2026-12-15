@@ -81,7 +81,7 @@ class BoardReceived(unittest.TestCase):
                 doc = tl.build_timeline(register, {"items": []}, [], [], [], run_id=RUN)
                 put(self.project / "run-outputs" / RUN / "outcomes" / "timeline.json", doc)
                 html = cb.render_board(cb.load(self.project, RUN), TODAY)
-                self.assertIn("Nov 09, 2026 (%s)" % word, html)
+                self.assertIn("Nov 9, 2026 (%s)" % word, html)
                 self.assertNotIn("recorded_receipt", html)
                 self.assertNotIn("submission_proxy", html)
 

@@ -207,7 +207,7 @@ def _agency(path, agency):
 
 def _day(value):
     try:
-        return datetime.strptime(value, "%Y-%m-%d").strftime("%b %d, %Y")
+        return console_layout.day(datetime.strptime(value, "%Y-%m-%d"))
     except (TypeError, ValueError):
         return None
 
