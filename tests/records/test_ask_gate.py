@@ -1386,6 +1386,25 @@ class CurrentSource(Apply):
         self.assertNotIn("Ready for your review", page)
         self.assertEqual(self.lines(), [])
 
+    def test_a_ready_letter_comes_before_its_check_and_a_held_letter_after_its_reason(self):
+        # AGE-3184 one journey (persona runs 12-14: the letter "starts below the first screen, after the checks"). The
+        # believable bug: the check box left above the letter, or moved under the office's history on a phone, or a
+        # held letter's reason pushed below the letter while its status line still says "The reason is just below."
+        page = self.get("/review?id=" + self.pending_id)
+        letter, check = page.index("<h2>Draft letter</h2>"), page.index("<h2>Ready for your review</h2>")
+        self.assertLess(letter, check)
+        self.assertLess(check, page.index('id="office-history"'))
+        column = page[letter:].split('id="office-history"', 1)[0]
+        self.assertIn("Ready for your review", column)  # same column as the letter, so it comes before the history
+        self.source.make_receipt("FIX")
+        self.source.file()
+        self._refresh()
+        held = self.get("/review?id=" + self.pending_id)
+        self.assertIn("Not ready to approve yet. The reason is just below.", held)
+        self.assertLess(held.index("<h2>Changes needed</h2>"), held.index("<h2>Draft letter</h2>"))
+        self.assertEqual(held.count("<h2>Changes needed</h2>"), 1)
+        self.assertEqual(self.lines(), [])
+
     def test_edit_sits_on_the_letter_once(self):
         # AGE-3184 one journey (G 12-14: "the email i need to read, which i can edit in place"): Edit draft sits on the
         # letter itself, before the office's history, and the page offers it once. The believable bug: a second link

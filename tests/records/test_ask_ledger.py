@@ -194,6 +194,29 @@ class Ledger(unittest.TestCase):
         path.write_bytes(path.read_bytes() + b" ")
         self.assertIsNone(console_snapshot.SnapshotSource(pin).ask_history())
 
+    def test_phone_link_on_the_letter_names_what_it_opens(self):
+        # AGE-4824 persona run: "Read past requests and replies" landed on the questions and the messages needed a
+        # second "Jump to messages". Each link now names what it opens, with the count.
+        from campaign_tool.records.console_page_asks import beside
+        data = ledger.load(self.project)
+        city = data["agencies"]["city"]
+        count = len(city["messages"])
+        self.assertGreater(count, 0)
+        row = dict(id="item", agency_id="city", request_id="new", revision=0, body="1. Draft")
+        page = beside(row, data)
+        letter = page.split('id="office-history"', 1)[0]
+        self.assertIn('<a class="ask-jump" href="#past-messages">Past messages (%d)</a>' % count, letter)
+        self.assertIn('id="past-messages"', page)
+        if city["asks"]:
+            self.assertIn('<a href="#past-messages">Past messages (%d)</a>' % count, page)
+        for old in ("Read past requests and replies", "Jump to messages"):
+            self.assertNotIn(old, page)
+        # One fact changes: no messages on record. The link opens the questions and says how many.
+        quiet = dict(data, agencies=dict(data["agencies"], city=dict(city, messages=[])))
+        page = beside(row, quiet)
+        self.assertIn('<a class="ask-jump" href="#office-history">Past questions (%d)</a>' % len(city["asks"]), page)
+        self.assertNotIn("#past-messages", page)
+
     def test_missing_or_repeated_file_unit_does_not_clear_a_file(self):
         self.csv("RECEIVED-FILES.csv", [dict(self.unit, title="Inspection register", count="2")])
         one = dict(self.page, pages_in_record="2")

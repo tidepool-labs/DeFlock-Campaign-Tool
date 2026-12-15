@@ -23,12 +23,16 @@ STYLE = """
 .asks,.ask-text{overflow-wrap:anywhere}.ask-gate{margin:1rem 0}.asks .diag{margin:.5rem 0}
 .asks a,.ask-jump{display:inline-block;min-height:44px;padding:.6rem 0}
 .ask-pair{display:grid;gap:1rem;align-items:start}.ask-pair>*{min-width:0}
-.ask-text{margin:0;line-height:1.6}.ask-pair .asks{font-size:1rem}
+.ask-text{margin:0;line-height:1.6}.ask-pair>.asks{font-size:1rem}
 @media(min-width:58rem){
  .ask-jump{display:none}
  main:has(.ask-pair){max-width:78rem}.ask-pair{grid-template-columns:1.1fr 1fr}
- .ask-pair .asks{position:sticky;top:1rem;max-height:80vh;overflow:auto}}
+ .ask-pair>.asks{position:sticky;top:1rem;max-height:80vh;overflow:auto}}
 """
+
+
+def _messages_link(messages):
+    return "Past messages (%d)" % len(messages)
 
 
 def _checked(stamp):
@@ -129,7 +133,7 @@ def panel(data, key):
         out.append("<p>Plate-reader vendor in our records · %s</p>" % esc(
             "Not shown" if vendors[0]["vendor"] == "unknown" else " · ".join(v["name"] for v in vendors)))
     if asks and messages:
-        out.append('<br><a href="#past-messages">Jump to messages</a>')
+        out.append('<br><a href="#past-messages">%s</a>' % esc(_messages_link(messages)))
     out.append("<h3>Questions we asked · %d</h3>" % len(asks))
     if not asks:
         out.append("<p>No numbered questions in the available history.</p>")
@@ -281,20 +285,27 @@ def assessment(data, row):
     return "".join(out) + "</details></section>"
 
 
-def beside(row, data, edit=""):
+def beside(row, data, edit="", check=""):
     """The letter beside the office's history. ``edit`` (the page's Edit draft link, when it can be edited) sits on
-    the letter itself, so G reads it and taps Edit in one place (AGE-3184)."""
+    the letter itself, so G reads it and taps Edit in one place (AGE-3184). ``check`` (the draft check of a letter
+    ready to approve) follows the letter in the same column, so on a phone it comes before the office's history."""
     if data:
         try:
             key = ledger.custodian(data, row)
         except ledger.ERRORS:
-            return '<p class="diag">Verify the office responsible for this request.</p>'
+            return '<p class="diag">Verify the office responsible for this request.</p>' + check
         if key in data["agencies"]:
+            # AGE-4824: the phone link said "Read past requests and replies" but landed on the questions; the
+            # messages needed a second jump. It now names what it opens, with the count.
+            messages, asks = data["agencies"][key]["messages"], data["agencies"][key]["asks"]
+            jump = (('#past-messages', _messages_link(messages)) if messages
+                    else ('#office-history', "Past questions (%d)" % len(asks)))
             return ('<div class="ask-pair"><section><h2>Draft letter</h2>'
-                    '<a class="ask-jump" href="#office-history">Read past requests and replies</a>'
-                    '<p class="ask-text">%s</p>%s</section>%s</div>' % (
-                        esc(row["body"]), "<p>%s</p>" % edit if edit else "", panel(data, key)))
-    return '<p class="diag">Agency history is missing. <a href="/asks">Check past requests</a>.</p>'
+                    '<a class="ask-jump" href="%s">%s</a>'
+                    '<p class="ask-text">%s</p>%s%s</section>%s</div>' % (
+                        jump[0], esc(jump[1]), esc(row["body"]), "<p>%s</p>" % edit if edit else "", check,
+                        panel(data, key)))
+    return '<p class="diag">Agency history is missing. <a href="/asks">Check past requests</a>.</p>' + check
 
 
 def serve(handler):
