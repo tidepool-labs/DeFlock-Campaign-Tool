@@ -477,7 +477,7 @@ class Review(unittest.TestCase):
         doc = source.ask_history()
         self.assertTrue(gate.eligible(doc, self.row))
         card = assessment(doc, self.row)
-        self.assertIn("4 of 4 required details", card)
+        self.assertNotIn("required details", card)  # AGE-3184: a full item says nothing about its detail count
         self.assertIn("Ready for your review", card.split("<details")[0])
         self.assertNotIn("SEND", card.split("<details")[0])
         self.assertNotIn("test-1", card.split("<details")[0])
@@ -1335,7 +1335,7 @@ class CurrentSource(Apply):
         ident = self.pending_id
         page = self.get("/review?id=" + ident)
         for phrase in ("Ready for your review", "Draft check · SEND", "Independent review test-1", "Sent:5#4", "INBOX:8",
-                       "4 of 4 required details", 'id="approval-payload"', 'formaction="/approvals/approve"'):
+                       'id="approval-payload"', 'formaction="/approvals/approve"'):
             self.assertIn(phrase, page)
         # AGE-3184 copy check: the letter's checks and the office history beside it read in plain words; the codes
         # above sit only in their closed Technical details and Review details boxes.
@@ -1518,3 +1518,30 @@ class CurrentSource(Apply):
         source.save()
         self.assertEqual(self.apply(), ["SIGNATURE_REFUSED"])
         self.assertEqual(self.row(self.pending_id)["status"], "pending")
+
+
+class ItemWords(unittest.TestCase):
+    """AGE-3184 live 12-15: each item's line read "Item 1 · New question · 1 possible match" over "4 of 4 required
+    details". Now the line says what the matches are, and the detail count is not shown: a missing detail is
+    named in words as its own problem line. Fails if the count or 'possible match' comes back, or a missing
+    detail is no longer named."""
+
+    def card(self, items):
+        result = {"verdict": "FIX", "gaps": [], "agency": "city", "items": items}
+        with mock.patch.object(gate, "result", return_value=result):
+            return assessment({"strategy": {}}, {})
+
+    def item(self, number, refs, problems=(), specificity=4):
+        return {"number": number, "verdict": "NEW", "prior": list(refs), "answers": [], "held": [],
+                "problems": list(problems), "specificity": specificity, "record": "invoices"}
+
+    def test_matches_in_words_and_no_detail_count(self):
+        card = self.card([self.item("1", ["a"]), self.item("2", ["a", "b"]),
+                          self.item("3", [], ["name a record in this item"], 3)])
+        self.assertIn("<summary>Item 1 · New question · Looks like 1 earlier question or answer</summary>", card)
+        self.assertIn("<summary>Item 2 · New question · Looks like 2 earlier questions or answers</summary>", card)
+        self.assertIn("<summary>Item 3 · Check this item</summary>", card)
+        self.assertIn("Name the record you want in this item.", card)
+        for gone in ("possible match", "required details", "of 4"):
+            self.assertNotIn(gone, card)
+        self.assertEqual(banned_words(card), [])
