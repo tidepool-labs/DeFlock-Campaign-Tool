@@ -338,7 +338,9 @@ class ScreenF(Base):
         m["public"]["lines"].append(dict(m["public"]["lines"][0], id="f" * 16, state="refused", refusal="cap_day"))
         m["public"]["alerts"] = [{"code": "cap_day", "agency_key": "ex", "at": T0}]
         page = co.render_public(m, "tok")
-        self.assertIn("Your choice is saved. It takes effect after the next records update.", page)
+        self.assertIn("Your choice is saved but not used yet. A later records update may use it or turn "
+                      "it down.", page)
+        self.assertNotIn("takes effect", page)  # the next update can still refuse it
         self.assertIn("Your last choice here could not be used. Technical details say why.", page)
         self.assertIn("Updates that were not allowed: 1", page)
         self.assertIn("Today’s limit of 10 updates was reached.", page)

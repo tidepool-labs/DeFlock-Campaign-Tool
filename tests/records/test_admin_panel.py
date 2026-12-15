@@ -671,6 +671,22 @@ class NextStepsPageTests(ServerCase):
         self.assertIn("<h2>Nothing needs you</h2>", empty)
         self.assertNotIn('class="task-primary"', empty)
 
+    def test_a_saved_choice_on_a_suggestion_keeps_its_status_and_is_never_promised(self):
+        # AGE-3184 (sibling of the #2372 RETURN): the next records update can defer or refuse a saved choice (a stale
+        # revision), so the card never says it "takes effect"; the card's own status stays first.
+        card = lambda note: ap._step_card({"kind": "next-followup-letter", "id": "d" * 64, "agency_id": "caltrans",
+                                           "request_id": "agency-wide", "status": "pending",
+                                           "body": "B", "evidence": {"wording": "template"}, "pending_apply": note},
+                                          1, "approved-to-send", None)
+        saved = card("pending apply: approve")
+        self.assertNotIn("takes effect", saved)
+        self.assertLess(saved.index("Waiting for you."), saved.index(
+            '<p role="status">Your choice is saved but not used yet. A later records update may use it or '
+            'turn it down.</p>'))
+        refused = card("not applied: stale_revision")
+        self.assertIn("Your last choice here could not be used. Technical details say why.", refused)
+        self.assertNotIn("not used yet", refused)
+
     def test_a_waiting_suggestion_past_the_row_limit_is_shown_and_counted(self):
         # Contract: the count and the one button cover every waiting suggestion. Believable bug: the row limit cut
         # the queue (in id order) before waiting ones were put first, so a decided row could push a waiting one off

@@ -484,12 +484,13 @@ STOPPED_WORDS = {"undo": "Stopped from this console.", "kill": "Stopped by the e
 
 
 def _saved_note(note):
-    """A decision saved on this console but not yet applied, in plain words (the raw note stays in Technical details)."""
+    """A decision saved on this console but not yet applied, in plain words (the raw note stays in Technical details).
+    A records update can defer it with no reason or refuse it, so no result or reason is promised."""
     if not note:
         return ""
     if str(note).startswith("not applied:"):
         return "Your last choice here could not be used. Technical details say why."
-    return "Your choice is saved. It takes effect after the next records update."
+    return "Your choice is saved but not used yet. A later records update may use it or turn it down."
 
 
 def _at(stamp):
