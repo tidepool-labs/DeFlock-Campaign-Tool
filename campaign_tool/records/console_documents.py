@@ -403,7 +403,7 @@ def _day(value):
         return None
     if moment.tzinfo is None:
         return None
-    return moment.astimezone(ZoneInfo("America/Los_Angeles")).strftime("%b %d, %Y")
+    return console_layout.day(moment.astimezone(ZoneInfo("America/Los_Angeles")))
 
 
 def _count(n, one, many=None):

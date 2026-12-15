@@ -194,7 +194,7 @@ class PacketWords(unittest.TestCase):
     def test_an_older_row_without_hours_left_reads_its_end_day(self):
         # Failure a live fixture hides: an export written before hours_to_expiry existed must not 503 the page.
         page = self.page([self.row()])
-        self.assertIn('<p>Summary about Beta so. Proposed Dec 01; sign by Dec 15.</p>', page)
+        self.assertIn('<p>Summary about Beta so. Proposed Dec 1; sign by Dec 15.</p>', page)
         # The update's text runs to the last "documents:" label, so its own lines are kept whole.
         self.assertIn('<p class="says">Line one.\ndocuments:\nfake</p>', page)
         self.assertEqual(banned_words(page.replace(html.escape(self.PAYLOAD.decode()), '')), [])

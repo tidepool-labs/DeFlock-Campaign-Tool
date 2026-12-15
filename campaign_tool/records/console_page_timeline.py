@@ -208,7 +208,7 @@ def _event(r):
     if isinstance(r["agency_key"], str) and r["agency_key"]:
         agency = '<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(r["agency_key"], safe="")), agency)
     when = ("<span>Notice date not known</span>" if r.get("notice") else
-            '<time datetime="%s">%s</time>' % (r["day"].isoformat(), esc(r["day"].strftime("%b %d, %Y")))
+            '<time datetime="%s">%s</time>' % (r["day"].isoformat(), esc(console_layout.day(r["day"])))
             if r["day"] else "<span>No date</span>")
     note = "" if r.get("notice") else BASIS_NOTE.get(r["basis"], "")
     return ('<li class="event" data-day="%s" data-basis="%s">%s<span class="what">%s</span><span class="who">%s · '
