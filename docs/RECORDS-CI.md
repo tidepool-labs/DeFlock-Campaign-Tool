@@ -1,7 +1,8 @@
 # Records CI ownership and tiers
 
 This is an execution inventory, not semantic acceptance or private-export clearance.
-Every tracked `tests/**/test_*.py` module is assigned one source-test owner by
+Every tracked `test_*.py` module under a directory named `tests` (`tests/**` and a package's own
+`tests` directory, today `campaign_tool/records/gates/tests/`) is assigned one source-test owner by
 `tools/ci_affected.py`. New modules default to Offline engine checks; they cannot
 silently disappear from the suite. Print the complete current module inventory:
 
