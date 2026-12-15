@@ -107,8 +107,9 @@ class TimelinePage(Base):
         self.assertIn('<time datetime="2026-11-01">Nov 1, 2026</time>', evening)
         late = next(r for r in rows if "late Oct 31 in Pacific" in r)
         self.assertEqual(day_of(late), "2026-10-31")
-        # A request is named by its number on the agency page, never by its code (AGE-3184, main's copy check).
-        self.assertIn('<a href="/agency?agency=alpha-pd">ALPHA-PD</a> · request 1</span>', late)
+        # A request is named by its number on the agency page, never by its code (AGE-3184, main's copy check); an
+        # agency's only request needs no number (live census 12-15: "request 1" after every such agency).
+        self.assertIn('<a href="/agency?agency=alpha-pd">ALPHA-PD</a></span>', late)
         same = [r for r in rows if "same day" in r]  # a tie keeps input order
         self.assertEqual([("same day</span>" in r) for r in same], [True, False])
         self.assertIn('href="/agency?agency=tracker%3Agamma%20%2F%20coroner">Gamma Coroner</a>', body)  # encoded key
@@ -134,10 +135,15 @@ class TimelinePage(Base):
                          [("Past due", "1 open request is past due on our records.")])
         self.assertEqual(re.findall(r'<a class="task-primary" href="([^"]*)">([^<]*)</a>', body),
                          [("/board?filter=overdue", "See past-due requests")])
-        self.assertIn("<li>ALPHA-PD, request 1: A deadline passed on Oct 20, 2026.</li>", body)
+        self.assertIn("<li>ALPHA-PD: A deadline passed on Oct 20, 2026.</li>", body)
         self.assertIn("They are not a legal finding.", body)
         from campaign_tool.records import console_page_timeline as page
         self.assertEqual(page._request_words({}, "alpha-pd", "R-1"), "one of their requests")  # no number: no guess
+        # Nearest allowed: the only request (even with two references) has no number; one of two keeps its number.
+        only = {("alpha-pd", "R-1"): 1, ("alpha-pd", "L-R-1"): 1, ("beta", "R-2"): 1, ("beta", "R-3"): 2}
+        self.assertEqual(page._request_words(only, "alpha-pd", "R-1"), "")
+        self.assertEqual(page._request_words(only, "beta", "R-3"), "request 2")
+        self.assertEqual(page._request_words(only, "beta", "R-9"), "one of their requests")
         # The raw marks, run id and legend stay for checking, in the collapsed run details box only.
         details = body.split('<details class="run-details">', 1)[1]
         self.assertIn("arithmetic on our records, not a legal finding", details)
@@ -202,10 +208,10 @@ class TimelinePage(Base):
             passed = body.split("<summary>Which deadlines passed</summary><ul>", 1)[1].split("</ul>", 1)[0]
             self.assertEqual(passed.count("<li>"), 2, passed)
             self.assertEqual(passed.count("ALPHA-PD"), 1)
-            self.assertRegex(passed, r"<li>ALPHA-PD, request 1: (The legal deadline passed on Oct 16, 2026\. The date "
+            self.assertRegex(passed, r"<li>ALPHA-PD: (The legal deadline passed on Oct 16, 2026\. The date "
                                      r"they promised, Oct 30, 2026, has passed\.|The date they promised, Oct 30, 2026, "
                                      r"has passed\. The legal deadline passed on Oct 16, 2026\.)</li>")
-            self.assertIn("request 1: The legal deadline passed on Sep 3, 2026.</li>", passed)
+            self.assertIn("<li>BETA-SHERIFF: The legal deadline passed on Sep 3, 2026.</li>", passed)
             self.assertEqual(banned_words(body), [])
 
     def test_a_draft_kind_that_is_not_text_does_not_crash(self):
@@ -347,7 +353,7 @@ class TimelinePage(Base):
         write(self.project, [request(ALPHA, "R-1", got), request(BETA, "R-2", other)])
         get = self.live()
         rows, body = self.rows(get, "/timeline")
-        what = [(day_of(r), re.search(r'<span class="what">([^<]*)</span>', r)[1], re.search(r">([^<]*)</a> ·", r)[1])
+        what = [(day_of(r), re.search(r'<span class="what">([^<]*)</span>', r)[1], re.search(r">([^<]*)</a>(?: ·|</span>)", r)[1])
                 for r in rows]
         arrived = "Something arrived from them"
         self.assertEqual(what, [
