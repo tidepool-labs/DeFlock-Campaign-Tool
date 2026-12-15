@@ -483,6 +483,27 @@ class Boards(unittest.TestCase):
         self.assertEqual(rows[0]["tier1"], "not available")
         self.assertIsNone(cb.counters(m, rows, TODAY)["links_expiring_14d"])
         self.assertIn("release links: unavailable", cb.render_board(m, TODAY))
+        # AGE-3184 live census 12-15: 15 of 18 live rows said "Logs and audits: Not known". Fails if an unread state
+        # comes back as a row on the list, or reads as a "none". Nearest allowed: a read state is still shown.
+        page = cb.render_board(m, TODAY)
+        self.assertNotIn("<dt>Logs and audits</dt>", page)
+        self.assertNotIn("not asked for", page)
+
+    def test_logs_and_audits_in_words(self):
+        # AGE-3184 live census 12-15: the list showed the raw "logs: not asked; audits: not asked". Nearest allowed: a
+        # line of another shape is shown as it is, never guessed into words.
+        rows = cb.board_rows(self.model(), TODAY)
+        self.assertNotEqual(rows[0]["tier1"], "not available")
+        page = cb.render_board(self.model(), TODAY)
+        self.assertIn("<dt>Logs and audits</dt><dd>%s</dd>" % cb._logs_words(rows[0]["tier1"]), page)
+        self.assertNotRegex(page, r"<dd>logs: [a-z ]+; audits: ")
+        for line, words in (("logs: not asked; audits: not asked", "Both not asked for"),
+                            ("logs: produced; audits: open", "Logs received; audits not all received"),
+                            ("logs: not rated; audits: produced", "Logs not checked yet; audits received"),
+                            ("logs: produced; audits: produced", "Both received"),
+                            ("logs: shredded; audits: open", "logs: shredded; audits: open"),
+                            ("something else", "something else")):
+            self.assertEqual(cb._logs_words(line), words)
 
     def test_unknown_clock_is_not_called_overdue(self):
         path = self.project / "run-outputs" / RUN / "outcomes" / "timeline.json"

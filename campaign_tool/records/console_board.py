@@ -173,6 +173,23 @@ def _tier1(model, row):
     return "not available"
 
 
+# item_tiers.logs_audits states, in words G uses.
+LOGS_STATE_WORDS = {"produced": "received", "open": "not all received", "not rated": "not checked yet",
+                    "not asked": "not asked for"}
+
+
+def _logs_words(line):
+    """'logs: open; audits: not asked' -> 'Logs not all received; audits not asked for'. Both the same -> one phrase.
+    A line in another shape is shown as it is rather than guessed at."""
+    m = re.fullmatch(r"logs: ([a-z ]+); audits: ([a-z ]+)", line or "")
+    if not m or not set(m.groups()) <= set(LOGS_STATE_WORDS):
+        return line
+    logs, audits = (LOGS_STATE_WORDS[s] for s in m.groups())
+    if logs == audits:
+        return "Both " + logs
+    return "Logs %s; audits %s" % (logs, audits)
+
+
 def _live(row):
     return [e for e in row["events"] if not e.get("superseded")]
 
@@ -453,8 +470,11 @@ def _board_item(row):
     if row["promised"]:
         day = _day(row["promised"])
         fields.append(("They promised", esc(console_layout.day(day) if day else row["promised"])))
-    fields += [("Last contact", esc(_ago(row["last_contact_days"]))), ("Records received", _received_cell(row)),
-               ("Logs and audits", esc("Not known" if row["tier1"] == "not available" else row["tier1"]))]
+    fields += [("Last contact", esc(_ago(row["last_contact_days"]))), ("Records received", _received_cell(row))]
+    # AGE-3184 live census 12-15: 15 of 18 rows said "Logs and audits: Not known" and 3 said "logs: not asked; audits:
+    # not asked". Not known is left out (it is not a "none"); a known state reads in words.
+    if row["tier1"] != "not available":
+        fields.append(("Logs and audits", esc(_logs_words(row["tier1"]))))
     sent = _sent_words(row)
     # AGE-3184 live census 12-15: 17 of 18 rows on the Agencies list began "Sent date not known · ". Said on every
     # row it tells G nothing, so the list line leaves it out; "Sent Aug 24" and "Not sent yet" stay. The row's own
