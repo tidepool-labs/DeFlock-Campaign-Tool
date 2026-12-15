@@ -343,6 +343,30 @@ class TimelinePage(Base):
         self.assertNotIn("Next page", body)
         self.assertEqual(get("/timeline?page=2")[0], 400)
 
+    def test_repeats_never_join_two_requests_we_cannot_tell_apart_or_two_undated_events(self):
+        # AGE-3184 #2402 RETURN: rows joined on their shown words alone. Contract: a row says ", N times" only for one
+        # known request on one known day. Fails if two requests both shown as "one of their requests" become one row
+        # (it would read as repeats on one request) or if undated events join (nothing shows they share a day).
+        arrived = event("received", "2026-12-10", "item", source="received_item")
+        undated = event("received", None, "item", source="received_item")
+        write(self.project, [request(ALPHA, "R-1", [arrived, arrived, undated, undated]), request(ALPHA, "R-2", [arrived])])
+        from campaign_tool.records import console_page_timeline as page
+        get = self.live()
+        with patch.object(page, "_request_numbers", return_value={}):  # numbering cannot be worked out
+            rows, body = self.rows(get, "/timeline")
+        what = [(day_of(r), re.search(r'<span class="what">([^<]*)</span>', r)[1],
+                 re.search(r"</a> · ([^<]*)</span>", r)[1]) for r in rows]
+        arrived_words, theirs = "Something arrived from them", "one of their requests"
+        self.assertEqual(what, [("2026-12-10", arrived_words + ", 2 times", theirs),  # one request, one day: joins
+                                ("2026-12-10", arrived_words, theirs)]  # the other request stays apart
+                         + [("undated", arrived_words, theirs)] * 2)
+        self.assertEqual(body.count(" times</span>"), 1)
+        self.assertIn('<p role="status">5 events, newest first.</p>', body)
+        # With numbers known, the two requests read differently and still stay apart; undated stay apart.
+        rows, body = self.rows(get, "/timeline")
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(body.count(" times</span>"), 1)
+
     def test_promised_date_labels_tell_recorded_event_days_from_stated_deadlines(self):
         # Fails if an operator-recorded event day is labelled INFERRED because the event type is "promised date".
         write(self.project, [request(ALPHA, "R-1", [

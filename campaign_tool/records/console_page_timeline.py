@@ -223,11 +223,13 @@ def _event(r):
 def repeats(chosen):
     """Rows next to each other that would read exactly the same (same day, words, agency and request) become one
     row with "times": the live page listed "Something arrived from them" for one request row after row. Order,
-    filters and the event count are unchanged; rows that differ in any shown word stay apart."""
+    filters and the event count are unchanged; rows that differ in any shown word stay apart. Only a known day and
+    one known request may join: two requests both shown as "one of their requests", or two undated events, stay apart
+    because nothing shows they are the same request or the same day."""
     out, last = [], None
     for r in chosen:
-        shown = _event(r)
-        if shown == last:
+        shown = (_event(r), r["agency_key"], r["request"]) if r["day"] and r["request"] else None
+        if shown is not None and shown == last:
             out[-1] = dict(out[-1], times=out[-1].get("times", 1) + 1)
         else:
             out.append(r)
