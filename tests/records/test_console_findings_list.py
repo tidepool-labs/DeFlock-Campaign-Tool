@@ -227,7 +227,7 @@ class AllFindings(AnalysisRoot):
         self.assertNotIn("<form", body)
         # Terra RETURN on #2276: with an unreadable agency the same saved decisions never mean nothing else waits
         partial = {**doc, "broken": 1}
-        more = " Some agencies could not be read; findings there may still wait."
+        more = " 1 agency could not be read, so findings there may still wait."
         self.assertEqual(re.findall(task, cf.render_body(partial, "token", frozenset(keys.values()))), [(
             "Nothing to review", "Your decisions on the findings we could read are saved." + more)])
         self.assertEqual(re.findall(task, cf.render_body(partial, "token", frozenset({keys["N1"]}))), [(

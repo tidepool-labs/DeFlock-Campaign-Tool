@@ -159,12 +159,22 @@ def _item(row, token, waiting):
     return "".join(out) + _tech(row) + "</section>"
 
 
+def unread_note(broken):
+    """" N agencies could not be read, so findings there may still wait." (empty when every agency was read). Said once,
+    in the task box: the page also opened with "N agencies could not be read, so this list may be incomplete." and the
+    box said "Some agencies could not be read" again (AGE-3184 live census 12-15)."""
+    if not broken:
+        return ""
+    return " %s could not be read, so findings there may still wait." % (
+        "1 agency" if broken == 1 else "%d agencies" % broken)
+
+
 def _task(doc, token, held=frozenset()):
     """The one job on this page, in one box: how many findings still need a decision, or why none can be decided.
 
     With an unreadable agency every count covers only the readable agencies and the box says more may wait."""
     count = sum(1 for r in doc["rows"] if (r["agency"] + ":" + r["finding_id"], r["finding_sha256"]) not in held)
-    more = " Some agencies could not be read; findings there may still wait." if doc["broken"] else ""
+    more = unread_note(doc["broken"])
     if not count:
         if doc["rows"]:
             title, text = "Nothing to review", ("Your decisions on the findings we could read are saved." + more
@@ -193,9 +203,6 @@ def render_body(doc, token, held=frozenset()):
                    'This does not mean there are none.</p>')
         return "".join(out) + console_layout.run_details(
             "<p>Finding review: unavailable (%s). Nothing is listed; this is not an empty list.</p>" % esc(doc["code"]))
-    if doc["broken"]:
-        out.append('<p class="diag" role="status">%s could not be read, so this list may be incomplete.</p>' % (
-            "1 agency" if doc["broken"] == 1 else "%d agencies" % doc["broken"]))
     out.append(_task(doc, token, held))
     if token is None:
         out.append('<p class="diag" role="status">View only. Decisions can be saved only on the console that '
