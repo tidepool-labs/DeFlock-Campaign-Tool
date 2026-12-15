@@ -153,16 +153,19 @@ def panel(data, key):
         label = sources.get(msg["cite"], "Sent" if msg["type"] == "sent context" else msg["type"].capitalize())
         out.append('<details><summary>%s · %s</summary><p>%s</p>%s</details>' % (
             esc(_day(msg["date"])), esc(label), esc(msg["text"]), _refs("Request %s · %s" % (msg["request"], msg["cite"]))))
+    # Open questions repeat the letter's own items on Approve, so they sit folded with a count; " · internal only" is
+    # gone (the page is private already; AGE-3184 live census 12-15).
     for group, label in (("questions", "Open questions"), ("holds", "Questions on hold")):
         questions = data.get("strategy", {}).get(group, {}).get(key, {})
         if not questions:
             continue
-        out.append("<h3>%s · internal only</h3>" % label)
+        out.append('<details class="open-questions"><summary>%s · %d</summary>' % (label, len(questions)))
         for name, question in questions.items():
             out.append("<p>%s</p>" % esc(question))
             for ref, claim in meeting_claims.registry(data["strategy"], key).items():
                 if name in claim["questions"]:
                     out.append(_claim(ref, claim))
+        out.append("</details>")
     return "".join(out) + "</section>"
 
 

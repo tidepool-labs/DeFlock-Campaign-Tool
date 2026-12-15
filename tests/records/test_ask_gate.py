@@ -125,6 +125,15 @@ class Review(unittest.TestCase):
         self.assertEqual(banned_words(card), [])
         self.assertEqual(banned_words(panel(model, "city")), [])
         self.assertIn('data-claim="city#charges"', panel(model, "city"))
+        # AGE-3184 live census 12-15: the open questions repeated the letter's items on Approve under "· internal
+        # only". They sit in one closed box with their count, claims inside. Fails if the box opens, loses a question
+        # or a claim, or the label comes back.
+        box = re.search(r'<details class="open-questions"><summary>Open questions · (\d+)</summary>(.*?)</details>',
+                        panel(model, "city"), re.S)
+        self.assertEqual(int(box[1]), len(model["strategy"]["questions"]["city"]))
+        self.assertIn("Which invoices document the charges?", box[2])
+        self.assertIn('data-claim="city#charges"', box[2])
+        self.assertNotIn("internal only", panel(model, "city"))
         self.assertNotIn("park#retention", panel(model, "city"))
         self.assertNotIn("expired files", json.dumps(model))
         self.assertNotIn("actual disposal dates", json.dumps(model))
