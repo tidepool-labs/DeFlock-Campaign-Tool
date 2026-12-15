@@ -199,6 +199,26 @@ class JobsUnit(unittest.TestCase):
         self.assertNotIn("Every job", shown)
         self.assertEqual(banned_words(cj.render(UNITS, fake({}))), [])  # every shipped unit has a plain name
 
+    # AGE-3184 live census 12-15: "8 things need a look", six of them "... · Not set up", one line each. Contract: two or
+    # more jobs that are not set up share one line after the other problems and count as one; each stays named; the
+    # technical table keeps one row per job. Believable bug: a failed job is folded in or lost, a missing job is not
+    # named, or the count drops a real problem.
+    def test_jobs_not_set_up_share_one_line(self):
+        runner = fake({"records-run.timer": timer(), "records-run.service": service(), "records-health.timer": timer(),
+                       "records-health.service": service(Result="exit-code", ExecMainStatus="1")})
+        units = ["deflock-site-build.timer", "records-run.timer", "deflock-backup.timer", "records-health.timer",
+                 "deflock-deadlines.timer"]
+        page = cj.render(units, runner)
+        shown = visible_text(page[page.index("<main"):page.index("Website and code checks")])
+        self.assertIn("2 things need a look Jobs that need a look are listed first. System health check · Failed last "
+                      "time Last ran Nov 7, 3:00 AM · Next Nov 8, 3:00 AM Not set up · Daily backup, Deadline check and "
+                      "Website build Scheduled update · Worked last time", shown)
+        self.assertEqual(page.count("NOT INSTALLED"), 3)  # Technical details: still one row per job
+        self.assertEqual(banned_words(page), [])
+        one = visible_text(cj.render(["records-run.timer", "deflock-backup.timer"], runner))
+        self.assertIn("1 thing needs a look Jobs that need a look are listed first. Daily backup · Not set up", one)
+        self.assertNotIn("Not set up ·", one)  # one job keeps its own line
+
 
 class JobsHttp(Base):
     request = http_fixture.ManualEvents.request
