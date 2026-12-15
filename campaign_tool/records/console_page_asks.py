@@ -36,8 +36,11 @@ def _messages_link(messages):
 
 
 def _checked(stamp):
+    # In words, with no zone code ("PST") and no leading zeros (AGE-3184); the time is the register's own calendar.
     try:
-        return ledger.mailbox_time(stamp).strftime("Mail checked %b %d, %Y at %I:%M %p %Z")
+        local = ledger.mailbox_time(stamp)
+        return "Mail checked %s at %d:%02d %s" % (console_layout.day(local), local.hour % 12 or 12, local.minute,
+                                                  "AM" if local.hour < 12 else "PM")
     except (ValueError, TypeError, OverflowError):
         return "Last mail check unknown"
 

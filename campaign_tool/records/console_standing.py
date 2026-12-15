@@ -136,7 +136,7 @@ def _line(row):
     text = esc(status)
     if row["rank"] == "overdue":
         day = cb._day((row["overdue"] or {}).get("date"))
-        text = '<strong class="overdue">Past due</strong>' + (" since " + esc(day.strftime("%b %d")) if day else "")
+        text = '<strong class="overdue">Past due</strong>' + (" since " + esc(console_layout.day(day, year=False)) if day else "")
         if row["basis"] == "INFERRED":
             text += " (estimated from the day we sent it)"
     if row["rank"] in ("overdue", "ours"):

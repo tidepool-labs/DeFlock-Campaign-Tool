@@ -34,7 +34,7 @@ def _day(value):
         moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return None if moment.tzinfo is None else moment.astimezone(ZoneInfo("America/Los_Angeles")).strftime("%b %d")
+    return None if moment.tzinfo is None else console_layout.day(moment.astimezone(ZoneInfo("America/Los_Angeles")), year=False)
 
 
 def _ends(row):

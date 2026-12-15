@@ -154,7 +154,7 @@ class ListAndPage(OcrBase):
         listed = listing.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0]
         for hidden in (self.sha_a[:12], "item-alpha", "item-bravo"):  # the page id stays in the link target only
             self.assertNotIn(hidden, visible_text(listed))
-        self.assertIn(", received Nov 02, 2026, page 1</a>", listed)
+        self.assertIn(", received Nov 2, 2026, page 1</a>", listed)
         page = self.get("/ocr-review?id=" + self.id_a)
         self.assertEqual(banned_words(page), [])
         self.assertRegex(page, r"<h2>What the computer read</h2>\s*<pre>Alpha scan text: 12 cameras")
