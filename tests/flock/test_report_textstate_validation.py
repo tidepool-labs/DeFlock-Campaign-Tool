@@ -1,11 +1,11 @@
 """flock_report: review.text_state_file is admitted strictly (identity shape, duplicate members, nonfinite tokens, nesting) (RF0452-10)."""
-import json, os, subprocess, sys, unittest
+import json, subprocess, sys, unittest
 from pathlib import Path
 from unittest import mock
 
 from tests.flock import test_report as base
 from tests.flock import test_report_region as reg
-from tests.flock.test_report import B64, HAPPY, OCR, RFIX, TS  # not FlockReportTest: bound here it would run its tests again
+from tests.flock.test_report import HAPPY, OCR, TS  # not FlockReportTest: bound here it would run its tests again
 from tests.flock.test_review import ROOT
 
 sys.path.insert(0, str(ROOT / "tools"))

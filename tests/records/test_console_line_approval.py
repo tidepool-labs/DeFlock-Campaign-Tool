@@ -15,7 +15,6 @@ from tests.records import test_console_apply as home  # module import only: an I
 from tests.records.test_console_apply import Apply
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_model import RUN, LiveBase
-from tests.records.test_console_oversight import candidate
 from tests.records.test_console_snapshot import Panel
 from tests.records.test_public_update_line_approval import cands
 

@@ -1,10 +1,8 @@
 """Per-asked-item response ratings: rules, golden cases, IO and the outputs seam (synthetic only)."""
 import json
-import os
 from pathlib import Path
 import socket
 import stat
-import tempfile
 import unittest
 from unittest.mock import patch
 

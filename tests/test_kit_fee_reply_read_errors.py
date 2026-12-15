@@ -1,6 +1,5 @@
 """kit fee-reply: an OSError while loading campaign inputs is one fixed, path-free refusal. Offline, synthetic."""
 import errno
-import json
 import os
 import stat
 import sys
