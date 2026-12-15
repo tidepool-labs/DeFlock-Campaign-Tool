@@ -88,6 +88,41 @@ class Comparison(Panel):
         self.assertNotIn('class="task-primary"', filtered)  # the gaps are already shown
         self.assertIn("No gaps for this agency.", self.live_get("/comparison?agency=" + HARBOR + "&status=gap"))
 
+    # AGE-3184 live census 12-15 01:50 (GET only): with nothing checked yet, /comparison listed 212 "Not known" checks
+    # open, 12,422 words. In the All view each agency's not-known checks now sit under one closed "N checks not known
+    # yet" line after its gaps and matches; picking "Not known" still lists them open. Fails if an unknown row is
+    # outside the fold in the All view, a gap or match is folded, a count is wrong, or the filter view folds them.
+    def test_not_known_checks_are_folded_under_one_line_in_the_all_view(self):
+        self.put(doc())
+        html = flat(self.live_get("/comparison"))
+        mesa = html[html.index("<h2>Synthetic mesa pd</h2>"):html.index("<h2>Synthetic harbor pd</h2>")]
+        harbor = html[html.index("<h2>Synthetic harbor pd</h2>"):html.index("</section>", html.index("<h2>Synthetic harbor pd</h2>"))]
+        fold = '<details class="cmp-unknown"><summary>15 checks not known yet</summary>'
+        self.assertEqual(mesa.count(fold), 1)
+        before, inside = mesa.split(fold)
+        self.assertIn("Gap found", before)  # the gap stays open, ahead of the fold
+        self.assertNotIn("Not known", before)
+        self.assertEqual(inside.count('<details class="cmp-row">'), 15)
+        self.assertEqual(inside.count("Not known"), 15)
+        self.assertNotIn('<details class="cmp-unknown">', harbor)  # all matching: nothing to fold
+        self.assertEqual(harbor.count('<details class="cmp-row">'), 15)
+        self.assertEqual(html.count(page.REVIEW), 31)  # every check is still on the page
+        self.assertEqual(banned_words(html), [])
+        listed = flat(self.live_get("/comparison?status=unknown"))
+        self.assertNotIn('<details class="cmp-unknown">', listed)  # asked for: listed open
+        self.assertEqual(listed.count('<details class="cmp-row">'), 15)
+        # an agency with nothing unknown said in words, never "No not known for this agency."
+        self.assertIn("<p>Every check for this agency could be made.</p>", listed)
+        self.assertNotIn("No not known", listed)
+        one = page._rows([r for r in doc()["rows"] if r["agency_id"] == MESA and r["status"] == "unknown"][:1], None)
+        self.assertTrue(one.startswith('<details class="cmp-unknown"><summary>1 check not known yet</summary>'))
+        nothing = dict(doc(), rows=[dict(r, status="unknown") for r in doc()["rows"]])
+        html = flat(page.render({"state": "ok", "report": nothing}))
+        self.assertIn("<h2>Nothing checked yet</h2>", html)
+        for name, n in (("Synthetic mesa pd", 16), ("Synthetic harbor pd", 15)):  # each agency is one closed line
+            self.assertIn('<h2>%s</h2><details class="cmp-unknown"><summary>%d checks not known yet</summary>' % (name, n),
+                          html)
+
     def test_a_gap_against_their_own_policy_is_never_called_the_law(self):
         # AGE-3184 self-review: a row measured against the agency's own written policy (supplied_policy_*) counts in
         # the gap total, so the purpose names both kinds and the row says which kind it is before it is opened.
