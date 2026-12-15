@@ -10,7 +10,7 @@ from unittest import mock
 
 from campaign_tool.records import console_journal as journal, console_page_decisions as decisions_page, console_pages, console_snapshot
 from campaign_tool.records import approval_queue as aq, console_apply, console_layout as layout
-from tests.records.test_console_copy import banned_words
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_journal import Journal, set_manifest
 from tests.records.test_console_model import RUN
@@ -76,18 +76,18 @@ class DecisionHistory(Journal):
         expected = [
             (7, "Move an email to another request", "/board", "Email", WAITING),
             (6, "Turn off public updates", "/public-updates", "Public-update switch",
-             "Refused. The records update did not apply it."),
+             "Not used. The records update did not apply it."),
             (4, "Reject finding", "/findings/review", "Finding review", WAITING),
             (3, "Approve packet", "/packets", "Packet", WAITING),
             (2, "Edit draft", review, "Draft", "Not done yet. The records update left it for later."),
-            (1, "Reject draft", review, "Draft", "Refused. The item changed after you decided."),
+            (1, "Reject draft", review, "Draft", "Not used. It changed after you decided."),
             (0, "Approve draft", review, "Draft", "Done"),
         ]
         self.assertEqual(len(rows(page)), len(expected))
         for row, (minute, action, href, kind, outcome) in zip(rows(page), expected):
             with self.subTest(action=action):
                 self.assertIn(f'<span class="when">Jul 13, 2026 at 11:{minute:02d} PM</span>', row)
-                css = "refused" if outcome.startswith("Refused") else "outcome"
+                css = "refused" if outcome.startswith("Not used.") else "outcome"
                 self.assertIn(line(action, f'<a href="{href}">{kind}</a>', outcome, css), row)
         # The one task: two refused decisions need G; the button opens the newest refused one that has a page.
         self.assertEqual(task(page), [(
@@ -110,7 +110,7 @@ class DecisionHistory(Journal):
                 ("WAITING", [("Waiting", "1 decision is waiting for the next records update.", "")]),
                 ("UNKNOWN", [("Waiting", "We cannot tell yet what happened to 1 decision.", "")]),
                 ("APPLIED", [("All done", "Every decision you made here has taken effect.", "")]),
-                ("STALE_REVISION", [("Needs you", "Reject draft: not applied. The item changed after you decided. "
+                ("STALE_REVISION", [("Needs you", "Reject draft: not applied. It changed after you decided. "
                                                   "Decide again if you still want it.",
                                      '<a class="task-primary" href="/review?id=%s">Open the draft</a>'
                                      % self.pending_id)])):
@@ -175,10 +175,14 @@ class DecisionHistory(Journal):
         self.up()
         page = self.get("/decisions")
         self.assertEqual(task(page), [(
-            "Needs you", "4 decisions were not applied. The newest: Edit draft. The item changed after you decided. "
+            "Needs you", "4 decisions were not applied. The newest: Edit draft. It changed after you decided. "
                          "Decide again if you still want it.",
             '<a class="task-primary" href="/review?id=%s">Open the draft</a>' % f)])
-        self.assertEqual(sum("Refused." in r for r in rows(page)), 5)  # the history still shows every refusal
+        self.assertEqual(sum("Not used." in r for r in rows(page)), 5)  # the history still shows every refusal
+        # AGE-3184 live census 12-15: "Refused. The item changed after you decided." Fails if "Refused" or "The item"
+        # comes back in what G reads. Nearest allowed: "Not done yet." stays the waiting state.
+        self.assertNotIn("Refused", visible_text(page))
+        self.assertNotIn("The item", visible_text(page))
         self.assertEqual(banned_words(page), [])
 
     def test_a_decision_in_the_same_second_never_settles_a_refusal(self):
@@ -257,7 +261,7 @@ class DecisionHistory(Journal):
             ("11:31 PM", line("Approve draft", '<a href="%s%s">Draft</a>' % (review, c), WAITING)),
             ("11:31 PM", line("Approve draft", '<a href="%s%s">Draft</a>' % (review, b), WAITING)),
             ("11:05 PM", line("Reject draft", '<a href="%s%s">Draft</a>' % (review, d),
-                              "Refused. The item changed after you decided.", "refused")),
+                              "Not used. It changed after you decided.", "refused")),
             ("11:05 PM", line("Reject draft", '<details class="each"><summary>3 drafts</summary><p>%s</p></details>' %
                               " · ".join('<a href="%s%s">Draft %d</a>' % (review, t, n)
                                          for n, t in enumerate((c, b, a), 1)), "Done")),
@@ -294,7 +298,7 @@ class DecisionHistory(Journal):
         expected = [line("Reject draft", '<details class="each"><summary>2 drafts</summary><p><a href="/review?id=%s">'
                          'Draft 1</a> · <a href="/review?id=%s">Draft 2</a></p></details>' % (c, b), "Done"),
                     line("Reject draft", '<a href="/review?id=%s">Draft</a>' % d,
-                         "Refused. The item changed after you decided.", "refused"),
+                         "Not used. It changed after you decided.", "refused"),
                     line("Reject draft", '<a href="/review?id=%s">Draft</a>' % a, "Done")]
         self.assertEqual(len(rows(page)), len(expected))
         for row, plain in zip(rows(page), expected):
@@ -338,13 +342,13 @@ class DecisionHistory(Journal):
                     ("The computer confirmed a scanned page", '<a href="/ocr-review">Scanned page</a>', WAITING),
                     ("The computer corrected a scanned page", '<a href="/ocr-review">Scanned page</a>', WAITING),
                     ("Edit and approve draft", '<a href="/review?id=%s">Draft</a>' % self.pending_id,
-                     "Refused. The item changed after you decided.")]
+                     "Not used. It changed after you decided.")]
         self.assertEqual(len(rows(page)), len(expected))
         for row, (what, item, outcome) in zip(rows(page), expected):
             with self.subTest(what=what):
-                self.assertIn(line(what, item, outcome, "refused" if outcome.startswith("Refused") else "outcome"), row)
+                self.assertIn(line(what, item, outcome, "refused" if outcome.startswith("Not used.") else "outcome"), row)
         self.assertEqual(task(page), [(
-            "Needs you", "Edit and approve draft: not applied. The item changed after you decided. Decide again if you "
+            "Needs you", "Edit and approve draft: not applied. It changed after you decided. Decide again if you "
                          "still want it.", '<a class="task-primary" href="/review?id=%s">Open the draft</a>' % self.pending_id)])
         self.assertNotIn("Unknown", page)
         self.assertNotIn("sentinel", page)
