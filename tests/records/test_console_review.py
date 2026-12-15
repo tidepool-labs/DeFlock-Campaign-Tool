@@ -329,7 +329,10 @@ class ReviewTests(ServerCase):
         for state in ("attempt", "unknown"):
             self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": state}])
             page = self.get()[2]
-            self.assertIn("We cannot tell if it went out. Check your Sent mail before you change it or try again.", page)
+            self.assertIn("We cannot tell if it went out. Do not send it again or change it until someone checks what "
+                          "happened.", page)
+            # Our sends leave no copy in Sent mail, so the page never sends G there to settle it.
+            self.assertNotIn("Sent mail", visible_text(page))
             self.assertNotIn('href="/send?', page)
             self.assertEqual(banned_words(re.search(r'<p role="status">.*?</p>', page).group(0)), [])
         self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": "unknown"}, {"state": "sent",
@@ -514,6 +517,7 @@ class ReviewTests(ServerCase):
             self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": state, "revision": oldrev}])
             page = self.get()[2]
             self.assertIn(warning, page)
+            self.assertNotIn("Sent mail", visible_text(page))  # an empty Sent folder proves nothing for our sends
             self.assertNotIn("Revise; clears approval", page)
             self.assertNotIn('href="#draft-editor"', page)  # no shortcut to a blocked revision
             self.assertNotIn('href="/send?', page)

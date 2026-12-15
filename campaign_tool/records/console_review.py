@@ -131,7 +131,8 @@ RESIDUE = {"edit_placeholder": "[EDIT ME] placeholder left", "draft_heading": "D
            "draft_banner": "Draft banner left", "reviewer_notes": "Notes for the reviewer left",
            "before_sending": "BEFORE SENDING instructions left", "draft_footer": "Template footer left"}
 NOT_SENT = {"not_configured": "Sending is not set up on this console."}
-UNRESOLVED = "We cannot tell if it went out. Check your Sent mail before you change it or try again."
+# Never point at Sent mail: our sends leave no copy there, so an empty Sent folder proves nothing (mail_send).
+UNRESOLVED = "We cannot tell if it went out. Do not send it again or change it until someone checks what happened."
 
 
 def approval_label(row, switches):
