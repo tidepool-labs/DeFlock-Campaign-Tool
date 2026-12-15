@@ -696,7 +696,7 @@ def _step_saved(note):
     """A choice saved on this console but not used yet. A records update can defer it with no reason or refuse it,
     so no result or reason is promised."""
     if str(note).startswith("not applied"):
-        return "Your last choice here could not be used. Technical details say why."
+        return console_layout.not_used(note)
     return "Your choice is saved but not used yet. A later records update may use it or turn it down."
 
 

@@ -198,6 +198,26 @@ def words(code):
     return text[:1].upper() + text[1:]
 
 
+# Why a records update refused a saved choice, for the refusal codes console_apply.outcome writes (AGE-3184: G reads
+# the reason, not "Technical details say why"). Any other code keeps that pointer; the code itself is never shown.
+REFUSAL_REASONS = {
+    "STALE_REVISION": "The item changed after you decided. Decide again if you still want it.",
+    "SIGNATURE_REFUSED": "Your approval signature could not be checked.",
+    "INVALID_TRANSITION": "The item could no longer take this decision.",
+    "REFUSED phone_expired": "The phone approval ran out before the update. Tap again.",
+    "REFUSED phone_replay": "This phone approval was already used. Tap again.",
+}
+
+
+def not_used(note, lead="Your last choice here could not be used."):
+    """The words for a saved note "not applied: <code>" (console_journal.overlay; an off/kill note ends " (...)"):
+    lead plus the reason when the code is a known one, else lead plus "Technical details say why."."""
+    code = str(note or "")[len("not applied:"):].strip()
+    reason = REFUSAL_REASONS.get(code) or next(
+        (text for known, text in REFUSAL_REASONS.items() if code.startswith(known + " (")), None)
+    return "%s %s" % (lead, reason or "Technical details say why.")
+
+
 def sources_banner(unavailable, notes=()):
     """Top-of-page notice naming each source that could not be loaded; "" when nothing is missing."""
     text = []

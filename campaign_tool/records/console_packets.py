@@ -62,7 +62,7 @@ def _saved(note):
     if not note:
         return ""
     if str(note).startswith("not applied:"):
-        return "Your last decision could not be used. Technical details say why."
+        return console_layout.not_used(note, "Your last decision could not be used.")
     return "Your decision is saved but not used yet. A later records update may use it or turn it down."
 
 
