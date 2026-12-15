@@ -197,8 +197,15 @@ def _alarm(check, reason, state):
     return text + (" This stops the system until it is fixed." if state == "stop" and reason in ALARMS else "")
 
 
+def _and(names):
+    return names[0] if len(names) == 1 else "%s and %s" % (", ".join(names[:-1]), names[-1])
+
+
 def problems(model):
-    """Each thing that is not working, one plain sentence each, in the order the old table listed them."""
+    """Each thing that is not working, one plain sentence each, in the order the old table listed them. Jobs and
+    services that are not set up share one "Not set up: ..." sentence after the other job problems (the live page gave
+    each of 10 its own line); a warning that the same step's "waiting for you" line already explains is said once, by
+    that line."""
     rep, alarm = model["report"], model["alarms"]
     data = rep["data"]
     out = []
@@ -206,11 +213,20 @@ def problems(model):
         out.append(REPORT_PROBLEM.get(rep["code"], REPORT_PROBLEM["run_report_missing_invalid_or_future"]))
     elif rep["state"] == "stale":
         out.append("No update has finished in the last %d hours." % STALE_HOURS)
-    out += ["%s %s." % (jobs.name(r["unit"]), TIMER_PROBLEM[r["state"]]) for r in model["timers"] if r["state"] != "ok"]
-    out += [text for text in map(_service_problem, model["services"]) if text]
+    missing = [jobs.name(r["unit"]) for r in model["timers"] if r["state"] == "not_installed"]
+    missing += [jobs.name(r["unit"]) for r in model["services"] if r["state"] == "NOT INSTALLED"]
+    out += ["%s %s." % (jobs.name(r["unit"]), TIMER_PROBLEM[r["state"]]) for r in model["timers"]
+            if r["state"] not in ("ok", "not_installed")]
+    out += [text for text in map(_service_problem, (r for r in model["services"] if r["state"] != "NOT INSTALLED"))
+            if text]
+    if missing:
+        out.append("%s is not set up." % missing[0] if len(missing) == 1 else "Not set up: %s." % _and(missing))
     if data:
         upstream = 0
+        waiting = {(item["stage"], item["code"]) for item in data["needs_g"]}
         for stage in data["stages"]:
+            if stage["status"] == "warn" and (stage["name"], stage["error_code"]) in waiting:
+                continue  # its "N waiting for you in ..." line below gives the same reason with the count
             if stage["status"] in ("fail", "warn"):
                 out.append("In the last update, %s %s: %s" % (
                     runs.step(stage["name"]), "failed" if stage["status"] == "fail" else "had a warning",
