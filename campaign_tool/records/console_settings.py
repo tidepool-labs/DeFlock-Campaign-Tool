@@ -175,7 +175,8 @@ def render(project, send_config=None, drafts_config=None, source=None):
                                                'not given' if drafts is None else 'given and valid' if drafts
                                                else 'given but invalid or unavailable'))),
            '<section class="task-list settings"><h2>Reminders</h2>%s</section>' % _reminders(project, source),
-           '<section class="task-list settings"><h2>Public updates</h2><dl>%s</dl>%s</section>' % (
+           # AGE-3184 live 12-15: "Public updates / Public updates Off" said the same words twice in a row.
+           '<section class="task-list settings"><h2>Publishing</h2><dl>%s</dl>%s</section>' % (
                ''.join(switch_rows), _tech(*switch_tech))]
     details = ['<p role="status" id="approval-anchor">%s</p>' % esc(approval_anchor_status.paragraph(anchor, pinned))]
     if isinstance(source, console_snapshot.SnapshotSource):

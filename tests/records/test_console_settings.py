@@ -189,7 +189,8 @@ class SettingsTests(Base):
             self.assertIn('followup-settings.json</code> is invalid: all reminders off', html)
 
     def switches(self, html):
-        rows = html.split('<h2>Public updates</h2><dl>', 1)[1].split('</dl>', 1)[0]
+        rows = html.split('<h2>Publishing</h2><dl>', 1)[1].split('</dl>', 1)[0]
+        self.assertNotIn('<h2>Public updates</h2>', html)  # the heading never repeats the first row's name
         return rows.count('<dd>'), [rows.split('<dt>%s</dt><dd>' % name, 1)[1].split('</dd>', 1)[0]
                                     for name in ('Public updates', 'Update packets')]
 
