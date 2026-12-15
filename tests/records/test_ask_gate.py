@@ -1,5 +1,6 @@
 """Private synthetic review receipts. These exercises never send, sign for an owner, or place anything."""
 from datetime import timedelta
+import contextlib
 import io
 import json
 import re
@@ -451,10 +452,6 @@ class Review(unittest.TestCase):
             (reviewed, dict(self.row, edit_pending=True), "Waiting for a check", "Your edit is saved but not used yet."),
             (reviewed, dict(self.row, edit_pending=True, pending_apply="pending apply: edit_click_approve"),
              "Waiting for a check", "Your edit and approval are saved but not used yet."),
-            (reviewed, dict(self.row, approval_unverified="untrusted"), "Waiting for a check",
-             "Your approval is saved. The system has not checked it yet."),
-            (dict(self.data, reviews={}), self.row, "Draft on hold",
-             "An independent reader has not checked this letter yet."),
             (reviewed, changed, "Draft on hold", "The letter or the records behind it changed after the independent check."),
             (reviewed, dict(self.row, status="approved"), "Draft on hold",
              "This letter is no longer waiting for your decision."),
@@ -465,6 +462,62 @@ class Review(unittest.TestCase):
                 self.assertIn("<h2>%s</h2>" % heading, card)
                 self.assertIn('<p class="diag">%s' % words, card)
                 self.assertNotIn("Check past messages, item numbers", card)
+                self.assertEqual(banned_words(card), [])
+
+    def test_an_approval_that_failed_its_check_is_never_called_gs(self):
+        # #2384 RETURN: approval_queue marks a recorded approval "untrusted" once verification ran and failed (a forged
+        # signature or a key no longer trusted), and "unavailable" when there is nothing to verify against. Only the
+        # second is a saved approval waiting; the first must not be called G's.
+        from campaign_tool import approval
+        from tests.approval_signing import Signer
+
+        self.file()
+        signer, other = Signer(), Signer("replacement@example.invalid")
+        self.addCleanup(signer.close)
+        self.addCleanup(other.close)
+        ident = self.row["id"]
+        with signer.trust():
+            aq.approve(self.project, ident, {"kind": "ssh", "signature": signer.sign(aq.approval_payload(self.project, ident))})
+        data = ledger.load(self.project)
+        with other.trust():
+            row = next(r for r in aq.load_queue(self.project) if r["id"] == ident)
+            gate.attach(self.project, data, [row], self.now)
+        self.assertEqual(row["approval_unverified"], "untrusted")
+        card = assessment(data, row)
+        self.assertIn("<h2>Approval not confirmed</h2>", card)
+        self.assertIn("we could not confirm it came from you, so it was not used. To approve this letter, edit it first.", card)
+        for wrong in ("Your approval is saved", "Nothing for you to do now", "Check past messages, item numbers"):
+            self.assertNotIn(wrong, card)
+        self.assertEqual(banned_words(card), [])
+        # The note after Approve (console_page_approve.receipt) reads the same row the same way.
+        from campaign_tool.records.console_page_approve import receipt
+        self.assertEqual(receipt(None, row),
+                         "An approval is on record, but we could not confirm it came from you, so it was not used.")
+        with signer.trust(), mock.patch.object(approval, "_require_root", side_effect=approval.TrustUnavailable("missing")):
+            row = next(r for r in aq.load_queue(self.project) if r["id"] == ident)
+        self.assertEqual(row["approval_unverified"], "unavailable")
+        card = assessment(data, row)
+        self.assertIn("<h2>Waiting for a check</h2>", card)
+        self.assertIn("Your approval is saved, but the system cannot check approvals right now.", card)
+        self.assertNotIn("could not confirm it came from you", card)
+        self.assertEqual(receipt(None, row), "Your approval is saved, but the system cannot check approvals right now.")
+
+    def test_a_check_attach_could_not_read_is_unknown_never_no_review(self):
+        # #2384 RETURN: attach leaves no reading when it cannot read the brief or a row's check raises. That proves
+        # nothing about an earlier check, so the letter must not read "no independent reader has checked it".
+        self.file()
+        # Order matters: the second case removes the brief for good.
+        cases = {"check raised": lambda: mock.patch.object(gate, "check", side_effect=KeyError("custody")),
+                 "unreadable brief": lambda: (self.path.unlink(), contextlib.nullcontext())[1]}
+        for name, setup in cases.items():
+            with self.subTest(name), setup():
+                data = ledger.load(self.project)
+                gate.attach(self.project, data, [self.row], self.now)
+                self.assertNotIn(self.row["id"], data["reviews"])
+                card = assessment(data, self.row)
+                self.assertIn("We could not read the independent check of this letter, so it cannot be approved yet.", card)
+                for wrong in ("has not checked this letter", "Nothing for you to do now", "Check past messages, item"):
+                    self.assertNotIn(wrong, card)
                 self.assertEqual(banned_words(card), [])
 
     def test_follow_up_needs_a_real_outstanding_ask_and_residual_reason(self):
