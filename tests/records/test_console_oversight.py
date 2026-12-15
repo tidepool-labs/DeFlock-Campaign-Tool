@@ -236,10 +236,34 @@ class ScreenF(Base):
         self.assertIn('class="task-primary" href="/packets">Open update packets</a>', page)
         self.assertNotIn("Nothing needs you", page)
         self.assertNotIn("No update is waiting to post", page)
-        self.assertIn("Update packets: not known. They could not be read.", page)
+        self.assertEqual(page.count("could not be read"), 1)  # AGE-3184: said once, in the box (no second line)
         self.assertEqual(banned_words(page), [])
         m["source"] = mock.Mock(packets_pending=lambda now: [])
         self.assertIn("<h2>Nothing needs you</h2><p>No update is waiting to post.</p>", co.render_public(m, "tok"))
+
+    def test_a_signed_packet_does_not_wait_for_a_signature(self):
+        # AGE-3184 live census 12-15: Public updates said "1 update packet waits for your signature" while the
+        # packets page said "Nothing to sign. You signed 1 update." The packet reader lists signed packets too.
+        # Fails if a signed packet, or one whose decision is saved, is counted as waiting. Nearest allowed: a
+        # proposed packet, and one whose saved decision was refused, still wait (in either order), and the box says
+        # so once.
+        def packet(ident, status, note=None):
+            row = {"id": ident, "status": status, "kind": "site_update", "agency_key": "alpha", "title": "t", "age_hours": 5}
+            return row | ({"pending_apply": note} if note else {})
+
+        m = self.model()
+        signed, saved = packet("p1", "approved"), packet("p2", "proposed", "saved for the next update")
+        m["source"] = mock.Mock(packets_pending=lambda now: [signed, saved])
+        page = co.render_public(m, "tok")
+        self.assertIn("<h2>Nothing needs you</h2><p>No update is waiting to post.</p>", page)
+        self.assertNotIn("for your signature", page)
+        waiting = [packet("p3", "proposed"), packet("p4", "proposed", "not applied: stale revision")]
+        for rows in ([signed] + waiting, waiting[::-1] + [signed]):
+            m["source"] = mock.Mock(packets_pending=lambda now, rows=rows: rows)
+            page = co.render_public(m, "tok")
+            self.assertIn("<h2>2 update packets wait for your signature</h2>", page)
+            self.assertEqual(page.count("for your signature"), 1)
+            self.assertEqual(banned_words(page), [])
 
     def section(self, page, anchor):
         return page.split('id="%s">' % anchor, 1)[1].split("</section>\n", 1)[0].split("</details>\n", 1)[0]
