@@ -309,6 +309,33 @@ class Decisions(Journal):
         self.assertNotIn("<form", self.get("/review?id=" + self.pending_id))
         self.assertEqual(self.lines(), [])
 
+    def test_a_deferred_choice_waits_without_a_promise_and_a_refused_one_says_so(self):
+        # AGE-3184 RETURN at 9da85cbd: apply can defer a saved choice with no refusal (an unreadable store), so after
+        # that records update it is still shown as waiting, with no reason. The waiting words on update packets,
+        # public updates and next steps must never promise what the next update does or that the page says why.
+        from campaign_tool.records import console_oversight, console_packets
+        self.make_export()
+        console_journal.append(str(self.j), console_snapshot.Pinner(str(self.root)).pin(), "operator",
+                               "/approvals/edit", "edit", self.approved_id, 0, "new words")
+        entry = self.lines()[0]["entry_id"]
+        words = (console_packets._saved, console_oversight._saved_note, ap._step_saved)
+        for run, outcomes in ((None, None), (RUN2, {entry: {"outcome": "DEFERRED"}})):
+            if run:
+                self.make_export(run, set_manifest(apply_outcomes=outcomes))
+            note = console_journal.overlay(str(self.j), console_snapshot.Pinner(str(self.root)).pin())[self.approved_id]
+            for say in words:
+                line = say(note)
+                self.assertIn("saved but not used yet", line)
+                self.assertIn("A later records update may use it or turn it down.", line)
+                for promise in ("next records update uses", "says why it could not", "could not be used"):
+                    self.assertNotIn(promise, line)
+        self.make_export(RUN3, set_manifest(apply_outcomes={entry: {"outcome": "STALE_REVISION",
+                                                                    "refusal": "stale_revision"}}))
+        note = console_journal.overlay(str(self.j), console_snapshot.Pinner(str(self.root)).pin())[self.approved_id]
+        for say in words:
+            self.assertIn("could not be used. Technical details say why.", say(note))
+            self.assertNotIn("not used yet", say(note))
+
 
 class StartRefusals(Journal):
     def refused(self, code, **kw):

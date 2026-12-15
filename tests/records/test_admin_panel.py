@@ -681,8 +681,8 @@ class NextStepsPageTests(ServerCase):
         saved = card("pending apply: approve")
         self.assertNotIn("takes effect", saved)
         self.assertLess(saved.index("Waiting for you."), saved.index(
-            '<p role="status">Your choice is saved but not used yet. The next records update uses it, or this page '
-            'says why it could not.</p>'))
+            '<p role="status">Your choice is saved but not used yet. A later records update may use it or '
+            'turn it down.</p>'))
         refused = card("not applied: stale_revision")
         self.assertIn("Your last choice here could not be used. Technical details say why.", refused)
         self.assertNotIn("not used yet", refused)

@@ -107,7 +107,9 @@ class PhoneTap(Apply):
         self.assertIn('<details class="tech"><summary>Technical details</summary>', section)
         # A tap can still be refused when the next update applies it (a stale revision), so it is never promised.
         self.assertNotIn("takes effect", section)
-        self.assertIn("The next records update uses it, or this page says why it could not.", section)
+        self.assertIn("A later records update may use it "
+                      "or turn it down.", section)
+        self.assertNotIn("says why it could not", section)  # a deferred tap waits with no reason (AGE-3184 RETURN)
         self.assertNotEqual(self.offered("/review?id=" + self.pending_id)[0], envelope)  # a fresh nonce per page
         self.assertIn('<script src="/phone-approve.js"></script>', page)
         self.assertEqual(page.count("<script"), 1)  # no inline script

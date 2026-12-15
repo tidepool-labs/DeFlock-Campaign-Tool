@@ -127,8 +127,8 @@ def section(handler, row, payload, choice=None, *, in_queue=False):
     # is kept for checking in a closed Technical details box. The script reads only the form, never these boxes.
     return ('<section id="phone-approval"><h2>Approve with phone</h2>'
             '<p>Your phone approves this draft with its passkey (Face ID or passcode). This button works until '
-            '<span id="phone-expires">%s</span>. Your tap is saved here. The next records update uses it, '
-            'or this page says why it could not. '
+            '<span id="phone-expires">%s</span>. Your tap is saved here. A later records update may use it '
+            'or turn it down. '
             'Approving does not send or publish anything.</p>'
             '<details class="tech"><summary>Technical details</summary><p>The phone signs this, naming this draft and '
             'the fingerprint of the exact text to sign, which starts <code id="phone-payload-sha256">%s</code>.</p>'
