@@ -675,9 +675,22 @@ class NextStepsPageTests(ServerCase):
         self.assertNotIn("0 waiting", unread)
         self.assertIn("Approval queue: unavailable (queue_io)", unread)  # the code, folded
         self.assertEqual(banned_words(unread), [])
+        self.assertNotIn("Not known", visible_text(unread))  # the box says it once; no empty sections repeat it
         empty = ap.render_next_steps({"queue": {"state": "ok", "drafts": []}}, csrf_token="t")
         self.assertIn("<h2>Nothing needs you</h2>", empty)
         self.assertNotIn('class="task-primary"', empty)
+        # AGE-3184 live 12-15: no "Social media posts: 0 waiting / No suggested posts." x3 under "Nothing needs you".
+        self.assertNotIn('class="task-list"', empty)
+        self.assertNotIn("0 waiting", empty)
+        # Nearest allowed: a kind with only a decided suggestion keeps its section (0 waiting) and folded card;
+        # the other kinds, with none, have no section.
+        decided = [dict(d, status="rejected", reason="not now") for d in self.load()["queue"]["drafts"]
+                   if d["kind"] == "next-social-post"][:1]
+        self.assertEqual(len(decided), 1)
+        page = ap.render_next_steps({"queue": {"state": "ok", "drafts": decided}}, csrf_token="t")
+        self.assertIn("<h2>Social media posts: 0 waiting</h2>", page)
+        self.assertEqual(page.count('class="task-list"'), 1)
+        self.assertIn('<details class="fold">', page)
 
     def test_a_saved_choice_on_a_suggestion_keeps_its_status_and_is_never_promised(self):
         # AGE-3184 (sibling of the #2372 RETURN): the next records update can defer or refuse a saved choice (a stale
