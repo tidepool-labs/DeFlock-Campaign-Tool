@@ -440,6 +440,33 @@ class Review(unittest.TestCase):
         self.assertFalse(gate.eligible(None, self.row))
         self.assertTrue(gate.eligible(None, {"kind": "message_link"}))
 
+    def test_a_letter_the_check_could_not_rate_says_which_case_and_whether_g_must_act(self):
+        # Live 12-14 (AGE-4824): every such letter read "Check past messages, item numbers and the independent review
+        # of this draft", which told G nothing he could do. Each case now has its own plain sentence.
+        self.make_receipt()
+        reviewed = dict(self.data, reviews={self.row["id"]: gate.check(self.data, self.row, self.receipt, self.now)})
+        self.assertIn("Ready for your review", assessment(reviewed, self.row))
+        changed = dict(self.row, body=self.row["body"] + "\n2. The signed maintenance log.")
+        cases = (
+            (reviewed, dict(self.row, edit_pending=True), "Waiting for a check", "Your edit is saved but not used yet."),
+            (reviewed, dict(self.row, edit_pending=True, pending_apply="pending apply: edit_click_approve"),
+             "Waiting for a check", "Your edit and approval are saved but not used yet."),
+            (reviewed, dict(self.row, approval_unverified="untrusted"), "Waiting for a check",
+             "Your approval is saved. The system has not checked it yet."),
+            (dict(self.data, reviews={}), self.row, "Draft on hold",
+             "An independent reader has not checked this letter yet."),
+            (reviewed, changed, "Draft on hold", "The letter or the records behind it changed after the independent check."),
+            (reviewed, dict(self.row, status="approved"), "Draft on hold",
+             "This letter is no longer waiting for your decision."),
+            (None, self.row, "Draft on hold", "We could not check this letter against past messages"))
+        for data, row, heading, words in cases:
+            with self.subTest(words=words):
+                card = assessment(data, row)
+                self.assertIn("<h2>%s</h2>" % heading, card)
+                self.assertIn('<p class="diag">%s' % words, card)
+                self.assertNotIn("Check past messages, item numbers", card)
+                self.assertEqual(banned_words(card), [])
+
     def test_follow_up_needs_a_real_outstanding_ask_and_residual_reason(self):
         self.row["body"] = BODY.replace("disposal register", "permit history disposition")
         self.detail.update(record="permit history")
