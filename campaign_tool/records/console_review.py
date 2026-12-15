@@ -672,7 +672,8 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     unsent, delivery = delivery_context(source, row) if row["status"] == "approved" or unverified else (True, "")
     status = approval_status(project, row, switches, source, None if unsent else delivery) if row["status"] == "approved" else esc(
         "Waiting for you." if pending else "Turned down: " + str(row.get("reason") or ""))
-    if pending and row["kind"] in MAIL_KINDS and not ask_gate.eligible(prior, row):
+    held = pending and row["kind"] in MAIL_KINDS and not ask_gate.eligible(prior, row)
+    if held:
         # AGE-4824: a held letter read "Waiting for you." above a "Draft on hold" box, so G could not tell whether to
         # act or wait. The box just below says why; the status line only says it cannot be approved yet.
         status = esc(HELD_STATUS)
@@ -688,9 +689,13 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         "Revise draft" if revise else "Edit draft")) if editable else ""
     out = ["<h1>%s</h1><p role=\"status\">%s</p>" % (esc(title), saved_status(row, status)) + saved_tech(row)]
     if row["kind"] in MAIL_KINDS:
-        if pending:
-            out.append(console_page_asks.assessment(prior, row))
-        pair = console_page_asks.beside(row, prior, edit_link)
+        check = console_page_asks.assessment(prior, row) if pending else ""
+        # AGE-3184 one journey (persona runs 12-14: the letter "starts below the first screen, after the checks"): a
+        # letter ready to approve comes first and its check follows it, before the office's history. A held letter
+        # keeps its reason first: its status line says the reason is just below, and the reason is what G must read.
+        if held:
+            out.append(check)
+        pair = console_page_asks.beside(row, prior, edit_link, "" if held else check)
         out.append(pair)
         if 'class="ask-pair"' in pair:
             edit_link = ""  # AGE-3184: Edit sits on the letter itself; the page does not offer it twice
