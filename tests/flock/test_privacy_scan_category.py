@@ -3,7 +3,7 @@
 unchanged. Synthetic fixtures only (example.* emails, 555-01xx phones, made-up plates)."""
 import json, unittest
 
-from tests.flock.test_privacy_scan import PrivacyScanTest
+from tests.flock import test_privacy_scan as home  # module import only: a PrivacyScanTest bound here would run its tests again
 
 EMAIL, PHONE, PLATE = "records@city.example.gov", "(805) 555-0142", "8XYZ417"
 SENTINEL = "SENTINEL-RF0720-12-k3w"
@@ -12,7 +12,7 @@ SECRETS = (EMAIL, PHONE, PLATE, "records@", "555", "8XYZ", SENTINEL)
 
 class CategoryScanTest(unittest.TestCase):
     # borrow the RF1720-5 helpers without re-running its tests here
-    setUp, put, run_scan, lines = PrivacyScanTest.setUp, PrivacyScanTest.put, PrivacyScanTest.run_scan, PrivacyScanTest.lines
+    setUp, put, run_scan, lines = (getattr(home.PrivacyScanTest, n) for n in ("setUp", "put", "run_scan", "lines"))
 
     def draft(self):
         return self.put("d/req.md", f"To: {EMAIL} {SENTINEL}\nSeen plate {PLATE} {SENTINEL}\n")

@@ -5,11 +5,11 @@ import json
 
 from campaign_tool.records import draft_import
 from tests.records.test_draft_import import document
-from tests.records.test_console_hosted_decisions import HostedDecisions
+from tests.records import test_console_hosted_decisions as home  # module import only: a HostedDecisions bound here would run a third time
 from tests.records.test_console_model import RUN
 
 
-class HostedClickTests(HostedDecisions):
+class HostedClickTests(home.HostedDecisions):
     def test_missing_independent_review_withholds_click_and_refuses_even_authenticated_post(self):
         path = self.tmp / 'synthetic-click.json'
         path.write_text(json.dumps(document()), encoding='utf-8')
