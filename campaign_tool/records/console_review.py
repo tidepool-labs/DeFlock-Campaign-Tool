@@ -949,10 +949,17 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         out.append("<p>Not changed since it was written.</p>")
     evidence = row.get("evidence") or {}
     why = evidence.get("why") or " ".join(str(evidence.get(k) or "") for k in ("clock_kind", "clock_date")).strip()
-    out.append("<h2>Why this draft</h2><p>%s</p>" % esc(why or "Waiting for your decision."))
-    limits = evidence.get("limits") or []
-    for limit in limits if isinstance(limits, list) else [limits]:
-        out.append("<p>%s</p>" % esc(limit))
+    raw_limits = evidence.get("limits") or []
+    limits = [limit for limit in (raw_limits if isinstance(raw_limits, list) else [raw_limits]) if limit]
+    # AGE-3184 (G 12-12, cut text that does not help G act; say each thing once): "Who it goes to and what it is
+    # based on" above already gives this reason and these limits in plain words when its copy holds the same ones, so
+    # this box is left out then. A differing or missing copy keeps the box. With no reason and no limits at all it
+    # only said "Waiting for your decision.", which the status line at the top already says, so it is left out too.
+    said_above = isinstance(context, dict) and context.get("why") == why and (context.get("limits") or []) == raw_limits
+    if (why or limits) and not said_above:
+        out.append("<h2>Why this draft</h2>" + ("<p>%s</p>" % esc(why) if why else ""))
+        for limit in limits:
+            out.append("<p>%s</p>" % esc(limit))
     if editable and not decisions:
         out.append("</form>")
     # AGE-3184: the exact words to sign stay whole and unchanged, folded in a "Text to sign" box (as on Next steps).

@@ -274,9 +274,11 @@ def context_html(context):
         ("To", context.get("recipient") or "Not known yet"),
         ("Email address", "Found. You still send it yourself." if context.get("send_ready") else "Not ready to email")]
     note, note_code = _note(context.get("reason"))
-    why, why_changed = plain_note(context["why"]) if context.get("why") else ("Not given", False)
+    why, why_changed = plain_note(context["why"]) if context.get("why") else (None, False)
     fields += [("Subject", context.get("subject") or "Not given")] + ([("Note", note)] if note else [])
-    fields += [("Why", why or "It is under Technical details.")]
+    # AGE-3184: no reason on record leaves the row out ("Why: Not given" did not help G act). A reason of codes only
+    # (plain_note None) still says where it is.
+    fields += [("Why", why or "It is under Technical details.")] if context.get("why") else []
     for label, value in fields:
         out.append('<dt>%s</dt><dd>%s</dd>' % (esc(label), esc(value)))
     out.append('</dl><h3>Records it relies on</h3>')

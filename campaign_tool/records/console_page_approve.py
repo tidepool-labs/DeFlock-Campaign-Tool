@@ -167,7 +167,9 @@ def serve(handler):
         next_id = ids[(index + 1) % len(ids)] if len(ids) > 1 else None
         links = '<a href="/approve?id=%s">Skip</a> · ' % esc(next_id) if next_id else ''
         links += '<a href="/review?id=%s">Full review</a>' % esc(row['id'])
-        header = (note + blocked + '<p id="approve-queue">Letter %d of %d. Most overdue first, then the oldest.</p>' % (index + 1, len(ids)) +
+        # AGE-3184: the order sentence only when there is an order to explain (two letters or more).
+        order = ' Most overdue first, then the oldest.' if len(ids) > 1 else ''
+        header = (note + blocked + '<p id="approve-queue">Letter %d of %d.%s</p>' % (index + 1, len(ids), order) +
                   '<nav aria-label="Letters to approve">%s</nav>' % links + inbound(row, model))
     except ERRORS:
         handler._fail(503)

@@ -55,6 +55,31 @@ class ReviewTests(ServerCase):
         self.assertEqual(tree_state(self.project), before)
         self.assertIn('>Review</a>', self.get("/dashboard")[2])
 
+    def test_the_reason_and_limits_are_said_once(self):
+        # AGE-3184 (G 12-12: cut text that does not help G act). "Who it goes to and what it is based on" gives the
+        # draft's reason and limits; the "Why this draft" box below said them again, or, with none, only "Waiting for
+        # your decision." (the status line says that). Believable bugs: hiding the box when that copy differs or is
+        # missing (the current reason would vanish), or leaving a "Why: Not given" row.
+        page = self.get()[2]
+        self.assertNotIn("<h2>Why this draft</h2>", page)
+        self.assertEqual(visible_text(page).count("<why>&"), 1)
+        self.assertEqual(visible_text(page).count("<limit>"), 1)
+        current = mail_preview.review_context(self.project, self.row())
+        for label, copy in (("older", dict(current, why="An older reason")),
+                            ("older limits", dict(current, limits=["An older limit"]))):
+            with self.subTest(copy=label), mock.patch.object(console_snapshot.LiveSource, "review_context",
+                                                             return_value=copy):
+                shown = self.get()[2]
+                self.assertIn("<h2>Why this draft</h2><p>&lt;why&gt;&amp;</p>\n<p>&lt;limit&gt;</p>", shown)
+        self.draft_row = aq.add_draft(self.project, item_id="%064x" % 7, kind="reply-extension", agency_id="alpha-pd",
+                                      request_id="req-1", body="Please extend.\n", evidence={"source": "test"},
+                                      source_run_id=RUN)
+        bare = self.get()[2]
+        self.assertIn("Please extend.", bare)
+        for gone in ("Why this draft", "Waiting for your decision", "<dt>Why</dt>", "Not given</dd>\n</dl>"):
+            self.assertNotIn(gone, bare)
+        self.assertIn('<p role="status">Waiting for you.</p>', bare)
+
     def test_recipient_subject_and_address_note_are_said_once(self):
         # AGE-3184 (G 12-12, fewest words): "Who it goes to" already names the recipient and subject, so the envelope
         # below it does not repeat them, and the raw address note sits in one Technical details box, not two. The

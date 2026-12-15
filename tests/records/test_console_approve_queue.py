@@ -29,6 +29,7 @@ class ApproveQueue(ServerCase):
             status, _, page = self.get('/approve')
             self.assertEqual(status, 200)
             self.assertIn('1 of 2', page)
+            self.assertIn('<p id="approve-queue">Letter 1 of 2. Most overdue first, then the oldest.</p>', page)
             self.assertIn('Old overdue follow-up', page)
             self.assertNotIn('Fresh reply', page)
             self.assertNotIn('Never show the match', page)
