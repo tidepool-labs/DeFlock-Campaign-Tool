@@ -105,6 +105,9 @@ class PhoneTap(Apply):
         section = re.search(r'<section id="phone-approval">.*?</section>', page, re.S)[0]
         self.assertEqual(banned_words(section), [])
         self.assertIn('<details class="tech"><summary>Technical details</summary>', section)
+        # A tap can still be refused when the next update applies it (a stale revision), so it is never promised.
+        self.assertNotIn("takes effect", section)
+        self.assertIn("The next records update uses it, or this page says why it could not.", section)
         self.assertNotEqual(self.offered("/review?id=" + self.pending_id)[0], envelope)  # a fresh nonce per page
         self.assertIn('<script src="/phone-approve.js"></script>', page)
         self.assertEqual(page.count("<script"), 1)  # no inline script

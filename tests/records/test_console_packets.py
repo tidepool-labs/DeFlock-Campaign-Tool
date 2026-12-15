@@ -202,7 +202,9 @@ class PacketWords(unittest.TestCase):
     def test_saved_and_refused_decisions(self):
         saved = self.page([self.row(pending_apply='pending apply: packet_approve')])
         self.assertIn('<h2>Nothing to sign</h2><p>No update waits for you.</p>', saved)
-        self.assertIn('<p role="status">Your decision is saved. It takes effect after the next records update.</p>', saved)
+        self.assertIn('<p role="status">Your decision is saved but not used yet. The next records update uses it, or this '
+                      'page says why it could not.</p>', saved)
+        self.assertNotIn('takes effect', saved)  # the next update can still refuse it (a stale revision)
         refused = self.page([self.row(pending_apply='not applied: packet_stale')])
         self.assertIn('<h2>1 update to sign</h2>', refused)
         self.assertIn('Your last decision could not be used. Technical details say why.', refused)

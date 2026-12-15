@@ -693,9 +693,11 @@ def _steps_task(q, waiting, total, token):
 
 
 def _step_saved(note):
+    """A choice saved on this console but not used yet. The next records update can still defer or refuse it, so it
+    is never promised to take effect."""
     if str(note).startswith("not applied"):
         return "Your last choice here could not be used. Technical details say why."
-    return "Your choice is saved. It takes effect after the next records update."
+    return "Your choice is saved but not used yet. The next records update uses it, or this page says why it could not."
 
 
 def _step_card(d, number, approved_word, token):
