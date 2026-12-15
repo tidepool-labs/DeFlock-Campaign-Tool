@@ -9,6 +9,7 @@ from .console_oversight import _journal_actor
 from .console_snapshot import LiveSource, SnapshotSource
 from .outcomes.reading import esc
 from . import console_layout
+from .console_page_facts import agency_name, agency_names
 
 ROUTES = {"/packets/approve": "signature", "/packets/reject": "reason"}
 
@@ -108,16 +109,23 @@ def _forms(token, row, number):
     return ''.join(out) + '</div>'
 
 
-def _packet(row, number, token, source):
+def _title(title):
+    """A packet title that is one code ("deployment-authorization") reads as words; a written title stays as is.
+    The exact text to sign below keeps the title word for word (AGE-3184 live census 12-15)."""
+    text = str(title or "")
+    return console_layout.words(text) if text and " " not in text and ("-" in text or "_" in text) else text
+
+
+def _packet(row, number, token, source, names=None):
     kind = KIND_WORDS.get(row['kind']) or console_layout.words(row['kind']) or 'Update'
-    what = kind + (" about " + console_layout.words(row['agency_key']) if row.get('agency_key') else "")
+    what = kind + (" about " + agency_name(row['agency_key'], names) if row.get('agency_key') else "")
     if row.get('request_id'):
         what += ", request " + str(row['request_id'])
     proposed = _day(row.get('proposed_at'))
     when = "; ".join(bit for bit in ("proposed " + proposed if proposed else "",
                                      _ends(row) if row['status'] == 'proposed' else "") if bit)
     out = ['<section class="packet" id="packet-%d"><h2>%s</h2><p>%s.%s</p>' % (
-        number, esc(row['title']), esc(what), esc(" " + when[:1].upper() + when[1:] + ".") if when else "")]
+        number, esc(_title(row['title'])), esc(what), esc(" " + when[:1].upper() + when[1:] + ".") if when else "")]
     if row['status'] == 'approved':
         out.append('<p>You signed this. It is not on the site yet.</p>')
     if row.get('pending_apply'):
@@ -138,15 +146,16 @@ def _packet(row, number, token, source):
     return ''.join(out) + '</section>'
 
 
-def render(project, token, source=None):
-    """token None (a read-only export) renders the packets and their exact payloads without any form."""
+def render(project, token, source=None, names=None):
+    """token None (a read-only export) renders the packets and their exact payloads without any form. names:
+    console_page_facts.agency_names(), so each agency reads by its own name; None or {} keeps the key as words."""
     source = source or LiveSource(project)
     rows = source.packets_pending()
     switch = source.packets_status()["switch"]
     pinned_read_only = token is None and isinstance(source, SnapshotSource)
     out = [console_layout.start("Update packets", "Packets", page_style=STYLE, task=True), '<h1>Update packets</h1>',
            '<p class="purpose">%s</p>' % esc(PURPOSE), _task(rows, token, pinned_read_only)]
-    out += [_packet(row, number, token, source) for number, row in enumerate(rows, 1)]
+    out += [_packet(row, number, token, source, names) for number, row in enumerate(rows, 1)]
     out.append(console_layout.run_details(
         '<p>Packets switch: %s. Approve records G\'s signed decision only. Nothing is sent, published or written to '
         'site-changes. Writing remains a separate CLI step.</p>%s' % (esc(switch), '<p>Pending packets from the pinned '
@@ -154,12 +163,24 @@ def render(project, token, source=None):
     return '\n'.join(out + ['</main></body></html>'])
 
 
+def _names(options):
+    """The agencies' own names for this run, or {} (keys read as words). A fact sheet that cannot be read never
+    stops the packets page from showing what waits for G."""
+    if not options.get('run_id'):
+        return {}
+    try:
+        return agency_names(options['project'], options['run_id'])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
 def serve(handler):
     path = urllib.parse.urlsplit(handler.path)
     if path.path != '/packets' or path.query:
         return False
     try:
-        page = render(handler.options['project'], handler.csrf_token(), handler.options['source'])
+        options = handler.options
+        page = render(options['project'], handler.csrf_token(), options['source'], _names(options))
     except (pp.PacketError, OSError, ValueError, KeyError, TypeError):
         handler._send(503, console_layout.start('Update packets', 'Packets', task=True) +
                       '<h1>Update packets</h1><p class="diag" role="status">The update packets could not be read. '

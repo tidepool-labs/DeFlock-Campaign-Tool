@@ -223,6 +223,33 @@ class PacketWords(unittest.TestCase):
             self.assertIn('<a class="task-primary" href="#packet-%d">Read the update</a>' % target, page)
             self.assertIn('<section class="packet" id="packet-%d"><h2>Waiting one</h2>' % target, page)
 
+    def test_agency_name_and_a_code_title_read_as_words(self):
+        # AGE-3184 live census 12-15: /packets read "deployment-authorization / Finding about Slo sheriff". Fails if the
+        # agency's own name is not used when the run's fact sheets know it, or a one-code title stays a code. Nearest
+        # allowed: a written title and an unknown agency keep their old words; the text to sign is unchanged.
+        def page(rows, names=None):
+            source = SimpleNamespace(packets_pending=lambda: rows, packets_status=lambda: {'switch': 'OFF'},
+                                     packet_payload=lambda _: self.PAYLOAD)
+            return console_packets.render('/nonexistent', 'T', source, names)
+
+        coded = self.row(id='p1', title='deployment-authorization')
+        other = self.row(id='p2', title='Beta summary', agency_key='gamma-pd')
+        named = page([coded, other], {'beta-so': 'Beta County Sheriff'})
+        self.assertIn('<h2>Deployment authorization</h2><p>Summary about Beta County Sheriff.', named)
+        self.assertIn('<h2>Beta summary</h2><p>Summary about Gamma pd.', named)
+        self.assertEqual(named.count('<pre>%s</pre>' % html.escape(self.PAYLOAD.decode())), 2)
+        self.assertNotIn('deployment-authorization</h2>', named)
+        self.assertIn('<p>Summary about Beta so.', page([coded]))  # no names known: the old words
+        self.assertEqual(banned_words(named.replace(html.escape(self.PAYLOAD.decode()), '')), [])
+
+    def test_unreadable_fact_sheets_never_stop_the_page(self):
+        with mock.patch.object(console_packets, 'agency_names', side_effect=OSError('unreadable')):
+            self.assertEqual(console_packets._names({'project': '/nonexistent', 'run_id': 'run_1'}), {})
+        with mock.patch.object(console_packets, 'agency_names', return_value={'a': 'A'}) as names:
+            self.assertEqual(console_packets._names({'project': '/p', 'run_id': None}), {})
+            names.assert_not_called()
+            self.assertEqual(console_packets._names({'project': '/p', 'run_id': 'r'}), {'a': 'A'})
+
     def test_a_read_only_page_has_no_button_or_form(self):
         page = self.page([self.row(hours_to_expiry=30)], token=None)
         self.assertIn('<h2>Read-only copy</h2><p>1 update listed. Nothing can be signed on this page.</p>', page)
