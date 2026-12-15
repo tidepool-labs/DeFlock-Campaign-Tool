@@ -420,11 +420,24 @@ class Review(unittest.TestCase):
             self.assertEqual(self.outcome(), "SEND")
             with mock.patch.dict(self.row, {"body": BODY + "!"}):
                 self.assertEqual(self.outcome(), "HOLD")
-        # A receipt recorded before this change names its revision and holds only that one.
+        # A receipt recorded before this change names its revision; it holds while the bytes it read are unchanged.
         self.receipt["basis"] = gate.basis(self.data, self.row, "city", revision=True)
         self.assertEqual(self.outcome(), "SEND")
         with mock.patch.dict(self.row, {"revision": 2}):
-            self.assertEqual(self.outcome(), "HOLD")
+            self.assertEqual(self.outcome(), "SEND")
+            with mock.patch.dict(self.row, {"body": BODY + "!"}):
+                self.assertEqual(self.outcome(), "HOLD")
+        # It never stretches back to a revision before the one it read.
+        self.receipt["basis"] = gate.basis(self.data, dict(self.row, revision=2), "city", revision=True)
+        self.assertEqual(self.outcome(), "HOLD")
+
+    def test_an_exported_reading_never_clears_a_superseded_revision(self):
+        self.data["reviews"] = {self.row["id"]: gate.check(self.data, self.row, self.receipt, self.now)}
+        later = dict(self.row, revision=2)
+        self.assertEqual(gate.result(self.data, later, self.now)["verdict"], "SEND")
+        self.data["strategy"]["superseded"] = [f"{self.row['id']}@r2"]
+        self.assertEqual(gate.result(self.data, later, self.now)["verdict"], "HOLD")
+        self.assertEqual(gate.check(self.data, later, self.receipt, self.now)["verdict"], "HOLD")
 
     def test_coverage_must_still_be_current_when_viewed(self):
         self.file()

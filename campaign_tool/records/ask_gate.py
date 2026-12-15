@@ -99,10 +99,21 @@ def matches(text, candidates, *, office_terms=frozenset()):
 
 def basis(data, row, key, revision=False):
     """Bind a reading to the letter's bytes and sources, so a Save that changes nothing keeps it.
-    revision=True is the form receipts were recorded in before 12-15; it holds only its own revision."""
+    revision=True is the form receipts were recorded in before 12-15 (see _read_before)."""
     fields = ("id", "kind", "agency_id", "request_id", "body", "evidence") + (("revision",) if revision else ())
     subject = {k: row[k] for k in fields}
     return ledger.digest([data["agencies"][key]["coverage"], data["strategy"]["sha256"], key, subject])
+
+
+def _read_before(data, row, key, value):
+    """A receipt recorded before 12-15 names the revision read; it holds while these bytes are what was read."""
+    return any(value == basis(data, {**row, "revision": r}, key, revision=True) for r in range(row["revision"], -1, -1))
+
+
+def _superseded(data, row):
+    """The campaign notes mark this exact revision replaced, even if an earlier reading of its bytes said SEND."""
+    return (["A later letter replaced this draft. Keep it in history."]
+            if f"{row['id']}@r{row['revision']}" in data["strategy"].get("superseded", ()) else [])
 
 
 def prior_asks(agency):
@@ -433,14 +444,12 @@ def check(data, row, receipt, now=None):
     """Record SEND/FIX/HOLD separately from whether this revision can be acted on now."""
     review = packet(data, row)
     key = review["agency"]
-    problems = gaps(data, key, now)
-    if f"{row['id']}@r{row['revision']}" in data["strategy"].get("superseded", ()):
-        problems.append("A later letter replaced this draft. Keep it in history.")
+    problems = gaps(data, key, now) + _superseded(data, row)
     if row["status"] != "pending" or row.get("edit_pending") or row.get("approval_unverified"):
         problems.append("Check the earlier decision or the edit in progress.")
     review.update(verdict="HOLD", gaps=problems)
     try:
-        ledger.require(receipt["basis"] in (review["basis"], basis(data, row, key, revision=True))
+        ledger.require((receipt["basis"] == review["basis"] or _read_before(data, row, key, receipt["basis"]))
                        and receipt["verdict"] in ("SEND", "FIX", "HOLD"))
         _independent(receipt)
         reading = screen(data, row, review, receipt["asks"])
@@ -503,7 +512,7 @@ def result(data, row, now=None):
         ledger.require(row["status"] == "pending" and not row.get("edit_pending")
                        and not row.get("approval_unverified") and review["agency"] == key
                        and review["basis"] == basis(data, row, key))
-        gaps = list(dict.fromkeys(review["gaps"] + ledger.gaps(data, key, now)))
+        gaps = list(dict.fromkeys(review["gaps"] + ledger.gaps(data, key, now) + _superseded(data, row)))
         if review["verdict"] == "SEND":
             if not data["agencies"][key]["messages"]:
                 ledger.require(not review["first_contact"]["problems"])
