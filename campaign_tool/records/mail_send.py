@@ -36,15 +36,61 @@ DEFAULT_CAP = 5
 TZ = "America/Los_Angeles"
 FIELDS = {"enabled", "daily_cap", "smtp_host", "smtp_port", "smtp_user", "smtp_password_file", "imap_config",
           "outbox_path", "agency_addresses", "kill_file", "live", "test_recipient"}
+# Why sending is off, in plain words (AGE-3184, G 12-12): shown on the draft's page and on the send check.
 REASONS = {
-    "test_mode_recipient": "Test mode: only the test recipient can receive mail; this draft is addressed to someone else. It stays Approved, not sent.",
-    "test_recipient_missing": "Test mode is on and no test recipient is configured.",
-    "send_disabled": "Sending is switched off in the send config.",
-    "kill_switch": "The kill switch file is present.",
-    "daily_cap_reached": "The daily send cap for this campaign is reached.",
-    "campaign_timezone_invalid": "The campaign's timezone setting is invalid, so the daily send budget cannot be counted.",
-    "not_configured": "The console was started without --send-config.",
+    "test_mode_recipient": "Sending is in test mode: only the test address can get mail, and this draft is to someone "
+                           "else. It stays approved, not sent.",
+    "test_recipient_missing": "Sending is in test mode, but no test address is set.",
+    "send_disabled": "Sending is switched off.",
+    "kill_switch": "Sending is stopped by the emergency stop.",
+    "daily_cap_reached": "The limit of emails for today is reached.",
+    "campaign_timezone_invalid": "The time zone setting for this campaign is wrong, so the emails sent today cannot be "
+                                 "counted.",
+    "not_configured": "Sending is not set up on this console.",
 }
+# Why one email is not sent, in plain words. The code itself stays under Technical details on the page.
+SEND_WORDS = {
+    "unknown_draft": "We cannot find this draft.",
+    "review_copy_not_mail": "This is a copy for review, not an email.",
+    "not_approved": "This draft is not approved yet. Approve it first.",
+    "body_has_draft_residue": "The draft still has template notes in it. Change the draft first.",
+    "not_placed": "There is no copy of it in your Drafts folder yet.",
+    "draft_superseded": "The draft changed after its copy went to your Drafts folder. Approve the new text first.",
+    "fingerprint_stale": "The copy in your Drafts folder changed after you opened the send check. Open it again.",
+    "draft_changed_in_mailbox": "The copy in your Drafts folder was changed in your mail. Check it there.",
+    "draft_unparseable": "We cannot read the copy in your Drafts folder.",
+    "recipient_missing": "This draft has no address to send to.",
+    "recipient_invalid": "That is not one valid email address.",
+    "confirmation_required": "The address you typed to confirm does not match. Type it exactly.",
+    "signature_required": "Paste your signature first.",
+    "queue_unavailable": "The list of drafts cannot be read right now.",
+    "draft_payload_mismatch": "The text saved for sending is not the text you checked.",
+    "audit_log_unwritable": "We could not write the record of this send.",
+    "approval_refused": "Your signature does not match the words to sign.",
+    "send_failed": "The send failed. Nothing was delivered.",
+    # The mail server may have taken it even when the send broke off, and our sends leave no copy in Sent mail, so
+    # an empty Sent folder proves nothing. The outbox keeps the request locked until it is marked by hand.
+    "delivery_unknown": "We cannot tell if it went out. Do not send it again. Sending stays stopped for this "
+                        "request until someone checks what happened and marks it sent or not sent.",
+    "outbox_ambiguous_send_unresolved": "An earlier email for this request may or may not have gone out. "
+                                        "Sending stays stopped for this request until someone checks what "
+                                        "happened and marks it sent or not sent.",
+    "already_sent": "It was already sent. Nothing new was sent.",
+}
+SIGN_HOW = "ssh-keygen -Y sign -n deflock-approval"
+
+
+def send_words(code):
+    """A send or switch code in plain words; an unknown one still gets a sentence (its code is in Technical details)."""
+    if code in REASONS:
+        return REASONS[code]
+    if code in SEND_WORDS:
+        return SEND_WORDS[code]
+    if str(code or "").startswith("smtp_"):  # the mail account's sign-in for sending cannot be read
+        return "We cannot sign in to the mail account to send it."
+    if str(code or "").startswith("outbox_"):
+        return "This email is not ready to send from where it stands now."
+    return "It cannot be sent now."
 
 
 class MailSendError(Exception):
@@ -517,9 +563,10 @@ def send_cell(model, d, live):
     if last and last["state"] == "sent":
         return "<dt>Send</dt><dd>Sent %s (message id <code>%s</code>)</dd>" % (esc(last["at"]), esc(last.get("message_id") or ""))
     if last and last["state"] == "unknown":
-        return "<dt>Send</dt><dd>Delivery unknown: reconcile in the outbox before any retry.</dd>"
+        return "<dt>Send</dt><dd>%s</dd>" % esc(SEND_WORDS["delivery_unknown"])
     if last and last["state"] == "attempt":
-        return "<dt>Send</dt><dd>Attempt recorded but no outcome: check the outbox before any retry.</dd>"
+        return ("<dt>Send</dt><dd>We started to send it but have no result. Do not send it again until someone "
+                "checks what happened.</dd>")
     note = ("Send refused: %s" % esc(last["code"])) if last and last["state"] in ("refused", "failed") else ""
     if not live:
         return "<dt>Send</dt><dd>%s</dd>" % note if note else ""
@@ -532,55 +579,74 @@ def send_cell(model, d, live):
             "Sent today: %d of %d.</dd>" % (esc(d["id"]), esc(note), sw["count"], sw["cap"]))
 
 
+def _tech(pairs):
+    rows = "".join("<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in pairs if v not in (None, ""))
+    return '<details class="tech"><summary>Technical details</summary><dl>%s</dl></details>' % rows if rows else ""
+
+
+def _page(title, body):
+    from . import console_layout
+    return console_layout.shell(title, "<h1>%s</h1>%s<p><a href=\"/\">Back to Home</a></p>" % (esc(title), body),
+                                "Approve")
+
+
 def render_prepare(info, csrf_token):
-    """The review page behind the button: exact text, fingerprint, payload to sign, and the confirmations."""
-    head = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Approve and send</title></head><body>'
-            "<h1>Approve and send</h1>")
-    foot = '<p><a href="/">Back to the dashboard</a></p></body></html>\n'
+    """The send check behind the button (AGE-3184: plain words): who it goes to, the exact text, the words to sign in a
+    folded "Text to sign" box, the signature box and one button. The text's fingerprint and the signing command are
+    under Technical details. The form posts the same fields to /send as before."""
+    title = "Send this email"
     sw = info["switch"]
     if info["code"] or not sw["can_send"]:
         code = info["code"] or sw["reason"]
-        return head + ("<p role=\"alert\">Not sendable: %s. %s</p>" % (esc(code), esc(REASONS.get(code, "")))) + foot
+        return _page(title, '<p role="alert">Not sent. %s Nothing has changed.</p>%s' % (
+            esc(send_words(code)), _tech([("Reason code", code)])))
     d = info["draft"]
-    out = [head, "<dl><dt>From</dt><dd>%s</dd><dt>To</dt><dd>%s</dd><dt>Subject</dt><dd>%s</dd>"
-           "<dt>Text fingerprint</dt><dd><code>%s</code></dd><dt>Text</dt><dd><pre>%s</pre></dd></dl>" % (
-               esc(d.from_addr), esc(d.to), esc(d.subject), esc(info["fingerprint"]), esc(d.body))]
-    out.append("<p>This sends ONE real email to the address above. Sign the exact payload below with the approver key "
-               "(<code>ssh-keygen -Y sign -n deflock-approval</code>) and paste the signature.</p><pre>%s</pre>"
-               % esc(info["payload"]))
-    out.append('<form method="post" action="/send"><input type="hidden" name="csrf_token" value="%s">'
-               '<input type="hidden" name="id" value="%s"><input type="hidden" name="fingerprint" value="%s">'
-               '<input type="hidden" name="to" value="%s">' % (
-                   esc(csrf_token), esc(info["queue_id"]), esc(info["fingerprint"]), esc(d.to)))
+    out = ["<p>This sends one real email. Check who it goes to and the words, then sign.</p>",
+           "<dl><dt>To</dt><dd>%s</dd><dt>From</dt><dd>%s</dd><dt>Subject</dt><dd>%s</dd>"
+           "<dt>Text</dt><dd><pre>%s</pre></dd></dl>" % (esc(d.to), esc(d.from_addr), esc(d.subject), esc(d.body)),
+           '<details class="tech"><summary>Text to sign</summary><pre id="send-payload">%s</pre></details>'
+           % esc(info["payload"]),
+           '<form method="post" action="/send"><input type="hidden" name="csrf_token" value="%s">'
+           '<input type="hidden" name="id" value="%s"><input type="hidden" name="fingerprint" value="%s">'
+           '<input type="hidden" name="to" value="%s">' % (
+               esc(csrf_token), esc(info["queue_id"]), esc(info["fingerprint"]), esc(d.to))]
     if info["known"]:
         out.append('<input type="hidden" name="confirm" value="">')
     else:
-        out.append('<p role="alert">This address is not on the thread or in the agency list. Type it exactly to '
-                   'confirm: <code>%s</code></p><label for="cf">Typed confirmation</label>'
+        out.append('<p role="alert">This address is not in the conversation or on the agency\'s list. Type it exactly '
+                   'to confirm: <strong>%s</strong></p><label for="cf">Type the address again</label>'
                    '<input type="text" id="cf" name="confirm" required autocomplete="off">' % esc(d.to))
-    out.append('<label for="sg">Detached SSH signature</label><textarea id="sg" name="signature" rows="6" required>'
-               '</textarea><button type="submit">Approve and send</button></form>')
-    return "".join(out) + foot
+    out.append('<label for="sg">Your signature over the words in "Text to sign"</label>'
+               '<textarea id="sg" name="signature" rows="6" required></textarea>'
+               '<button type="submit">Approve and send</button></form>')
+    out.append(_tech([("Text fingerprint", info["fingerprint"]), ("How to sign", SIGN_HOW)]))
+    return _page(title, "".join(out))
 
 
 def render_need_to(queue_id):
-    return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Recipient</title></head><body>'
-            "<h1>Recipient needed</h1><p>This draft has no recipient (it is not threaded). Enter one address.</p>"
-            '<form method="get" action="/send"><input type="hidden" name="id" value="%s">'
-            '<label for="to">To</label><input type="text" id="to" name="to" required>'
-            '<button type="submit">Preview</button></form><p><a href="/">Back</a></p></body></html>\n' % esc(queue_id))
+    return _page("Who should get this email?", (
+        "<p>This draft is not a reply in a conversation, so it has no address yet. Type one email address.</p>"
+        '<form method="get" action="/send"><input type="hidden" name="id" value="%s">'
+        '<label for="to">Send to</label><input type="text" id="to" name="to" required>'
+        '<button type="submit">Next</button></form>' % esc(queue_id)))
 
 
 def render_result(result):
+    """What happened after Approve and send, in plain words; the codes and the mail program's message id are under
+    Technical details."""
     state, code = result["state"], result.get("code")
-    text = {"sent": "Sent. Message id: %s%s" % (result.get("message_id"), " (already sent; nothing new was sent)"
-                                                if code == "already_sent" else ""),
-            "unknown": "Delivery unknown. Reconcile in the outbox before any retry.",
-            "failed": "The send failed; nothing was delivered (%s)." % code}.get(state, "Send refused: %s. %s" % (
-                code, REASONS.get(code, "")))
-    return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Send result</title></head><body>'
-            '<h1>Send result</h1><p role="status">%s</p><p><a href="/">Back to the dashboard</a></p></body></html>\n'
-            % esc(text))
+    if state == "sent":
+        text = SEND_WORDS["already_sent"] if code == "already_sent" else "Sent. One email went out."
+    elif state == "unknown":
+        text = SEND_WORDS["delivery_unknown"]
+    elif state == "failed":
+        text = SEND_WORDS["send_failed"]
+    else:
+        text = "Not sent. %s Nothing has changed." % send_words(code)
+    body = '<p role="status">%s</p>%s' % (esc(text), _tech([("Result", state), ("Reason code", code),
+                                                           ("Message id", result.get("message_id"))]))
+    return _page("Email sent" if state == "sent" else "Email not sent" if state in ("refused", "failed")
+                 else "We cannot tell if it was sent", body)
 
 
 # ---- command line ----------------------------------------------------------------------------

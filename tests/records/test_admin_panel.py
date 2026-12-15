@@ -20,8 +20,10 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import mail_drafts as md
+from campaign_tool.records import mail_send as ms
 from campaign_tool.records.ledger import store
 from tests.approval_signing import Signer
+from tests.records.test_console_copy import visible_text
 
 REPO = Path(__file__).resolve().parents[2]
 EXAMPLE = REPO / "examples" / "run-report" / "records-run-report-v1.synthetic.json"
@@ -965,14 +967,16 @@ class SendPanelTests(ServerCase):
         server = self.start(send_config=str(self.send))
         page = self.page(server)
         self.assertIn("<button type=\"button\" disabled>Approve and send</button>", page)
-        self.assertIn("The kill switch file is present", page)
+        self.assertIn(ms.REASONS["kill_switch"], page)
         self.assertNotIn('action="/send"', page)
         status, _, body = Http(server.server_address[1]).post("/send", self.fields(server))
         self.assertEqual(status, 409)
         self.assertIn("kill_switch", body)
         status, _, body = Http(server.server_address[1]).send("GET", "/send?id=" + self.draft_row["id"], headers={
             "Content-Length": None, "Content-Type": None})
-        self.assertIn("Not sendable: kill_switch", body)
+        # AGE-3184: the send check says why in words; the code is only under Technical details.
+        self.assertIn("Not sent. Sending is stopped by the emergency stop. Nothing has changed.", body)
+        self.assertNotIn("kill_switch", visible_text(body))
 
     def test_button_appears_only_when_on_and_never_in_a_static_snapshot(self):
         self.stop.unlink()
