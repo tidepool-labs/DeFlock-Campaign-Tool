@@ -35,6 +35,12 @@ def deny_effect(*args, **kwargs):
     raise RuntimeError("fc15_offline_effect_forbidden")
 
 
+def quoted(report):
+    # A nested runner's report is evidence, not this run's verdict. Printed as it came, its "FAIL:" headers and
+    # "FAILED (failures=2)" line start a log line, and a reader of the job log takes them for failed tests.
+    return "\n" + textwrap.indent(report, "    | ")
+
+
 @contextmanager
 def offline():
     # No target is contacted or opened as a negative control.
@@ -255,7 +261,7 @@ class EmptyRequirementsTests(unittest.TestCase):
             result = unittest.TextTestRunner(stream=output, verbosity=2).run(negative)
             positive = unittest.TextTestRunner(stream=output, verbosity=2).run(
                 EmptyRequirementsTests("test_nonempty_positive"))
-        print("CONTROL", name, output.getvalue())
+        print("CONTROL", name, quoted(output.getvalue()))
         self.assertEqual(result.testsRun, 1)
         self.assertEqual(result.errors, [])
         self.assertEqual(result.skipped, [])
@@ -264,13 +270,13 @@ class EmptyRequirementsTests(unittest.TestCase):
             self.assertIn("test_selected_empty", test.id())
             self.assertIn(message, trace)
             self.assertIn("AssertionError", trace)
-        self.assertTrue(positive.wasSuccessful(), output.getvalue())
+        self.assertTrue(positive.wasSuccessful(), quoted(output.getvalue()))
         self.assertEqual(positive.testsRun, 1)
         self.assertEqual(positive.skipped, [])
         restored = unittest.TextTestRunner(stream=output, verbosity=2).run(
             EmptyRequirementsTests("test_selected_empty"))
-        self.assertTrue(restored.wasSuccessful(), output.getvalue())
-        print("RESTORED", name, output.getvalue())
+        self.assertTrue(restored.wasSuccessful(), quoted(output.getvalue()))
+        print("RESTORED", name, quoted(output.getvalue()))
 
     def test_deciding_compare_control(self):
         mutant = self.isolated_without_branch(self.reconcile.compare, "not requirements")

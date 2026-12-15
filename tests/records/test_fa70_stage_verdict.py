@@ -9,6 +9,7 @@ import hashlib
 import inspect
 import io
 import json
+import textwrap
 import unittest
 from unittest import mock
 
@@ -185,7 +186,9 @@ class GateControl(unittest.TestCase):
             for verdict, status in VALID.items():
                 with self.subTest(mutated_valid=verdict):
                     valid_test("extract", verdict, status)(self)
-        print("FA70 deciding negative control (expected failures):\n" + stream.getvalue())
+        # Indented: printed as they came, the four expected "FAIL:" headers and the "FAILED (failures=4)" line
+        # start a log line, and a reader of the job log takes them for this run's failures.
+        print("FA70 deciding negative control (expected failures):\n" + textwrap.indent(stream.getvalue(), "    | "))
         self.assertEqual(result.testsRun, 4)
         self.assertEqual(len(result.failures), 4)
         self.assertEqual(result.errors, [])
