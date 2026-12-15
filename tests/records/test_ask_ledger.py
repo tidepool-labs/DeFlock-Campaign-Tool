@@ -209,6 +209,33 @@ class Ledger(unittest.TestCase):
             self.assertIn(_date_words(item["date"]), summaries)
         self.assertIsNone(re.search(r"\d{4}-\d{2}-\d{2}", summaries), summaries)
 
+    def test_history_shows_the_newest_five_and_folds_the_rest_with_a_count(self):
+        # AGE-3184 live census 12-15 06:45: a letter's office history listed 25 questions and 40 messages open, one row
+        # each. Contract: the newest five of each stay open, in the same order; the rest sit in one closed box that
+        # says how many; six or fewer stay open (a box for one row saves nothing). Believable bug: an item is lost or
+        # duplicated, the order changes, or the newest are the ones folded.
+        from campaign_tool.records.console_page_asks import panel
+        from tests.records.test_console_copy import banned_words
+        data = ledger.load(self.project)
+        city = data["agencies"]["city"]
+        ask, message = city["asks"][0], city["messages"][0]
+        city["asks"] = [dict(ask, number=str(n), text="Question %d" % n, date="2026-03-%02d" % n) for n in range(1, 13)]
+        city["messages"] = [dict(message, text="Message %d" % n, date="2026-04-%02d" % n) for n in range(1, 9)]
+        page = panel(data, "city")
+        questions = page.split("Questions we asked · 12</h3>", 1)[1].split('<h3 id="past-messages">', 1)[0]
+        messages = page.split("Messages · 8</h3>", 1)[1]
+        for part, many, newest, total in ((questions, "questions", "Question", 12), (messages, "messages", "Message", 8)):
+            with self.subTest(many):
+                self.assertEqual(re.findall(r"<p>%s (\d+)</p>" % newest, part), [str(n) for n in range(total, 0, -1)])
+                folded = re.findall(r'<details class="older"><summary>Show (\d+) older %s</summary>' % many, part)
+                self.assertEqual(folded, [str(total - 5)])
+                open_part = part.split('<details class="older">', 1)[0]
+                self.assertEqual(re.findall(r"<p>%s (\d+)</p>" % newest, open_part),
+                                 [str(n) for n in range(total, total - 5, -1)])
+        self.assertEqual(banned_words(page), [])
+        city["asks"], city["messages"] = city["asks"][:6], city["messages"][:6]
+        self.assertNotIn('class="older"', panel(data, "city"))  # six or fewer: all open
+
     def test_phone_link_on_the_letter_names_what_it_opens(self):
         # AGE-4824 persona run: "Read past requests and replies" landed on the questions and the messages needed a
         # second "Jump to messages". Each link now names what it opens, with the count.
