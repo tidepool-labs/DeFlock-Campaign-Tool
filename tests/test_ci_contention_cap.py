@@ -298,31 +298,34 @@ class WorkflowContract(unittest.TestCase):
                     if depth == '2':
                         self.assertIn(path.name, history_readers)
 
-    def test_the_tracked_tree_credential_scan_keeps_its_one_required_owner(self):
+    def test_the_credential_scan_stays_in_the_check_branch_protection_enforces(self):
         # Contract: every pull request, merge group, main push and nightly run scans the commit's tracked
-        # tree with detect-secrets and fails on any finding tools/check_secret_report.py does not approve.
-        # records-intake.yml is the only workflow that does it since records-wp5.yml stopped repeating the
-        # same two commands in its three Python legs. Bug caught: an edit that drops the step, makes it
-        # conditional, lets it fail without failing the job, scans another tree, or renames the required check.
+        # tree with detect-secrets, and `wp5 (3.12)` fails on any finding tools/check_secret_report.py does
+        # not approve. That job is one of the frozen branch-protection contexts pinned above. The copy in
+        # records-intake.yml is not: `intake (3.12)` is declared in .github/required-checks.json and not
+        # enforced (tools/check_required_checks.py prints the difference), so it cannot stop a merge.
+        # Bug caught: the scan is dropped from wp5 as a repeat of intake's, moves off the 3.12 leg, depends
+        # on the event, may fail without failing the job, or scans less.
         import yaml  # Installed by detect-secrets in requirements-records-test.txt.
 
-        text = (ci_affected.ROOT / '.github/workflows/records-intake.yml').read_text()
+        text = (ci_affected.ROOT / '.github/workflows/records-wp5.yml').read_text()
         workflow = yaml.load(text, Loader=yaml.BaseLoader)
         self.assertLessEqual({'pull_request', 'merge_group', 'schedule'}, set(workflow['on']))
         self.assertEqual(workflow['on']['push'], {'branches': ['main']})
-        job = workflow['jobs']['intake']
+        job = workflow['jobs']['wp5']
         self.assertEqual(job['if'].removeprefix('${{').removesuffix('}}').strip(), self.DRAFT_GUARD)
-        self.assertFalse({'continue-on-error', 'defaults'} & set(job) | {'defaults'} & set(workflow))
-        self.assertEqual((job.get('name', 'intake'), job['strategy']['matrix']), ('intake', {'python': ['3.12']}))
-        declared = json.loads((ci_affected.ROOT / '.github/required-checks.json').read_text())['required_checks']
-        self.assertIn('intake (3.12)', [row['context'] for row in declared])
-        checkout = job['steps'][0]
+        self.assertNotIn('continue-on-error', job)
+        self.assertIn('3.12', job['strategy']['matrix']['python'])
+        checkout = job['steps'][0]  # the event's own commit, in engine/
         self.assertTrue(checkout['uses'].startswith('actions/checkout@'))
-        self.assertEqual(checkout.get('with'), {'persist-credentials': 'false'})  # the event's own commit, at the root
-        command = ('detect-secrets scan --no-verify > "$RUNNER_TEMP/secret-scan.json"\n'
-                   'python tools/check_secret_report.py "$RUNNER_TEMP/secret-scan.json"\n')
+        self.assertEqual((checkout['with']['path'], {'ref', 'repository'} & set(checkout['with'])), ('engine', set()))
+        command = ('detect-secrets scan --no-verify > "$RUNNER_TEMP/wp5-secret-scan.json"\n'
+                   'python tools/check_secret_report.py "$RUNNER_TEMP/wp5-secret-scan.json"\n')
         (scan,) = [step for step in job['steps'] if step.get('run') == command]
-        self.assertEqual(set(scan), {'name', 'run'})  # no if:, no continue-on-error, no other directory or shell
+        self.assertEqual(set(scan), {'name', 'if', 'working-directory', 'run'})  # no continue-on-error, no shell
+        self.assertEqual(scan['working-directory'], 'engine')
+        # On the 3.12 leg whatever the earlier steps did; running it on every leg again is allowed too.
+        self.assertIn(scan['if'], ("${{ !cancelled() && matrix.python == '3.12' }}", '${{ !cancelled() }}'))
 
     def test_bounded_matrices_coverage_and_gates(self):
         text = (ci_affected.ROOT / '.github/workflows/records.yml').read_text()

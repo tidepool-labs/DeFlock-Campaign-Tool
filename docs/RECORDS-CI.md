@@ -138,10 +138,13 @@ rehearsals remain synthetic disposable-container work, never a live host swap.
 Public-tree, pattern, Node secret and detect-secrets scans are security gates,
 not substitutes for source tests. Existing per-workflow security scans remain
 in place, including their deliberately separate scanner implementations, with
-one exception: the detect-secrets scan of the tracked tree has one owner,
-`records-intake.yml` (`intake (3.12)`, a required check, on every pull request,
-merge group, main push and nightly run). `records-wp5.yml` ran the same two
-commands on the same tree in each of its three Python legs until AGE-4166.
+one exception: in `records-wp5.yml` the detect-secrets scan of the tracked tree
+runs on the 3.12 leg only (AGE-4166). `wp5 (3.12)` is the check branch
+protection enforces; the 3.11 and 3.13 legs ran the same two commands on the
+same tree. `records-intake.yml` keeps its copy, but `intake (3.12)` is only
+declared in `.github/required-checks.json`, not enforced
+(`tools/check_required_checks.py` prints the difference), so it does not stop
+a merge and must not become the only scan.
 
 ## Bounded source-executor candidate (AUDINV-FIX-144)
 
