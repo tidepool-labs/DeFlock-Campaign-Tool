@@ -916,7 +916,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                    (esc(typed if field_name == "signature" else ""), esc(approve)))
         out.append(phone)
         if in_queue:
-            out.append('<p>Nothing is sent. Check Drafts and continue after approval.</p>')
+            out.append('<p>Nothing is sent. After you approve, the next letter shows here.</p>')
     if pending and not unverified and live and not in_queue:
         out.append(ap._form("/approvals/reject", token, row["id"], "",
                             '<label for="reason">Why not? (required)</label>'

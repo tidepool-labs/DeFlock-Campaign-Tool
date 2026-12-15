@@ -35,7 +35,8 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 ASSERTION = ("authenticator_data", "client_data", "signature")
 FIELDS = frozenset(("csrf_token", "id", "expected_revision", "envelope") + ASSERTION)
 _B64URL = re.compile(r"[A-Za-z0-9_-]{1,%d}" % phone_approval.MAX_FIELD)
-RECORDED = "Recorded; applied at the next records run."
+# Never promises what the next records update does (AGE-3184): it may use the choice or turn it down.
+RECORDED = "Your choice is saved but not used yet. A later records update may use it or turn it down."
 REFUSED = {  # one plain sentence per refusal; nothing was journaled
     "phone_mismatch": "The phone approval names another draft or another text. Nothing was approved. "
                       "Reload the draft and tap again.",
@@ -251,12 +252,11 @@ def post(handler):
         handler._fail(409, code, detail=REFUSED[code])
         return True
     if console_journal._record(handler, ACTION, ident, row["revision"], console_journal._canon(tap), choice):
-        from .console_review import queue_return_link
-
+        if row["kind"] in ask_gate.MAIL:  # AGE-3184 one journey: the letter goes away and the next thing shows
+            handler._send(303, "", location="/approve?done=" + urllib.parse.quote(ident))
+            return True
         back = esc("/review?id=" + urllib.parse.quote(ident))
-        continue_link = queue_return_link({**row, "pending_apply": "pending apply: phone_approve"})
-        handler._send(200, console_layout.shell("Recorded", '<h1>Recorded</h1><p role="status">%s</p><p>Nothing is sent or '
-                                                "published. Approval is verified against the trust file when it is applied."
-                                                '</p><p><a href="%s">Back to the draft</a></p>%s' %
-                                                (esc(RECORDED), back, continue_link), active="Approve"))
+        handler._send(200, console_layout.shell("Saved", '<h1>Saved</h1><p role="status">%s</p><p>Nothing is sent or '
+                                                'published.</p><p><a href="%s">Back to the draft</a></p>' %
+                                                (esc(RECORDED), back), active="Approve"))
     return True

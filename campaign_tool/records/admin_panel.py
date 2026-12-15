@@ -968,6 +968,15 @@ SECURITY = (("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")
                                         "base-uri 'none'; frame-ancestors 'none'"))
 
 
+def after_approve(row, ident):
+    """Where the browser goes once an approval is saved. AGE-3184 one journey (G 12-14: "After I approve a message, it
+    should go away and show me the next thing to do"): a letter goes on to Approve, which says what happened to it and
+    shows the next letter. Anything else (a message's request, a next step) stays on its own page."""
+    if row is not None and row.get("kind") in ask_gate.MAIL:
+        return "/approve?done=" + urllib.parse.quote(ident)
+    return "/review?id=" + urllib.parse.quote(ident)
+
+
 def _place_after_approve(project, config_path, ident):
     """Draft-only placement of the one approved row. A failure is journaled and shown; it never undoes the approval.
     Returns True when placement journaled its result but the disk did not confirm it (journal_unsynced)."""
@@ -1305,7 +1314,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._stale(ident) if str(error) == "stale_revision" else self._fail(503, "journal_unavailable")
         except (OSError, ValueError, KeyError, TypeError, approval_queue.ApprovalQueueError):
             return self._fail(503, "journal_unavailable")
-        self._send(303, "", location="/review?id=" + urllib.parse.quote(ident))
+        self._send(303, "", location=after_approve(row, ident))
 
     def do_POST(self):
         if not console_origin.request_ok(self, post=True):
@@ -1403,9 +1412,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if (row["kind"] in ask_gate.MAIL and row["status"] == "pending" and not row.get("approval_unverified")
                     and not ask_gate.eligible(self.options["source"].ask_history(), row)):
                 return self._fail(409, "ask_review_required")
+        review = after_approve(row, ident) if action == "approve" else "/review?id=" + urllib.parse.quote(ident)
         if self.server.decisions_dir is not None:  # journal mode: validated against the snapshot, journaled, never written
             if console_journal.queue(self, action, ident, value, row, fields.get("expected_revision"), choice):
-                self._send(303, "", location="/review?id=" + urllib.parse.quote(ident) if back == "review" else back)
+                self._send(303, "", location=review if back == "review" else back)
             return
         project, actor = self.server.options["project"], self.actor or self.server.actor
         hook = False
@@ -1449,7 +1459,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if hook and self.server.mail_drafts_config and rows[ident].get("kind") not in draft_templates.NON_MAIL_KINDS:
             if _place_after_approve(project, self.server.mail_drafts_config, ident):  # never a plain success redirect
                 return self._fail(503, "Approved. The copy in Drafts is not confirmed yet", detail=PLACED_UNSYNCED_DETAIL)
-        self._send(303, "", location="/review?id=" + urllib.parse.quote(ident) if back == "review" else back)
+        self._send(303, "", location=review if back == "review" else back)
 
 
 def _access_cfg(public_origin, access_config, access_keys):
