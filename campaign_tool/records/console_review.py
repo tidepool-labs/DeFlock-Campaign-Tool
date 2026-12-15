@@ -880,10 +880,17 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                                                                          esc(_who(edit["actor"])))
                                        for number, edit in enumerate(edits, 1))
         changed = _changes(history["diff"])
-        if changed:
-            out.append('<details class="changes-list"><summary>See what changed: %s</summary>%s%s%s</details>' % (
-                changed[0], when, changed[1],
-                "<p>Only the first 400 changed lines are shown.</p>" if history["diff_truncated"] else ""))
+        if history["diff_truncated"]:
+            # Terra RETURN on #2408: the comparison is cut after its first 400 lines, so counts of that start could
+            # read as the whole edit (hundreds removed, none added, for a long replacement). Say it is only the start,
+            # with no counts, and say so outside the closed box.
+            out.append('<p role="status">This change is too long to list in full. The Draft text box above shows the '
+                       'whole letter. Read it before you approve.</p><details class="changes-list"><summary>See the '
+                       'start of what changed</summary>%s%s<p>Only the first 400 lines of the comparison are listed.'
+                       '</p></details>' % (when, changed[1] if changed else ""))
+        elif changed:
+            out.append('<details class="changes-list"><summary>See what changed: %s</summary>%s%s</details>' % (
+                changed[0], when, changed[1]))
         else:
             out.append('<p>The text is now the same as the original.</p><details class="changes-list"><summary>'
                        'When it was changed</summary>%s</details>' % when)
