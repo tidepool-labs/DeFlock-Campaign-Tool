@@ -210,8 +210,13 @@ class Calendar(unittest.TestCase):
         self.assertEqual(banned_words(html), [])
         # A request is named by its number on the agency page; its reference code stays in Details (AGE-3184).
         numbers = cc._request_numbers(model)
-        self.assertIn('<span>ALPHA-PD · %s · request %d</span>' % (cc.PLAIN_KINDS["overdue"], numbers[("alpha-pd", "R-4")]),
-                      html)
+        # AGE-3184 live census 12-15: under the "Past due" heading a row does not say "Past due" again; the other
+        # groups keep each row's kind (the nearest allowed result: a "Today" reminder still says what it is).
+        past_due = html.split("<h3>Past due</h3><ul>", 1)[1].split("</ul>", 1)[0]
+        self.assertIn('<span>ALPHA-PD · request %d</span>' % numbers[("alpha-pd", "R-4")], past_due)
+        self.assertNotIn(cc.PLAIN_KINDS["overdue"], past_due.split("<details", 1)[0])
+        self.assertIn('<h3>Today</h3><ul><li><span class="when">Nov 5</span><span>ALPHA-PD · %s · request %d</span>'
+                      % (cc.PLAIN_KINDS["followup_draft_due"], numbers[("alpha-pd", "R-4")]), html)
         self.assertIn("<p>Request reference R-4.</p>", html)
         self.assertEqual(cc._request_numbers({**model, "timeline": {"state": "unavailable"}}), {})
         self.model_ics(model)
