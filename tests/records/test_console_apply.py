@@ -432,6 +432,10 @@ class EditedApprovalCycle(Apply):
         # AGE-3184 (#2372 RETURN rule): this edit is deferred, so the page never promises the next update shows it.
         self.assertIn("A later records update may use it or turn it down.", page)
         self.assertNotIn("after the next records update", page)
+        # A pending draft has no approval to lose, so the page does not mention one (#2376 RETURN).
+        self.assertIn("This page still shows the text from before your edit.", page)
+        self.assertNotIn("earlier approval no longer counts", page)
+        self.assertNotIn("No approval has been removed", page)
         self.assertNotIn('id="approval-payload"', page)
         self.assertNotIn('formaction="/approvals/approve"', page)
         self.assertEqual(self.decide("/approvals/approve", id=self.pending_id, signature=old_signature, **old)[0], 409)
@@ -494,11 +498,18 @@ class ApprovedRevisionCycle(Apply):
         self.assertEqual(self.row(ident)["status"], "approved")
         page = self.get("/review?id=" + ident)
         self.assertIn("Your edit is saved and still being applied", page)
+        # AGE-3184 (#2376 RETURN): the stale copy says only what it shows, before and after the live apply.
+        stale = ("This page still shows the text from before your edit. Once your edit is used, the earlier "
+                 "approval no longer counts and the new text needs a new approval.")
+        self.assertIn(stale, page)
+        self.assertNotIn("No approval has been removed", page)
         self.assertNotIn("NEW-TAIL", page)
         self.assertFalse(any(marker in page for marker in handoff), "handoff shown before edit applies")
         self.assertEqual(self.apply(), ["APPLIED"])
         page = self.get("/review?id=" + ident)
         self.assertIn("Your edit is saved and still being applied", page)
+        self.assertIn(stale, page)
+        self.assertNotIn("No approval has been removed", page)
         self.assertFalse(any(marker in page for marker in handoff), "handoff shown on stale approved export")
         self.assertTrue(queue.read_bytes().startswith(before))
         row = self.row(ident)

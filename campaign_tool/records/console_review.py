@@ -13,6 +13,8 @@ READ_ONLY = "This copy of the console is read-only. Decide on the main console."
 EDIT_WAITING = "Your edit is saved and still being applied."
 # Never promises what the next records update does: apply may defer an edit with no reason or refuse it.
 LATER = "A later records update may use it or turn it down."
+EDIT_STALE = "This page still shows the text from before your edit."
+EDIT_REAPPROVE = "Once your edit is used, the earlier approval no longer counts and the new text needs a new approval."
 EDITOR_STYLE = """
 main a.draft-editor-link{display:inline-flex;align-items:center;min-height:44px;padding:.5rem .85rem;
     border-radius:.6rem;background:var(--ink);color:var(--cream);font-weight:650;text-decoration:none}
@@ -723,7 +725,12 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     revise = row["status"] == "approved" and unsent
     editable = live and unsent and (pending or revise)
     if row.get("edit_pending"):
-        out.append('<p role="status">%s %s No approval has been removed.</p>' % (EDIT_WAITING, LATER))
+        # AGE-3184 (#2376 RETURN): this copy may be older than the live record, so say only what it can show.
+        # A live apply may already have cleared the approval; never claim it is still there.
+        note = "%s %s %s" % (EDIT_WAITING, LATER, EDIT_STALE)
+        if row["status"] == "approved":
+            note += " " + EDIT_REAPPROVE
+        out.append('<p role="status">%s</p>' % note)
     if revise or unverified:
         out.append("<p>Saving keeps the original and the earlier approval on record. The changed draft needs a new "
                    "check and a new approval: save, wait for the next records update, then approve it again.</p>")
