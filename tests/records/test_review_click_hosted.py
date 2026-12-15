@@ -46,7 +46,8 @@ class HostedClickTests(HostedDecisions):
         self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
         self.assertEqual(self.lines(), [])
         fields['body'] = self.row(ident)['body']
-        self.assertEqual(self.public('POST', route, token, **fields)[0], 303)
+        # AGE-3184 one journey: the click goes on to Approve with the saved note on top, not back to this letter.
+        self.assertEqual(self.public('POST', route, token, **fields)[:2], (303, '/approve?done=' + ident))
         self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
         self.assertEqual(len(self.lines()), 1)
         self.assertEqual(self.row(ident)['status'], 'pending')

@@ -516,7 +516,10 @@ class PhoneJourney(Journal):
         entry = self.only_new_entry(len(before), action="approve", target_id=self.approve_id, route="/approvals/approve",
                                     value=SIGNATURE, revision_seen=0)
         self.assertNotIn("choice", entry)
-        self.assertIn(SAVED, self.phone.text())
+        # AGE-3184 one journey: the approved letter goes away; Approve says it is saved and shows the next letter.
+        self.assertEqual(self.phone.js("location.pathname + location.search"), "/approve?done=" + self.approve_id)
+        self.assertIn("Your approval is saved. The system has not checked it yet", self.phone.text())
+        self.assertIn("Open the letter you just approved", self.phone.text())
         self.fits("after approve")
         self.nothing_else_changed()
 

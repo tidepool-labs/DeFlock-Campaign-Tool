@@ -15,7 +15,7 @@ from unittest import mock
 from campaign_tool import approval
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import approval_queue as aq
-from campaign_tool.records import console_journal, console_manual_events, console_snapshot, mail_send
+from campaign_tool.records import ask_gate, console_journal, console_manual_events, console_snapshot, mail_send
 from campaign_tool.records import public_packets as pp
 from campaign_tool.records import public_updates as pu
 from tests.records.test_console_export import tree_state
@@ -189,6 +189,21 @@ class Decisions(Journal):
         self.assertIn("pending apply: approve", after)
         self.assertNotIn("Approved by", after)
         self.assertEqual(next(r for r in aq.load_queue(self.live) if r["id"] == self.pending_id)["status"], "pending")
+
+    # AGE-3184 one journey (G 12-14: "After I approve a message, it should go away and show me the next thing to
+    # do"): approving a letter from its page lands on Approve with the saved note on top, never back on the same
+    # letter with a second "Check Drafts and continue" tap. Edit and Turn down still come back to the letter.
+    def test_approving_a_letter_from_its_page_goes_on_to_the_next_thing(self):
+        self.make_export()
+        self.up()
+        self.assertIn(next(r for r in aq.load_queue(self.live) if r["id"] == self.pending_id)["kind"], ask_gate.MAIL)
+        status, location, _ = self.decide("/approvals/approve", id=self.pending_id, signature="sig", **{"return": "review"})
+        self.assertEqual((status, location), (303, "/approve?done=" + self.pending_id))
+        page = self.get(location)
+        self.assertIn("Your approval is saved. The system has not checked it yet", page)
+        self.assertIn('<a href="/review?id=%s">Open the letter you just approved</a>' % self.pending_id, page)
+        self.assertNotIn("/approve?id=" + self.pending_id, page)  # the approved letter is not offered again
+        self.assertEqual([e["action"] for e in self.lines()], ["approve"])
 
     def test_packet_and_oversight_decisions_are_journaled_not_applied(self):
         self.make_export(RUN3, holding_line)

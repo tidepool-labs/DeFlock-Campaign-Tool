@@ -270,7 +270,9 @@ class ExportBinding(Apply):
             self.assertIn(chosen[choice], self.page(ident, choice))
         self.assertNotIn("approval-payload", self.get("/review?id=" + ident))  # nothing signable before a selection
         sig = self.sign(chosen["req-a"])
-        self.assertEqual(self.decide("/approvals/approve", id=ident, signature=sig, choice="req-a", **{"return": "review"})[0], 303)
+        # AGE-3184: a message's request is not a letter, so its approval stays on its own page (letters go on to Approve).
+        self.assertEqual(self.decide("/approvals/approve", id=ident, signature=sig, choice="req-a", **{"return": "review"})[:2],
+                         (303, "/review?id=" + ident))
         self.assertEqual(self.decide("/approvals/approve", id=ident, signature=sig, choice="req-b", **{"return": "review"})[0], 303)
         (a, b) = [e for e in self.lines() if e["action"] == "approve"]
         self.assertEqual((a["choice"], b["choice"]), ("req-a", "req-b"))

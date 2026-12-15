@@ -152,10 +152,10 @@ class PhoneTap(Apply):
         payload = aq.approval_payload(self.live, self.pending_id)
         self.assertEqual((parsed['decision'], parsed['payload_sha256']),
                          (self.pending_id, hashlib.sha256(payload).hexdigest()))
-        status, _, recorded = self.tap(self.pending_id, envelope)
-        self.assertEqual(status, 200)
+        status, location, recorded = self.tap(self.pending_id, envelope)
         done = '/approve?done=' + self.pending_id
-        self.assertIn(f'href="{done}"', recorded)
+        # AGE-3184 one journey: the approved letter goes away and the next thing shows, with no extra tap.
+        self.assertEqual((status, location, recorded), (303, done, ''))
         continued = self.get(done)
         self.assertIn('The system has not checked it yet, and we do not know yet whether it is in your mail Drafts.',
                       continued)
@@ -174,8 +174,8 @@ class PhoneTap(Apply):
         self.assertEqual(self.get(path, status=404).count('phone-approve-button'), 0)
         self.assertEqual(len(self.lines()), 1)
         # Variant: approving the second letter empties the list; the link back names that second letter.
-        status, _, _ = self.tap(self.other_id, nxt[0])
-        self.assertEqual(status, 200)
+        status, location, _ = self.tap(self.other_id, nxt[0])
+        self.assertEqual((status, location), (303, '/approve?done=' + self.other_id))
         last = self.get('/approve?done=' + self.other_id)
         self.assertIn('All caught up', last)
         self.assertIn(f'<a href="/review?id={self.other_id}">Open the letter you just approved</a>', last)
@@ -190,9 +190,8 @@ class PhoneTap(Apply):
         envelope, _ = self.offered("/review?id=" + self.pending_id)
         tap = self.phone.tap(envelope)
         posted = {**tap, "envelope": envelope.replace("\n", "\r\n")}
-        status, _, page = self.decide(ROUTE, id=self.pending_id, expected_revision="0", **posted)
-        self.assertEqual(status, 200)
-        self.assertIn(console_phone.RECORDED, page)
+        status, location, _ = self.decide(ROUTE, id=self.pending_id, expected_revision="0", **posted)
+        self.assertEqual((status, location), (303, "/approve?done=" + self.pending_id))
         (entry,) = self.lines()
         self.assertEqual((entry["action"], entry["target_id"], entry["revision_seen"], entry["value"], entry["route"]),
                          ("phone_approve", self.pending_id, 0, console_journal._canon(tap), ROUTE))
@@ -214,7 +213,7 @@ class PhoneTap(Apply):
         self.make_export()
         self.up()
         envelope, _ = self.offered("/review?id=" + self.pending_id)
-        self.assertEqual(self.decide(ROUTE, id=self.pending_id, expected_revision="0", **self.phone.tap(envelope))[0], 200)
+        self.assertEqual(self.decide(ROUTE, id=self.pending_id, expected_revision="0", **self.phone.tap(envelope))[0], 303)
         expires = phone_approval.parse_envelope(envelope)["expires"]
         held = aq.ApprovalQueueError("ask_review_required")
         real, clock = phone_approval.verify_tap, [expires - 60]
@@ -235,7 +234,7 @@ class PhoneTap(Apply):
         self.make_export()
         self.up()
         envelope, _ = self.offered("/review?id=" + self.pending_id)
-        self.assertEqual(self.decide(ROUTE, id=self.pending_id, expected_revision="0", **self.phone.tap(envelope))[0], 200)
+        self.assertEqual(self.decide(ROUTE, id=self.pending_id, expected_revision="0", **self.phone.tap(envelope))[0], 303)
         with mock.patch("campaign_tool.records.ask_gate.require_clear", side_effect=aq.ApprovalQueueError("ask_review_required")):
             self.assertEqual(self.apply(), ["DEFERRED"])
         self.assertEqual(self.apply(), ["APPLIED"])
@@ -319,7 +318,12 @@ class PhoneTap(Apply):
         self.assertEqual(self.tap(ident, envelope, choice="req-b")[0], 409)  # signed for req-a, posted as req-b
         self.assertEqual(self.tap(ident, envelope)[0], 400)  # a tie needs its choice
         self.assertEqual(self.lines(), [])
-        self.assertEqual(self.tap(ident, envelope, choice="req-a")[0], 200)
+        status, _, page = self.tap(ident, envelope, choice="req-a")
+        self.assertEqual(status, 200)  # a message is not a letter: its own saved page, in plain words, no promise
+        self.assertIn(console_phone.RECORDED, page)
+        self.assertEqual(banned_words(page.split("<main", 1)[1]), [])
+        for promise in ("next records run", "trust file", "applied"):
+            self.assertNotIn(promise, page)
         (entry,) = self.lines()
         self.assertEqual((entry["action"], entry["choice"]), ("phone_approve", "req-a"))
         self.assertEqual(self.apply(), ["APPLIED"])
