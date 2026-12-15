@@ -20,7 +20,7 @@ from tests.records.test_console_snapshot import Panel, RUN2
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 SECTION = re.compile(r'<section id="system">.*?</section>\n', re.S)
-HOME_REST_SHA256 = "a37ab86b0ef67c0f47436ca7bc7b891115b1f04dbc5d7f75df831cb14a6e07e8"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply")
+HOME_REST_SHA256 = "1b437e9e541b779ebaec7130ee577f3773480147065ee0cdc1b40d9c6051ea14"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply"; Next steps say "Review the draft: Ask for missing records." not the followup-missing-records code)
 
 
 def put_received(project):
@@ -693,11 +693,13 @@ class Waiting(unittest.TestCase):
         self.assertEqual([e['date'] for e in rows[1]['events']], ['2026-10-05', '2026-10-04', '2026-10-03'])
         section = page.split('<section id="timeline">')[1].split('</section>')[0]
         for text in ('<strong>&lt;Beta&gt;</strong>', 'Nov 1: They confirmed they got it', 'Nothing recorded yet',
-                     'Next: not known', 'Next: Nov 9, Answer due (not yet checked against the law)',
+                     'Next: Nov 9, Answer due (not yet checked against the law)',
                      'Oct 5: Records arrived; Oct 4: Records arrived; Oct 3: Records arrived', '/agency?agency=empty%2Fpd'):
             self.assertIn(text, section)
         self.assertEqual(section.count('Full timeline</a>'), 3)
-        for text in ('They refused', 'Draft', 'Oct 2', '<Beta>'):
+        # a row with no next date says nothing about it (AGE-3184), where it used to say "Next: not known"
+        self.assertIn('<strong>Empty</strong>. Nothing recorded yet. <a href="/agency?agency=empty%2Fpd">', section)
+        for text in ('They refused', 'Draft', 'Oct 2', '<Beta>', 'not known'):
             self.assertNotIn(text, section)
         self.assertEqual(banned_words(section), [])
         model['deadlines'] = {('alpha-pd', 'a'): {'determination_due': {
@@ -708,12 +710,12 @@ class Waiting(unittest.TestCase):
         self.assertIn('Next: Nov 7, Date they gave us', home.render_progress(model, NOW.date()))
         alpha['closed'] = True
         model, _ = self.page([alpha])
-        self.assertIn('Next: not known', home.render_progress(model, NOW.date()))
+        self.assertNotIn('Next:', home.render_progress(model, NOW.date()))
         alpha['closed'] = False
         alpha['events'] = [e for e in alpha['events'] if e['type'] != 'promised date']
         alpha['clocks'] = {'due': '2026-11-09', 'basis': 'submission_proxy', 'state': 'determined'}
         model, _ = self.page([alpha])
-        self.assertIn('Next: not known', home.render_progress(model, NOW.date()))
+        self.assertNotIn('Next:', home.render_progress(model, NOW.date()))
 
     def test_timeline_and_action_caps(self):
         requests = [self.request('r-%02d' % n, agency_key='agency-%02d' % n,
@@ -725,7 +727,8 @@ class Waiting(unittest.TestCase):
         model['queue']['rows'] = [{'id': 'synthetic', 'revision': 1, 'kind': 'next-site-update', 'status': 'pending'}]
         section = home.render_progress(model, NOW.date()).split('<section id="next">')[1]
         self.assertEqual(section.count('<p>'), 10)
-        self.assertEqual(section.count('Review reply'), 9)
+        self.assertEqual(section.count("The team records the agency&#x27;s reply."), 9)
+        self.assertNotIn('Review reply', section)  # the timeline's own wording stays off Home
         self.assertIn('1 suggested draft waiting', section)
 
     def test_next_owners_drafts_dedup_status_and_empty(self):
@@ -738,13 +741,51 @@ class Waiting(unittest.TestCase):
         model['queue']['rows'] = [template, template] + [template | {'id': s, 'status': s}
             for s in ('cancelled', 'expired', 'rejected', 'superseded', 'approved')]
         section = home.render_progress(model, NOW.date()).split('<section id="next">')[1]
-        for text in ('ALPHA-PD: &lt;Review reply&gt;', 'Gamma: Review records', '/next-steps', '1 suggested draft waiting'):
+        for text in ('ALPHA-PD: Open the agency to see the next step.', 'Gamma: The team records the agency&#x27;s reply.',
+                     '/next-steps', '1 suggested draft waiting'):
             self.assertIn(text, section)
-        for text in ('Respond', '<Review reply>', 'No next steps recorded.'):
+        for text in ('Respond', '<Review reply>', 'Review reply', 'Review records', 'No next steps recorded.'):
             self.assertNotIn(text, section)
         model, page = self.page([])
         self.assertIn('No next steps recorded.', page)
         self.assertIn('No agency events recorded.', page)
+
+    # AGE-3184 live census 12-15 01:50 (GET only): Home's More detail printed "Dec 8: Something arrived from them" three
+    # times in a row for one office, "Next: not known." on 13 of 14 lines, the timeline's own next-action wording
+    # ("resolve missing or conflicting scope, identity or dates") and a draft-kind code ("send the approved
+    # correspondence-draft draft yourself"). Fails if any of those comes back.
+    def test_latest_repeats_are_said_once_with_a_count(self):
+        same = [{'type': 'received', 'date': '2026-11-03'} | {'n': n} for n in range(3)]
+        alpha = self.request('a', events=same + [{'type': 'acknowledged', 'date': '2026-10-01'}], due=None)
+        model, _ = self.page([alpha])
+        line = home.render_progress(model, NOW.date()).split('<section id="next">')[0]
+        self.assertIn('Nov 3: Something arrived from them, 3 times; Oct 1: They confirmed they got it.', line)
+        self.assertEqual(line.count('Something arrived from them'), 1)
+        self.assertNotIn('Next:', line)
+        self.assertEqual(banned_words(line), [])
+
+    def test_next_steps_use_the_agencies_page_words_never_codes(self):
+        rows = [self.request('a', next_action={'owner': 'G', 'action': 'send the approved correspondence-draft draft '
+                                                                         'yourself (sending stays with you)'}),
+                self.request('b', agency_key='beta-pd', agency='Beta', next_action={
+                    'owner': 'coordinator', 'action': 'resolve missing or conflicting scope, identity or dates'}),
+                self.request('c', agency_key='gamma-pd', agency='Gamma', next_action={
+                    'owner': 'G', 'action': 'approve, edit or reject the pending correspondence-draft draft'})]
+        model, _ = self.page(rows)
+        section = home.render_progress(model, NOW.date()).split('<section id="next">')[1]
+        for text in ('ALPHA-PD: Send the approved letter from your own email.',
+                     'Beta: The team checks the request, agency and dates.', 'Gamma: Review the draft: Letter.'):
+            self.assertIn(text, section)
+        self.assertNotIn('correspondence', section)
+        self.assertNotIn('resolve missing', section)
+        self.assertEqual(banned_words(section), [])
+
+    def test_a_draft_kind_is_never_shown_as_its_code(self):
+        self.assertEqual(home._kind_words('correspondence-draft'), 'Letter')
+        self.assertEqual(home._kind_words('first-request'), 'First request')
+        self.assertEqual(home._kind_words('brand-new-kind'), home.console_layout.words('brand-new-kind'))
+        self.assertNotIn('-', home._kind_words('brand-new-kind'))
+        self.assertEqual(home._kind_words(None), 'Draft')
 
     def test_progress_unavailable_stale_and_independent_sources(self):
         for patch, code in (({'run_id': 'stale'}, 'run_mismatch'), ({'requests': None}, 'shape_invalid')):
