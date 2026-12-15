@@ -146,7 +146,7 @@ def _next(rows, broken, held=frozenset(), pending_ok=True):
     When the saved decisions cannot be read, the count is not known and the box says so instead of guessing.
     """
     reviewable = [row for row in rows if cf.reviewable(row)]
-    more = " Some agencies could not be read; findings there may still wait." if broken else ""
+    more = cf.unread_note(broken)
     if not pending_ok and reviewable:
         return ('<section class="task"><h2>Next for you</h2><p>We could not check which findings you already decided. '
                 'Up to %d%s may wait for your review.%s</p><a class="task-primary" href="/findings/review">Review findings</a>'
@@ -160,11 +160,6 @@ def _next(rows, broken, held=frozenset(), pending_ok=True):
     return '<section class="task"><h2>Nothing to review</h2><p>%s</p></section>' % action
 
 
-def _broken_line(broken):
-    return '<p class="diag" role="status">%s could not be read, so this list may be incomplete.</p>' % (
-        "1 agency" if broken == 1 else "%d agencies" % broken)
-
-
 def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True):
     out = ["<h1>All findings</h1>", '<p class="purpose">Check what the records show. Nothing here is published.</p>']
     if doc is None:
@@ -175,13 +170,14 @@ def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True):
                                'This does not mean there are none.</p>') + console_layout.run_details(
             "<p>Findings: unavailable (%s). Nothing is listed; this is not an empty list.</p>" % esc(doc["code"]))
     rows, broken = doc["rows"], doc["broken"]
-    if broken:
-        out.append(_broken_line(broken))
+    # AGE-3184 live census 12-15: an unreadable agency was said three times (a line above the box, the box, and "The
+    # total is not known." under Findings). The task box says it once, with the count; a readable count is still never
+    # called the total (Terra RETURN on #2276).
     out.append(_next(rows, broken, held, pending_ok))
     if broken and not rows:
-        summary = "No findings could be read. The total is not known."
+        summary = "No findings could be read."
     elif broken:
-        summary = "%d finding%s could be read. The total is not known." % (len(rows), "" if len(rows) == 1 else "s")
+        summary = "%d finding%s could be read." % (len(rows), "" if len(rows) == 1 else "s")
     else:
         summary = "%d finding%s in all." % (len(rows), "" if len(rows) == 1 else "s")
     states, holds = {}, {}
@@ -195,7 +191,10 @@ def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True):
         if selected_state is not None:
             out.append(_filter_links(selected_state))
     else:
-        out.append(_filter_links(selected_state))
+        # The filter links only when they can narrow the list: rows in two or more states, or a filter already chosen
+        # (live 12-15: "Show only: Waiting · Approved · Rejected · On hold" above a single finding).
+        if len(states) > 1 or selected_state is not None:
+            out.append(_filter_links(selected_state))
         shown = rows if selected_state is None else [row for row in rows if _state(row) == selected_state]
         if shown:
             out += [_row(r, held) for r in shown]

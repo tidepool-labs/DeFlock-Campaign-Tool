@@ -142,9 +142,12 @@ class FindingPage(FindingConsole):
         self.add_unreadable_agency()
         partial = self.get("/findings/review")
         self.assertIn("1 agency review could not be read", partial)
-        self.assertIn("1 agency could not be read, so this list may be incomplete.", partial)
+        # AGE-3184 live census 12-15: said once, in the task box, with the count (no separate "this list may be
+        # incomplete" line above it).
+        self.assertNotIn("this list may be incomplete", partial)
+        self.assertEqual(partial.count("1 agency could not be read"), 1)
         self.assertNotIn("No finding waits", partial)
-        self.assertIn("No readable finding waits for your review. Some agencies could not be read; findings there may "
+        self.assertIn("No readable finding waits for your review. 1 agency could not be read, so findings there may "
                       "still wait.", partial)
         self.assertNotIn("0 findings waiting", partial)
         self.assertIn("Queue incomplete. Readable agencies only: 0 findings listed for human review.", partial)
