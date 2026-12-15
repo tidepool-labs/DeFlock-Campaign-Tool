@@ -17,6 +17,7 @@ PLAIN_KINDS = {
     "followup-missing-records": "Ask for missing records", "next-social-post": "Suggested post",
     "next-site-update": "Suggested site update", "next-followup-probe": "Suggested follow-up",
     "message_link": "Which request a message answers",
+    "correspondence-draft": "Letter",  # a letter written for G and imported (draft_import.KIND); live census 12-15
 }
 # Pages Home links to only when the console was started with their source (AGE-3184: said in words, never by code).
 OPTIONAL_PAGES = (("redactions_configured", "/redactions", "Redactions to sign", "redactions to sign"),
@@ -153,6 +154,11 @@ def _overdue(model, agency, request, today):
     return max(marks) if marks else (None, None, None)
 
 
+def _kind_words(kind):
+    """A draft kind as G reads it; a kind with no plain name is read as words, never printed as its code."""
+    return PLAIN_KINDS.get(kind) or console_layout.words(kind) or "Draft"
+
+
 def decision_rows(model, today):
     rows, now = [], model["now"]
     instants = {}
@@ -161,7 +167,7 @@ def decision_rows(model, today):
         instants[len(rows)] = when
         overdue, day, mark = _overdue(model, agency, request, today)
         rows.append({"id": ident, "kind_group": group, "kind": kind, "agency": agency, "request": request,
-                     "what": {"public": "Public update", "packets": "Update packet"}.get(source, PLAIN_KINDS.get(kind, kind)), "why": why, "age_hours": age,
+                     "what": {"public": "Public update", "packets": "Update packet"}.get(source, _kind_words(kind)), "why": why, "age_hours": age,
                      "overdue_days": overdue, "overdue_date": day, "overdue_kind": mark,
                      "hours_left": hours, "link": link, "source": source})
 
@@ -358,7 +364,8 @@ def timeline_rows(model, today):
                               if (day := cb._day(value)) and day >= today]
         events.sort(key=lambda e: (cb._day(e.get("date")) or datetime.min.date(), e["type"]), reverse=True)
         rows.append({"key": key, "agency": next((cb._name(r) for r in requests if r.get("agency")), key),
-                     "events": events[:3], "latest": cb._day(events[0].get("date")) if events else None,
+                     "events": events[:3], "all_events": events,
+                     "latest": cb._day(events[0].get("date")) if events else None,
                      "next": min(dates) if dates else None})
     return sorted(rows, key=lambda r: (-(r["latest"] or datetime.min.date()).toordinal(), r["key"]))
 
@@ -374,6 +381,18 @@ def _event_words(event, today):
     return "%s: %s" % (_when(day, today) if day else "Date not known", what)
 
 
+def _latest_words(events, today, limit=3):
+    """The latest events as one line. The same thing on the same day is said once with how many times
+    ("Dec 8: Something arrived from them, 3 times"), so three identical entries do not fill the line."""
+    runs = []
+    for words in (_event_words(e, today) for e in events):
+        if runs and runs[-1][0] == words:
+            runs[-1][1] += 1
+        else:
+            runs.append([words, 1])
+    return "; ".join(w if n == 1 else "%s, %d times" % (w, n) for w, n in runs[:limit])
+
+
 def render_progress(model, today):
     out = ['<section id="timeline"><h2>Latest from each agency</h2>']
     available = model["timeline"]["state"] == "ok"
@@ -382,9 +401,10 @@ def render_progress(model, today):
     else:
         rows = timeline_rows(model, today)
         for row in rows[:30]:
-            events = "; ".join(_event_words(e, today) for e in row["events"]) or "Nothing recorded yet"
-            expected = "%s, %s" % (_when(row["next"][0], today), row["next"][1]) if row["next"] else "not known"
-            out.append('<p><strong>%s</strong>. %s. Next: %s. <a href="/agency?agency=%s">Full timeline</a></p>' % (
+            events = _latest_words(row["all_events"], today) or "Nothing recorded yet"
+            # No next date is simply not said: "Next: not known" on every line told G nothing (AGE-3184).
+            expected = " Next: %s, %s." % (_when(row["next"][0], today), row["next"][1]) if row["next"] else ""
+            out.append('<p><strong>%s</strong>. %s.%s <a href="/agency?agency=%s">Full timeline</a></p>' % (
                 esc(row["agency"]), esc(events), esc(expected), esc(urllib.parse.quote(row["key"], safe=""))))
         if not rows:
             out.append('<p>No agency events recorded.</p>')
@@ -394,7 +414,9 @@ def render_progress(model, today):
     drafts = {(r["id"], r["revision"]) for r in model["queue"].get("rows", [])
               if r["status"] == "pending" and r["kind"] in NEXT}
     for row in actions[:9 if drafts else 10]:
-        out.append('<p>%s: %s</p>' % (esc(row["agency"]), esc(row["action"] or "No next action recorded")))
+        # The same plain step the Agencies page shows; a timeline's own wording or a draft-kind code is never printed.
+        out.append('<p>%s: %s</p>' % (esc(row["agency"]), esc(cb.plain_step(row["action"], row["owner"])
+                                                               if row["action"] else "No next action recorded")))
     if drafts:
         out.append('<p><a href="/next-steps">%d suggested draft%s waiting</a></p>' % (len(drafts), "" if len(drafts) == 1 else "s"))
     if not available:
