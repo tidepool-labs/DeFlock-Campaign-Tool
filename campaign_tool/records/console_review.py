@@ -11,6 +11,7 @@ from . import ask_gate, ask_ledger, denial_log, denial_reply_check, followup_clo
 READ_ONLY = "This copy of the console is read-only. Decide on the main console."
 # AGE-3184: a saved edit not yet in this copy, in the same words as the refusal ("Your edit is still being applied").
 EDIT_WAITING = "Your edit is saved and still being applied."
+HELD_STATUS = "Not ready to approve yet. The reason is just below."
 # Never promises what the next records update does: apply may defer an edit with no reason or refuse it.
 LATER = "A later records update may use it or turn it down."
 EDIT_STALE = "This page still shows the text from before your edit."
@@ -671,6 +672,10 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     unsent, delivery = delivery_context(source, row) if row["status"] == "approved" or unverified else (True, "")
     status = approval_status(project, row, switches, source, None if unsent else delivery) if row["status"] == "approved" else esc(
         "Waiting for you." if pending else "Turned down: " + str(row.get("reason") or ""))
+    if pending and row["kind"] in MAIL_KINDS and not ask_gate.eligible(prior, row):
+        # AGE-4824: a held letter read "Waiting for you." above a "Draft on hold" box, so G could not tell whether to
+        # act or wait. The box just below says why; the status line only says it cannot be approved yet.
+        status = esc(HELD_STATUS)
     if not unsent and row["status"] != "approved":
         status = esc(delivery)
     if unverified:
