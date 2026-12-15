@@ -303,7 +303,8 @@ class Boards(unittest.TestCase):
         source.queue_rows.return_value = [row]
         self.assertEqual(cb._agency_draft(self.project, source, model, "alpha-pd")["id"], row["id"])
         for fields in (dict(approval_unverified=True), dict(pending_apply="pending apply: phone_approve"),
-                       dict(pending_apply="pending apply: approve"), dict(status="approved"),
+                       dict(pending_apply="pending apply: approve"),
+                       dict(pending_apply="pending apply: edit_click_approve"), dict(status="approved"),
                        dict(agency_id="other"), dict(kind="message_link")):
             with self.subTest(fields=fields):
                 source.queue_rows.return_value = [row | fields]

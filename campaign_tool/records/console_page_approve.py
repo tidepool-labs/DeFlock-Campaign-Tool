@@ -10,7 +10,9 @@ from .outcomes.reading import esc
 PATHS = ('/approve',)
 NAV = None  # already a primary tab
 REPLY_KINDS = {'reply-extension', 'appeal-denial', 'fee-reply', 'followup-missing-records'}
-RECORDED = {'pending apply: approve', 'pending apply: phone_approve'}
+# G's own approval saved on this console but not yet used by a records update. Edit and approve is an approval too
+# (live 12-14: two such letters were counted "on hold").
+RECORDED = {'pending apply: approve', 'pending apply: phone_approve', 'pending apply: edit_click_approve'}
 ERRORS = (approval_queue.ApprovalQueueError, mail_drafts.MailDraftError, mail_send.MailSendError,
           OSError, ValueError, KeyError, TypeError)
 # AGE-894: one plain guide on the phone review page. Approval never sends; G presses Send in his own mail app.
