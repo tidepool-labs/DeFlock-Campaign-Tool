@@ -206,6 +206,8 @@ REFUSAL_REASONS = {
     "INVALID_TRANSITION": "The item could no longer take this decision.",
     "REFUSED phone_expired": "The phone approval ran out before the update. Tap again.",
     "REFUSED phone_replay": "This phone approval was already used. Tap again.",
+    # Older records updates turned a held letter down instead of keeping it waiting (now console_apply.HELD).
+    "REFUSED ask_review_required": "The letter's checks were not all clear yet. Open the draft and read its checks.",
 }
 
 
