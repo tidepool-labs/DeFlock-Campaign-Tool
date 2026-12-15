@@ -311,7 +311,8 @@ class WorkflowContract(unittest.TestCase):
             self.assertIn(f'    timeout-minutes: {timeout}\n', block)
             self.assertIn(f'    strategy:\n      fail-fast: false\n      max-parallel: {shards if name == "affected" else 6}\n      matrix:', block)
             self.assertIn('        shard: ' + str(list(range(shards))), block)
-            self.assertIn(f'tools/ci_affected.py --tier {tier} --shard ${{{{ matrix.shard }}}} --shards {shards} --jobs 2\n', block)
+            jobs = '2' if name == 'affected' else '${{ inputs.jobs || 2 }}'  # AGE-4166 trial branch only
+            self.assertIn(f'tools/ci_affected.py --tier {tier} --shard ${{{{ matrix.shard }}}} --shards {shards} --jobs {jobs}\n', block)
             # --skip-full-tier leaves the full job's modules to it. That holds only while `full` runs wherever
             # `affected` runs (its `if:` above is the draft guard alone), with these requirements, and with Python 3.12
             # in its matrix on every event (pinned below). Bug caught: narrowing `full` on PRs, or giving the two
@@ -321,7 +322,7 @@ class WorkflowContract(unittest.TestCase):
         offline = blocks['offline']
         # PRs run all full shards on 3.12; dropping 3.11/3.13 from any other event is a regression.
         python_matrix = (
-            "        python: ${{ fromJSON(github.event_name == 'pull_request' && "
+            "        python: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && "
             "'[\"3.12\"]' || '[\"3.11\",\"3.12\",\"3.13\"]') }}"
         )
         for name in ('full', 'offline'):
