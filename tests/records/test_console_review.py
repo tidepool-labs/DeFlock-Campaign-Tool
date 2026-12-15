@@ -12,7 +12,7 @@ from campaign_tool.records import console_review as review
 from campaign_tool import approval
 from tests.approval_signing import Signer
 
-from campaign_tool.records import admin_panel as ap, approval_queue as aq, mail_preview, mail_send as ms, mail_drafts as md, draft_templates
+from campaign_tool.records import admin_panel as ap, approval_queue as aq, console_snapshot, mail_preview, mail_send as ms, mail_drafts as md, draft_templates
 from tests.records.test_admin_panel import ServerCase, RUN, journal, tree_state
 from tests.records.test_console_copy import banned_words, visible_text
 
@@ -54,6 +54,28 @@ class ReviewTests(ServerCase):
         self.assertEqual(page.count('name="return" value="review"'), 2)
         self.assertEqual(tree_state(self.project), before)
         self.assertIn('>Review</a>', self.get("/dashboard")[2])
+
+    def test_recipient_subject_and_address_note_are_said_once(self):
+        # AGE-3184 (G 12-12, fewest words): "Who it goes to" already names the recipient and subject, so the envelope
+        # below it does not repeat them, and the raw address note sits in one Technical details box, not two. The
+        # believable bug: dropping them when the live header differs from the update's (an address found since),
+        # which would hide where the letter really goes. A differing value stays shown in both places.
+        page = self.get()[2]
+        for text, times in (("<dt>To</dt>", 1), ("<dt>Subject</dt>", 1), ("<dt>Address note</dt>", 1),
+                            ("<dt>From</dt>", 1), ("<dt>Sender note</dt>", 1), ("<dt>Email address</dt>", 1)):
+            self.assertEqual(page.count(text), times, text)
+        old = mail_preview.review_context(self.project, self.row())  # before the address was found
+        with mock.patch.object(mail_preview.mail_drafts, "_thread_for", return_value=(
+                {"reply_to": "clerk@example.test", "subject": "Synthetic subject"}, "ok")), \
+                mock.patch.object(mail_preview.mail_drafts, "load_config", return_value={"from_addr": "owner@example.test"}), \
+                mock.patch.object(console_snapshot.LiveSource, "review_context", return_value=old):
+            self.server.mail_drafts_config = self.project / "synthetic-drafts.json"
+            live = self.get()[2]
+        for text in ("<dt>To</dt><dd>Not known yet</dd>", "<dt>To</dt><dd>clerk@example.test</dd>",
+                     "<dt>Subject</dt><dd>Re: Synthetic subject</dd>"):
+            self.assertIn(text, live)
+        self.assertEqual(live.count("<dt>Subject</dt>"), 2)
+        self.assertEqual(live.count("<dt>Address note</dt>"), 2)
 
     def test_editor_shortcut_lands_before_warnings_in_the_existing_form(self):
         # A fragment pointing below the warnings or at a duplicate form could hide

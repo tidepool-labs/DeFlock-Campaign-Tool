@@ -788,6 +788,11 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         ("Email conversation", "It answers their last email" if preview["threaded"] else
          "It starts a new email conversation"),
         ("Attachments", ", ".join(a["name"] for a in preview["attachments"]) or "None")]
+    # AGE-3184: "Who it goes to" above already names the recipient and subject; say each once. The export's
+    # context can be older than this live header, so a value that differs stays shown in both places.
+    said = {} if context is None or context.get("target") else {
+        "To": context.get("recipient") or "Not known yet", "Subject": context.get("subject") or "Not given"}
+    header = [(label, value) for label, value in header if said.get(label) != value]
     for label, value in header:
         out.append("<dt>%s</dt><dd>%s</dd>" % (esc(label), esc(value)))
     if copy:
@@ -807,7 +812,10 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     else:
         out.append("</dl>")
         if header:
-            out.append(_tech([("Address note", preview["to_note"]), ("Sender note", preview["from_note"])]))
+            notes = [("Sender note", preview["from_note"])]
+            if not said or str((context or {}).get("reason") or "") != preview["to_note"]:
+                notes.insert(0, ("Address note", preview["to_note"]))
+            out.append(_tech(notes))
     out.append(refusal_panel(project, row, run_id or row["source_run_id"]))
     out.append(machine_reading(project, row, run_id, source, export))
     warnings = [RESIDUE[code] for code in preview["residue"]]
