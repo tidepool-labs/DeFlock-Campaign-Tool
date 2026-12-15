@@ -283,7 +283,12 @@ def build(model, today, horizon_days=90, since=None):
     if model["packets"]["state"] != "ok":
         notes.append("public packets: unavailable (%s)" % model["packets"].get("code"))
     else:
+        from . import console_packets  # console_packets imports console_oversight, which this module imports
+        # AGE-3184: the packet reader also lists packets G already signed (not on the site yet). Those, and ones with
+        # a decision saved, are not "Public update decision due"; only the packets page's own waiting ones are.
         for p in model["packets"]["rows"]:
+            if not console_packets._waiting(p):
+                continue
             add(cb._day(p.get("expires_at")), "publication_pending", p["agency_key"], None, p.get("request_id"),
                 "%s packet (%s) expires unless decided" % (p["kind"], p["status"]), "INFERRED",
                 "public packet journal (proposal time + expiry)")

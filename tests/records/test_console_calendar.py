@@ -348,6 +348,25 @@ class Calendar(unittest.TestCase):
         items = cc.entries(stub(register([e]), queue, settings), TODAY)
         self.assertEqual([(x["date"], "awaiting your approval (Home)" in x["label"]) for x in items], [(TODAY, True)])
 
+    def test_a_signed_packet_is_not_a_decision_due(self):
+        # AGE-3184 (sibling of the Public updates fix): the packet reader also lists packets G already signed. The
+        # calendar showed each one as "Public update decision due" on its expiry day. Fails if a signed packet, or
+        # one whose decision is saved, gets a date. Nearest allowed: a proposed packet and one whose saved decision
+        # was refused still get theirs, mixed with the others in both orders.
+        def packet(ident, status, day, note=None):
+            row = {"id": ident, "status": status, "kind": "site_update", "agency_key": "alpha-pd",
+                   "request_id": "R-%s" % ident, "expires_at": "2026-11-%02dT10:00:00Z" % day}
+            return row | ({"pending_apply": note} if note else {})
+
+        signed, saved = packet("1", "approved", 10), packet("2", "proposed", 11, "saved for the next update")
+        waiting = [packet("3", "proposed", 12), packet("4", "proposed", 13, "not applied: stale revision")]
+        for rows in ([signed, saved] + waiting, waiting[::-1] + [saved, signed]):
+            model = stub(register([]))
+            model["packets"] = {"state": "ok", "rows": rows}
+            got = sorted((e["date"].day, e["request"]) for e in cc.entries(model, TODAY)
+                         if e["kind"] == "publication_pending")
+            self.assertEqual(got, [(12, "R-3"), (13, "R-4")])
+
     def test_unavailable_sources_are_named_and_others_listed(self):
         rows = [row("alpha-pd", "R-1")]
         model = self.model(rows, links=[link("2026-11-17")], drop=("outcomes/timeline.json", "outcomes/release-links.json"))
