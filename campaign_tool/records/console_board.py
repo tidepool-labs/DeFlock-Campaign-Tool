@@ -760,15 +760,21 @@ def _event_line(e, docs_href):
 
 
 def _plain_marks(v):
-    """What a past-due or unknown clock means, in one sentence each; the raw marks stay in the dates box."""
-    out = []
+    """What a past-due or unknown clock means, in one sentence each; the raw marks stay in the dates box. Two passed
+    dates share one "Past due." line and one caveat (AGE-3184: each thing said once)."""
+    out, passed = [], []
     for m in v["overdue_marks"]:
         if not m.get("kind") or m["kind"] == "unknown":
-            out.append('<p class="clock-unknown">We do not know when their answer is due.</p>')
+            line = '<p class="clock-unknown">We do not know when their answer is due.</p>'
+            if line not in out:
+                out.append(line)
         else:
             line = MARK_WORDS.get(m["kind"], "A deadline passed on %s.") % _date(m.get("date"))
-            out.append('<p class="overdue"><strong>Past due.</strong> %s This is from our records, not a legal '
-                       'finding.</p>' % esc(line))
+            if line not in passed:
+                passed.append(line)
+    if passed:
+        out.insert(0, '<p class="overdue"><strong>Past due.</strong> %s This is from our records, not a legal '
+                      'finding.</p>' % esc(" ".join(passed)))
     if v["extension_chain"].get("exceeds_14_days"):
         out.append('<p class="overdue"><strong>Their extensions add up to more than 14 days</strong> (on our records).</p>')
     return out
