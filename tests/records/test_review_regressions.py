@@ -66,6 +66,39 @@ class SpecificGateRegressions(unittest.TestCase):
         self.finding["rules"][0]["effective_from"] = "2026-01-01"
         self.blocked("rule does not cover event date", refresh=True)
 
+    def test_event_after_rule_end_specific_blocker(self):
+        # A rule that ended before the event proves nothing; an event on the rule's last day is still covered.
+        self.finding.update(classification="CONFIRMED_RULE_CONFLICT", event_date="2025-03-01",
+                            exceptions_checked=True, missing_evidence=[])
+        self.finding["rules"] = [dict(rule_id="example", clause="synthetic section",
+            source_url="https://example.invalid/rule", applicability="yes", version_verified=True,
+            effective_from="2020-01-01", effective_to="2025-03-01")]
+        self.assertTrue(gate.gate(self.finding, self.fixture.reviews(), True)["ready"])
+        self.finding["rules"][0]["effective_to"] = "2025-02-28"
+        self.blocked("rule does not cover event date", refresh=True)
+
+    def test_privacy_not_cleared_specific_blocker(self):
+        # Only the exact status "cleared" lets a finding through; the baseline in setUp is that status, and ready.
+        for value in ("pending", "blocked", "", None):
+            with self.subTest(value=value):
+                self.finding["privacy_status"] = value
+                self.blocked("privacy clearance pending", refresh=True)
+        del self.finding["privacy_status"]
+        self.blocked("privacy clearance pending", refresh=True)
+
+    def test_privacy_pending_blocks_only_its_own_finding_in_a_batch(self):
+        # Through gate_many, the entry both commands use: in either order the cleared finding stays ready and the
+        # pending one is held for that reason alone.
+        pending = dict(copy.deepcopy(self.finding), finding_id="test-2", privacy_status="pending")
+        reviews = self.fixture.reviews() + self.fixture.reviews(pending)
+        for order in ((self.finding, pending), (pending, self.finding)):
+            with self.subTest(first=order[0]["finding_id"]):
+                reports = gate.gate_many(list(order), reviews, True)
+                self.assertEqual([r["finding_id"] for r in reports], [f["finding_id"] for f in order])
+                by_id = {r["finding_id"]: r for r in reports}
+                self.assertTrue(by_id["test-1"]["ready"])
+                self.assertEqual(by_id["test-2"]["blockers"], ["privacy clearance pending"])
+
     def test_missing_evidence_specific_blocker(self):
         self.finding["primary_evidence"] = []
         self.blocked("primary evidence required", refresh=True)
