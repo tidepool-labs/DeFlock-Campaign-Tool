@@ -1374,6 +1374,23 @@ class CurrentSource(Apply):
         self.assertNotIn("Ready for your review", page)
         self.assertEqual(self.lines(), [])
 
+    def test_edit_sits_on_the_letter_once(self):
+        # AGE-3184 one journey (G 12-14: "the email i need to read, which i can edit in place"): Edit draft sits on the
+        # letter itself, before the office's history, and the page offers it once. The believable bug: a second link
+        # left lower down, or the link shown where the letter cannot be edited (a decided letter).
+        page = self.get("/review?id=" + self.pending_id)
+        self.assertEqual(page.count('href="#draft-editor"'), 1)
+        letter = page.split("<h2>Draft letter</h2>", 1)[1].split('id="office-history"', 1)[0]
+        self.assertIn('<a class="draft-editor-link" href="#draft-editor">Edit draft</a>', letter)
+        self.assertLess(page.index('href="#draft-editor"'), page.index('id="draft-editor"'))
+        self.assertIn('<textarea id="body" name="body"', page)
+        aq.reject(self.live, self.pending_id, "operator-1", "Not now")
+        self._refresh()
+        done = self.get("/review?id=" + self.pending_id)
+        self.assertIn("<h2>Draft letter</h2>", done)
+        self.assertNotIn('href="#draft-editor"', done)
+        self.assertEqual(self.lines(), [])
+
     def test_arrival_between_review_and_apply_never_approves(self):
         self._review()
         source = self.source

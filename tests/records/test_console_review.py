@@ -12,7 +12,7 @@ from campaign_tool.records import console_review as review
 from campaign_tool import approval
 from tests.approval_signing import Signer
 
-from campaign_tool.records import admin_panel as ap, approval_queue as aq, mail_preview, mail_send as ms, mail_drafts as md, draft_templates
+from campaign_tool.records import admin_panel as ap, approval_queue as aq, console_snapshot, mail_preview, mail_send as ms, mail_drafts as md, draft_templates
 from tests.records.test_admin_panel import ServerCase, RUN, journal, tree_state
 from tests.records.test_console_copy import banned_words, visible_text
 
@@ -68,6 +68,14 @@ class ReviewTests(ServerCase):
             self.assertIn(marker, page)
         positions = [page.index(marker) for marker in markers]
         self.assertEqual(positions, sorted(positions))
+        # AGE-3184: Edit sits on the letter, once. With no office history to show beside the letter, the one Edit
+        # link stays below it (never zero, never two).
+        self.assertEqual(page.count('href="#draft-editor"'), 1)
+        with mock.patch.object(console_snapshot.LiveSource, "ask_history", return_value=None):
+            bare = self.get()[2]
+        self.assertNotIn('class="ask-pair"', bare)
+        self.assertIn("Agency history is missing", bare)
+        self.assertEqual(bare.count('href="#draft-editor"'), 1)
         shared_form = page[positions[2]:].split('</form>', 1)[0]
         self.assertIn('name="expected_revision"', shared_form)
         self.assertIn('name="csrf_token"', shared_form)

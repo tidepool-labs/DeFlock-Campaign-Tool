@@ -266,7 +266,9 @@ def assessment(data, row):
     return "".join(out) + "</details></section>"
 
 
-def beside(row, data):
+def beside(row, data, edit=""):
+    """The letter beside the office's history. ``edit`` (the page's Edit draft link, when it can be edited) sits on
+    the letter itself, so G reads it and taps Edit in one place (AGE-3184)."""
     if data:
         try:
             key = ledger.custodian(data, row)
@@ -275,7 +277,8 @@ def beside(row, data):
         if key in data["agencies"]:
             return ('<div class="ask-pair"><section><h2>Draft letter</h2>'
                     '<a class="ask-jump" href="#office-history">Read past requests and replies</a>'
-                    '<p class="ask-text">%s</p></section>%s</div>' % (esc(row["body"]), panel(data, key)))
+                    '<p class="ask-text">%s</p>%s</section>%s</div>' % (
+                        esc(row["body"]), "<p>%s</p>" % edit if edit else "", panel(data, key)))
     return '<p class="diag">Agency history is missing. <a href="/asks">Check past requests</a>.</p>'
 
 
