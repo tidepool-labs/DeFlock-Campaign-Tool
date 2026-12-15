@@ -429,6 +429,9 @@ class EditedApprovalCycle(Apply):
         before = self.journal_bytes()
         page = self.get("/review?id=" + self.pending_id)
         self.assertIn("Your edit is saved and still being applied", page)
+        # AGE-3184 (#2372 RETURN rule): this edit is deferred, so the page never promises the next update shows it.
+        self.assertIn("A later records update may use it or turn it down.", page)
+        self.assertNotIn("after the next records update", page)
         self.assertNotIn('id="approval-payload"', page)
         self.assertNotIn('formaction="/approvals/approve"', page)
         self.assertEqual(self.decide("/approvals/approve", id=self.pending_id, signature=old_signature, **old)[0], 409)

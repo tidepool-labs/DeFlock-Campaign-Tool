@@ -11,6 +11,8 @@ from . import ask_gate, ask_ledger, denial_log, denial_reply_check, followup_clo
 READ_ONLY = "This copy of the console is read-only. Decide on the main console."
 # AGE-3184: a saved edit not yet in this copy, in the same words as the refusal ("Your edit is still being applied").
 EDIT_WAITING = "Your edit is saved and still being applied."
+# Never promises what the next records update does: apply may defer an edit with no reason or refuse it.
+LATER = "A later records update may use it or turn it down."
 EDITOR_STYLE = """
 main a.draft-editor-link{display:inline-flex;align-items:center;min-height:44px;padding:.5rem .85rem;
     border-radius:.6rem;background:var(--ink);color:var(--cream);font-weight:650;text-decoration:none}
@@ -721,8 +723,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     revise = row["status"] == "approved" and unsent
     editable = live and unsent and (pending or revise)
     if row.get("edit_pending"):
-        out.append('<p role="status">%s It shows here after the next records update. '
-                   'No approval has been removed.</p>' % EDIT_WAITING)
+        out.append('<p role="status">%s %s No approval has been removed.</p>' % (EDIT_WAITING, LATER))
     if revise or unverified:
         out.append("<p>Saving keeps the original and the earlier approval on record. The changed draft needs a new "
                    "check and a new approval: save, wait for the next records update, then approve it again.</p>")
@@ -865,8 +866,8 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     if decisions and not live:
         out.append('<h2>Approve</h2>%s<p>%s</p>' % (sign_box % (esc(payload.decode("utf-8")), ""), READ_ONLY))
     elif decisions and row.get("edit_pending"):
-        out.append('<h2>Approve</h2><p role="status">%s '
-                   'It shows here after the next records update. Then check it and approve.</p></form>' % EDIT_WAITING)
+        out.append('<h2>Approve</h2><p role="status">%s %s When the new text shows here, check it and '
+                   'approve.</p></form>' % (EDIT_WAITING, LATER))
         if in_queue:
             out.append('<p>Save or discard your edit first. If you already saved it, wait for the next records '
                        'update.</p>')
