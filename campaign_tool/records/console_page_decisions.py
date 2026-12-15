@@ -68,6 +68,12 @@ STYLE = """
 """
 PURPOSE = ("Each decision you made here, newest first, and whether it took effect. A waiting decision is tried at the "
            "next records update.")
+OPEN = 20  # decisions listed open; older ones sit under one closed "Show N older decisions"
+# A refused decision no longer needs G once a newer decision that does the same thing to the same item took effect
+# (G decided again). An edit and approve also carries out an edit or an approval. Any other later decision does not.
+SATISFIED_BY = {"edit": ("edit", "edit_click_approve"),
+                "approve": ("approve", "phone_approve", "edit_click_approve"),
+                "phone_approve": ("approve", "phone_approve", "edit_click_approve")}
 
 
 def _timestamp(value):
@@ -162,12 +168,15 @@ def _line(local, what, item, status, technical):
 
 def _task(lines, evidence):
     """The one box: refused decisions first (one button to the first one), else what is waiting or not known.
-    "All done" only when every decision took effect."""
-    refused = [line for line in lines if line[2].startswith("Refused")]
+    "All done" only when every decision took effect. A refusal G later made again, and which then took effect
+    (line[4] true, see SATISFIED_BY), no longer needs G: the live page called 9 refusals "Needs you" when a later
+    edit and approval of the same draft was already Done (AGE-3184 census 12-15)."""
+    refused = [line for line in lines if line[2].startswith("Refused") and not (len(line) > 4 and line[4])]
+    settled = sum(1 for line in lines if line[2].startswith("Refused") and len(line) > 4 and line[4])
     waiting = sum(1 for line in lines if line[2] in (WAITING, REFUSALS["DEFERRED"]))
     unknown = sum(1 for line in lines if line[2] == UNAVAILABLE)
     if refused:
-        what, link, status, kind = refused[0]  # newest first
+        what, link, status, kind = refused[0][:4]  # newest first
         why = status.partition(". ")[2]
         text = ("%s: not applied. %s" % (what, why) if len(refused) == 1 else
                 "%d decisions were not applied. The newest: %s. %s" % (len(refused), what, why))
@@ -187,6 +196,10 @@ def _task(lines, evidence):
             text.append("We cannot tell yet what happened to %s." % (
                 "1 decision" if unknown == 1 else "%d decisions" % unknown))
         return '<section class="task"><h2>Waiting</h2><p>%s</p></section>' % esc(" ".join(text))
+    if settled:
+        return ('<section class="task"><h2>All done</h2><p>Nothing needs you. %s not applied, but you made it again '
+                'later and that took effect.</p></section>' % ("1 decision was" if settled == 1 else
+                                                               "%d decisions were" % settled))
     return '<section class="task"><h2>All done</h2><p>Every decision you made here has taken effect.</p></section>'
 
 
@@ -215,10 +228,10 @@ def serve(handler):
                                "Outcomes unavailable. No export is available for this request."))
     try:
         records = []
-        for entry in console_journal.read(directory):
+        for position, entry in enumerate(console_journal.read(directory)):  # oldest first: the append order
             if entry["source_project_id"] == pin.source_project_id:
                 at = _timestamp(entry.get("at"))
-                records.append((at, entry["entry_id"], at.astimezone(PACIFIC), entry))
+                records.append((at, position, entry["entry_id"], at.astimezone(PACIFIC), entry))
         records.sort(key=lambda record: record[:2], reverse=True)
     except (OSError, ValueError, KeyError, OverflowError, console_journal.JournalError, console_snapshot.SnapshotError):
         return send(503, _page('<section class="task"><h2>Not available</h2><p>Your recorded decisions could not be '
@@ -233,13 +246,26 @@ def serve(handler):
     if not records:
         return send(200, _page('<section class="task"><h2>Nothing yet</h2><p>You have not made any decisions here yet.'
                                '</p></section>', technical))
-    lines, html = [], []
-    for at, ident, local, entry in records:
+    lines, html, done = [], [], {}
+    for at, _, ident, local, entry in records:
+        # newest first: `done` holds (item, action) -> the latest time a decision carried it out. Only a decision
+        # recorded at a later second settles a refusal: times are kept to the second, so a tie proves nothing.
         what, item, link, detail, kind = _item(entry)
         status = _status(at, cutoff, ident, evidence)
         if status == APPLIED and entry.get("kind") == console_journal.MODEL_LINK_KIND and entry["value"] == "LINK":
             what, status = MATCHED, "Matched automatically"
-        lines.append((what, link, status, kind))
+        target = entry.get("target_id") if isinstance(entry.get("target_id"), str) and entry.get("target_id") else None
+        action = entry.get("action") if isinstance(entry.get("action"), str) else ""
+        redone = target is not None and any(done.get((target, a), at) > at
+                                            for a in SATISFIED_BY.get(action, (action,)))
+        lines.append((what, link, status, kind, status.startswith("Refused") and redone))
+        if status == APPLIED and target is not None:
+            done[(target, action)] = max(at, done.get((target, action), at))
         html.append(_line(local, what, item, status, detail))
-    return send(200, _page(_task(lines, evidence) + '<ol class="decisions" role="list" aria-label="Decisions">%s</ol>'
-                           % "".join(html), technical))
+    listed = '<ol class="decisions" role="list" aria-label="Decisions">%s</ol>' % "".join(html[:OPEN])
+    if len(html) > OPEN:  # the live page listed 158 decisions open (AGE-3184 census 12-15): older ones wait folded
+        rest = len(html) - OPEN
+        listed += ('<details class="decisions-more"><summary>Show %d older decision%s</summary><ol class="decisions" '
+                   'role="list" aria-label="Older decisions">%s</ol></details>' % (
+                       rest, "" if rest == 1 else "s", "".join(html[OPEN:])))
+    return send(200, _page(_task(lines, evidence) + listed, technical))
