@@ -559,6 +559,34 @@ def render_overview(overdue, waiting=None):
     return "".join(out + ['</section>'])
 
 
+def _status_line(decisions, week, overdue, waiting):
+    """Home's first line in words (AGE-3184 live census 12-15: "0 due in the next 7 days", "unknown need your
+    decision", "7 waiting on agencies (7 past due)"). A count that could not be read is never a number or "nothing"."""
+    if decisions == "unknown":
+        first = "We cannot tell what needs your decision"
+    elif decisions == "0":
+        first = "Nothing needs your decision"
+    else:
+        first = "%s need%s your decision" % (decisions, "s" if decisions == "1" else "")
+    if week == "unknown":
+        second = "cannot tell what is due in the next 7 days"
+    elif week == "0":
+        second = "nothing due in the next 7 days"
+    else:
+        second = "%s due in the next 7 days" % week
+    if overdue is None:
+        third = "cannot tell what is waiting on agencies"
+    elif not waiting:
+        third = "nothing waiting on agencies"
+    elif not overdue:
+        third = "%d waiting on agencies, none past due" % waiting
+    elif overdue == waiting:
+        third = "%d waiting on agencies, %spast due" % (waiting, "all " if waiting > 1 else "")
+    else:
+        third = "%d waiting on agencies (%d past due)" % (waiting, overdue)
+    return " · ".join((first, second, third))
+
+
 def _requests(count):
     return "%d request%s" % (count, "" if count == 1 else "s")
 
@@ -590,16 +618,14 @@ def render_home(model, token):
     waiting = model["waiting"]
     overdue = (sum(bool(r["overdue"]) for r in waiting["rows"])
                if waiting["state"] == "ok" and "received" not in missing else None)
-    waiting_count = ("%d waiting on agencies (%d past due)" % (len(waiting["rows"]), overdue)
-                     if overdue is not None else "waiting on agencies: unknown")
     out = ["<h1>Home</h1>"]
     if missing:
         out.append(console_layout.sources_banner(console_layout.plain(missing)))
     if model.get("approval_anchor_pinned", True) and model.get("approval_anchor") == approval_anchor_status.UNAVAILABLE:
         # Only a state that changes what G should expect is said up here; More detail > System always says it.
         out.append('<p role="status" class="approval-wait">%s</p>' % esc(approval_words(model)))
-    out += ['<p role="status">%s need%s your decision · %s due in the next 7 days · %s</p>' % (
-                decision_count, "s" if decision_count == "1" else "", week_count, waiting_count)
+    out += ['<p role="status">%s</p>' % esc(_status_line(decision_count, week_count, overdue,
+                                                         len(waiting["rows"]) if overdue is not None else 0))
            + ('<p role="status" class="diag">%d open request%s no usable due date, so the 7-day count may be low.</p>' % (
               no_clock, " has" if no_clock == 1 else "s have") if no_clock else ""),
            '<section id="decide"><h2>Needs you</h2>']

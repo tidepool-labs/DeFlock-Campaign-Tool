@@ -99,7 +99,7 @@ class HomeNeverReadsAllClear(unittest.TestCase):
             project.chmod(0o700)
             page = home.render_home(home.load(project, RUN, now=NOW), "")
         self.assertIn("Some information could not be loaded", page)
-        self.assertIn("unknown due in the next 7 days", page)
+        self.assertIn("cannot tell what is due in the next 7 days", page)
         self.assertIn("Next 7 days: not known", page)
         for all_clear in ("Nothing due in the next 7 days", "No requests waiting on agencies", "No agency events recorded"):
             self.assertNotIn(all_clear, page)
