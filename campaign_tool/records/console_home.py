@@ -513,7 +513,8 @@ def render_home(model, token):
     today = model["now"].date()
     queue = model["queue"]
     approvals = console_page_approve.pending(queue.get("rows", []), model, today) if queue["state"] == "ok" else []
-    blocked = console_page_approve.held_note(queue.get("rows", []), approvals) if queue["state"] == "ok" else ""
+    blocked = console_page_approve.held_note(queue.get("rows", []), approvals, queue.get("held_mail"),
+                                             model.get("mail_offices")) if queue["state"] == "ok" else ""
     approval_order = {row['id']: i for i, row in enumerate(approvals)}
     # S7a carries line metadata only, not a reviewed escalation. Never infer a
     # human decision from a legacy candidate, actor, or pending status.

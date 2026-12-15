@@ -35,7 +35,10 @@ class PhoneTap(Apply):
         self.assertIn("Save edit", page)
         self.get("/approve?id=" + self.pending_id, 404)
         queue = self.get("/approve")
-        self.assertIn("/drafts?state=pending", queue)
+        # AGE-4824: the held letter is named with its reason and its own link, not a link to every undecided draft.
+        self.assertIn('<a href="/review?id=%s">' % self.pending_id, queue)
+        self.assertIn("We could not check this letter against past messages", queue)
+        self.assertNotIn("/drafts?state=pending", queue)
         self.assertNotIn("All caught up", queue)
         for page in (page, queue):
             for control in ('id="approval-payload"', 'id="phone-approval"', 'formaction="/approvals/approve"'):

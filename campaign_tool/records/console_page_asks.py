@@ -198,6 +198,21 @@ def hold_reason(data, row):
     return CHECK["HOLD"], "We could not check this letter against past messages, so it cannot be approved yet."
 
 
+def why_held(data, row):
+    """One plain sentence: why this pending letter is not offered for approval (the first thing the card would say)."""
+    try:
+        result = ask_gate.result(data, row)
+    except ledger.ERRORS:
+        return hold_reason(data, row)[1]
+    if result["verdict"] == "HOLD" and "agency" not in result:
+        return hold_reason(data, row)[1]
+    if result["gaps"]:
+        return result["gaps"][0]
+    if result["verdict"] == "FIX":
+        return "The letter needs changes. Open it to see what to fix."
+    return "The letter check has not cleared it yet. Open it to see why."
+
+
 def assessment(data, row):
     result = ask_gate.result(data, row)
     heading, gaps = CHECK.get(result["verdict"], "Draft on hold"), result["gaps"]

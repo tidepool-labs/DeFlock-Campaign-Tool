@@ -116,6 +116,32 @@ class ApproveQueue(ServerCase):
         self.assertIn('/approve?done=%s' % edited['id'], queue_return_link(edited))
         self.assertEqual(queue_return_link(saved_edit), '')
 
+    def test_held_letters_are_listed_by_office_with_their_reason(self):
+        # AGE-4824 (persona runs 12-14): "See the drafts not decided" opened every undecided draft (42 live), not the
+        # letters on hold, and nothing said why each waits. With reasons known, each held letter is named with its
+        # one plain reason and a link to it; a missing reason never yields a partial list.
+        from campaign_tool.records import console_page_approve as cpa
+        from tests.records.test_console_copy import banned_words
+        base = self.draft_row | {'kind': 'reminder-no-response', 'status': 'pending'}
+        first, second = base | {'id': 'a' * 64, 'agency_id': 'alpha-pd'}, base | {'id': 'b' * 64, 'agency_id': 'beta-so'}
+        ready = base | {'id': 'c' * 64}
+        held = {first['id']: 'We could not read the independent check of this letter, so it cannot be approved yet.',
+                second['id']: 'The letter needs changes. Open it to see what to fix.'}
+        offices = {second['id']: ('beta-so', 'Beta Sheriff')}
+        for rows in ([first, second, ready], [ready, second, first]):
+            with self.subTest(first=rows[0]['id'][0]):
+                note = cpa.held_note(rows, [ready], held, offices)
+                self.assertIn('2 drafts are on hold, so not shown here.', note)
+                self.assertIn('<li><a href="/review?id=%s">Alpha pd</a>: %s</li>' % (first['id'], held[first['id']]), note)
+                self.assertIn('<li><a href="/review?id=%s">Beta Sheriff</a>: %s</li>' % (second['id'], held[second['id']]),
+                              note)
+                self.assertNotIn(ready['id'], note)
+                self.assertNotIn('/drafts?state=pending', note)
+                self.assertEqual(banned_words(note), [])
+        partial = cpa.held_note([first, second, ready], [ready], {first['id']: held[first['id']]}, offices)
+        self.assertIn('/drafts?state=pending', partial)
+        self.assertNotIn('<li>', partial)
+
     def test_empty_unknown_and_receipt_are_distinct(self):
         from campaign_tool.records.console_page_approve import receipt
         row = self.draft_row | {'status': 'approved', 'revision': 3}
