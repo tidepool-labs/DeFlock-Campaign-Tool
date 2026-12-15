@@ -1,4 +1,5 @@
 """The approval tab is not a second signing or delivery workflow."""
+from datetime import date
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq
@@ -92,6 +93,28 @@ class ApproveQueue(ServerCase):
                 self.assertNotIn('R-1', visible_text(text))
         with mock.patch.object(aq, 'load_queue', return_value=[]):
             self.assertIn('All caught up. No letters wait for your approval.', self.get('/approve')[2])
+
+    def test_edit_and_approve_reads_as_an_approval_never_as_on_hold(self):
+        # Live 12-14 (AGE-4824): G pressed Edit and approve on two letters. Until the next records update used his
+        # choice, /approve counted both among "drafts on hold" and Draft history offered no way on. A saved
+        # Edit and approve is G's approval, like Approve: counted once, never re-offered, never "on hold".
+        from campaign_tool.records import console_page_approve as cpa
+        from campaign_tool.records.console_review import queue_return_link
+        base = self.draft_row | {'kind': 'reminder-no-response', 'status': 'pending'}
+        held = base | {'id': 'a' * 64}
+        edited = base | {'id': 'b' * 64, 'pending_apply': 'pending apply: edit_click_approve'}
+        saved_edit = base | {'id': 'c' * 64, 'pending_apply': 'pending apply: edit'}
+        rows = [held, edited, saved_edit]
+        self.assertIn('2 drafts are on hold', cpa.held_note(rows, []))  # the held letter and the plain saved edit
+        self.assertEqual(cpa.held_note([edited], []), '')
+        model = {'ready_mail': {row['id'] for row in rows}, 'timeline': {}}
+        today = date(2026, 12, 14)
+        self.assertEqual([row['id'] for row in cpa.pending(rows, model, today)], [held['id'], saved_edit['id']])
+        source = mock.Mock()
+        self.assertEqual(cpa.receipt(source, edited), cpa.receipt(source, base | {'pending_apply': 'pending apply: approve'}))
+        self.assertEqual(cpa.receipt(source, saved_edit), 'This letter is not approved yet.')
+        self.assertIn('/approve?done=%s' % edited['id'], queue_return_link(edited))
+        self.assertEqual(queue_return_link(saved_edit), '')
 
     def test_empty_unknown_and_receipt_are_distinct(self):
         from campaign_tool.records.console_page_approve import receipt
