@@ -149,6 +149,11 @@ def panel(data, key):
             "Not known" if vendors[0]["vendor"] == "unknown" else " · ".join(v["name"] for v in vendors)))
     if asks and messages:
         out.append('<br><a href="#past-messages">%s</a>' % esc(_messages_link(messages)))
+    if not asks and not messages:
+        # AGE-3184 live census 12-15: a first letter's office read "Questions we asked · 0", "No numbered questions in
+        # the available history.", "Messages · 0", "No messages in the available history.": one fact, said once.
+        out.append("<p>No earlier questions or messages for this office.</p>")
+        return "".join(out + _open_questions(data, key)) + "</section>"
     out.append("<h3>Questions we asked · %d</h3>" % len(asks))
     if not asks:
         out.append("<p>No numbered questions in the available history.</p>")
@@ -172,8 +177,13 @@ def panel(data, key):
         items.append('<details><summary>%s · %s</summary><p>%s</p>%s</details>' % (
             esc(_day(msg["date"])), esc(label), esc(msg["text"]), _refs("Request %s · %s" % (msg["request"], msg["cite"]))))
     out.append(_newest(items, "messages"))
+    return "".join(out + _open_questions(data, key)) + "</section>"
+
+
+def _open_questions(data, key):
     # Open questions repeat the letter's own items on Approve, so they sit folded with a count; " · internal only" is
     # gone (the page is private already; AGE-3184 live census 12-15).
+    out = []
     for group, label in (("questions", "Open questions"), ("holds", "Questions on hold")):
         questions = data.get("strategy", {}).get(group, {}).get(key, {})
         if not questions:
@@ -185,7 +195,7 @@ def panel(data, key):
                 if name in claim["questions"]:
                     out.append(_claim(ref, claim))
         out.append("</details>")
-    return "".join(out) + "</section>"
+    return out
 
 
 def hold_reason(data, row):
@@ -321,12 +331,12 @@ def beside(row, data, edit="", check=""):
             # messages needed a second jump. It now names what it opens, with the count.
             messages, asks = data["agencies"][key]["messages"], data["agencies"][key]["asks"]
             jump = (('#past-messages', _messages_link(messages)) if messages
-                    else ('#office-history', "Past questions (%d)" % len(asks)))
-            return ('<div class="ask-pair"><section><h2>Draft letter</h2>'
-                    '<a class="ask-jump" href="%s">%s</a>'
+                    else ('#office-history', "Past questions (%d)" % len(asks)) if asks else None)
+            # AGE-3184 live census 12-15: a first letter offered "Past questions (0)", a link to nothing.
+            return ('<div class="ask-pair"><section><h2>Draft letter</h2>%s'
                     '<p class="ask-text">%s</p>%s%s</section>%s</div>' % (
-                        jump[0], esc(jump[1]), esc(row["body"]), "<p>%s</p>" % edit if edit else "", check,
-                        panel(data, key)))
+                        '<a class="ask-jump" href="%s">%s</a>' % (jump[0], esc(jump[1])) if jump else "",
+                        esc(row["body"]), "<p>%s</p>" % edit if edit else "", check, panel(data, key)))
     return '<p class="diag">Agency history is missing. <a href="/asks">Check past requests</a>.</p>' + check
 
 

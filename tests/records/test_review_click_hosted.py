@@ -48,6 +48,14 @@ class HostedClickTests(home.HostedDecisions):
         self.assertIn('<p>Approving is for your mail Drafts only. Nothing is sent. The Approve page then says whether '
                       'it got there.</p></form>', page[2])
         self.assertNotIn('puts it in your Drafts', page[2])
+        # AGE-3184 live census 12-15: this synthetic letter is a first letter to its office (no messages on record,
+        # no request on the timeline). The page says so once, in the draft check, with no past-due guess, no
+        # "Past questions (0)" link and no empty history lists.
+        self.assertIn('First contact', page[2])
+        self.assertIn('<p>No earlier questions or messages for this office.</p>', page[2])
+        for empty in ('We cannot tell if it is past due', 'This letter is about our request', 'Past questions (0)',
+                      'Questions we asked · 0', 'Messages · 0'):
+            self.assertNotIn(empty, page[2])
         for old_words in ('Approve reviewed draft', 'request a new review', 'Drafts placement'):
             self.assertNotIn(old_words, page[2])
         self.assertEqual(self.public('POST', route, None, **fields)[0], 403)
