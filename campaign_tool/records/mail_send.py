@@ -68,7 +68,13 @@ SEND_WORDS = {
     "audit_log_unwritable": "We could not write the record of this send.",
     "approval_refused": "Your signature does not match the words to sign.",
     "send_failed": "The send failed. Nothing was delivered.",
-    "delivery_unknown": "We cannot tell if it went out. Check your Sent mail before you try again.",
+    # The mail server may have taken it even when the send broke off, and our sends leave no copy in Sent mail, so
+    # an empty Sent folder proves nothing. The outbox keeps the request locked until it is marked by hand.
+    "delivery_unknown": "We cannot tell if it went out. Do not send it again. Sending stays stopped for this "
+                        "request until someone checks what happened and marks it sent or not sent.",
+    "outbox_ambiguous_send_unresolved": "An earlier email for this request may or may not have gone out. "
+                                        "Sending stays stopped for this request until someone checks what "
+                                        "happened and marks it sent or not sent.",
     "already_sent": "It was already sent. Nothing new was sent.",
 }
 SIGN_HOW = "ssh-keygen -Y sign -n deflock-approval"
@@ -557,9 +563,10 @@ def send_cell(model, d, live):
     if last and last["state"] == "sent":
         return "<dt>Send</dt><dd>Sent %s (message id <code>%s</code>)</dd>" % (esc(last["at"]), esc(last.get("message_id") or ""))
     if last and last["state"] == "unknown":
-        return "<dt>Send</dt><dd>Delivery unknown: reconcile in the outbox before any retry.</dd>"
+        return "<dt>Send</dt><dd>%s</dd>" % esc(SEND_WORDS["delivery_unknown"])
     if last and last["state"] == "attempt":
-        return "<dt>Send</dt><dd>Attempt recorded but no outcome: check the outbox before any retry.</dd>"
+        return ("<dt>Send</dt><dd>We started to send it but have no result. Do not send it again until someone "
+                "checks what happened.</dd>")
     note = ("Send refused: %s" % esc(last["code"])) if last and last["state"] in ("refused", "failed") else ""
     if not live:
         return "<dt>Send</dt><dd>%s</dd>" % note if note else ""
@@ -639,7 +646,7 @@ def render_result(result):
     body = '<p role="status">%s</p>%s' % (esc(text), _tech([("Result", state), ("Reason code", code),
                                                            ("Message id", result.get("message_id"))]))
     return _page("Email sent" if state == "sent" else "Email not sent" if state in ("refused", "failed")
-                 else "Check your Sent mail", body)
+                 else "We cannot tell if it was sent", body)
 
 
 # ---- command line ----------------------------------------------------------------------------

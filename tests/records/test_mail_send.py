@@ -339,6 +339,27 @@ class SendTests(SendBase):
         self.assertEqual((again["state"], again["code"]), ("unknown", "delivery_unknown"))
         self.assertEqual(drop.connections, 1)
 
+    def test_an_unknown_delivery_says_do_not_send_again_until_it_is_checked(self):
+        # AGE-3184 RETURN at 40d2b9b9: the mail server may have taken it although the send broke off, and our sends
+        # leave no copy in Sent mail, so "check your Sent mail before you try again" sent G to a check that proves
+        # nothing. The page must say not to send again and that sending stays stopped until someone checks it.
+        drop = SmtpStub(drop=True)
+        for result in (self.click(smtp=drop), self.click(smtp=drop)):  # the first try, then the refused second one
+            self.assertEqual((result["state"], result["code"]), ("unknown", "delivery_unknown"))
+            page = ms.render_result(result)
+            shown = " ".join(visible_text(page).split())
+            self.assertIn("We cannot tell if it went out. Do not send it again.", shown)
+            self.assertIn("Sending stays stopped for this request until someone checks what happened and marks it "
+                          "sent or not sent.", shown)
+            self.assertNotIn("Sent mail", shown)
+            self.assertNotIn("try again", shown)
+            self.assertNotIn('<button', page)
+        self.assertEqual(drop.connections, 1)
+        self.assertEqual([r["state"] for r in self.outbox_rows()], ["sending"])
+        other = ms.send_words("outbox_ambiguous_send_unresolved")  # another send for the same request is unresolved
+        self.assertIn("may or may not have gone out", other)
+        self.assertIn("Sending stays stopped for this request", other)
+
     def test_recipient_outside_the_thread_needs_typed_confirmation(self):
         other = self.second_draft()  # no thread: the draft has no To
         self.assertEqual(self.click(other, sign=False, signature="x", fingerprint="f")["code"], "fingerprint_stale")
@@ -443,7 +464,7 @@ class PlainPages(SendBase):
         self.assertIn(result["message_id"].strip("<>"), page)
         again = ms.render_result(self.click())
         self.assertIn("It was already sent. Nothing new was sent.", self.visible(again))
-        for state, words in (("unknown", "We cannot tell if it went out. Check your Sent mail before you try again."),
+        for state, words in (("unknown", "We cannot tell if it went out. Do not send it again."),
                              ("failed", "The send failed. Nothing was delivered.")):
             page = ms.render_result({"state": state, "code": "delivery_unknown" if state == "unknown" else "send_failed"})
             self.assertIn(words, self.visible(page))
