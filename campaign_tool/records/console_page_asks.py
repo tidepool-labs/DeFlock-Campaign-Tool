@@ -144,7 +144,7 @@ def panel(data, key):
         # The request and filing references are codes; they sit in a closed box for checking (AGE-3184).
         out.append('<details><summary><strong>Item %s</strong> · %s<br><small>%s</small></summary>%s<p>%s</p>%s'
                    '</details>' % (esc(ask["number"]), esc(STATUS.get(ask["status"], "Outcome unknown")),
-                                   esc(ask["date"]), "<p>%s.</p>" % esc(source) if source else "", esc(ask["text"]),
+                                   esc(_day(ask["date"])), "<p>%s.</p>" % esc(source) if source else "", esc(ask["text"]),
                                    _refs("Request %s · %s" % (ask["request"], refs))))
     out.append('<h3 id="past-messages">Messages · %d</h3>' % len(messages))
     if not messages:
@@ -152,7 +152,7 @@ def panel(data, key):
     for msg in reversed(messages):
         label = sources.get(msg["cite"], "Sent" if msg["type"] == "sent context" else msg["type"].capitalize())
         out.append('<details><summary>%s · %s</summary><p>%s</p>%s</details>' % (
-            esc(msg["date"]), esc(label), esc(msg["text"]), _refs("Request %s · %s" % (msg["request"], msg["cite"]))))
+            esc(_day(msg["date"])), esc(label), esc(msg["text"]), _refs("Request %s · %s" % (msg["request"], msg["cite"]))))
     for group, label in (("questions", "Open questions"), ("holds", "Questions on hold")):
         questions = data.get("strategy", {}).get(group, {}).get(key, {})
         if not questions:

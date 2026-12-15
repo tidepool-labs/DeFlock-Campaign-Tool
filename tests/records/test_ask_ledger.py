@@ -3,6 +3,7 @@ import csv
 import hashlib
 import json
 import os
+import re
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -193,6 +194,20 @@ class Ledger(unittest.TestCase):
         path = dest / console_export.MODEL_DIR / ledger.MODEL
         path.write_bytes(path.read_bytes() + b" ")
         self.assertIsNone(console_snapshot.SnapshotSource(pin).ask_history())
+
+    def test_history_dates_read_as_words(self):
+        # AGE-3184 live census 12-15 (GET only): each question and message in an office's history showed its date as
+        # 2026-10-06. Both now read "Oct 6, 2026", like the letter's own items.
+        from campaign_tool.records.console_page_asks import _date_words, panel
+        data = ledger.load(self.project)
+        city = data["agencies"]["city"]
+        page = panel(data, "city")
+        summaries = "".join(part.split("</summary>")[0] for part in page.split("<summary>")[1:])
+        dated = city["asks"] + city["messages"]
+        self.assertTrue(dated)
+        for item in dated:
+            self.assertIn(_date_words(item["date"]), summaries)
+        self.assertIsNone(re.search(r"\d{4}-\d{2}-\d{2}", summaries), summaries)
 
     def test_phone_link_on_the_letter_names_what_it_opens(self):
         # AGE-4824 persona run: "Read past requests and replies" landed on the questions and the messages needed a
