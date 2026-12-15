@@ -227,6 +227,9 @@ PURPOSE = ("How each agency's records compare with the law and with the agency's
 # "gap" stays the word: a documented difference from the rule, never a violation (see the disclaimer).
 STATUS_WORDS = {"meets": "Matches", "gap": "Gap found", "unknown": "Not known"}
 FILTER_WORDS = (("gap", "Gaps"), ("meets", "Matches"), ("unknown", "Not known"))
+# What a filtered agency with no such check says ("No not known for this agency" read as nonsense, AGE-3184).
+NONE_SHOWN = {"gap": "No gaps for this agency.", "meets": "No matches for this agency.",
+              "unknown": "Every check for this agency could be made."}
 ORDER = {"gap": 0, "unknown": 1, "meets": 2}  # what G acts on first
 STYLE = """
 .cmp-agencies{list-style:none;padding:0;margin:.5rem 0 1rem}.cmp-agencies li{margin:.35rem 0}.nw{white-space:nowrap}
@@ -234,6 +237,7 @@ STYLE = """
 main .filters a{padding:0 .9rem;border:1px solid var(--line);border-radius:999px;text-decoration:none;background:var(--card)}
 main .filters a[aria-current]{background:var(--mint);border-color:#7cc3b5;font-weight:700}
 .cmp-row{border-top:1px solid var(--line)}.cmp-row>summary{padding:.65rem 0}.cmp-row p{margin:.4rem 0}
+.cmp-unknown{border-top:1px solid var(--line)}.cmp-unknown>summary{padding:.65rem 0}.cmp-unknown .cmp-row{margin-left:1rem}
 .st-gap{color:#8a1c00}.tech{font-size:.9rem;color:var(--muted)}
 """
 
@@ -275,6 +279,17 @@ def _row(r):
                 _observed(r.get("observed")), evidence, esc(r["status"]),
                 esc(reason_text(r["reason"])),
                 "<p>Request reference %s</p>" % esc(r["request_id"]) if r.get("request_id") else ""))
+
+
+def _rows(rows, status):
+    """An agency's checks. In the All view the not-known ones sit under one closed line: the live census of 12-15 listed
+    212 "Not known" rows open when nothing could be checked yet (AGE-3184). Picking "Not known" shows them open."""
+    unknown = [r for r in rows if r["status"] == "unknown"] if status is None else []
+    if not unknown:
+        return "".join(map(_row, rows))
+    return "".join(_row(r) for r in rows if r["status"] != "unknown") + (
+        '<details class="cmp-unknown"><summary>%d check%s not known yet</summary>%s</details>' % (
+            len(unknown), "" if len(unknown) == 1 else "s", "".join(map(_row, unknown))))
 
 
 def _href(agency=None, status=None):
@@ -348,8 +363,7 @@ def render(loaded, agency=None, status=None, names=None):
                       key=lambda r: ORDER[r["status"]])
         out.append('<section class="task-list" aria-label="%s"><h2>%s</h2>' % (esc(agency_name(a, names)),
                                                                                   esc(agency_name(a, names))))
-        out.append("".join(map(_row, rows)) if rows else "<p>No %s for this agency.</p>" % esc(
-            dict(FILTER_WORDS)[status].lower()))
+        out.append(_rows(rows, status) if rows else "<p>%s</p>" % esc(NONE_SHOWN.get(status, "No checks for this agency.")))
         out.append("</section>")
     out.append(console_layout.run_details(
         "<p>%s</p><p>Input: %s</p><p>Missing inventory tables: %s. As of %s.</p>" % (
