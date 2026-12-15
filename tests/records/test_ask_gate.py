@@ -1347,6 +1347,12 @@ class CurrentSource(Apply):
         page = self.get("/review?id=" + old["id"])
         for phrase in ("Draft on hold", "Draft check · HOLD", "A later letter replaced this draft", "INBOX:8"):
             self.assertIn(phrase, page)
+        # AGE-4824: the status line never says "Waiting for you." over a held letter; it says it cannot be approved yet.
+        status = page.split('<p role="status">', 1)[1].split("</p>", 1)[0]
+        self.assertTrue(status.startswith("Not ready to approve yet. The reason is just below."), status)
+        self.assertNotIn("Waiting for you.", page)
+        ready = self.get("/review?id=" + other["id"])
+        self.assertIn('<p role="status">Waiting for you.', ready)
         self.assertNotIn("Ready for your review", page)
         self.assertNotIn('id="approval-payload"', page)
         self.assertEqual(self.decide("/approvals/approve", id=old["id"], signature="unused")[0], 409)
