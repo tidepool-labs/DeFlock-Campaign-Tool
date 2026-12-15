@@ -410,8 +410,12 @@ def _count(n, one, many=None):
     return "%d %s" % (n, one if n == 1 else (many or one + "s"))
 
 
-def _name(agency):
-    return "Not linked to an office" if agency is None else (console_layout.words(agency) or agency)
+def _name(agency, names=None):
+    """The office as G knows it: its name from the fact sheets (names), else its key read as words."""
+    if agency is None:
+        return "Not linked to an office"
+    from .console_page_facts import agency_name  # imported here: console_page_facts reaches console_export
+    return agency_name(agency, names)
 
 
 def _requests(v):
@@ -509,10 +513,11 @@ def _lead(p, proposal_ids):
     return "<li%s>%s</li>" % (anchor, " ".join(part for part in parts if part))
 
 
-def render_agency(v, *, proposal_ids=frozenset(), opened=False, request_numbers=None):
+def render_agency(v, *, proposal_ids=frozenset(), opened=False, request_numbers=None, names=None):
     """One office as a folded block: a one-line summary, then documents, download links, answers and leads.
-    request_numbers: agency_page_numbers(); None means the Agency page's numbering is not known."""
-    name = _name(v["agency_id"])
+    request_numbers: agency_page_numbers(); None means the Agency page's numbering is not known.
+    names: console_page_facts.agency_names(), the offices' own names; None or {} keeps the key read as words."""
+    name = _name(v["agency_id"], names)
     numbers = _office_numbers(v, request_numbers)
     counts = [_count(len(v["items"]), "document")]
     if v["findings"]:
@@ -561,7 +566,7 @@ def _task(views, received_ok=True):
             % (esc(_count(check, "scanned document")), esc(text)))
 
 
-def render(model, now, agency=..., *, detail_links=False, request_numbers=None):
+def render(model, now, agency=..., *, detail_links=False, request_numbers=None, names=None):
     """agency=... means all agencies (plus unlinked material); a string or None selects one.
     request_numbers: agency_page_numbers(), so each request reads as the Agency page numbers it."""
     chosen = (agencies(model) + [None]) if agency is ... else [agency]
@@ -576,8 +581,8 @@ def render(model, now, agency=..., *, detail_links=False, request_numbers=None):
     # Material linked to no office shows only when there is some; one office opens on its own.
     shown = [v for v in views if v["agency_id"] is not None or v["items"] or v["release_links"] or v["findings"]
              or v["dispositions"]]
-    body = [render_agency(v, proposal_ids=proposal_ids, opened=len(shown) == 1, request_numbers=request_numbers)
-            for v in shown]
+    body = [render_agency(v, proposal_ids=proposal_ids, opened=len(shown) == 1, request_numbers=request_numbers,
+                          names=names) for v in shown]
     head = [console_layout.start("Documents and findings", "Documents", task=True, page_style=STYLE),
             "<h1>Documents and findings</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE),
             _task(views, received_ok=model["received"]["state"] == "ok")]
@@ -608,8 +613,10 @@ def serve(handler):
     if agency is not ... and _key(model, agency) not in agencies(model):
         handler._fail(404, "Unknown agency")
         return True
+    from .console_page_facts import agency_names
     handler._send(200, render(model, datetime.now(timezone.utc), agency, detail_links=True,
-                              request_numbers=agency_page_numbers(options["project"], options["run_id"])))
+                              request_numbers=agency_page_numbers(options["project"], options["run_id"]),
+                              names=agency_names(options["project"], options["run_id"])))
     return True
 
 

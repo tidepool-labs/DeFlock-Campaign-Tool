@@ -309,7 +309,10 @@ def _task(every, shown, agency, status, facts_missing=False):
             'uses it.</p>%s</section>' % (gaps, "" if gaps == 1 else "s", places, "y" if places == 1 else "ies", button))
 
 
-def render(loaded, agency=None, status=None):
+def render(loaded, agency=None, status=None, names=None):
+    """names: console_page_facts.agency_names(), so each agency reads by its own name; None or {} keeps the key
+    read as words (the agency key itself stays in the filter links)."""
+    from .console_page_facts import agency_name  # imported here: console_page_facts reaches console_export
     out = [console_layout.start("Policy comparison", NAV[0], task=True, page_style=STYLE), "<h1>Policy comparison</h1>",
            '<p class="purpose">%s</p>' % esc(PURPOSE)]
     if loaded["state"] != "ok":
@@ -334,7 +337,7 @@ def render(loaded, agency=None, status=None):
         out.append('<p role="status">Some lists of agencies or requests were missing, so this may not cover everyone.</p>')
     if every:
         out.append('<ul class="cmp-agencies">%s</ul>' % "".join(
-            '<li><a href="%s">%s</a>: %s</li>' % (esc(_href(a, status)), esc(console_layout.words(a) or a), _tally(every[a]))
+            '<li><a href="%s">%s</a>: %s</li>' % (esc(_href(a, status)), esc(agency_name(a, names)), _tally(every[a]))
             for a in shown))
         current = ' aria-current="true"'
         out.append('<nav class="filters" aria-label="Show only">%s<a href="%s"%s>All</a></nav>' % (
@@ -343,7 +346,8 @@ def render(loaded, agency=None, status=None):
     for a in shown:
         rows = sorted((r for r in doc["rows"] if r["agency_id"] == a and status in (None, r["status"])),
                       key=lambda r: ORDER[r["status"]])
-        out.append('<section class="task-list" aria-label="%s"><h2>%s</h2>' % (esc(a), esc(console_layout.words(a) or a)))
+        out.append('<section class="task-list" aria-label="%s"><h2>%s</h2>' % (esc(agency_name(a, names)),
+                                                                                  esc(agency_name(a, names))))
         out.append("".join(map(_row, rows)) if rows else "<p>No %s for this agency.</p>" % esc(
             dict(FILTER_WORDS)[status].lower()))
         out.append("</section>")
@@ -363,5 +367,7 @@ def serve(handler):
                            and filters[0] not in {r["agency_id"] for r in loaded["report"]["rows"]}):
         handler._fail(400, "Unknown filter", "The agency or status filter is not one this comparison has. Nothing was changed. Go back and pick a listed one.")
     else:
-        handler._send(200, render(loaded, *filters))
+        from .console_page_facts import agency_names
+        handler._send(200, render(loaded, *filters, names=agency_names(handler.options["project"],
+                                                                     handler.options["run_id"])))
     return True

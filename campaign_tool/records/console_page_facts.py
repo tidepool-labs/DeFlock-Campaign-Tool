@@ -123,6 +123,21 @@ def _name(a):
     return _clean(a["agency"]).strip() or console_layout.words(a["agency_id"])
 
 
+def agency_names(project, run_id):
+    """{agency key: name} from this run's checked fact sheets (the ledger's own agency names), for pages that would
+    otherwise show a key read as words ("Slo sheriff"). Read-only; {} when the sheets cannot be read, so callers keep
+    their old wording. A blank name is left out."""
+    loaded = load_facts(project, run_id)
+    if loaded["state"] != "ok":
+        return {}
+    return {a["agency_id"]: _clean(a["agency"]).strip() for a in loaded["report"]["agencies"] if _clean(a["agency"]).strip()}
+
+
+def agency_name(key, names):
+    """The agency's name from agency_names(), else its key read as words (the old wording)."""
+    return (names or {}).get(key) or console_layout.words(key) or key
+
+
 def _tech(rows):
     """Collapsed debugging box: the raw keys, document short ids and codes G does not need to act."""
     return '<details class="tech"><summary>Technical details</summary>%s</details>' % "".join(rows)
