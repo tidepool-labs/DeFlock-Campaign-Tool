@@ -303,7 +303,8 @@ class Boards(unittest.TestCase):
         source.queue_rows.return_value = [row]
         self.assertEqual(cb._agency_draft(self.project, source, model, "alpha-pd")["id"], row["id"])
         for fields in (dict(approval_unverified=True), dict(pending_apply="pending apply: phone_approve"),
-                       dict(pending_apply="pending apply: approve"), dict(status="approved"),
+                       dict(pending_apply="pending apply: approve"),
+                       dict(pending_apply="pending apply: edit_click_approve"), dict(status="approved"),
                        dict(agency_id="other"), dict(kind="message_link")):
             with self.subTest(fields=fields):
                 source.queue_rows.return_value = [row | fields]
@@ -869,7 +870,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "3ee6417208f086b0427530ac44882c22b3a743084573590381bdbca986296c1c", TRACKER: "277ae223e566f6d2f76870cfd0f1f53b45df666e126b7fc368164b0b397e70d9"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
+        digests = {"alpha-pd": "185bfa33e7a02ec4c18e8e5d2d62ea3a564ee37cae63671b986481f8f2be2c68", TRACKER: "289a043b458b603ab68b14f966abba828bdb0ceeb787cb3982caee83b9b71855"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)

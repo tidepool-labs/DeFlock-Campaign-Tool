@@ -3,7 +3,8 @@
 Contract: on each page G works from, the text a reader sees outside the "Run details and caveats" box has no
 internal term, code, hash or run id. The believable bug this catches: a renderer prints a raw stage or kind code
 ("follow_up_drafted", "followup-missing-records"), a run id, a digest or a word such as "queue" straight from the
-data files. Add each page family to PAGES as its plain-English redesign lands.
+data files. Add each page family to PAGES as its plain-English redesign lands. No upper-case words either (shouted_words):
+the console's privacy line and status labels read as plain sentences.
 """
 import csv
 import http.client
@@ -77,6 +78,20 @@ def banned_words(page):
     return sorted({m.group(0) for m in BANNED.finditer(visible_text(page))})
 
 
+# Upper-case words read as shouting or as internal labels ("OVERDUE", "PRIVATE — REVIEW REQUIRED"). Short
+# acronyms (PDF, PD) pass; these longer ones are names G already uses. Agency names are the office's own data,
+# not console copy: the synthetic fixture spells them in capitals (test_console_board.row), so they are left out.
+SHOUT = re.compile(r"\b(?!(?:CPRA|ALPR|FOIA)\b)[A-Z]{4,}\b")
+FIXTURE_NAMES = ("TRACKER:BETA SHERIFF / CORONER", "BETA SHERIFF / CORONER", "ALPHA-PD")
+
+
+def shouted_words(page, names=FIXTURE_NAMES):
+    text = visible_text(page)
+    for name in names:
+        text = text.replace(name, " ")
+    return sorted({m.group(0) for m in SHOUT.finditer(text)})
+
+
 class PlainWords(unittest.TestCase):
     def test_checker_flags_internal_words_and_skips_only_the_debug_boxes(self):
         page = ('<style>.a_b{}</style><p>Stage follow_up_drafted, kind followup-missing-records, run run_1, '
@@ -91,6 +106,14 @@ class PlainWords(unittest.TestCase):
         self.assertEqual(banned_words("<p>Request EMAIL-20260824-ATASCADERO and R010689-073026, also L-R-1 and R-2.</p>"),
                          sorted(["EMAIL-20260824-ATASCADERO", "R010689-073026", "L-R-1", "R-2"]))
         self.assertEqual(banned_words("<p>A 30-day hold, a 14-day limit, a follow-up and Sep 20, 2026.</p>"), [])
+
+    def test_shout_check_flags_upper_case_words_but_not_short_acronyms(self):
+        page = ('<header><p class="notice">PRIVATE — REVIEW REQUIRED — NOT FOR PUBLICATION</p></header>'
+                '<p>OVERDUE 30 days. NOT FOUND.</p><details class="tech"><summary>Technical details</summary>'
+                '<p>SOURCE STATEMENT</p></details>')
+        self.assertEqual(shouted_words(page), ["FOUND", "OVERDUE", "PRIVATE", "PUBLICATION", "REQUIRED", "REVIEW"])
+        self.assertEqual(shouted_words("<p>Read the PDF from Alpha PD under the CPRA about ALPR cameras.</p>"), [])
+        self.assertEqual(shouted_words("<p>ALPHA-PD is OVERDUE.</p>"), ["OVERDUE"])  # only the agency name is left out
 
     def test_g_facing_pages_use_plain_words(self):
         from tests.records.test_console_run import make  # imported here: that module imports this one
@@ -110,6 +133,7 @@ class PlainWords(unittest.TestCase):
                 with self.subTest(path=path):
                     self.assertEqual(status, 200)
                     self.assertEqual(banned_words(page), [])
+                    self.assertEqual(shouted_words(page), [])
             for path in runs:  # the page really showed that run, not a "could not be read" message
                 self.assertIn("All runs", visible_text(pages[path][1]))
             for path, (status, page) in served(project, ERROR_PAGES).items():
@@ -117,6 +141,7 @@ class PlainWords(unittest.TestCase):
                     self.assertEqual(status, ERROR_PAGES[path])
                     self.assertTrue(visible_text(page).strip())
                     self.assertEqual(banned_words(page), [])
+                    self.assertEqual(shouted_words(page), [])
 
     def test_agency_page_with_refusals_retention_and_matched_emails_uses_plain_words(self):
         # The fuller agency page: a refusal table, a retention table and matched emails with their correction button.
@@ -147,6 +172,7 @@ class PlainWords(unittest.TestCase):
             self.assertIn(shown, page)
         self.assertIn("11" * 6, page)  # the fingerprint is kept for checking, in the technical box only
         self.assertEqual(banned_words(page), [])
+        self.assertEqual(shouted_words(page), [])
 
 
 def served(project, paths, **options):

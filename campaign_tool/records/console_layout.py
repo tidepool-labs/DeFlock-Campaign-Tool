@@ -1,5 +1,9 @@
 """Shared, asset-free layout for the private records console."""
-from .outcomes.reading import BANNER, esc
+from .outcomes.reading import esc
+
+# The line at the top of every console page (AGE-3184): the same meaning as the reports' upper-case
+# "PRIVATE — REVIEW REQUIRED — NOT FOR PUBLICATION", in plain words and not shouted.
+NOTICE = "Private. Do not share or publish anything on this page."
 
 # Messages uses the existing timeline until its dedicated page lands.
 LINKS = (("Home", "/"), ("Requests", "/board"), ("Approve", "/approve"), ("Messages", "/timeline"))
@@ -268,7 +272,7 @@ def start(title, active=None, *, page_style="", task=False):
             '</style>' + ('<style>' + TASK_STYLE + '</style>' if task else '') +
             ('<style id="page-style">' + page_style + '</style>' if page_style else '') +
             '</head><body><a class="skip" href="#content">Skip to content</a>'
-            '<header><p class="notice">' + esc(BANNER) + '</p></header>' + nav(active, task=task) +
+            '<header><p class="notice">' + esc(NOTICE) + '</p></header>' + nav(active, task=task) +
             '<main id="content" tabindex="-1">')
 
 
