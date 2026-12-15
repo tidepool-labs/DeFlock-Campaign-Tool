@@ -20,7 +20,9 @@ from .console_ocr import OcrPagesError, complete_text
 SCHEMA, FILE, LOCK, MAX_JOURNAL = "records-console-decision-v1", "decisions.jsonl", "decisions.lock", 64 * 1024 * 1024
 LATER = ("takes effect at the next apply (records run); for an immediate stop use the attended command "
          "in docs/RECORDS-ADMIN-PANEL.md")
-NOTE = "Your decision is saved here and takes effect at the next records update."
+# Shown above Approve on a letter's page. Never a promise that it takes effect: a records update may defer or turn
+# down a saved choice (console_apply refusals), as the saved notes say (AGE-3184 #2375).
+NOTE = "Approving saves your choice here. A later records update may use it or turn it down."
 
 
 class JournalError(Exception):

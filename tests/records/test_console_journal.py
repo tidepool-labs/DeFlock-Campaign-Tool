@@ -177,6 +177,9 @@ class Decisions(Journal):
         self.up()
         page = html.unescape(self.get("/review?id=" + self.pending_id))
         self.assertIn(aq.approval_payload(self.live, self.pending_id).decode(), page)
+        # AGE-3184: the line above Approve never promises the choice takes effect (an update may turn it down).
+        self.assertIn("<p>Approving saves your choice here. A later records update may use it or turn it down.</p>", page)
+        self.assertNotIn("takes effect", page)
         self.assertIn("\nproject: " + self.pid + "\n", page)
         self.assertIn('formaction="/approvals/approve"', page)
         before = tree_state(self.root)
