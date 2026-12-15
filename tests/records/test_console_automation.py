@@ -231,6 +231,25 @@ class Automation(unittest.TestCase):
         model["timers"], model["services"] = [{"unit": "records-arrival.path", "state": "not_installed"}], []
         self.assertIn("New mail trigger is not set up.", ca.problems(model))
 
+    # AGE-3184 live census 12-15: "121 waiting for you in finding what is new: <reason>" and "121 waiting for you in
+    # adding new records: <reason>", same count and reason. Fails if they stay two lines or a different count or
+    # reason is folded in. Nearest allowed: another count or another reason in the same step keeps its own line.
+    def test_same_waiting_problem_in_two_steps_is_one_line(self):
+        first, second = self.data["stages"][0]["name"], self.data["stages"][1]["name"]
+        step, plain = ca.runs.step, ca.codes.plain
+        needs = [{"stage": first, "code": "A_CODE", "count": 121}, {"stage": second, "code": "A_CODE", "count": 121},
+                 {"stage": second, "code": "A_CODE", "count": 1}, {"stage": second, "code": "B_CODE", "count": 121}]
+        for order in (needs, needs[::-1]):
+            model = {"report": {"state": "ok", "code": None, "data": {"stages": [], "needs_g": order}},
+                     "alarms": {"state": "read", "rows": [], "notify_markers": 0}, "timers": [], "services": []}
+            got = ca.problems(model)
+            pair = [step(s["stage"]) for s in order if (s["count"], s["code"]) == (121, "A_CODE")]
+            self.assertEqual(sorted(got), sorted([
+                "121 waiting for you in %s and %s: %s" % (pair[0], pair[1], plain("A_CODE")),
+                "1 waiting for you in %s: %s" % (step(second), plain("A_CODE")),
+                "121 waiting for you in %s: %s" % (step(second), plain("B_CODE"))]))
+            self.assertEqual(len(got), 3)
+
     # AGE-3184: the visible page. Fails if a problem the old table listed is dropped from the plain list, a unit name,
     # code or run id shows outside Technical details, the page claims "Everything is working" while saved health
     # warnings could not be read, or there is not exactly one main button pointing at the last update.

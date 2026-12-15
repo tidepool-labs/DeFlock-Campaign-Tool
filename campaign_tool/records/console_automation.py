@@ -239,9 +239,16 @@ def problems(model):
                     else "no reason was given."))
         if upstream:
             out.append("In the last update, %d later step%s did not run." % (upstream, "" if upstream == 1 else "s"))
+        # AGE-3184 live 12-15: "121 waiting for you in finding what is new: Some emails could not be added to our
+        # records." and the same line again for adding new records. The same count and reason in several steps is
+        # one line naming each step, in the order first seen.
+        same = {}
         for item in data["needs_g"]:
-            out.append("%s waiting for you in %s: %s" % (
-                item["count"], runs.step(item["stage"]), codes.plain(item["code"])))
+            steps = same.setdefault((item["count"], item["code"]), [])
+            if runs.step(item["stage"]) not in steps:
+                steps.append(runs.step(item["stage"]))
+        for (count, code), steps in same.items():
+            out.append("%s waiting for you in %s: %s" % (count, _and(steps), codes.plain(code)))
     if alarm["state"] != "read":
         out.append("Saved health warnings could not be read, so some problems may not show here.")
     out += [_alarm(*row) for row in alarm["rows"]]
