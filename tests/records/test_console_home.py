@@ -996,6 +996,12 @@ class PlainWordsOnHome(unittest.TestCase):
         self.assertIn("Sent Jul 1, 2026 · Answer was due Aug 10, 2026 (an estimate)", text)
         self.assertNotIn("for this agency", text)
         self.assertEqual(text.count("Reminders are off for all of these agencies (see Settings)."), 1)
+        # Review RETURN 8bb834cc: a past-due day from an earlier year keeps its year once the repeated due day goes.
+        old = date(2025, 8, 10)
+        last_year = visible_text(home.render_waiting({"state": "ok", "rows": [row(4, old, old)],
+                                                      "reminders": {"state": "ok", "rows": []}}, NOW.date()))
+        self.assertIn("since Aug 10, 2025 Due date: an estimate", last_year)
+        self.assertEqual(last_year.count("Aug 10"), 1)
         mixed = waiting([off, off, "Reminder due 2026-11-08"])
         self.assertEqual(mixed.count("Reminders are off for this agency (see Settings)."), 2)
         self.assertIn("Reminder due Nov 8.", mixed)

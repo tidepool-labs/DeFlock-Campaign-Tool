@@ -306,7 +306,7 @@ def _waiting_item(r, today, numbers, notes):
         " · request %d" % number if number else "")
     if r["overdue"]:
         status = '<span class="overdue">%s</span>' % esc(
-            "Past due %s, since %s" % (_days(r["days"]), console_calendar._short(r["since"]))
+            "Past due %s, since %s" % (_days(r["days"]), _when(r["since"], today))
             if r["days"] is not None else "Past due")
     else:
         days = (r["due_day"] - today).days if r["due_day"] else None
