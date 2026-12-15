@@ -38,17 +38,38 @@ class AskList(unittest.TestCase):
             "c": office("Cedar", 0, 0, ["Some files still need to be checked."])}}
 
     def test_each_office_says_what_may_be_missing_in_words(self):
-        # AGE-3184 live census 12-15: 17 of 21 lines ended " · Incomplete". Contract: an office with its own gaps
-        # reads "Not fully checked yet"; one without reads only its counts; a fresh, finished mail check adds no line.
-        # Fails if "Incomplete" comes back, a clean office is marked, or an office's own gap is dropped.
+        # AGE-3184 live census 12-15: 17 of 21 lines ended " · Incomplete", then " · Not fully checked yet". Contract:
+        # offices with their own gaps are listed under one "Not fully checked yet: N" heading, the rest under
+        # "Other offices: N", each group by name; a fresh, finished mail check adds no line. Fails if "Incomplete"
+        # comes back, the words repeat per office, a clean office is put under the heading, or an office's gap is
+        # dropped.
         code, body = get(self.data())
         self.assertEqual(code, 200)
-        self.assertIn("<strong>Arroyo</strong><small>15 questions · 13 messages · Not fully checked yet</small>", body)
-        self.assertIn("<strong>Bay City</strong><small>2 questions · 1 message</small>", body)
-        self.assertIn("<strong>Cedar</strong><small>0 questions · 0 messages · Not fully checked yet</small>", body)
+        self.assertEqual(body.count("Not fully checked yet"), 1)
+        unchecked, others = body.split("<h2>Not fully checked yet: 2</h2>", 1)[1].split("<h2>Other offices: 1</h2>")
+        self.assertIn("<strong>Arroyo</strong><small>15 questions · 13 messages</small>", unchecked)
+        self.assertIn("<strong>Cedar</strong><small>0 questions · 0 messages</small>", unchecked)
+        self.assertLess(unchecked.index("Arroyo"), unchecked.index("Cedar"))
+        self.assertIn("<strong>Bay City</strong><small>2 questions · 1 message</small>", others)
+        self.assertNotIn("Bay City", unchecked)
         self.assertNotIn("Incomplete", body)
         self.assertNotIn("The last mail check", body)
         self.assertEqual(banned_words(body), [])
+
+    def test_with_every_office_checked_there_is_one_list_and_no_heading(self):
+        data = self.data()
+        for agency in data["agencies"].values():
+            agency["gaps"] = []
+        body = get(data)[1]
+        self.assertNotIn("<h2>", body)
+        self.assertNotIn("Not fully checked yet", body)
+        self.assertEqual(body.count('<ul class="ask-list">'), 1)
+        self.assertEqual(body.count("<li>"), 3)
+        for agency in data["agencies"].values():  # every office unchecked: one heading, no "Other offices"
+            agency["gaps"] = ["Some files still need to be checked."]
+        body = get(data)[1]
+        self.assertIn("<h2>Not fully checked yet: 3</h2>", body)
+        self.assertNotIn("Other offices", body)
 
     def test_a_stale_or_failed_mail_check_is_said_once_above_the_list(self):
         # Before: a stale check marked every office "Incomplete". Now one sentence above the list, and an office with

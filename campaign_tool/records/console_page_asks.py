@@ -359,18 +359,26 @@ def serve(handler):
         out.append(panel(data, key))
     else:
         out.append('<p>Choose an agency to see what we asked and how it replied.</p>')
-        # AGE-3184 live census 12-15: 17 of 21 lines ended " · Incomplete", a word that did not say what was missing.
-        # A stale or failed mail check touches every office, so it is said once above the list; an office's own
-        # unchecked files or messages read "Not fully checked yet" on its line. Its page lists each reason.
+        # AGE-3184 live census 12-15 14:15: 17 of 21 lines then ended " · Not fully checked yet". The offices with
+        # their own unchecked files or messages are listed under one heading that says it once; the rest follow
+        # under "Other offices". Each office's page lists each reason.
         if data["healthy"] is not True or not ledger.fresh(data["synced"]):
             out.append('<p class="diag">The last mail check did not finish or is too old, so any office below may be '
                        'missing messages.</p>')
-        out.append('<ul class="ask-list">')
-        for key, agency in sorted(data["agencies"].items(), key=lambda item: item[1]["name"]):
-            n, m = len(agency["asks"]), len(agency["messages"])
-            out.append('<li><a href="/asks?agency=%s"><strong>%s</strong><small>%d question%s · %d message%s%s</small></a></li>' %
-                       (quote(key, safe=""), esc(agency["name"]), n, "" if n == 1 else "s", m, "" if m == 1 else "s",
-                        " · Not fully checked yet" if agency["gaps"] else ""))
-        out.append("</ul>")
+        offices = sorted(data["agencies"].items(), key=lambda item: item[1]["name"])
+        unchecked = [(k, a) for k, a in offices if a["gaps"]]
+        others = [(k, a) for k, a in offices if not a["gaps"]]
+        for title, group in (("Not fully checked yet", unchecked), ("Other offices", others)):
+            if not group:
+                continue
+            if unchecked:  # with no unchecked office there is one plain list and no heading
+                out.append("<h2>%s: %d</h2>" % (title, len(group)))
+            out.append('<ul class="ask-list">')
+            for key, agency in group:
+                n, m = len(agency["asks"]), len(agency["messages"])
+                out.append('<li><a href="/asks?agency=%s"><strong>%s</strong><small>%d question%s · %d message%s'
+                           '</small></a></li>' % (quote(key, safe=""), esc(agency["name"]), n, "" if n == 1 else "s",
+                                                  m, "" if m == 1 else "s"))
+            out.append("</ul>")
     handler._send(200, console_layout.shell(NAV[0], "".join(out), NAV[0], page_style=STYLE))
     return True
