@@ -11,7 +11,8 @@ import unittest
 from unittest import mock
 
 from tests.flock.test_facts import TOOL, snapshot
-from tests.flock.test_facts_review import ADDED, DOC, FactsReviewTest, facts
+from tests.flock import test_facts_review as home  # module import only: a FactsReviewTest bound here would run its tests again
+from tests.flock.test_facts_review import ADDED, DOC, facts
 
 P0, P1, P2, P3 = 1, 2, 3, 4  # the k-th os.replace / os.unlink call of a review: journal commit, log, FACTS, journal unlink
 JOURNAL = ".FACTS-TXN.json"
@@ -19,7 +20,7 @@ STAGED = (".FACTS.csv.txn", ".FACT-REVIEWS.csv.txn")
 
 
 class ReviewTxnTest(unittest.TestCase):
-    setUp, run_tool, review, check, log_lines = (getattr(FactsReviewTest, n) for n in ("setUp", "run_tool", "review", "check", "log_lines"))
+    setUp, run_tool, review, check, log_lines = (getattr(home.FactsReviewTest, n) for n in ("setUp", "run_tool", "review", "check", "log_lines"))
 
     def crash(self, k, ids, to="checked"):
         """Fork; the child runs the real `review` and exits 70 instead of its k-th os.replace/os.unlink call."""
