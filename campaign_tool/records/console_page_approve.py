@@ -49,6 +49,9 @@ def held_note(rows, approvals, held=None, offices=None):
     head = '%d draft%s on hold, so not shown here.' % (count, 's are' if count != 1 else ' is')
     if not held or any(r['id'] not in held for r in waiting) or len(waiting) != count:
         return ('<p role="status">%s <a href="/drafts?state=pending">See the drafts not decided</a></p>' % head)
+    # AGE-3184 live census 12-15: "4 drafts are on hold, so not shown here." stood over the list that shows them. When
+    # each one is listed with its reason, the line says what the list is instead.
+    head = '%d draft%s on hold:' % (count, 's are' if count != 1 else ' is')
     items = ''.join('<li><a href="/review?id=%s">%s</a>: %s</li>' % (
         esc(r['id']), esc((offices or {}).get(r['id'], (None, None))[1] or console_layout.words(r['agency_id'])),
         esc(held[r['id']])) for r in waiting)
