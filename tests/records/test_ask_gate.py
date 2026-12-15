@@ -420,13 +420,38 @@ class Review(unittest.TestCase):
         for change in ({"review_ref": ""}, {"reviewer": "d"}, {"basis": "other"}, {"asks": []}):
             with mock.patch.dict(self.receipt, change):
                 self.assertEqual(self.outcome(), "HOLD")
-        for change in ({"body": BODY + "!"}, {"revision": 1}, {"evidence": {"envelope": {"subject": "other"}}},
+        for change in ({"body": BODY + "!"}, {"evidence": {"envelope": {"subject": "other"}}},
                        {"status": "approved"}, {"edit_pending": True}, {"approval_unverified": "failed"}):
             with mock.patch.dict(self.row, change):
                 self.assertEqual(self.outcome(), "HOLD")
         for verdict in ("FIX", "HOLD"):
             self.make_receipt(verdict)
             self.assertEqual(self.outcome(), verdict)
+
+    def test_saving_the_same_letter_again_keeps_its_reading(self):
+        # Live 12-14: G pressed Save on an unchanged letter twice; each new revision voided the reader's receipt.
+        with mock.patch.dict(self.row, {"revision": 2}):
+            self.assertEqual(self.outcome(), "SEND")
+            with mock.patch.dict(self.row, {"body": BODY + "!"}):
+                self.assertEqual(self.outcome(), "HOLD")
+        # A receipt recorded before this change names its revision; it holds while the bytes it read are unchanged.
+        self.receipt["basis"] = gate.basis(self.data, self.row, "city", revision=True)
+        self.assertEqual(self.outcome(), "SEND")
+        with mock.patch.dict(self.row, {"revision": 2}):
+            self.assertEqual(self.outcome(), "SEND")
+            with mock.patch.dict(self.row, {"body": BODY + "!"}):
+                self.assertEqual(self.outcome(), "HOLD")
+        # It never stretches back to a revision before the one it read.
+        self.receipt["basis"] = gate.basis(self.data, dict(self.row, revision=2), "city", revision=True)
+        self.assertEqual(self.outcome(), "HOLD")
+
+    def test_an_exported_reading_never_clears_a_superseded_revision(self):
+        self.data["reviews"] = {self.row["id"]: gate.check(self.data, self.row, self.receipt, self.now)}
+        later = dict(self.row, revision=2)
+        self.assertEqual(gate.result(self.data, later, self.now)["verdict"], "SEND")
+        self.data["strategy"]["superseded"] = [f"{self.row['id']}@r2"]
+        self.assertEqual(gate.result(self.data, later, self.now)["verdict"], "HOLD")
+        self.assertEqual(gate.check(self.data, later, self.receipt, self.now)["verdict"], "HOLD")
 
     def test_coverage_must_still_be_current_when_viewed(self):
         self.file()
@@ -448,7 +473,8 @@ class Review(unittest.TestCase):
         afternoon = self.now + timedelta(hours=13, seconds=33)
         self.assertEqual(gate.result(doc, self.row, afternoon)["verdict"], "SEND")
         self.assertEqual(gate.result(doc, self.row, self.now + timedelta(hours=26, seconds=1))["verdict"], "HOLD")
-        self.assertFalse(gate.eligible(doc, dict(self.row, revision=5)))
+        self.assertTrue(gate.eligible(doc, dict(self.row, revision=5)))
+        self.assertFalse(gate.eligible(doc, dict(self.row, revision=5, body=BODY + "!")))
         source.ask_fallback = True
         self.assertFalse(gate.eligible(source.ask_history(), self.row))
         self.assertFalse(gate.eligible(None, self.row))
