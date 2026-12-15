@@ -2,7 +2,7 @@
 import unittest
 from datetime import date, datetime, timezone
 
-from campaign_tool.records import console_layout, console_page_asks
+from campaign_tool.records import console_layout, console_ocr, console_page_asks
 
 
 class DayWords(unittest.TestCase):
@@ -19,6 +19,12 @@ class DayWords(unittest.TestCase):
         self.assertEqual(console_page_asks._checked("2026-07-01T19:30:00+00:00"), "Mail checked Jul 1, 2026 at 12:30 PM")
         self.assertEqual(console_page_asks._checked("2026-07-02T07:00:00+00:00"), "Mail checked Jul 2, 2026 at 12:00 AM")
         self.assertEqual(console_page_asks._checked("not a time"), "Last mail check unknown")
+
+    def test_scanned_page_day_reads_as_words_in_pacific_time(self):
+        self.assertEqual(console_ocr._day("2026-11-02T20:00:00Z"), "Nov 2, 2026")
+        self.assertEqual(console_ocr._day("2026-11-03T05:00:00Z"), "Nov 2, 2026")  # still Nov 2 in California
+        self.assertIsNone(console_ocr._day("2026-11-02T20:00:00"))  # no zone: the day is not known
+        self.assertIsNone(console_ocr._day("not a time"))
 
 
 if __name__ == "__main__":
