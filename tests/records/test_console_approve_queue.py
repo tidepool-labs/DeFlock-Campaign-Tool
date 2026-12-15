@@ -132,7 +132,9 @@ class ApproveQueue(ServerCase):
         for rows in ([first, second, ready], [ready, second, first]):
             with self.subTest(first=rows[0]['id'][0]):
                 note = cpa.held_note(rows, [ready], held, offices)
-                self.assertIn('2 drafts are on hold, so not shown here.', note)
+                # AGE-3184 live census 12-15: the list shows each held draft, so its line never says "not shown here".
+                self.assertIn('<p>2 drafts are on hold:</p><ul>', note)
+                self.assertNotIn('not shown here', note)
                 self.assertIn('<li><a href="/review?id=%s">Alpha pd</a>: %s</li>' % (first['id'], held[first['id']]), note)
                 self.assertIn('<li><a href="/review?id=%s">Beta Sheriff</a>: %s</li>' % (second['id'], held[second['id']]),
                               note)
@@ -142,6 +144,8 @@ class ApproveQueue(ServerCase):
         partial = cpa.held_note([first, second, ready], [ready], {first['id']: held[first['id']]}, offices)
         self.assertIn('/drafts?state=pending', partial)
         self.assertNotIn('<li>', partial)
+        self.assertIn('2 drafts are on hold, so not shown here.', partial)  # nearest allowed: no list, so it says so
+        self.assertIn('<p>1 draft is on hold:</p><ul><li>', cpa.held_note([first, ready], [ready], held, offices))
 
     def test_empty_unknown_and_receipt_are_distinct(self):
         from campaign_tool.records.console_page_approve import receipt
