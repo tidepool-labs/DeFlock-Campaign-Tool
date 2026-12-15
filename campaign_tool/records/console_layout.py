@@ -187,17 +187,6 @@ def coded_note(name, code):
     return unavailable_note(name, code) + (" Code: %s." % code if code else "")
 
 
-def plain(keys):
-    """Plain-English names for source keys, first seen first, without repeats."""
-    return list(dict.fromkeys(PLAIN.get(key, key) for key in keys))
-
-
-def words(code):
-    """A data code such as an agency key or topic ("sample-city-police", "na_search") read as words; "" stays ""."""
-    text = " ".join(str(code or "").replace("_", " ").replace("-", " ").split())
-    return text[:1].upper() + text[1:]
-
-
 # Why a records update refused a saved choice, for the refusal codes console_apply.outcome writes (AGE-3184: G reads
 # the reason, not "Technical details say why"). Any other code keeps that pointer; the code itself is never shown.
 REFUSAL_REASONS = {
@@ -218,6 +207,17 @@ def not_used(note, lead="Your last choice here could not be used."):
     reason = REFUSAL_REASONS.get(code) or next(
         (text for known, text in REFUSAL_REASONS.items() if code.startswith(known + " (")), None)
     return "%s %s" % (lead, reason or "Technical details say why.")
+
+
+def plain(keys):
+    """Plain-English names for source keys, first seen first, without repeats."""
+    return list(dict.fromkeys(PLAIN.get(key, key) for key in keys))
+
+
+def words(code):
+    """A data code such as an agency key or topic ("sample-city-police", "na_search") read as words; "" stays ""."""
+    text = " ".join(str(code or "").replace("_", " ").replace("-", " ").split())
+    return text[:1].upper() + text[1:]
 
 
 def sources_banner(unavailable, notes=()):
