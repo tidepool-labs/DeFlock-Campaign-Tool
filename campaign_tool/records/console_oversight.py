@@ -557,12 +557,21 @@ def _line(row, number, pub, token):
 
 
 def _packets_waiting(model):
-    """Update packets still waiting for G, or None when they cannot be read."""
+    """Update packets still waiting for G's signature, or None when they cannot be read. The packet reader also
+    lists packets G already signed (not on the site yet); those, and ones with a decision saved, do not wait for
+    him: the live page said "1 update packet waits for your signature" while the packets page said "Nothing to
+    sign. You signed 1 update." (AGE-3184 census 12-15). The rule is the packets page's own (console_packets)."""
+    from . import console_packets  # console_packets imports this module
+
     try:
-        return (model.get("source") or console_snapshot.LiveSource(model["project"])).packets_pending(
+        rows = (model.get("source") or console_snapshot.LiveSource(model["project"])).packets_pending(
             model["now"].timestamp())
     except (public_packets.PacketError, OSError, ValueError, KeyError, TypeError):
         return None
+    try:
+        return [row for row in rows if console_packets._waiting(row)]
+    except (AttributeError, KeyError, TypeError):
+        return None  # a row the page cannot read is not known, never "nothing waiting"
 
 
 def _public_task(pub, soon, waiting, packets, token):
@@ -651,9 +660,11 @@ def render_public(model, token):
             out.append(_fold("Updates that were not allowed", len(refused), ["%s: %s %s" % (
                 _agency_link(r.get("agency_key"), None), esc(r.get("text") or ""),
                 esc(REFUSAL_WORDS.get(r.get("refusal"), "It was not allowed."))) for r in refused], ""))
-    if packets is None:
+    # The task box speaks for the packets when no update line needs G; then this line would only say it again.
+    boxed = ok and not soon and not waiting
+    if not boxed and packets is None:
         out.append("<p>%s</p>" % esc("Update packets: not known. They could not be read."))
-    elif packets:
+    elif not boxed and packets:
         out.append('<p>%s <a href="/packets">Open update packets</a></p>' % esc(
             "%s for your signature." % _n(len(packets), "update packet waits", "update packets wait")))
     tech = []
