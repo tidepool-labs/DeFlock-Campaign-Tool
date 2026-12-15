@@ -152,8 +152,9 @@ UNAVAILABLE = {
     "queue_unavailable": "The list of drafts could not be read.",
     "queue_invalid": "The list of drafts is damaged or in an old format.",
     "queue_io": "The list of drafts could not be read.",
-    "queue_unwritable": "The console cannot save to the drafts folder. Ask the team to give the records system "
-                        "access to it.",
+    # approval_queue: a writer (the console or the records runner) could not write the private list of drafts and
+    # choices on them, e.g. a read-only disk. Not the mail Drafts folder, and the fix is not known from here.
+    "queue_unwritable": "The list of drafts could not be saved. " + TEAM,
     "sends_unreadable": "The record of sent letters could not be read.",
     "send_results_invalid": "The record of sent letters is damaged. " + TEAM,
     "send_io": "The record of sent letters could not be read. " + TEAM,
