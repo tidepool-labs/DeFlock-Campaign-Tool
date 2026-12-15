@@ -13,6 +13,7 @@ Review-required: the page shows OCR text, not the page image, so the person comp
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import sqlite3
@@ -36,7 +37,9 @@ MAX_PAGE_TEXT = 20000
 MAX_TOTAL_TEXT = 32 * 1024 * 1024
 CITE_CAP = 64 * 1024 * 1024  # the producers' own output cap, per citation source file
 REFUSED = "Not saved: this copy of the console cannot save choices about scanned pages"
-NOTE = "Your choice is saved here and used at the next records update. Nothing is sent or published."
+LATER = "A later records update may use it or turn it down."  # never a promise that it applies (AGE-3184 #2375)
+NOTE = "Your choice is saved here. %s Nothing is sent or published." % LATER
+SHOWN = 10  # pages listed open on /ocr-review; the rest sit in one folded list (AGE-3184: one job, short page)
 BUCKET_WORDS = {"spot_check": "OCR confidence 80 or more: spot check", "hold": "held until a person confirms"}
 
 
@@ -250,8 +253,19 @@ def _citations(project, run_id):
             os.close(fd)
 
 
+def _uses(row, cites):
+    """How many quotes and proposals use this page as a source; None when that could not be counted."""
+    return None if cites is None else cites.get((row["original_sha256"], row["page_no"]), 0)
+
+
 def _cited(row, cites):
-    return "cited by: unknown" if cites is None else "cited by %d" % cites.get((row["original_sha256"], row["page_no"]), 0)
+    """The source count as one sentence for the page itself; unknown is never shown as zero."""
+    uses = _uses(row, cites)
+    if uses is None:
+        return "We could not tell whether our research uses this page."
+    if uses == 0:
+        return "Our research does not use this page yet."
+    return "Our research uses this page in %d place%s." % (uses, "" if uses == 1 else "s")
 
 
 def _ranked(rows, cites):
@@ -275,9 +289,14 @@ def _confidence(row):
 
 
 def _sure(row):
-    """The reading confidence (0 to 100) as G reads it."""
-    return ("computer confidence not recorded" if row["confidence"] is None
-            else "computer %s%% sure" % _confidence(row))
+    """The reading confidence (0 to 100) as G reads it: a whole number, rounded down so it never reads surer than
+    recorded (92.87 is "92% sure"). The exact value stays under Technical details."""
+    value = row["confidence"]
+    if value is None:
+        return "computer confidence not recorded"
+    if type(value) in (int, float) and math.isfinite(value):
+        return "computer %d%% sure" % math.floor(value)
+    return "computer %s%% sure" % _confidence(row)  # an odd stored value is shown as it is, never guessed
 
 
 # ---- plain words for G (AGE-3184) ---------------------------------------------------------------------------
@@ -324,13 +343,15 @@ def status_words(row):
     if row["state"] == "confirmed":
         return "Confirmed"
     if row["state"] == "rejected":
-        return "Rejected (stays not ready)"
+        return "Rejected; its text is not used"
     if row["state"] == "corrected":
         return CORRECTED
+    # Who saved it is not in the note: a model check saves confirms through the same journal (ocr_model_check), so
+    # the words never say "you" (#2394 review).
     if note.startswith("pending apply: ocr_confirm"):
-        return "Confirm recorded; applies at the next records run"
+        return "Confirmed; saved but not used yet"
     if note.startswith("pending apply: ocr_reject"):
-        return "Reject recorded; applies at the next records run"
+        return "Rejected; saved but not used yet"
     if note:
         return "Awaiting confirmation (your last choice could not be used; Technical details say why)"
     return "Awaiting confirmation"
@@ -355,7 +376,7 @@ def _form(path, token, row, button, extra=""):
 
 def _shell(title, body):
     return (console_layout.start(title, ACTIVE, page_style=STYLE, task=True) + "\n".join(body) + "\n" +
-            console_layout.run_details("<p>Each choice is saved here and applied at the next records run.</p>") +
+            console_layout.run_details("<p>Each choice is saved here. %s</p>" % LATER) +
             console_layout.END + "\n")
 
 
@@ -369,8 +390,7 @@ def _task(counts, rows, form_ok):
     first = next((r for r in rows if _open(r)), None)
     saved = sum(1 for r in rows if r["state"] == "pending" and not _open(r))
     if saved:
-        tally = "%d choice%s saved; %s count%s at the next records update. %s" % (
-            saved, "" if saved == 1 else "s", "it" if saved == 1 else "they", "s" if saved == 1 else "", tally)
+        tally = "%d choice%s saved but not used yet. %s" % (saved, "" if saved == 1 else "s", tally)
     if first is None:
         later = counts["pending"] - saved  # waiting pages past the list's limit: shown after the next update
         if later > 0:
@@ -402,14 +422,30 @@ def render_list(doc, items, form_ok, error=None, cites=None):
         out.append('<p class="diag" role="status">Only the first %d waiting pages are listed; the rest appear after these are '
                    "decided and the records update again.</p>" % MAX_ROWS)
     if rows:  # with no rows the task box already says "Nothing to check"
-        out.append('<ul class="pages">')
-        for row in rows:
-            out.append('<li><a href="/ocr-review?id=%s">%s</a><br>%s · %s · %s</li>' % (
-                esc(row["id"]), esc(_name(row, items)), esc(status_words(row)), esc(_sure(row)), _cited(row, cites)))
-        out.append("</ul>")
+        if cites is None:
+            out.append("<p>We could not tell which pages our research uses, so the most important pages may not "
+                       "come first.</p>")
+        out.append('<ul class="pages">%s</ul>' % "".join(_row(row, items, cites) for row in rows[:SHOWN]))
+        rest = rows[SHOWN:]
+        if rest:  # the rest stay one tap away, folded, so the page opens on the next few pages only
+            out.append('<details class="rest"><summary>Show the other %d page%s</summary><ul class="pages">%s</ul></details>' % (
+                len(rest), "" if len(rest) == 1 else "s", "".join(_row(row, items, cites) for row in rest)))
         out.append('<details class="tech"><summary>Technical details</summary><ul>%s</ul></details>' % "".join(
             "<li>%s: %s, page %d</li>" % (esc(_name(row, items)), esc(_label(row, items)), row["page_no"]) for row in rows))
     return _shell(TITLE, out)
+
+
+def _row(row, items, cites):
+    """One listed page: its name as the link, then only what helps G pick it. A page that is simply waiting says nothing
+    about its state (the box above already counts them); how often our research uses the page shows only when it does."""
+    status = status_words(row)
+    facts = [] if status == "Awaiting confirmation" else [status]  # a choice that could not be used is still said
+    facts.append(_sure(row))
+    uses = _uses(row, cites)
+    if uses:
+        facts.append("our research uses it in %d place%s" % (uses, "" if uses == 1 else "s"))
+    return '<li><a href="/ocr-review?id=%s">%s</a><br>%s</li>' % (
+        esc(row["id"]), esc(_name(row, items)), esc(" · ".join(facts)))
 
 
 def render_page(row, items, token, cites=None):
@@ -420,7 +456,7 @@ def render_page(row, items, token, cites=None):
     out = ["<h1>%s</h1>" % esc(title), '<p role="status">%s</p>' % esc(" · ".join(facts)),
            '<p class="purpose">Compare the text below with page %d of the original document. Confirm it if it matches; '
            "reject it if it does not.</p>" % row["page_no"],
-           "<p>%s · %s</p>" % (esc(_sure(row)).capitalize(), _cited(row, cites))]
+           "<p>%s. %s</p>" % (esc(_sure(row)).capitalize(), esc(_cited(row, cites)))]
     if row["state"] == "corrected":
         out.append("<h2>Corrected text</h2><p>%s</p><pre>%s</pre>" % (esc(
             "Corrected by computer: one model read the page image and a different model checked it against the image. "

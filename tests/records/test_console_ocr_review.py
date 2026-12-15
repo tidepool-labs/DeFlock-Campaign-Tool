@@ -34,6 +34,8 @@ from tests.records.test_console_phone_journey import WIDTH, Phone, by_label, fin
 from tests.records.test_outcome_textstate import write_extract_list
 
 AGENCY = "ag1"
+# The one line the list shows when the source counts could not be read (instead of a count on every row).
+UNKNOWN_ORDER = "We could not tell which pages our research uses"
 
 
 class OcrBase(Apply):
@@ -232,13 +234,13 @@ class ListAndPage(OcrBase):
         listing = self.get("/ocr-review")
         self.assertEqual(self.order(listing), [cited, uncited])
         self.assertIn('<a class="task-primary" href="/ocr-review?id=%s">Check the next page</a>' % cited, listing)
-        self.assertEqual(re.findall(r"cited by[:\w ]*?(?=<)", listing), ["cited by 3", "cited by 0"])
-        self.assertIn("cited by 3", self.get("/ocr-review?id=" + cited))
-        self.assertIn("cited by 0", self.get("/ocr-review?id=" + uncited))
+        self.assertEqual(re.findall(r"our research uses it[\w ]*?(?=<)", listing), ["our research uses it in 3 places"])
+        self.assertIn("Our research uses this page in 3 places.", self.get("/ocr-review?id=" + cited))
+        self.assertIn("Our research does not use this page yet.", self.get("/ocr-review?id=" + uncited))
         self.assertEqual(sorted(self.forms(cited)), ["/ocr-review/confirm", "/ocr-review/reject"])  # the decision forms are as before
         self.write_citations(RUN, uncited[:64])  # the live inputs change after sealing: the pinned export is what is shown
         self.assertEqual(self.order(self.get("/ocr-review")), [cited, uncited])
-        self.assertIn("cited by 3", self.get("/ocr-review?id=" + cited))
+        self.assertIn("Our research uses this page in 3 places.", self.get("/ocr-review?id=" + cited))
         self.assertEqual(self.post("reject", cited)[:2], (303, "/ocr-review"))  # a decision and its journal entry are unchanged
         (entry,) = self.lines()
         self.assertEqual((entry["route"], entry["action"], entry["target_id"]), ("/ocr-review/reject", "ocr_reject", cited))
@@ -253,16 +255,16 @@ class ListAndPage(OcrBase):
         before = tree_state(self.live)
         listing = self.get("/ocr-review")
         self.assertEqual(self.order(listing), [cited, uncited])
-        self.assertIn("cited by 3", listing)
-        self.assertIn("cited by 3", self.get("/ocr-review?id=" + cited))
+        self.assertIn("our research uses it in 3 places", listing)
+        self.assertIn("Our research uses this page in 3 places.", self.get("/ocr-review?id=" + cited))
         self.assertEqual(tree_state(self.live), before)
         victim = self.live / "run-outputs" / RUN / "agency-factsheets.json"  # a symlinked source is refused, never followed
         victim.rename(victim.with_name("real.json"))
         victim.symlink_to("real.json")
         listing = self.get("/ocr-review")
         self.assertEqual(self.order(listing), sorted((self.id_a, self.id_b)))
-        self.assertEqual(listing.count("cited by: unknown"), 2)
-        self.assertNotIn("cited by 0", listing)
+        self.assertEqual(listing.count(UNKNOWN_ORDER), 1)
+        self.assertNotIn("our research uses it", listing)
 
     def test_unreadable_citation_source_keeps_old_list_order(self):
         # protects: a source that cannot be read shows unknown and today's order, never 0 (which would claim "uncited").
@@ -271,11 +273,12 @@ class ListAndPage(OcrBase):
         self.up()
         listing = self.get("/ocr-review")
         self.assertEqual(self.order(listing), [uncited, cited])
-        self.assertEqual(listing.count("cited by: unknown"), 2)
-        self.assertNotRegex(listing, r"cited by \d")
+        self.assertEqual(listing.count(UNKNOWN_ORDER), 1)
+        self.assertNotIn("our research uses it", listing)  # unknown is never shown as a count, zero included
         self.assertIn("2 awaiting confirmation", listing)
         page = self.get("/ocr-review?id=" + cited)
-        self.assertIn("cited by: unknown", page)
+        self.assertIn("We could not tell whether our research uses this page.", page)
+        self.assertNotIn("does not use this page", page)
         self.assertEqual(sorted(self.forms(cited)), ["/ocr-review/confirm", "/ocr-review/reject"])
 
     def test_every_unusable_citation_input_makes_the_whole_index_unknown(self):
@@ -346,7 +349,8 @@ class Decisions(OcrBase):
         self.assertEqual(tree_state(self.live), before_live)  # and neither is the live project, until the next apply
         self.assertFalse(self.reviews.exists())
         page = self.get("/ocr-review?id=" + self.id_a)
-        self.assertIn("Confirm recorded; applies at the next records run", page)
+        self.assertIn("Confirmed; saved but not used yet", page)
+        self.assertNotIn("next records", page)  # never a promise that the choice applies
         self.assertNotIn("<form", page)  # one decision per page
         for action, fields in forms.items():  # a second post from the same stale form is refused
             fields = {k: v for k, v in fields.items() if k != "csrf_token"}
@@ -376,14 +380,14 @@ class Decisions(OcrBase):
         (entry,) = self.lines()
         self.assertEqual((entry["route"], entry["action"], entry["target_id"]), ("/ocr-review/reject", "ocr_reject", self.id_b))
         self.assertEqual(json.loads(entry["value"])["confidence"], None)
-        self.assertIn("Reject recorded; applies at the next records run", self.get("/ocr-review?id=" + self.id_b))
+        self.assertIn("Rejected; saved but not used yet", self.get("/ocr-review?id=" + self.id_b))
         self.assertEqual(self.apply_journal(), ["APPLIED"])
         (review,) = self.review_lines()
         self.assertEqual((review["decision"], review["reviewer_label"]), ("rejected", "console-reviewer"))
         state, body, code = self.state(self.sha_b, "run_20261110T160001Z_bbbbbbbb")
         self.assertEqual((state, body, code), ("could_not_be_read", None, "TEXT_NOT_READY"))  # still not ready, no text exported
         self.make_export(RUN2)
-        self.assertIn("Rejected (stays not ready)", self.get("/ocr-review"))
+        self.assertIn("Rejected; its text is not used", self.get("/ocr-review"))
 
     def test_a_decision_on_one_page_leaves_the_other_waiting(self):
         self.make_export()
@@ -403,12 +407,13 @@ class Decisions(OcrBase):
         self.post("reject", second)
         listing = self.get("/ocr-review")
         self.assertIn(button % first, listing)
-        self.assertIn("<h2>1 page to check</h2><p>1 choice saved; it counts at the next records update.", listing)
-        self.assertIn("Reject recorded; applies at the next records run", listing)
+        self.assertIn("<h2>1 page to check</h2><p>1 choice saved but not used yet.", listing)
+        self.assertIn("Rejected; saved but not used yet", listing)
         self.post("confirm", first)
         listing = self.get("/ocr-review")
         self.assertNotIn('class="task-primary"', listing)
-        self.assertIn("<h2>Nothing to check</h2><p>2 choices saved; they count at the next records update.", listing)
+        self.assertIn("<h2>Nothing to check</h2><p>2 choices saved but not used yet.", listing)
+        self.assertNotIn("next records", listing)
         self.assertEqual(banned_words(listing), [])
 
     def test_refusals_journal_nothing(self):
@@ -518,14 +523,14 @@ class WaitingCap(OcrBase):
             self.assertEqual(self.post("reject", first)[:2], (303, "/ocr-review"))
             listing = self.get("/ocr-review")
             self.assertIn("<h2>Nothing to check until the next records update</h2><p>1 more page is waiting. It shows "
-                          "here after the next records update. 1 choice saved; it counts at the next records update. "
+                          "here after the next records update. 1 choice saved but not used yet. "
                           "2 awaiting confirmation, 0 confirmed, 0 rejected.</p>", listing)
             self.assertNotIn("<h2>Nothing to check</h2>", listing)
             self.assertNotIn('class="task-primary"', listing)
             self.assertEqual(banned_words(listing), [])
         self.make_export(RUN2)  # within the limit with nothing open and nothing left over: still plain "Nothing to check"
         self.post("confirm", max(self.id_a, self.id_b))
-        self.assertIn("<h2>Nothing to check</h2><p>2 choices saved;", self.get("/ocr-review"))
+        self.assertIn("<h2>Nothing to check</h2><p>2 choices saved but not used yet.", self.get("/ocr-review"))
 
     def test_decided_pages_do_not_count_against_the_cap_at_scale(self):
         flagged = [{"original_sha256": "%064x" % n, "page_no": 1, "confidence": 91.0, "derivative_sha256": "%064x" % (n + 7)}
@@ -673,13 +678,88 @@ class PhoneWidth(OcrBase):
         (entry,) = self.lines()
         self.assertEqual((entry["action"], entry["target_id"]), ("ocr_confirm", self.id_a))
         self.assertEqual(self.phone.js("location.pathname"), "/ocr-review")
-        self.assertIn("Confirm recorded", self.phone.text())
+        self.assertIn("Confirmed; saved but not used yet", self.phone.text())
         self.fits("list after confirm")
         self.phone.tap(link_to("/ocr-review?id=" + self.id_b), settle=True)
         self.phone.tap(submit_of("/ocr-review/reject"), settle=True)
         self.assertEqual([e["action"] for e in self.lines()], ["ocr_confirm", "ocr_reject"])
-        self.assertIn("Reject recorded", self.phone.text())
+        self.assertIn("Rejected; saved but not used yet", self.phone.text())
         self.fits("list after reject")
+
+
+class ShortList(unittest.TestCase):
+    """AGE-3184: /ocr-review opens on the next few pages only, in plain words. Live census 12-15 01:50: 941 waiting pages,
+    18,569 visible words, every row "Awaiting confirmation · computer 92.87% sure · cited by 0"."""
+
+    def rows(self, n, **extra):
+        return [{"id": "%064x-1" % i, "original_sha256": "%064x" % i, "page_no": 1, "state": "pending", "confidence": 92.87,
+                 "pending_apply": None, **extra} for i in range(n)]
+
+    def listing(self, rows, cites=None):
+        counts = {"pending": sum(r["state"] == "pending" for r in rows), "confirmed": 0, "rejected": 0}
+        return console_ocr.render_list({"rows": rows, "counts": counts, "truncated": False}, {}, True, cites=cites)
+
+    def test_only_the_next_ten_pages_are_open_and_the_rest_are_folded_not_dropped(self):
+        # Fails if every waiting page is listed open (the 18,569-word page) or if folding drops a page from the list.
+        rows = self.rows(console_ocr.SHOWN + 3)
+        page = self.listing(rows, cites={})
+        opened = page.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0]
+        self.assertEqual(opened.count("<li>"), console_ocr.SHOWN)
+        folded = page.split('<details class="rest">', 1)[1].split("</details>", 1)[0]
+        self.assertIn("<summary>Show the other 3 pages</summary>", folded)
+        self.assertEqual(sorted(re.findall(r'/ocr-review\?id=([0-9a-f]{64}-1)"', opened + folded)),
+                         sorted(r["id"] for r in rows))  # every page is still one tap away, each once
+        self.assertNotIn('<details class="rest">', self.listing(self.rows(console_ocr.SHOWN), cites={}))
+
+    def test_a_listed_page_says_only_what_helps_pick_it(self):
+        # Fails on the old row: a repeated "Awaiting confirmation", two decimals of confidence and "cited by 0".
+        rows = self.rows(2)
+        page = self.listing(rows, cites={(rows[0]["original_sha256"], 1): 2})
+        shown = visible_text(page.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0])
+        self.assertEqual(shown.count("computer 92% sure"), 2)
+        self.assertNotIn("92.87", visible_text(page))
+        self.assertNotIn("Awaiting confirmation", shown)
+        self.assertEqual(shown.count("our research uses it"), 1)
+        self.assertIn("computer 92% sure · our research uses it in 2 places", shown)
+        self.assertNotIn("cited by", page)
+        self.assertEqual(banned_words(page), [])
+
+    def test_a_choice_that_could_not_be_used_is_still_said_on_its_row(self):
+        # Fails if hiding the plain "Awaiting confirmation" also hides the warning that G's last choice was not used.
+        (row,) = self.rows(1, pending_apply="refused: stale page")
+        self.assertIn("your last choice could not be used", self.listing([row], cites={}))
+
+    def test_unknown_source_counts_are_said_once_and_never_as_zero(self):
+        page = self.listing(self.rows(3), cites=None)
+        self.assertEqual(page.count(UNKNOWN_ORDER), 1)
+        self.assertNotIn("our research uses it", page)
+
+    def test_confidence_is_rounded_down_never_up(self):
+        sure = [console_ocr._sure({"confidence": v}) for v in (99.99, 0, 31.16, None)]
+        self.assertEqual(sure, ["computer 99% sure", "computer 0% sure", "computer 31% sure",
+                                "computer confidence not recorded"])
+
+    def test_no_saved_choice_is_promised_to_apply(self):
+        # Fails on the old "applies at the next records run" / "counts at the next records update" (AGE-3184 #2375 rule).
+        rows = self.rows(2)
+        rows[0]["pending_apply"] = "pending apply: ocr_confirm 2026-12-15"
+        page = self.listing(rows, cites={})
+        self.assertIn("Confirmed; saved but not used yet", page)
+        self.assertIn("1 choice saved but not used yet.", page)
+        self.assertNotIn("next records run", page)
+        self.assertNotIn("counts at the next", page)
+        self.assertIn(console_ocr.LATER, console_ocr.NOTE)
+
+    def test_a_saved_choice_never_says_who_made_it(self):
+        # #2394 review: the saved note does not name who saved it, and a model check saves confirms the same way, so
+        # "You confirmed it" would tell G they checked a page they never saw. Fails on any "you" in the saved words.
+        for action, words in (("ocr_confirm", "Confirmed; saved but not used yet"),
+                              ("ocr_reject", "Rejected; saved but not used yet")):
+            (row,) = self.rows(1, pending_apply="pending apply: " + action)
+            self.assertEqual(console_ocr.status_words(row), words)
+            shown = visible_text(self.listing([row], cites={}))
+            self.assertIn(words, shown)
+            self.assertNotRegex(shown.split("Check scanned pages", 2)[-1], r"\b[Yy]ou (confirmed|rejected)\b")
 
 
 if __name__ == "__main__":
