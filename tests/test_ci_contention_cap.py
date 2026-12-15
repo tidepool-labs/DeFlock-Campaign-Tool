@@ -298,6 +298,32 @@ class WorkflowContract(unittest.TestCase):
                     if depth == '2':
                         self.assertIn(path.name, history_readers)
 
+    def test_the_tracked_tree_credential_scan_keeps_its_one_required_owner(self):
+        # Contract: every pull request, merge group, main push and nightly run scans the commit's tracked
+        # tree with detect-secrets and fails on any finding tools/check_secret_report.py does not approve.
+        # records-intake.yml is the only workflow that does it since records-wp5.yml stopped repeating the
+        # same two commands in its three Python legs. Bug caught: an edit that drops the step, makes it
+        # conditional, lets it fail without failing the job, scans another tree, or renames the required check.
+        import yaml  # Installed by detect-secrets in requirements-records-test.txt.
+
+        text = (ci_affected.ROOT / '.github/workflows/records-intake.yml').read_text()
+        workflow = yaml.load(text, Loader=yaml.BaseLoader)
+        self.assertLessEqual({'pull_request', 'merge_group', 'schedule'}, set(workflow['on']))
+        self.assertEqual(workflow['on']['push'], {'branches': ['main']})
+        job = workflow['jobs']['intake']
+        self.assertEqual(job['if'].removeprefix('${{').removesuffix('}}').strip(), self.DRAFT_GUARD)
+        self.assertFalse({'continue-on-error', 'defaults'} & set(job) | {'defaults'} & set(workflow))
+        self.assertEqual((job.get('name', 'intake'), job['strategy']['matrix']), ('intake', {'python': ['3.12']}))
+        declared = json.loads((ci_affected.ROOT / '.github/required-checks.json').read_text())['required_checks']
+        self.assertIn('intake (3.12)', [row['context'] for row in declared])
+        checkout = job['steps'][0]
+        self.assertTrue(checkout['uses'].startswith('actions/checkout@'))
+        self.assertEqual(checkout.get('with'), {'persist-credentials': 'false'})  # the event's own commit, at the root
+        command = ('detect-secrets scan --no-verify > "$RUNNER_TEMP/secret-scan.json"\n'
+                   'python tools/check_secret_report.py "$RUNNER_TEMP/secret-scan.json"\n')
+        (scan,) = [step for step in job['steps'] if step.get('run') == command]
+        self.assertEqual(set(scan), {'name', 'run'})  # no if:, no continue-on-error, no other directory or shell
+
     def test_bounded_matrices_coverage_and_gates(self):
         text = (ci_affected.ROOT / '.github/workflows/records.yml').read_text()
         blocks = dict(re.findall(r'^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)', text, re.M | re.S))

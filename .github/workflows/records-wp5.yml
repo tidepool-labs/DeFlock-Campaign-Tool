@@ -23,8 +23,8 @@ env:
   WP4_REVISION: '853ba723af29492b2c836e2f9c8f86f53577eb7a' # pragma: allowlist secret
   # PR path scope (git glob pathspecs). "wp5 (3.12)" is listed in
   # .github/required-checks.json, so it always starts and reports; on a PR that
-  # touches none of these paths the composition steps are skipped, while both
-  # whole-tree credential scans still run.
+  # touches none of these paths the composition steps are skipped, while the
+  # public-tree scan still runs (the detect-secrets scan is in records-intake.yml).
   PR_SCOPE: |
     **
     campaign_tool/**
@@ -138,10 +138,6 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: engine
         run: python -B tools/check_public_tree.py
-      - name: Credential scan without network verification
-        # Use the default Git-tracked scope, not a generated-directory denylist.
-        if: ${{ !cancelled() }}
-        working-directory: engine
-        run: |
-          detect-secrets scan --no-verify > "$RUNNER_TEMP/wp5-secret-scan.json"
-          python tools/check_secret_report.py "$RUNNER_TEMP/wp5-secret-scan.json"
+      # The detect-secrets scan of the tracked tree is not repeated here. records-intake.yml runs it on this
+      # same commit for every event this workflow has (`intake (3.12)`, a required check); the three legs
+      # here ran the same two commands on the same tree (AGE-4166).
