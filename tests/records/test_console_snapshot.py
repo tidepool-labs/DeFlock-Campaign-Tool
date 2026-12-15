@@ -119,7 +119,7 @@ class ServedExport(Panel):
             queue_page = self.get(approval_path)
             self.assertIn('Letter 1 of 1. Most overdue first', queue_page)
             self.assertIn('/review?id=' + self.pending_id, queue_page)
-            for source in ("approval queue", "update packets", "sent-mail results", "public updates"):
+            for source in ("the list of drafts", "update packets", "the record of sent letters", "public updates"):
                 self.assertNotIn(source + ": unavailable", home)
             pending = html.unescape(self.get("/review?id=" + self.pending_id))
             self.assertIn(aq.approval_payload(self.live, self.pending_id).decode(), pending)
@@ -192,15 +192,21 @@ class ServedExport(Panel):
             self.assertIn("export_unavailable", self.get("/", 503))
         self.make_export(RUN3, self.drop_queue)
         home = self.get("/")
-        self.assertIn("console_model_missing", home)
+        # AGE-3184: G reads why in words; the code stays out of Home's words
+        self.assertIn(console_layout.reason("console_model_missing"), home)
+        self.assertNotIn("console_model_missing", home)
         self.assertNotIn("0 waiting", home)
-        self.assertIn("console_model_missing", self.get("/dashboard"))
+        self.assertIn("console_model_missing", self.get("/dashboard"))  # the retired page's old view, folded
         self.get("/review?id=" + self.pending_id, 503)
         self.make_export(RUN4, self.foreign_queue)
-        self.assertIn("console_model_mismatch", self.get("/"))
+        mismatch = self.get("/")
+        self.assertIn(console_layout.reason("console_model_mismatch"), mismatch)
+        self.assertNotIn("console_model_mismatch", mismatch)
         self.get("/review?id=" + self.pending_id, 503)
         self.make_export(RUN2, lambda dest: (dest / "console-model" / "queue.json").write_text("[]"))
-        self.assertIn("console_model_invalid", self.get("/"))
+        invalid = self.get("/")
+        self.assertIn(console_layout.reason("console_model_invalid"), invalid)
+        self.assertNotIn("console_model_invalid", invalid)
         self.get("/review?id=" + self.pending_id, 503)
 
     def test_an_unavailable_packets_model_is_unavailable_never_an_empty_list(self):
@@ -546,7 +552,7 @@ class SendResults(Panel):
         (dest / "console-model" / "sends.json").unlink()
 
     def check_unavailable(self, home, calendar, wording):
-        self.assertIn("sent-mail results: unavailable. " + wording, html.unescape(home))
+        self.assertIn("the record of sent letters: unavailable. " + wording, html.unescape(home))
         self.assertIn("unknown need your decision", home)  # never a numeric count over unreadable send state
         self.assertNotRegex(home, r"\d+ need your decision")
         self.assertIn(console_layout.unavailable_note("follow-up planned sends", "sends_unreadable"), calendar)

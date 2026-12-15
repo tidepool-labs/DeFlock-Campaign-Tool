@@ -178,7 +178,8 @@ class ShapeTests(unittest.TestCase):
             second["agency_key"] = req(rep)["agency_key"]
             duplicate = coverage()
             self.assertIn("Records still owed: unavailable.", duplicate)
-            self.assertIn("(response_items_invalid)", duplicate)
+            self.assertNotIn("response_items_invalid", duplicate)  # AGE-3184: no code in the words for G
+            self.assertIn("It could not be read. Ask the team to check it.", duplicate)
             self.assertNotIn("<details>", duplicate)
             self.assertNotIn("Nothing is still owed", duplicate)
 

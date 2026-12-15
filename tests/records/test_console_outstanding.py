@@ -178,7 +178,7 @@ class Outstanding(unittest.TestCase):
                 self.assertEqual(co.outstanding(model), [])
                 page = home.render_home(model, "unused")
                 self.assertIn("<h1>Home</h1>", page)
-                self.assertIn("Nothing is still owed" if mode == "empty" else "The response items for this run have not been created yet.", page)
+                self.assertIn("Nothing is still owed" if mode == "empty" else "The agency replies for this update have not been sorted yet.", page)
 
 
 if __name__ == "__main__":

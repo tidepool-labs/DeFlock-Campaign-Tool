@@ -125,52 +125,62 @@ MOBILE = (
     '.request-choice{display:inline-flex;align-items:center;min-height:44px;min-width:44px}'
     'input[type=radio],input[type=checkbox]{width:1.5rem;height:1.5rem}')
 END = "</main></body></html>"
-PLAIN = {"timeline": "the request timeline", "queue": "the approval queue", "public": "public updates",
-         "packets": "update packets", "sends": "sent-mail results", "calendar": "the calendar",
+PLAIN = {"timeline": "the request timeline", "queue": "the list of drafts", "public": "public updates",
+         "packets": "update packets", "sends": "the record of sent letters", "calendar": "the calendar",
          "waiting": "waiting on agencies", "received": "received documents", "links": "release links",
-         "followup": "the follow-up register", "tiers": "the response reading", "proposals": "finding proposals",
-         "response": "the response items", "textstate": "the document text status", "aliases": "agency name aliases"}
+         "followup": "the follow-up dates", "tiers": "how agency replies were read", "proposals": "suggested findings",
+         "response": "the agency replies", "textstate": "which documents have readable text",
+         "aliases": "other names for agencies"}
 
 
-# One plain sentence per internal source code: what happened and what to do (S2-02).
+# One plain sentence per internal source code: what happened and what to do (S2-02). AGE-3184 (G 12-12, system messages
+# too): no code, file step, "export", "queue", "run" or "operator" in the words; the code stays with the caller's
+# Technical details where it shows one.
+TEAM = "Ask the team to check it."
 UNAVAILABLE = {
-    "missing": "This file has not been created yet; run the records step that writes it.",
-    "schema_invalid": "The file is not in the expected format; ask the operator to regenerate it.",
-    "not_regular_file": "The file is not a normal file, so the console will not read it.",
-    "too_large": "The file is larger than the console will read.",
-    "run_mismatch": "The file belongs to a different run; re-run the step for this run.",
-    "shape_invalid": "The file is not in the expected format; ask the operator to regenerate it.",
+    "missing": "It has not been made yet. If it is still missing after the next records update, ask the team to check it.",
+    "schema_invalid": "It is damaged or in an old format. " + TEAM,
+    "not_regular_file": "It is not a normal file, so the console will not open it. " + TEAM,
+    "too_large": "It is too large for the console to open. " + TEAM,
+    "run_mismatch": "It comes from a different records update than the rest of this page. " + TEAM,
+    "shape_invalid": "It is damaged or in an old format. " + TEAM,
     "not_loaded": "It was not loaded on this page.",
-    "register_missing": "The follow-up register has not been created yet.",
-    "register_invalid": "The follow-up register is not in the expected format.",
-    "register_unreadable": "The follow-up register could not be read.",
-    "settings_invalid": "The follow-up settings file is not valid, so reminders are off.",
-    "queue_unavailable": "The approval queue could not be read.",
-    "queue_invalid": "The approval queue is not in the expected format.",
-    "queue_io": "The approval queue could not be read.",
-    "queue_unwritable": "The records runner cannot write the approval queue folder; an operator must create it with the runner as owner.",
-    "sends_unreadable": "The sent-mail results could not be read.",
-    "send_results_invalid": "The sent-mail results are not valid (send_results_invalid); export again after checking the journal.",
-    "send_io": "The sent-mail results could not be read (send_io); export again after checking the journal.",
+    "register_missing": "The list of follow-up dates has not been made yet.",
+    "register_invalid": "The list of follow-up dates is damaged or in an old format.",
+    "register_unreadable": "The list of follow-up dates could not be read.",
+    "settings_invalid": "The follow-up settings are not valid, so reminders are off.",
+    "queue_unavailable": "The list of drafts could not be read.",
+    "queue_invalid": "The list of drafts is damaged or in an old format.",
+    "queue_io": "The list of drafts could not be read.",
+    # approval_queue: a writer (the console or the records runner) could not write the private list of drafts and
+    # choices on them, e.g. a read-only disk. Not the mail Drafts folder, and the fix is not known from here.
+    "queue_unwritable": "The list of drafts could not be saved. " + TEAM,
+    "sends_unreadable": "The record of sent letters could not be read.",
+    "send_results_invalid": "The record of sent letters is damaged. " + TEAM,
+    "send_io": "The record of sent letters could not be read. " + TEAM,
     "packets_unreadable": "The update packets could not be read.",
-    "console_model_missing": "The export has no copy of this data (console_model_missing); export again.",
-    "console_model_invalid": "The export's copy of this data is not valid (console_model_invalid); export again.",
-    "console_model_mismatch": "The export's copy of this data is from another project (console_model_mismatch).",
-    "no_response_items": "The response items for this run have not been created yet.",
-    "board_unreadable": "The agencies board could not be read.",
+    "console_model_missing": "This copy of the console does not have this. " + TEAM,
+    "console_model_invalid": "This copy of the console has a damaged copy of this. " + TEAM,
+    "console_model_mismatch": "This copy of the console has this from another campaign, so it is not shown.",
+    "no_response_items": "The agency replies for this update have not been sorted yet.",
+    "board_unreadable": "The list of agencies could not be read.",
     "calendar_unreadable": "The calendar could not be read.",
     "reminders_unreadable": "Reminder status could not be read.",
 }
 
 
 def reason(code):
-    """Plain wording for an internal source code; an unknown code gets a generic sentence that still names the code."""
-    return UNAVAILABLE.get(code) or ("It could not be read; ask the operator to check the file (%s)." % code if code
-                                     else "It could not be read; ask the operator to check the file.")
+    """Plain wording for an internal source code; an unknown code gets a generic sentence, never the code itself."""
+    return UNAVAILABLE.get(code) or "It could not be read. " + TEAM
 
 
 def unavailable_note(name, code):
     return "%s: unavailable. %s" % (name, reason(code))
+
+
+def coded_note(name, code):
+    """unavailable_note plus the code, for a Technical details box only (the words never carry it)."""
+    return unavailable_note(name, code) + (" Code: %s." % code if code else "")
 
 
 def plain(keys):

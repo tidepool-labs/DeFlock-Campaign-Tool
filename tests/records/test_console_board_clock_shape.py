@@ -40,7 +40,7 @@ class BoardClockShapeTests(unittest.TestCase):
                     "timeline": {"state": "unavailable", "code": "shape_invalid"},
                     "links": {"state": "ok"}, "tiers": {"state": "ok"}, "received": {"state": "ok"},
                 })
-                self.assertIn("the request timeline: unavailable. The file is not in the expected format", page)
+                self.assertIn("the request timeline: unavailable. It is damaged or in an old format", page)
                 self.assertNotIn("Requests, needs action first", page)
 
     def test_known_and_unrecognized_string_bases_keep_their_badges(self):
