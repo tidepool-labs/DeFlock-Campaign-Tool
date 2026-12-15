@@ -81,12 +81,15 @@ def select(paths, graph, modules):
 
 
 def inventory():
-    """Tracked files only, so generated build copies never enter discovery."""
+    """Tracked files only, so generated build copies never enter discovery.
+
+    A test module is a tracked test_*.py under a directory named tests: tests/** and a package's own tests directory
+    (campaign_tool/records/gates/tests). A script named test_* outside any tests directory (tools/) is not one."""
     raw = subprocess.check_output(['git', 'ls-files', '-z', '*.py'], cwd=ROOT)
     files = {p[:-3].replace('/', '.'): ROOT / p
              for p in raw.decode().split('\0') if p and not p.endswith('/__init__.py')}
     modules = {name for name, path in files.items()
-               if name.startswith('tests.') and path.name.startswith('test_')}
+               if 'tests' in name.split('.')[:-1] and path.name.startswith('test_')}
     if not modules:
         raise RuntimeError('no test modules discovered')
     return files, modules

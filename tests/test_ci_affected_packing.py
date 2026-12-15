@@ -110,6 +110,23 @@ class PackingTest(unittest.TestCase):
         if stale:  # warn-only: partition ignores keys outside the selection
             print(f'::warning::stale shard weight keys: {stale}')
 
+    def test_a_package_tests_directory_is_in_the_full_tier(self):
+        # campaign_tool/records/gates/tests/test_gate.py (the review-gate cases) ran in no job while the inventory
+        # took names starting with 'tests.' only. Read through the entry the full shards call.
+        gate = 'campaign_tool.records.gates.tests.test_gate'
+        _, modules = ci.inventory()
+        self.assertIn(gate, modules)
+        self.assertEqual(ci.owner(gate, 'full'), 'offline')
+        self.assertNotIn('tools.test_campaign_wheel', modules)  # a script named test_*, outside any tests directory
+        listed = []
+        for shard in range(5):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(ci.main(['--tier', 'full', '--shard', str(shard), '--shards', '5', '--list']), 0)
+            listed += json.loads(out.getvalue().splitlines()[-1])['selected_modules']
+        self.assertEqual(listed.count(gate), 1)
+        self.assertEqual(len(listed), len(set(listed)))
+
     def test_self_test_still_ok(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
