@@ -67,6 +67,13 @@ class Standing(unittest.TestCase):
         self.assertTrue(lines(self.page())[0].startswith(
             "ALPHA-PD: Past due since Oct 20 (estimated from the day we sent it). "), lines(self.page()))
 
+        # AGE-3184 (sibling of the #2436 review): a past-due day from an earlier year keeps its year; this year's
+        # day (above) stays short.
+        def last_year(doc):
+            doc["requests"][0]["overdue_marks"][0]["date"] = "2025-10-20"
+        self.edit(last_year)
+        self.assertTrue(lines(self.page())[0].startswith("ALPHA-PD: Past due since Oct 20, 2025 "), lines(self.page()))
+
         def unknown(doc):
             doc["requests"][0]["overdue_marks"] = [{"kind": "unknown", "date": None, "basis": None, "label": "x"}]
         self.edit(unknown)
