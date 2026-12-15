@@ -463,7 +463,8 @@ def _status(e):
         if "awaiting your approval" in label:
             return "Waiting for your approval."
         if "delivery unresolved" in label:  # an earlier send may have gone out: never prompt a plain resend
-            return "Approved, but we cannot tell if it already went out. Check your sent mail before you send it again."
+            return ("Approved, but we cannot tell if it already went out. Do not send it again until someone checks "
+                    "what happened.")  # our sends leave no copy in Sent mail, so never point there (mail_send)
         if "sending is yours" in label:
             return "Approved. You send it yourself."
         return "Only a draft. Nothing goes out without your approval."

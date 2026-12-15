@@ -479,8 +479,10 @@ class Calendar(unittest.TestCase):
                 model["sends"] = {"state": "ok", "configured": True,
                                   "rows": [{"queue_id": q["id"], "revision": 2, "state": state}]}
                 shown = visible_text(cc.render(model, TODAY, TODAY.replace(day=1)))
-                warning = "Approved, but we cannot tell if it already went out. Check your sent mail before you send"
+                warning = ("Approved, but we cannot tell if it already went out. Do not send it again until someone "
+                           "checks what happened.")
                 self.assertEqual(warning in shown, unresolved)
+                self.assertNotIn("sent mail", shown.lower())  # our sends leave no copy there: never point at it
                 self.assertEqual("Approved. You send it yourself." in shown, not unresolved)
 
     def test_next_date_button_opens_the_named_entry_only(self):

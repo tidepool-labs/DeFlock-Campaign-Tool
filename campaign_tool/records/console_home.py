@@ -22,6 +22,8 @@ PLAIN_KINDS = {
 OPTIONAL_PAGES = (("redactions_configured", "/redactions", "Redactions to sign", "redactions to sign"),
                   ("findings_configured", "/findings/review", "Findings to review", "findings to review"))
 PAST_DUE_NOTE = "Past due is counted from our records. It is not a legal finding."
+# An earlier send may have gone out. Our sends leave no copy in Sent mail, so never point there (mail_send).
+UNCLEAR_SEND = "We cannot tell if it went out. Do not send it again until someone checks what happened."
 # Reminder status lines (followup_clock.reminder_status reasons) as G reads them on Home (AGE-3184).
 REMINDER_WORDS = {
     "No reminder draft queued": "No reminder drafted yet.", "Request closed": "Request closed.",
@@ -180,7 +182,7 @@ def decision_rows(model, today):
             for req in cb._requests(model):
                 if (req.get("agency_key"), req.get("request_id")) == (row["agency_id"], row["request_id"]) and label != "DATED":
                     label, _, _ = cb.computed_clock(model, req, "determination_due", day)
-            why = "No reply since %s (%s due date; on our records, not a legal finding)" % (day, label)
+            why = _no_reply(day, label)
         if row["status"] == "pending":
             group, _ = NEXT.get(kind, ("request" if kind in ("first-request", "message_link") else "follow-up", None))
             link = "/review?id=" + urllib.parse.quote(ident, safe="")
@@ -191,7 +193,7 @@ def decision_rows(model, today):
                 continue
             note = "Approved; not sent"
             if result and result.get("state") in ("unknown", "attempt"):
-                note = "Delivery unresolved; reconcile in the outbox before any retry"
+                note = UNCLEAR_SEND
             add(ident, "send", kind, row["agency_id"], row["request_id"], note, age,
                 "/send?id=" + urllib.parse.quote(ident, safe=""), "sends", when=when)
     public = model["public"]
@@ -247,6 +249,14 @@ def _days(count):
 
 def _full_day(day):
     return "%s, %d" % (console_calendar._short(day), day.year)
+
+
+def _no_reply(day, label):
+    """A reminder's reason in words (AGE-3184): the date in words and how its due date was set, never the label code."""
+    parsed = cb._day(day)
+    return "No reply since %s. Due date: %s. Counted from our records, not a legal finding." % (
+        _full_day(parsed) if parsed else day,
+        console_calendar.PLAIN_BASIS.get(label) or "how this date was set is not known")
 
 
 def _waiting_item(r, today, numbers, reminders):
@@ -556,7 +566,7 @@ def render_home(model, token):
             what += " (%sitem %d of %d)" % (esc(row["request"]) + ", " if row["request"] else "", seen[key], total[key])
         if row["overdue_days"] is not None:
             what += ' <span class="overdue">OVERDUE %d days</span> (on our records; not a legal finding)' % row["overdue_days"]
-        if row["kind"] in (*followup_clock.REMINDERS, followup_clock.NOTICE):
+        if row["kind"] in (*followup_clock.REMINDERS, followup_clock.NOTICE) or row["why"] == UNCLEAR_SEND:
             what += "<br>" + esc(row["why"])
         if row["source"] == "queue":
             from . import mail_preview
