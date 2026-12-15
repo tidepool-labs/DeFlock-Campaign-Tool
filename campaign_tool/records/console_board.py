@@ -416,11 +416,28 @@ def _name(row):
     return name or row["agency_key"] or "Unnamed agency"
 
 
+def _unsent(row):
+    """True only when nothing says the request went out: no send event, no due date and no past-due mark. A request
+    the timeline still has as not started or written can carry a due date or a past-due mark from the tracker; it
+    was sent, so it must never read "Not sent yet" (live census 12-15: "Not sent yet · Past due", which invites
+    sending it again). Reads a board row ("due", "overdue") or an agency view ("clocks", "overdue_marks")."""
+    late = row.get("overdue") or [m for m in row.get("overdue_marks") or [] if m.get("kind") != "unknown"]
+    due = row.get("due") or (row.get("clocks") or {}).get("due")
+    return row.get("stage") in ("not_started", "drafted") and not row.get("sent") and not late and not due
+
+
+def _stage_words(row):
+    """Where the request stands, in words. "Not sent yet" only when nothing says it went out (see _unsent)."""
+    if row.get("stage") == "not_started" and not _unsent(row):
+        return "Sent, date not known"
+    return STAGE_WORDS.get(row.get("stage"), "Not known")
+
+
 def _sent_words(row):
     """The request named by the day it was sent, never by its reference code."""
     if row.get("sent"):
         return "Sent " + console_layout.day(row["sent"])
-    return "Not sent yet" if row.get("stage") in ("not_started", "drafted") else "Sent date not known"
+    return "Not sent yet" if _unsent(row) else "Sent date not known"
 
 
 def _reference_box(*references):
@@ -430,7 +447,7 @@ def _reference_box(*references):
 
 
 def _board_item(row):
-    fields = [("Where it stands", esc(STAGE_WORDS.get(row["stage"], "Not known"))),
+    fields = [("Where it stands", esc(_stage_words(row))),
               ("Next step", esc(plain_step(row["next_action"], row["owner"]))),
               ("Answer due", esc(_due(row)))]
     if row["promised"]:
@@ -667,7 +684,7 @@ def _request_summary(view, number):
         status = "Estimated due date " + esc(console_layout.day(due))
     title = "Request %d" % number
     if stage in STAGE_WORDS:
-        title += " · " + STAGE_WORDS[stage]
+        title += " · " + _stage_words(view)
     return '<summary>%s<span>%s</span></summary>' % (esc(title), status)
 
 
@@ -793,7 +810,7 @@ def render_agency(model, agency, request=None):
         out.append('<details id="request-%d"%s>' % (number, " open" if chosen else "") + _request_summary(v, number))
         out.append('<section aria-label="Request %d"><p class="muted">%s.</p>' % (number, esc(_sent_words(v))))
         out.append("<dl><dt>Where it stands</dt><dd>%s%s</dd><dt>Next step</dt><dd>%s</dd>" % (
-            esc(STAGE_WORDS.get(v["stage"], "Not known")), " (closed)" if v["closed"] else "",
+            esc(_stage_words(v)), " (closed)" if v["closed"] else "",
             esc(plain_step(v["next_action"].get("action"), v["next_action"].get("owner")))))
         if v["promised"]:
             out.append("<dt>They promised to reply by</dt><dd><strong>%s</strong></dd>" % esc(

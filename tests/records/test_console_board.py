@@ -175,7 +175,8 @@ class Boards(unittest.TestCase):
         register = {"as_of": "2026-11-05", "requests": [
             row("gamma-pd", "EMAIL-20260824-GAMMA", clock(state="past_due_reminder", due="2026-10-20"),
                 ledger_request_id="R010689-073026"),
-            row("gamma-pd", "R-8", clock(), stage="not_started")]}
+            row("gamma-pd", "R-8", clock(state="not_started", base_due=None, extended_due=None, due=None),
+                stage="not_started")]}
         outbox = [{"idempotency_key": "k2", "kind": "send_followup", "agency_id": "gamma-pd", "request_id": "R010689-073026",
                    "sent_at": "2026-10-25T00:00:00Z", "state": "sent", "message_id": "<m3@example.test>"},
                   {"idempotency_key": "k1", "kind": "send_request", "agency_id": "gamma-pd",
@@ -203,8 +204,35 @@ class Boards(unittest.TestCase):
                     self.assertNotIn(">EMAIL-20260824-GAMMA<", shown)
         older = {k: v for k, v in rows[0].items() if k != "sent"}  # a row built before this field existed
         self.assertIn("<span>Sent date not known · ", cb._board_item(dict(older, stage="sent")))
-        self.assertIn("<span>Not sent yet · ", cb._board_item(dict(older, stage="drafted")))
+        # AGE-3184 live census 12-15: "Not sent yet · Past due" (Agencies page) invited sending a request again. A
+        # request the timeline still has as written or not started, but with a past-due mark or a due date, was sent:
+        # its date is not known. Only with neither does it read "Not sent yet".
+        self.assertTrue(older["overdue"])
+        for stage in ("drafted", "not_started"):
+            with self.subTest(stage=stage):
+                late = cb._board_item(dict(older, stage=stage))
+                self.assertIn("<span>Sent date not known · ", late)
+                self.assertNotIn("Not sent yet", late)
+                undated = dict(older, stage=stage, due="2026-09-30", overdue=[])
+                self.assertIn("<span>Sent date not known · ", cb._board_item(undated))
+                self.assertNotIn("Not sent yet", cb._board_item(undated))
+                unsent = cb._board_item(dict(older, stage=stage, due=None, overdue=[]))
+                self.assertIn("<span>Not sent yet · ", unsent)
+        self.assertIn("<dt>Where it stands</dt><dd>Sent, date not known</dd>", cb._board_item(dict(older, stage="not_started")))
+        self.assertIn("<dt>Where it stands</dt><dd>Not sent yet</dd>",
+                      cb._board_item(dict(older, stage="not_started", due=None, overdue=[])))
+        self.assertIn("<dt>Where it stands</dt><dd>Request written</dd>", cb._board_item(dict(older, stage="drafted")))
         self.assertIn("<p>GAMMA-PD has not answered in time.</p>", cb._board_task([older]))
+        # The agency page reads the timeline view: the same request with a due date on record never says "Not sent yet"
+        # in its title, its first line or Where it stands.
+        register["requests"][1] = row("gamma-pd", "R-8", clock(), stage="not_started")
+        put(self.project / "run-outputs" / RUN / "outcomes/timeline.json",
+            tl.build_timeline(register, {"items": []}, [], outbox, [], run_id=RUN))
+        agency = cb.render_agency(self.model(), "gamma-pd")
+        self.assertIn('<section aria-label="Request 2"><p class="muted">Sent date not known.</p>', agency)
+        self.assertIn("<summary>Request 2 · Sent, date not known<span>", agency)
+        self.assertIn("<dt>Where it stands</dt><dd>Sent, date not known</dd>", agency)
+        self.assertNotIn("Not sent yet", agency)
 
     def test_board_task_does_not_say_not_answered_when_only_a_promised_date_passed(self):
         # Terra RETURN on #2274: an office that answered but missed the date it gave must not read as "has not answered".
