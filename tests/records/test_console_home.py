@@ -20,7 +20,7 @@ from tests.records.test_console_snapshot import Panel, RUN2
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 SECTION = re.compile(r'<section id="system">.*?</section>\n', re.S)
-HOME_REST_SHA256 = "863f9db825ff566726e95654822fd638bd895504e93ea556d92b32693fa2ae63"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply"; Next steps say "Review the draft: Ask for missing records." not the followup-missing-records code; "since Oct 6" not "Oct 06")
+HOME_REST_SHA256 = "dc49cc128d8240a330359923da4785df7530ef68667932bfb1725f075e846458"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply"; Next steps say "Review the draft: Ask for missing records." not the followup-missing-records code; "since Oct 6" not "Oct 06"; waiting rows drop "Sent date not known" and say "Reminder status not known" once)
 
 
 def put_received(project):
@@ -691,9 +691,9 @@ class Waiting(unittest.TestCase):
         model, page = self.page([row])
         section = page.split('<section id="waiting">')[1].split('</section>')[0]
         self.assertIsNone(model['waiting']['rows'][0]['asked'])
-        for text in ('Sent date not known', 'Answer due date not known', '&lt;Agency&gt;',
-                     '/agency?agency=alpha%2F%3Cpd%3E'):
+        for text in ('Answer due date not known', '&lt;Agency&gt;', '/agency?agency=alpha%2F%3Cpd%3E'):
             self.assertIn(text, section)
+        self.assertNotIn('Sent date not known', section)  # AGE-3184: an unknown send day is left out
         self.assertNotIn('<Agency>', section)
         self.assertNotIn('request&gt;', section)  # the reference itself is never shown
         self.assertNotIn('2026-09-01', section)
@@ -914,7 +914,8 @@ class Reminders(unittest.TestCase):
         self.assertEqual(sorted((str(p), p.read_bytes()) for p in self.project.rglob('*') if p.is_file()), before)
         with mock.patch.object(fc, 'reminder_status', side_effect=ValueError('private detail')):
             page = home.render_home(home.load(self.project, RUN, now=NOW), '')
-        self.assertIn('Reminder status not known.', page)
+        self.assertIn('Reminder status not known for these agencies.', page)  # said once for every row (AGE-3184)
+        self.assertEqual(page.count('Reminder status not known'), 1)
         self.assertNotIn('private detail', page)
 
     def test_reminder_column_distinguishes_confirmed_and_unknown_reply_status(self):
@@ -961,11 +962,51 @@ class PlainWordsOnHome(unittest.TestCase):
         reminders = {"state": "ok", "rows": [{"agency_key": "alpha-pd", "request_id": "R-1", "state": None, "reason": r}
                                              for r in reasons]}
         section = home.render_waiting({"state": "ok", "rows": [row], "reminders": reminders}, NOW.date())
-        self.assertEqual(section.count("<br>"), 1 + len(reasons))  # the dates line, then one line per status
+        self.assertEqual(section.count("<br>"), len(reasons))  # no dates known, so no dates line; one per status
         self.assertIn("<br>No reminder drafted yet.", section)
         self.assertIn("<br>Reminder due Nov 8.", section)
         self.assertEqual(banned_words(section), [])
         self.assertNotIn("request 1", section)  # without the agency page's numbering no number is guessed
+
+    def test_waiting_rows_say_each_thing_once(self):
+        # AGE-3184 live 12-15: "Past due 127 days, since Aug 10 / Sent date not known · Answer was due Aug 10, 2026
+        # (an estimate) / Reminders are off for this agency (see Settings)." on all 7 rows. Fails if the unknown send
+        # day, the repeated due day or the per-row reminder line comes back. Nearest allowed: a different due day,
+        # a known send day, and a mix of reminder lines keep their words on each row.
+        from datetime import date
+        off = "Reminders are off for this agency (see Settings)"
+
+        def row(n, since, due, basis="submission_proxy", asked=None):
+            return {"agency_key": "a%d" % n, "agency": "Agency %d" % n, "request_id": "R-%d" % n, "overdue": True,
+                    "days": (NOW.date() - since).days, "since": since, "asked": asked, "due_day": due, "basis": basis}
+
+        aug, nov = date(2026, 8, 10), date(2026, 10, 17)
+        rows = [row(1, aug, aug), row(2, aug, aug, basis="recorded_receipt"), row(3, nov, aug, asked=date(2026, 7, 1))]
+
+        def waiting(reasons):
+            reminders = {"state": "ok", "rows": [{"agency_key": r["agency_key"], "request_id": r["request_id"],
+                                                  "state": None, "reason": why} for r, why in zip(rows, reasons)]}
+            return visible_text(home.render_waiting({"state": "ok", "rows": rows, "reminders": reminders}, NOW.date()))
+
+        text = waiting([off] * 3)
+        self.assertNotIn("Sent date not known", text)
+        self.assertEqual(text.count("Aug 10"), 3)  # rows 1-2 once each (past-due line); row 3 since Oct 17, due Aug 10
+        self.assertIn("Agency 1 · Past due 87 days, since Aug 10 Due date: an estimate", text)
+        self.assertIn("Agency 2 · Past due 87 days, since Aug 10 Agency 3", text)  # a dated due day adds nothing
+        self.assertIn("Sent Jul 1, 2026 · Answer was due Aug 10, 2026 (an estimate)", text)
+        self.assertNotIn("for this agency", text)
+        self.assertEqual(text.count("Reminders are off for all of these agencies (see Settings)."), 1)
+        mixed = waiting([off, off, "Reminder due 2026-11-08"])
+        self.assertEqual(mixed.count("Reminders are off for this agency (see Settings)."), 2)
+        self.assertIn("Reminder due Nov 8.", mixed)
+        self.assertNotIn("all of these", mixed)
+        unknown = visible_text(home.render_waiting({"state": "ok", "rows": rows, "reminders": {"state": "unavailable"}},
+                                                   NOW.date()))
+        self.assertEqual(unknown.count("Reminder status not known"), 1)
+        self.assertIn("Reminder status not known for these agencies.", unknown)
+        one = home.render_waiting({"state": "ok", "rows": rows[:1], "reminders": {"state": "unavailable"}}, NOW.date())
+        self.assertIn("<br>Reminder status not known.</li>", one)  # one row keeps its own line
+        self.assertEqual(banned_words(text), [])
 
     def test_system_links_the_optional_pages_only_when_they_are_set_up(self):
         model = {"queue": {"state": "unavailable"}, "approval_anchor": "ok", "approval_anchor_pinned": True}

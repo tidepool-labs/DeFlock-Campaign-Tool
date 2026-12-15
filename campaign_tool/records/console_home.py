@@ -274,8 +274,32 @@ def _no_reply(day, label):
         console_calendar.PLAIN_BASIS.get(label) or "how this date was set is not known")
 
 
-def _waiting_item(r, today, numbers, reminders):
-    """One request waiting on an agency in plain words: who, which request, where it stands, then its dates."""
+REMINDERS_OFF = REMINDER_WORDS["Reminders are off for this agency (see Settings)"]
+
+
+def _reminder_notes(r, today, reminders):
+    """The reminder lines for one waiting request, in words (HTML-escaped; a drafted one links to its review)."""
+    notes = []
+    for reminder in reminders.get("rows", []):
+        if (reminder["agency_key"], reminder["request_id"]) != (r["agency_key"], r["request_id"]):
+            continue
+        reason = reminder["reason"]
+        day = cb._day(reason[len("Reminder due "):]) if reason.startswith("Reminder due ") else None
+        text = esc("Reminder due %s." % _when(day, today) if day else REMINDER_WORDS.get(reason, reason))
+        if reminder["state"] == "drafted":
+            text += ' - <a href="/review?id=%s">Review</a>' % esc(urllib.parse.quote(reminder["queue_id"], safe=""))
+        notes.append(text)
+    if reminders["state"] != "ok":
+        notes = ["Reminder status not known."]
+    return notes
+
+
+def _waiting_item(r, today, numbers, notes):
+    """One request waiting on an agency in plain words: who, which request, where it stands, then its dates.
+
+    AGE-3184 live 12-15: each row read "Past due 127 days, since Aug 10 / Sent date not known · Answer was due
+    Aug 10, 2026 (an estimate)". An unknown send day is left out (as on the Agencies list), and a due date that is
+    the past-due day already shown keeps only how it was set ("Due date: an estimate")."""
     number = numbers.get((r["agency_key"], r["request_id"]))
     head = '<strong><a href="/agency?agency=%s">%s</a></strong>%s' % (
         esc(urllib.parse.quote(r["agency_key"] or "", safe="")), esc(cb._name(r)),
@@ -289,26 +313,18 @@ def _waiting_item(r, today, numbers, reminders):
         status = esc("Answer due date not known" if days is None else "Answer due today" if days == 0 else
                      "Answer due in %s" % _days(days) if days > 0 else
                      "The answer date has passed, but it is not marked past due yet")
-    facts = ["Sent " + _full_day(r["asked"]) if r["asked"] else "Sent date not known"]
+    facts = ["Sent " + _full_day(r["asked"])] if r["asked"] else []
     if r["due_day"]:
         basis = cb.BASIS_WORD.get(r["basis"])
-        facts.append("Answer %s %s%s" % ("was due" if r["due_day"] < today else "due", _full_day(r["due_day"]),
-                                         "" if basis == "DATED" else " (%s)" % (
-                                             console_calendar.PLAIN_BASIS.get(basis) or "how this date was set is not known")))
-    notes = []
-    for reminder in reminders.get("rows", []):
-        if (reminder["agency_key"], reminder["request_id"]) != (r["agency_key"], r["request_id"]):
-            continue
-        reason = reminder["reason"]
-        day = cb._day(reason[len("Reminder due "):]) if reason.startswith("Reminder due ") else None
-        text = esc("Reminder due %s." % _when(day, today) if day else REMINDER_WORDS.get(reason, reason))
-        if reminder["state"] == "drafted":
-            text += ' - <a href="/review?id=%s">Review</a>' % esc(urllib.parse.quote(reminder["queue_id"], safe=""))
-        notes.append(text)
-    if reminders["state"] != "ok":
-        notes = ["Reminder status not known."]
-    return '<li>%s · %s<br><span class="muted">%s</span>%s</li>' % (
-        head, status, esc(" · ".join(facts)), "".join("<br>" + n for n in notes))
+        how = "" if basis == "DATED" else (console_calendar.PLAIN_BASIS.get(basis) or "how this date was set is not known")
+        if r["overdue"] and r["days"] is not None and r["since"] == r["due_day"]:
+            if how:  # the date is already in the past-due line; only how it was set is new
+                facts.append("Due date: " + how)
+        else:
+            facts.append("Answer %s %s%s" % ("was due" if r["due_day"] < today else "due", _full_day(r["due_day"]),
+                                             " (%s)" % how if how else ""))
+    dates = '<br><span class="muted">%s</span>' % esc(" · ".join(facts)) if facts else ""
+    return '<li>%s · %s%s%s</li>' % (head, status, dates, "".join("<br>" + n for n in notes))
 
 
 def render_waiting(state, today, numbers=None):
@@ -320,9 +336,19 @@ def render_waiting(state, today, numbers=None):
             console_layout.unavailable_note("Waiting on agencies", state.get("code")))])
     rows = state["rows"]
     reminders = state.get("reminders", {"state": "ok", "rows": []})
+    notes = [_reminder_notes(r, today, reminders) for r in rows[:40]]
+    # AGE-3184 live 12-15: "Reminders are off for this agency (see Settings)." under all 7 rows. When one line is
+    # the only reminder line of every row (reminders off, or their status not known), it is said once under the list.
+    once = {esc(REMINDERS_OFF): "Reminders are off for all of these agencies (see Settings).",
+            "Reminder status not known.": "Reminder status not known for these agencies."}
+    shared = notes[0][0] if len(notes) > 1 and len(notes[0]) == 1 and notes[0][0] in once else None
+    if shared and any(n != [shared] for n in notes):
+        shared = None
     if rows:
         out.append('<ul class="waiting">%s</ul>' % "".join(
-            _waiting_item(r, today, numbers or {}, reminders) for r in rows[:40]))
+            _waiting_item(r, today, numbers or {}, [] if shared else n) for r, n in zip(rows[:40], notes)))
+    if shared:
+        out.append('<p>%s</p>' % once[shared])
     if any(r["overdue"] for r in rows[:40]):
         out.append('<p class="muted">%s</p>' % PAST_DUE_NOTE)
     if not rows:
