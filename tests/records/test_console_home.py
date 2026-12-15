@@ -84,7 +84,7 @@ class Home(unittest.TestCase):
         for row in rows:
             self.assertTrue(all(row[k] not in (None, "") for k in ("agency", "what", "why", "age_hours", "link")))
         page = home.render_home(model, "unused")
-        for text in ("Requests 1 · Follow-ups 2", "Public updates 2 · Packets 1", '<span class="overdue">OVERDUE 30 days</span>',
+        for text in ("Requests 1 · Follow-ups 2", "Public updates 2 · Packets 1", '<span class="overdue">Past due 30 days</span>',
                      "not a legal finding", "Website changes</a>: not known right now", "Not set up on this console: redactions to sign and findings to review.",
                      'id="standing"', 'id="outstanding"'):
             self.assertIn(text, page)
@@ -397,7 +397,8 @@ class UnknownCounts(unittest.TestCase):
     setUp, model = Home.setUp, Home.model
 
     # The overview must link to the entire queue and distinguish a verified zero from a partial count.
-    # AGE-894: it is now "Overdue agencies": one read-only card per overdue agency (one tap to its timeline).
+    # AGE-894: it is now "Agencies past due": one read-only card per agency past due (one tap to its timeline).
+    # AGE-3184: the same "Past due" words as the Agencies page and the waiting list, never upper case.
     def test_overview_counts_and_read_only_destinations(self):
         model = self.model()
 
@@ -411,23 +412,24 @@ class UnknownCounts(unittest.TestCase):
 
         html, page = overview()
         self.assertEqual(re.findall(r'href="([^"]+)"', html), ['/agency?agency=alpha-pd', '/board?filter=overdue'])
-        self.assertIn('<h2>Overdue agencies</h2>', html)
-        self.assertIn('<span class="overdue">OVERDUE 30 days</span><span class="muted">1 overdue request</span>', html)
+        self.assertIn('<h2>Agencies past due</h2>', html)
+        self.assertIn('<span class="overdue">Past due 30 days</span><span class="muted">1 request past due</span>', html)
         self.assertIn('not a legal finding', html)
-        self.assertIn('>See all 1 overdue request<', html)
+        self.assertIn('>See all 1 request past due<', html)
+        self.assertNotIn('OVERDUE', page)
         self.assertIn('6 need your decision', page)
         model['waiting']['rows'] = []
         model['queue']['rows'] = model['public']['lines'] = model['packets']['rows'] = []
         html, page = overview()
         self.assertEqual(re.findall(r'href="([^"]+)"', html), ['/board?filter=overdue'])
-        self.assertIn('No agency is overdue on our records.', html)
-        self.assertIn('>See all 0 overdue requests<', html)
+        self.assertIn('No agency is past due on our records.', html)
+        self.assertIn('>See all 0 requests past due<', html)
         self.assertIn('All caught up. Nothing needs you.', page)
         model['received'] = model['packets'] = {'state': 'unavailable'}
         html, page = overview()
         self.assertEqual(re.findall(r'href="([^"]+)"', html), [])
-        self.assertIn('Not known which agencies are overdue: some request information could not be loaded.', html)
-        self.assertNotIn('No agency is overdue', html)
+        self.assertIn('Not known which agencies are past due: some request information could not be loaded.', html)
+        self.assertNotIn('No agency is past due', html)
         self.assertIn('unknown need your decision', page)
         self.assertNotIn('All caught up', page)
 
@@ -438,13 +440,16 @@ class UnknownCounts(unittest.TestCase):
             row | {'agency_key': 'b/<pd>', 'agency': '<Beta>', 'request_id': 'B-1', 'overdue': True, 'days': 40},
             row | {'agency_key': 'b/<pd>', 'agency': '<Beta>', 'request_id': 'B-2', 'overdue': True, 'days': 3},
             row | {'agency_key': 'alpha-pd', 'agency': 'ALPHA-PD', 'request_id': 'A-1', 'overdue': True, 'days': None},
+            row | {'agency_key': 'delta', 'agency': 'Delta', 'request_id': 'D-1', 'overdue': True, 'days': 1},
             row | {'agency_key': 'gamma', 'agency': 'Gamma', 'request_id': 'G-1', 'overdue': False, 'days': None}]
-        html = home.render_overview(3, model['waiting'])
+        html = home.render_overview(4, model['waiting'])
         self.assertEqual(re.findall(r'href="([^"]+)"', html),
-                         ['/agency?agency=b%2F%3Cpd%3E', '/agency?agency=alpha-pd', '/board?filter=overdue'])
-        self.assertIn('<strong>&lt;Beta&gt;</strong><span class="overdue">OVERDUE 40 days</span>'
-                      '<span class="muted">2 overdue requests</span>', html)
-        self.assertIn('<span class="overdue">OVERDUE</span><span class="muted">1 overdue request</span>', html)
+                         ['/agency?agency=b%2F%3Cpd%3E', '/agency?agency=alpha-pd', '/agency?agency=delta',
+                          '/board?filter=overdue'])
+        self.assertIn('<strong>&lt;Beta&gt;</strong><span class="overdue">Past due 40 days</span>'
+                      '<span class="muted">2 requests past due</span>', html)
+        self.assertIn('<span class="overdue">Past due</span><span class="muted">1 request past due</span>', html)
+        self.assertIn('<span class="overdue">Past due 1 day</span>', html)  # one day, not "1 days"
         self.assertNotIn('Gamma', html)
         self.assertNotIn('<Beta>', html)
 
@@ -632,7 +637,7 @@ class Waiting(unittest.TestCase):
             self.assertIn(text, section)
         self.assertEqual(section.count('<li>'), 5)  # G's own request and the closed one are not waiting on an agency
         self.assertEqual(banned_words(section), [])
-        self.assertIn('· 5 waiting on agencies (2 overdue)', page)
+        self.assertIn('· 5 waiting on agencies (2 past due)', page)
 
     def test_cap_duplicate_and_empty(self):
         requests = [self.request('R-%02d' % n) for n in range(45)]
@@ -641,7 +646,7 @@ class Waiting(unittest.TestCase):
         section = page.split('<section id="waiting">')[1].split('</section>')[0]
         self.assertEqual(section.count('<li>'), 40)
         self.assertIn('href="/board?filter=waiting">5 more on the Agencies page</a>', section)
-        self.assertIn('45 waiting on agencies (0 overdue)', page)
+        self.assertIn('45 waiting on agencies (0 past due)', page)
         self.assertIn('No requests waiting on agencies.', self.page([])[1])
 
     def test_failure_stale_and_unusable_dates(self):
