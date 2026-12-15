@@ -227,7 +227,8 @@ class Review(unittest.TestCase):
         # result. The page never claims that nothing was said.
         self.path.write_text(page.replace("No speaker described retention or removals.",
                                           "Speakers mentioned timing but were too vague to compare."))
-        self.data = gate.drafting_data(self.project)  # The page changed, so its draft check is redone.
+        self.data = gate.evaluated(self.project, [])
+        self.assertEqual(self.outcome(), "HOLD")  # Same exported search date, different private reason.
         self.make_receipt()
         self.file()
         vague = ledger.model(self.project)
@@ -488,6 +489,8 @@ class Review(unittest.TestCase):
         self.assertEqual(gate.result(doc, self.row, self.now + timedelta(hours=26, seconds=1))["verdict"], "HOLD")
         self.assertTrue(gate.eligible(doc, dict(self.row, revision=5)))
         self.assertFalse(gate.eligible(doc, dict(self.row, revision=5, body=BODY + "!")))
+        with mock.patch.dict(doc, strategy={k: v for k, v in doc["strategy"].items() if k != "office_sha256"}):
+            self.assertFalse(gate.eligible(doc, self.row))
         source.ask_fallback = True
         self.assertFalse(gate.eligible(source.ask_history(), self.row))
         self.assertFalse(gate.eligible(None, self.row))
@@ -785,16 +788,50 @@ class Review(unittest.TestCase):
     def test_changed_coverage_or_unread_strategy_withholds_approval(self):
         self.file()
         gate.require_clear(self.project, [self.row])
-        self.path.write_text(STRATEGY + "\nNew scope\n", encoding="utf-8")
+        self.path.unlink()
         with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
             gate.require_clear(self.project, [self.row])
         self.path.write_text(STRATEGY, encoding="utf-8")
+        self.path.chmod(0o600)
         self.catalog["mail"]["c" * 64][0]["text"] += " Correction."
         self.save()
         with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
             gate.require_clear(self.project, [self.row])
         self.data["strategy"]["lessons"].clear()
         self.assertEqual(self.outcome(), "HOLD")
+
+    def test_own_strategy_changes_invalidate_the_receipt(self):
+        self.file()
+        question = "Does the retention schedule match actual removals?"
+        for page in (STRATEGY + "- `city@INBOX:10` New reply. | No register yet. | Ask for the dated register.\n",
+                     STRATEGY + fixture.comparison("city", cite="F1 p.1", name="second", day="2026-03-02"),
+                     STRATEGY.replace(question, "Which dates show when files were removed?"),
+                     STRATEGY.replace(question, question + " [HOLD] Await the promised register."),
+                     STRATEGY.replace(question, question + " [FIRST-CONTACT EXCEPTION] Confirm the register first."),
+                     STRATEGY.replace(question, question + " [FIRST-CONTACT WEEK 2026-03-01] Confirm the register first."),
+                     STRATEGY + "- [VENDOR] `city` unknown | - | NO RECORDS\n",
+                     STRATEGY + f"- [SUPERSEDED] `{self.row['id']}@r0` Later letter sent.\n"):
+            with self.subTest(page=page):
+                self.path.write_text(page)
+                model = ledger.model(self.project)
+                self.assertNotIn("reviewer", model["reviews"][self.row["id"]])
+                with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
+                    gate.require_clear(self.project, [self.row])
+        self.assertEqual(aq.load_queue(self.project), [self.row])
+
+    def test_legacy_whole_page_receipt_is_only_valid_for_unchanged_sources(self):
+        subject = {k: self.row[k] for k in ("id", "kind", "agency_id", "request_id", "body", "evidence")}
+        self.receipt["basis"] = ledger.digest([self.data["agencies"]["city"]["coverage"],
+                                               ledger.digest(STRATEGY), "city", subject])
+        self.file()
+        model = ledger.model(self.project)
+        self.assertTrue(gate.eligible(model, self.row))
+        gate.require_clear(self.project, [self.row])
+        self.assertFalse(gate.eligible(model, dict(self.row, body=BODY + "!")))
+        self.path.write_text(STRATEGY + "\n")
+        self.assertFalse(gate.eligible(ledger.model(self.project), self.row))
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "ask_review_required"):
+            gate.require_clear(self.project, [self.row])
 
     def test_hold_on_one_question_survives_full_coverage_and_independent_send(self):
         strategy = STRATEGY.replace("Does the retention schedule match actual removals?",
@@ -1313,6 +1350,22 @@ class CurrentSource(Apply):
         self.assertEqual(self.row(ident)["status"], "pending")
 
     def test_unchanged_ordinary_signed_decision(self):
+        self._review()
+        self.assertEqual(self.apply(), ["APPLIED"])
+        self.assertEqual(self.row(self.pending_id)["status"], "approved")
+
+    def test_another_offices_reply_lesson_does_not_void_a_reading(self):
+        lesson = "- `park@INBOX:12` Response arrived. | Final dates missing. | Ask for the calendar.\n"
+        other = f"- [SUPERSEDED] `{'e' * 64}@r0` Different letter.\n"
+        for order, page in enumerate((lesson + STRATEGY, other + STRATEGY + lesson)):
+            with self.subTest(order=order):
+                self.source.path.write_text(page)
+                model = ledger.model(self.live)
+                self.assertTrue(gate.eligible(model, self.source.row))
+                self.assertNotIn("Response arrived", json.dumps(model))
+                self.assertEqual(aq.load_queue(self.live), [self.source.row])
+        self._refresh()
+        self.assertIn('id="approval-payload"', self.get("/approve?id=" + self.pending_id))
         self._review()
         self.assertEqual(self.apply(), ["APPLIED"])
         self.assertEqual(self.row(self.pending_id)["status"], "approved")
