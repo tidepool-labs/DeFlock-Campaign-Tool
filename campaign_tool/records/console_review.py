@@ -51,7 +51,8 @@ CORRESPONDENCE_STYLE = """
 
 
 def correspondence_calendar(messages, today):
-    """Render dated, request-scoped correspondence and the today marker."""
+    """Render dated, request-scoped correspondence and the today marker, in plain words: dates as "Dec 9, 2026"
+    (the machine date stays in the time tag), never an ISO date or "Correspondence" (AGE-3184 live census 12-15)."""
     from .console_page_timeline import _day
 
     events, undated = [], []
@@ -64,21 +65,22 @@ def correspondence_calendar(messages, today):
             continue
         events.append((day, event['type'], False))
     entries = sorted(events + [(today, 'Today', True)], key=lambda item: (item[0], item[2]))
-    out = ['<section class="correspondence-calendar" aria-label="Correspondence calendar">'
-           '<h2>Correspondence</h2>']
+    out = ['<section class="correspondence-calendar" aria-label="Messages about this request">'
+           '<h2>Messages about this request</h2>']
     if messages is None:
-        out.append('<p>Correspondence history unavailable.</p>')
+        out.append('<p>We could not match this letter to one request, so its messages are not shown here.</p>')
     elif not events and not undated:
-        out.append('<p>No dated correspondence recorded.</p>')
+        out.append('<p>No messages about this request on our records yet.</p>')
     if undated:
-        out.append('<p>%d message(s) have an unknown date.</p>' % len(undated))
+        out.append('<p>%s</p>' % ('1 message has no date.' if len(undated) == 1
+                                  else '%d messages have no date.' % len(undated)))
     out.append('<ol>')
     for day, kind, is_today in entries:
         label = 'Today' if is_today else ('Sent' if kind == 'sent' else 'Received')
         out.append('<li%s><span>%s</span><br><time datetime="%s">%s</time></li>' % (
-            ' class="today"' if is_today else '', label, day.isoformat(), day.isoformat()))
+            ' class="today"' if is_today else '', label, day.isoformat(), esc(console_layout.day(day))))
     for kind in undated:
-        out.append('<li><span>%s</span><br>Unknown date</li>' % ('Sent' if kind == 'sent' else 'Received'))
+        out.append('<li><span>%s</span><br>No date</li>' % ('Sent' if kind == 'sent' else 'Received'))
     return ''.join(out) + '</ol></section>'
 
 
