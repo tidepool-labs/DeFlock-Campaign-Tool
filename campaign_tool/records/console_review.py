@@ -347,7 +347,9 @@ def machine_reading(project, row, run_id, source, export):
                 "".join("<li>%s</li>" % esc(line) for line in lines), raw))
 
 
-SAVED_WAITING = "Your choice is saved but not used yet. The next records update uses it, or this page says why it could not."
+# Never promises what the next records update does: apply may defer a choice (an unreadable store, an older
+# revision) and leave it waiting with no reason, or turn it down later (AGE-3184 RETURN at d9e40b6d).
+SAVED_WAITING = "Your choice is saved but not used yet. A later records update may use it or turn it down."
 
 
 def saved_status(row, status):
