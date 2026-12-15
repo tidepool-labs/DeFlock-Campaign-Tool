@@ -528,7 +528,7 @@ def _line(row, number, pub, token):
         number, esc(row.get("text") or "Text not known."), _agency_link(row.get("agency_key"), None),
         esc(_line_when(row, pub.get("switch") == "ON")))]
     if signed and state in ("proposed", "holding"):
-        out.append("<p>%s</p>" % esc("Signed by %s for this exact text. It posts at the next records update, even "
+        out.append("<p>%s</p>" % esc("Signed by %s for this exact text. A later records update can post it, even "
                                      "with automatic posting off." % (row.get("signed_by") or "you")))
     if row.get("pending_apply"):
         out.append('<p role="status">%s</p>' % esc(_saved_note(row["pending_apply"])))

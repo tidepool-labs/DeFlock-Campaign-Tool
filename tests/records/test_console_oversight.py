@@ -316,6 +316,13 @@ class ScreenF(Base):
         self.assertIn('class="task-primary" href="#line-%d"' % place, page)  # the button opens the signed line
         self.assertIn("Signed by owner@example.invalid for this exact text.", page)
         self.assertEqual(page.count('action="/public-updates/approve-line"'), 1)  # only the unsigned line
+        # AGE-3184: a signed update may still be stopped or turned down, so it can post at a later records update,
+        # never "posts at the next records update"; the unsigned line keeps its own sentence.
+        self.assertEqual(page.count("for this exact text. A later records update can post it, even with automatic "
+                                    "posting off.</p>"), 1)
+        self.assertNotIn("next records update", page)
+        self.assertIn("Not posted. It posts only if automatic posting is on, or if you sign it.", page)
+        self.assertEqual(banned_words(page), [])
 
     def test_switch_buttons_only_make_things_safer_and_match_the_state(self):
         self.put_lines(candidate())

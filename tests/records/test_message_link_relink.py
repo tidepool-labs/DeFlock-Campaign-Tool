@@ -504,6 +504,9 @@ class JournalRelink(Apply):
         status, _, page = self.wrong()
         self.assertEqual(status, 200)
         self.assertIn("You said this message is under the wrong request", page)
+        # AGE-3184: saved, never promised: a records update may turn the choice down.
+        self.assertIn("A later records update may bring it back to you to choose the right one, or turn it down.", page)
+        self.assertNotIn("After the next records update", page)
         self.assertNotIn("tie has changed", page)
         (entry_,) = self.lines()
         self.assertEqual((entry_["action"], entry_["target_id"], entry_["value"], entry_["revision_seen"], entry_["export_run_id"],

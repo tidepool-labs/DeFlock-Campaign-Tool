@@ -1263,8 +1263,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if self.server.decisions_dir is not None:
             if console_journal.relink(self, sha, supersedes):
                 self._send(200, console_layout.shell("Saved", "<h1>Saved</h1><p>You said this message is under the wrong "
-                           "request. After the next records update it comes back to you to choose the right one. Nothing "
-                           "has changed yet, and nothing is sent.</p><p><a href=\"/\">Back to Home</a></p>"))
+                           "request. A later records update may bring it back to you to choose the right one, or turn "
+                           "it down. Nothing has changed yet, and nothing is sent.</p><p><a href=\"/\">Back to Home</a></p>"))
             return
         try:
             ident, _ = unmatched.queue_relink(self.server.options["project"], self.options["run_id"], sha, supersedes)
