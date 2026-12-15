@@ -350,7 +350,9 @@ def render(loaded, agency=None, status=None, names=None):
         out.append('<p role="status">We cannot tell which agency facts this comparison used.</p>')
     if doc["inventory_gaps"]:
         out.append('<p role="status">Some lists of agencies or requests were missing, so this may not cover everyone.</p>')
-    if every:
+    if every and not (nothing_known and status is None):
+        # Nothing known yet: each agency's line would only repeat "0 gaps, 0 matching, 15 not known" (the live page did
+        # 15 times) and every filter would show the same list, so the box above and the agency sections say it once.
         out.append('<ul class="cmp-agencies">%s</ul>' % "".join(
             '<li><a href="%s">%s</a>: %s</li>' % (esc(_href(a, status)), esc(agency_name(a, names)), _tally(every[a]))
             for a in shown))
