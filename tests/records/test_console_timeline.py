@@ -305,6 +305,68 @@ class TimelinePage(Base):
                 self.assertEqual(banned_words(body), [])  # the code and file wording sit in the technical box
         self.assertEqual(self.live()("/timeline?kind=bogus")[0], 400)  # still validated while unavailable
 
+    def test_the_same_event_on_the_same_day_is_one_row_with_how_many_times(self):
+        # AGE-3184 live census 12-15: "Something arrived from them" listed for one request row after row (25 rows on
+        # Dec 10 for one office). Contract: rows that would read exactly the same, next to each other, are one row
+        # with ", N times"; any shown difference (day, agency, request, a person's words, a correction) keeps rows
+        # apart; the event count, order and filters are unchanged; paging counts the joined rows. Fails if repeats
+        # are counted as one event, joined across agencies or days, or split across pages.
+        got = [event("received", "2026-12-10", "item %d" % i, source="received_item") for i in range(5)]
+        got += [event("received", "2026-12-09", "item %d" % i, source="received_item") for i in range(3)]
+        got += [event("call", "2026-12-08", s) for s in ("x", "y", "x", "z", "z")]  # a person's words: shown
+        got += [event("received", "2026-12-10", "fixed", source="received_item", superseded=True)]
+        other = [event("received", "2026-12-10", "item", source="received_item") for _ in range(2)]
+        write(self.project, [request(ALPHA, "R-1", got), request(BETA, "R-2", other)])
+        get = self.live()
+        rows, body = self.rows(get, "/timeline")
+        what = [(day_of(r), re.search(r'<span class="what">([^<]*)</span>', r)[1], re.search(r">([^<]*)</a> ·", r)[1])
+                for r in rows]
+        arrived = "Something arrived from them"
+        self.assertEqual(what, [
+            ("2026-12-10", arrived + ", 5 times", "ALPHA-PD"),
+            ("2026-12-10", arrived + " (replaced by a correction)", "ALPHA-PD"),
+            ("2026-12-10", arrived + ", 2 times", "BETA-SHERIFF"),
+            ("2026-12-09", arrived + ", 3 times", "ALPHA-PD"),
+            ("2026-12-08", "Phone call: x", "ALPHA-PD"), ("2026-12-08", "Phone call: y", "ALPHA-PD"),
+            ("2026-12-08", "Phone call: x", "ALPHA-PD"), ("2026-12-08", "Phone call: z, 2 times", "ALPHA-PD")])
+        self.assertIn('<p role="status">16 events, newest first.</p>', body)  # every event still counted
+        self.assertEqual(banned_words(body), [])
+        rows, body = self.rows(get, "/timeline?kind=received&agency=alpha-pd")
+        self.assertEqual(len(rows), 3)
+        self.assertIn('<p role="status">9 events, newest first.</p>', body)
+        # Paging counts rows, not events: 250 same arrivals are one row on one page; there is no page 2.
+        write(self.project, [request(ALPHA, "R-1", [event("received", "2026-12-10", source="received_item")] * 250)])
+        rows, body = self.rows(get, "/timeline")
+        self.assertEqual(len(rows), 1)
+        self.assertIn(arrived + ", 250 times</span>", rows[0])
+        self.assertIn('<p role="status">250 events, newest first.</p>', body)
+        self.assertNotIn("Next page", body)
+        self.assertEqual(get("/timeline?page=2")[0], 400)
+
+    def test_repeats_never_join_two_requests_we_cannot_tell_apart_or_two_undated_events(self):
+        # AGE-3184 #2402 RETURN: rows joined on their shown words alone. Contract: a row says ", N times" only for one
+        # known request on one known day. Fails if two requests both shown as "one of their requests" become one row
+        # (it would read as repeats on one request) or if undated events join (nothing shows they share a day).
+        arrived = event("received", "2026-12-10", "item", source="received_item")
+        undated = event("received", None, "item", source="received_item")
+        write(self.project, [request(ALPHA, "R-1", [arrived, arrived, undated, undated]), request(ALPHA, "R-2", [arrived])])
+        from campaign_tool.records import console_page_timeline as page
+        get = self.live()
+        with patch.object(page, "_request_numbers", return_value={}):  # numbering cannot be worked out
+            rows, body = self.rows(get, "/timeline")
+        what = [(day_of(r), re.search(r'<span class="what">([^<]*)</span>', r)[1],
+                 re.search(r"</a> · ([^<]*)</span>", r)[1]) for r in rows]
+        arrived_words, theirs = "Something arrived from them", "one of their requests"
+        self.assertEqual(what, [("2026-12-10", arrived_words + ", 2 times", theirs),  # one request, one day: joins
+                                ("2026-12-10", arrived_words, theirs)]  # the other request stays apart
+                         + [("undated", arrived_words, theirs)] * 2)
+        self.assertEqual(body.count(" times</span>"), 1)
+        self.assertIn('<p role="status">5 events, newest first.</p>', body)
+        # With numbers known, the two requests read differently and still stay apart; undated stay apart.
+        rows, body = self.rows(get, "/timeline")
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(body.count(" times</span>"), 1)
+
     def test_promised_date_labels_tell_recorded_event_days_from_stated_deadlines(self):
         # Fails if an operator-recorded event day is labelled INFERRED because the event type is "promised date".
         write(self.project, [request(ALPHA, "R-1", [

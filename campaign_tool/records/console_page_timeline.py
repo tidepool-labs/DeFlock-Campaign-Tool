@@ -203,7 +203,8 @@ BASIS_NOTE = {"INFERRED": "This is the date they gave.", "UNKNOWN": ""}
 
 
 def _event(r):
-    """One event: when, what happened, and which agency and request. Its day stays in data-day for order and filters."""
+    """One event: when, what happened, and which agency and request. Its day stays in data-day for order and filters.
+    The same event said again on the same day is one row with how many times (r["times"])."""
     agency = esc(_who({"agency": r["agency"], "agency_key": r["agency_key"]}))
     if isinstance(r["agency_key"], str) and r["agency_key"]:
         agency = '<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(r["agency_key"], safe="")), agency)
@@ -211,10 +212,29 @@ def _event(r):
             '<time datetime="%s">%s</time>' % (r["day"].isoformat(), esc(console_layout.day(r["day"])))
             if r["day"] else "<span>No date</span>")
     note = "" if r.get("notice") else BASIS_NOTE.get(r["basis"], "")
+    times = r.get("times", 1)
     return ('<li class="event" data-day="%s" data-basis="%s">%s<span class="what">%s</span><span class="who">%s · '
             '%s</span>%s</li>' % (
-                r["day"].isoformat() if r["day"] else "undated", r["basis"], when, esc(r["what"]), agency,
+                r["day"].isoformat() if r["day"] else "undated", r["basis"], when,
+                esc(r["what"]) + (", %d times" % times if times > 1 else ""), agency,
                 esc(r["request_words"]), '<span class="muted">%s</span>' % esc(note) if note else ""))
+
+
+def repeats(chosen):
+    """Rows next to each other that would read exactly the same (same day, words, agency and request) become one
+    row with "times": the live page listed "Something arrived from them" for one request row after row. Order,
+    filters and the event count are unchanged; rows that differ in any shown word stay apart. Only a known day and
+    one known request may join: two requests both shown as "one of their requests", or two undated events, stay apart
+    because nothing shows they are the same request or the same day."""
+    out, last = [], None
+    for r in chosen:
+        shown = (_event(r), r["agency_key"], r["request"]) if r["day"] and r["request"] else None
+        if shown is not None and shown == last:
+            out[-1] = dict(out[-1], times=out[-1].get("times", 1) + 1)
+        else:
+            out.append(r)
+        last = shown
+    return out
 
 
 def _technical(model, filters):
@@ -245,7 +265,9 @@ STYLE = """
 """
 
 
-def render(model, filters, page_rows=(), total=0):
+def render(model, filters, page_rows=(), total=0, lines=None):
+    """total counts events; lines (default total) counts the rows they make once repeats are joined, for paging."""
+    lines = total if lines is None else lines
     out = [console_layout.start("Timeline", "Timeline", task=True, page_style=STYLE), "<h1>What happened</h1>",
            '<p class="purpose">%s</p>' % esc(PURPOSE)]
     if model["timeline"]["state"] != "ok":
@@ -255,7 +277,7 @@ def render(model, filters, page_rows=(), total=0):
             UNAVAILABLE + " " + console_layout.unavailable_note("Timeline", model["timeline"].get("code"))))
         out.append(_technical(model, filters))
         return "\n".join(out + [console_layout.END])
-    pages = max(1, math.ceil(total / PAGE_SIZE))
+    pages = max(1, math.ceil(lines / PAGE_SIZE))
     out += [_task(model, filters["agency"]), _dates_passed(model, filters["agency"]), _controls(model, filters)]
     if not total:
         out.append("<p>%s</p>" % ("No events match these filters." if any(filters[k] for k in PARAMS[:3])
@@ -293,9 +315,10 @@ def serve(handler):
     chosen = [r for r in rows(model) if not (
         (filters["agency"] and r["agency_key"] != filters["agency"]) or (filters["kind"] and r["kind"] != filters["kind"])
         or (filters["month"] and not (r["day"] and r["day"].isoformat().startswith(filters["month"]))))] if ok else []
-    if filters["page"] > max(1, math.ceil(len(chosen) / PAGE_SIZE)):
+    joined = repeats(chosen)
+    if filters["page"] > max(1, math.ceil(len(joined) / PAGE_SIZE)):
         handler._fail(400)
         return True
     start = (filters["page"] - 1) * PAGE_SIZE
-    handler._send(200, render(model, filters, chosen[start:start + PAGE_SIZE], len(chosen)))
+    handler._send(200, render(model, filters, joined[start:start + PAGE_SIZE], len(chosen), len(joined)))
     return True
