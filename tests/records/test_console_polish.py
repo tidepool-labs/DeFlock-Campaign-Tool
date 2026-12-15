@@ -89,7 +89,7 @@ class LandmarkAndNavTests(ServerCase):
             _, _, page = self.get(path)
             body = page.split("<body>", 1)[1]
             self.assertTrue(body.startswith('<a class="skip" href="#content">Skip to content</a><header>'), path)
-            self.assertRegex(body, r"<header><p class=\"notice\">PRIVATE[^<]*</p></header>")
+            self.assertIn('<header><p class="notice">Private. Do not share or publish anything on this page.</p></header>', body)
             if path in TASK_SHELL:  # the task shell keeps the same strip inside Run details (AGE-3184)
                 self.assertRegex(body, r'<summary>Run details and caveats</summary><div class="data-age"[^>]*>'
                                        r'Live project data</div>')
