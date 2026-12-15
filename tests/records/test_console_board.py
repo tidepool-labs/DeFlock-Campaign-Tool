@@ -935,7 +935,23 @@ class FactsAndPolicy(unittest.TestCase):
                       cmp_row("alpha-pd", "unknown", request="R-1"), cmp_row(TRACKER, "gap")], input_status="fact_sheets_missing")
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
                          "<p>Fact sheets: 2 of 10 questions answered from the records</p><p>Policy comparison: 1 met, 1 missing, 2 not known</p>"
-                         "<p>No checked agency facts were supplied yet, so most checks are not known.</p>" + self.links("alpha-pd"))
+                         "<p>No checked agency facts were supplied yet.</p>" + self.links("alpha-pd"))
+
+    def test_facts_note_never_claims_a_share_of_not_known(self):
+        """#2453 review: the no-facts note said "most checks are not known" over any counts. Where known results are
+        the majority, or nothing is not known, the page claims no share; the counts line alone gives the numbers."""
+        from tests.records import test_console_facts as tf
+        self.put_facts([tf.sheet("alpha-pd")])
+        for rows, counts in (([cmp_row("alpha-pd", "meets"), cmp_row("alpha-pd", "meets", request="R-1"),
+                               cmp_row("alpha-pd", "gap"), cmp_row("alpha-pd", "unknown")], "2 met, 1 missing, 1 not known"),
+                             ([cmp_row("alpha-pd", "gap")], "0 met, 1 missing, 0 not known")):
+            with self.subTest(counts=counts):
+                self.put_cmp(rows, input_status="fact_sheets_missing")
+                section = self.section()
+                self.assertIn("<p>Policy comparison: %s</p><p>No checked agency facts were supplied yet.</p>" % counts,
+                              section)
+                self.assertNotIn("most", section)
+                self.assertEqual(section.count("not known"), 1)  # only the count itself
 
     def test_facts_and_policy_golden_agency_in_one_file(self):
         from tests.records import test_console_facts as tf
@@ -943,7 +959,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.put_cmp([cmp_row(TRACKER, "gap")], input_status="fact_sheets_missing")
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
                          "<p>Fact sheets: 0 of 10 questions answered from the records</p><p>Policy comparison: none yet for this agency</p>"
-                         "<p>No checked agency facts were supplied yet, so most checks are not known.</p>" + self.links("alpha-pd"))
+                         "<p>No checked agency facts were supplied yet.</p>" + self.links("alpha-pd"))
         self.put_facts([tf.sheet(TRACKER, {"cost": [tf.statement("Cost: $2.")]})])
         self.put_cmp([cmp_row(TRACKER, "gap"), cmp_row("alpha-pd-extra", "meets")])
         self.assertEqual(self.section(TRACKER), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'

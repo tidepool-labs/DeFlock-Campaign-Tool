@@ -38,7 +38,8 @@ RETENTION_FILE = "agency-retention.csv"  # per campaign: <project>/agency-retent
 RETENTION_ABSENT = "No statements yet on how long agencies keep data."
 READING_LABEL = "Some rows were read by a computer and still need a person to check them. Not a legal finding."
 # AGE-3184 live census 12-15: the agency page read "No reviewed comparison input is installed; every row is unknown".
-NO_FACTS = "No checked agency facts were supplied yet, so most checks are not known."
+# #2453 review: it says only the fact, never how many checks it leaves not known (the counts line above says that).
+NO_FACTS = "No checked agency facts were supplied yet."
 CHECKED_WORDS = {"VERIFIED-ORIGINAL": "checked against the original", "UNVERIFIED": "not checked against the original"}
 # CON-HOME-2's clock-basis vocabulary: a recorded receipt is dated, a submission proxy is inferred.
 BASIS_WORD = {"recorded_receipt": "DATED", "submission_proxy": "INFERRED"}
