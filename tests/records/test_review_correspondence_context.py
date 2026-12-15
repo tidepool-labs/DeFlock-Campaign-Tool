@@ -1,4 +1,5 @@
 """Synthetic request isolation and calendar contracts for review pages."""
+import re
 import unittest
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
@@ -39,8 +40,32 @@ class ReviewCorrespondenceContextTests(unittest.TestCase):
                 self.assertEqual(page.count('class="today"'), 1)
                 for message in messages[:count]:
                     self.assertIn(message['date'], page)
-        self.assertIn('history unavailable', console_review.correspondence_calendar(None, self.today))
-        self.assertIn('unknown date', console_review.correspondence_calendar([{'type': 'sent'}], self.today))
+        self.assertIn('<p>We could not match this letter to one request, so its messages are not shown here.</p>',
+                      console_review.correspondence_calendar(None, self.today))
+        self.assertIn('<p>1 message has no date.</p>', console_review.correspondence_calendar([{'type': 'sent'}], self.today))
+
+    def test_calendar_reads_in_plain_words(self):
+        # AGE-3184 copy rule (G 12-12): no ISO dates, no "Correspondence", no "message(s)". Contract: each date reads
+        # as words with the machine date kept only in the time tag; the empty, unmatched and undated cases say so in
+        # a sentence. Fails if an ISO date is shown as text or an old phrase comes back.
+        from tests.records.test_console_copy import banned_words
+
+        messages = [{'type': 'sent', 'date': '2026-12-01'}, {'type': 'received', 'date': '2026-12-03'},
+                    {'type': 'received'}, {'type': 'sent', 'date': None}]
+        page = console_review.correspondence_calendar(messages, self.today)
+        self.assertIn('<h2>Messages about this request</h2>', page)
+        self.assertIn('<span>Sent</span><br><time datetime="2026-12-01">Dec 1, 2026</time>', page)
+        self.assertIn('<span>Received</span><br><time datetime="2026-12-03">Dec 3, 2026</time>', page)
+        self.assertIn('<li class="today"><span>Today</span><br><time datetime="2026-12-10">Dec 10, 2026</time>', page)
+        self.assertIn('<p>2 messages have no date.</p>', page)
+        self.assertEqual(page.count('<br>No date</li>'), 2)
+        shown = re.sub(r'<[^>]+>', ' ', page)
+        self.assertIsNone(re.search(r'\d{4}-\d{2}-\d{2}', shown), shown)
+        for old in ('Correspondence', 'message(s)', 'unknown date', 'Unknown date', 'unavailable'):
+            self.assertNotIn(old, page)
+        self.assertEqual(banned_words(page), [])
+        self.assertIn('<p>No messages about this request on our records yet.</p>',
+                      console_review.correspondence_calendar([], self.today))
 
     def test_subtitle_uses_shared_computation(self):
         days = console_home._overdue(self.model, 'agency-a', 'ledger-a', self.today)[0]
@@ -116,8 +141,8 @@ class ReviewCorrespondenceContextTests(unittest.TestCase):
     def test_calendar_uses_pacific_day_for_timestamped_messages(self):
         page = console_review.correspondence_calendar(
             [{'type': 'received', 'date': '2026-12-10T01:30:00Z'}], self.today)
-        self.assertIn('<time datetime="2026-12-09">2026-12-09</time>', page)
-        self.assertNotIn('unknown date', page)
+        self.assertIn('<time datetime="2026-12-09">Dec 9, 2026</time>', page)
+        self.assertNotIn('No date', page)
 
     def test_generated_timeline_preserves_pacific_day_for_correspondence(self):
         from campaign_tool.records.outcomes import timeline
@@ -139,7 +164,7 @@ class ReviewCorrespondenceContextTests(unittest.TestCase):
         self.request['events'] = [{'type': 'sent', 'date': '2026-11-05', 'source': {'kind': 'outbox_receipt'}}]
         _, messages = console_review.correspondence_context(self.model, self.row)
         self.assertEqual(messages, [{'date': None, 'type': 'sent'}])
-        self.assertIn('unknown date', console_review.correspondence_calendar(messages, self.today))
+        self.assertIn('<p>1 message has no date.</p>', console_review.correspondence_calendar(messages, self.today))
 
     def test_manual_correspondence_is_included_but_noncontact_events_are_not(self):
         self.request['events'] = [
