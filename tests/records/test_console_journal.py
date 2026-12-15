@@ -90,7 +90,7 @@ class Decisions(Journal):
             if self.server is None:
                 self.up()
             page = self.get("/review?id=" + self.pending_id)
-            self.assertIn("Approval recorded but unverified", page)
+            self.assertIn("Your approval is saved, but its signature cannot be checked now", page)
             self.assertNotIn('id="approval-payload"', page)
             for route, fields in (("approve", {"signature": "signature"}), ("reject", {"reason": "no"})):
                 self.assertEqual(self.decide("/approvals/" + route, id=self.pending_id, **fields)[0], 409)
@@ -261,7 +261,12 @@ class Decisions(Journal):
         self.make_export(RUN3, set_manifest(applied_journal_ids=[first, second]))
         self.assertNotIn("pending apply", self.get("/review?id=" + self.pending_id))
         self.make_export(RUN4, set_manifest(applied_journal_ids=[first], apply_outcomes={second: {"refusal": "stale_revision"}}))
-        self.assertIn("not applied: stale_revision", self.get("/review?id=" + self.pending_id))
+        page = self.get("/review?id=" + self.pending_id)
+        self.assertIn("not applied: stale_revision", page)  # kept in Technical details
+        # AGE-3184: G reads the refusal in words; the saved note and its code stay in the closed box.
+        from tests.records.test_console_copy import visible_text
+        self.assertIn("Your last choice here could not be used. Technical details say why.", visible_text(page))
+        self.assertNotIn("stale_revision", visible_text(page))
 
     def test_pending_history_is_item_and_project_scoped_and_terminal_refusal_is_not_deferred(self):
         self.make_export()
@@ -282,6 +287,39 @@ class Decisions(Journal):
         self.make_export(RUN3, set_manifest(apply_outcomes={edit: {"outcome": "STALE_REVISION", "refusal": "STALE_REVISION"}}))
         self.assertFalse(console_journal.pending_edit(self.server, self.pending_id))
         self.assertIn('id="approval-payload"', self.get("/review?id=" + self.pending_id))
+
+    def test_a_saved_edit_keeps_the_drafts_own_status_and_never_promises_it_takes_effect(self):
+        # AGE-3184 RETURN at e8b96a37: a saved edit replaced the status line with "It takes effect after the next records
+        # update", hiding that the copy was already approved, and promising an edit that apply may defer or refuse.
+        from campaign_tool.records import console_review
+        from tests.records.test_console_copy import visible_text
+        import re
+        self.make_export()
+        self.up()
+        status = lambda: re.search(r'<p role="status">(.*?)</p>', self.get("/review?id=" + self.approved_id), re.S)[1]
+        before = status()
+        self.assertTrue(before)
+        pin = console_snapshot.Pinner(str(self.root)).pin()
+        console_journal.append(str(self.j), pin, "operator", "/approvals/edit", "edit", self.approved_id, 0, "new words")
+        edit = self.lines()[0]["entry_id"]
+        for run, outcomes in ((None, None), (RUN2, {edit: {"outcome": "DEFERRED"}})):
+            if run:
+                self.make_export(run, set_manifest(apply_outcomes=outcomes))
+            line = status()
+            self.assertTrue(line.startswith(before), line)  # the draft's own status first, unchanged
+            self.assertIn(console_review.SAVED_WAITING, html.unescape(line))
+            page = visible_text(self.get("/review?id=" + self.approved_id))
+            self.assertNotIn("takes effect", page)
+            # AGE-3184 RETURN at d9e40b6d: a deferred choice stays waiting with no reason after that update, so the
+            # waiting line never promises what the next update does or that this page will say why.
+            for promise in ("The next records update uses", "says why it could not", "next records update uses it"):
+                self.assertNotIn(promise, html.unescape(line))
+            self.assertNotIn("could not be used", html.unescape(line))
+        self.make_export(RUN3, set_manifest(apply_outcomes={edit: {"outcome": "STALE_REVISION", "refusal": "stale_revision"}}))
+        line = html.unescape(status())
+        self.assertTrue(line.startswith(html.unescape(before)), line)
+        self.assertIn("Your last choice here could not be used.", line)
+        self.assertNotIn(console_review.SAVED_WAITING, line)
 
     def test_an_unreadable_journal_fails_closed(self):
         self.make_export()

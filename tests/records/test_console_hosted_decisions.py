@@ -263,7 +263,7 @@ class HostedDecisions(Apply):
         self.assertEqual(next(r for r in pp.status(self.live)["packets"] if r["id"] == self.proposed)["status"], "rejected")
         self.make_export(RUN + "-2")
         page = self.public("GET", "/review?id=" + self.pending_id, token)[2]
-        self.assertIn("Rejected: not ours", page)
+        self.assertIn("Turned down: not ours", page)
         self.assertNotIn("pending apply", page)
 
     def test_an_approve_still_needs_g_signature_which_the_apply_verifies(self):

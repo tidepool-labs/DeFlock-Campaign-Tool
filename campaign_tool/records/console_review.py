@@ -9,6 +9,12 @@ from .outcomes.reading import esc
 from . import ask_gate, ask_ledger, denial_log, denial_reply_check, followup_clock
 
 READ_ONLY = "This copy of the console is read-only. Decide on the main console."
+# AGE-3184: a saved edit not yet in this copy, in the same words as the refusal ("Your edit is still being applied").
+EDIT_WAITING = "Your edit is saved and still being applied."
+# Never promises what the next records update does: apply may defer an edit with no reason or refuse it.
+LATER = "A later records update may use it or turn it down."
+EDIT_STALE = "This page still shows the text from before your edit."
+EDIT_REAPPROVE = "Once your edit is used, the earlier approval no longer counts and the new text needs a new approval."
 EDITOR_STYLE = """
 main a.draft-editor-link{display:inline-flex;align-items:center;min-height:44px;padding:.5rem .85rem;
     border-radius:.6rem;background:var(--ink);color:var(--cream);font-weight:650;text-decoration:none}
@@ -131,13 +137,15 @@ RESIDUE = {"edit_placeholder": "[EDIT ME] placeholder left", "draft_heading": "D
            "draft_banner": "Draft banner left", "reviewer_notes": "Notes for the reviewer left",
            "before_sending": "BEFORE SENDING instructions left", "draft_footer": "Template footer left"}
 NOT_SENT = {"not_configured": "Sending is not set up on this console."}
+# Never point at Sent mail: our sends leave no copy there, so an empty Sent folder proves nothing (mail_send).
+UNRESOLVED = "We cannot tell if it went out. Do not send it again or change it until someone checks what happened."
 
 
 def approval_label(row, switches):
     if row["kind"] in draft_templates.REVIEW_COPY_KINDS:
-        return "Approve copy (draft-copy decision only; nothing is posted, sent or published)"
+        return "Approve this copy. Nothing is posted, sent or published."
     if row["kind"] in draft_templates.NEXT_STEP_KINDS:
-        return "Approve (records the decision only; nothing is posted or sent)"
+        return "Approve. Nothing is posted or sent."
     if switches["can_send"]:
         return "Approve and send"
     # AGE-3184: the button says what happens and why it is not sent, in words (the console's own start-up option
@@ -149,34 +157,32 @@ def approval_label(row, switches):
 
 def approval_status(project, row, switches, source=None, delivery_block=None):
     if row["kind"] in draft_templates.REVIEW_COPY_KINDS:
-        return esc("Approved copy; draft-copy decision only; nothing is posted, sent or published.")
+        return esc("Approved. Nothing is posted, sent or published.")
     source = source or console_snapshot.LiveSource(project)
     if row["kind"] in draft_templates.NEXT_STEP_KINDS:
-        return esc("Approved; records the decision only; nothing is posted or sent.")
+        return esc("Approved. Nothing is posted or sent.")
     result = next((r for r in reversed(source.send_results())
                    if (r["queue_id"], r.get("revision")) == (row["id"], row["revision"])), {})
-    if result.get("state") == "sent":
-        when = datetime.fromisoformat(result["at"].replace("Z", "+00:00")).astimezone(ZoneInfo(mail_send.TZ))
-        return esc("Approved and sent on %s. Message id %s" % (
-            when.strftime("%Y-%m-%d %H:%M %Z"), str(result.get("message_id") or "")[:12]))
+    if result.get("state") == "sent":  # the message id stays in the sent-mail record, not in this line
+        return esc("Approved and sent on %s." % _at(result["at"]))
     if result.get("state") in ("attempt", "unknown"):
-        return esc("Delivery unresolved; reconcile in the outbox before any retry")
+        return esc(UNRESOLVED)
     if delivery_block:
         return esc(delivery_block)
     placement = next((r for r in reversed(source.mail_drafts())
                       if (r["queue_id"], r["revision"]) == (row["id"], row["revision"])), {})
     if not placement:
-        return "Approved, not sent. No copy in Drafts has been confirmed."
+        return "Approved, not sent. We have not seen a copy in your Drafts folder yet."
     if mail_drafts.sent_note(placement):
         return esc(mail_drafts.sent_note(placement))
     if placement.get("state") not in ("placed", "found_existing"):
-        return esc("Approved, not sent. Not in the Drafts mailbox yet: %s." % (
-            placement.get("code") or placement.get("state") or "not_placed"))
+        return esc("Approved, not sent. It is not in your Drafts folder yet (%s)." % console_layout.words(
+            placement.get("code") or placement.get("state") or "not placed").lower())
     if switches["can_send"]:
-        return ('Approved. Next: <a href="/send?id=%s">open the send check</a> '
-                '(it re-checks the mailbox copy and switches and asks for your outbox signature).') % esc(row["id"])
+        return ('Approved. Next: <a href="/send?id=%s">open the send check</a>. It checks the copy in your '
+                'mailbox again and asks for your signature to send.') % esc(row["id"])
     reason = switches["reason"]
-    return esc("Approved, not sent. Sending is off: %s." % mail_send.REASONS.get(reason, reason))
+    return esc("Approved, not sent. Sending is off: %s" % (NOT_SENT.get(reason) or mail_send.REASONS.get(reason, reason)))
 
 
 def _tech(pairs):
@@ -273,16 +279,18 @@ def delivery_context(source, row):
         if type(entry.get("revision")) is not int or not isinstance(entry.get("state"), str):
             raise ValueError("delivery_context_invalid")
     if any(r.get("state") == "sent" for r in results):
-        return False, "Already delivered: revision cannot recall the old delivery. No resend is offered here."
+        return False, "Already sent. A change now cannot call it back, so it is not sent again from here."
     if any(r.get("sent_from_mail") for r in placements):
-        return False, "Already sent from your mail: a revision cannot recall it. No resend is offered here."
+        return False, ("Already sent from your mail. A change now cannot call it back, so it is not sent again "
+                       "from here.")
     if any(r.get("state") not in ("sent", "failed", "refused") for r in results):
-        return False, "Delivery unresolved; reconcile in the outbox before any retry or revision."
+        return False, UNRESOLVED
     if any(r["state"] not in ("placed", "found_existing", "superseded", "failed", "refused") for r in placements):
-        return False, "Delivery context unavailable; reconcile before revision."
+        return False, "We cannot tell what happened to the copy in your mailbox. Check it before you change this draft."
     if any(r.get("state") in ("placed", "found_existing") for r in placements):
-        return True, "An older mailbox copy remains; revision does not rewrite or recall it."
-    return True, "Available delivery history records no send for this draft."
+        return True, ("An older copy is still in your Drafts folder. Changing this draft does not change or remove "
+                      "that copy.")
+    return True, "We have no record of it being sent."
 
 
 def refusal_panel(project, row, run_id):
@@ -346,8 +354,26 @@ def machine_reading(project, row, run_id, source, export):
                 "".join("<li>%s</li>" % esc(line) for line in lines), raw))
 
 
-def pending_note(row):
-    return esc(" - %s" % row["pending_apply"]) if row.get("pending_apply") else ""
+# Never promises what the next records update does: apply may defer a choice (an unreadable store, an older
+# revision) and leave it waiting with no reason, or turn it down later (AGE-3184 RETURN at d9e40b6d).
+SAVED_WAITING = "Your choice is saved but not used yet. A later records update may use it or turn it down."
+
+
+def saved_status(row, status):
+    """The status line (escaped HTML) with a choice saved on this console but not used yet, in words. The draft's own
+    status always stays first: a saved choice can still be deferred or refused (a stale revision), so it is never
+    promised to take effect. The saved note itself (\"pending apply: edit\", \"not applied: <reason>\") is kept in
+    Technical details (saved_tech)."""
+    note = str(row.get("pending_apply") or "")
+    if not note:
+        return status
+    if note.startswith("not applied"):
+        return status + esc(" Your last choice here could not be used. Technical details say why.")
+    return status + esc(" " + SAVED_WAITING)
+
+
+def saved_tech(row):
+    return _tech([("Saved choice", row.get("pending_apply"))])
 
 
 def candidate_url(ident, choice):
@@ -535,7 +561,7 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
     status = LINK_STATUS.get(row["status"], console_layout.words(row["status"]) + ".")
     if row.get("reason"):
         status = "%s: %s" % (status.rstrip("."), row["reason"])
-    out = ["<h1>%s</h1>" % esc(title), "<p role=\"status\">%s</p>" % esc(status) + pending_note(row)]
+    out = ["<h1>%s</h1>" % esc(title), "<p role=\"status\">%s</p>" % saved_status(row, esc(status))]
     if isinstance(evidence, dict) and evidence.get("verdict") in TIE_VERDICTS:
         came = _day(evidence.get("received_date"))
         out.append("<p>A message from %s came in%s.</p>" % (
@@ -602,7 +628,8 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
                                     typed if field_name == "reason" else ""), "Not a reply", back="review"))
         elif payload is None:
             out.append("<p>%s</p>" % READ_ONLY)
-    out.append(_tech([("Message fingerprint", row.get("item_id")), ("Message as the computer wrote it", row.get("body")),
+    out.append(_tech([("Saved choice", row.get("pending_apply")), ("Message fingerprint", row.get("item_id")),
+                      ("Message as the computer wrote it", row.get("body")),
                       ("Your choice, as signed", approval_queue_line(row, choice) if payload is not None else None)]
                      # each reference under the exact words its choice shows, so two alike stay told apart
                      + [(label + (" (its request now)" if isinstance(replaces, dict) and pair == _pair(replaces) else ""),
@@ -643,14 +670,14 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     decisions = pending and not unverified and ask_gate.eligible(prior, row) and payload is not None
     unsent, delivery = delivery_context(source, row) if row["status"] == "approved" or unverified else (True, "")
     status = approval_status(project, row, switches, source, None if unsent else delivery) if row["status"] == "approved" else esc(
-        "Pending" if pending else "Rejected: " + str(row.get("reason") or ""))
+        "Waiting for you." if pending else "Turned down: " + str(row.get("reason") or ""))
     if not unsent and row["status"] != "approved":
         status = esc(delivery)
     if unverified:
-        status = esc("Approval recorded but unverified (not an ordinary new pending draft)")
+        status = esc("Your approval is saved, but its signature cannot be checked now. This is not a new draft.")
     message, field_name, typed = refusal or (None, None, None)
     live = export is None or journal  # a read-only export (no journal) renders no form
-    out = ["<h1>%s</h1><p role=\"status\">%s%s</p>" % (esc(title), status, pending_note(row))]
+    out = ["<h1>%s</h1><p role=\"status\">%s</p>" % (esc(title), saved_status(row, status)) + saved_tech(row)]
     if row["kind"] in MAIL_KINDS:
         if pending:
             out.append(console_page_asks.assessment(prior, row))
@@ -699,8 +726,12 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     revise = row["status"] == "approved" and unsent
     editable = live and unsent and (pending or revise)
     if row.get("edit_pending"):
-        out.append('<p role="status">Waiting for edit to apply. It shows after the next records update. '
-                   'This page has not cleared any approval.</p>')
+        # AGE-3184 (#2376 RETURN): this copy may be older than the live record, so say only what it can show.
+        # A live apply may already have cleared the approval; never claim it is still there.
+        note = "%s %s %s" % (EDIT_WAITING, LATER, EDIT_STALE)
+        if row["status"] == "approved":
+            note += " " + EDIT_REAPPROVE
+        out.append('<p role="status">%s</p>' % note)
     if revise or unverified:
         out.append("<p>Saving keeps the original and the earlier approval on record. The changed draft needs a new "
                    "check and a new approval: save, wait for the next records update, then approve it again.</p>")
@@ -843,8 +874,8 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     if decisions and not live:
         out.append('<h2>Approve</h2>%s<p>%s</p>' % (sign_box % (esc(payload.decode("utf-8")), ""), READ_ONLY))
     elif decisions and row.get("edit_pending"):
-        out.append('<h2>Approve</h2><p role="status">Waiting for edit to apply. '
-                   'It shows after the next records update. Then check it and approve.</p></form>')
+        out.append('<h2>Approve</h2><p role="status">%s %s When the new text shows here, check it and '
+                   'approve.</p></form>' % (EDIT_WAITING, LATER))
         if in_queue:
             out.append('<p>Save or discard your edit first. If you already saved it, wait for the next records '
                        'update.</p>')

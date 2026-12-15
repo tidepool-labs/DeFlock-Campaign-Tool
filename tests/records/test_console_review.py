@@ -92,7 +92,7 @@ class ReviewTests(ServerCase):
         self.assertEqual((status, headers["location"]), (303, "/review?id=" + self.draft_row["id"]))
         page = self.get()[2]
         digest = hashlib.sha256(new_body.encode()).hexdigest()
-        for text in ("Pending", "Changed once. Last change by Operator 1 on ", "Change 1: ", "--- original", "+Edited &lt;b&gt;&amp;", digest):
+        for text in ("Waiting for you.", "Changed once. Last change by Operator 1 on ", "Change 1: ", "--- original", "+Edited &lt;b&gt;&amp;", digest):
             self.assertIn(text, page)
         before = journal(self.project)
         self.assertEqual(self.post("approve", signature=old_signature)[0], 403)
@@ -176,7 +176,7 @@ class ReviewTests(ServerCase):
         signature = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
         self.assertEqual(self.post("approve", signature=signature)[0], 303)
         page = self.get()[2]
-        self.assertIn("Approved, not sent. No copy in Drafts has been confirmed.", page)
+        self.assertIn("Approved, not sent. We have not seen a copy in your Drafts folder yet.", page)
         self.assertIn('<textarea id="body" name="body" rows="12" required', page)
         self.assertIn("Revise; clears approval", page)
         self.assertIn('href="#draft-editor">Revise draft</a>', page)
@@ -195,7 +195,7 @@ class ReviewTests(ServerCase):
         status, headers, _ = self.post("reject", reason="Not needed <reason>&")
         self.assertEqual((status, headers["location"]), (303, "/review?id=" + self.draft_row["id"]))
         page = self.get()[2]
-        self.assertIn("Rejected: Not needed &lt;reason&gt;&amp;", page)
+        self.assertIn("Turned down: Not needed &lt;reason&gt;&amp;", page)
         self.assertNotIn("<form", page)
         self.assertIn(" readonly", page)
         before = journal(self.project)
@@ -304,34 +304,43 @@ class ReviewTests(ServerCase):
         for n, kind in enumerate(sorted(draft_templates.NEXT_STEP_KINDS), 50):
             self.draft_row = aq.add_draft(self.project, item_id=f"{n:064x}", kind=kind, agency_id="alpha-pd",
                                           request_id="req-1", body="Synthetic next step", evidence={}, source_run_id=RUN)
-            self.assertIn("Approve (records the decision only; nothing is posted or sent)", self.get()[2])
+            self.assertIn("Approve. Nothing is posted or sent.", self.get()[2])
             self.approve_review()
-            self.assertIn("Approved; records the decision only; nothing is posted or sent.", self.get()[2])
+            self.assertIn("Approved. Nothing is posted or sent.", self.get()[2])
             self.assertNotIn('href="/send?', self.get()[2])
 
     def test_approved_placement_and_send_results_are_revision_specific(self):
         self.approve_review()
         self.configure_send()
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "failed", "code": "mailbox_unavailable"}])
-        self.assertIn("Not in the Drafts mailbox yet: mailbox_unavailable.", self.get()[2])
+        page = self.get()[2]
+        self.assertIn("Approved, not sent. It is not in your Drafts folder yet (mailbox unavailable).", page)
+        # AGE-3184: no placement code or internal word in the status line (the letter's own subject may name
+        # its request; that is the letter, not our words).
+        self.assertEqual(banned_words(re.search(r'<p role="status">.*?</p>', page).group(0)), [])
+        self.assertNotIn("mailbox_unavailable", visible_text(page))
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "placed", "revision": self.row()["revision"] - 1}])
-        self.assertIn("No copy in Drafts has been confirmed.", self.get()[2])
+        self.assertIn("We have not seen a copy in your Drafts folder yet.", self.get()[2])
         for state in ("placed", "found_existing"):
             self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": state}])
-            self.assertIn('href="/send?id=' + self.draft_row["id"] + '">open the send check</a>', self.get()[2])
+            self.assertIn('href="/send?id=' + self.draft_row["id"] + '">open the send check</a>. It checks the copy in your mailbox again', self.get()[2])
         self.configure_send(enabled=False)
         self.assertIn("Approved, not sent. Sending is off: " + ms.REASONS["send_disabled"], self.get()[2])
         for state in ("attempt", "unknown"):
             self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": state}])
             page = self.get()[2]
-            self.assertIn("Delivery unresolved; reconcile in the outbox before any retry", page)
+            self.assertIn("We cannot tell if it went out. Do not send it again or change it until someone checks what "
+                          "happened.", page)
+            # Our sends leave no copy in Sent mail, so the page never sends G there to settle it.
+            self.assertNotIn("Sent mail", visible_text(page))
             self.assertNotIn('href="/send?', page)
+            self.assertEqual(banned_words(re.search(r'<p role="status">.*?</p>', page).group(0)), [])
         self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": "unknown"}, {"state": "sent",
                              "message_id": "<synthetic-message@example.test>"}])
         page = self.get()[2]
-        self.assertIn("Approved and sent on 2026-11-06 12:00 PST.", page)
-        self.assertIn("Message id &lt;synthetic-m", page)
-        self.assertNotIn("Delivery unresolved", page)
+        self.assertIn("Approved and sent on Nov 6, 2026, 12:00 PM.", page)
+        self.assertNotIn("synthetic-message", page)  # AGE-3184: the mail program's message id stays in the sent record
+        self.assertNotIn("We cannot tell if it went out", page)
         self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": "sent", "revision": self.row()["revision"] - 1}])
         self.assertNotIn("Approved and sent", self.get()[2])
         (self.project / "approvals" / ms.RESULTS).write_text("broken journal\n")
@@ -381,7 +390,7 @@ class ReviewTests(ServerCase):
                 self.assertEqual(result, {"state": "refused", "code": "send_disabled"})
                 status, _, page = self.get()
                 self.assertEqual(status, 200)
-                self.assertIn("Delivery unresolved", page)
+                self.assertIn("We cannot tell if it went out", page)
                 self.assertNotIn('action="/approvals/edit"', page)
                 self.assertNotIn('href="/send?', page)
                 imap.assert_not_called()
@@ -446,7 +455,7 @@ class ReviewTests(ServerCase):
         self.addCleanup(new.close)
         with new.trust():
             page = self.get()[2]
-            for text in ("Approval recorded but unverified", "may no longer be trusted", "If the same key is trusted again",
+            for text in ("Your approval is saved, but its signature cannot be checked now", "may no longer be trusted", "If the same key is trusted again",
                          "wait for the next records update", "current key", 'action="/approvals/edit"'):
                 self.assertIn(text, page)
             for control in ('id="approval-payload"', 'formaction="/approvals/approve"', 'action="/approvals/reject"'):
@@ -503,11 +512,12 @@ class ReviewTests(ServerCase):
         self.approve_review()
         self.configure_send()
         oldrev = self.row()["revision"] - 1
-        for state, warning in (("sent", "cannot recall the old delivery"), ("attempt", "Delivery unresolved"),
-                               ("unknown", "Delivery unresolved"), ("unexpected", "Delivery unresolved")):
+        for state, warning in (("sent", "Already sent. A change now cannot call it back"), ("attempt", "We cannot tell if it went out"),
+                               ("unknown", "We cannot tell if it went out"), ("unexpected", "We cannot tell if it went out")):
             self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": state, "revision": oldrev}])
             page = self.get()[2]
             self.assertIn(warning, page)
+            self.assertNotIn("Sent mail", visible_text(page))  # an empty Sent folder proves nothing for our sends
             self.assertNotIn("Revise; clears approval", page)
             self.assertNotIn('href="#draft-editor"', page)  # no shortcut to a blocked revision
             self.assertNotIn('href="/send?', page)
@@ -517,7 +527,7 @@ class ReviewTests(ServerCase):
         self.assertIn("Revise; clears approval", self.get()[2])
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "placed", "revision": oldrev}])
         page = self.get()[2]
-        self.assertIn("older mailbox copy remains", page)
+        self.assertIn("An older copy is still in your Drafts folder", page)
         self.assertIn("Revise; clears approval", page)
         for method in ("send_results", "mail_drafts"):
             with mock.patch.object(review.console_snapshot.LiveSource, method, side_effect=OSError("unavailable")):
