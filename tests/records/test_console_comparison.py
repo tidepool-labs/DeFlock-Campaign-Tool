@@ -236,6 +236,14 @@ class Comparison(Panel):
         gaps_only = self.live_get("/comparison?status=gap")
         self.assertIn(">A two</a>: 0 gaps, 0 matching, 15 not known</li>", flat(gaps_only))
         self.assertIn('<nav class="filters"', gaps_only)
+        # Terra RETURN on #2409: an agency filter alone keeps its list line and the status filters too, and the page
+        # still links to the unfiltered comparison. Fails if only the status filter counts as a filter in use.
+        one_agency = self.live_get("/comparison?agency=a-two")
+        self.assertIn('<a href="/comparison?agency=a-two">A two</a>: 0 gaps, 0 matching, 15 not known</li>',
+                      flat(one_agency))
+        self.assertIn('<nav class="filters"', one_agency)
+        self.assertIn('href="/comparison?agency=a-two&amp;status=gap"', one_agency)
+        self.assertIn('href="/comparison"', one_agency)
         self.assertNotIn("Fact sheets were supplied", html)
         (self.live / "run-outputs" / RUN / "comparison.json").unlink()
         missing = self.live_get("/comparison")
