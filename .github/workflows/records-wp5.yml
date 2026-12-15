@@ -140,7 +140,9 @@ jobs:
         run: python -B tools/check_public_tree.py
       - name: Credential scan without network verification
         # Use the default Git-tracked scope, not a generated-directory denylist.
-        if: ${{ !cancelled() }}
+        # One leg only: `wp5 (3.12)` is the check branch protection enforces; the 3.11 and 3.13
+        # legs ran the same two commands on the same tree (AGE-4166).
+        if: ${{ !cancelled() && matrix.python == '3.12' }}
         working-directory: engine
         run: |
           detect-secrets scan --no-verify > "$RUNNER_TEMP/wp5-secret-scan.json"
