@@ -11,7 +11,8 @@ from campaign_tool import approval
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import console_apply, console_journal
 from campaign_tool.records import public_updates as pu
-from tests.records.test_console_apply import Apply, Interrupted
+from tests.records import test_console_apply as home  # module import only: an Interrupted bound here would run its tests again
+from tests.records.test_console_apply import Apply
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_model import RUN, LiveBase
 from tests.records.test_console_oversight import candidate
@@ -124,9 +125,9 @@ class LiveConsole(LiveBase):
 
 class JournalLine(Apply):
     """Journal mode: the console journals the pasted signature; decisions-apply verifies and records it."""
-    lose_outcomes = Interrupted.lose_outcomes
-    interrupted_run = Interrupted.interrupted_run
-    assert_replays_to_applied = Interrupted.assert_replays_to_applied
+    lose_outcomes = home.Interrupted.lose_outcomes
+    interrupted_run = home.Interrupted.interrupted_run
+    assert_replays_to_applied = home.Interrupted.assert_replays_to_applied
 
     def setUp(self):
         super().setUp()

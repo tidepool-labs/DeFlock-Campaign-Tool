@@ -11,7 +11,8 @@ from unittest import mock
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 from campaign_tool import cli, kit, kit_fee_reply, kit_track, law  # noqa: E402
-from tests.test_kit_fee_reply import A, TODAY, FeeReplyTests as Fixture, run, snapshot  # noqa: E402
+from tests import test_kit_fee_reply as home  # noqa: E402  module import only: a FeeReplyTests bound here would run its tests again
+from tests.test_kit_fee_reply import A, TODAY, run, snapshot  # noqa: E402
 
 FIXED = "kit fee-reply: unable to read campaign inputs"
 PRIVATE = "SYNTHETIC-PRIVATE-MESSAGE"
@@ -26,7 +27,7 @@ def oserror(cls=PermissionError, code=errno.EACCES):
 
 class FeeReplyReadErrorTests(unittest.TestCase):
     def setUp(self):  # reuse the fixture without inheriting its test methods
-        self.fx = Fixture("test_main_named_same_day_latest")
+        self.fx = home.FeeReplyTests("test_main_named_same_day_latest")
         self.fx.setUp()
         self.addCleanup(self.fx.doCleanups)
         self.root = self.fx.root

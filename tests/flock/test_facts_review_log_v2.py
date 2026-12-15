@@ -3,13 +3,14 @@ import csv
 import unittest
 
 from tests.flock.test_facts import snapshot
-from tests.flock.test_facts_review import DAY, FactsReviewTest, facts
+from tests.flock import test_facts_review as home  # module import only: a FactsReviewTest bound here would run its tests again
+from tests.flock.test_facts_review import DAY, facts
 
 V1 = ",".join(facts.REVIEW_HEAD)
 
 
 class ReviewLogV2Test(unittest.TestCase):
-    setUp, run_tool, review, check, log_lines = (getattr(FactsReviewTest, n) for n in ("setUp", "run_tool", "review", "check", "log_lines"))
+    setUp, run_tool, review, check, log_lines = (getattr(home.FactsReviewTest, n) for n in ("setUp", "run_tool", "review", "check", "log_lines"))
 
     def fp(self, i):
         return facts.evidence_fp(next(r for r in self.rows if r["fact_id"] == i))

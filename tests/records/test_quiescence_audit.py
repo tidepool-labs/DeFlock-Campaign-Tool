@@ -13,7 +13,8 @@ from pathlib import Path
 from unittest import mock
 
 from campaign_tool.records import cli, quiescence_audit as qa
-from tests.records.test_records_backup_profile import ROOT, RecordsBackupCli
+from tests.records import test_records_backup_profile as home  # module import only: a RecordsBackupCli bound here would run its tests again
+from tests.records.test_records_backup_profile import ROOT
 
 
 def units_text(**states):
@@ -24,14 +25,14 @@ def units_text(**states):
 class QuiescenceAudit(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        RecordsBackupCli.setUpClass.__func__(cls)  # a project produced by the real pipeline
+        home.RecordsBackupCli.setUpClass.__func__(cls)  # a project produced by the real pipeline
         cls.runtime = Path(cls.tmp.name) / "runtime"
         cls.runtime.mkdir()
 
-    run_cli = RecordsBackupCli.run_cli
+    run_cli = home.RecordsBackupCli.run_cli
 
     def setUp(self):
-        RecordsBackupCli.setUp(self)  # snapshots the project tree: the audit must not change it
+        home.RecordsBackupCli.setUp(self)  # snapshots the project tree: the audit must not change it
         self.lock = self.runtime / "run-records.lock"
         self.lock.touch()
         self.pending = self.runtime / "arrival.pending"

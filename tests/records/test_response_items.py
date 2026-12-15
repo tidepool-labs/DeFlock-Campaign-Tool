@@ -10,10 +10,7 @@ from unittest.mock import patch
 
 from campaign_tool.records import run_stages
 from campaign_tool.records.outcomes import response_items as rs
-from tests.records import test_outcome_received_items as _t
-
-Base = _t.ReceivedItemsTests
-del _t
+from tests.records import test_outcome_received_items as home  # module import only: a ReceivedItemsTests bound here would run its tests again
 
 GOLDEN = Path(__file__).resolve().parents[1] / "fixtures" / "response_items"
 H1, H2, H3 = "11" * 32, "22" * 32, "33" * 32
@@ -163,9 +160,9 @@ class JoinTests(unittest.TestCase):
             run("audit logs", "Audit logs attached.")
 
 
-class IoTests(Base):
+class IoTests(home.ReceivedItemsTests):
     """Uses the received-item fixture helpers for a real hash-bound extraction."""
-    for _name in [n for n in dir(Base) if n.startswith("test_")]:
+    for _name in [n for n in dir(home.ReceivedItemsTests) if n.startswith("test_")]:
         locals()[_name] = None
     del _name
 

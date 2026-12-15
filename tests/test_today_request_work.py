@@ -18,7 +18,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 from campaign_tool import kit_track, today  # noqa: E402
 from tests.test_findings_status import snapshot  # noqa: E402
-from tests.test_today import AS_OF, ITEM_KEYS, TodayTests, run  # noqa: E402
+from tests import test_today as home  # noqa: E402  module import only: a TodayTests bound here would run its tests again
+from tests.test_today import AS_OF, ITEM_KEYS, run  # noqa: E402
 
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "today"
 NEW = ("request_waiting_on_you", "request_fee_unpaid", "request_stated_date_passed")
@@ -35,7 +36,7 @@ def step(kind, on, **extra):
 
 
 class RequestWorkTests(unittest.TestCase):
-    setUp, ok, build_tree = TodayTests.setUp, TodayTests.ok, TodayTests.build_tree
+    setUp, ok, build_tree = (getattr(home.TodayTests, n) for n in ("setUp", "ok", "build_tree"))
 
     def sent(self, change):
         path = self.root / "kit" / "sent.json"

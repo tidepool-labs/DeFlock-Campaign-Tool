@@ -2,10 +2,10 @@
 import json
 
 from campaign_tool.records import approval_queue as aq, console_apply
-from tests.records.test_correspondence_delegated import DelegatedDraftTests
+from tests.records import test_correspondence_delegated as home  # module import only: a DelegatedDraftTests bound here would run a third time
 
 
-class ClickApprovalTests(DelegatedDraftTests):
+class ClickApprovalTests(home.DelegatedDraftTests):
     def test_click_edit_is_atomic_stale_safe_and_replayable(self):
         row = self.imported('click-letter')
         proof = {'sub': 'example', 'email': 'actor@example.test', 'iat': 123,
