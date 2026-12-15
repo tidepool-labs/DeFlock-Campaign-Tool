@@ -426,6 +426,20 @@ def _latest_words(events, today, limit=3):
     return "; ".join(w if n == 1 else "%s, %d times" % (w, n) for w, n in runs[:limit])
 
 
+def next_step_rows(model, today):
+    """The agencies whose next step Home's Next steps says (ours to do, first 9 or 10): render_progress prints them
+    and Where each agency stands leaves their step out, so each step is said once on Home (AGE-3184)."""
+    if model["timeline"]["state"] != "ok":
+        return []
+    actions = [r for r in console_standing.agency_rows(model, today, {"state": "absent"}) if r["owner"] in cb.OURS]
+    return actions[:9 if _suggested_drafts(model) else 10]
+
+
+def _suggested_drafts(model):
+    return {(r["id"], r["revision"]) for r in model["queue"].get("rows", [])
+            if r["status"] == "pending" and r["kind"] in NEXT}
+
+
 def render_progress(model, today):
     out = ['<section id="timeline"><h2>Latest from each agency</h2>']
     available = model["timeline"]["state"] == "ok"
@@ -442,11 +456,9 @@ def render_progress(model, today):
         if not rows:
             out.append('<p>No agency events recorded.</p>')
     out.append('</section><section id="next"><h2>Next steps</h2>')
-    actions = ([r for r in console_standing.agency_rows(model, today, {"state": "absent"})
-                if r["owner"] in cb.OURS] if available else [])
-    drafts = {(r["id"], r["revision"]) for r in model["queue"].get("rows", [])
-              if r["status"] == "pending" and r["kind"] in NEXT}
-    for row in actions[:9 if drafts else 10]:
+    actions = next_step_rows(model, today)
+    drafts = _suggested_drafts(model)
+    for row in actions:
         # The same plain step the Agencies page shows; a timeline's own wording or a draft-kind code is never printed.
         out.append('<p>%s: %s</p>' % (esc(row["agency"]), esc(cb.plain_step(row["action"], row["owner"])
                                                                if row["action"] else "No next action recorded")))
@@ -706,7 +718,8 @@ def render_home(model, token):
     if rows:
         out.append('</ul>')
     waiting_html = render_waiting(waiting, today, numbers, legal_note=False)
-    standing_html = console_standing.render_standing(model, today, legal_note=False)
+    standing_html = console_standing.render_standing(model, today, legal_note=False,
+                                                     steps_said=frozenset(r["key"] for r in next_step_rows(model, today)))
     # The one legal note: whenever any part of Home shows a day past due or a due date (#2454 review: also an answer
     # due later than this week on Waiting on agencies, and a next expected date on Latest from each agency).
     waiting_dated = waiting["state"] == "ok" and any(r["overdue"] or r["due_day"] for r in waiting["rows"][:40])
