@@ -31,6 +31,11 @@ def make(i, kind="ok"):
     return data
 
 
+def runs_list(html):
+    """The plain-words run list, folded runs included (it ends where Technical details start)."""
+    return html.split('<ul class="runs">', 1)[1].split('<details class="tech">', 1)[0]
+
+
 class RunHistory(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -63,7 +68,7 @@ class RunHistory(unittest.TestCase):
         self.assertEqual(len(rows), 30)
         newest_first = [make(i)["run_id"] for i in range(30, 0, -1)]  # newest first; the oldest is cut
         self.assertEqual(re.findall(r'/run\?id=(run_\w+)', table), newest_first)
-        listed = html.split('<ul class="runs">', 1)[1].split("</ul>", 1)[0]
+        listed = runs_list(html)
         self.assertEqual(re.findall(r'/run\?id=(run_\w+)', listed), newest_first)
         self.assertNotIn("run_", visible_text(listed))  # the run id stays in the link
         self.assertIn("Older valid runs not listed: 1.", table)
@@ -102,14 +107,44 @@ class RunHistory(unittest.TestCase):
                 data["stages"][6].update(status="warn", error_code="EXTRACT_NOT_ACCEPTED")
             self.put(data)
         html = page.render(model.load_history(self.path, NOW))
-        listed = html.split('<ul class="runs">', 1)[1].split("</ul>", 1)[0]
+        listed = runs_list(html)
         warn, fail = "Worked, with a warning in reading documents.", "Failed at fetching mail and files."
         self.assertEqual(re.findall(r"<strong>([^<]*)</strong>", listed), [
             warn, page.SAME, page.SAME, fail, fail, warn, "Worked.", "Worked.", warn,
             "Worked, with a warning in updating lists and pages.", "Worked."])
         self.assertEqual(re.findall(r'/run\?id=(run_\w+)', listed), [make(i)["run_id"] for i in range(10, -1, -1)])
         self.assertIn("<h2>Last update: Nov 1, 1:59 PM</h2><p>%s</p>" % warn, html)  # the box says it in full
+        # the two "Same as above." runs fold into one line; the lone second "Worked." keeps its own row
+        self.assertEqual(html.count('<details class="same">'), 1)
+        self.assertIn("<li>2 more updates went the same way, between Nov 1, 11:59\u00a0AM and Nov 1, 12:59\u00a0PM.", listed)
         self.assertEqual(banned_words(html), [])
+
+    # AGE-3184 live census 12-15 06:45: 29 of the 30 listed runs read "Same as above." (one screen per update on a
+    # phone). Contract: runs in a row that went like the one above fold into one open line with how many and when, and
+    # each run (with its link) waits in a closed box; a failed run between them is never folded, ends the group and is
+    # said in full. Believable bug: the fold swallows the failure, loses or reorders a run's link, or counts wrong.
+    def test_runs_that_went_the_same_way_fold_into_one_line(self):
+        for i in range(30):
+            data = make(i, "fail" if i == 12 else "warn")
+            if i == 20:
+                data["mode"], data["trigger"] = "arrival", "arrival"  # why it started differs; how it went does not
+            self.put(data)
+        html = page.render(model.load_history(self.path, NOW))
+        listed = runs_list(html)
+        self.assertEqual(re.findall(r'/run\?id=(run_\w+)', listed), [make(i)["run_id"] for i in range(29, -1, -1)])
+        open_part = re.sub(r'<details class="same">.*?</details>', "", listed)
+        warn, fail = "Worked, with a warning in reading documents.", "Failed at fetching mail and files."
+        self.assertEqual(re.findall(r"<strong>([^<]*)</strong>", open_part), [warn, fail, warn])
+        self.assertEqual(re.findall(r"<li>(\d+) more updates went the same way", open_part), ["16", "11"])
+        # each time keeps its AM/PM on the same line as the time (no-break space)
+        self.assertIn("16 more updates went the same way, between Nov 1, 4:59\u00a0PM and Nov 2, 7:59\u00a0AM.", open_part)
+        self.assertIn("11 more updates went the same way, between Nov 1, 3:59\u00a0AM and Nov 1, 1:59\u00a0PM.", open_part)
+        self.assertEqual(open_part.count("/run?id="), 3)  # the folded runs are one tap away, not on the screen
+        folded = re.findall(r'<details class="same"><summary>See each one</summary>(.*?)</details>', listed)
+        self.assertEqual([f.count("<li>") for f in folded], [16, 11])
+        self.assertIn("New mail arrived", folded[0])
+        self.assertEqual(banned_words(html), [])
+        self.assertNotIn("run_", visible_text(listed))
 
     # AGE-3184: the one-line summary. Fails if a failed run with no failed step reads as worked, a second failed step or
     # a warning beside a failure is dropped, or a duration over an hour reads in minutes only.

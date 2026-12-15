@@ -127,6 +127,41 @@ def _line(report, above=None):
         _url(report), esc(when(start_time(report))), esc(said), esc(" · ".join(facts)))
 
 
+def _alike(report, head):
+    """True when this run went exactly like the run that starts its group: both worked (with or without the same
+    warnings) and read the same sentence. A failed or only-finished run is never folded into another."""
+    return (report["overall_status"] in ("ok", "warn") and head["overall_status"] in ("ok", "warn")
+            and summary(report) == summary(head))
+
+
+def _list(shown):
+    """The listed runs, newest first. Two or more runs in a row that went like the run just above them fold into one
+    line, "23 more updates went the same way, between Dec 14, 3:37 PM and Dec 15, 5:04 AM.", with each one (and its
+    link) inside a closed box (live census 12-15: 29 of the 30 rows read "Same as above."). One such run alone keeps
+    its own "Same as above." row. A failed run always has its own row."""
+    items, i = [], 0
+    while i < len(shown):
+        head, j = shown[i], i + 1
+        while j < len(shown) and _alike(shown[j], head):
+            j += 1
+        items.append(_line(head, shown[i - 1] if i else None))
+        alike = shown[i + 1:j]
+        if len(alike) == 1:
+            items.append(_line(alike[0], head))
+        elif alike:
+            items.append('<li>%d more updates went the same way, between %s and %s.<details class="same"><summary>'
+                         'See each one</summary><ul>%s</ul></details></li>' % (
+                             len(alike), _kept(when(start_time(alike[-1]))), _kept(when(start_time(alike[0]))),
+                             "".join(_line(r, head) for r in alike)))
+        i = j
+    return '<ul class="runs">%s</ul>' % "".join(items)
+
+
+def _kept(moment):
+    """A time whose AM/PM never wraps onto a line of its own."""
+    return esc(moment).replace(" AM", "\u00a0AM").replace(" PM", "\u00a0PM")
+
+
 def _task(newest):
     return ('<section class="task"><h2>Last update: %s</h2><p>%s</p><a class="task-primary" href="%s">See what happened'
             "</a></section>" % (esc(when(start_time(newest))), esc(summary(newest)), _url(newest)))
@@ -152,9 +187,7 @@ def render(history):
         tech = []
         if reports:
             body.append(_task(reports[0]))
-            shown = reports[:SHOWN]
-            body.append('<ul class="runs">%s</ul>' % "".join(
-                _line(r, shown[i - 1] if i else None) for i, r in enumerate(shown)))
+            body.append(_list(reports[:SHOWN]))
             rows = "".join(_row(r) for r in reports[:SHOWN])
             tech.append('<div class="scroll" role="region" tabindex="0" aria-label="Run history"><table style="min-width:60rem">'
                         "<caption>Newest %d completed runs</caption><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>" % (
