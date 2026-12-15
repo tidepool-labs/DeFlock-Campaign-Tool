@@ -136,8 +136,13 @@ class Boards(unittest.TestCase):
                 page = cb.render_board(model, TODAY, selected)
                 self.assertRegex(page, '<strong aria-current="page">%s</strong>' % cb.FILTERS[selected])
                 self.assertEqual(re.findall(r'<p>Request reference (R-\d+) / L-R-\d+</p>', page), expected)
-                self.assertEqual(re.findall(r'<span>(Sent [A-Z][a-z]{2} \d\d, \d{4}|Sent date not known) · ', page),
-                                 [{"R-1": "Sent Sep 20, 2026"}.get(r, "Sent date not known") for r in expected])
+                # AGE-3184 live census 12-15: a known send day leads the row; an unknown one is left out of the list
+                # line (it read "Sent date not known · " on 17 of 18 live rows) and each row keeps its status.
+                rows = {r["request_id"]: r for r in cb.board_rows(model, TODAY)}
+                spans = [re.sub(r"<[^>]+>", "", s) for s in re.findall(r"<summary>[^<]*<span>(.*?)</span></summary>", page)]
+                self.assertEqual(spans, [("Sent Sep 20, 2026 · " if r == "R-1" else "")
+                                         + re.sub(r"<[^>]+>", "", cb._status(rows[r])) for r in expected])
+                self.assertNotIn("Sent date not known", page)
                 self.assertNotIn("<table", page)
                 if selected == "overdue":
                     for label in ("Where it stands", "Next step", "Answer due", "Last contact", "Records received"):
@@ -203,7 +208,11 @@ class Boards(unittest.TestCase):
                     self.assertNotIn("Reference EMAIL", shown)
                     self.assertNotIn(">EMAIL-20260824-GAMMA<", shown)
         older = {k: v for k, v in rows[0].items() if k != "sent"}  # a row built before this field existed
-        self.assertIn("<span>Sent date not known · ", cb._board_item(dict(older, stage="sent")))
+
+        def status_only(item):  # AGE-3184 live census 12-15: an unknown send day is left out of the list line
+            return "<summary>GAMMA-PD<span>%s</span></summary>" % cb._status(item)
+
+        self.assertIn(status_only(dict(older, stage="sent")), cb._board_item(dict(older, stage="sent")))
         # AGE-3184 live census 12-15: "Not sent yet · Past due" (Agencies page) invited sending a request again. A
         # request the timeline still has as written or not started, but with a past-due mark or a due date, was sent:
         # its date is not known. Only with neither does it read "Not sent yet".
@@ -211,10 +220,10 @@ class Boards(unittest.TestCase):
         for stage in ("drafted", "not_started"):
             with self.subTest(stage=stage):
                 late = cb._board_item(dict(older, stage=stage))
-                self.assertIn("<span>Sent date not known · ", late)
+                self.assertIn(status_only(older), late)
                 self.assertNotIn("Not sent yet", late)
                 undated = dict(older, stage=stage, due="2026-09-30", overdue=[])
-                self.assertIn("<span>Sent date not known · ", cb._board_item(undated))
+                self.assertIn(status_only(undated), cb._board_item(undated))
                 self.assertNotIn("Not sent yet", cb._board_item(undated))
                 unsent = cb._board_item(dict(older, stage=stage, due=None, overdue=[]))
                 self.assertIn("<span>Not sent yet · ", unsent)
