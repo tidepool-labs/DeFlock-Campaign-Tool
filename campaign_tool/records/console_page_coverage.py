@@ -90,11 +90,15 @@ def _count(label, new, old):
 def _plain(report, now, older):
     older = comparable(now, older)
     facts = [runs.when(runs.start_time(report)), runs.started_by(report)]
-    lines = "".join(_count(label, now[key], older[key] if older else None) for key, label in WORDS)
+    # AGE-3184 live census 12-15: all five counts read "Same as the update before." When every count is known and
+    # none moved, that is said once under the list; any move keeps the per-count words.
+    same = older is not None and all(now[key] is not None and now[key] == older[key] for key, _ in WORDS)
+    lines = "".join(_count(label, now[key], None if same or not older else older[key]) for key, label in WORDS)
+    after = "<p>No change since the update before.</p>" if same else ""
     stub = ("<p><strong>This update used a test stand-in, so these counts are not real.</strong></p>" if now["stub"] else "")
     return ('<section class="task"><h2>Last update: %s</h2><p>%s</p><a class="task-primary" href="%s">See what happened</a>'
-            '</section>%s<ul class="counts">%s</ul>' % (esc(" · ".join(f for f in facts if f)), esc(runs.summary(report)),
-                                                        _run_url(report), stub, lines))
+            '</section>%s<ul class="counts">%s</ul>%s' % (esc(" · ".join(f for f in facts if f)), esc(runs.summary(report)),
+                                                          _run_url(report), stub, lines, after))
 
 
 def _tech(rows):
