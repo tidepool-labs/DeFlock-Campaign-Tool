@@ -237,7 +237,7 @@ class Home(unittest.TestCase):
             model["queue"]["rows"] = [template | {"status": state}]
             self.assertEqual(home.decision_rows(model, NOW.date()), [])
             page = home.render_home(model, "")
-            self.assertIn('0 need your decision', page)
+            self.assertIn('Nothing needs your decision', page)
             self.assertNotIn('Requests 0', page)
 
     def test_decisions_same_hour_are_exact_newest_first(self):
@@ -451,7 +451,7 @@ class UnknownCounts(unittest.TestCase):
         self.assertEqual(re.findall(r'href="([^"]+)"', html), [])
         self.assertIn('Not known which agencies are past due: some request information could not be loaded.', html)
         self.assertNotIn('No agency is past due', html)
-        self.assertIn('unknown need your decision', page)
+        self.assertIn('We cannot tell what needs your decision', page)
         self.assertNotIn('All caught up', page)
 
     def test_overdue_agencies_group_requests_most_overdue_first_and_escape(self):
@@ -493,7 +493,7 @@ class UnknownCounts(unittest.TestCase):
     def test_complete_fixture_has_no_banner_and_known_counts(self):
         page = home.render_home(self.model(), '')
         self.assertNotIn('Some information could not be loaded', page)
-        self.assertNotIn('unknown need your decision', page)
+        self.assertNotIn('We cannot tell what needs your decision', page)
         self.assertRegex(page, r'<p role="status">\d+ need your decision')
         self.assertIn('waiting on agencies (', page)
 
@@ -502,7 +502,7 @@ class UnknownCounts(unittest.TestCase):
         page = home.render_home(self.model(), '')
         self.assertIn('<div role="status" class="diag">Some information could not be loaded: received documents. '
                       'Counts that depend on it show as unknown.</div>', page)
-        self.assertIn('waiting on agencies: unknown', page)
+        self.assertIn('cannot tell what is waiting on agencies', page)
         self.assertNotRegex(page, r'\b0 waiting')
         self.assertNotIn('No requests waiting on agencies', page)
         self.assertNotRegex(page, r'\d+ waiting on agencies \(')
@@ -518,7 +518,7 @@ class UnknownCounts(unittest.TestCase):
             model = self.model()
             model[source] = {"state": "unavailable", "code": "synthetic_bad"}
             page = home.render_home(model, '')
-            self.assertIn('unknown need your decision', page, source)
+            self.assertIn('We cannot tell what needs your decision', page, source)
             self.assertNotRegex(page, r'\b0 need your decision')
             self.assertIn('Some information could not be loaded: ', page)
 
@@ -594,7 +594,7 @@ class Week(unittest.TestCase):
             self.assertIn('More detail', page)
             self.assertNotIn('private detail', page)
             self.assertNotIn('Nothing due in the next 7 days.', page)
-            self.assertIn('unknown due in the next 7 days', page)
+            self.assertIn('cannot tell what is due in the next 7 days', page)
         with mock.patch.object(home.console_calendar, 'entries', side_effect=ValueError('bad')):
             self.assertEqual(self.model()['calendar']['state'], 'unavailable')
 
@@ -668,8 +668,39 @@ class Waiting(unittest.TestCase):
         section = page.split('<section id="waiting">')[1].split('</section>')[0]
         self.assertEqual(section.count('<li>'), 40)
         self.assertIn('href="/board?filter=waiting">5 more on the Agencies page</a>', section)
-        self.assertIn('45 waiting on agencies (0 past due)', page)
+        self.assertIn('45 waiting on agencies, none past due', page)
         self.assertIn('No requests waiting on agencies.', self.page([])[1])
+
+    def test_first_line_says_counts_in_words(self):
+        # AGE-3184 live census 12-15: Home's first line read "2 need your decision · 0 due in the next 7 days · 7
+        # waiting on agencies (7 past due)", and with nothing loaded "unknown need your decision". Fails if a zero,
+        # "unknown" or a past-due count equal to the whole list comes back. Nearest allowed: a mixed list keeps
+        # "(N past due)"; a count that could not be read never becomes a number or "nothing".
+        def first_line(page):
+            return page.split('<h1>Home</h1>', 1)[1].split('<p role="status">', 1)[1].split('</p>', 1)[0]
+        cases = (
+            ([self.request('a', overdue='2026-10-20'), self.request('b', overdue='2026-11-03')],
+             ' · 2 waiting on agencies, all past due'),
+            ([self.request('a', overdue='2026-10-20')], ' · 1 waiting on agencies, past due'),
+            ([self.request('a', overdue='2026-10-20'), self.request('b')], ' · 2 waiting on agencies (1 past due)'),
+            ([self.request('a'), self.request('b')], ' · 2 waiting on agencies, none past due'),
+            ([], ' · nothing waiting on agencies'))
+        for requests, ending in cases:
+            line = first_line(self.page(requests)[1])
+            self.assertTrue(line.endswith(ending), (line, ending))
+            self.assertNotRegex(line, r'\b0 |unknown')
+        model = self.page([self.request('a')])[0]
+        model['calendar'] = dict(model['calendar'], rows=[], no_clock=0)
+        line = first_line(home.render_home(model, ''))
+        self.assertIn(' · nothing due in the next 7 days · ', line)
+        self.assertNotRegex(line, r'\b0 ')
+        self.assertEqual(home._status_line('0', '0', 0, 0),
+                         'Nothing needs your decision · nothing due in the next 7 days · nothing waiting on agencies')
+        self.assertEqual(home._status_line('unknown', 'unknown', None, 0),
+                         'We cannot tell what needs your decision · cannot tell what is due in the next 7 days · '
+                         'cannot tell what is waiting on agencies')
+        self.assertEqual(home._status_line('1', '3', 1, 4),
+                         '1 needs your decision · 3 due in the next 7 days · 4 waiting on agencies (1 past due)')
 
     def test_failure_stale_and_unusable_dates(self):
         base = home.co.load(self.project, RUN, now=NOW)
@@ -677,7 +708,7 @@ class Waiting(unittest.TestCase):
             with mock.patch.object(home.co, 'load', return_value=dict(base)), mock.patch.object(home.cb, 'load', side_effect=failure):
                 page = home.render_home(home.load(self.project, RUN, now=NOW), '')
             self.assertIn('Waiting on agencies: unavailable. The list of agencies could not be read.', page)
-            self.assertIn('waiting on agencies: unknown', page)
+            self.assertIn('cannot tell what is waiting on agencies', page)
             self.assertNotIn('private detail', page)
         for mutate, code in (({'run_id': 'stale'}, 'run_mismatch'), ({'requests': None}, 'shape_invalid')):
             put(self.path, self.doc | mutate)
@@ -847,7 +878,7 @@ class Routes(panel.ServerCase):
                 self.assertEqual(get("/dashboard")[2], "old dashboard bytes")
         status, headers, _ = self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": self.draft_row["id"], "reason": "not needed"})
         self.assertEqual((status, headers["location"]), (303, "/"))
-        self.assertIn("0 need your decision", get("/")[2])
+        self.assertIn("Nothing needs your decision", get("/")[2])
         self.assertIn('Drafts waiting for a decision</a>: 0</li>', get("/")[2])
         self.assertNotIn("Follow-ups 0", get("/")[2])
         (self.project / pp.JOURNAL).write_bytes(b"invalid\n")

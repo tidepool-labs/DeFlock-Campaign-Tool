@@ -101,7 +101,7 @@ class Served(Panel):
             self.assertNotIn(SNAPSHOTS[key], home)
             wait = '<p role="status" class="approval-wait">%s</p>' % PLAIN["unavailable"]
             self.assertEqual(wait in home, key == "unavailable")
-            rollup = home.index(" need your decision · ")
+            rollup = home.index(" your decision · ")
             if key == "unavailable":
                 self.assertLess(home.index("<h1>Home</h1>"), home.index(wait))
                 self.assertLess(home.index(wait), rollup)

@@ -553,7 +553,7 @@ class SendResults(Panel):
 
     def check_unavailable(self, home, calendar, wording):
         self.assertIn("the record of sent letters: unavailable. " + wording, html.unescape(home))
-        self.assertIn("unknown need your decision", home)  # never a numeric count over unreadable send state
+        self.assertIn("We cannot tell what needs your decision", home)  # never a numeric count over unreadable send state
         self.assertNotRegex(home, r"\d+ need your decision")
         self.assertIn(console_layout.unavailable_note("follow-up planned sends", "sends_unreadable"), calendar)
 
