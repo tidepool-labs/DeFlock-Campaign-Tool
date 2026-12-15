@@ -476,14 +476,15 @@ def render_system(model):
 
 
 def render_overview(overdue, waiting=None):
-    """Overdue agencies (AGE-894): one card per agency, most overdue first, each opening its timeline in one tap."""
-    out = ['<section id="home-overview"><h2>Overdue agencies</h2>']
+    """Agencies past due (AGE-894): one card per agency, most days past due first, each opening its timeline in one
+    tap. AGE-3184: the same words as the Agencies page and the waiting list ("Past due"), never shouted."""
+    out = ['<section id="home-overview"><h2>Agencies past due</h2>']
     if overdue is None:
         out.append('<p role="status">%s</p>' % esc(
-            'Not known which agencies are overdue: some request information could not be loaded.'))
+            'Not known which agencies are past due: some request information could not be loaded.'))
         return "".join(out + ['</section>'])
     if not overdue:
-        out.append('<p>No agency is overdue on our records.</p>')
+        out.append('<p>No agency is past due on our records.</p>')
     else:
         agencies = {}
         for row in (waiting or {}).get("rows", []):
@@ -493,15 +494,18 @@ def render_overview(overdue, waiting=None):
         out.append('<p class="muted">Days past the due date on our records; not a legal finding.</p>'
                    '<ul class="agency-cards" role="list">')
         for key, agency in list(agencies.items())[:8]:
-            days = "OVERDUE" if agency["days"] is None else "OVERDUE %d days" % agency["days"]
+            days = "Past due" if agency["days"] is None else "Past due " + _days(agency["days"])
             out.append('<li><a href="/agency?agency=%s"><strong>%s</strong><span class="overdue">%s</span>'
-                       '<span class="muted">%d overdue request%s</span></a></li>' % (
+                       '<span class="muted">%s past due</span></a></li>' % (
                            esc(urllib.parse.quote(key, safe="")), esc(agency["name"] or key or "Agency not identified"),
-                           esc(days), agency["count"], "" if agency["count"] == 1 else "s"))
+                           esc(days), _requests(agency["count"])))
         out.append('</ul>')
-    out.append('<p><a href="/board?filter=overdue">See all %d overdue request%s</a></p>' % (
-        overdue, "" if overdue == 1 else "s"))
+    out.append('<p><a href="/board?filter=overdue">See all %s past due</a></p>' % _requests(overdue))
     return "".join(out + ['</section>'])
+
+
+def _requests(count):
+    return "%d request%s" % (count, "" if count == 1 else "s")
 
 
 def render_home(model, token):
@@ -530,7 +534,7 @@ def render_home(model, token):
     waiting = model["waiting"]
     overdue = (sum(bool(r["overdue"]) for r in waiting["rows"])
                if waiting["state"] == "ok" and "received" not in missing else None)
-    waiting_count = ("%d waiting on agencies (%d overdue)" % (len(waiting["rows"]), overdue)
+    waiting_count = ("%d waiting on agencies (%d past due)" % (len(waiting["rows"]), overdue)
                      if overdue is not None else "waiting on agencies: unknown")
     out = ["<h1>Home</h1>"]
     if missing:
@@ -576,7 +580,7 @@ def render_home(model, token):
             request = numbers.get((row["agency"], row["request"])) if row["request"] else None
             what += " (%sitem %d of %d)" % ("request %d, " % request if request else "", seen[key], total[key])
         if row["overdue_days"] is not None:
-            what += ' <span class="overdue">OVERDUE %d days</span> (on our records; not a legal finding)' % row["overdue_days"]
+            what += ' <span class="overdue">Past due %s</span> (on our records; not a legal finding)' % _days(row["overdue_days"])
         if row["kind"] in (*followup_clock.REMINDERS, followup_clock.NOTICE) or row["why"] == UNCLEAR_SEND:
             what += "<br>" + esc(row["why"])
         if row["source"] == "queue":
@@ -603,7 +607,7 @@ def render_home(model, token):
             agency, context_id, what, esc(co._ago(row["age_hours"])), link))
     if rows:
         out.append('</ul>')
-    # AGE-894: Home shows three sections (Needs you, Overdue agencies, Not working yet); the rest sits under More detail.
+    # AGE-894: Home shows three sections (Needs you, Agencies past due, Not working yet); the rest sits under More detail.
     out.extend(('</section>', render_overview(overdue, waiting), console_not_working.render(model.get("not_working", {})),
                 '<details id="more"><summary>More detail</summary>', '<section id="week"><h2>Next 7 days</h2>'))
     if calendar["state"] != "ok":
