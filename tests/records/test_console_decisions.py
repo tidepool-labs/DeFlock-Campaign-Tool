@@ -232,6 +232,74 @@ class DecisionHistory(Journal):
         self.assertIn("11:00 PM", rows(after)[-1])
         self.assertEqual(banned_words(page), [])
 
+    def test_decisions_made_together_read_as_one_row_and_dates_are_not_zero_padded(self):
+        # AGE-3184 live census 12-15 (GET only): 191 rows, 43 of them "Reject draft · Draft · Done" in one minute and
+        # 74 "The computer confirmed a scanned page"; 51 dates read "Dec 09, 2026". Contract: decisions that took
+        # effect, made in the same minute, doing the same thing to the same kind of item, read as one row with a count
+        # of the items, each item's own link kept. Believable bugs: a refused or waiting decision hidden inside a
+        # count, one draft decided twice counted as two drafts, a draft's own link lost, the fold counting rows not
+        # decisions.
+        a, b, c, d, e = ("%064x" % n for n in (10, 11, 12, 13, 14))
+        rejected = [self.record("reject", 5, t) for t in (a, b, c)]
+        stale = self.record("reject", 5, d)  # same minute, refused: keeps its own row
+        pages = [self.record("ocr_confirm", 4, "%064x" % n, actor="model:checker-sentinel/pages") for n in (20, 21, 22)]
+        twice = [self.record("edit", 3, e), self.record("edit", 3, e, revision=8)]
+        alone = self.record("approve", 2, a)
+        for t in (b, c):
+            self.record("approve", 31, t)  # after the records copy: waiting, never grouped
+        done = rejected + pages + twice + [alone]
+        self.make_export(mutate=set_manifest(exported_at=CUTOFF, applied_journal_ids=done, apply_outcomes={
+            **{i: APPLIED for i in done}, stale: refusal("STALE_REVISION")}))
+        self.up()
+        page = self.get("/decisions")
+        review = "/review?id="
+        expected = [
+            ("11:31 PM", line("Approve draft", '<a href="%s%s">Draft</a>' % (review, c), WAITING)),
+            ("11:31 PM", line("Approve draft", '<a href="%s%s">Draft</a>' % (review, b), WAITING)),
+            ("11:05 PM", line("Reject draft", '<a href="%s%s">Draft</a>' % (review, d),
+                              "Refused. The item changed after you decided.", "refused")),
+            ("11:05 PM", line("Reject draft", '<details class="each"><summary>3 drafts</summary><p>%s</p></details>' %
+                              " · ".join('<a href="%s%s">Draft %d</a>' % (review, t, n)
+                                         for n, t in enumerate((c, b, a), 1)), "Done")),
+            ("11:04 PM", line("The computer confirmed scanned pages", '<a href="/ocr-review">3 scanned pages</a>', "Done")),
+            ("11:03 PM", line("Edit draft", '<a href="%s%s">1 draft, 2 times</a>' % (review, e), "Done")),
+            ("11:02 PM", line("Approve draft", '<a href="%s%s">Draft</a>' % (review, a), "Done")),
+        ]
+        self.assertEqual(len(rows(page)), len(expected))
+        for row, (when, plain) in zip(rows(page), expected):
+            with self.subTest(row=plain[:60]):
+                self.assertIn('<span class="when">Jul 13, 2026 at %s</span>' % when, row)
+                self.assertIn(plain, row)
+        self.assertEqual(task(page)[0][0], "Needs you")  # the refusal still needs G
+        self.assertEqual(banned_words(page), [])
+        with mock.patch.object(decisions_page, "OPEN", 4):
+            folded = self.get("/decisions")
+        self.assertIn('<summary>Show 6 older decisions</summary>', folded)  # 3 pages + 2 edits + 1 approval, 3 rows
+        local = datetime(2026, 12, 9, 8, 44, tzinfo=decisions_page.PACIFIC)
+        self.assertEqual(decisions_page._when(local), "Dec 9, 2026 at 8:44 AM")
+        self.assertEqual(decisions_page._when(local.replace(day=19, hour=15, minute=5)), "Dec 19, 2026 at 3:05 PM")
+
+    def test_a_refused_decision_between_done_ones_splits_the_row(self):
+        # The other order of the case above: in one minute, Done, refused, Done, Done. The refusal keeps its own row
+        # and the Done decisions on either side of it are never joined across it.
+        a, b, c, d = ("%064x" % n for n in (30, 31, 32, 33))
+        first = self.record("reject", 5, a)
+        stale = self.record("reject", 5, d)
+        after = [self.record("reject", 5, t) for t in (b, c)]
+        done = [first] + after
+        self.make_export(mutate=set_manifest(exported_at=CUTOFF, applied_journal_ids=done, apply_outcomes={
+            **{i: APPLIED for i in done}, stale: refusal("STALE_REVISION")}))
+        self.up()
+        page = self.get("/decisions")
+        expected = [line("Reject draft", '<details class="each"><summary>2 drafts</summary><p><a href="/review?id=%s">'
+                         'Draft 1</a> · <a href="/review?id=%s">Draft 2</a></p></details>' % (c, b), "Done"),
+                    line("Reject draft", '<a href="/review?id=%s">Draft</a>' % d,
+                         "Refused. The item changed after you decided.", "refused"),
+                    line("Reject draft", '<a href="/review?id=%s">Draft</a>' % a, "Done")]
+        self.assertEqual(len(rows(page)), len(expected))
+        for row, plain in zip(rows(page), expected):
+            self.assertIn(plain, row)
+
     def test_every_action_the_records_update_applies_has_plain_words(self):
         # Live 12-14: 20 of the journal's decisions read "Unknown action / Unknown item". In the code, the only applied
         # actions without words were an edited-then-approved draft and the computer's scanned-page fix. Every action

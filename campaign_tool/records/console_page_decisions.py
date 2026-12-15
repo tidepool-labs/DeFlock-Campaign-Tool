@@ -60,6 +60,14 @@ COMPUTER_WORDS = {"ocr_confirm": "The computer confirmed a scanned page",
 MODEL_WORDS = {"LINK": "The computer suggested a request for an email",
                "NONE": "The computer found no request for an email"}
 MATCHED = "The computer matched an email to a request"
+# AGE-3184: a row that stands for several decisions (see _grouped) names its items in the plural and drops "a".
+PLURAL = {"Draft": "drafts", "Packet": "packets", "Finding review": "finding reviews", "Public update": "public updates",
+          "Email": "emails", "Scanned page": "scanned pages"}
+GROUP_WHAT = {"The computer confirmed a scanned page": "The computer confirmed scanned pages",
+              "The computer corrected a scanned page": "The computer corrected scanned pages",
+              "Confirm a scanned page": "Confirm scanned pages", "Reject a scanned page": "Reject scanned pages",
+              "Correct a scanned page": "Correct scanned pages", "Take back a public update": "Take back public updates",
+              "Move an email to another request": "Move emails to other requests"}
 STYLE = """
 .decisions{list-style:none;padding:0;margin:.5rem 0}.decisions li{display:grid;gap:.1rem;padding:.7rem 0;
     border-bottom:1px solid var(--line)}
@@ -153,7 +161,8 @@ def _item(entry):
 
 
 def _when(local):
-    return "%s at %d:%s %s" % (local.strftime("%b %d, %Y"), local.hour % 12 or 12, local.strftime("%M"),
+    # AGE-3184: "Dec 9, 2026", never the zero-padded "Dec 09, 2026" (live census 12-15: 51 rows), as console_layout.day
+    return "%s at %d:%s %s" % (console_layout.day(local), local.hour % 12 or 12, local.strftime("%M"),
                                local.strftime("%p"))
 
 
@@ -164,6 +173,51 @@ def _line(local, what, item, status, technical):
                 esc(_when(local)), esc(what), item, "refused" if refused else "outcome", esc(status),
                 '<details class="tech"><summary>Technical details</summary><p>%s</p></details>' % esc(technical)
                 if technical else ""))
+
+
+def _grouped(rows):
+    """Rows of the list, newest first. AGE-3184 (live census 12-15: 191 rows, 43 of them "Reject draft · Draft · Done"
+    in one minute, 74 "The computer confirmed a scanned page"): a run of decisions that took effect, made in the same
+    minute, doing the same thing to the same kind of item, reads as one row with its count. Each item's own link
+    stays, in a closed box when they differ. A refused, waiting or not-known decision, or one with technical details,
+    always keeps its own row. Each row is (local, what, item html, status, technical, link, kind, target). Returns
+    (html, decisions in that row) pairs."""
+    out, run = [], []
+
+    def flush():
+        if len(run) == 1:
+            out.append((_line(*run[0][:5]), 1))
+        elif run:
+            local, what, _, status, _, _, kind, target = run[0]
+            items = len({row[7] for row in run}) if target is not None else 0
+            if items and kind in PLURAL:
+                count = "%d %s" % (items, PLURAL[kind] if items > 1 else kind.lower())
+                count += ", %d times" % len(run) if items != len(run) else ""
+            else:
+                count = "%s, %d times" % (kind, len(run))
+            links = list(dict.fromkeys(row[5] for row in run if row[5]))
+            if len(links) == 1:
+                item = '<a href="%s">%s</a>' % (esc(links[0]), esc(count))
+            elif links:
+                item = '<details class="each"><summary>%s</summary><p>%s</p></details>' % (esc(count), " · ".join(
+                    '<a href="%s">%s %d</a>' % (esc(link), esc(kind), number) for number, link in enumerate(links, 1)))
+            else:
+                item = esc(count)
+            out.append((_line(local, GROUP_WHAT.get(what, what), item, status, ""), len(run)))
+        run.clear()
+
+    def key(row):
+        return _when(row[0]), row[1], row[6], row[5] is None, row[7] is None
+
+    for row in rows:
+        alone = row[3] != APPLIED or bool(row[4])
+        if run and (alone or key(row) != key(run[0])):
+            flush()
+        run.append(row)
+        if alone:
+            flush()
+    flush()
+    return out
 
 
 def _task(lines, evidence):
@@ -261,11 +315,12 @@ def serve(handler):
         lines.append((what, link, status, kind, status.startswith("Refused") and redone))
         if status == APPLIED and target is not None:
             done[(target, action)] = max(at, done.get((target, action), at))
-        html.append(_line(local, what, item, status, detail))
-    listed = '<ol class="decisions" role="list" aria-label="Decisions">%s</ol>' % "".join(html[:OPEN])
-    if len(html) > OPEN:  # the live page listed 158 decisions open (AGE-3184 census 12-15): older ones wait folded
-        rest = len(html) - OPEN
+        html.append((local, what, item, status, detail, link, kind, target))
+    shown = _grouped(html)
+    listed = '<ol class="decisions" role="list" aria-label="Decisions">%s</ol>' % "".join(row for row, _ in shown[:OPEN])
+    if len(shown) > OPEN:  # the live page listed 158 decisions open (AGE-3184 census 12-15): older ones wait folded
+        rest = sum(count for _, count in shown[OPEN:])
         listed += ('<details class="decisions-more"><summary>Show %d older decision%s</summary><ol class="decisions" '
                    'role="list" aria-label="Older decisions">%s</ol></details>' % (
-                       rest, "" if rest == 1 else "s", "".join(html[OPEN:])))
+                       rest, "" if rest == 1 else "s", "".join(row for row, _ in shown[OPEN:])))
     return send(200, _page(_task(lines, evidence) + listed, technical))
