@@ -78,6 +78,49 @@ class ScreenE(Base):
         self.assertIn("run_20261105T095900Z_00000002", page.split('<details class="tech">', 1)[1])
         self.assertNotIn("<form", page)
 
+    def test_a_step_several_requests_share_is_said_once(self):
+        """Live 12-15: 'Next: The team checks the request, agency and dates.' on 10 of 17 stuck rows and 'Send the
+        approved letter from your own email.' on 5 of 6 rows waiting on G. Each step is now said once, then the
+        agencies under it, in order; a step only one request has keeps its single line."""
+        m = self.model()
+
+        def row(key, days, action, owner="coordinator"):
+            return {"agency": key.title(), "agency_key": key, "request_id": "R-" + key, "idle_days": days,
+                    "action": action, "owner": owner, "stage": "x"}
+        check, send = "check request and dates", "send the approved follow-up"
+        stuck = [row("alpha", 40, check), row("beta", 30, send), row("gamma", 20, check), row("delta", 9, check)]
+        waits = [dict(row(k, 0, a), owner="G") for k, a in (("beta", send), ("gamma", send), ("alpha", "draft"))]
+        with mock.patch.object(co, "stuck_requests", return_value=stuck), \
+                mock.patch.object(co, "g_decisions", return_value=waits), \
+                mock.patch.object(co.cb, "STEP_WORDS", {check: "The team checks the request."}):
+            page = co.render_oversight(m)
+        stuck_fold = page.split("Stuck on our side", 1)[1].split("</details>", 1)[0]
+        self.assertEqual(stuck_fold.count("The team checks the request."), 1)
+        self.assertLess(stuck_fold.index("Alpha"), stuck_fold.index("Gamma"))
+        self.assertLess(stuck_fold.index("Gamma"), stuck_fold.index("Delta"))
+        self.assertIn("Delta</a>: nothing new for 9 days.</li>", stuck_fold)
+        self.assertIn("Beta</a>: nothing new for 30 days. Next: Send the approved letter from your own email.",
+                      stuck_fold)  # a step only one request has keeps its one line
+        self.assertIn("days or more: 4", stuck_fold)  # the count is still requests, not steps
+        wait_fold = page.split("Requests waiting on you", 1)[1].split("</details>", 1)[0]
+        self.assertEqual(wait_fold.count("Send the approved letter from your own email."), 1)
+        self.assertIn("Gamma</a></li>", wait_fold)
+        self.assertIn("Alpha</a>: Open the agency to see the next step.", wait_fold)
+        self.assertIn(": 3", wait_fold)
+        self.assertEqual(banned_words(page.split('<details class="tech">', 1)[0]), [])
+
+    def test_a_past_due_row_names_the_agency_once_as_its_link(self):
+        """Live 12-15: 'Morro Bay has not answered in time. Open Morro Bay' on all 7 rows. The name in the sentence
+        is now the link; a sentence that does not hold the name keeps the old 'Open ...' link."""
+        page = co.render_oversight(self.model())
+        late = page.split("Past due: 1", 1)[1].split("</details>", 1)[0]
+        self.assertEqual(late.count("ALPHA-PD"), 1, late)
+        self.assertIn('<a href="/agency?agency=alpha-pd">ALPHA-PD</a> has not answered in time.', late)
+        self.assertNotIn(">Open ", late)
+        with mock.patch.object(co.cb, "_late_text", return_value="A date has passed."):
+            page = co.render_oversight(self.model())
+        self.assertIn('A date has passed. <a href="/agency?agency=alpha-pd">Open ALPHA-PD</a>', page)
+
     def test_stuck_means_ours_open_and_idle_over_72_hours(self):
         stuck = {s["request_id"]: s for s in co.stuck_requests(self.model())}
         self.assertIn("R-1", stuck)  # ball in our court, last dated event weeks old
