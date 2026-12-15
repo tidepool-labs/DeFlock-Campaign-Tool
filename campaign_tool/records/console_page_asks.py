@@ -248,7 +248,9 @@ def assessment(data, row):
         gaps = [reason]
     out = ['<section class="asks ask-gate"><h2>%s</h2>' % heading]
     if result["verdict"] == "SEND":
-        out.append("<p>Read the letter before you decide. Approving it does not send it.</p>")
+        # AGE-3184 live census 12-15: this box also said "Approving it does not send it.", and the line under the
+        # Approve button says it again. Each approve control keeps its own line; this box says it no more.
+        out.append("<p>Read the letter before you decide.</p>")
     elif result["verdict"] == "FIX":
         out.append("<p>Check the items below. Save any changes for a new review.</p>")
     for gap in gaps:
