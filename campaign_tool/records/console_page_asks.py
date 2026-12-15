@@ -31,6 +31,10 @@ STYLE = """
 """
 
 
+def _messages_link(messages):
+    return "Past messages (%d)" % len(messages)
+
+
 def _checked(stamp):
     try:
         return ledger.mailbox_time(stamp).strftime("Mail checked %b %d, %Y at %I:%M %p %Z")
@@ -129,7 +133,7 @@ def panel(data, key):
         out.append("<p>Plate-reader vendor in our records · %s</p>" % esc(
             "Not shown" if vendors[0]["vendor"] == "unknown" else " · ".join(v["name"] for v in vendors)))
     if asks and messages:
-        out.append('<br><a href="#past-messages">Jump to messages</a>')
+        out.append('<br><a href="#past-messages">%s</a>' % esc(_messages_link(messages)))
     out.append("<h3>Questions we asked · %d</h3>" % len(asks))
     if not asks:
         out.append("<p>No numbered questions in the available history.</p>")
@@ -290,10 +294,16 @@ def beside(row, data, edit=""):
         except ledger.ERRORS:
             return '<p class="diag">Verify the office responsible for this request.</p>'
         if key in data["agencies"]:
+            # AGE-4824: the phone link said "Read past requests and replies" but landed on the questions; the
+            # messages needed a second jump. It now names what it opens, with the count.
+            messages, asks = data["agencies"][key]["messages"], data["agencies"][key]["asks"]
+            jump = (('#past-messages', _messages_link(messages)) if messages
+                    else ('#office-history', "Past questions (%d)" % len(asks)))
             return ('<div class="ask-pair"><section><h2>Draft letter</h2>'
-                    '<a class="ask-jump" href="#office-history">Read past requests and replies</a>'
+                    '<a class="ask-jump" href="%s">%s</a>'
                     '<p class="ask-text">%s</p>%s</section>%s</div>' % (
-                        esc(row["body"]), "<p>%s</p>" % edit if edit else "", panel(data, key)))
+                        jump[0], esc(jump[1]), esc(row["body"]), "<p>%s</p>" % edit if edit else "",
+                        panel(data, key)))
     return '<p class="diag">Agency history is missing. <a href="/asks">Check past requests</a>.</p>'
 
 
