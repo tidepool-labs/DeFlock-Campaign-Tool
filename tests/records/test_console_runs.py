@@ -88,6 +88,29 @@ class RunHistory(unittest.TestCase):
         self.assertIn("<strong>Worked.</strong><br><span>took\u00a01\u00a0min</span></li>", listed)  # a clean run names no step
         self.assertNotIn(str(self.target), html)
 
+    # AGE-3184 live census 12-15: every row repeated "Worked, with a warning in adding new records, checking records
+    # portals and reading documents." Contract: a run that worked exactly like the run above it reads "Same as above.";
+    # the newest row, a plain "Worked.", any failed run, and a run after a different result keep their own sentence.
+    # Fails if a failure or a different warning is hidden behind "Same as above."
+    def test_a_run_that_went_like_the_one_above_says_same_as_above(self):
+        kinds = {10: "warn", 9: "warn", 8: "warn", 7: "fail", 6: "fail", 5: "warn", 4: "ok", 3: "ok", 2: "warn",
+                 1: "other", 0: "ok"}
+        for i, kind in kinds.items():
+            data = make(i, "warn" if kind == "other" else kind)
+            if kind == "other":  # a different warning: another step
+                data["stages"][4].update(status="ok", error_code=None)
+                data["stages"][6].update(status="warn", error_code="EXTRACT_NOT_ACCEPTED")
+            self.put(data)
+        html = page.render(model.load_history(self.path, NOW))
+        listed = html.split('<ul class="runs">', 1)[1].split("</ul>", 1)[0]
+        warn, fail = "Worked, with a warning in reading documents.", "Failed at fetching mail and files."
+        self.assertEqual(re.findall(r"<strong>([^<]*)</strong>", listed), [
+            warn, page.SAME, page.SAME, fail, fail, warn, "Worked.", "Worked.", warn,
+            "Worked, with a warning in updating lists and pages.", "Worked."])
+        self.assertEqual(re.findall(r'/run\?id=(run_\w+)', listed), [make(i)["run_id"] for i in range(10, -1, -1)])
+        self.assertIn("<h2>Last update: Nov 1, 1:59 PM</h2><p>%s</p>" % warn, html)  # the box says it in full
+        self.assertEqual(banned_words(html), [])
+
     # AGE-3184: the one-line summary. Fails if a failed run with no failed step reads as worked, a second failed step or
     # a warning beside a failure is dropped, or a duration over an hour reads in minutes only.
     def test_summary_names_every_failed_and_warned_step(self):
