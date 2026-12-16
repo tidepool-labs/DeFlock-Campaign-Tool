@@ -86,6 +86,8 @@ class Documents(unittest.TestCase):
         self.assertNotIn("Alpha Police Department", one)  # never another office's name
 
     def test_without_readable_sheets_the_page_keeps_the_old_words(self):
+        timeline = self.project / "run-outputs" / tcd.RUN / "outcomes" / "timeline.json"
+        timeline.write_text("{not json")  # no request list either: nothing else names the office
         status, page = self.get("/documents")  # no fact sheets in this run
         self.assertEqual(status, 200)
         self.assertIn("<summary><strong>Alpha pd</strong> · 1&nbsp;document", page)
@@ -93,6 +95,65 @@ class Documents(unittest.TestCase):
         status, page = self.get("/documents")
         self.assertEqual(status, 200)
         self.assertIn("<summary><strong>Alpha pd</strong> · 1&nbsp;document", page)
+
+
+class RequestListNames(unittest.TestCase):
+    """AGE-3184 census 12-16: Documents headed offices that have no fact sheet by their key read as words ("Santa
+    maria pd") while the Agencies list, from the same run's request list, named them ("Santa Maria Police").
+    Believable bugs: the list name beats a fact-sheet name; an office the list names two ways gets one of them
+    (a guess); a blank or tracker-prefixed name is shown; another run's or an unreadable list is used."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project = Path(tmp.name)
+        tcb.build(self.project)
+        tcd.build(self.project)
+        out = self.project / "run-outputs" / tcd.RUN
+        self.sheets = out / "agency-factsheets.json"
+        self.timeline = out / "outcomes" / "timeline.json"
+        self.rename({"R-1": "Alpha Police", "R-2": "Alpha Police", "R-3": "Tracker: Beta County Sheriff",
+                     "R-4": "  "})
+
+    def rename(self, names, run=None):
+        doc = json.loads(self.timeline.read_text())
+        for row in doc["requests"]:
+            row["agency"] = names.get(row["request_id"], row["agency"])
+        if run:
+            doc["run_id"] = run
+        self.timeline.write_text(json.dumps(doc))
+
+    get = Documents.get  # the same served-page fetch
+
+    def names(self):
+        return facts.agency_names(str(self.project), tcd.RUN)
+
+    def test_an_office_without_a_sheet_takes_its_request_list_name(self):
+        beta = "tracker:beta sheriff / coroner"
+        self.assertEqual(self.names(), {"alpha-pd": "Alpha Police", beta: "Beta County Sheriff"})  # blank row skipped
+        self.sheets.write_text(json.dumps(tcf.doc(run=tcd.RUN, agencies=[named("alpha-pd", "Alpha Police Department")])))
+        self.assertEqual(self.names(), {"alpha-pd": "Alpha Police Department", beta: "Beta County Sheriff"})  # sheet wins
+        self.rename({"R-2": "Alpha Police (old desk)"})
+        self.assertEqual(self.names(), {"alpha-pd": "Alpha Police Department", beta: "Beta County Sheriff"})
+        self.sheets.unlink()
+        self.assertEqual(self.names(), {beta: "Beta County Sheriff"})  # two names on the list: no guess, old words
+
+    def test_another_runs_or_an_unreadable_list_gives_no_names(self):
+        self.rename({}, run=tcd.RUN + "-2")
+        self.assertEqual(self.names(), {})
+        self.timeline.write_text("{not json")
+        self.assertEqual(self.names(), {})
+
+    def test_documents_heads_the_office_by_the_name_the_agencies_list_shows(self):
+        page = self.get("/documents")[1]
+        self.assertIn("<summary><strong>Alpha Police</strong> · 1&nbsp;document", page)
+        self.assertNotIn("Alpha pd", visible_text(page))
+        self.assertIn("<summary><strong>Beta so</strong> · 1&nbsp;document", page)  # not on the list: old words
+        self.assertEqual(banned_words(page), [])
+        self.rename({"R-2": "Alpha Police (old desk)"})
+        page = self.get("/documents")[1]
+        self.assertIn("<summary><strong>Alpha pd</strong> · 1&nbsp;document", page)
+        self.assertNotIn("Alpha Police", visible_text(page))
 
 
 class Comparison(Panel):

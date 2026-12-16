@@ -125,12 +125,40 @@ def _name(a):
 
 def agency_names(project, run_id):
     """{agency key: name} from this run's checked fact sheets (the ledger's own agency names), for pages that would
-    otherwise show a key read as words ("Slo sheriff"). Read-only; {} when the sheets cannot be read, so callers keep
-    their old wording. A blank name is left out."""
+    otherwise show a key read as words ("Slo sheriff"). Read-only. A blank name is left out.
+
+    An office with no fact sheet takes the name the request list gives it, the name the Agencies list shows
+    (AGE-3184 census 12-16: Documents headed "Santa maria pd", "Oceano csd", "Santa barbara so" and "County planning"
+    while Agencies said "Santa Maria Police", "Oceano Community Services District", ...), but only when all of its
+    requests give the same name (one office with two names keeps its old wording, never a guess). {} when neither
+    can be read, so callers keep their old wording."""
+    names = _request_names(project, run_id)
     loaded = load_facts(project, run_id)
-    if loaded["state"] != "ok":
+    if loaded["state"] == "ok":
+        names.update((a["agency_id"], _clean(a["agency"]).strip()) for a in loaded["report"]["agencies"]
+                     if _clean(a["agency"]).strip())
+    return names
+
+
+def _request_names(project, run_id):
+    """{agency key: its one display name on the request list}; {} when the list cannot be read. Reads only the run's
+    timeline, with the same checks console_board.load makes before the Agencies list uses it."""
+    from . import console_board, console_documents as cd  # imported here: console_board reaches this module
+    from .outcomes import timeline as _tl
+
+    try:
+        timeline = cd._read(cd._check_run(project, run_id) / "outcomes" / "timeline.json", _tl.SCHEMA)
+        doc = timeline.get("doc")
+        if timeline.get("state") != "ok" or doc.get("run_id") != run_id or not console_board._timeline_ok(doc):
+            return {}
+        seen = {}
+        for row in doc.get("requests", []):
+            key = row.get("agency_key")
+            if isinstance(key, str) and isinstance(row.get("agency"), str) and row["agency"].strip():
+                seen.setdefault(key, set()).add(console_board._name(row))
+        return {key: next(iter(found)) for key, found in seen.items() if len(found) == 1}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
-    return {a["agency_id"]: _clean(a["agency"]).strip() for a in loaded["report"]["agencies"] if _clean(a["agency"]).strip()}
 
 
 def agency_name(key, names):
