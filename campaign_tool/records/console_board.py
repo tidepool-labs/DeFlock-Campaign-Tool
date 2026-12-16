@@ -949,13 +949,15 @@ def render_agency(model, agency, request=None, today=None):
     # A valid tracker slug may not yet be in the documents index. Match the
     # same agency and alias checks as /documents before offering a filter.
     docs_href = _documents_href(agency) if cd._key(model, agency) in cd.agencies(model) else "/documents"
+    top = ""
     if model["timeline"]["state"] != "ok":
         out.append('<p class="diag" role="status">We could not load this agency\'s requests, so the next step is not '
                    'known.</p>')
     elif not views:
         out.append("<p>No requests for this agency yet.</p>")
     else:
-        out.append(_agency_next(model, views))
+        top = _agency_next(model, views)
+        out.append(top)
     missing = {k: state for k, state in sources(model).items() if state["state"] != "ok"}
     if missing.keys() - {"timeline"}:
         unavailable = console_layout.plain(k for k in missing if k != "timeline")
@@ -981,12 +983,19 @@ def render_agency(model, agency, request=None, today=None):
         out.append('<section aria-label="Request %d">%s' % (number, sent))
         stands = "" if named else "<dt>Where it stands</dt><dd>%s%s</dd>" % (
             esc(_stage_words(v)), " (closed)" if v["closed"] else "")
-        out.append("<dl>%s<dt>Next step</dt><dd>%s</dd>" % (
-            stands, esc(plain_step(v["next_action"].get("action"), v["next_action"].get("owner")))))
-        if v["promised"]:
-            out.append("<dt>They promised to reply by</dt><dd><strong>%s</strong></dd>" % esc(
-                ", ".join(_date(d) for d in v["promised"])))
-        out.append("</dl>")
+        # AGE-3184 census 12-16: an agency with one request said its next step twice in a row ("Next for the team /
+        # The team writes a follow-up for you to review." in the box at the top, then "Next step / The team writes a
+        # follow-up for you to review." in the request). With one request and the same words at the top, the request
+        # does not say it again; with several requests, or different words, it does.
+        step = plain_step(v["next_action"].get("action"), v["next_action"].get("owner"))
+        said = len(views) == 1 and "<p>%s</p>" % esc(step) in top
+        head = stands + ("" if said else "<dt>Next step</dt><dd>%s</dd>" % esc(step))
+        if head or v["promised"]:
+            out.append("<dl>%s" % head)
+            if v["promised"]:
+                out.append("<dt>They promised to reply by</dt><dd><strong>%s</strong></dd>" % esc(
+                    ", ".join(_date(d) for d in v["promised"])))
+            out.append("</dl>")
         out.extend(_plain_marks(v))
         chain = v["extension_chain"]
         dates = ['<p>Check these dates against the original notice before acting.</p>'

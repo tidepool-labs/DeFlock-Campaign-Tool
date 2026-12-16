@@ -1,4 +1,5 @@
 """Screens A (Board) and B (Agency timeline), on synthetic run outputs (two invented agencies)."""
+import copy
 import hashlib
 import http.client
 import json
@@ -605,6 +606,52 @@ class Boards(unittest.TestCase):
                 board = cb.render_board(model, TODAY)
                 self.assertIn(words, visible_text(board))
                 self.assertIn("Waiting for the team", visible_text(board))
+
+    def test_one_request_does_not_repeat_the_next_step_the_top_box_says(self):
+        """AGE-3184 census 12-16: an agency with one request read "Next for the team / The team writes a follow-up for
+        you to review." at the top and "Next step / The team writes a follow-up for you to review." in the request.
+        Contract: one request + the same words at the top -> the request has no Next step line (its other lines stay);
+        a second request, or different top words (a draft to review, waiting on the agency), keeps it."""
+        from html import escape
+        action = "draft a cited follow-up for review"
+        words = escape(cb.plain_step(action, "coordinator"))
+
+        def page(rows, draft=None, promised=()):
+            model = self.model()
+            model["agency_draft"] = {} if draft is None else draft
+            model["timeline"]["doc"]["requests"] = rows
+            for r in rows:
+                r.update(closed=False, overdue_marks=[])
+                if promised:
+                    r["events"] = list(r["events"]) + [{"type": "promised date", "date": "2026-11-01",
+                                                        "summary": "promised a reply", "new_dates": list(promised),
+                                                        "source": {"kind": "manual"}}]
+            return cb.render_agency(model, "alpha-pd")
+
+        base = self.model()
+        one = copy.deepcopy(cb._requests(base)[0])
+        one["next_action"] = {"owner": "coordinator", "action": action}
+        alone = page([one])
+        top, request = alone.split('<section aria-label="Request 1">', 1)
+        self.assertIn("<h2>Next for the team</h2><p>%s</p>" % words, top)
+        self.assertNotIn("<dt>Next step</dt>", request)
+        self.assertNotIn(words, request.split('<details class="tech">', 1)[0])
+        self.assertNotRegex(alone, r"<dl>\s*</dl>")
+        promised = page([copy.deepcopy(one)], promised=["2026-11-20"])  # the request's other lines stay
+        self.assertRegex(promised, r"<dl>\s*<dt>They promised to reply by</dt>")
+        self.assertNotIn("<dt>Next step</dt>", promised)
+        other = copy.deepcopy(one)
+        other.update(request_id="R-9", ledger_request_id="L-R-9")
+        for rows in ([copy.deepcopy(one), other], [other, copy.deepcopy(one)]):  # two requests: each says its step
+            both = page(rows)
+            self.assertEqual(both.count("<dt>Next step</dt><dd>%s</dd>" % words), 2)
+        waiting = copy.deepcopy(one)
+        waiting["next_action"] = {"owner": "agency", "action": "wait"}
+        self.assertIn("<dt>Next step</dt>", page([waiting]))  # top says "Check the deadlines below ..."
+        drafted = page([copy.deepcopy(one)], draft={"id": "d1", "description": "Ask for missing records",
+                                                     "request": one["request_id"]})
+        self.assertIn("<h2>Next for you</h2>", drafted)
+        self.assertIn("<dt>Next step</dt><dd>%s</dd>" % words, drafted)
 
     def test_agency_status_and_references_do_not_masquerade_as_tasks(self):
         # An unknown date or agency key must not be presented as a verified date or a name.
