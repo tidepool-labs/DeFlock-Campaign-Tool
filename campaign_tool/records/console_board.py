@@ -419,7 +419,10 @@ STEP_WORDS = {"nothing: recorded closed": "Nothing to do. This request is closed
               "establish the clock for this request": "The team works out when the answer is due.",
               "wait for the agency; the determination period is running": "Wait for their answer."}
 DUE_BASIS = {"recorded_receipt": "counted from the day they got it",
-             "submission_proxy": "estimated from the day we sent it"}
+             "submission_proxy": "estimated from the request date on our list"}
+# AGE-3184 census 12-16 + #2520 review: an estimate is counted from the request date on our list (the register's
+# submitted date, outcomes/register.deadline), never from a sent event, so it never claims "the day we sent it": rows
+# with no dated send said so, and a dated send on another day would name the wrong start.
 _REVIEW = re.compile(r"approve, edit or reject the pending (\S+) draft")
 
 

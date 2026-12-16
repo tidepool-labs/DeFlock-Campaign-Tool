@@ -75,7 +75,7 @@ class BoardReceived(unittest.TestCase):
 
     def test_basis_words(self):
         for basis, word in (("recorded_receipt", "counted from the day they got it"),
-                            ("submission_proxy", "estimated from the day we sent it"), ("unknown", "start date not known")):
+                            ("submission_proxy", "estimated from the request date on our list"), ("unknown", "start date not known")):
             with self.subTest(basis=basis):
                 register = {"as_of": "2026-11-05", "requests": [row("alpha-pd", "R-1", clock(basis=basis))]}
                 doc = tl.build_timeline(register, {"items": []}, [], [], [], run_id=RUN)

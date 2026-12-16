@@ -47,7 +47,7 @@ class BoardClockShapeTests(unittest.TestCase):
         # Keep known labels and the not-known fallback rather than imposing a closed vocabulary.
         due = date.fromisoformat(self.due).strftime("%b %d, %Y")
         for basis, words in (("recorded_receipt", "counted from the day they got it"),
-                             ("submission_proxy", "estimated from the day we sent it"),
+                             ("submission_proxy", "estimated from the request date on our list"),
                              ("synthetic_future_basis", "start date not known")):
             with self.subTest(basis=basis):
                 self.request["clocks"]["basis"] = basis

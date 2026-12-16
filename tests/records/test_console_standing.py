@@ -10,10 +10,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from campaign_tool.records import console_home as home, console_standing as cs
+from campaign_tool.records import console_board as cb, console_home as home, console_standing as cs
+from campaign_tool.records.outcomes import register as reg, timeline as tl
 from tests.records.test_console_board import RUN, TODAY, build, put
 from tests.records.test_console_copy import banned_words, visible_text
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 BETA = "tracker:beta sheriff / coroner"
@@ -65,7 +66,7 @@ class Standing(unittest.TestCase):
         self.edit(proxy)
         self.assertEqual(self.rows()[0]["alpha-pd"]["basis"], "INFERRED")
         self.assertTrue(lines(self.page())[0].startswith(
-            "ALPHA-PD: Past due since Oct 20 (estimated from the day we sent it). "), lines(self.page()))
+            "ALPHA-PD: Past due since Oct 20 (estimated from the request date on our list). "), lines(self.page()))
 
         # AGE-3184 (sibling of the #2436 review): a past-due day from an earlier year keeps its year; this year's
         # day (above) stays short.
@@ -147,10 +148,35 @@ class Standing(unittest.TestCase):
                 model = home.load(self.project, RUN, now=NOW)
                 standing = cs.render_standing(model, TODAY)
                 self.assertTrue(lines(standing)[0].startswith(
-                    "ALPHA-PD: Past due since Oct 10 (estimated from the day we sent it). "), lines(standing))
+                    "ALPHA-PD: Past due since Oct 10 (estimated from the request date on our list). "), lines(standing))
                 self.assertNotIn("Oct 20", visible_text(standing))
                 waiting = home.render_waiting(model["waiting"], TODAY)
                 self.assertIn("Past due 26 days, since Oct 10", visible_text(waiting))
+
+    def test_an_estimate_names_the_list_date_even_when_a_later_send_is_on_record(self):
+        # AGE-3184 #2520 review: the register counts an estimate from the request date on our list (submitted_at),
+        # never from a sent event. With a list date of Oct 1 and a send on Oct 20, both the Agencies list and Home
+        # said the Oct 1-based day was "estimated from the day we sent it". The clock here is the register's own
+        # (outcomes/register.deadline), so the start date is checked, not a made-up clock.
+        clock = reg.deadline({"submitted_at": "2026-10-01"}, TODAY, [])
+        self.assertEqual((clock["basis"], clock["state"], clock["due"]), ("submission_proxy", "past_due_reminder",
+                                                                         "2026-10-12"))  # Oct 11 is a Sunday
+        register = {"as_of": "2026-11-05", "requests": [
+            {"agency": "ALPHA-PD", "agency_key": "alpha-pd", "request_id": "R-1", "ledger_request_id": "L-R-1",
+             "deadline": clock, "next_action": "follow up", "status": "open", "issues": [], "production_at": None}]}
+        outbox = [{"idempotency_key": "k1", "kind": "send_request", "agency_id": "alpha-pd", "request_id": "R-1",
+                   "sent_at": "2026-10-20T00:00:00Z", "state": "sent", "message_id": "<m1@example.test>"}]
+        put(self.project / "run-outputs" / RUN / "outcomes/timeline.json",
+            tl.build_timeline(register, {"items": []}, [], outbox, [], run_id=RUN))
+        board_model = cb.load(self.project, RUN)
+        self.assertEqual(cb.board_rows(board_model, TODAY)[0]["sent"], date(2026, 10, 20))  # the send is dated
+        board = cb.render_board(board_model, TODAY)
+        self.assertIn("<dt>Answer due</dt><dd>Oct 12, 2026 (estimated from the request date on our list)</dd>", board)
+        first = lines(self.page())[0]
+        self.assertTrue(first.startswith(
+            "ALPHA-PD: Past due since Oct 12 (estimated from the request date on our list). "), first)
+        for page in (board, self.page()):
+            self.assertNotIn("we sent it", page)
 
     # #2312 review 1: without the agency list only agencies with a request are known, and the page says so.
     def test_no_agency_list_says_only_agencies_with_a_request_show(self):

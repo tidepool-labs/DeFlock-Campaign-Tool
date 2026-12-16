@@ -147,7 +147,7 @@ def _line(row, today, step=True):
         since = console_layout.day(day, year=day.year != today.year) if day else None
         text = '<strong class="overdue">Past due</strong>' + (" since " + esc(since) if since else "")
         if row["basis"] == "INFERRED":
-            text += " (estimated from the day we sent it)"
+            text += " (%s)" % cb.DUE_BASIS["submission_proxy"]  # same words as the Agencies list
     if step and row["rank"] in ("overdue", "ours"):
         text += ". " + esc(cb.plain_step(row["action"], row["owner"]))
     else:
