@@ -80,6 +80,23 @@ class DocumentPlainWords(unittest.TestCase):
             "number of pages not known. What it answers It does not answer any of our questions that "
             "we know of."))
 
+    def test_heading_names_the_office_as_the_documents_list_does(self):
+        # AGE-3184 census 12-16: "A document from Arroyogrande" (the key read as words) under a Documents list that
+        # said "Arroyo Grande Police Department". Contract: the fact sheets' name when there is one; the key as words
+        # when the sheets name another office only, or cannot be read (the page still opens).
+        names = "campaign_tool.records.console_page_facts.agency_names"
+        with mock.patch(names, return_value={"alpha-pd": "Alpha Police Department", "beta-so": "Beta Sheriff"}):
+            first, second = self.get("/document?id=" + H1[:12])[1], self.get("/document?id=" + H2[:12])[1]
+        self.assertIn("<h1>Records from Alpha Police Department</h1>", first)
+        self.assertIn("<h1>A refusal from Beta Sheriff</h1>", second)
+        self.assertEqual(banned_words(first), [])
+        with mock.patch(names, return_value={"beta-so": "Beta Sheriff"}):
+            self.assertIn("<h1>Records from Alpha pd</h1>", self.get("/document?id=" + H1[:12])[1])
+        with mock.patch(names, side_effect=OSError("unreadable")):
+            status, page = self.get("/document?id=" + H1[:12])
+        self.assertEqual(status, 200)
+        self.assertIn("<h1>Records from Alpha pd</h1>", page)
+
 
     # Fails if a findings source that could not be read looks like "no findings", or a finding's state shows as a code.
     def test_findings_and_unreadable_sources_in_words(self):
