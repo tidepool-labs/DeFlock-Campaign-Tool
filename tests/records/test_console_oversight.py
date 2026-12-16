@@ -239,6 +239,24 @@ class ScreenE(Base):
         self.assertIn("1 other draft is also waiting, but not ready to approve here yet.", page)
         self.assertEqual(banned_words(page), [])
 
+    def test_a_plain_letter_to_approve_does_not_repeat_letter(self):
+        # AGE-3184 census 12-16: "Letters to approve" listed "<office>: letter, waiting 4 days." A plain letter says
+        # only how long it has waited; another kind keeps its name, in either order.
+        letter = {"id": "a" * 64, "kind": co.approval_queue.CORRESPONDENCE, "agency_id": "alpha-pd", "request_id": "R-2",
+                  "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
+        other = dict(letter, id="c" * 64, kind="followup-missing-records")
+        for rows in ([letter, other], [other, letter]):
+            with self.subTest(first=rows[0]["kind"]), \
+                    mock.patch.object(co.approval_queue, "load_queue", return_value=rows):
+                m = self.model()
+                m["queue"]["ready_mail"] = {r["id"] for r in rows}
+                page = co.render_oversight(m)
+                self.assertIn('<a href="/approve?id=%s">alpha-pd</a>: waiting 2 days.</li>' % ("a" * 64), page)
+                self.assertIn('<a href="/approve?id=%s">alpha-pd</a>: ask for missing records, waiting 2 days.' % (
+                    "c" * 64), page)
+                self.assertNotIn(": letter,", page)
+                self.assertEqual(banned_words(page), [])
+
     def test_each_count_is_said_once_first_and_never_as_zero(self):
         """Census 12-16: '2 letters wait for your approval' over 'Letters to approve: 2', 'Requests waiting on you: 6'
         with the count last, and 'Download links that expire within 14 days: 0'. The list the task box counts has
