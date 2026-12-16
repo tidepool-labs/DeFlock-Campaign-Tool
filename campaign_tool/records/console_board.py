@@ -338,6 +338,21 @@ def _legend(model):
     return OTHER_LEGEND % c.law_package
 
 
+# AGE-3184 census 12-16 (main f50439c9): "About this data" on Agencies, an agency's page, Calendar and What happened
+# opened with "Run run_..., Private; review required. Overdue marks are arithmetic ..." and the code legend "COMPUTED =
+# ... UNVERIFIED = ...", codes those pages show only inside Technical details. The box now says the limit in Home's
+# words; the run, the legend and any raw marks stay for checking, folded under Technical details.
+DATES_NOTE = ("Due dates and days past due come from our records and the public records law. They are not a legal "
+              "finding. Nothing is sent or published from this page.")
+
+
+def about_dates(model, plain="", tech=""):
+    """The "About this data" box of a page that shows due dates. plain: more trusted HTML for G (escaped); tech:
+    trusted HTML kept for checking, after the run and the code legend."""
+    return console_layout.run_details("<p>%s</p>%s%s" % (esc(DATES_NOTE), plain, _tech("Technical details", (
+        "<p>Run %s. %s</p>%s" % (esc(model["run_id"]), esc(_legend(model)), tech)))))
+
+
 def _missing_notes(model):
     """Plain names of the sources that could not be loaded, and their detailed notes for the details box."""
     missing = {k: s for k, s in sources(model).items() if s["state"] != "ok"}
@@ -588,9 +603,7 @@ def render_board(model, today, which="all"):
             out.extend(_board_item(r, numbers.get((r["agency_key"], r["request_id"]))
                                    or numbers.get((r["agency_key"], r["ledger_request_id"]))) for r in shown)
             out.append("</section>")
-    out.append(console_layout.run_details("<p>Run %s. %s Nothing is fetched, sent or published.</p><p>%s</p>%s%s" % (
-        esc(model["run_id"]), esc(LABEL), esc(_legend(model)), "".join(_campaign_note(model)),
-        "".join("<p>%s</p>" % esc(note) for note in notes))))
+    out.append(about_dates(model, "".join(_campaign_note(model)) + "".join("<p>%s</p>" % esc(note) for note in notes)))
     return "\n".join(out + ["</main></body></html>"]) + "\n"
 
 
@@ -960,9 +973,8 @@ def render_agency(model, agency, request=None):
     out.append('</div>')
     notes = [console_layout.unavailable_note(*console_layout.plain([key]), state.get("code"))
              for key, state in missing.items()]
-    out.append(console_layout.run_details('<p>Agency reference %s</p><p>Run %s. %s Nothing is fetched, sent or published.</p><p>%s</p>%s%s' % (
-        esc(agency), esc(model["run_id"]), esc(LABEL), esc(_legend(model)), "".join(_campaign_note(model)),
-        "".join("<p>%s</p>" % esc(note) for note in notes))))
+    out.append(about_dates(model, "".join(_campaign_note(model)) + "".join("<p>%s</p>" % esc(note) for note in notes),
+                           "<p>Agency reference %s</p>" % esc(agency)))
     return "\n".join(out + ["</main></body></html>"]) + "\n"
 
 

@@ -424,9 +424,26 @@ _CODED = re.compile(r"^(.*): unavailable \((\w+)\)$")
 
 
 def _plain_note(note):
-    """'name: unavailable (code)' -> 'name: unavailable. <one plain sentence>' (S2-02); other notes unchanged."""
+    """'name: unavailable (code)' -> 'name: unavailable. <one plain sentence>' (S2-02); the counted notes in plain words
+    (AGE-3184 census 12-16: "no stated expiry for 41 release links", "no follow-up projected for 18 requests (closed,
+    unresolved issues, determined, no clock, or drafting off)"); other notes unchanged."""
     m = _CODED.match(note)
-    return console_layout.unavailable_note(m.group(1), m.group(2)) if m else note
+    if m:
+        return console_layout.unavailable_note(m.group(1), m.group(2))
+    m = re.fullmatch(r"no stated expiry for (\d+) release links", note)
+    if m:
+        n = int(m.group(1))
+        return "%d download link%s no end date we know of." % (n, " has" if n == 1 else "s have")
+    m = re.match(r"no follow-up projected for (\d+) requests \(", note)
+    if m:
+        n = int(m.group(1))
+        return ("%d request%s no reminder planned: closed, answered, something still unclear, no due date, or "
+                "reminders off." % (n, " has" if n == 1 else "s have"))
+    return note
+
+
+# Notes the banner above the calendar already says in words (_banner); About this data keeps them for checking only.
+_IN_BANNER = re.compile(r"(no clock|undated meetings skipped): \d+ ")
 
 
 # G-facing words (AGE-3184). KINDS above stays: Home and the .ics file use it.
@@ -615,14 +632,16 @@ def render(model, today, first):
     out += ['</tbody></table>', '<p><a href="/calendar.ics">Download these dates for your calendar app</a></p></section>']
     prefix = "follow-up drafting is off for this agency: "
     off = [n[len(prefix):] for n in notes if n.startswith(prefix)]
-    details = ["<p>Run %s. %s DATED means a recorded or agency-stated date; INFERRED means arithmetic or a projection. "
-               "%s Subscribing from a phone needs hosting, which is not built.</p>" % (
-                   esc(model["run_id"]), esc(LABEL), esc(cb.COMPUTED_LEGEND))]
-    details += ["<p>%s</p>" % esc(_plain_note(n)) for n in notes if not n.startswith(prefix)]
+    # AGE-3184 census 12-16: the code legend (DATED, INFERRED, COMPUTED, UNVERIFIED) explains codes this page shows only
+    # inside each date's Technical details, so it is folded there too (cb.about_dates).
+    details = ["<p>Calendar apps on a phone cannot subscribe to these dates yet.</p>"]
+    details += ["<p>%s</p>" % esc(_plain_note(n)) for n in notes if not n.startswith(prefix) and not _IN_BANNER.match(n)]
     if off:
-        details.append("<p>Follow-up drafting is off for %d agenc%s: %s.</p>" % (
+        details.append("<p>Reminders are off for %d agenc%s: %s.</p>" % (
             len(off), "y" if len(off) == 1 else "ies", esc(", ".join(off))))
-    out.append(console_layout.run_details("".join(details)))
+    tech = "".join("<p>%s</p>" % esc(n) for n in notes if _IN_BANNER.match(n))
+    out.append(cb.about_dates(model, "".join(details), "<p>DATED means a recorded or agency-stated date; INFERRED "
+                                                       "means arithmetic or a projection.</p>" + tech))
     return "\n".join(out) + console_layout.END + "\n"
 
 

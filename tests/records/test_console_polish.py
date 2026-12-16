@@ -280,9 +280,9 @@ class CalendarSummaryTests(ServerCase):
         with mock.patch.object(cc, "build", return_value=([], notes + ["something else"])):
             page = cc.render({"run_id": "r"}, date(2026, 11, 5), date(2026, 11, 1))
         self.assertNotIn("follow-up drafting is off for this agency", page)
-        self.assertEqual(page.count("Follow-up drafting is off for 3 agencies"), 1)
+        self.assertEqual(page.count("Reminders are off for 3 agencies"), 1)
         # Calendar redesign (AGE-3184): the names sit on that one line inside Run details, not in their own list.
-        self.assertIn("<p>Follow-up drafting is off for 3 agencies: ALPHA, BETA, GAMMA.</p>",
+        self.assertIn("<p>Reminders are off for 3 agencies: ALPHA, BETA, GAMMA.</p>",
                       page.split('class="run-details"', 1)[1])
         self.assertIn("something else", page)
 

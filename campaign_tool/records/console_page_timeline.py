@@ -280,11 +280,9 @@ def _technical(model, filters):
                 cb.BASIS_WORD.get(m.get("basis"), "UNKNOWN"))) + (m.get("label") or "")
             marks.append("<li>%s %s: %s</li>" % (esc(r.get("agency") or r.get("agency_key")), esc(r.get("request_id")),
                                                 esc(text)))
-    return console_layout.run_details(
-        "<p>Run %s. %s Nothing is fetched, sent or published.</p><p>%s</p>%s<p>Dates are Pacific days. Basis per event: "
-        "DATED (the day it happened), INFERRED (a date the agency stated), COMPUTED (an extension limit), UNKNOWN (no "
-        "date held).</p>" % (esc(model["run_id"]), esc(cb.LABEL), esc(cb._legend(model)),
-                             "<ul>%s</ul>" % "".join(marks) if marks else ""))
+    return cb.about_dates(model, "<p>Days are counted in Pacific time.</p>", (
+        "<p>Basis per event: DATED (the day it happened), INFERRED (a date the agency stated), COMPUTED (an extension "
+        "limit), UNKNOWN (no date held).</p>%s" % ("<ul>%s</ul>" % "".join(marks) if marks else "")))
 
 
 PURPOSE = "Every letter, answer and call with the agencies, newest first."
