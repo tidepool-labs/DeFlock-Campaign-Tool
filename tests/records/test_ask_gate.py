@@ -1741,6 +1741,22 @@ class ItemWords(unittest.TestCase):
                 self.assertNotIn("4 records", card)
                 self.assertEqual(banned_words(card), [])
 
+    def test_a_match_that_is_not_a_page_keeps_the_record_count(self):
+        """#2523 RETURN: held "f1 p.1", "f1 p.2" and "invoice" read "pages from 2 files", counting the invoice as a
+        file of pages. Contract: if any match is not a page ("<file> p.<n>"), every match counts as one record; the
+        same pages without it are still counted by file. Both orders; a page label without a page number is not a
+        page either."""
+        for held in (["f1 p.1", "f1 p.2", "invoice"], ["invoice", "f1 p.2", "f1 p.1"]):
+            with self.subTest(first=held[0]):
+                card = self.card([self.item("1", [], held=held), self.item("2", [], held=["f1 p.1", "f1 p.2"]),
+                                  self.item("3", [], held=["f1 p.1", "f1 p.x"])])
+                self.assertIn("<summary>Item 1 · New question · Looks like 3 records we already have</summary>", card)
+                self.assertIn("<summary>Item 2 · New question · Looks like 2 pages of 1 file we already have</summary>",
+                              card)
+                self.assertIn("<summary>Item 3 · New question · Looks like 2 records we already have</summary>", card)
+                self.assertNotIn("files we already have", card)
+                self.assertEqual(banned_words(card), [])
+
     def contact_card(self, office, problems=()):
         result = {"verdict": "SEND", "gaps": [], "agency": "city", "items": [],
                   "first_contact": {"problems": list(problems), "exceptions": {}}}
