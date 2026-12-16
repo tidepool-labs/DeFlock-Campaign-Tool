@@ -1,15 +1,22 @@
 # Genuine standalone document drop
 
-This candidate adds a separate local PDF/XLSX intake route. It does not wrap
+The local intake route accepts PDF, XLSX and CSV. It does not wrap
 standalone documents in email or infer agency, request, acquisition date, or
 portal provenance from filenames.
 
 ## Fixed contract
 
 Create an owner-only flat document directory: directory mode 0700, regular
-single-link files mode 0600, owned by the worker. Supported initial suffixes are
-PDF and XLSX; the bytes must match the selected format. The bounds are 200 files,
-64 MiB per file and 256 MiB total. The originals are never modified.
+single-link files mode 0600, owned by the worker. The bytes must match the
+selected format. A drop can contain up to 200 files and 256 MiB in total.
+PDF and XLSX files can be up to 64 MiB each. The originals are never modified.
+
+CSV input is limited to 2 MiB of UTF-8 with optional BOM, no NULs, a header
+of 2–128 distinct nonblank names (up to 1,024 characters each, compared
+without surrounding whitespace or case), and 1–50,000 equal-width data
+rows. Allow up to 250,000 data cells of at most 65,536 characters each.
+The reader handles quoted commas and newlines. It never runs a formula.
+Treat the preserved bytes as untrusted, including in a spreadsheet viewer.
 
 Generate the bounded hash manifest with:
 
@@ -52,7 +59,7 @@ capped run resumes at the next verified entry rather than charging the first
 sorted replay forever. A changed manifest starts a new sweep. Failed attempts
 do not advance progress or clear existing safety holds. Malformed formats
 retain their exact CAS bytes but do not receive successful canonical
-preservation. Existing extraction dispatch processes PDF pages and XLSX sheets.
+preservation. Extraction dispatch processes PDF pages, XLSX sheets and CSV records.
 Image-only PDF pages need the already configured local OCR runtime; missing OCR
 or partial coverage remains a gap. This does not resolve standalone image
 support or establish whole-format-corpus acceptance.

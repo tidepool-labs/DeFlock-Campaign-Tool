@@ -228,6 +228,21 @@ class DocumentDropTests(unittest.TestCase):
         self.assertTrue(any(unit["kind"] == "workbook_row" and unit["locator"]["sheet"] == "Synthetic"
                             for unit in receipt["units"]))
 
+    def test_csv_extraction_keeps_quoted_and_formula_like_values_literal(self):
+        self.add("sample.csv", b'field,note\r\n"two, words",=1+2\r\n')
+        manifest = self.manifest()
+        pipeline = unattended.UnattendedPipeline(str(self.root))
+        with self.readonly():
+            report = pipeline.run(documents=str(self.input), document_manifest_sha256=manifest["sha256"])
+        self.assertEqual(len(report["intake"]["preserved"]), 1)
+        self.assertFalse(report["substantive_complete"])
+        receipts = list((self.root / "extract").glob("extract-*/extraction.json"))
+        self.assertEqual(len(receipts), 1)
+        receipt = json.loads(receipts[0].read_text())
+        self.assertEqual(receipt["parser"], "legacy-intake:csv")
+        rows = [unit for unit in receipt["units"] if unit["kind"] == "csv_row"]
+        self.assertEqual([r["data"]["values"] for r in rows], [["two, words", "=1+2"]])
+
     def test_pdf_partial_is_not_full_review(self):
         self.add("scan.pdf", mixed_pdf())
         manifest = self.manifest()

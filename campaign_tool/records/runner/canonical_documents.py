@@ -31,7 +31,8 @@ class CanonicalDocumentsBackend(CanonicalMailBackend):
                 if original and (original["bytes"], original["storage_path"], original["scope"]) != (size, storage, "in_scope"):
                     raise ValueError("canonical_original_binding_conflict")
                 if not original:
-                    mime = {"pdf": "application/pdf", "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[receipt["form"]]
+                    mime = {"pdf": "application/pdf", "csv": "text/csv",
+                            "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[receipt["form"]]
                     con.execute("INSERT INTO originals VALUES(?,?,?,?,?,?,?,?,?,?)",
                                 (subject, size, mime, stamp, "original", "in_scope", storage, "captured", None,
                                  js({"method": "verified_local_document_drop", "receipt_sha256": receipt_sha})))
