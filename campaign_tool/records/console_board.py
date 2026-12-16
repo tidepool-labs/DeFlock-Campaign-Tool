@@ -395,6 +395,9 @@ STEP_WORDS = {"nothing: recorded closed": "Nothing to do. This request is closed
               "wait for the agency; the determination period is running": "Wait for their answer."}
 DUE_BASIS = {"recorded_receipt": "counted from the day they got it",
              "submission_proxy": "estimated from the day we sent it"}
+# AGE-3184 census 12-16: rows read "Sent, date not known", then "(estimated from the day we sent it)". The estimate
+# starts from the request date on our list (the register's submitted date); a send is dated only by a sent event.
+NO_SEND_DAY = "estimated from the request date on our list"
 _REVIEW = re.compile(r"approve, edit or reject the pending (\S+) draft")
 
 
@@ -414,11 +417,19 @@ def plain_step(action, owner):
     return "Open the agency to see the next step."
 
 
+def due_basis(basis, sent):
+    """How an answer due date was set, in words. An estimate never claims the day we sent the request unless a
+    dated send is on record (``sent``)."""
+    if basis == "submission_proxy" and not sent:
+        return NO_SEND_DAY
+    return DUE_BASIS.get(basis, "start date not known")
+
+
 def _due(row):
     day = _day(row["due"])
     if day is None:
         return "Not known"
-    return "%s (%s)" % (console_layout.day(day), DUE_BASIS.get(row["basis"], "start date not known"))
+    return "%s (%s)" % (console_layout.day(day), due_basis(row["basis"], row.get("sent")))
 
 
 def _late_days(row, today):

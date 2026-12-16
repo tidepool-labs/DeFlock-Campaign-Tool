@@ -152,6 +152,22 @@ class Standing(unittest.TestCase):
                 waiting = home.render_waiting(model["waiting"], TODAY)
                 self.assertIn("Past due 26 days, since Oct 10", visible_text(waiting))
 
+    def test_an_estimated_past_due_day_names_its_start_only_when_the_send_day_is_known(self):
+        # AGE-3184 census 12-16 (same words as the Agencies list): "Past due since Aug 10 (estimated from the day we
+        # sent it)" for an agency whose request has no dated send. The estimate starts from the request date on our
+        # list. Contract: the line follows the request the past-due day comes from, not a sibling request that was
+        # sent. Nearest allowed: R-1 (sent Sep 20) keeps "the day we sent it" (test above).
+        def on_r2(doc):
+            mark = dict(doc["requests"][0]["overdue_marks"][0], basis="submission_proxy")
+            doc["requests"][0]["overdue_marks"] = []
+            doc["requests"][1]["overdue_marks"] = [mark]
+        self.edit(on_r2)
+        self.assertEqual(self.rows()[0]["alpha-pd"]["basis"], "INFERRED")
+        first = lines(self.page())[0]
+        self.assertTrue(first.startswith(
+            "ALPHA-PD: Past due since Oct 20 (estimated from the request date on our list). "), first)
+        self.assertNotIn("we sent it", self.page())
+
     # #2312 review 1: without the agency list only agencies with a request are known, and the page says so.
     def test_no_agency_list_says_only_agencies_with_a_request_show(self):
         note = "Only agencies with a request are shown. The full agency list is not set up here."
