@@ -192,8 +192,11 @@ def _task(model, agency):
 
 
 def _dates_passed(model, agency):
-    """Which deadlines passed, one plain sentence per request; collapsed. The 'not a legal finding' caveat stays visible."""
-    lines = []
+    """Which deadlines passed, one plain sentence per request; collapsed. The 'not a legal finding' caveat stays visible.
+    AGE-3184 census 12-16: two of nine lines under "Which deadlines passed" said "We do not know when their answer is
+    due."; nothing had passed for those. A request whose only mark is an unknown date is named in its own short list,
+    and the title says what the box holds."""
+    lines, unknown = [], []
     numbers = _request_numbers(model)
     for r in _scope(model, agency):
         texts = []
@@ -208,11 +211,21 @@ def _dates_passed(model, agency):
         # line per request names it once and says each date.
         if texts:
             words = _request_words(numbers, r.get("agency_key"), r.get("request_id"))
-            lines.append("<li>%s: %s</li>" % (esc(_who(r) + (", " + words if words else "")), esc(" ".join(texts))))
-    if not lines:
+            name = esc(_who(r) + (", " + words if words else ""))
+            if texts == ["We do not know when their answer is due."]:
+                unknown.append("<li>%s</li>" % name)
+            else:
+                lines.append("<li>%s: %s</li>" % (name, esc(" ".join(texts))))
+    if not lines and not unknown:
         return ""
-    return ('<details class="passed"><summary>Which deadlines passed</summary><ul>%s</ul><p class="muted">These dates are '
-            'counted from our records. They are not a legal finding.</p></details>' % "".join(lines))
+    title = ("Which deadlines passed, and which we do not know" if lines and unknown else
+             "Which deadlines passed" if lines else "Which answer dates we do not know")
+    # The caveat follows the dates it is about; a box with no date shown has none.
+    body = ('<ul>%s</ul><p class="muted">These dates are counted from our records. They are not a legal finding.</p>'
+            % "".join(lines) if lines else "") + (
+        ("<p>We do not know when these answers are due:</p><ul>%s</ul>" if lines else "<ul>%s</ul>") % "".join(unknown)
+        if unknown else "")
+    return '<details class="passed"><summary>%s</summary>%s</details>' % (title, body)
 
 
 # How a date was found, when it is not simply the day it happened (DATED). The code stays in data-basis for checks.

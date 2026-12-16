@@ -222,6 +222,40 @@ class TimelinePage(Base):
             self.assertIn("<li>BETA-SHERIFF: The legal deadline passed on Sep 3, 2026.</li>", passed)
             self.assertEqual(banned_words(body), [])
 
+    def test_an_unknown_answer_date_is_not_listed_as_a_passed_deadline(self):
+        # AGE-3184 census 12-16: under "Which deadlines passed", two of nine lines read "<agency>: We do not know when
+        # their answer is due." Nothing passed for those. Contract: a request whose only mark is an unknown date is
+        # named once in its own list ("We do not know when these answers are due"), the box says so in its title,
+        # and the passed list keeps only passed dates, in either order. Nearest allowed: a request with a passed date
+        # and an unknown mark stays in the passed list as before; only unknown dates -> the title says only that.
+        unknown = [{"kind": "unknown", "label": tl.OVERDUE_LABEL, "date": None, "basis": "unknown"}]
+        late = [{"kind": "statutory_date_passed", "label": tl.OVERDUE_LABEL, "date": "2026-09-03", "basis": "computed"}]
+        get = self.live()
+        rows = [request(ALPHA, "R-1", [event("sent", "2026-09-01")], unknown),
+                request(BETA, "R-2", [event("sent", "2026-08-01")], late)]
+        for order in (rows, rows[::-1]):
+            write(self.project, order)
+            body = get("/timeline")[1]
+            box = body.split('<details class="passed">', 1)[1].split("</details>", 1)[0]
+            self.assertIn("<summary>Which deadlines passed, and which we do not know</summary>", box)
+            passed = box.split("<ul>", 1)[1].split("</ul>", 1)[0]
+            self.assertEqual(passed, "<li>BETA-SHERIFF: The legal deadline passed on Sep 3, 2026.</li>")
+            self.assertIn("<p>We do not know when these answers are due:</p><ul><li>ALPHA-PD</li></ul>", box)
+            self.assertLess(box.index("not a legal finding"), box.index("We do not know when these"))  # caveat by dates
+            self.assertEqual(box.count("ALPHA-PD"), 1)
+            self.assertNotIn("their answer is due", box)
+            self.assertEqual(banned_words(body), [])
+        write(self.project, [request(ALPHA, "R-1", [event("sent", "2026-09-01")], unknown + late)])
+        box = get("/timeline")[1].split('<details class="passed">', 1)[1].split("</details>", 1)[0]
+        self.assertIn("<summary>Which deadlines passed</summary><ul><li>ALPHA-PD: We do not know when their answer is "
+                      "due. The legal deadline passed on Sep 3, 2026.</li></ul>", box)
+        write(self.project, [request(ALPHA, "R-1", [event("sent", "2026-09-01")], unknown)])
+        box = get("/timeline")[1].split('<details class="passed">', 1)[1].split("</details>", 1)[0]
+        self.assertIn("<summary>Which answer dates we do not know</summary>", box)
+        self.assertIn("<ul><li>ALPHA-PD</li></ul>", box)
+        self.assertNotIn("deadlines passed", box)
+        self.assertNotIn("These dates are", box)  # no date shown, so no note about dates
+
     def test_a_draft_kind_that_is_not_text_does_not_crash(self):
         # AGE-3184 self-review: event_words looks the draft kind up in a dict; a list there raised TypeError (500).
         write(self.project, [request(ALPHA, "R-1", [event("draft", "2026-10-01", draft_kind=["x"])])])
