@@ -65,6 +65,14 @@ class HostedClickTests(home.HostedDecisions):
         # is in Drafts; it says where to check.
         self.assertIn('<p>Approving is for your mail Drafts only. Nothing is sent. The Approve page then says whether '
                       'it got there.</p></form>', page[2])
+        # AGE-3184 one journey (census 12-16: on a phone the button sat 1,363 px below the letter's end): who it goes
+        # to and the button follow the letter and its check, in the letter's column, before the office's history;
+        # each is on the page once.
+        order = [page[2].index(mark) for mark in ('<div class="ask-pair">', 'class="ask-text"', 'Ready for your review',
+                                                  '<p>To: ', 'Approve this letter</button>', 'id="office-history"')]
+        self.assertEqual(order, sorted(order), order)
+        for once in ('<p>To: ', 'Approve this letter</button>', 'Approving is for your mail Drafts only.'):
+            self.assertEqual(page[2].count(once), 1, once)
         self.assertNotIn('puts it in your Drafts', page[2])
         # AGE-3184 live census 12-15: this synthetic letter is a first letter to its office (no messages on record,
         # no request on the timeline). The page says so once, in the office history, with no past-due guess, no

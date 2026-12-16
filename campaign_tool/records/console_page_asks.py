@@ -397,11 +397,13 @@ def assessment(data, row):
     return "".join(out) + "</details></section>"
 
 
-def beside(row, data, edit="", check="", said=None):
+def beside(row, data, edit="", check="", said=None, act=""):
     """The letter beside the office's history. ``edit`` (the page's Edit draft link, when it can be edited) sits on
     the letter itself, so G reads it and taps Edit in one place (AGE-3184). ``check`` (the draft check of a letter
     ready to approve) follows the letter in the same column, so on a phone it comes before the office's history.
-    ``said`` is the draft check when the page shows it elsewhere (a held letter shows it first); default ``check``."""
+    ``said`` is the draft check when the page shows it elsewhere (a held letter shows it first); default ``check``.
+    ``act`` (who it goes to and the Approve button) follows the check in the same column, so G approves right after
+    reading, not after the office's history; it is used only when the history is shown beside the letter."""
     said = check if said is None else said
     if data:
         try:
@@ -419,11 +421,11 @@ def beside(row, data, edit="", check="", said=None):
             # the messages can sit far down the history pane, so it stays visible at every width ("ask-link");
             # the questions link only matters on a phone, where the history is below the letter ("ask-jump").
             return ('<div class="ask-pair"><section><h2>Draft letter</h2>%s'
-                    '<p class="ask-text">%s</p>%s%s</section>%s</div>' % (
+                    '<p class="ask-text">%s</p>%s%s%s</section>%s</div>' % (
                         '<a class="%s" href="%s">%s</a>' % (
                             "ask-link" if jump[0] == "#past-messages" else "ask-jump", jump[0], esc(jump[1]))
                         if jump else "",
-                        esc(row["body"]), "<p>%s</p>" % edit if edit else "", check,
+                        esc(row["body"]), "<p>%s</p>" % edit if edit else "", check, act,
                         panel(data, key, jump=False, said=said)))
     return '<p class="diag">Agency history is missing. <a href="/asks">Check past requests</a>.</p>' + check
 
