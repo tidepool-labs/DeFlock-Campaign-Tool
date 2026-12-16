@@ -554,6 +554,25 @@ class Boards(unittest.TestCase):
         self.assertIn("Clock unknown: no date", page)
         self.assertNotIn("<strong>OVERDUE</strong> unknown", page)
 
+    def test_a_draft_event_says_what_happened_to_it_then_its_kind(self):
+        # AGE-3184 live census 12-15: What happened opened with "Draft: Letter, approved" and "Draft: Letter, rejected".
+        # Contract: "Draft approved: Letter", "Draft turned down: Letter" (the word a letter's page uses), "Draft" kept
+        # so an action kind never reads as the agency's act; no kind reads "Draft approved"; an unknown status says so.
+        # Fails if "Draft:" or "rejected" comes back, or a kind is lost.
+        def words(kind, status):
+            return cb.event_words({"type": "draft", "date": "2026-12-11", "draft_kind": kind, "draft_status": status})
+
+        self.assertEqual(words("correspondence-draft", "approved"), "Draft approved: Letter")
+        self.assertEqual(words("correspondence-draft", "rejected"), "Draft turned down: Letter")
+        self.assertEqual(words("reply-extension", "sent"), "Draft sent: Reply to an extension")
+        self.assertEqual(words("first-request", "pending"), "Draft not decided at the last update: First request")
+        self.assertEqual(words(None, "approved"), "Draft approved")
+        self.assertEqual(words("correspondence-draft", "odd"), "Draft status not known: Letter")
+        for kind in ("correspondence-draft", None):
+            for status in ("approved", "rejected", "sent", "pending", None):
+                self.assertNotIn("Draft:", words(kind, status))
+                self.assertNotIn("rejected", words(kind, status))
+
     def test_register_only_extension_keeps_its_notice_date_unknown(self):
         # outcomes/timeline.py dates a tracker-only extension by its calculated limit; it holds no notice date, and the
         # limit is our count, never a new due date the agency gave (RETURN #2286).
@@ -994,7 +1013,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "310a770ea5f76372579e07b79e079ae8aeffc649df9f0c439928a7569519b650", TRACKER: "9ec21fabf63eed5ccfc68fbaec3fa98c683fe1ea93592473ed2607082dcc4007"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known.")
+        digests = {"alpha-pd": "a1a45d38f20f5e934c02db96b5cdb19a2b6be35fc0244b2c5ab1108e48b6d96d", TRACKER: "9ec21fabf63eed5ccfc68fbaec3fa98c683fe1ea93592473ed2607082dcc4007"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a draft event reads "Draft not decided at the last update: <kind>")
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)

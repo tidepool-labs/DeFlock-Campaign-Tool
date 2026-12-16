@@ -724,7 +724,7 @@ EVENT_WORDS = {"sent": "Request sent", "acknowledged": "They confirmed they got 
                "our follow-up sent": "Follow-up sent", "call": "Phone call", "portal check": "Portal checked",
                "closed": "Closed", "received": "Something arrived from them", "draft": "Draft",
                "hand note": "Note", "clarification requested": "They asked us to clarify"}
-DRAFT_STATES = {"pending": "not yet decided at the last update", "approved": "approved", "rejected": "rejected",
+DRAFT_STATES = {"pending": "not decided at the last update", "approved": "approved", "rejected": "turned down",
                 "sent": "sent"}
 MARK_WORDS = {"statutory_date_passed": "The legal deadline passed on %s.",
               "promised_date_passed": "The date they promised, %s, has passed."}
@@ -742,7 +742,10 @@ def event_words(e):
     source = e.get("source") or {}
     if e["type"] == "draft":
         kind = PLAIN_KINDS.get(e.get("draft_kind"))
-        what = "Draft%s, %s" % (": " + kind if kind else "", DRAFT_STATES.get(e.get("draft_status"), "status not known"))
+        # AGE-3184 live census 12-15: "Draft: Letter, rejected". What happened to the draft comes first, in the
+        # console's words ("turned down", as on a letter's page), then its kind; "Draft" stays, so an action kind such
+        # as "Reply to an extension" never reads as something the agency did.
+        what = "Draft %s%s" % (DRAFT_STATES.get(e.get("draft_status"), "status not known"), ": " + kind if kind else "")
     elif source.get("kind") == "manual" and e.get("summary") and e["summary"] != e["type"]:
         what += ": " + e["summary"]
     if _register_notice(e):
