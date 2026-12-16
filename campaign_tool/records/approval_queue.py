@@ -1128,6 +1128,14 @@ def plan_received_items(doc, run_id, rows, *, signoff=draft_templates.SIGNOFF, b
 def _match_received_items(wanted, rows):
     if not rows:
         return wanted, 0
+    # A retry can produce a different draft kind for the same letter. Compare the original
+    # identities in the locked journal, even if the earlier input is no longer eligible.
+    from . import ask_gate, referral_replies
+    claims = {d["item_id"]: (ident, referral_replies.marked(d)) for ident, d in wanted.items()}
+    for ident, row in rows.items():
+        claim = claims.get(row.get("item_id"))
+        if claim and claim[0] != ident and row.get("kind") in ask_gate.MAIL:
+            _need(not (claim[1] or referral_replies.marked(row)), "source_conflict")
     new, existing = {}, 0
     for ident, draft in wanted.items():
         if ident in rows:

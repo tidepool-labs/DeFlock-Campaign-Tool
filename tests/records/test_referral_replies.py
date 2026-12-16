@@ -151,13 +151,84 @@ class Review(unittest.TestCase):
         self.doc["mail_filing"]["inbound"][0]["request_id"] = "B"
         self.assertFalse(rr.bound(self.row, self.doc))
 
-    def test_template_and_referral_on_the_same_original_do_not_compete_in_the_queue(self):
+    def template(self, simultaneous=False):
         from unittest.mock import patch
-        template = {"other": {"item_id": ITEM}}
-        with patch.object(aq, "plan_received_items", return_value=(template, 0, 0)):
+        from tests.records import test_approval_drafts as drafts
+        # Enable the standalone template policy. Keep the renderer, independent referral review,
+        # both plans, locks and real journal writer intact.
+        standalone = patch.object(ask_gate, "drafting_data", return_value=None)
+        standalone.start()
+        self.addCleanup(standalone.stop)
+        doc = copy.deepcopy(self.doc)
+        doc["run_id"] = "gap"
+        doc["items"][0].update(kind="response", kind_basis=dict(page=1, quote="Here are the records."),
+                               findings=[drafts.finding(1)])
+        if not simultaneous:
+            doc["items"][0]["filing"]["kind"] = "records"
+        return doc
+
+    def submit(self, doc, write=True):
+        return aq._received_summary(self.project, doc, doc["run_id"], write=write)
+
+    def the_only_reply(self):
+        row, = [r for r in aq.load_queue(self.project) if r["item_id"] == ITEM]
+        return row
+
+    def competing(self, first, second, kind):
+        self.assertEqual(self.submit(first), (1, 0, 0))
+        row = self.the_only_reply()
+        self.assertEqual(row["kind"], kind)
+        journal = self.project / "approvals" / "queue.jsonl"
+        before = journal.read_bytes()
+        for write in (False, True):
             with self.assertRaisesRegex(aq.ApprovalQueueError, "source_conflict"):
-                aq._received_summary(self.project, self.doc, "run", write=True)
-        self.assertNotIn(KEY, {r["id"] for r in aq.load_queue(self.project)})
+                self.submit(second, write)
+            self.assertEqual(self.submit(first, write), (0, 1, 0))
+        self.assertEqual(self.the_only_reply(), row)
+        self.assertEqual(journal.read_bytes(), before)
+
+    def test_template_already_queued_blocks_a_later_referral(self):
+        self.competing(self.template(), self.doc, "followup-missing-records")
+
+    def test_referral_already_queued_blocks_a_later_template(self):
+        self.competing(self.doc, self.template(), draft_import.KIND)
+
+    def test_different_inbound_and_nonmail_decision_are_not_competing_replies(self):
+        from campaign_tool.records import draft_templates
+        wanted = {KEY: rr.candidate(source(), "run")}
+        rows = {"another": dict(item_id="other", kind="fee-reply"),
+                "decision": dict(item_id=ITEM, kind=draft_templates.MESSAGE_LINK)}
+        self.assertEqual(aq._match_received_items(wanted, rows), (wanted, 0))
+        rows["another"].update(item_id=ITEM, status="approved")
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "source_conflict"):
+            aq._match_received_items(wanted, rows)
+
+    def test_two_plans_in_one_run_do_not_enter_the_queue(self):
+        with self.assertRaisesRegex(aq.ApprovalQueueError, "source_conflict"):
+            self.submit(self.template(simultaneous=True))
+        self.assertFalse(any(r["item_id"] == ITEM for r in aq.load_queue(self.project)))
+
+    def test_concurrent_writers_with_different_plans_claim_the_inbound_only_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from unittest.mock import patch
+        ready, plan = Barrier(2), rr.plan
+
+        def together(*args):
+            result = plan(*args)
+            ready.wait(timeout=10)
+            return result
+
+        def writer(doc):
+            try:
+                return self.submit(doc)
+            except aq.ApprovalQueueError as error:
+                return error.code
+
+        with patch.object(rr, "plan", together), ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(writer, [self.doc, self.template()]))
+        self.assertCountEqual(results, [(1, 0, 0), "source_conflict"])
+        self.assertIn(self.the_only_reply()["kind"], (draft_import.KIND, "followup-missing-records"))
 
     def test_duplicate_proposals_cannot_choose_by_order(self):
         self.write(source(), source())
