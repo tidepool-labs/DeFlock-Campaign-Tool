@@ -189,11 +189,15 @@ def render(rows, code, found):
     out.append("<p>All %d: %s</p>" % (len(rows), " · ".join(
         '<a href="%s">%s %d</a>' % (_link(state=s, **state_filters), esc(_state(s)), n) for s, n in counts)))
     kind_filters = {k: found[k] for k in ("agency", "state") if k in found}
-    kinds = KINDS | {r["kind"] for r in rows if r["kind"]}
-    out.append('<details class="kinds"%s><summary>Show one kind of letter</summary><p>%s</p></details>' % (
-        " open" if "kind" in found else "", " · ".join(
-            '<a href="%s">%s</a>' % (_link(kind=k, **kind_filters), esc(_KIND_LINK.get(k) or _what(k)))
-            for k in sorted(kinds))))
+    # AGE-3184 census 12-16: "Show one kind of letter" listed all 16 kinds the console knows, so most links opened an
+    # empty list. It lists only kinds with a draft under the other chosen filters, and only when there is another
+    # kind to switch to.
+    kinds = {r["kind"] for r in rows if r["kind"] and all(r[k] == v for k, v in kind_filters.items())}
+    if len(kinds - {found.get("kind")}) > (0 if "kind" in found else 1):
+        out.append('<details class="kinds"%s><summary>Show one kind of letter</summary><p>%s</p></details>' % (
+            " open" if "kind" in found else "", " · ".join(
+                '<a href="%s">%s</a>' % (_link(kind=k, **kind_filters), esc(_KIND_LINK.get(k) or _what(k)))
+                for k in sorted(kinds))))
     shown = [r for r in rows if all(r[k] == found[k] for k in ("state", "agency", "kind") if k in found)]
     if found:
         out.append('<p>Showing %d: %s. <a href="/drafts">Show all</a></p>' % (len(shown), esc(_chosen(rows, found))))

@@ -287,6 +287,36 @@ class DraftHistory(unittest.TestCase):
         self.assertEqual(by_label["Reply to a refusal (appeal)"], "/drafts?kind=appeal-denial")
         self.assertEqual(by_label["Reply to a refusal (automatic follow-up)"], "/drafts?kind=followup-playbook")
 
+    def test_kind_links_only_open_lists_with_drafts(self):
+        # AGE-3184 census 12-16: "Show one kind of letter" offered all 16 kinds the console knows; "Reply to a refusal
+        # (appeal)" opened "Showing 0". Contract: a kind is offered only if a draft of that kind matches the other
+        # chosen filters, and the box shows only when there is another kind to switch to. Believable bugs: dropping a
+        # kind that has drafts, counting drafts outside the chosen office or state, or losing the way back from a
+        # chosen kind.
+        reply = next(r for r in synthetic() if r["kind"] == "fee-reply")
+        rows = [{**reply, "id": "%064x" % n, "request_id": request, "status": state, "agency_id": office, "kind": kind}
+                for n, (request, state, office, kind) in enumerate((
+                    ("fee-pending", "pending", "alpha-pd", "fee-reply"),
+                    ("first-approved", "approved", "alpha-pd", "first-request"),
+                    ("other-appeal", "approved", "beta-sheriff", "appeal-denial")), start=1)]
+        source = Source(rows)
+
+        def offered(path):
+            status, page = get(source, path)
+            self.assertEqual(status, 200)
+            if "Show one kind of letter</summary>" not in page:
+                return None
+            block = page.split("Show one kind of letter</summary>")[1].split("</p>")[0]
+            return sorted(unescape(label) for label in re.findall(r'<a href="[^"]+">([^<]+)</a>', block))
+
+        fees, first, appeal = "Reply about fees", "First request", "Reply to a refusal (appeal)"
+        self.assertEqual(offered("/drafts"), sorted([fees, first, appeal]))
+        self.assertNotIn("Reply to a refusal (automatic follow-up)", get(source)[1])  # a known kind with no drafts
+        self.assertEqual(offered("/drafts?agency=alpha-pd"), sorted([fees, first]))  # the other office's kind is not
+        self.assertIsNone(offered("/drafts?agency=alpha-pd&state=approved"))  # one kind left: nothing to choose
+        self.assertEqual(offered("/drafts?agency=alpha-pd&kind=fee-reply"), sorted([fees, first]))  # a way to switch
+        self.assertIsNone(offered("/drafts?agency=alpha-pd&state=pending&kind=fee-reply"))  # no other kind here
+
     def test_unavailable_queue_is_said_never_shown_as_no_drafts(self):
         # Contract: a reader or shape fault shows the existing unavailable sentence; only a good empty fold says none.
         for source, code in ((Source(error=aq.ApprovalQueueError("DRAFTQ")), "queue_invalid"),
@@ -305,11 +335,10 @@ class DraftHistory(unittest.TestCase):
         self.assertEqual(get(Source(error=OSError("x")), "/drafts?state=bogus")[0], 400)
         empty = Source([])
         _, page = get(empty)
-        # A known kind with zero rows still gives the genuine empty-queue result, not a refusal.
-        link = re.search(r'href="([^"]+)">Reply about fees</a>', page)
-        if link is None:
-            self.fail("The empty queue lost its fee-reply filter link")
-        status, filtered = get(empty, unescape(link[1]))
+        # A known kind with zero rows still gives the genuine empty-queue result, not a refusal. The empty list offers
+        # no kind links (AGE-3184: each would open an empty list), so the known kind's URL is opened directly.
+        self.assertNotIn("Show one kind of letter", page)
+        status, filtered = get(empty, "/drafts?kind=fee-reply")
         self.assertEqual(status, 200)
         for page in (page, filtered):
             self.assertIn("<h2>No drafts yet</h2>", page)
