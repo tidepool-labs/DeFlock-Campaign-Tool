@@ -129,7 +129,10 @@ def insert(body, *, live=False, pin=None, now=None, report_path=None, stale_hour
         page, footer, tail = body.rpartition('<footer class="muted">')
         if pin is not None and footer and "</footer></main>" in tail:
             content, end, rest = tail.partition("</footer>")
-            strip += footer + content + end
+            # AGE-3184 census 12-16: the box opened "Last updated ..." then "Run run_..., export ..., exported
+            # 2026-...Z." in plain view. The run and export names fold under Technical details, as on Home and the
+            # error pages (_fold_footer); the footer line itself stays byte for byte (the host console readback).
+            strip += footer + '<details class="tech"><summary>Technical details</summary>' + content + "</details>" + end
             body = page + rest
         body = body.replace("<!--run-stamp-->", strip, 1)
         if not reason and label != UNKNOWN:

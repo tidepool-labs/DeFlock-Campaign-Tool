@@ -267,7 +267,7 @@ class PinnedSettingsTests(Panel):
                 page = self.get('/settings')
                 self.assertEqual(tree_state(self.root), before)
                 self.assertEqual(page.count('Pinned export readings:'), 1, page)
-                details = page.split('<details class="run-details">', 1)[1].split('</details>', 1)[0]
+                details = page.split('<details class="run-details">', 1)[1].split('</main>', 1)[0]  # the whole box
                 self.assertIn(f'<p>Pinned export readings: run {run}; export time: {shown}.</p>', details)
                 # AGE-3184 census 12-16: folded under Technical details inside the box, not in its open words.
                 self.assertIn('<details class="tech"><summary>Technical details</summary><p>Pinned export readings:',

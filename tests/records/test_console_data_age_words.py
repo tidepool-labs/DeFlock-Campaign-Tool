@@ -80,6 +80,9 @@ class Served(snapshots.Panel):
                     self.assertEqual(page.count('<footer class="muted">'), 1)
 
     def test_a_task_page_keeps_the_run_inside_run_details_once(self):
+        # AGE-3184 census 12-16: the box opened "Run run_..., export ..., exported 2026-...Z." in plain view. Contract:
+        # the footer moves into the box once and its run and export names fold under Technical details there, the
+        # readback line byte for byte; the box's open words carry no run id.
         name = self.make_export()
         self.stamp("2026-11-10T20:00:00Z")
         self.up(as_of=self.now.date().isoformat())
@@ -87,9 +90,11 @@ class Served(snapshots.Panel):
         main, details = page.split('<details class="run-details"><summary>About this data</summary>')
         self.assertNotIn('class="data-age"', main)
         self.assertIn("Last updated Nov 10, 12:00 PM (4 hours ago)</div>", details)
-        self.assertIn('<footer class="muted"><p>Run %s, export %s,' % (snapshots.RUN, name), details)
-        self.assertNotIn('<footer class="muted">' + TECH, page)  # moved into Run details, not folded a second time
+        marker = "<p>Run %s, export %s, exported 2026-11-10T20:00:00Z.</p>" % (snapshots.RUN, name)
+        self.assertIn('<footer class="muted">' + TECH + marker + "</details></footer>", details)
+        self.assertNotIn(snapshots.RUN, re.sub(r'<details class="tech">.*?</details>', "", details, flags=re.S))
         self.assertEqual(page.count('<footer class="muted">'), 1)
+        self.assertEqual(page.count(marker), 1)
 
     def test_unreadable_time_never_claims_a_time(self):
         self.make_export()
