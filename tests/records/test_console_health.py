@@ -85,6 +85,9 @@ class HealthPage(Panel):
                     self.assertIn(boxes[count], html)
                     self.assertEqual(html.count('class="task-primary"'), int(count > 2))
                     self.assertEqual(banned_words(html), [])
+                    # Unread checks are said once, in the box; no "What is wrong" list repeats it (census 12-16).
+                    self.assertEqual(visible_text(html).count("could not read the system checks"), int(count == 0))
+                    self.assertEqual("What is wrong" in html, count > 2)
                     self.assertIn("System storage: could not be read. This console's copy: 65% free.", visible_text(html))
                     self.assertIn("A newer update has finished since.", html)
                     self.assertIn(f"Verdict: {state}", html)
@@ -98,6 +101,8 @@ class HealthPage(Panel):
             failed = self.get("/health")
             self.assertIn("Health checks: unavailable:", failed)
             self.assertIn("<h2>We cannot tell</h2>", failed)
+            self.assertEqual(visible_text(failed).count("could not read the system checks"), 1)
+            self.assertNotIn("What is wrong", failed)
             self.assertEqual(banned_words(failed), [])
             self.assertIn("Verdict: unknown", failed)
             self.assertIn("Mounted export: 78.0 GiB free", failed)
@@ -283,7 +288,12 @@ class HealthPage(Panel):
                  ("with another stop", failed, stopped, None,
                   "<h2>Something has stopped</h2><p>2 things stopped: records updates and backups. The team fixes "
                   "them.</p>", "What is wrong Records updates Stopped. No update has finished recently, and two or "
-                  "more planned updates have passed. Backups Stopped since Nov 4, 2:00 PM."))
+                  "more planned updates have passed. Backups Stopped since Nov 4, 2:00 PM."),
+                 # Unread system checks are said in the box only; the unread backup warnings stay listed.
+                 ("no assessment, unreadable", failed, [], refuse,
+                  "<h2>We cannot tell</h2><p>We could not read the system checks. This does not mean everything is "
+                  "fine.</p>", "What is wrong Backups Could not be read. We could not read the backup warnings. This "
+                  "does not mean there are none. Other checks"))
         for name, directory, checks, opener, box, line in cases:
             with self.subTest(name), mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=checks)):
                 self.start_health(backups=None if directory is None else str(directory))
@@ -294,7 +304,8 @@ class HealthPage(Panel):
                     html = self.get("/health")
                 self.assertIn(box, html)
                 self.assertIn(line, visible_text(html))
-                self.assertEqual(html.count('class="task-primary"'), int(name not in ("not set up", "no warning")))
+                self.assertEqual(html.count('class="task-primary"'),
+                                 int(name not in ("not set up", "no warning", "no assessment, unreadable")))
                 self.assertEqual(visible_text(html).count("Backups"), 1)  # once, never repeated under Other checks
                 self.assertEqual(banned_words(html), [])
                 self.assertNotIn("backup-dir-canary", html)
