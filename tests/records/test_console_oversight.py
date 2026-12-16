@@ -402,6 +402,11 @@ class ScreenF(Base):
         self.assertIn("<h2>3 updates wait to post</h2>", page)
         self.assertIn('class="task-primary" href="#line-1">Read the updates</a>', page)
         self.assertIn("<h2>Waiting to post: 3</h2>", page)
+        # Census 12-16: "Posted: 0" and "Stopped or taken down: 0" were boxes that opened only to say so. Nothing
+        # posted is one line (nothing is on the site); nothing stopped is not said; no heading shows a 0.
+        self.assertIn('<p id="posted">No update has posted.</p>', page)
+        self.assertNotIn("topped or taken down", page)
+        self.assertIsNone(re.search(r"<summary>[^<]*: 0</summary>", page))
         self.assertIn('<p role="status">Automatic posting is off.</p>', page)
         self.assertEqual(page.count('action="/public-updates/approve-line"'), 3)
         self.assertEqual(page.count('action="/public-updates/retract"'), 3)
@@ -422,9 +427,9 @@ class ScreenF(Base):
         # said "No update is waiting." again. With nothing for G, the box says it once.
         self.assertNotIn("Waiting to post", page)
         self.assertEqual(visible_text(page).count("No update is waiting"), 1)
-        self.assertIn("<summary>Posted: 2</summary>", page)
+        self.assertIn("<summary>2 updates posted</summary>", page)
         self.assertIn("Posted Nov 5, 4:00 PM.", page)  # T0 + 12 h in Pacific time, not UTC
-        self.assertIn("<summary>Stopped or taken down: 1</summary>", page)
+        self.assertIn("<summary>1 update stopped or taken down</summary>", page)
         self.assertIn("Stopped from this console.", self.section(page, "stopped"))
         self.assertEqual(page.count(">Take it down</button>"), 2)
         self.assertNotIn("approve-line", page)  # a posted or stopped line cannot be signed
@@ -501,7 +506,7 @@ class ScreenF(Base):
                       "it down.", page)
         self.assertNotIn("takes effect", page)  # the next update can still refuse it
         self.assertIn("Your last choice here could not be used. Technical details say why.", page)
-        self.assertIn("Updates that were not allowed: 1", page)
+        self.assertIn("<summary>1 update was not allowed</summary>", page)
         self.assertIn("Today’s limit of 10 updates was reached.", page)
         for code in ("pending apply: retract", "not applied: switch_stale", "cap_day", ids[0]):
             self.assertIn(code, page)  # kept for debugging, folded
