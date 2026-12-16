@@ -424,19 +424,20 @@ def message_link_choice_line(row, choice):
     return f"choice: {request_id} (agency {agency_id})"
 
 
-def _review_text(root, row, choice=None):
-    lines = [f"project: {_project_id(root)}", f"id: {row['id']}", f"agency: {row['agency_id']}",
+def _project_payload(project_id, row, revision, choice=None):
+    """Use the same bytes for the live writer and a read-only check against an exported project id."""
+    lines = [f"project: {project_id}", f"id: {row['id']}", f"agency: {row['agency_id']}",
              f"request: {row['request_id']}"]
     if row["kind"] == draft_templates.MESSAGE_LINK:
         lines.append(message_link_choice_line(row, choice))  # the signature names the one request it ties to
     else:
         _need(choice is None, "invalid_choice")
     lines += [f"item: {row['item_id']}", f"kind: {row['kind']}", "body:", row["body"], "evidence:", _canon(row["evidence"])]
-    return "\n".join(lines)
+    return approval.payload(SCOPE, row["id"], "\n".join(lines), round_=revision)
 
 
 def _payload(root, row, revision, choice=None):
-    return approval.payload(SCOPE, row["id"], _review_text(root, row, choice), round_=revision)
+    return _project_payload(_project_id(root), row, revision, choice)
 
 
 def _public(row):
