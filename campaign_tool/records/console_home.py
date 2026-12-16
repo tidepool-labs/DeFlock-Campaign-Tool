@@ -693,16 +693,19 @@ def render_home(model, token):
            + ('<p role="status" class="diag">%d open request%s no usable due date, so the 7-day count may be low.</p>' % (
               no_clock, " has" if no_clock == 1 else "s have") if no_clock else ""),
            '<section id="decide"><h2>Needs you</h2>']
-    if queue["state"] == "ok":
-        out.append('<p class="drafts-count"><strong>%d</strong> draft%s to review</p>' % (
+    # AGE-3184 census 12-16: one list read "2 drafts to review" over a "See all 2 approvals" button: one thing, two
+    # names, its count twice. The count names the letters as the Approve page does and is never 0 (nothing to approve
+    # says so below); the button says what tapping does: the Approve page opens the first letter, then the next.
+    if queue["state"] == "ok" and approvals:
+        out.append('<p class="drafts-count"><strong>%d</strong> letter%s to approve</p>' % (
             len(approvals), "" if len(approvals) == 1 else "s"))
     # AGE-3184 live census 12-15: "See all 1 approval" and "Follow-ups 1" only repeated the one card below them. The
     # link to the approvals list stays when there is more than one, or when the one approval has no card here; the
     # count by kind stays only when the cards are of more than one kind.
     carded = {row["id"] for row in rows if row["source"] == "queue"}
     if len(approvals) > 1 or (approvals and approvals[0]["id"] not in carded):
-        out.append('<a class="approve-all" href="/approve">See all %d approval%s</a>' %
-                   (len(approvals), 's' if len(approvals) != 1 else ''))
+        out.append('<a class="approve-all" href="/approve">%s</a>' %
+                   ("Start with the first letter" if len(approvals) > 1 else "Open the letter"))
     counts = ["%s %d" % (label, count) for group, label in zip(GROUPS, LABELS)
               if (count := sum(r["kind_group"] == group for r in rows))]
     if len(counts) > 1:

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, console_home as home, mail_send, public_packets as pp
+from campaign_tool.records import approval_queue as aq, console_home as home, console_page_approve, mail_send, public_packets as pp
 from campaign_tool.records.console_layout import plain, unavailable_note
 from campaign_tool.records import public_updates as pu, site_prs
 from tests.records import test_admin_panel as panel
@@ -112,7 +112,8 @@ class Home(unittest.TestCase):
         model["queue"]["held_mail"][ready["id"]] = "Some files still need to be checked."
         alone = home.render_home(model, "unused").split('<section id="decide">')[1].split('<details id="more">')[0]
         self.assertIn('class="held-letters"', alone)
-        self.assertLess(alone.index('class="drafts-count"'), alone.index('class="held-letters"'))
+        # AGE-3184: no letter to approve, so no "0 letters to approve" count above the held list.
+        self.assertNotIn('class="drafts-count"', alone)
 
     def test_routine_matches_stay_out_of_home_without_hiding_human_work(self):
         # Legacy evidence is not a reviewed escalation, even when the match names a request.
@@ -126,7 +127,7 @@ class Home(unittest.TestCase):
         self.assertNotIn(tie['id'], page)
         self.assertNotIn('Review email match', page)
         self.assertIn('6 need your decision', page)
-        self.assertIn('href="/approve">See all 3 approvals</a>', section)
+        self.assertIn('href="/approve">Start with the first letter</a>', section)
         self.assertRegex(section, r'(?s)id="(decision-context-\d+)">Reminder: no reply.*?href="/approve\?id='
                          + followup + r'" aria-describedby="\1">Review and approve</a>')
         for destination in ('/packets', '/public-updates'):
@@ -160,7 +161,7 @@ class Home(unittest.TestCase):
         rows = home.decision_rows(model, model['now'].date())
         with mock.patch.object(home, 'decision_rows', return_value=[r for r in rows if r['source'] != 'queue']):
             page = home.render_home(model, '')
-        self.assertIn('href="/approve">See all 1 approval</a>', page)
+        self.assertIn('href="/approve">Open the letter</a>', page)
 
     def test_approval_state_is_said_in_plain_words_and_only_a_wait_reaches_the_top(self):
         # AGE-3184: the approval check reads as Settings says it, in System under More detail. Only "your approvals
@@ -514,13 +515,23 @@ class UnknownCounts(unittest.TestCase):
     def test_drafts_to_review_count_and_three_home_sections(self):
         page = home.render_home(self.model(), '')
         decide = page.split('<section id="decide">', 1)[1].split('</section>', 1)[0]
-        self.assertIn('<p class="drafts-count"><strong>3</strong> drafts to review</p>', decide)
-        self.assertLess(decide.index('drafts to review'), decide.index('See all 3 approvals'))
+        # AGE-3184 census 12-16: "2 drafts to review" over "See all 2 approvals": one list, two names, the count twice.
+        # Contract: the count names letters as the Approve page does, the button says what it opens and carries no
+        # second count, and the first card is the letter the button opens (the Approve page's first).
+        self.assertIn('<p class="drafts-count"><strong>3</strong> letters to approve</p>', decide)
+        self.assertLess(decide.index('letters to approve'), decide.index('>Start with the first letter</a>'))
+        for old in ('drafts to review', 'See all', 'approvals<'):
+            self.assertNotIn(old, decide)
         model = self.model()
+        first = console_page_approve.pending(model['queue']['rows'], model, model['now'].date())[0]['id']
+        cards = page.split('<section id="decide">', 1)[1]
+        self.assertRegex(cards, r'(?s)^(?:(?!/approve\?id=).)*/approve\?id=%s"' % re.escape(first))
         model['queue']['rows'] = []
-        self.assertIn('<strong>0</strong> drafts to review', home.render_home(model, ''))
+        empty = home.render_home(model, '')
+        self.assertNotIn('to approve', empty)  # nothing to approve is never "0 letters to approve"
+        self.assertNotIn('class="approve-all"', empty)
         model['queue'] = {'state': 'unavailable', 'code': 'synthetic_bad'}
-        self.assertNotIn('drafts to review', home.render_home(model, ''))  # unknown, never a 0 count
+        self.assertNotIn('to approve', home.render_home(model, ''))  # unknown, never a 0 count
         # No go-live evidence on this console: Not working yet says unknown, never "all working".
         section = page.split('<section id="not-working">', 1)[1].split('</section>', 1)[0]
         self.assertIn('which steps are not working yet. This does not mean that everything works.', section)
