@@ -26,7 +26,7 @@ OPEN = 20  # rows listed open (same-reading drafts are one row); the rest sit un
 STYLE = """
 .drafts{list-style:none;padding:0;margin:.5rem 0}.drafts li{padding:.55rem 0;border-bottom:1px solid var(--line)}
 .drafts span{display:block;color:var(--muted);font-size:.95rem}.drafts a,.drafts strong{font-weight:650}
-.drafts .each a{display:inline-block;min-height:44px;line-height:44px}
+.drafts .each a{display:inline-block;padding:.45rem 0}
 .drafts-more>summary{padding:.65rem 0}
 .tech{font-size:.9rem;color:var(--muted)}
 """
