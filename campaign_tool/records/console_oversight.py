@@ -726,14 +726,18 @@ def render_public(model, token):
             if state in ("holding", "proposed"):
                 out.append('<section class="task-list" id="%s"><h2>%s</h2>%s</section>' % (
                     anchor, esc("%s: %d" % (title, len(rows))), inner))
-            else:
+            elif not rows:  # census 12-16: "Posted: 0" and "Stopped or taken down: 0" opened to say so again
+                if state == "posted":  # nothing on the site yet is worth one line; nothing stopped is not
+                    out.append('<p id="%s">%s</p>' % (anchor, esc(empty)))
+            else:  # the count first, in words: "2 updates posted"
                 out.append('<details class="fold" id="%s"><summary>%s</summary>%s</details>' % (
-                    anchor, esc("%s: %d" % (title, len(rows))), inner))
+                    anchor, esc(_n(len(rows), "update", "updates") + " " + title[0].lower() + title[1:]), inner))
         refused = [r for r in pub["lines"] if r["state"] == "refused"]
         if refused:
             out.append(_fold("Updates that were not allowed", len(refused), ["%s: %s %s" % (
                 _agency_link(r.get("agency_key"), None), esc(r.get("text") or ""),
-                esc(REFUSAL_WORDS.get(r.get("refusal"), "It was not allowed."))) for r in refused], ""))
+                esc(REFUSAL_WORDS.get(r.get("refusal"), "It was not allowed."))) for r in refused], "",
+                noun=("update was not allowed", "updates were not allowed")))
     # The task box speaks for the packets when no update line needs G; then this line would only say it again.
     boxed = ok and not soon and not waiting
     if not boxed and packets is None:
