@@ -16,10 +16,13 @@ HELD_STATUS = "Not ready to approve yet. The reason is just below."
 LATER = "A later records update may use it or turn it down."
 EDIT_STALE = "This page still shows the text from before your edit."
 EDIT_REAPPROVE = "Once your edit is used, the earlier approval no longer counts and the new text needs a new approval."
+# AGE-3184 census 12-16: Edit draft was a filled dark button like Approve, and came first on the page. Approve stays the
+# one filled button; Edit draft keeps its 44 px target as an outlined button.
 EDITOR_STYLE = """
 main a.draft-editor-link{display:inline-flex;align-items:center;min-height:44px;padding:.5rem .85rem;
-    border-radius:.6rem;background:var(--ink);color:var(--cream);font-weight:650;text-decoration:none}
-main a.draft-editor-link:hover{background:#0f3d40}
+    border-radius:.6rem;border:2px solid var(--ink);background:transparent;color:var(--ink);font-weight:650;
+    text-decoration:none}
+main a.draft-editor-link:hover{background:var(--paper)}
 #draft-editor{scroll-margin-top:1rem}#body{resize:vertical}
 """
 # AGE-894 phone layout for one draft. Attribute selectors keep element ids out of the stylesheet text, so a page's

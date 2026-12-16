@@ -44,13 +44,21 @@ class HostedClickTests(home.HostedDecisions):
         self.assertEqual(page[0], 200)
         self.assertIn('<button type="submit">Approve this letter</button>', page[2])
         # AGE-3184 live census 12-15: the draft check box and the button line both said approving does not send.
-        # Contract: said once on the open page, under the button G presses; the check box keeps "Read the letter
-        # before you decide."; the closed "Review notes and other actions" box keeps its own line for its own controls.
+        # Contract: said once on the open page, under the button G presses; the closed "Review notes and other
+        # actions" box keeps its own line for its own controls. Census 12-16: the check box no longer says "Read the
+        # letter before you decide." under the letter G has just read, and Edit draft is not a second filled button.
         shown, folded = page[2].split('<summary>Review notes and other actions</summary>', 1)
         shown = re.sub(r'<[^>]+>', ' ', shown)
         self.assertIn('Ready for your review', shown)
         self.assertEqual(len(re.findall(r'(?i)does not send|nothing is sent|not sent', shown)), 1, shown)
-        self.assertIn('<p>Read the letter before you decide.</p>', page[2])
+        self.assertNotIn('Read the letter before you decide', page[2])
+        editor = re.search(r'main a\.draft-editor-link\{([^}]*)\}', page[2])
+        self.assertIsNotNone(editor)
+        editor = editor.group(1) if editor else ''
+        self.assertIn('background:transparent', editor)
+        self.assertNotIn('background:var(--ink)', editor)
+        self.assertIn('min-height:44px', editor)
+        self.assertIn('<a class="draft-editor-link" href="#draft-editor">Edit draft</a>', page[2])
         self.assertIn('Approving does not send or publish anything.', folded)
         # AGE-3184: one line under the button; no "request a new review" (there is none to request) and no
         # "Drafts placement". Terra RETURN on #2417: the click is only recorded, so the line never promises the letter
