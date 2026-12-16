@@ -255,6 +255,41 @@ class ScreenC(unittest.TestCase):
                 self.assertIn("<p>A request: 1 of 2 questions answered.</p>", block)
                 self.assertEqual(block.count("· for request 1 ·"), 1)
 
+    def test_documents_that_read_alike_are_one_line_and_each_keeps_its_link(self):
+        """AGE-3184 census 12-16: one office listed 22 lines reading "Document, received Oct 29, 2026 · scanned, not
+        checked yet"; 324 lines on the page read as 85. Alike lines are said once with how many and a numbered link to
+        each document.
+
+        Believable bugs: a document's link is lost in the join; two documents that differ in one fact (a finding, the
+        day) join anyway; a document with no page of its own is counted under links that do not include it."""
+        from tests.records.test_console_copy import banned_words
+        build(self.project)
+        path = self.project / "run-outputs" / RUN / "outcomes" / "received-items.json"
+        doc = json.loads(path.read_text())
+        beta = doc["items"][0]
+        # Listed by item id: the unlinked "i-c0" sits between linked alike documents, so the groups must not follow order.
+        extra = [dict(beta, item_id="i-c", original_sha256="3" * 64), dict(beta, item_id="i-d", original_sha256="4" * 64),
+                 dict(beta, item_id="i-e", original_sha256="5" * 64, received_at="2026-10-10T20:00:00Z"),
+                 dict(beta, item_id="i-c0", original_sha256="not a hash"), dict(beta, item_id="i-g", original_sha256=None),
+                 dict(beta, item_id="i-h", original_sha256="6" * 64, findings=[{}])]
+        put(path, dict(doc, items=doc["items"] + extra))
+        page = cd.render(self.model(), NOW, "beta-so", detail_links=True, request_numbers={"beta-so": {"R-2": 1}})
+        self.assertEqual(banned_words(page), [])
+        links = "".join('<a href="/document?id=%s" aria-label="Open document %d of 3">%d</a>%s' % (
+            digit * 12, n, n, " " if n < 3 else "") for n, digit in enumerate("234", 1))
+        self.assertIn('<li>Denial, received Sep 30, 2026 · 3 like this.<span class="alike">Open: %s</span></li>'
+                      % links, page)
+        self.assertIn("<li>Denial, received Sep 30, 2026 · 2 like this.</li>", page)  # no page: no numbers
+        self.assertIn('<li><a href="/document?id=666666666666">Denial, received Sep 30, 2026</a> · 1 possible finding'
+                      "</li>", page)
+        self.assertIn('<li><a href="/document?id=555555555555">Denial, received Oct 10, 2026</a></li>', page)
+        self.assertEqual(page.count('href="/document?id='), 5)  # every linked document once, none twice
+        self.assertIn("<strong>Beta so</strong> · 7&nbsp;documents", page)  # the office still counts each one
+        # Without detail pages the five alike lines are one line, with no numbers to tap.
+        plain = cd.render(self.model(), NOW, "beta-so", request_numbers={"beta-so": {"R-2": 1}})
+        self.assertIn("<li>Denial, received Sep 30, 2026 · 5 like this.</li>", plain)
+        self.assertNotIn("Open:", plain)
+
     def test_task_box_never_claims_clear_from_a_missing_or_unknown_source(self):
         """Terra RETURN at 0c29f8ab: an unread list is not an empty or checked one.
 
