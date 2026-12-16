@@ -486,7 +486,9 @@ def _link_words(l):
         when = "no end date given"
     else:
         when = "end date not known"
-    return l["host"] or "A download site", when
+    host = l["host"]
+    # A malformed host (a list or object passes the shape check) reads as an unnamed site, never breaks the page.
+    return host if type(host) is str and host else "A download site", when
 
 
 def _link_lines(links):
