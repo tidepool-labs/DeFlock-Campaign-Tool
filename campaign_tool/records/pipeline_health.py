@@ -534,6 +534,11 @@ def assess(*, runtime_dir, target, records_root, mail_store=None, now=None, limi
               _outputs(target_dir, limits, now), _notify(target_dir, limits, now), _schedule(records_root, now, spec, schedule_snapshot_path, latest), _analysis(analysis_root, now, limits),
               _console_export(console_export_root, latest, now, limits, pinned_run_id=pinned_export_run_id),
               _release_links(records_root, latest, now, console_export_root)]
+    from . import mail_coverage
+    mail = mail_coverage.assess(Path(records_root).parent, pinned_export_run_id or (latest or {}).get("run_id"),
+                                now, export_root=console_export_root)
+    if mail is not None:
+        checks.append(mail)
     if check_disk:
         checks.append(_disk(runtime_dir, records_root, limits))
     states = {item["state"] for item in checks if item["reason_code"] not in NOT_CONFIGURED}
@@ -571,6 +576,15 @@ def status_line(report):
         if outputs:
             tail = (("; " if reasons else "") + outputs)
             text = text[:LINE_MAX - len(tail)] + tail
+    from . import mail_coverage
+    mail = next((item for item in report.get("checks", []) if item["check"] == "agency_mail"), None)
+    if mail:
+        counts = mail_coverage.status(mail)
+        prefix, _, reason = text.partition(" - ")
+        if state != "ok" and outputs:
+            # Preserve both the output failure and the mail count, even when other reasons fill the line.
+            reason = outputs + "; " + "; ".join(reasons)
+        text = f"{prefix} - {counts}; {reason}"
     return text[:LINE_MAX]
 
 
@@ -657,6 +671,12 @@ def write_alerts(report, alerts_dir):
         count = (prior.get("count", 0) if prior else 0) + 1
         payload = {"schema": ALERT_SCHEMA, "check": item["check"], "state": item["state"],
                    "reason_code": item["reason_code"], "first_seen": first, "last_seen": stamp, "count": count}
+        if item["check"] == "agency_mail":
+            for field in ("unhandled", "overdue", "oldest_minutes", "late_intake"):
+                if type(item.get(field)) is int:
+                    payload[field] = item[field]
+            if item.get("escalate_at"):
+                payload["escalate_at"] = item["escalate_at"]
         if item["reason_code"] == "outputs_degraded":  # a bounded code and a count; never report text
             if OUTPUTS_CODE_RE.match(str(item.get("code"))) and isinstance(item.get("streak"), int):
                 payload.update(code=item["code"], streak=item["streak"])

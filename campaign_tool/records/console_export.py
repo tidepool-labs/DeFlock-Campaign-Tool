@@ -375,7 +375,13 @@ def _model_cited(project, now, run_id=None, out_dir=None):
     return console_cited_pages.read(project, run_id, out_dir)
 
 
+def _mail_coverage(project, now):
+    from . import mail_coverage
+    return mail_coverage.model(project, now)
+
+
 MODEL = {"queue.json": _model_queue, "packets.json": _model_packets, "public-updates.json": _model_public_updates,
+         "mail-coverage.json": _mail_coverage,
          "mail-drafts.json": _model_mail_drafts, "sends.json": _model_sends, "ocr-pages.json": _model_ocr_pages,
          console_holds.NAME: _model_holds, FOLLOWUPS: _model_followups, CITED: _model_cited,
          TIE_EVIDENCE: _model_tie_evidence, ask_ledger.MODEL: ask_ledger.model}

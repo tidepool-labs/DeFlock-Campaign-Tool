@@ -66,12 +66,26 @@ installs no timer or service**; wiring it to one is a separate deploy step. Exit
 so a frequent timer does not flood), renamed to `.cleared.json` once the problem is gone. Alert files written by the run wrapper
 are never touched; a symlinked or foreign-owned alert directory or file is refused (`alerts_unsafe`).
 
+When mail tracking is enabled, read **unhandled agency mail** on the health line before reporting that the inbox is clear.
+The private export counts active inbox receipts independently of intake, excluding reviewed non-case messages.
+Each one needs a dated event in the corresponding request or a verified entry in the office history.
+A pending decision or a quiet Changes page cannot clear the count. No names, addresses or contents go to the alert.
+
+The clock starts at mailbox delivery. The page reassesses when opened and alert files update when the health command runs.
+Mail still at the provider is invisible until a successful sync and export. No timer is installed or changed here.
+Check the last inbox time alongside the count and investigate stale or missing coverage.
+
 | Reason code | State | What to check |
 | --- | --- | --- |
 | `arrival_not_consumed` | stop | A mail or drop-folder arrival stamp has waited over 30 min: is a run being started on arrival (`records arrival`)? |
 | `arrival_unreadable` | unknown | The `arrival/` state is malformed or unsafe: inspect it; do not delete stamps. |
 | `mail_poll_stale` | warn over 6 h, stop over 24 h | `mail-poll/state.json` has not advanced: check the poll job and mailbox login. |
 | `mail_poll_never`, `mail_poll_unreadable`, `mail_poll_not_configured` | unknown | No poll state to judge (or no `--mail-store` given). |
+| `agency_mail_waiting` | warn | Open Timeline and check unmatched agency mail. The alert records the exact time the oldest item will reach one hour. |
+| `agency_mail_overdue` | stop | At least one delivery has no dated entry on its request or verified office history after 60 minutes. Check the original, request and sender before filing. |
+| `agency_mail_late_intake` | warn | A message filed in the last day took at least 60 minutes from delivery to its first mail acquisition. Check the mailbox poll and records runs. |
+| `agency_mail_old_snapshot` | warn | The exported inbox check is at least an hour old. A zero count covers only the time shown. |
+| `agency_mail_unavailable` | stop | The inbox or its timeline could not be verified. Check the export and original run before relying on the count. |
 | `no_recent_run` | stop | The latest run report finished over 26 h ago. |
 | `run_report_invalid` | stop | `run-report.json` fails the run-report schema. |
 | `run_report_future` | stop | `run-report.json` is schema-valid but finished after the assessment clock (compared as UTC instants; finishing exactly at now is accepted). Check the host clock and the report's source; nothing corrects it. No older report is used instead, and the oversight panel shows Runs unavailable and the latest pending count unknown. |

@@ -169,7 +169,13 @@ def summary(e):
 def on_timeline(filing, requests, history):
     """Count dated receipt events and office history, never a proposal, promised date or unrelated office."""
     expected = {m["item_id"]: m for m in filing["inbound"]}
-    reviewed = {(h["item_id"], h["agency_id"], h["date"]) for h in filing["history"] if h["agency_id"]}
+    reviewed = set()
+    for entry in filing["history"]:
+        route = expected.get(entry["item_id"])
+        if (route and entry["agency_id"] and not entry.get("conflict")
+                and route.get("agency_id") in (None, entry["agency_id"])
+                and entry["date"] == tl._correspondence_date(route["received_at"])):
+            reviewed.add((entry["item_id"], entry["agency_id"], entry["date"]))
     seen = {h["item_id"] for h in history if tl._day(h["date"]) and not h.get("conflict")
             and (h["item_id"], h["agency_id"], h["date"]) in reviewed}
     for row in requests:

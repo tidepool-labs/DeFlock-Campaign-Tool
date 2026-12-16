@@ -71,7 +71,7 @@ def _reports(directory, now):
         os.close(fd)
 
 
-def _evidence(run_report_path, *, reply_id=None):
+def _evidence(run_report_path, *, reply_id=None, mail=None):
     """(plain words, Technical details) for the page: the plain progress first, the old ledger kept for checking."""
     from .console_oversight import _target  # Use the same target without a registry import cycle.
 
@@ -92,7 +92,7 @@ def _evidence(run_report_path, *, reply_id=None):
         return UNREAD, _status("Go-live evidence unavailable", match[1] if match and match[1].isprintable() else None)
 
     rows = golive_ledger.build(reports, evidence, now)
-    return _plain(rows, reply_id=reply_id), (f'<p role="status">{esc(golive_ledger._summary(rows))}</p>'
+    return _plain(rows, reply_id=reply_id, mail=mail), (f'<p role="status">{esc(golive_ledger._summary(rows))}</p>'
                           + f'<p>{esc(golive_ledger.proof_summary(golive_ledger.proven_count(rows)))}. Human acceptance '
                           "is separate.</p>"
                           + _table("Pipeline stages", (row for row in rows if row["pipeline"]))
@@ -164,7 +164,7 @@ def _reply_to_review(source):
         return None
 
 
-def _plain(rows, *, reply_id=None):
+def _plain(rows, *, reply_id=None, mail=None):
     """One task box (how many records steps run for real, and what waits for G), then what is left, worst first.
     What is left is every step with an open part (row["next"]), including one that already runs for real."""
     pipeline = [row for row in rows if row["pipeline"]]
@@ -183,6 +183,9 @@ def _plain(rows, *, reply_id=None):
     elif reply_id is not None:
         box = _box("Needs you", count + " A reply to an agency is ready for your decision.",
                    '<a class="task-primary" href="/approve?id=%s">Review the reply</a>' % esc(reply_id))
+    elif mail and mail["state"] != "ok":
+        box = _box("Check incoming mail", count + " The records team needs to check the inbox and timeline.",
+                   '<a class="task-primary" href="/timeline">Check the timeline</a>')
     elif left:
         box = _box("Nothing needs you", count + " The team and the system handle the rest.")
     else:
@@ -210,7 +213,10 @@ def serve(handler):
     if handler.path.partition("?")[0] not in PATHS:
         return False
     reply = _reply_to_review(handler.options.get("source"))
-    plain, tech = _evidence(handler.options.get("run_report_path"), reply_id=reply)
+    from . import mail_coverage
+    mail = mail_coverage.for_page(handler.options)
+    plain, tech = _evidence(handler.options.get("run_report_path"), reply_id=reply, mail=mail)
+    plain = mail_coverage.banner(mail) + plain
     body = ('<h1>Go-live</h1><p class="purpose">%s</p>%s<details class="tech"><summary>Technical details</summary>'
             "<p>Read-only. Evidence shows recorded progress; it does not authorize a stage to run.</p>%s</details>"
             % (esc(PURPOSE), plain, tech))

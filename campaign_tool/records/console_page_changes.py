@@ -354,6 +354,9 @@ def serve(handler):
     if handler.path != "/changes":
         return False
     status, body = build(handler)
+    if status == 200:
+        from . import mail_coverage
+        body = mail_coverage.page(handler.options) + body
     handler._send(status, console_layout.start("What changed", NAV[0], task=True, page_style=STYLE) + body
                   + console_layout.END + "\n")
     return True
