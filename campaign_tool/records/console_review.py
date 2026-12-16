@@ -404,7 +404,10 @@ def refusal_panel(project, row, run_id):
 def machine_reading(project, row, run_id, source, export):
     """The selected run's machine reading for this draft's request (FLK-REC-8); a failure is contained here as 'unknown'.
     AGE-3184: G reads it in plain sentences; the raw reading (run, state and route codes) stays in a closed box. With
-    no reading for this request the page makes no claim, and only the closed box remains."""
+    no reading for this request the page makes no claim, and only the closed box remains. When the reading loaded
+    and simply has no entry for this request (a first letter, or a request with no reply yet), there is nothing to
+    read and nothing to check, so the page shows nothing at all (AGE-3184 live census 12-15: every new records
+    request read "Computer reading of their reply: not available")."""
     selected = export.run_id if export is not None else run_id  # a pinned export's own run, never the draft's older run
     try:
         reading = (source or console_snapshot.LiveSource(project)).followup_reading(selected) if selected else None
@@ -413,6 +416,8 @@ def machine_reading(project, row, run_id, source, export):
     raw = console_followups.render(reading, row["agency_id"], row["request_id"], draft_run_id=row.get("source_run_id"))
     lines = console_followups.plain(reading, row["agency_id"], row["request_id"], draft_run_id=row.get("source_run_id"))
     if not lines:
+        if console_followups.no_entry(reading, row["agency_id"], row["request_id"]):
+            return ""
         return '<details class="tech"><summary>Computer reading of their reply: not available</summary>%s</details>' % raw
     return ('<section class="reply-reading"><h2>Their reply, as our computer reads it</h2><ul>%s</ul>'
             '<p class="muted">A computer reading, not a legal finding. Check their reply before you rely on it.</p>'

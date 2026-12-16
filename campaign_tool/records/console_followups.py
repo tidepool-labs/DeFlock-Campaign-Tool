@@ -175,6 +175,15 @@ def find(reading, agency_key, request_id, ledger_request_id=None):
     return found[0] if len(found) == 1 else None
 
 
+def no_entry(reading, agency_key, request_id):
+    """True only when the reading loaded and no row at all is for this agency and request (AGE-3184): there is then
+    nothing to read or check. A missing, foreign or unreadable reading, or two rows for one request, is not this."""
+    if type(reading) is not dict or reading.get("state") != "ok" or type(reading.get("requests")) is not list:
+        return False
+    return not any(type(r) is dict and r.get("agency_key") == agency_key
+                   and request_id in (r.get("request_id"), r.get("ledger_request_id")) for r in reading["requests"])
+
+
 def _list(values):
     return ", ".join(str(n) for n in values) if values else "none"
 
