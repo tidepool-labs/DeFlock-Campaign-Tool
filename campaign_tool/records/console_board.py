@@ -763,9 +763,29 @@ def _register_notice(e):
     return e["type"] == "extension notice" and (e.get("source") or {}).get("kind") == "register"
 
 
-def _event_line(e, docs_href):
-    """One event in plain words: when, what, and where we learned it."""
-    what = event_words(e)
+def _event_lines(events, docs_href):
+    """The events as list items, where the same dated line in a row is said once with how many times.
+
+    AGE-3184 live 12-15: one agency's history read "Oct 29, 2026 Something arrived from them From their documents"
+    19 times in a row. Only lines that read exactly the same join; a line with no date or an unknown notice date never
+    joins, nor does a note a person added (its words would read as one thing done twice), and "Where each event came
+    from" still lists every event on its own."""
+    runs = []
+    for e in events:
+        line = _event_line(e, docs_href)
+        joins = (bool(e.get("date")) and not _register_notice(e)
+                 and (e.get("source") or {}).get("kind") != "manual")
+        if joins and runs and runs[-1][1] == line:
+            runs[-1][2] += 1
+        else:
+            runs.append([e, line, 1])
+    return [line if times == 1 else _event_line(e, docs_href, times) for e, line, times in runs]
+
+
+def _event_line(e, docs_href, times=1):
+    """One event in plain words: when, what (with how many times, when more than once), and where we learned it."""
+    # A no-break space keeps "21 times" together on a phone line.
+    what = event_words(e) + (", %d\u00a0times" % times if times > 1 else "")
     when = "Notice date not known" if _register_notice(e) else _date(e.get("date")) if e.get("date") else "No date"
     source = e.get("source") or {}
     kind = source.get("kind")
@@ -908,7 +928,7 @@ def render_agency(model, agency, request=None):
         if not v["events"]:
             out.append("<p>Nothing recorded yet.</p>")
         else:
-            out.append('<ol class="events" role="list">%s</ol>' % "".join(_event_line(e, docs_href) for e in v["events"]))
+            out.append('<ol class="events" role="list">%s</ol>' % "".join(_event_lines(v["events"], docs_href)))
             out.append(_tech("Where each event came from", "<ol>%s</ol>" % "".join(
                 "<li>%s · %s: %s · %s</li>" % (esc(e.get("date") or "undated"), esc(e["type"]), esc(e.get("summary") or ""),
                                               _source(e.get("source") or {}, docs_href))
