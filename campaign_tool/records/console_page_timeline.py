@@ -80,6 +80,12 @@ def rows(model):
     """Every event of every request, newest first; undated last; ties by agency, request, kind, input order."""
     out = []
     numbers = _request_numbers(model)
+    doc = (model.get("timeline") or {}).get("doc") or {}
+    for mail in doc.get("agency_mail", {}).get("history", []):
+        out.append({"day": _day(mail["date"]), "agency_key": mail["agency_id"], "agency": mail["agency"],
+                    "request": "", "request_words": "", "summary": "", "kind": "received", "superseded": False,
+                    "history": True, "notice": False, "basis": "DATED", "what": "Agency correspondence in the office history"
+                    + (". Check the approved link to a different office." if mail.get("conflict") else "")})
     for request in cb._requests(model):
         for event in request["events"]:
             day = _day(event.get("date"))
@@ -131,8 +137,9 @@ def _controls(model, filters):
         return '<label>%s <select name="%s"><option value="">%s</option>%s</select></label>' % (
             esc(label), name, esc(everything), "".join('<option value="%s"%s>%s</option>' % (
                 esc(v), " selected" if v == filters[name] else "", esc(t)) for v, t in options))
-    keys = cb.agencies(model)
     names = {r.get("agency_key"): r.get("agency") or r.get("agency_key") for r in cb._requests(model)}
+    names.update({m["agency_id"]: m["agency"] for m in _history(model)})
+    keys = sorted(k for k in names if isinstance(k, str))
     used = any(filters[k] for k in PARAMS[:3])
     return ('<details class="filters"%s><summary>Pick an agency, type or month</summary>'
             '<form method="get" action="/timeline" aria-label="Timeline filters">%s%s<label>Month <input type="month" '
@@ -227,7 +234,8 @@ def _event(r, dated=True):
     when out, for a row listed under a heading that already says it (_days)."""
     agency = esc(_who({"agency": r["agency"], "agency_key": r["agency_key"]}))
     if isinstance(r["agency_key"], str) and r["agency_key"]:
-        agency = '<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(r["agency_key"], safe="")), agency)
+        page = "/asks" if r.get("history") else "/agency"
+        agency = '<a href="%s?agency=%s">%s</a>' % (page, esc(urllib.parse.quote(r["agency_key"], safe="")), agency)
     note = "" if r.get("notice") else BASIS_NOTE.get(r["basis"], "")
     times = r.get("times", 1)
     return ('<li class="event" data-day="%s" data-basis="%s">%s<span class="what">%s</span><span class="who">%s%s'
@@ -310,6 +318,8 @@ def render(model, filters, page_rows=(), total=0, lines=None):
             UNAVAILABLE + " " + console_layout.unavailable_note("Timeline", model["timeline"].get("code"))))
         out.append(_technical(model, filters))
         return "\n".join(out + [console_layout.END])
+    from .outcomes import mail_views
+    out.append(mail_views.unmatched_panel(model["timeline"]["doc"]))
     pages = max(1, math.ceil(lines / PAGE_SIZE))
     out += [_task(model, filters["agency"]), _dates_passed(model, filters["agency"]), _controls(model, filters)]
     if not total:
@@ -334,6 +344,10 @@ def render(model, filters, page_rows=(), total=0, lines=None):
     return "\n".join(out + [console_layout.END])
 
 
+def _history(model):
+    return (model["timeline"].get("doc") or {}).get("agency_mail", {}).get("history", [])
+
+
 def serve(handler):
     options = handler.options
     try:
@@ -342,7 +356,8 @@ def serve(handler):
         handler._fail(503)
         return True
     ok = model["timeline"]["state"] == "ok"
-    filters = parse(urllib.parse.urlsplit(handler.path).query, cb.agencies(model) if ok else None)
+    agencies = set(cb.agencies(model)) | {m["agency_id"] for m in _history(model)} if ok else None
+    filters = parse(urllib.parse.urlsplit(handler.path).query, agencies)
     if filters is None:
         handler._fail(400)
         return True

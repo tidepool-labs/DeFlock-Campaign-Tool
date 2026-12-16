@@ -122,7 +122,9 @@ def _register(data):
 def _received(data):
     found = set()
     for item in _dicts(data.get("items")):
-        key = (_id(item.get("agency_id"), True), _hex(item.get("item_id")))
+        if (item.get("filing") or {}).get("kind") == "sent":
+            continue
+        key = (_id((item.get("filing") or item).get("agency_id"), True), _hex(item.get("item_id")))
         _need(key not in found)
         found.add(key)
     return found

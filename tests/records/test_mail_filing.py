@@ -1,9 +1,12 @@
 """Protect the private Sent → request → current reply path with inert synthetic mail."""
+import copy
 import hashlib
 import json
 import unittest
 
 from campaign_tool.records import approval_queue as aq
+from campaign_tool.records import console_board as board, console_page_timeline as page
+from campaign_tool.records.outcomes import changes, mail_views, register, timeline
 from campaign_tool.records.ledger import store
 from campaign_tool.records.outcomes import mail_filing, mail_routing, mail_signals, unmatched
 from campaign_tool.records.outcomes import received_items as ri
@@ -138,8 +141,130 @@ class Filing(drafted.Base):
         self.assertEqual({i["request_id"] for i in self.project_run()["mail_filing"]["inbound"]}, {"current"})
 
 
+
+    def publish_run(self, run):
+        target = self.project / "run-outputs" / run
+        target.mkdir(parents=True, exist_ok=True)
+        report = ri.write_run_received_items(self.project, run)
+        register.write_for_run(self.project, run, as_of="2026-11-07")
+        result = timeline.write_run_timeline(self.project, run)
+        current = json.loads((target / "CURRENT-REQUEST-REGISTER.json").read_bytes())
+        return report, result, current
+
+    def test_real_placement_rewritten_id_and_missing_match(self):
+        self.receipts("<other@campaign.example>")
+        before, empty, _ = self.publish_run("before")
+        self.assertEqual(empty["requests"], [])
+        self.assertEqual(self.place()["placed"], 1)
+        self.receipts(self.parsed()["Message-ID"].strip())
+        after, result, current = self.publish_run("after")
+        self.assertEqual(self.publish_run("after"), (after, result, current))
+        self.assertEqual(len(after["mail_filing"]["requests"]), 1)
+        row, = current["requests"]
+        self.assertEqual((row["agency_key"], row["request_id"], row["submitted_at"], row["deadline"]["base_due"]),
+                         ("agency-1", "req-1", "2026-11-06", "2026-11-16"))
+        self.assertEqual(row["answer_arrived"]["state"], "arrived_unrecorded")
+        request, = result["requests"]
+        self.assertCountEqual([e["type"] for e in request["events"]], ["sent", "draft", "received"])
+        # A missing request is not a match to a row whose optional ledger ID is also None.
+        no_ref = copy.deepcopy(after["mail_filing"])
+        for entry in no_ref["inbound"]:
+            entry["request_id"] = None
+        self.assertFalse(mail_views.on_timeline(no_ref, result["requests"], []))
+        matches = [item for item in after["items"] if "filing" in item]
+        self.assertCountEqual([i["filing"]["basis"] for i in matches], ["thread", "placed_sent"])
+        self.assertIsNone(next(i for i in matches if i["filing"]["basis"] == "thread")["request_id"])
+        unfiled, = result["agency_mail"]["unmatched"]
+        self.assertEqual(unfiled["item_id"], ri.item_id(self.messages[3]["eml_sha256"]))
+        self.assertIn("Unmatched agency mail (1)", mail_views.unmatched_panel(result))
+        model = dict(timeline=dict(state="ok", doc=result), received=dict(state="ok", doc=after))
+        self.assertTrue(board._timeline_ok(result))
+        broken = copy.deepcopy(result)
+        broken["agency_mail"]["unmatched"][0]["received_at"] = []
+        self.assertFalse(board._timeline_ok(broken))
+        broken["agency_mail"]["unmatched"] = []
+        broken["agency_mail"]["history"] = [None]
+        self.assertFalse(board._timeline_ok(broken))
+        from campaign_tool.records.draft_templates import MESSAGE_LINK
+        match = dict(item_id=self.messages[3]["eml_sha256"], id="b"*64, kind=MESSAGE_LINK, status="pending")
+        wrong = dict(match, item_id=self.messages[1]["eml_sha256"], id="a"*64)
+        for choices in ([match, wrong], [wrong, match]):
+            mail = mail_views.inbox(after["mail_filing"], result["requests"], choices)
+            panel = mail_views.unmatched_panel({"agency_mail": mail})
+            self.assertIn("/review?id=" + match["id"], panel)
+            self.assertNotIn(wrong["id"], panel)
+        both = [match, dict(match, id="a"*64)]
+        mail = mail_views.inbox(after["mail_filing"], result["requests"], both)
+        self.assertNotIn("/review?id=", mail_views.unmatched_panel({"agency_mail": mail}))
+        self.assertEqual(board._received(model, request), 1)
+        self.assertEqual(len(page.rows(model)), 3)
+        self.assertEqual(len(changes._received(before)), len(changes._received(after)) + 1)
+        self.assertEqual(len(self.fake.messages), 1)
+        self.assertEqual(len(aq.load_queue(self.project)), 1)
+        with store.ledger(self.ledger, readonly=True) as con:
+            for table in ("requests", "joins"):
+                self.assertEqual(con.execute("SELECT count(*) FROM " + table).fetchone()[0], 0)
+
+    def test_coverage_failure_on_persisted_timeline(self):
+        self.sync["messages"] += 1
+        (self.history / "SYNC-STATUS.json").write_text(json.dumps(self.sync))
+        report, result, _ = self.publish_run("bad")
+        self.assertIn("mail_filing_unavailable", report["diagnostics"])
+        self.assertIn("Agency mail unavailable", mail_views.unmatched_panel(result))
+        self.assertFalse(any("filing" in i for i in report["items"]))
+
+    def test_hold_survives_typed_join_and_attachment_inheritance_on_board(self):
+        self.receipts("<other@campaign.example>")
+        sha = self.messages[1]["eml_sha256"]
+        with store.ledger(self.ledger) as db:
+            db.execute("INSERT INTO agencies VALUES('one','One',NULL,NULL)")
+            db.execute("INSERT INTO requests(id,agency_id,status,submitted_at) VALUES('r','one','open','2026-11-01')")
+            db.execute("UPDATE mail_messages SET received_at='2026-11-06T21:00:00Z' WHERE eml_sha256=?", (sha,))
+            db.execute("INSERT INTO joins VALUES('link',?,'one','r','fixture',?,'typed',NULL)",
+                       (sha, json.dumps({"source_sha256": sha, "locator": "cover"})))
+            db.execute("INSERT INTO occurrences VALUES('page',?,'attachment','p','3',NULL,'t','{}')", (drafted.DOC,))
+            db.commit()
+        _, _, before = self.publish_run("typed")
+        self.assertEqual(before["requests"][0]["answer_arrived"]["state"], "arrived_unrecorded")
+        unmatched.append_link(self.project, sha, "one", "unmatched", "review")
+        _, result, after = self.publish_run("held")
+        self.assertEqual(after["requests"][0]["answer_arrived"]["state"], "none")
+        self.assertEqual(after["requests"][0]["arrived"], [])
+        self.assertIn(ri.item_id(sha), {r["item_id"] for r in result["agency_mail"]["unmatched"]})
+        self.assertEqual(result["requests"][0]["events"], [])
+
 class Routing(unittest.TestCase):
     case = ("city", "31-100")
+
+    def test_reminder_keeps_first_clock_and_automatic_dates_do_not_become_promises(self):
+        original = {self.case: dict(ledger_id="first", submitted_at="2026-01-13", sources=[])}
+        records = copy.deepcopy(original)
+        mail = dict(agency_id="city", agency="City", request_id="first", submitted_at="2026-05-15",
+                    received_at=None, sources=[])
+        mail_views.add_requests(records, {"mail_filing": {"requests": [mail]}})
+        self.assertEqual(records, original)
+        item = dict(item_id="e"*64, kind="other", agency_id="city", request_id="first",
+                    deadlines=[{"date": "2026-05-21"}], filing=dict(agency_id="city", request_id="first",
+                    kind="auto_reply", at="2026-05-16T06:58:00Z", basis="reviewed"))
+        row = dict(agency_key="city", ledger_request_id="first", request_id="31-100")
+        report = timeline.build_timeline(dict(as_of="2026-05-16", requests=[row]), {"items": [item]}, [], [], [],
+                                        run_id="run")
+        event, = report["requests"][0]["events"]
+        self.assertEqual((event["mail_kind"], event["date"]), ("auto_reply", "2026-05-15"))
+        self.assertNotIn("promised", event["summary"])
+
+    def test_sent_followup_keeps_the_submission_date_and_is_the_last_contact(self):
+        from datetime import date
+        row = dict(agency_key="city", request_id="31-100", submitted_at="2026-01-04")
+        sent = dict(item_id="e"*64, kind="other", agency_id="city", request_id="31-100",
+                    filing=dict(agency_id="city", request_id="31-100", kind="sent", at="2026-05-16T06:58:00Z",
+                                basis="placed_sent", draft_id="b"*64, revision=2))
+        doc = timeline.build_timeline(dict(as_of="2026-05-16", requests=[row]), {"items":[sent]},
+                                      [], [], [], run_id="run")
+        record, = doc["requests"]
+        self.assertEqual(board._sent(record), date(2026, 1, 4))
+        self.assertEqual(board._last_contact(record, date(2026, 5, 16)), 1)
+        self.assertEqual([e["type"] for e in record["events"]], ["sent", "our follow-up sent"])
 
     def test_number_change_and_duplicate_are_held_to_both_receipts_and_an_office(self):
         fact = dict(sent="letter", receipt="ack", request_id="31-100", duplicate_id="31-101")
