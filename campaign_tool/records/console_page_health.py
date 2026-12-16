@@ -219,7 +219,7 @@ def assessment(options, pin, analysis_root, now):
     if target is None:
         return {}, "no runtime target is configured."
     try:
-        return health.assess(runtime_dir=str(target.parent), target=target.name,
+        return health.assess(runtime_dir=str(target.parent), target=target.name, console_daily_poll=True,
                              records_root=Path(options["project"]) / "processing-v1", now=now,
                              analysis_root=analysis_root, check_disk=options.get("system", True),
                              pinned_export_run_id=pin.run_id if pin else None), None
@@ -244,7 +244,7 @@ SAYS = {
     "waiting_within_limit": "New documents are waiting, but not for too long.",
     "arrival_not_consumed": "New documents have waited too long to be processed.",
     "mail_poll_not_configured": "So we cannot tell whether new email is being picked up.",
-    "mail_poll_never": "Email has never been checked.",
+    "mail_poll_never": "There is no record of a successful mailbox check here.",
     "mail_poll_unreadable": "We could not read when email was last checked.",
     "mail_poll_stale": "Email has not been checked recently.",
     "mail_poll_recent": "Email was checked recently.",
@@ -326,6 +326,8 @@ def _when(stamp):
 
 def _says(check):
     code = _token(check.get("reason_code"))
+    if code == "mail_poll_recent" and (stamp := _when(_time(check.get("since")))):
+        return "The mailbox check last succeeded on %s Pacific time." % stamp.replace(", ", " at ")
     return SAYS.get(code, "We do not have a plain description of this result yet; Technical details has its code.")
 
 

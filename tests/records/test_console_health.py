@@ -34,6 +34,77 @@ class HealthPage(Panel):
         thread.start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join()))
 
+    def test_daily_check_in_both_console_readers_and_the_private_page(self):
+        from datetime import datetime
+        from campaign_tool.records import console_oversight, console_page_health, mail_arrival
+
+        runtime = self.target.parent
+        runtime.chmod(0o700)
+        now = NOW
+        options = {"project": str(self.live), "run_report_path": self.report_path, "system": False}
+
+        def readers(expected):
+            def page():
+                return console_page_health.assessment(options, None, None, now)[0]
+
+            def oversight():
+                return console_oversight._load_health(str(self.live), self.target, now)["report"]
+
+            for read in (page, oversight, oversight, page):
+                item, = [c for c in read()["checks"] if c["check"] == "mail_poll"]
+                self.assertEqual(item, expected)
+
+        readers(ph._check("mail_poll", "unknown", "mail_poll_not_configured"))
+        mail_arrival.write_state(str(runtime))
+        state = runtime / "mail-poll" / "state.json"
+        baseline = json.loads(state.read_text())["updated_at"]
+        now = datetime.fromisoformat(baseline)
+        readers(ph._check("mail_poll", "ok", "mail_poll_recent", now))
+        now, _ = admin_panel.parse_as_of("2026-11-12")
+        self.make_export()
+        self.start_health(export=True)
+        limits = dict(ph.LIMITS, mail_poll_warn_hours=26, mail_poll_stop_hours=50)
+        for hours, seconds, level in ((26, 0, "ok"), (26, 1, "warn"), (50, 0, "warn"), (50, 1, "stop"), (1, 0, "ok")):
+            stamp = now - timedelta(hours=hours, seconds=seconds)
+            state.write_text(json.dumps({"updated_at": stamp.isoformat()}))
+            before = state.read_bytes()
+            service = ph.assess(runtime_dir=str(runtime), target=self.target.name, mail_store=str(runtime),
+                                records_root=self.live / "processing-v1", limits=limits, check_disk=False, now=now)
+            normal, = [c for c in service["checks"] if c["check"] == "mail_poll"]
+            self.assertEqual(normal["state"], level)
+            readers(normal)
+            html = self.get("/health")
+            self.assertIn("Mail poll: " + level, html)
+            self.assertNotIn("Checking email Not set up", visible_text(html))
+            self.assertEqual(state.read_bytes(), before)
+        self.assertIn("The mailbox check last succeeded on Nov 11 at 3:00 PM Pacific time.", visible_text(html))
+        good = state.read_bytes()
+        unknown = ph._check("mail_poll", "unknown", "mail_poll_unreadable")
+        for invalid in (b'{"updated_at":"2099-01-01T00:00:00+00:00"}', b'{"updated_at":"1990-01-01T00:00:00"}',
+                        b'{"unexpected":"private-canary",' + good[1:], b'{"updated_at":null,' + good[1:],
+                        good + b" " * 512):
+            state.write_bytes(invalid)
+            readers(unknown)
+            self.assertNotIn("private-canary", self.get("/health"))
+        state.write_bytes(good)
+        state.chmod(0o644)
+        readers(unknown)
+        state.chmod(0o600)
+        hidden = state.rename(state.with_suffix(".outside"))
+        readers(ph._check("mail_poll", "unknown", "mail_poll_never"))
+        state.symlink_to(hidden)
+        readers(unknown)
+        state.unlink()
+        state.hardlink_to(hidden)
+        readers(unknown)
+        state.unlink()
+        hidden.rename(state)
+        readers(normal)
+        elsewhere = state.parent.rename(runtime / "other")
+        state.parent.symlink_to(elsewhere, target_is_directory=True)
+        readers(unknown)
+        self.assertEqual(list(self.alerts.iterdir()), [])
+
     # Owner: the GET composition. Fails if the engine's optional-check roll-up is copied,
     # a future check is omitted, or one unreadable source hides the others.
     def test_health_verdict_and_failed_source_isolation(self):
