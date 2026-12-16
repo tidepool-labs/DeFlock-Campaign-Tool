@@ -175,11 +175,12 @@ class ScreenC(unittest.TestCase):
         self.assertEqual(page.count('class="task-primary"'), 1)
         self.assertIn('<h2>1 scanned document to check</h2><p>2 documents from 2 offices.', page)
         self.assertIn('href="/ocr-review">Check scanned pages</a>', page)
-        for line in ('<summary><strong>Alpha pd</strong> · 1 document · 2 possible findings</summary>',
-                     'Records, received Aug 31, 2026</a> · for request 1 · scanned, not checked yet · answers 1 of our '
+        for line in ('<summary><strong>Alpha pd</strong> · 1&nbsp;document · 1&nbsp;to&nbsp;check · '
+                     '2&nbsp;possible&nbsp;findings</summary>',
+                     'Records, received Aug 31, 2026</a> · scanned, not checked yet · answers 1 of our '
                      'questions · 1 possible finding</li>',
-                     '<summary><strong>Beta so</strong> · 1 document</summary>', 'Denial, received Sep 30, 2026',
-                     'Request 1: 1 of 2 questions answered.', '<li>Search logs for January · sent</li>',
+                     '<summary><strong>Beta so</strong> · 1&nbsp;document</summary>', 'Denial, received Sep 30, 2026',
+                     '<p>1 of 2 questions answered.</p>', '<li>Search logs for January · sent</li>',
                      '<li>The vendor contract · not found in their reply</li>', '<li>files.example.test · expired</li>',
                      '<li>other.example.test · no end date given</li>'):
             self.assertIn(line, page)
@@ -201,6 +202,58 @@ class ScreenC(unittest.TestCase):
         self.assertIn("<h2>Documents could not be loaded</h2><p>We cannot say what arrived.", empty)
         self.assertNotIn("No documents yet", empty)
         self.assertIn("received documents: unavailable", empty)
+
+    def test_an_office_with_one_request_never_says_request_1_and_counts_what_to_check(self):
+        """AGE-3184 live 12-15: an office's 23 lines each read "Other, received Oct 29, 2026 · for request 1 · ...".
+
+        With the Agency page listing only that one request, no line names it and its answers have no "Request 1:";
+        with two requests every line keeps its number. A kind the reader could not name reads "Document". The folded
+        office line says how many scanned documents it has to check."""
+        build(self.project)
+        path = self.project / "run-outputs" / RUN / "outcomes" / "received-items.json"
+        doc = json.loads(path.read_text())
+        doc["items"][1]["kind"] = "other"
+        put(path, doc)
+        one = cd.render(self.model(), NOW, "alpha-pd", request_numbers={"alpha-pd": {"R-1": 1}})
+        self.assertIn("Document, received Aug 31, 2026 · scanned, not checked yet", one)
+        self.assertNotIn("for request", one)
+        self.assertNotIn("Other,", one)
+        self.assertIn("<p>1 of 2 questions answered.</p>", one)
+        self.assertIn("<p>Request 1 = R-1</p>", one.split('<details class="tech">', 1)[1])  # still mapped
+        self.assertIn("<strong>Alpha pd</strong> · 1&nbsp;document · 1&nbsp;to&nbsp;check · "
+                      "2&nbsp;possible&nbsp;findings</summary>", one)
+        two = cd.render(self.model(), NOW, "alpha-pd", request_numbers={"alpha-pd": {"R-1": 1, "R-2": 2}})
+        self.assertIn("Document, received Aug 31, 2026 · for request 1 · scanned", two)
+        self.assertIn("<p>Request 1: 1 of 2 questions answered.</p>", two)
+        beta = cd.render(self.model(), NOW, "beta-so", request_numbers={"beta-so": {"R-2": 1}})
+        self.assertIn("<strong>Beta so</strong> · 1&nbsp;document</summary>", beta)  # nothing known to check: no count
+        # A document for a request the Agency page does not list: the listed one keeps its number, in both orders.
+        for first in (True, False):
+            with self.subTest(unlisted_first=first):
+                extra = dict(doc["items"][1], item_id="i-c", request_id="R-9")
+                put(path, dict(doc, items=[doc["items"][0]] + ([extra, doc["items"][1]] if first
+                                                                else [doc["items"][1], extra])))
+                mixed = cd.render(self.model(), NOW, "alpha-pd", request_numbers={"alpha-pd": {"R-1": 1}})
+                self.assertEqual(mixed.count("· for request 1 ·"), 1)
+                self.assertIn("<p>Request 1: 1 of 2 questions answered.</p>", mixed)
+        # RETURN #2467 at c048e846: a document or an answer with no request is not the sole request's, in both orders.
+        for first in (True, False):
+            with self.subTest(no_request_first=first):
+                extra = dict(doc["items"][1], item_id="i-c", request_id=None)
+                put(path, dict(doc, items=[doc["items"][0]] + ([extra, doc["items"][1]] if first
+                                                                else [doc["items"][1], extra])))
+                mixed = cd.render(self.model(), NOW, "alpha-pd", request_numbers={"alpha-pd": {"R-1": 1}})
+                self.assertEqual(mixed.count("· for request 1 ·"), 1)
+                self.assertIn("<p>Request 1: 1 of 2 questions answered.</p>", mixed)
+        put(path, doc)
+        v = cd.view(self.model(), "alpha-pd", NOW)
+        known = v["dispositions"][0]
+        for order in ([known, dict(known, request_id=None)], [dict(known, request_id=None), known]):
+            with self.subTest(answers=[d["request_id"] for d in order]):
+                block = cd.render_agency(dict(v, dispositions=order), request_numbers={"alpha-pd": {"R-1": 1}})
+                self.assertIn("<p>Request 1: 1 of 2 questions answered.</p>", block)
+                self.assertIn("<p>A request: 1 of 2 questions answered.</p>", block)
+                self.assertEqual(block.count("· for request 1 ·"), 1)
 
     def test_task_box_never_claims_clear_from_a_missing_or_unknown_source(self):
         """Terra RETURN at 0c29f8ab: an unread list is not an empty or checked one.

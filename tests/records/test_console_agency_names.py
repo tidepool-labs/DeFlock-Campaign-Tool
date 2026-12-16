@@ -76,8 +76,8 @@ class Documents(unittest.TestCase):
             named("alpha-pd", "Alpha Police Department"), named("beta-so", "Beta County Sheriff")])))
         status, page = self.get("/documents")
         self.assertEqual(status, 200)
-        self.assertIn("<summary><strong>Alpha Police Department</strong> · 1 document", page)
-        self.assertIn("<summary><strong>Beta County Sheriff</strong> · 1 document", page)
+        self.assertIn("<summary><strong>Alpha Police Department</strong> · 1&nbsp;document", page)
+        self.assertIn("<summary><strong>Beta County Sheriff</strong> · 1&nbsp;document", page)
         self.assertNotIn("Alpha pd", visible_text(page))
         self.assertNotIn("Beta so", visible_text(page))
         self.assertEqual(banned_words(page), [])
@@ -88,11 +88,11 @@ class Documents(unittest.TestCase):
     def test_without_readable_sheets_the_page_keeps_the_old_words(self):
         status, page = self.get("/documents")  # no fact sheets in this run
         self.assertEqual(status, 200)
-        self.assertIn("<summary><strong>Alpha pd</strong> · 1 document", page)
+        self.assertIn("<summary><strong>Alpha pd</strong> · 1&nbsp;document", page)
         self.sheets.write_text("{not json")
         status, page = self.get("/documents")
         self.assertEqual(status, 200)
-        self.assertIn("<summary><strong>Alpha pd</strong> · 1 document", page)
+        self.assertIn("<summary><strong>Alpha pd</strong> · 1&nbsp;document", page)
 
 
 class Comparison(Panel):
