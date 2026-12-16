@@ -214,20 +214,25 @@ def _dates_passed(model, agency):
 BASIS_NOTE = {"INFERRED": "This is the date they gave.", "UNKNOWN": ""}
 
 
-def _event(r):
+def _when(r):
+    """The words for when an event happened: its day, "Notice date not known" or "No date"."""
+    return ("<span>Notice date not known</span>" if r.get("notice") else
+            '<time datetime="%s">%s</time>' % (r["day"].isoformat(), esc(console_layout.day(r["day"])))
+            if r["day"] else "<span>No date</span>")
+
+
+def _event(r, dated=True):
     """One event: when, what happened, and which agency and request. Its day stays in data-day for order and filters.
-    The same event said again on the same day is one row with how many times (r["times"])."""
+    The same event said again on the same day is one row with how many times (r["times"]). dated=False leaves the
+    when out, for a row listed under a heading that already says it (_days)."""
     agency = esc(_who({"agency": r["agency"], "agency_key": r["agency_key"]}))
     if isinstance(r["agency_key"], str) and r["agency_key"]:
         agency = '<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(r["agency_key"], safe="")), agency)
-    when = ("<span>Notice date not known</span>" if r.get("notice") else
-            '<time datetime="%s">%s</time>' % (r["day"].isoformat(), esc(console_layout.day(r["day"])))
-            if r["day"] else "<span>No date</span>")
     note = "" if r.get("notice") else BASIS_NOTE.get(r["basis"], "")
     times = r.get("times", 1)
     return ('<li class="event" data-day="%s" data-basis="%s">%s<span class="what">%s</span><span class="who">%s%s'
             '</span>%s</li>' % (
-                r["day"].isoformat() if r["day"] else "undated", r["basis"], when,
+                r["day"].isoformat() if r["day"] else "undated", r["basis"], _when(r) if dated else "",
                 esc(r["what"]) + (", %d times" % times if times > 1 else ""), agency,
                 " · " + esc(r["request_words"]) if r["request_words"] else "",
                 '<span class="muted">%s</span>' % esc(note) if note else ""))
@@ -248,6 +253,22 @@ def repeats(chosen):
             out.append(r)
         last = shown
     return out
+
+
+def _days(page_rows):
+    """The page's rows under one heading per day, so a day is said once (AGE-3184 live census 12-15: 25 rows each
+    said their own date, "Dec 7, 2026" seven times in a row). Rows keep their order; a heading starts whenever the
+    when-words change, so a "Notice date not known" row is never shown under a day, and undated rows sit under
+    "No date". Each row keeps its day in data-day."""
+    groups = []
+    for r in page_rows:
+        when = _when(r)
+        if groups and groups[-1][0] == when:
+            groups[-1][1].append(r)
+        else:
+            groups.append((when, [r]))
+    return "".join('<h2 class="day">%s</h2><ol class="events" role="list">%s</ol>' % (
+        when, "".join(_event(r, dated=False) for r in group)) for when, group in groups)
 
 
 def _technical(model, filters):
@@ -271,9 +292,10 @@ STYLE = """
 .filters,.passed{border:1px solid var(--line);border-radius:1rem;padding:0 1rem;background:var(--card)}
 .filters form{display:grid;gap:.6rem;padding-bottom:1rem}.filters label{display:grid;gap:.2rem}
 .filters select,.filters input{font:inherit;min-height:44px}
-.events{list-style:none;padding:0;margin:.5rem 0}.events li{display:grid;gap:.1rem;padding:.7rem 0;
+.events{list-style:none;padding:0;margin:0 0 .5rem}.events li{display:grid;gap:.1rem;padding:.7rem 0;
     border-bottom:1px solid var(--line)}
-.events time,.events li>span:first-child{font-size:.9rem;color:var(--muted)}.events .what{font-weight:650}
+.days h2.day{font-size:1rem;margin:1.2rem 0 0;padding-bottom:.3rem;border-bottom:2px solid var(--line)}
+.events .what{font-weight:650}
 .pager p{margin:.5rem 0 0}
 """
 
@@ -306,7 +328,7 @@ def render(model, filters, page_rows=(), total=0, lines=None):
     out.append('<nav class="pager" aria-label="Timeline pagination"><p role="status">%d event%s, newest first.%s</p>%s'
                '</nav>' % (total, "" if total == 1 else "s", " Page %d of %d." % (page, pages) if pages > 1 else "",
                            links))
-    out.append('<ol class="events" role="list" aria-label="Events">%s</ol>' % "".join(_event(r) for r in page_rows))
+    out.append('<section class="days" aria-label="Events">%s</section>' % _days(page_rows))
     if links:
         out.append('<nav class="pager" aria-label="Pages">%s</nav>' % links)
     out.append(_technical(model, filters))
