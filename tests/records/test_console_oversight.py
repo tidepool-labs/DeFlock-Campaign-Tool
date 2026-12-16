@@ -15,7 +15,7 @@ from campaign_tool.records import console_oversight as co
 from campaign_tool.records import public_updates as pu
 from tests.records import test_console_board as tcb
 from tests.records import test_pipeline_health as tph
-from tests.records.test_console_copy import banned_words
+from tests.records.test_console_copy import banned_words, visible_text
 
 NOW = datetime(2026, 11, 5, 12, 0, tzinfo=timezone.utc)
 T0 = int(NOW.timestamp())
@@ -306,6 +306,7 @@ class ScreenF(Base):
             page = co.render_public(m, "tok")
             self.assertIn("<h2>2 update packets wait for your signature</h2>", page)
             self.assertEqual(page.count("for your signature"), 1)
+            self.assertIn("<h2>Waiting to post: 0</h2><p>No update is waiting.</p>", page)  # box is about packets
             self.assertEqual(banned_words(page), [])
 
     def section(self, page, anchor):
@@ -337,6 +338,10 @@ class ScreenF(Base):
         page = co.render_public(m, "tok")
         self.assertIn("<h2>Nothing needs you</h2><p>No update is waiting to post.</p>", page)
         self.assertNotIn('class="task-primary"', page)
+        # Census 12-16: the box said "No update is waiting to post." and an empty "Waiting to post: 0" box below
+        # said "No update is waiting." again. With nothing for G, the box says it once.
+        self.assertNotIn("Waiting to post", page)
+        self.assertEqual(visible_text(page).count("No update is waiting"), 1)
         self.assertIn("<summary>Posted: 2</summary>", page)
         self.assertIn("Posted Nov 5, 4:00 PM.", page)  # T0 + 12 h in Pacific time, not UTC
         self.assertIn("<summary>Stopped or taken down: 1</summary>", page)

@@ -667,10 +667,15 @@ def render_public(model, token):
                 (soon if (state == "holding" and on) or _signed(row) else waiting).append(number)
     out.append(console_layout.sources_banner(["public updates"] if not ok else []))
     out.append(_public_task(pub, soon, waiting, packets, token))
+    # The box already says "No update is waiting to post." when nothing needs G (census 12-16: an empty "Waiting to
+    # post: 0" box below said "No update is waiting." again); with another box heading the empty list stays.
+    nothing = ok and not soon and not waiting and packets == []
     if ok:
         for state, anchor, title, empty, first, rows in groups:
             if state == "holding" and not rows:
                 continue  # an empty "about to post" box would only push the waiting lines down
+            if state == "proposed" and not rows and nothing:
+                continue
             if state == "holding" and not on:
                 title = "On hold"
             if state == "posted":  # the lines G reads come first; the switch, then the history, after them
