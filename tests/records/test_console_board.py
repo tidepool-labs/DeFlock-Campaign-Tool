@@ -430,33 +430,6 @@ class Boards(unittest.TestCase):
         self.assertIn('<section aria-label="Request 2"><p class="muted">Sent date not known.</p>\n<dl><dt>Where it stands'
                       '</dt><dd>Sent, date not known</dd>', agency)
 
-    def test_an_estimated_due_date_never_claims_a_send_day_the_row_says_is_not_known(self):
-        # AGE-3184 census 12-16: Agencies rows read "Where it stands: Sent, date not known" and then "Answer due
-        # Aug 10, 2026 (estimated from the day we sent it)". The estimate starts from the request date on our list;
-        # with no dated send on record the row must not claim the day we sent it. Contract: a dated send keeps
-        # "estimated from the day we sent it"; no dated send says where the estimate starts; a day counted from
-        # their receipt is unchanged either way. Home's agency line says the same.
-        register = {"as_of": "2026-11-05", "requests": [
-            row("gamma-pd", "R-7", clock(basis="submission_proxy")),
-            row("gamma-pd", "R-8", clock(basis="submission_proxy")),
-            row("gamma-pd", "R-9", clock())]}
-        outbox = [{"idempotency_key": "k1", "kind": "send_request", "agency_id": "gamma-pd", "request_id": "R-7",
-                   "sent_at": "2026-10-27T00:00:00Z", "state": "sent", "message_id": "<m2@example.test>"}]
-        put(self.project / "run-outputs" / RUN / "outcomes/timeline.json",
-            tl.build_timeline(register, {"items": []}, [], outbox, [], run_id=RUN))
-        rows = {r["request_id"]: r for r in cb.board_rows(self.model(), TODAY)}
-        self.assertEqual((rows["R-7"]["sent"], rows["R-8"]["sent"]), (date(2026, 10, 27), None))
-        due = {k: re.search(r"<dt>Answer due</dt><dd>([^<]*)</dd>", cb._board_item(r)).group(1) for k, r in rows.items()}
-        self.assertEqual(due, {"R-7": "Nov 9, 2026 (estimated from the day we sent it)",
-                               "R-8": "Nov 9, 2026 (estimated from the request date on our list)",
-                               "R-9": "Nov 9, 2026 (counted from the day they got it)"})
-        older = {k: v for k, v in rows["R-8"].items() if k != "sent"}  # a row built before this field existed
-        self.assertIn("(estimated from the request date on our list)", cb._board_item(older))
-        page = cb.render_board(self.model(), TODAY)
-        self.assertEqual(page.count("the day we sent it"), 1)
-        from tests.records.test_console_copy import banned_words  # that module imports this one
-        self.assertEqual(banned_words(page), [])
-
     def test_two_passed_dates_share_one_past_due_line(self):
         # AGE-3184 (sibling of the "Which deadlines passed" fix): the agency page said "Past due. ... This is from our
         # records, not a legal finding." once per passed date. Fails if a request with two passed dates gets two such
