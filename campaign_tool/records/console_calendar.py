@@ -487,6 +487,9 @@ def _status(e):
         if "delivery unresolved" in label:  # an earlier send may have gone out: never prompt a plain resend
             return ("Approved, but we cannot tell if it already went out. Do not send it again until someone checks "
                     "what happened.")  # our sends leave no copy in Sent mail, so never point there (mail_send)
+        if "send not tracked" in label:  # RETURN #2530: sends are not tracked here, so an earlier send is unseen
+            return ("Approved. You send it yourself. This console does not track sending, so it cannot tell if it "
+                    "already went out. Check before you send.")
         if "sending is yours" in label:
             return "Approved. You send it yourself."
         return "Only a draft. Nothing goes out without your approval."
@@ -575,6 +578,10 @@ def _agenda_item(e, numbers, heading_says_kind=False):
     parts = [_who(e)] + ([] if heading_says_kind else [PLAIN_KINDS[e["kind"]]]) + (
         ["request %d" % number] if number else [])
     status = _status(e)
+    if e["kind"] == "meeting" and "(stale source)" in (e["label"] or ""):
+        # RETURN #2530: the old Details label was the only place a stale meeting list showed; say it on the row, in
+        # Home's words and order (console_home adds the same sentence before _status there).
+        status = "The meeting list may be out of date. " + status
     lines = _why(e) + (["Request reference %s." % e["request"]] if e["request"] else [])
     return ('<li%s><span class="when">%s</span><span>%s</span>%s%s</li>' % (
                 ' class="late"' if e["kind"] == "overdue" else "", esc(_short(e["date"])), esc(" · ".join(parts)),

@@ -521,7 +521,10 @@ class Calendar(unittest.TestCase):
         self.assertNotIn("awaiting your approval (Home)", html)  # the engine's note: the lines below say it in words
         self.assertNotIn("approved; sending is yours", html)
         self.assertIn("<span>Waiting for your approval.</span>", html)
-        self.assertIn("<span>Approved. You send it yourself.</span>", html)
+        # RETURN #2530: sends are not tracked in this setup, so the approved one says an earlier send cannot be seen.
+        self.assertIn("<span>Approved. You send it yourself. This console does not track sending, so it cannot tell "
+                      "if it already went out. Check before you send.</span>", html)
+        self.assertNotIn("<span>Approved. You send it yourself.</span>", html)
         self.assertEqual(banned_words(html), [])
         self.assertEqual(ics.count("BEGIN:VEVENT"), 2)
         self.assertIn("DTSTART;VALUE=DATE:20261112", ics)
@@ -555,18 +558,25 @@ class Calendar(unittest.TestCase):
     def test_unresolved_delivery_is_said_not_a_plain_send_prompt(self):
         # AGE-3184 self-review: an approved follow-up whose earlier send is unknown or mid-attempt must not read as
         # "You send it yourself"; the planner's do-not-retry warning has to be visible, not only in Details.
+        # RETURN #2530: sends not tracked at all is the same doubt, said on the row; a tracked send with no earlier
+        # attempt keeps the plain prompt.
         q = self.engine_row("approved")
-        for state, unresolved in (("unknown", True), ("attempt", True), ("failed", False)):
-            with self.subTest(state=state):
+        untracked = ("Approved. You send it yourself. This console does not track sending, so it cannot tell if it "
+                     "already went out. Check before you send.")
+        for state, unresolved, configured in (("unknown", True, True), ("attempt", True, True),
+                                              ("failed", False, True), ("failed", False, False)):
+            with self.subTest(state=state, configured=configured):
                 model = stub(register([]), [q])
-                model["sends"] = {"state": "ok", "configured": True,
+                model["sends"] = {"state": "ok", "configured": configured,
                                   "rows": [{"queue_id": q["id"], "revision": 2, "state": state}]}
                 shown = visible_text(cc.render(model, TODAY, TODAY.replace(day=1)))
                 warning = ("Approved, but we cannot tell if it already went out. Do not send it again until someone "
                            "checks what happened.")
                 self.assertEqual(warning in shown, unresolved)
                 self.assertNotIn("sent mail", shown.lower())  # our sends leave no copy there: never point at it
+                self.assertEqual(untracked in shown, not configured)
                 self.assertEqual("Approved. You send it yourself." in shown, not unresolved)
+                self.assertEqual("Approved. You send it yourself. This console" in shown, not configured)
 
     def test_next_date_button_opens_the_named_entry_only(self):
         # AGE-3184 self-review: the box names the next date; its button must open that entry's agency, never a later
@@ -669,6 +679,13 @@ class Calendar(unittest.TestCase):
         self.assertIn("2 meetings have no date, so they are not on this calendar. Check the official agenda.", shown)
         self.assertEqual(cc.to_ics(items, NOW).count("BEGIN:VEVENT"), 1)
         self.assertEqual(len(cc.entries(model, TODAY, since=date(2026, 11, 1))), 2)
+        # RETURN #2530: a stale meeting says so on its row (not only in a Details label); a fresh one does not.
+        stale_row = cc.render(model, TODAY, TODAY.replace(day=1)).split("<h2>Dates</h2>", 1)[1]
+        self.assertIn("The meeting list may be out of date. Check the official agenda.", visible_text(stale_row))
+        _, fresh = self.meetings_model([self.meeting()])
+        fresh_row = visible_text(cc.render(fresh, TODAY, TODAY.replace(day=1)).split("<h2>Dates</h2>", 1)[1])
+        self.assertIn("Check the official agenda.", fresh_row)
+        self.assertNotIn("out of date", fresh_row)
 
     def test_meetings_absent_unreadable_bounded_and_independent(self):
         self.model([])
