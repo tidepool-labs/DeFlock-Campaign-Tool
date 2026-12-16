@@ -371,17 +371,19 @@ class TimelinePage(Base):
             ("2026-12-09", arrived + ", 3 times", "ALPHA-PD"),
             ("2026-12-08", "Phone call: x", "ALPHA-PD"), ("2026-12-08", "Phone call: y", "ALPHA-PD"),
             ("2026-12-08", "Phone call: x", "ALPHA-PD"), ("2026-12-08", "Phone call: z, 2 times", "ALPHA-PD")])
-        self.assertIn('<p role="status">16 events, newest first.</p>', body)  # every event still counted
+        self.assertIn('<p role="status">16 events.</p>', body)  # every event still counted
+        # AGE-3184 census 12-16: "newest first" was said by the purpose line and again by the count. Said once.
+        self.assertEqual(unescape(re.sub(r"<[^>]+>", " ", body.split("</head>", 1)[-1])).count("newest first"), 1)
         self.assertEqual(banned_words(body), [])
         rows, body = self.rows(get, "/timeline?kind=received&agency=alpha-pd")
         self.assertEqual(len(rows), 3)
-        self.assertIn('<p role="status">9 events, newest first.</p>', body)
+        self.assertIn('<p role="status">9 events.</p>', body)
         # Paging counts rows, not events: 250 same arrivals are one row on one page; there is no page 2.
         write(self.project, [request(ALPHA, "R-1", [event("received", "2026-12-10", source="received_item")] * 250)])
         rows, body = self.rows(get, "/timeline")
         self.assertEqual(len(rows), 1)
         self.assertIn(arrived + ", 250 times</span>", rows[0])
-        self.assertIn('<p role="status">250 events, newest first.</p>', body)
+        self.assertIn('<p role="status">250 events.</p>', body)
         self.assertNotIn("Next page", body)
         self.assertEqual(get("/timeline?page=2")[0], 400)
 
@@ -403,7 +405,7 @@ class TimelinePage(Base):
                                 ("2026-12-10", arrived_words, theirs)]  # the other request stays apart
                          + [("undated", arrived_words, theirs)] * 2)
         self.assertEqual(body.count(" times</span>"), 1)
-        self.assertIn('<p role="status">5 events, newest first.</p>', body)
+        self.assertIn('<p role="status">5 events.</p>', body)
         # With numbers known, the two requests read differently and still stay apart; undated stay apart.
         rows, body = self.rows(get, "/timeline")
         self.assertEqual(len(rows), 4)
