@@ -98,7 +98,7 @@ def _load_health(project, target_dir, now):
     if target_dir is None:
         return _unavailable("health_not_configured")
     try:
-        report = pipeline_health.assess(runtime_dir=str(target_dir.parent), target=target_dir.name,
+        report = pipeline_health.assess(runtime_dir=str(target_dir.parent), target=target_dir.name, console_daily_poll=True,
                                         records_root=Path(project) / "processing-v1", now=now)
         return {"state": "ok", "line": pipeline_health.status_line(report), "report": report}
     except (pipeline_health.HealthError, OSError, ValueError, KeyError, TypeError):

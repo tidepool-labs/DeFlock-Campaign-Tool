@@ -92,7 +92,7 @@ Check the last inbox time alongside the count and investigate stale or missing c
 | --- | --- | --- |
 | `arrival_not_consumed` | stop | A mail or drop-folder arrival stamp has waited over 30 min: is a run being started on arrival (`records arrival`)? |
 | `arrival_unreadable` | unknown | The `arrival/` state is malformed or unsafe: inspect it; do not delete stamps. |
-| `mail_poll_stale` | warn over 6 h, stop over 24 h | `mail-poll/state.json` has not advanced: check the poll job and mailbox login. |
+| `mail_poll_stale` | daily service and console warn over 26 h, stop over 50 h. Standalone defaults are 6/24 h. | Check the last successful mailbox check in `mail-poll/state.json`. This check is independent of each message’s one-hour filing deadline. |
 | `mail_poll_never`, `mail_poll_unreadable`, `mail_poll_not_configured` | unknown | No poll state to judge (or no `--mail-store` given). |
 | `agency_mail_waiting` | warn | Open Timeline and check unmatched agency mail. The alert records the exact time the oldest item will reach one hour. |
 | `agency_mail_overdue` | stop | At least one delivery has no dated entry on its request or verified office history after 60 minutes. Check the original, request and sender before filing. |

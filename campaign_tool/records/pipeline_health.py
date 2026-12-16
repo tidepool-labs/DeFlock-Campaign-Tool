@@ -21,7 +21,7 @@ import re
 import stat
 import sys
 import tempfile
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -149,12 +149,56 @@ def _mail_poll(mail_store, now, limits):
             updated = updated.replace(tzinfo=timezone.utc)
     except (ValueError, KeyError, OSError):
         return _check("mail_poll", "unknown", "mail_poll_unreadable")
+    return _poll_age(updated, now, limits)
+
+
+def _poll_age(updated, now, limits):
     age = now - updated
     if age > timedelta(hours=limits["mail_poll_stop_hours"]):
         return _check("mail_poll", "stop", "mail_poll_stale", updated)
     if age > timedelta(hours=limits["mail_poll_warn_hours"]):
         return _check("mail_poll", "warn", "mail_poll_stale", updated)
     return _check("mail_poll", "ok", "mail_poll_recent", updated)
+
+
+def _daily_poll(runtime_dir, now):
+    """Read only the time written by mail_arrival.write_state. Use the daily health unit's limits."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        with ExitStack() as stack:
+            root = os.open(runtime_dir, flags | os.O_DIRECTORY)
+            stack.callback(os.close, root)
+            try:
+                folder = os.open("mail-poll", flags | os.O_DIRECTORY, dir_fd=root)
+            except FileNotFoundError:
+                return _check("mail_poll", "unknown", "mail_poll_not_configured")
+            stack.callback(os.close, folder)
+            for directory in (root, folder):
+                info = os.fstat(directory)
+                if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                    raise ValueError
+            try:
+                fd = os.open("state.json", flags | os.O_NONBLOCK, dir_fd=folder)
+            except FileNotFoundError:
+                return _check("mail_poll", "unknown", "mail_poll_never")
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 512
+                    or info.st_uid != os.getuid() or info.st_mode & 0o077):
+                raise ValueError
+            raw = os.read(fd, 513)
+            if len(raw) != info.st_size:
+                raise ValueError
+            # Require exactly one property, including in the presence of duplicate JSON keys.
+            pairs = json.loads(raw, object_pairs_hook=tuple)
+            if not isinstance(pairs, tuple) or len(pairs) != 1 or pairs[0][0] != "updated_at":
+                raise ValueError
+            updated = datetime.fromisoformat(pairs[0][1])
+            if updated.utcoffset() != timedelta(0) or updated > now:
+                raise ValueError
+    except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+        return _check("mail_poll", "unknown", "mail_poll_unreadable")
+    return _poll_age(updated, now, dict(mail_poll_warn_hours=26, mail_poll_stop_hours=50))
 
 
 def _valid_report(data):
@@ -522,7 +566,7 @@ def _disk(runtime_dir, records_root, limits):
 
 def assess(*, runtime_dir, target, records_root, mail_store=None, now=None, limits=LIMITS,
            spec=None, analysis_root=None, console_export_root=None, schedule_snapshot_path=None,
-           pinned_export_run_id=None, check_disk=True):
+           pinned_export_run_id=None, check_disk=True, console_daily_poll=False):
     """Read-only health report; unknown is never reported as ok."""
     spec = spec or schedule.configured()
     now = (now or datetime.now(timezone.utc))
@@ -532,7 +576,8 @@ def assess(*, runtime_dir, target, records_root, mail_store=None, now=None, limi
     target_dir = _target_dir(runtime_dir, target)
     backlog, waiting, age = _arrival_backlog(runtime_dir, now, limits)
     last_run, latest = _last_run(target_dir, now, limits, spec)
-    checks = [backlog, _mail_poll(mail_store, now, limits), last_run, _run_failures(target_dir, latest, limits, now),
+    poll = _daily_poll(runtime_dir, now) if console_daily_poll else _mail_poll(mail_store, now, limits)
+    checks = [backlog, poll, last_run, _run_failures(target_dir, latest, limits, now),
               _outputs(target_dir, limits, now), _notify(target_dir, limits, now), _schedule(records_root, now, spec, schedule_snapshot_path, latest), _analysis(analysis_root, now, limits),
               _console_export(console_export_root, latest, now, limits, pinned_run_id=pinned_export_run_id),
               _release_links(records_root, latest, now, console_export_root)]
