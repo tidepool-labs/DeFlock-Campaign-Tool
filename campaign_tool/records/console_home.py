@@ -416,10 +416,12 @@ def _event_words(event, today):
 
 def _latest_words(events, today, limit=3):
     """The latest events as one line. The same thing on the same day is said once with how many times
-    ("Dec 8: Something arrived from them, 3 times"), so three identical entries do not fill the line."""
+    ("Dec 8: Something arrived from them, 3 times"), so three identical entries do not fill the line. An event whose
+    date is missing or cannot be read never joins: "Date not known" is not a known same day (RETURN #2466)."""
     runs = []
-    for words in (_event_words(e, today) for e in events):
-        if runs and runs[-1][0] == words:
+    for event in events:
+        words = _event_words(event, today)
+        if runs and runs[-1][0] == words and cb._day(event.get("date")) is not None:
             runs[-1][1] += 1
         else:
             runs.append([words, 1])

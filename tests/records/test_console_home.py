@@ -865,6 +865,26 @@ class Waiting(unittest.TestCase):
         self.assertNotIn('Next:', line)
         self.assertEqual(banned_words(line), [])
 
+    def test_latest_events_whose_date_cannot_be_read_never_join(self):
+        # RETURN #2466 (sibling of the Agency page): "bad-one" and "bad-two" both read "Date not known" and joined.
+        for dates in (('bad-one', 'bad-two'), ('bad-one', 'bad-one'), (None, None), ('2026-13-40', None)):
+            with self.subTest(dates=dates):
+                events = [{'type': 'received', 'date': d} for d in dates]
+                line = home._latest_words(events, NOW.date())
+                self.assertNotIn('times', line)
+                self.assertEqual(line.count('Date not known: Something arrived from them'), 2)
+        same = [{'type': 'received', 'date': '2026-11-03'}] * 2
+        self.assertIn('Nov 3: Something arrived from them, 2 times', home._latest_words(same, NOW.date()))
+        # Through Home's own render, with a real day next to an unreadable one, in both orders: never joined.
+        good, bad = {'type': 'received', 'date': '2026-11-03'}, {'type': 'received', 'date': 'bad-one'}
+        for events in ([good, bad, dict(bad, date='bad-two')], [bad, dict(bad, date='bad-two'), good]):
+            with self.subTest(events=[e['date'] for e in events]):
+                model, _ = self.page([self.request('a', events=events, due=None)])
+                line = home.render_progress(model, NOW.date()).split('<section id="next">')[0]
+                self.assertNotIn('times', line)
+                self.assertEqual(line.count('Date not known: Something arrived from them'), 2)
+                self.assertEqual(line.count('Nov 3: Something arrived from them'), 1)
+
     def test_next_steps_use_the_agencies_page_words_never_codes(self):
         rows = [self.request('a', next_action={'owner': 'G', 'action': 'send the approved correspondence-draft draft '
                                                                          'yourself (sending stays with you)'}),
