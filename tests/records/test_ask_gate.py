@@ -1559,6 +1559,29 @@ class CurrentSource(Apply):
         self.assertEqual(held.count("<h2>Changes needed</h2>"), 1)
         self.assertEqual(self.lines(), [])
 
+    def test_who_it_goes_to_follows_a_ready_letter_and_stays_after_the_history_otherwise(self):
+        # AGE-3184 one journey (census 12-16): who it goes to sits in the letter's column, right after the check, for a
+        # letter ready to approve, so the button (test_review_click_hosted) is not past the office's history. The
+        # believable bug: a held letter, or a letter without its history beside it, loses To/Subject or shows it
+        # twice. Contract: on the page once in every case; before the history only for the ready letter.
+        ready = self.get("/review?id=" + self.pending_id)
+        self.assertEqual(ready.count("<p>To: "), 1)
+        self.assertLess(ready.index("<h2>Ready for your review</h2>"), ready.index("<p>To: "))
+        self.assertLess(ready.index("<p>To: "), ready.index('id="office-history"'))
+        with mock.patch.object(console_snapshot.SnapshotSource, "ask_history", return_value=None), \
+                mock.patch.object(console_snapshot.LiveSource, "ask_history", return_value=None):
+            bare = self.get("/review?id=" + self.pending_id)
+        self.assertNotIn('class="ask-pair"', bare)
+        self.assertEqual(bare.count("<p>To: "), 1)
+        self.source.make_receipt("FIX")
+        self.source.file()
+        self._refresh()
+        held = self.get("/review?id=" + self.pending_id)
+        self.assertEqual(held.count("<p>To: "), 1)
+        self.assertLess(held.index('id="office-history"'), held.index("<p>To: "))
+        self.assertNotIn("Approve this letter</button>", held)
+        self.assertEqual(self.lines(), [])
+
     def test_a_held_letter_shows_its_text_once_with_other_actions_closed(self):
         # AGE-3184 census 12-16: a held letter opened "Review notes and other actions", so its page showed the whole
         # letter a second time in the editor, plus sources, changes and Turn down (2,773 words before G opened
