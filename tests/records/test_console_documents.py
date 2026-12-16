@@ -108,6 +108,54 @@ class ScreenC(unittest.TestCase):
         self.assertEqual((link["host"], link["status"], link["fetched"]), ("files.example.test", "expired", False))
         self.assertEqual([l["host"] for l in cd.view(m, None, NOW)["release_links"]], ["other.example.test"])
 
+    def test_same_download_link_said_once_with_count(self):
+        """AGE-3184 live census 12-15: one office listed the same site 32 times under Download links. Links that read
+        the same are said once with their count; a different end date for the same site stays its own line."""
+        build(self.project)
+        path = self.project / "run-outputs" / RUN / "outcomes" / "release-links.json"
+        doc = json.loads(path.read_text())
+        first = doc["links"][0]
+        doc["links"][1:1] = [dict(first, link_id=c * 64) for c in "NP"] + [
+            dict(first, link_id="Q" * 64, expiry=None, expiry_state="none_stated")]
+        put(path, doc)
+        page = cd.render(self.model(), NOW)
+        alpha = page.split("Download links they sent")[1].split("</ul>")[0]
+        self.assertEqual(alpha.count("<li>"), 2)
+        self.assertIn("<li>files.example.test · 3 links · expired</li>", alpha)
+        self.assertIn("<li>files.example.test · no end date given</li>", alpha)
+        self.assertLess(alpha.index("expired"), alpha.index("no end date"))  # first-seen order kept
+        self.assertIn("<li>other.example.test · no end date given</li>", page)  # a single link has no count
+        tech = page.split("<h3>Release links (listed, not fetched)</h3>")[1].split("</table>")[0]
+        self.assertEqual(tech.count("<td>files.example.test</td>"), 4)  # Technical details keeps every link
+        # The other order: the no-end-date link seen first comes first, and the count follows the expired ones.
+        doc["links"].insert(0, doc["links"].pop(3))
+        put(path, doc)
+        alpha = cd.render(self.model(), NOW).split("Download links they sent")[1].split("</ul>")[0]
+        self.assertLess(alpha.index("no end date"), alpha.index("· 3 links · expired"))
+
+    def test_malformed_link_host_keeps_the_page(self):
+        """Review RETURN on #2457: a host that is a nonempty list or object passes the shape check; counting the
+        lines must not make it a dict key (unhashable) and break the whole page. It reads as an unnamed site and
+        every other source still shows."""
+        build(self.project)
+        path = self.project / "run-outputs" / RUN / "outcomes" / "release-links.json"
+        doc = json.loads(path.read_text())
+        first = doc["links"][0]
+        doc["links"][1:1] = [dict(first, link_id="N" * 64, host=["files.example.test"]),
+                             dict(first, link_id="P" * 64, host={"name": "x"})]
+        put(path, doc)
+        page = cd.render(self.model(), NOW)
+        alpha = page.split("Download links they sent")[1].split("</ul>")[0]
+        self.assertIn("<li>files.example.test · expired</li>", alpha)
+        self.assertIn("<li>A download site · 2 links · expired</li>", alpha)
+        self.assertIn("<li>other.example.test · no end date given</li>", page)  # the other link source still shows
+        self.assertIn("What they answered", page)  # and so do the other sources
+        # The other order: the malformed hosts seen first come first; the valid site keeps its own line.
+        doc["links"][0:0] = [doc["links"].pop(1), doc["links"].pop(1)]
+        put(path, doc)
+        alpha = cd.render(self.model(), NOW).split("Download links they sent")[1].split("</ul>")[0]
+        self.assertLess(alpha.index("A download site · 2 links"), alpha.index("files.example.test · expired"))
+
     def test_html_label_escaping_and_no_fetch_wording(self):
         build(self.project)
         page = cd.render(self.model(), NOW)
