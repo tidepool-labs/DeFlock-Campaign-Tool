@@ -772,7 +772,7 @@ def _event_line(e, docs_href):
     elif kind == "received_item":
         where = 'their <a href="%s">documents</a>' % esc(docs_href)
     elif kind == "manual":
-        where = "added by hand by %s" % esc(source.get("actor") or "someone")
+        where = "added by hand by %s" % esc(console_layout.person(source.get("actor")) or "someone")
     elif kind == "approval_journal":
         where = "the draft list"
     elif kind == "register":

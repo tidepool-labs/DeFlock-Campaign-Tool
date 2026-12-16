@@ -222,6 +222,18 @@ class ReviewTests(ServerCase):
                          ["When it was changed"])
         self.assertNotIn("<strong>Added:</strong>", section)
 
+    def test_a_console_sign_in_reads_as_the_address(self):
+        # AGE-3184 live census 12-15: "Last change by records@... via Access" showed the sign-in service's name to G.
+        # A change made with a console sign-in reads as the address alone, in the open line and the change list;
+        # the stored actor keeps the label (Technical details).
+        self.draft_row = self.draft(2, body="Hello\nold line\n")
+        aq.edit(self.project, self.draft_row["id"], ap.access_actor("owner@example.invalid"), "Hello\nnew line\n")
+        section = self.get()[2].split("<h2>Changes to this draft</h2>", 1)[1].split("<h2>", 1)[0]
+        opened = re.sub(r"<details.*?</details>", "", section, flags=re.S)
+        self.assertIn("Last change by owner@example.invalid on ", opened)
+        self.assertIn(", by owner@example.invalid</li>", section)
+        self.assertNotIn("via Access", re.sub(r'<details class="tech">.*?</details>', "", section, flags=re.S))
+
     def test_a_change_too_long_to_list_never_reads_as_the_whole_change(self):
         # Terra RETURN on #2408: the comparison is cut after 400 lines. Replacing 500 lines with 500 others cuts it
         # inside the removals, so counting the listed lines would say "lines removed" with nothing added. Contract:
