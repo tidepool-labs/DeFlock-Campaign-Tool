@@ -466,7 +466,10 @@ def _reference_box(*references):
     return _tech("Technical details", "<p>Request reference %s</p>" % esc(" / ".join(refs))) if refs else ""
 
 
-def _board_item(row):
+def _board_item(row, number=None):
+    """number: the request's number on its agency's page, when the agency has more than one request (AGE-3184
+    census 12-15 22:00: two rows both read "Morro Bay Police Department · Waiting for the team", with nothing to
+    tell them apart; the agency page names them "request 1" and "request 2")."""
     fields = [("Where it stands", esc(_stage_words(row))),
               ("Next step", esc(plain_step(row["next_action"], row["owner"]))),
               ("Answer due", esc(_due(row)))]
@@ -485,7 +488,7 @@ def _board_item(row):
     shown = "" if sent == "Sent date not known" else esc(sent) + " · "
     return ('<details><summary>%s<span>%s%s</span></summary><section aria-label="%s, request %s">'
             '<dl>%s</dl><p><a href="%s">Open %s</a></p>%s</section></details>' % (
-                esc(_name(row)), shown, _status(row),
+                esc(_name(row)) + (" · request %d" % number if number else ""), shown, _status(row),
                 esc(_name(row)), esc(sent[0].lower() + sent[1:]),
                 "".join("<dt>%s</dt><dd>%s</dd>" % (label, value) for label, value in fields),
                 esc(_agency_href(row)), esc(_name(row)), _reference_box(row.get("request_id"), row.get("ledger_request_id"))))
@@ -579,8 +582,11 @@ def render_board(model, today, which="all"):
         if not shown:
             out.append("<p>No requests to show here.</p>")
         else:
+            from .console_calendar import _request_numbers  # imported here: console_calendar imports this module
+            numbers = _request_numbers(model)
             out.append('<section class="task-list requests"><h2>Requests</h2>')
-            out.extend(_board_item(r) for r in shown)
+            out.extend(_board_item(r, numbers.get((r["agency_key"], r["request_id"]))
+                                   or numbers.get((r["agency_key"], r["ledger_request_id"]))) for r in shown)
             out.append("</section>")
     out.append(console_layout.run_details("<p>Run %s. %s Nothing is fetched, sent or published.</p><p>%s</p>%s%s" % (
         esc(model["run_id"]), esc(LABEL), esc(_legend(model)), "".join(_campaign_note(model)),
@@ -1075,7 +1081,7 @@ def _agency_sections(model, agency):
             if words.get("page") is not None:
                 quote += " (page %s)" % words["page"]
             reply = {"drafted": "Draft ready", "approved": "Approved", "sent": "Sent",
-                     "rejected": "Rejected"}.get(r["reply"], "Not drafted")
+                     "rejected": "Turned down"}.get(r["reply"], "Not drafted")  # the button G pressed (AGE-3184)
             reply = esc(reply)
             if r["reply"] == "drafted" and r.get("queue_id"):
                 reply += ' - <a href="/review?id=%s">Review</a>' % esc(urllib.parse.quote(r["queue_id"], safe=""))

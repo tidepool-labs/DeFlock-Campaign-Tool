@@ -149,7 +149,11 @@ class ListAndPage(OcrBase):
         self.assertEqual(banned_words(listing), [])
         self.assertIn("<h1>Check scanned pages</h1>", listing)
         self.assertIn('<a href="/ocr-review" aria-current="page">Check scanned pages</a>', listing)
-        self.assertIn("<h2>2 pages to check</h2><p>2 awaiting confirmation, 0 confirmed, 0 rejected.</p>", listing)
+        # AGE-3184 census 12-15: the box said "957 pages to check" over "957 awaiting confirmation, 88 confirmed, 0
+        # rejected.". The heading gives the count; nothing decided yet adds no line and no zero counts.
+        self.assertIn('<h2>2 pages to check</h2><a class="task-primary"', listing)
+        self.assertNotIn("awaiting", listing)
+        self.assertNotIn(" 0 ", visible_text(listing.split('class="task"', 1)[1].split("</section>", 1)[0]))
         self.assertEqual(listing.count('class="task-primary"'), 1)
         listed = listing.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0]
         for hidden in (self.sha_a[:12], "item-alpha", "item-bravo"):  # the page id stays in the link target only
@@ -237,7 +241,7 @@ class ListAndPage(OcrBase):
         self.assertEqual({r["id"]: (r["state"], r["bucket"]) for r in model["rows"]},
                          {self.id_a: ("pending", "spot_check"), self.id_b: ("pending", "hold")})
         listing = self.get("/ocr-review")
-        self.assertIn("2 awaiting confirmation, 0 confirmed, 0 rejected", listing)
+        self.assertIn("<h2>2 pages to check</h2>", listing)
         for text in ("item-alpha, page 1", "item-bravo, page 1", "91", "not recorded", '/ocr-review?id=' + self.id_a):
             self.assertIn(text, listing)
         self.assertNotIn("Alpha scan text", listing)  # the list names pages; the text is on the page itself
@@ -271,7 +275,8 @@ class ListAndPage(OcrBase):
         self.server = server
         before = tree_state(self.live)
         page = self.get("/ocr-review")
-        self.assertIn("2 awaiting confirmation", page)
+        self.assertIn("<h2>Read-only copy</h2><p>2 pages waiting to be checked. Pages can be confirmed or rejected "
+                      "only on the console that saves your decisions.</p>", page)
         self.assertNotIn("<form", self.get("/ocr-review?id=" + self.id_a))
         self.assertEqual(tree_state(self.live), before)
 
@@ -331,7 +336,7 @@ class ListAndPage(OcrBase):
         self.assertEqual(self.order(listing), [uncited, cited])
         self.assertEqual(listing.count(UNKNOWN_ORDER), 1)
         self.assertNotIn("our research uses it", listing)  # unknown is never shown as a count, zero included
-        self.assertIn("2 awaiting confirmation", listing)
+        self.assertIn("<h2>2 pages to check</h2>", listing)
         page = self.get("/ocr-review?id=" + cited)
         self.assertIn("We could not tell whether our research uses this page.", page)
         self.assertNotIn("does not use this page", page)
@@ -423,7 +428,7 @@ class Decisions(OcrBase):
         self.make_export(RUN2)
         self.assertEqual(self.model()["counts"], {"pending": 1, "confirmed": 1, "rejected": 0})
         listing = self.get("/ocr-review")
-        self.assertIn("1 awaiting confirmation, 1 confirmed, 0 rejected", listing)
+        self.assertIn("<h2>1 page to check</h2><p>Already checked: 1 confirmed.</p>", listing)
         shown = self.get("/ocr-review?id=" + self.id_a)
         self.assertIn("Confirmed", shown)
         self.assertNotIn("Alpha scan text", shown)  # decided pages no longer carry their text
@@ -444,6 +449,7 @@ class Decisions(OcrBase):
         self.assertEqual((state, body, code), ("could_not_be_read", None, "TEXT_NOT_READY"))  # still not ready, no text exported
         self.make_export(RUN2)
         self.assertIn("Rejected; its text is not used", self.get("/ocr-review"))
+        self.assertIn("<h2>1 page to check</h2><p>Already checked: 1 rejected.</p>", self.get("/ocr-review"))
 
     def test_a_decision_on_one_page_leaves_the_other_waiting(self):
         self.make_export()
@@ -579,8 +585,7 @@ class WaitingCap(OcrBase):
             self.assertEqual(self.post("reject", first)[:2], (303, "/ocr-review"))
             listing = self.get("/ocr-review")
             self.assertIn("<h2>Nothing to check until the next records update</h2><p>1 more page is waiting. It shows "
-                          "here after the next records update. 1 choice saved but not used yet. "
-                          "2 awaiting confirmation, 0 confirmed, 0 rejected.</p>", listing)
+                          "here after the next records update. 1 choice saved but not used yet.</p>", listing)
             self.assertNotIn("<h2>Nothing to check</h2>", listing)
             self.assertNotIn('class="task-primary"', listing)
             self.assertEqual(banned_words(listing), [])
@@ -721,7 +726,7 @@ class PhoneWidth(OcrBase):
     def test_list_page_confirm_and_reject_work_by_touch_at_390_px(self):
         self.phone.open(self.base + "/ocr-review")
         self.fits("list")
-        self.assertIn("2 awaiting confirmation", self.phone.text())
+        self.assertIn("2 pages to check", self.phone.text())
         self.phone.tap(link_to("/ocr-review?id=" + self.id_a), settle=True)
         self.assertEqual(self.phone.js("location.pathname + location.search"), "/ocr-review?id=" + self.id_a)
         self.assertIn("Alpha scan text: 12 cameras", self.phone.text())

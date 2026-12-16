@@ -29,10 +29,16 @@ PURPOSE = "Whether the jobs that run on their own are working. Nothing here star
 TIMER_PROBLEM = {"failed": "failed last time", "skipped": "was skipped last time because another run was still going",
                  "disabled": "is turned off, so it will not run on its own", "never": "has not run yet",
                  "not_installed": "is not set up", "unknown": "could not be confirmed as working"}
+# AGE-3184 (12-15 census): when several jobs share one problem, one line names them all, led by these words (the page
+# listed 17 "<job> could not be confirmed as working." lines in a row). One job alone keeps its own sentence.
+TIMER_GROUP = {"failed": "Failed last time", "skipped": "Skipped last time because another run was still going",
+               "disabled": "Turned off, so they will not run on their own", "never": "Not run yet",
+               "unknown": "Could not be confirmed as working"}
 SERVICE_STATE = {"RUNNING": "Running", "FAILED": "Stopped with an error", "NOT INSTALLED": "Not set up",
                  "UNKNOWN": "Not known", "INACTIVE": "Not running"}
 SERVICE_PROBLEM = {"FAILED": "stopped with an error", "NOT INSTALLED": "is not set up",
                    "UNKNOWN": "could not be checked"}
+SERVICE_GROUP = {"FAILED": "Stopped with an error", "UNKNOWN": "Could not be checked", "STOPPED": "Not running"}
 REPORT_PROBLEM = {"run_report_not_configured": "This console is not set up to read the last update's report.",
                   "run_report_missing_invalid_or_future": "The last update's report could not be read, so what it did "
                                                           "is not known."}
@@ -191,6 +197,26 @@ def _service_problem(row):
     return None
 
 
+def _service_kind(row):
+    """Which shared line a service's problem joins (SERVICE_GROUP), or None: running, idle update job, or not set up
+    (that has its own "Not set up" sentence)."""
+    if row["state"] == "NOT INSTALLED" or _service_problem(row) is None:
+        return None
+    return row["state"] if row["state"] in ("UNKNOWN", "FAILED") else "STOPPED"
+
+
+def _grouped(rows, kind, single, lead):
+    """One sentence per problem kind, in the order first seen: a kind one row has keeps that row's own sentence;
+    a kind several rows share is one "<lead>: A, B and C." line."""
+    groups = {}
+    for row in rows:
+        key = kind(row)
+        if key is not None:
+            groups.setdefault(key, []).append(row)
+    return [single(group[0]) if len(group) == 1 else "%s: %s." % (lead[key], _and([jobs.name(r["unit"]) for r in group]))
+            for key, group in groups.items()]
+
+
 def _alarm(check, reason, state):
     text = ALARMS.get(reason) or ("A health check about %s %s." % (
         console_layout.words(check).lower(), "stopped the system" if state == "stop" else "raised a warning"))
@@ -204,8 +230,9 @@ def _and(names):
 def problems(model):
     """Each thing that is not working, one plain sentence each, in the order the old table listed them. Jobs and
     services that are not set up share one "Not set up: ..." sentence after the other job problems (the live page gave
-    each of 10 its own line); a warning that the same step's "waiting for you" line already explains is said once, by
-    that line."""
+    each of 10 its own line); jobs or services that share any other problem share one line too (12-15: 17 jobs each
+    "could not be confirmed as working"); a warning that the same step's "waiting for you" line already explains is said
+    once, by that line."""
     rep, alarm = model["report"], model["alarms"]
     data = rep["data"]
     out = []
@@ -215,10 +242,9 @@ def problems(model):
         out.append("No update has finished in the last %d hours." % STALE_HOURS)
     missing = [jobs.name(r["unit"]) for r in model["timers"] if r["state"] == "not_installed"]
     missing += [jobs.name(r["unit"]) for r in model["services"] if r["state"] == "NOT INSTALLED"]
-    out += ["%s %s." % (jobs.name(r["unit"]), TIMER_PROBLEM[r["state"]]) for r in model["timers"]
-            if r["state"] not in ("ok", "not_installed")]
-    out += [text for text in map(_service_problem, (r for r in model["services"] if r["state"] != "NOT INSTALLED"))
-            if text]
+    out += _grouped(model["timers"], lambda r: r["state"] if r["state"] not in ("ok", "not_installed") else None,
+                    lambda r: "%s %s." % (jobs.name(r["unit"]), TIMER_PROBLEM[r["state"]]), TIMER_GROUP)
+    out += _grouped(model["services"], _service_kind, _service_problem, SERVICE_GROUP)
     if missing:
         out.append("%s is not set up." % missing[0] if len(missing) == 1 else "Not set up: %s." % _and(missing))
     if data:

@@ -69,14 +69,20 @@ class NotWorking(unittest.TestCase):
         self.assertIn("<p>Everything runs for real.</p>", nw.render(self.load([row("1", "LIVE", None)])))
         self.assertEqual(nw.load(None), {"state": "unavailable", "code": "golive_not_configured"})
         self.assertEqual(nw.load("/runtime/target/other.json")["state"], "unavailable")
-        self.assertIn("Not working yet: unknown. Progress is not recorded on this console.", nw.render(nw.load(None)))
+        # AGE-3184: one plain sentence under the heading; the heading is not repeated as a "Not working yet: unknown." label.
+        html = nw.render(nw.load(None))
+        self.assertIn('<p role="status">We cannot tell which steps are not working yet. This console does not record '
+                      'their progress.</p>', html)
+        self.assertEqual(html.count("Not working yet"), 1)
+        self.assertNotIn("unknown", html)
         with mock.patch("campaign_tool.records.console_page_golive._reports", side_effect=OSError("private detail")):
             state = nw.load("/runtime/target/run-report.json")
         self.assertEqual(state, {"state": "unavailable", "code": "golive_unreadable"})
         for state in (state, {}, {"state": "unavailable", "code": "<odd>"}):
             html = nw.render(state)
-            self.assertIn("Not working yet: unknown. We could not read the progress. This does not mean that "
-                          "everything works.", html)
+            self.assertIn('<p role="status">We could not read which steps are not working yet. This does not mean '
+                          'that everything works.</p>', html)
+            self.assertEqual(html.count("Not working yet"), 1)
             self.assertNotIn("Everything runs for real", html)
             self.assertNotIn("private detail", html)
             self.assertNotIn("<odd>", html)

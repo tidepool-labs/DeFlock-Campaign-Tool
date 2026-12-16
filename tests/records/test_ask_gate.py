@@ -147,6 +147,31 @@ class Review(unittest.TestCase):
         model["strategy"].pop("claims")
         self.assertFalse(gate.eligible(model, self.row))
 
+    def test_a_claim_named_by_a_code_reads_from_its_source(self):
+        # AGE-3184 live census 12-15: a letter's page read "<code>: Meeting recording, <date>, ...". The code
+        # names nothing G knows; the line starts with the source instead. A claim named in words keeps its name.
+        from campaign_tool.records import console_page_asks as cpa
+        page = (STRATEGY + "- `city/cost` Which invoices document the charges?\n"
+                + fixture.comparison("city", "cost", cite="INBOX:8", name="SM06", day="2026-03-02"))
+        self.path.write_text(page)
+        html = panel(ledger.model(self.project), "city")
+        self.assertIn('<p data-claim="city#SM06">Meeting recording, Mar 2, 2026, 00:14:25 into the recording. Our '
+                      'records do not back this up.</p>', html)
+        self.assertIn('<p data-claim="city#retention">Retention: Meeting recording, Mar 1, 2026', html)
+        self.assertNotRegex(re.sub(r'data-claim="[^"]*"', "", html), r"(?i)sm06")  # only the hidden reference
+        self.assertEqual(banned_words(html), [])
+        # Nearest cases: codes in other shapes are dropped too, words (even with a number) are kept; a search too.
+        found = {"source": "minutes", "locator": "page 2", "date": "2026-03-01", "finding": "SUPPORTED"}
+        for ref, lead in (("city#c-12", ""), ("city#SM6a", ""), ("city#2026", ""), ("city#state-approval", "State approval: "),
+                          ("city#project-001", "Project 001: "), ("city#retention", "Retention: ")):
+            with self.subTest(ref=ref):
+                self.assertIn(">%sMinutes, Mar 1, 2026, page 2. Our records back this up.</p>" % lead,
+                              cpa._claim(ref, found))
+        self.assertIn(">We found no clear claim about this in the meetings we checked, through Mar 5, 2026.</p>",
+                      cpa._claim("city/SM07", {"date": "2026-03-05"}))
+        self.assertIn(">Timing: we found no clear claim about this in the meetings we checked, through Mar 5, 2026.</p>",
+                      cpa._claim("city/timing", {"date": "2026-03-05"}))
+
     def test_recorded_search_without_a_meeting_claim_stands_in_for_that_question_only(self):
         from campaign_tool.records import draft_import
         from tests.records.test_draft_import import document

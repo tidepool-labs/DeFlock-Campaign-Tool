@@ -14,7 +14,8 @@ from .outcomes.reading import esc
 PATHS = ("/drafts",)
 NAV = ("Draft history", 30)
 STATES = ("pending", "approved", "rejected", "superseded", "sent")  # the last two: reserved, shown only when supplied
-STATE_WORDS = {"pending": "Not decided", "approved": "Approved", "rejected": "Rejected",
+# AGE-3184: a rejected draft reads as the button G pressed ("Turn down"), like What happened and Home already say.
+STATE_WORDS = {"pending": "Not decided", "approved": "Approved", "rejected": "Turned down",
                "superseded": "Replaced by a newer draft", "sent": "Sent"}
 KINDS = frozenset(draft_templates.KINDS) | {draft_templates.MESSAGE_LINK}
 _TEXT = ("id", "status", "kind", "agency_id", "request_id")

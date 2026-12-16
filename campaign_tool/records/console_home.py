@@ -300,12 +300,19 @@ def _reminder_notes(r, today, reminders):
     return notes
 
 
-def _waiting_item(r, today, numbers, notes):
+def _due_how(r):
+    """How a waiting request's due date was set, in words; "" for a date we have on record."""
+    basis = cb.BASIS_WORD.get(r["basis"])
+    return "" if basis == "DATED" else (console_calendar.PLAIN_BASIS.get(basis) or "how this date was set is not known")
+
+
+def _waiting_item(r, today, numbers, notes, how_said=False):
     """One request waiting on an agency in plain words: who, which request, where it stands, then its dates.
 
     AGE-3184 live 12-15: each row read "Past due 127 days, since Aug 10 / Sent date not known · Answer was due
     Aug 10, 2026 (an estimate)". An unknown send day is left out (as on the Agencies list), and a due date that is
-    the past-due day already shown keeps only how it was set ("Due date: an estimate")."""
+    the past-due day already shown keeps only how it was set ("Due date: an estimate"). ``how_said``: the list
+    already says once how every due date was set, so the row does not."""
     number = numbers.get((r["agency_key"], r["request_id"]))
     head = '<strong><a href="/agency?agency=%s">%s</a></strong>%s' % (
         esc(urllib.parse.quote(r["agency_key"] or "", safe="")), esc(cb._name(r)),
@@ -321,8 +328,7 @@ def _waiting_item(r, today, numbers, notes):
                      "The answer date has passed, but it is not marked past due yet")
     facts = ["Sent " + _full_day(r["asked"])] if r["asked"] else []
     if r["due_day"]:
-        basis = cb.BASIS_WORD.get(r["basis"])
-        how = "" if basis == "DATED" else (console_calendar.PLAIN_BASIS.get(basis) or "how this date was set is not known")
+        how = "" if how_said else _due_how(r)
         if r["overdue"] and r["days"] is not None and r["since"] == r["due_day"]:
             if how:  # the date is already in the past-due line; only how it was set is new
                 facts.append("Due date: " + how)
@@ -351,9 +357,19 @@ def render_waiting(state, today, numbers=None, legal_note=True):
     shared = notes[0][0] if len(notes) > 1 and len(notes[0]) == 1 and notes[0][0] in once else None
     if shared and any(n != [shared] for n in notes):
         shared = None
+    # AGE-3184 live census 12-15: "Due date: an estimate" under 6 of 7 rows, "(an estimate)" on the 7th. When every
+    # due date shown was set the same known way, that is said once under the list; any other mix stays on each row.
+    hows = {_due_how(r) for r in rows[:40] if r["due_day"]}
+    dated = sum(1 for r in rows[:40] if r["due_day"])
+    how_once = next(iter(hows)) if dated > 1 and len(hows) == 1 else None
+    if how_once not in console_calendar.PLAIN_BASIS.values():  # on-record ("") or not known: nothing to say once
+        how_once = None
     if rows:
         out.append('<ul class="waiting">%s</ul>' % "".join(
-            _waiting_item(r, today, numbers or {}, [] if shared else n) for r, n in zip(rows[:40], notes)))
+            _waiting_item(r, today, numbers or {}, [] if shared else n, bool(how_once))
+            for r, n in zip(rows[:40], notes)))
+    if how_once:
+        out.append('<p>Every due date above is %s.</p>' % esc(how_once))
     if shared:
         out.append('<p>%s</p>' % once[shared])
     if legal_note and any(r["overdue"] for r in rows[:40]):

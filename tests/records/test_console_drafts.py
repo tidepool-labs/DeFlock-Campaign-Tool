@@ -361,6 +361,15 @@ class DraftHistoryShort(unittest.TestCase):
             self.assertNotIn("state=%s" % state, line)
         self.assertNotIn(" 0</a>", page)
 
+    def test_a_turned_down_draft_reads_as_the_button_g_pressed(self):
+        # AGE-3184 census 12-15 22:00: the letter page's button is "Turn down" and What happened says "Draft turned
+        # down", but Draft history said "Rejected" (97 rows and the count link). Fails if "Rejected" comes back.
+        rows = [r for r in synthetic() if r["status"] == "rejected"]
+        self.assertTrue(rows)
+        shown = visible_text(get(Source(rows))[1])
+        self.assertIn("Turned down %d" % len(rows), shown)
+        self.assertNotIn("Rejected", shown)
+
     def test_drafts_that_read_the_same_are_one_row_with_each_draft_linked(self):
         # AGE-3184 live census 12-15: 18 of the 20 open rows read "Match a message to its request · Agency not known
         # yet · Not decided", five written the same minute. Contract: neighbours that read exactly the same (what,
