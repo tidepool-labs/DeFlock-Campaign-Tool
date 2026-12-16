@@ -806,7 +806,7 @@ class AgencySections(unittest.TestCase):
         from unittest.mock import patch
         base = dict(id="draft-1", agency_id="alpha-pd", request_id="R-1", kind="appeal-denial",
                     revision=1, evidence={"item_id": "i-1", "ask_numbers": [1]})
-        for status, expected in (("approved", "Approved"), ("sent", "Sent"), ("rejected", "Rejected"),
+        for status, expected in (("approved", "Approved"), ("sent", "Sent"), ("rejected", "Turned down"),
                                  ("cancelled", "Not drafted"), ("expired", "Not drafted")):
             with self.subTest(status=status), \
                     patch.object(cb.denial_log.approval_queue, "load_queue", return_value=[dict(base, status=status)]), \

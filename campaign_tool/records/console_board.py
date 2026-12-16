@@ -1075,7 +1075,7 @@ def _agency_sections(model, agency):
             if words.get("page") is not None:
                 quote += " (page %s)" % words["page"]
             reply = {"drafted": "Draft ready", "approved": "Approved", "sent": "Sent",
-                     "rejected": "Rejected"}.get(r["reply"], "Not drafted")
+                     "rejected": "Turned down"}.get(r["reply"], "Not drafted")  # the button G pressed (AGE-3184)
             reply = esc(reply)
             if r["reply"] == "drafted" and r.get("queue_id"):
                 reply += ' - <a href="/review?id=%s">Review</a>' % esc(urllib.parse.quote(r["queue_id"], safe=""))
