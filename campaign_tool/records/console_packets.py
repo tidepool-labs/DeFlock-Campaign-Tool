@@ -103,17 +103,18 @@ def _forms(token, row, number):
         out.append('<form method="post" action="/packets/approve">%s<label for="sig-%d">To approve: sign the text above '
                    'and paste your signature here</label><textarea id="sig-%d" name="signature" rows="6" required>'
                    '</textarea><button type="submit">Approve</button></form>' % (hidden, number, number))
-    out.append('<form method="post" action="/packets/reject">%s<label for="why-%d">To reject: say why (only you see '
-               'this)</label><textarea id="why-%d" name="reason" rows="3" required></textarea>'
-               '<button type="submit">Reject</button></form>' % (hidden, number, number))
+    out.append('<form method="post" action="/packets/reject">%s<label for="why-%d">To turn it down: say why (only you '
+               'see this)</label><textarea id="why-%d" name="reason" rows="3" required></textarea>'
+               '<button type="submit">Turn down</button></form>' % (hidden, number, number))
     return ''.join(out) + '</div>'
 
 
 def _title(title):
-    """A packet title that is one code ("deployment-authorization") reads as words; a written title stays as is.
+    """A written packet title, or "" when the title is one code ("deployment-authorization"): the heading then says
+    what the update is about instead (AGE-3184 census 12-16: "Deployment authorization" over "Finding about ...").
     The exact text to sign below keeps the title word for word (AGE-3184 live census 12-15)."""
     text = str(title or "")
-    return console_layout.words(text) if text and " " not in text and ("-" in text or "_" in text) else text
+    return "" if text and " " not in text and ("-" in text or "_" in text) else text
 
 
 def _packet(row, number, token, source, names=None):
@@ -124,8 +125,11 @@ def _packet(row, number, token, source, names=None):
     proposed = _day(row.get('proposed_at'))
     when = "; ".join(bit for bit in ("proposed " + proposed if proposed else "",
                                      _ends(row) if row['status'] == 'proposed' else "") if bit)
-    out = ['<section class="packet" id="packet-%d"><h2>%s</h2><p>%s.%s</p>' % (
-        number, esc(_title(row['title'])), esc(what), esc(" " + when[:1].upper() + when[1:] + ".") if when else "")]
+    when = when[:1].upper() + when[1:] + "." if when else ""
+    title = _title(row['title'])
+    line = " ".join(bit for bit in (what + "." if title else "", when) if bit)
+    out = ['<section class="packet" id="packet-%d"><h2>%s</h2>%s' % (
+        number, esc(title or what), "<p>%s</p>" % esc(line) if line else "")]
     if row['status'] == 'approved':
         out.append('<p>You signed this. It is not on the site yet.</p>')
     if row.get('pending_apply'):

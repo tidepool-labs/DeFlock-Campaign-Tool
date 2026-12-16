@@ -11,7 +11,7 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap, console_packets, public_packets as pp
 from tests.records import test_console_manual_events as http_fixture
 from tests.records import test_console_snapshot as snapshot_fixture
-from tests.records.test_console_copy import banned_words
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_public_packets import Base, doc
 
 
@@ -167,7 +167,9 @@ class Packets(Base):
         self.assertRegex(page, r'sign within 1[34] days\.')
         self.assertIn('<h3>What it says</h3><p class="says">Example PD released its ALPR policy on 2026-11-03.</p>', page)
         self.assertIn('To approve: sign the text above and paste your signature here', page)
-        self.assertIn('To reject: say why (only you see this)', page)
+        self.assertIn('To turn it down: say why (only you see this)', page)
+        self.assertIn('<button type="submit">Turn down</button>', page)
+        self.assertNotIn('Reject', visible_text(page))
         tech = page.split('<summary>Technical details</summary>', 1)[1].split('</details>', 1)[0]
         self.assertIn('<dt>id</dt><dd>%s</dd>' % self.ident, tech)
         self.assertNotIn(self.ident, page.replace(tech, '').replace(exact, '').replace(
@@ -241,11 +243,17 @@ class PacketWords(unittest.TestCase):
         coded = self.row(id='p1', title='deployment-authorization')
         other = self.row(id='p2', title='Beta summary', agency_key='gamma-pd')
         named = page([coded, other], {'beta-so': 'Beta County Sheriff'})
-        self.assertIn('<h2>Deployment authorization</h2><p>Summary about Beta County Sheriff.', named)
-        self.assertIn('<h2>Beta summary</h2><p>Summary about Gamma pd.', named)
+        # AGE-3184 census 12-16: a one-code title read "Deployment authorization" over "Finding about ...": the heading
+        # now says what the update is about, said once; a written title keeps it as the heading with the line below.
+        self.assertIn('<h2>Summary about Beta County Sheriff</h2><p>Proposed ', named)
+        self.assertEqual(named.count('Summary about Beta County Sheriff'), 1)
+        self.assertNotIn('Deployment authorization', named)
+        self.assertIn('<h2>Beta summary</h2><p>Summary about Gamma pd. Proposed ', named)
         self.assertEqual(named.count('<pre>%s</pre>' % html.escape(self.PAYLOAD.decode())), 2)
         self.assertNotIn('deployment-authorization</h2>', named)
-        self.assertIn('<p>Summary about Beta so.', page([coded]))  # no names known: the old words
+        self.assertIn('<h2>Summary about Beta so</h2>', page([coded]))  # no names known: the old words
+        for missing in ('', None):  # an older record with no title: never an empty heading
+            self.assertIn('<h2>Summary about Beta so</h2>', page([self.row(id='p3', title=missing)]))
         self.assertEqual(banned_words(named.replace(html.escape(self.PAYLOAD.decode()), '')), [])
 
     def test_unreadable_fact_sheets_never_stop_the_page(self):
