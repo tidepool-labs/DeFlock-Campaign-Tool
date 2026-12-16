@@ -361,8 +361,26 @@ def _expiry(link):
     day = cb._day(link["expiry"])
     shown = "%s %d" % (day.strftime("%b"), day.day) if day else "on a date not known"
     left = "today" if link["days"] == 0 else "in " + _n(link["days"], "day", "days")
-    names = ", ".join(console_layout.words(a) for a in link["agencies"]) or "no agency recorded"
-    return esc("%s (%s): the download link expires %s, %s." % (link["host"] or "Unknown site", names, shown, left))
+    return esc("%s: the download link expires %s, %s." % (_site(link), shown, left))
+
+
+def _site(link):
+    """A download site by its host, then the agencies it is linked to. AGE-3184 census 12-16: the portal list read
+    "cityofmorrobayca.nextrequest.com: no agency recorded" on all 6 rows; a site with no agency is now just its
+    host, and the list says once that no agency is linked (_unlinked)."""
+    names = ", ".join(console_layout.words(a) for a in link["agencies"])
+    host = link["host"] or "Unknown site"
+    return "%s (%s)" % (host, names) if names else host
+
+
+def _unlinked(links):
+    """One sentence under a list of sites when some have no agency, or "" when every site has one."""
+    bare = sum(1 for link in links if not link["agencies"])
+    if not bare:
+        return ""
+    if bare == len(links):
+        return "<p>%s</p>" % esc("No agency is linked to %s yet." % ("this site" if bare == 1 else "these sites"))
+    return "<p>%s</p>" % esc("No agency is linked to %d of these sites yet." % bare)
 
 
 def _oversight_task(approvals, late, waiting, complete):
@@ -484,7 +502,7 @@ def render_oversight(model):
                        "Download links that expire within %d days" % EXPIRING_DAYS, "No download link expires soon.",
                        "Not known: the list of download links could not be read.",
                        noun=("download link expires within %d days" % EXPIRING_DAYS,
-                             "download links expire within %d days" % EXPIRING_DAYS)))
+                             "download links expire within %d days" % EXPIRING_DAYS), extra=_unlinked(expiring)))
     system = []
     if runs["state"] == "ok":
         recent = runs["runs"]
@@ -507,20 +525,22 @@ def render_oversight(model):
                   + ' <a href="/holds">See documents on hold</a>')
     if pub["state"] == "ok":
         holding = lines_in(model, "holding")
-        system.append(esc("%s %s waiting to post." % (SWITCH_WORDS.get(pub["switch"], "Automatic posting: not known."),
-                                                    _n(len(holding), "update is", "updates are")))
+        # AGE-3184 census 12-16: "Automatic posting is off. 0 updates are waiting to post." No zero counts.
+        system.append(esc("%s %s" % (SWITCH_WORDS.get(pub["switch"], "Automatic posting: not known."),
+                                     "%s waiting to post." % _n(len(holding), "update is", "updates are") if holding
+                                     else "No update is waiting to post."))
                       + ' <a href="/public-updates">See public updates</a>')
     else:
         system.append(esc("Public updates: not known.") + ' <a href="/public-updates">See public updates</a>')
     out.append('<details class="fold"><summary>How the system is doing</summary><ul class="lines">%s</ul></details>'
                % "".join("<li>%s</li>" % s for s in system))
     if links_ok:
-        out.append(_fold("Portals with download links (you may need to sign in)", len(portal_logins(model)), [
-            esc("%s: %s" % (p["host"] or "Unknown site", ", ".join(console_layout.words(a) for a in p["agencies"])
-                            or "no agency recorded")) for p in portal_logins(model)],
-            "No download links are on a site you may need to sign in to.",
-            noun=("portal with download links (you may need to sign in)",
-                  "portals with download links (you may need to sign in)")))
+        logins = portal_logins(model)
+        out.append(_fold("Portals with download links (you may need to sign in)", len(logins),
+                         [esc(_site(p)) for p in logins],
+                         "No download links are on a site you may need to sign in to.",
+                         noun=("portal with download links (you may need to sign in)",
+                               "portals with download links (you may need to sign in)"), extra=_unlinked(logins)))
     out.append(_oversight_tech(model, runs, health, latest))
     out.append("<p>%s Nothing is fetched, sent or published from this page.</p>" % esc(
         "Past due and stuck are counted from our own records, not a legal finding."))

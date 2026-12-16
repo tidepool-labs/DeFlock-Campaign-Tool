@@ -73,7 +73,7 @@ class ScreenE(Base):
                      "<summary>1 download link expires within 14 days</summary>",
                      "files.example.test (Alpha pd): the download link expires Nov 12, in 7 days.",
                      "The newest finished Nov 5, 2:00 AM and worked.", "2 documents are on hold.",
-                     "Automatic posting is off. 0 updates are waiting to post.",
+                     "Automatic posting is off. No update is waiting to post.",
                      "<p>No letters wait for your approval.</p>"):
             self.assertIn(text, page)
         self.assertEqual(page.count('class="task-primary"'), 1)  # one main button: the past-due requests
@@ -81,6 +81,44 @@ class ScreenE(Base):
         self.assertEqual(banned_words(page), [])  # run ids, stage and reason codes only under Technical details
         self.assertIn("run_20261105T095900Z_00000002", page.split('<details class="tech">', 1)[1])
         self.assertNotIn("<form", page)
+        self.assertNotIn("0 updates", page)
+
+    def test_a_site_with_no_agency_is_its_host_and_the_list_says_so_once(self):
+        """AGE-3184 census 12-16: 'cityofmorrobayca.nextrequest.com: no agency recorded' on all 6 portal rows. A site
+        with no agency is just its host; one sentence under the list says how many are not linked (all, or N of
+        them); a linked site keeps its agency name; nothing is said when every site is linked. Same for the
+        expiring-links list. Fails if 'no agency recorded' comes back on a row or the note repeats per row."""
+        m = self.model()
+        links = m["links"]["doc"]["links"]
+        linked = next(x for x in links if x.get("host") == "files.example.test")
+        bare = [dict(linked, host=h, agency_ids=[]) for h in ("a.example.test", "b.example.test")]
+
+        def rendered(rows):
+            with mock.patch.dict(m["links"]["doc"], {"links": rows}):
+                page = co.render_oversight(m)
+            self.assertNotIn("no agency recorded", page)
+            self.assertEqual(banned_words(page), [])
+            return page
+
+        page = rendered([linked] + bare)
+        portals = page.split("portals with download links", 1)[1].split("</details>", 1)[0]
+        self.assertIn("<li>files.example.test (Alpha pd)</li>", portals)
+        self.assertIn("<li>a.example.test</li><li>b.example.test</li>", portals)
+        self.assertIn("<p>No agency is linked to 2 of these sites yet.</p>", portals)
+        expiring = page.split("download links expire within", 1)[1].split("</details>", 1)[0]
+        self.assertIn("a.example.test: the download link expires", expiring)
+        self.assertIn("files.example.test (Alpha pd): the download link expires", expiring)
+        self.assertEqual(expiring.count("No agency is linked"), 1)
+        self.assertEqual(page.count("No agency is linked"), 2)  # once per list, never per row
+        page = rendered(bare + [linked])  # the other order: same note, linked site still named
+        self.assertEqual(page.count("<p>No agency is linked to 2 of these sites yet.</p>"), 2)
+        self.assertIn("<li>files.example.test (Alpha pd)</li>", page)
+
+        page = rendered(bare)
+        self.assertEqual(page.count("<p>No agency is linked to these sites yet.</p>"), 2)
+        page = rendered(bare[:1])
+        self.assertEqual(page.count("<p>No agency is linked to this site yet.</p>"), 2)
+        self.assertNotIn("No agency is linked", rendered([linked]))
 
     def test_a_step_several_requests_share_is_said_once(self):
         """Live 12-15: 'Next: The team checks the request, agency and dates.' on 10 of 17 stuck rows and 'Send the
