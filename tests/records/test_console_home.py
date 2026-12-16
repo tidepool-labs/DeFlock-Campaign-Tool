@@ -502,7 +502,7 @@ class UnknownCounts(unittest.TestCase):
         self.assertNotIn('drafts to review', home.render_home(model, ''))  # unknown, never a 0 count
         # No go-live evidence on this console: Not working yet says unknown, never "all working".
         section = page.split('<section id="not-working">', 1)[1].split('</section>', 1)[0]
-        self.assertIn('We cannot tell which steps are not working yet.', section)
+        self.assertIn('which steps are not working yet. This does not mean that everything works.', section)
         self.assertNotIn('are working', section)
 
     def test_complete_fixture_has_no_banner_and_known_counts(self):
