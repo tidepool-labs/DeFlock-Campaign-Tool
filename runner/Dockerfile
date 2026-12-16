@@ -2,7 +2,9 @@
 # Build from the repository root:  docker build -f runner/Dockerfile -t deflock-runner .
 # See docs/RUNNER.md. The image carries no credentials; configuration is environment only.
 # Refresh the multi-platform index from docker-library/repo-info, repos/python/remote/3.12-slim.md.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
+# Pulled through Google's Docker Hub mirror (same index digest as docker.io/library/python):
+# hosted runners get 401/429 from auth.docker.io since 2026-12-16 20:16Z; the digest pin keeps the bytes identical.
+FROM mirror.gcr.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
