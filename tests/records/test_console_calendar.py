@@ -209,8 +209,10 @@ class Calendar(unittest.TestCase):
             self.assertTrue(got[key]["source"], key)
         self.assertFalse([k for k in got if k[2] == "R-3"], "unknown clock yields no entry")
         self.assertIn("no clock: 1 open requests", " ".join(notes))
-        self.assertIn('<p role="status" class="diag">1 open request has no usable date, so it is not on this calendar.</p>',
-                      html)
+        # AGE-3184 census 12-16: "no usable date" in plain words, as Home says it.
+        self.assertIn('<p role="status" class="diag">We cannot work out when 1 open request is due, so it is not on '
+                      'this calendar.</p>', html)
+        self.assertNotIn("usable", html.split("<summary>About this data</summary>", 1)[0])
         self.assertNotIn("could not load", html)
         self.assertIn("no stated expiry for 1 release links", " ".join(notes))
         self.assertIn("follow-up drafting is off for this agency", " ".join(notes))

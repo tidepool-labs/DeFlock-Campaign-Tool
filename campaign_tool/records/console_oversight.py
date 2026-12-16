@@ -21,7 +21,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import approval_queue, ask_gate, ask_ledger, pipeline_health, public_packets
+from . import approval_queue, ask_gate, ask_ledger, draft_templates, pipeline_health, public_packets
 from .. import approval
 from . import public_updates as pu
 from . import console_board as cb
@@ -310,11 +310,22 @@ def _agency_link(key, name, ref=None, numbers=None):
         esc(urllib.parse.urlencode({"agency": key, "request": ref})), number, esc("%s (request %d)" % (shown, number)))
 
 
-def _fold(title, count, items, empty, *, opened=False):
-    """A folded list whose heading gives the count first; an empty list says so in one sentence."""
+def _fold(title, count, items, empty, *, opened=False, noun=None, said=False, extra=""):
+    """A folded list with its count in the heading; an empty list says so in one sentence.
+
+    With noun=(one, many) the heading reads count first ("6 requests waiting on you"), an empty list is its one
+    sentence with no fold and no 0, and said=True drops the count the task box above already gave (AGE-3184 census
+    12-16: "2 letters wait for your approval" over "Letters to approve: 2"). A count that is not known keeps the
+    title and says so. extra is shown after the list (or after the empty sentence)."""
     body = '<ul class="lines">%s</ul>' % "".join("<li>%s</li>" % i for i in items) if items else "<p>%s</p>" % esc(empty)
-    return '<details class="fold"%s><summary>%s</summary>%s</details>' % (
-        " open" if opened and items else "", esc("%s: %s" % (title, count)), body)
+    if noun is None or not isinstance(count, int):
+        heading = "%s: %s" % (title, count)
+    elif not count:
+        return "<p>%s</p>%s" % (esc(empty), extra)
+    else:
+        heading = title if said else _n(count, *noun)
+    return '<details class="fold"%s><summary>%s</summary>%s%s</details>' % (
+        " open" if opened and items else "", esc(heading), body, extra)
 
 
 def _step_once(rows, lead=""):
@@ -422,39 +433,55 @@ def render_oversight(model):
            console_layout.sources_banner(missing),
            _oversight_task(len(letters), len(late), len(decisions), queue["state"] == "ok" and timeline_ok)]
 
-    def unknown(ok, items, title, empty, why, opened=False, count=None):
+    def unknown(ok, items, title, empty, why, opened=False, count=None, noun=None, said=False, extra=""):
         if not ok:
             return _fold(title, "not known", [], why)
-        return _fold(title, len(items) if count is None else count, items, empty, opened=opened)
+        return _fold(title, len(items) if count is None else count, items, empty, opened=opened, noun=noun,
+                     said=said, extra=extra)
 
+    # The task box names one list's count (the same order as _oversight_task): that list's heading does not repeat it.
+    boxed = "letters" if letters else "late" if late else "waiting" if decisions else None
     timeline_why = "Not known: the request timeline could not be read."
-    letter_fold = unknown(queue["state"] == "ok", ['<a href="/approve?id=%s">%s</a>: %s, %s.' % (
+    extra = ""
+    # AGE-3184 census 12-16: "54 other drafts are also waiting, but not ready to approve here yet." Those 54 were
+    # messages to match to a request: not drafts, and never something to approve. They are named as the Draft history
+    # names them, with a link to only them; anything else pending keeps the drafts sentence.
+    matches = sum(p["kind"] == draft_templates.MESSAGE_LINK for p in pending if p["id"] not in approvable)
+    if matches:
+        extra += '<p>%s <a href="/drafts?kind=%s&amp;state=pending">See the messages to match</a></p>' % (
+            esc("%s to match to a request." % _n(matches, "message", "messages")), draft_templates.MESSAGE_LINK)
+    if others - matches:  # pending, but not something the Approve page can open: say so and where to see them
+        extra += '<p>%s <a href="/drafts?state=pending">See the drafts not decided</a></p>' % esc(
+            "%s also waiting, but not ready to approve here yet." % _n(
+                others - matches, "other draft is", "other drafts are"))
+    out.append(unknown(queue["state"] == "ok", ['<a href="/approve?id=%s">%s</a>: %s, %s.' % (
         esc(urllib.parse.quote(p["id"], safe="")), esc(p["agency"] or "Agency not known"),
         esc((PLAIN_KINDS.get(p["kind"]) or "a letter").lower()), esc(_waited(p["age_hours"]))) for p in letters],
         "Letters to approve", "No letters wait for your approval.",
-        "Not known: the approval list could not be read.", opened=True)
-    if others:  # pending, but not something the Approve page can open: say so and where to see them
-        letter_fold = letter_fold.replace("</details>", '<p>%s <a href="/drafts?state=pending">See the drafts not '
-                                          'decided</a></p></details>' % esc(
-                                              "%s also waiting, but not ready to approve here yet." % _n(
-                                                  others, "other draft is", "other drafts are")))
-    out.append(letter_fold)
+        "Not known: the approval list could not be read.", opened=True,
+        noun=("letter to approve", "letters to approve"), said=boxed == "letters", extra=extra))
     from .console_calendar import _request_numbers  # imported here: console_calendar imports this module
     numbers = _request_numbers(model)  # {} when the timeline cannot be read; an agency's only request gets none
     out.append(unknown(timeline_ok, _step_once(
         [(cb.plain_step(d["action"], "G"), _agency_link(d["agency_key"], d["agency"], d.get("request_id"), numbers), "")
          for d in decisions]),
-                       "Requests waiting on you", "No request waits on you.", timeline_why, count=len(decisions)))
+                       "Requests waiting on you", "No request waits on you.", timeline_why, count=len(decisions),
+                       noun=("request waiting on you", "requests waiting on you"), said=boxed == "waiting"))
     out.append(unknown(timeline_ok, [_late_linked(r, numbers) for r in late],
-                       "Past due", "Nothing is past due.", timeline_why))
+                       "Past due", "Nothing is past due.", timeline_why,
+                       noun=("request past due", "requests past due"), said=boxed == "late"))
+    stuck_days = _n(STUCK_HOURS // 24, "day", "days")
     out.append(unknown(timeline_ok, _step_once(
         [(cb.plain_step(s["action"], s["owner"]), _agency_link(s["agency_key"], s["agency"], s.get("request_id"), numbers),
           "nothing new for %s." % _n(s["idle_days"], "day", "days")) for s in stuck], lead="Next: "),
-        "Stuck on our side for %d days or more" % (STUCK_HOURS // 24), "Nothing is stuck with us.", timeline_why,
-        count=len(stuck)))
+        "Stuck on our side for %s or more" % stuck_days, "Nothing is stuck with us.", timeline_why,
+        count=len(stuck), noun=("request stuck on our side for %s or more" % stuck_days,
+                                "requests stuck on our side for %s or more" % stuck_days)))
     out.append(unknown(links_ok, [_expiry(x) for x in expiring],
                        "Download links that expire within %d days" % EXPIRING_DAYS, "No download link expires soon.",
-                       "Not known: the list of download links could not be read."))
+                       "Not known: the list of download links could not be read.",
+                       noun=("download link expires within %d days" % EXPIRING_DAYS,
+                             "download links expire within %d days" % EXPIRING_DAYS)))
     system = []
     if runs["state"] == "ok":
         recent = runs["runs"]
@@ -487,7 +514,10 @@ def render_oversight(model):
     if links_ok:
         out.append(_fold("Portals with download links (you may need to sign in)", len(portal_logins(model)), [
             esc("%s: %s" % (p["host"] or "Unknown site", ", ".join(console_layout.words(a) for a in p["agencies"])
-                            or "no agency recorded")) for p in portal_logins(model)], "None recorded."))
+                            or "no agency recorded")) for p in portal_logins(model)],
+            "No download links are on a site you may need to sign in to.",
+            noun=("portal with download links (you may need to sign in)",
+                  "portals with download links (you may need to sign in)")))
     out.append(_oversight_tech(model, runs, health, latest))
     out.append("<p>%s Nothing is fetched, sent or published from this page.</p>" % esc(
         "Past due and stuck are counted from our own records, not a legal finding."))

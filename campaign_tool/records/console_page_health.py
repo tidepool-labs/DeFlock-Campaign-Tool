@@ -443,8 +443,9 @@ def _plain_data(pin, path, now):
     exported = _time(pin.exported_at)
     if exported is None or exported > now:
         return "We could not tell when this console's data was copied."
-    hours = (now - exported) // timedelta(hours=1)
-    text = "This console shows data copied %s (%d hour%s ago)." % (_when(exported), hours, "" if hours == 1 else "s")
+    # AGE-3184 census 12-16: "(0 hours ago)" here while the page header said "(less than an hour ago)"; both now
+    # use the header's words (and whole days after 48 hours).
+    text = "This console shows data copied %s (%s)." % (_when(exported), console_data_age._ago(now - exported))
     try:
         reports = console_runs_model.load_history(path, now)["reports"]
     except (OSError, ValueError):
