@@ -123,9 +123,10 @@ class Boards(unittest.TestCase):
         event = {"type": "note", "date": "2026-11-01", "summary": "Called the clerk",
                  "source": {"kind": "manual", "actor": ap.access_actor("owner@example.invalid")}}
         line = cb._event_line(event, "/documents")
-        self.assertIn("added by hand by owner@example.invalid", line)
+        self.assertIn("From a note added by owner@example.invalid</span>", line)
         self.assertNotIn("via Access", line)
-        self.assertIn("added by hand by someone", cb._event_line(dict(event, source={"kind": "manual"}), "/documents"))
+        self.assertIn("From a note added by someone</span>", cb._event_line(dict(event, source={"kind": "manual"}),
+                                                                           "/documents"))
 
     def test_filters(self):
         rows = cb.board_rows(self.model(), TODAY)
