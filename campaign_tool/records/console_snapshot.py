@@ -258,7 +258,7 @@ class LiveSource:
         return pu.switch_state(self.project, read_only=True)
 
     def mail_drafts(self):
-        return mail_drafts.sent_from_mail(self.project, mail_drafts.placements(self.project))
+        return mail_drafts.sent_from_mail(self.project, mail_drafts.placements(self.project), queue=self.queue_rows())
 
     def send_results(self):
         return mail_send.results(self.project, strict=True)

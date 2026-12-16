@@ -6,8 +6,7 @@ message it answers when the ledger links the received item to a stored message. 
 UID SEARCH by our own deterministic Message-ID, APPEND and LOGOUT: nothing is stored, flagged, moved, copied or
 deleted, and there is no SMTP or HTTP call. Credentials stay in the mailbox config's password_file, read only by
 ``mail_poll`` at connect time. Journal: ``<project>/approvals/mail-drafts.jsonl`` (append-only, 0600).
-``sent_from_mail`` only reads ``<project>/mail-history/receipts`` to show a placed draft the organizer sent from a
-mail program.
+``sent_from_mail`` compares local receipts with placements and the current verified queue. No mailbox access.
 Refusals are stable, content-free codes.
 """
 import argparse
@@ -459,11 +458,47 @@ def _filed(receipt):
         return None
 
 
-def sent_from_mail(project, rows):
+def _between_polls(placement, draft, placed_at, sent):
+    """The app can remove the draft and rewrite Message-ID before our next poll.
+
+    Recover the missing Drafts header evidence only if we can reproduce the exact bytes
+    originally appended. A found-existing row does not attest to an observed APPEND.
+    """
+    if (not draft or draft.get("kind") != approval_queue.CORRESPONDENCE or draft.get("status") != "approved"
+            or draft.get("approval_unverified") or draft.get("edit_pending") or placement["state"] != "placed"
+            or placement.get("threaded") is not False):
+        return None
+    from .draft_import import validate_envelope
+    try:
+        stamp = datetime.strptime(draft["updated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        env = validate_envelope(draft["evidence"]["envelope"])
+        if stamp > placed_at or env["thread_item_id"] is not None:
+            return None
+        expected = _recipients_and_subject({"headers": {"To": env["to"], "Subject": env["subject"]}})
+        choices = [r for r, at in sent if at >= placed_at and r["folder"] == "Sent"
+                   and _recipients_and_subject(r) == expected]
+        if not expected or len(choices) != 1:
+            return None
+        receipt, = choices
+        if _header(receipt, "cc") or _header(receipt, "bcc"):
+            return None
+        (_, sender), = getaddresses([_header(receipt, "from")])
+        if not _ADDR.fullmatch(sender) or message_id(draft["id"], draft["revision"], sender) != placement["message_id"]:
+            return None
+        raw = build_message(draft, None, sender, now=stamp)
+        if fingerprint(raw) == placement.get("fingerprint"):
+            return receipt
+    except (MailDraftError, approval_queue.ApprovalQueueError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+    return None
+
+
+def sent_from_mail(project, rows, *, queue=()):
     """``rows`` (from ``placements``) with ``sent_from_mail`` {folder, uid, at} on each placed draft that the
     organizer sent from a mail program, read from the synced mail history. Reads only; writes and sends nothing.
 
-    The draft we placed is found in the history by our own Message-ID. A Sent-folder copy filed after the placement
+    The draft we placed is found in its own folder by Message-ID, or reproduced from its approval and placement
+    when it was sent before the first Drafts poll. A Sent-folder copy filed after the placement
     matches it when it keeps that Message-ID, or has exactly the same To, Cc, Bcc and subject (mail programs give a
     sent message a new Message-ID). A Sent copy that matches more than one draft marks none of them. Missing or
     unreadable history leaves the rows unchanged."""
@@ -476,7 +511,13 @@ def sent_from_mail(project, rows):
     for r in receipts:
         if not r["folder"].lower().startswith("sent"):
             for mid in _MSGID.findall(_header(r, "message-id")):
-                ours.setdefault(mid, set()).add(_recipients_and_subject(r))
+                ours.setdefault((r["folder"], mid), set()).add(_recipients_and_subject(r))
+    current = {(r["id"], r["revision"]): r for r in queue}
+    # Never let the recovery rule compete with a retained placement Message-ID.
+    placed_ids = {r["message_id"] for r in rows if isinstance(r.get("message_id"), str)}
+    retained = {mid for r, _ in sent for mid in _MSGID.findall(_header(r, "message-id")) if mid in placed_ids}
+    rewritten = [(r, at) for r, at in sent if _MSGID.fullmatch(_header(r, "message-id"))
+                 and _header(r, "message-id") not in placed_ids]
     claims = {}
     for index, row in enumerate(rows):
         mid = row.get("message_id")
@@ -486,9 +527,16 @@ def sent_from_mail(project, rows):
             placed_at = datetime.strptime(row["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         except (KeyError, TypeError, ValueError):
             continue
-        keys = ours.get(mid, set()) - {None}
+        folder = row.get("folder")
+        observed = ours.get((folder, mid)) if isinstance(folder, str) and folder else set()
+        keys = (observed or set()) - {None}
+        recovered = None
+        if observed is None and mid not in retained:
+            draft = current.get((row["queue_id"], row["revision"]))
+            recovered = _between_polls(row, draft, placed_at, rewritten)
         for receipt, at in sent:
             if at >= placed_at and (mid in _MSGID.findall(_header(receipt, "message-id"))
+                                    or receipt is recovered
                                     or (len(keys) == 1 and _recipients_and_subject(receipt) in keys)):
                 claims.setdefault((receipt["folder"], str(receipt.get("uid"))), []).append((index, receipt, at))
     found = {}

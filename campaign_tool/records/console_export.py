@@ -336,7 +336,8 @@ def _model_public_updates(project, now):
 
 
 def _model_mail_drafts(project, now):
-    return {"rows": mail_drafts.sent_from_mail(project, mail_drafts.placements(project))}
+    return {"rows": mail_drafts.sent_from_mail(project, mail_drafts.placements(project),
+                                                queue=approval_queue.load_queue(project))}
 
 
 def _model_sends(project, now):
