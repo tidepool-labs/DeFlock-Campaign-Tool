@@ -181,6 +181,23 @@ class HealthPage(Panel):
         self.assertIn("Current: the export matches that run.", html)
         self.assertIn("It is the newest update.", html)
 
+    # Owner: the data-age line in the page's own words (AGE-3184 census 12-16: "(0 hours ago)" under a header that
+    # said "(less than an hour ago)"). Fails if a fresh copy reads as 0 hours, or the line and header disagree.
+    def test_data_age_line_uses_the_header_words(self):
+        from types import SimpleNamespace
+
+        from campaign_tool.records import console_data_age, console_page_health as cph
+        now = NOW
+        for age, shown in ((timedelta(minutes=20), "less than an hour ago"), (timedelta(hours=1), "1 hour ago"),
+                           (timedelta(hours=5), "5 hours ago"), (timedelta(days=3), "3 days ago")):
+            with self.subTest(age=age):
+                pin = SimpleNamespace(exported_at=(now - age).isoformat(), run_id=RUN)
+                line = cph._plain_data(pin, str(self.tmp / "no-such-target"), now)
+                self.assertIn("(%s)." % shown, line)
+                self.assertEqual(console_data_age._ago(age), shown)  # the header's words for the same age
+                self.assertNotIn("0 hours", line)
+                self.assertIn("We could not compare it with the newest update.", line)  # no history: unchanged
+
     # Owner: the plain-words page (AGE-3184). G reads whether everything is working and, if not, what is wrong,
     # worst first, with one button to it. Fails if a check name, state or reason code, a run id or a path shows
     # outside Technical details, if a stopped check is listed after a warning, or if a check that is not set up
