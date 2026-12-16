@@ -52,6 +52,8 @@ SOURCE_WORDS = {"transcript": "Meeting recording", "minutes": "Minutes", "staff 
 FINDING_WORDS = {"SUPPORTED": "our records back this up", "CONTRADICTED": "our records say otherwise",
                  "UNSUPPORTED": "our records do not back this up"}
 CLAIMS_HEAD = "What was said at public meetings that this question checks"
+# A claim named by a short code ("SM06", "c-12") rather than words; its name is not shown (AGE-3184).
+CLAIM_CODE = re.compile(r"[A-Za-z]{0,3} ?\d{1,4}[A-Za-z]?")
 
 
 # What the letter check found wrong with one numbered item (ask_gate._item and screen), as G reads it (AGE-3184).
@@ -112,13 +114,16 @@ def _refs(text):
 def _claim(ref, claim):
     # data-claim keeps the exact reference for checking which claim is shown; it is not visible text.
     topic = _words(ref.replace("/", "#").rpartition("#")[2])
+    # AGE-3184 live census 12-15: some offices name their claims by code ("AB06: Meeting recording, ..."). A code
+    # tells G nothing, and the heading above already says what these lines are, so the line starts with the source.
+    lead = "" if CLAIM_CODE.fullmatch(topic) else topic.capitalize() + ": "
     if "finding" not in claim:
         # A recorded search found no claim that qualified. Something may still have been said (too vague to
         # compare, say), so never read this as "nothing was said".
-        return ('<p data-claim="%s">%s: we found no clear claim about this in the meetings we checked, through %s.</p>'
-                % (esc(ref), esc(topic.capitalize()), esc(_date_words(claim["date"]))))
-    return '<p data-claim="%s">%s: %s, %s, %s. %s.</p>' % tuple(map(esc, (
-        ref, topic.capitalize(), SOURCE_WORDS.get(claim["source"], "Meeting record"), _date_words(claim["date"]),
+        words = "we found no clear claim about this in the meetings we checked, through %s." % _date_words(claim["date"])
+        return '<p data-claim="%s">%s</p>' % (esc(ref), esc(lead + words if lead else words[0].upper() + words[1:]))
+    return '<p data-claim="%s">%s%s, %s, %s. %s.</p>' % tuple(map(esc, (
+        ref, lead, SOURCE_WORDS.get(claim["source"], "Meeting record"), _date_words(claim["date"]),
         _place(claim["source"], claim["locator"]),
         FINDING_WORDS.get(claim["finding"], "not compared with our records yet").capitalize())))
 
