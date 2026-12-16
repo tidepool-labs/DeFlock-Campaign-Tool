@@ -993,28 +993,33 @@ def facts_policy(options):
 
 
 def _facts_policy_section(summary, agency):
+    """Each half's name is its link, then what it holds in words (AGE-3184 census 12-16: the names were said twice, as
+    labels and again as a row of links, and a count of zero was read out: "0 met, 0 missing, 15 not known")."""
     absent = "none yet for this agency"
     facts, comparison = summary["facts"], summary["comparison"]
     if facts is None:
         fact_line = "could not be loaded"
     else:
         sheet = next((a for a in facts["agencies"] if a["agency_id"] == agency), None)
-        fact_line = absent if sheet is None else "%d of %d questions answered from the records" % (
-            sum(1 for f in sheet["fields"].values() if f["statements"]), len(sheet["fields"]))
+        answered = 0 if sheet is None else sum(1 for f in sheet["fields"].values() if f["statements"])
+        fact_line = absent if sheet is None else (
+            "%d of %d questions answered from the records" % (answered, len(sheet["fields"])) if answered
+            else "none of the %d questions answered from the records yet" % len(sheet["fields"]))
     lines = []
     if comparison is None:
         policy_line = "could not be loaded"
     else:
         found = _pc.counts([r for r in comparison["rows"] if r["agency_id"] == agency]).get(agency)
         words = {"meets": "%d met", "gap": "%d missing", "unknown": "%d not known"}
-        policy_line = absent if found is None else ", ".join(words.get(k, k + " %d") % found[k] for k in _pc.STATUSES)
+        policy_line = absent if found is None else ", ".join(
+            words.get(k, k + " %d") % found[k] for k in _pc.STATUSES if found[k]) or absent
         if comparison["input_status"] == "fact_sheets_missing":
             lines.append("<p>%s</p>" % esc(NO_FACTS))
     link = urllib.parse.quote(agency, safe="")
-    return ('<section aria-label="Facts and policy"><h2>Facts and policy</h2><p>Fact sheets: %s</p><p>Policy comparison: %s</p>%s'
-            '<p><a href="%s">Fact sheets</a> <a href="%s">Policy comparison</a></p></section>' % (
-                esc(fact_line), esc(policy_line), "".join(lines),
-                esc("/facts?agency=" + link), esc("/comparison?agency=" + link)))
+    return ('<section aria-label="Facts and policy"><h2>Facts and policy</h2><p><a href="%s">Fact sheets</a>: %s</p>'
+            '<p><a href="%s">Policy comparison</a>: %s</p>%s</section>' % (
+                esc("/facts?agency=" + link), esc(fact_line), esc("/comparison?agency=" + link), esc(policy_line),
+                "".join(lines)))
 
 
 def tie_links(handler):
