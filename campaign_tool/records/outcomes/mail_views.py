@@ -209,6 +209,16 @@ def inbox(filing, requests, drafts):
             "unregistered_sent": filing["unregistered_sent"], "inactive_crosswalks": filing["inactive_crosswalks"]}
 
 
+def _arrival(row):
+    """Compare instants even across a clock change. Keep unknown times visible first."""
+    from ..ask_ledger import mailbox_time
+    try:
+        local = mailbox_time(row["received_at"])
+        return local.astimezone(timezone.utc), local.strftime("%b %d, %Y · %I:%M:%S %p %Z")
+    except (ValueError, TypeError, OverflowError):
+        return datetime.min.replace(tzinfo=timezone.utc), "Time unknown"
+
+
 def unmatched_panel(timeline):
     """Queue of outstanding arrivals. No headers, message text or private links from an agency."""
     from ..draft_templates import MESSAGE_LINK
@@ -225,12 +235,21 @@ def unmatched_panel(timeline):
     if not rows:
         return "".join(out)
     out += ['<section class="task" id="unmatched"><h2>Unmatched agency mail (%d)</h2>' % len(rows),
-            '<p>These messages still need a timeline. Check the inbox if a message has no match to review.</p>',
-            '<a href="/drafts?kind=%s&amp;state=pending">Review message matches</a><ol>' % MESSAGE_LINK]
-    for row in sorted(rows, key=lambda m: m["received_at"] or ""):
-        day = tl._correspondence_date(row["received_at"]) or "Date unknown"
+            '<p>Compare the message with the letter in Sent. If the right request is missing, leave the message open '
+            'for the records team.</p><ol>']
+    steps = {"unregistered_reference": "Unrecognized number.",
+             "shared_portal": "Verify the office and portal number.",
+             "held": "Check why the message was held.",
+             "conflicting_evidence": "Compare the conflicting details with the original letter."}
+    arrivals = [(*_arrival(row), row) for row in rows]
+    for _, when, row in sorted(arrivals, key=lambda item: (item[0], item[2]["item_id"])):
+        short = esc(row["item_id"][:12])
+        step = steps.get(row["basis"], "Check the original message.")
         decision = row.get("decision")
-        link = (' · <a href="/review?id=%s">Review this match</a>' % esc(decision)) if decision else ""
-        out.append("<li>%s · message %s · %s%s</li>" % (esc(day), esc(row["item_id"][:12]),
-                                                       esc(row["basis"].replace("_", " ")), link))
-    return "".join(out + ["</ol></section>"])
+        link = ('<a href="/review?id=%s" aria-label="Check choices for message %s">Check choices</a>'
+                % (esc(decision), short)) if decision else "Find it in the inbox."
+        out.append('<li><strong>%s</strong> <small>Message %s</small><br>%s %s</li>'
+                   % (esc(when), short, step, link))
+    out.append('</ol><a href="/drafts?kind=%s&amp;state=pending">All pending message reviews</a></section>'
+               % MESSAGE_LINK)
+    return "".join(out)

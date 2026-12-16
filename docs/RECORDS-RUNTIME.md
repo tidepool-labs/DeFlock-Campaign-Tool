@@ -43,6 +43,19 @@ campaign or reuse development/production services. The runner container is a
 separate scheduler runtime; building it alone is not validation of full records
 intake.
 
+## Unmatched agency mail
+
+Open **Timeline** and find the message by its Pacific arrival time. **Check choices** opens the
+pending review for that original. A review can predate a new request. If the right request is
+missing, leave the message open. An unknown number alone is no reason to classify mail as unrelated.
+
+For a new portal number, the records owner checks the original notice and the earlier approved
+Sent letter against the office history. The private filing input (`mail-filings.json`) pairs the
+two original message digests with the verified ticket. A duplicate also needs its own notice.
+Use the reviewed records intake process. Never infer a match from a shared portal address.
+On the next export, check the original message on the correct office timeline, the request clock
+and the remaining unmatched count. A quiet Changes page cannot confirm filing.
+
 ## Coded adoption gap breakdown (`stages[].outcomes` on delta and adoption)
 
 `delta` and `adoption` record which coded adoption gaps hold messages back, not only how many, in the existing run report v1
