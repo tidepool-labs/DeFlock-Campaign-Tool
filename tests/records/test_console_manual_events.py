@@ -177,7 +177,12 @@ class ManualEvents(unittest.TestCase):
                     self.assertEqual(status, 200)
                     number = "Request %d" % numbers[request]
                     self.assertIn('<p class="for"><strong>Agency one</strong> · %s · %s</p>' % (number, sent_words), page)
-                    self.assertIn('<section aria-label="%s"><p class="muted">%s.' % (number, sent_words), agency_page)
+                    if request == "REF-2":  # a known sent day stays under the title
+                        self.assertIn('<section aria-label="%s"><p class="muted">%s.' % (number, sent_words),
+                                      agency_page)
+                    else:  # the title already says "Not sent yet"; the box does not repeat it
+                        self.assertIn('<summary>%s · %s<span>' % (number, sent_words), agency_page)
+                        self.assertIn('<section aria-label="%s">\n<dl>' % number, agency_page)
                     self.assertIn("<p>Agency agency-one; request %s.</p>" % request, page)  # the code, folded
                     self.assertEqual(banned_words(page), [])
         (self.project / "run-outputs" / RUN / "outcomes" / "timeline.json").write_text("{not json")

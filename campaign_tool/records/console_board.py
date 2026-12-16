@@ -842,10 +842,17 @@ def render_agency(model, agency, request=None):
         reference = v["request_id"] or v.get("ledger_request_id")
         chosen = request is not None and request in (v["request_id"], v.get("ledger_request_id"))
         out.append('<details id="request-%d"%s>' % (number, " open" if chosen else "") + _request_summary(v, number))
-        out.append('<section aria-label="Request %d"><p class="muted">%s.</p>' % (number, esc(_sent_words(v))))
-        out.append("<dl><dt>Where it stands</dt><dd>%s%s</dd><dt>Next step</dt><dd>%s</dd>" % (
-            esc(_stage_words(v)), " (closed)" if v["closed"] else "",
-            esc(plain_step(v["next_action"].get("action"), v["next_action"].get("owner")))))
+        # AGE-3184 live census 12-15: an open request read "Request 1 · Sent, date not known", then "Sent date not
+        # known.", then "Where it stands: Sent, date not known". The title already says where it stands, so the box
+        # repeats neither; a known sent day ("Sent Aug 24, 2026.") stays, and a stage the title cannot name keeps
+        # both lines.
+        named = v["stage"] in STAGE_WORDS
+        sent = '<p class="muted">%s.</p>' % esc(_sent_words(v)) if v.get("sent") or not named else ""
+        out.append('<section aria-label="Request %d">%s' % (number, sent))
+        stands = "" if named else "<dt>Where it stands</dt><dd>%s%s</dd>" % (
+            esc(_stage_words(v)), " (closed)" if v["closed"] else "")
+        out.append("<dl>%s<dt>Next step</dt><dd>%s</dd>" % (
+            stands, esc(plain_step(v["next_action"].get("action"), v["next_action"].get("owner")))))
         if v["promised"]:
             out.append("<dt>They promised to reply by</dt><dd><strong>%s</strong></dd>" % esc(
                 ", ".join(_date(d) for d in v["promised"])))

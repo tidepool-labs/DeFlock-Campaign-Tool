@@ -202,7 +202,10 @@ class Boards(unittest.TestCase):
                               'EMAIL-20260824-GAMMA / R010689-073026</p></details>', page)
                 agency = cb.render_agency(self.model(), "gamma-pd")
                 self.assertIn('<section aria-label="Request 1"><p class="muted">Sent Aug 24, 2026.</p>', agency)
-                self.assertIn('<section aria-label="Request 2"><p class="muted">Not sent yet.</p>', agency)
+                # AGE-3184: the title says "Not sent yet"; the box does not say it again.
+                self.assertIn("<summary>Request 2 · Not sent yet<span>", agency)
+                self.assertIn('<section aria-label="Request 2">\n<dl><dt>Next step</dt>', agency)
+                self.assertEqual(agency.count("Not sent yet"), 1)
                 self.assertIn("<p>Request reference EMAIL-20260824-GAMMA / R010689-073026</p>", agency)
                 for shown in (task, page, agency):
                     self.assertNotIn("Reference EMAIL", shown)
@@ -238,10 +241,17 @@ class Boards(unittest.TestCase):
         put(self.project / "run-outputs" / RUN / "outcomes/timeline.json",
             tl.build_timeline(register, {"items": []}, [], outbox, [], run_id=RUN))
         agency = cb.render_agency(self.model(), "gamma-pd")
-        self.assertIn('<section aria-label="Request 2"><p class="muted">Sent date not known.</p>', agency)
+        # AGE-3184 live census 12-15: "Sent, date not known" three times (title, first line, Where it stands). Once now.
+        self.assertIn('<section aria-label="Request 2">\n<dl><dt>Next step</dt>', agency)
         self.assertIn("<summary>Request 2 · Sent, date not known<span>", agency)
-        self.assertIn("<dt>Where it stands</dt><dd>Sent, date not known</dd>", agency)
+        self.assertEqual(agency.count("Sent, date not known") + agency.count("Sent date not known"), 1)
         self.assertNotIn("Not sent yet", agency)
+        # Nearest allowed: a stage the title cannot name keeps the first line and Where it stands.
+        with mock.patch.object(cb, "STAGE_WORDS", {k: w for k, w in cb.STAGE_WORDS.items() if k != "not_started"}):
+            agency = cb.render_agency(self.model(), "gamma-pd")
+        self.assertIn("<summary>Request 2<span>", agency)
+        self.assertIn('<section aria-label="Request 2"><p class="muted">Sent date not known.</p>\n<dl><dt>Where it stands'
+                      '</dt><dd>Sent, date not known</dd>', agency)
 
     def test_two_passed_dates_share_one_past_due_line(self):
         # AGE-3184 (sibling of the "Which deadlines passed" fix): the agency page said "Past due. ... This is from our
@@ -457,8 +467,9 @@ class Boards(unittest.TestCase):
             self.assertIn(text, page)  # the raw report stays in the collapsed technical boxes
         for text in ("<strong>Past due.</strong> The legal deadline passed on Oct 20, 2026.",
                      "<strong>Their extensions add up to more than 14 days</strong>",
-                     "<dt>Where it stands</dt><dd>They took more time</dd>", "From our <a href=\"mid:m1@example.test\">"):
+                     "<summary>Request 1 · They took more time<span>", "From our <a href=\"mid:m1@example.test\">"):
             self.assertIn(text, page)  # and the same facts in plain words
+        self.assertNotIn("<dt>Where it stands</dt>", page)  # the title already says it (AGE-3184)
         self.assertNotIn("tracker:beta sheriff / coroner", page.replace('href="/documents?agency=alpha-pd"', ""))
         self.assertLess(page.index("2026-09-20"), page.index("2026-10-01"))  # oldest first
         self.assertLess(page.index("Sep 20, 2026"), page.index("Oct 1, 2026"))
@@ -983,7 +994,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "da4dfe5763833e128f695aeeb5a0a53dfd1a390ddbaa492e44b98194b2e8d918", TRACKER: "6dee4ccd88b654241ed803c2a99f2b47bf16ab6f728818f7846d52803311e0c6"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the only change is the computer-reading caveat leaving the empty Refusals and Retention sections)
+        digests = {"alpha-pd": "310a770ea5f76372579e07b79e079ae8aeffc649df9f0c439928a7569519b650", TRACKER: "9ec21fabf63eed5ccfc68fbaec3fa98c683fe1ea93592473ed2607082dcc4007"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known.")
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)
