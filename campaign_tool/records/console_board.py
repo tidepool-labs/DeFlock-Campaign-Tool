@@ -14,7 +14,7 @@ import json
 import os
 import re
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -241,6 +241,8 @@ def board_rows(model, today):
             "basis": (r.get("clocks") or {}).get("basis"), "promised": _promised(r),
             "overdue": [m["label"] for m in r["overdue_marks"] if m.get("kind") != "unknown"],
             "late_kinds": [m.get("kind") for m in r["overdue_marks"] if m.get("kind") != "unknown"],
+            "late_since": min((d for d in (_day(m.get("date")) for m in r["overdue_marks"] if m.get("kind") != "unknown")
+                               if d and d <= today), default=None),
             "clock_unknown": any(m.get("kind") == "unknown" for m in r["overdue_marks"]),
             "next_action": r["next_action"].get("action"), "owner": owner, "closed": bool(r.get("closed")),
             "drafts_pending": _pending(r), "sent": _sent(r)})
@@ -510,14 +512,18 @@ def _late_text(row):
 
 
 def _board_task(rows):
-    """The one thing to do on this page: open the agency that needs attention first."""
+    """The one thing to do on this page: open the agency that needs attention first. Among past-due requests that is
+    the one whose date passed first (AGE-3184 census 12-16: the box opened Atascadero, 104 days past due, because
+    its name sorts first, while Home's Agencies past due led with the Highway Patrol at 128 days). A row with no
+    readable passed date comes after the dated ones; a tie keeps the list's order."""
     open_rows = [r for r in rows if not r["closed"]]
     if not rows:
         return '<section class="task"><h2>Nothing yet</h2><p>No requests are recorded.</p></section>'
     if not open_rows:
         return '<section class="task"><h2>All done</h2><p>Every request is closed.</p></section>'
-    top = next((r for r in open_rows if r["overdue"]), None) or next(
-        (r for r in open_rows if r["owner"] == "G"), None) or open_rows[0]
+    late = [r for r in open_rows if r["overdue"]]
+    first = min(late, key=lambda r: (r.get("late_since") is None, r.get("late_since") or date.max), default=None)
+    top = first or next((r for r in open_rows if r["owner"] == "G"), None) or open_rows[0]
     if top["overdue"]:
         label = "Past due"
         text = _late_text(top)

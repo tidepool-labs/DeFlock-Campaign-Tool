@@ -250,6 +250,25 @@ class Boards(unittest.TestCase):
         self.assertIn("Every request is closed.", cb._board_task(closed))
         self.assertNotIn("task-primary", cb._board_task([]))
 
+    def test_board_task_opens_the_request_past_due_longest(self):
+        # AGE-3184 census 12-16: the box opened the past-due agency whose name sorts first (104 days), not the one
+        # past due longest (128 days), which Home's Agencies past due lists first.
+        model = self.model()
+        row = next(r for r in cb.board_rows(model, TODAY) if r["overdue"])
+        late = dict(row, late_since=date(2026, 9, 1))
+        older = dict(late, agency="OLDER-PD", agency_key="older-pd", late_since=date(2026, 8, 10))
+        undated = dict(late, agency="UNDATED-PD", agency_key="undated-pd", late_since=None)
+        for rows in ([undated, late, older], [older, late, undated], [late, undated, older]):
+            with self.subTest(order=[r["agency_key"] for r in rows]):
+                self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)">([^<]+)<', cb._board_task(rows)),
+                                 [("/agency?agency=older-pd", "Open OLDER-PD")])
+        self.assertIn(">Open UNDATED-PD<", cb._board_task([undated, dict(late, overdue=[])]))  # no dated one: still late
+        tie = dict(older, agency="TIE-PD", agency_key="tie-pd")
+        self.assertIn(">Open TIE-PD<", cb._board_task([tie, older]))  # same day: the list's order
+        # Each row carries the earliest passed day it is marked late for.
+        marks = next(r["overdue_marks"] for r in cb._requests(model) if r.get("request_id") == row["request_id"])
+        self.assertEqual(row["late_since"], min(cb._day(m["date"]) for m in marks if m.get("kind") != "unknown"))
+
     def test_requests_are_named_by_the_day_they_were_sent(self):
         # AGE-3184: the live board showed "request EMAIL-20260824-ATASCADERO". A request is named by the day it was
         # first sent; a later follow-up or a replaced send does not move that day; a row from an older caller
