@@ -6,6 +6,7 @@ never shows a body, evidence, actor, reason, approval record or pending-apply ov
 Rows carry whatever status the reader returns; superseded/sent appear only if a compatible snapshot supplies them.
 """
 import urllib.parse
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from . import approval_queue, console_layout, draft_templates, mail_send
@@ -42,9 +43,16 @@ def _state(state):
     return STATE_WORDS.get(state) or console_layout.words(state) or "State not known"
 
 
+def _this_year():
+    """The current year in Pacific time; a date in it reads without the year."""
+    return datetime.now(ZoneInfo(mail_send.TZ)).year
+
+
 # console_oversight and console_home build the nav at import, which loads this registry: import them lazily.
-def _time(value):
-    """(epoch or None, Pacific display text such as "Jul 1, 2026, 12:30 pm")."""
+def _time(value, year=None):
+    """(epoch or None, Pacific display text such as "Jul 1, 12:30 PM", or "Jul 1, 2025, 12:30 PM" outside `year`).
+    AGE-3184 census 12-16: every row read "Written Dec 15, 2026, 11:57 am", the year and a lower-case "am" that no
+    other page uses ("Last updated Dec 15, 8:30 PM" at the top of the same page)."""
     from . import console_oversight as co
     moment = co._parse_ts(value)
     if moment is None:
@@ -54,11 +62,11 @@ def _time(value):
         stamp = moment.timestamp()
     except (OverflowError, ValueError, OSError):
         return None, "not known"
-    return stamp, "%s %d, %d, %d:%02d %s" % (local.strftime("%b"), local.day, local.year, local.hour % 12 or 12,
-                                             local.minute, "am" if local.hour < 12 else "pm")
+    return stamp, "%s, %d:%02d %s" % (console_layout.day(local, year=local.year != year), local.hour % 12 or 12,
+                                      local.minute, "AM" if local.hour < 12 else "PM")
 
 
-def _project(queue):
+def _project(queue, year=None):
     rows, offices = queue["rows"], queue.get("mail_offices", {})
     if not isinstance(rows, list):
         raise TypeError("queue rows")
@@ -66,8 +74,8 @@ def _project(queue):
     for row in rows:
         if not isinstance(row, dict) or not all(isinstance(row.get(k), str) for k in _TEXT) or type(row.get("revision")) is not int:
             raise TypeError("queue row")
-        _, made = _time(row.get("created_at"))
-        changed_at, changed = _time(row.get("updated_at"))
+        _, made = _time(row.get("created_at"), year)
+        changed_at, changed = _time(row.get("updated_at"), year)
         agency, name = offices.get(row["id"], (row["agency_id"], None))
         # a message not yet matched carries the placeholder agency "unmatched" (outcomes/unmatched.py): say so in words
         unmatched = agency == "unmatched" and "Agency not known yet"
@@ -85,7 +93,7 @@ def _queue(options):
         state = co._load_queue(options["project"], options["source"])
         if state["state"] != "ok":
             return None, state.get("code")
-        return _project(state), None
+        return _project(state, _this_year()), None
     except (approval_queue.ApprovalQueueError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return None, "queue_invalid"
 

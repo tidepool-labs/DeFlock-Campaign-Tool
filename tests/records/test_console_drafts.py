@@ -3,6 +3,7 @@ import re
 import threading
 import unittest
 from html import unescape
+from unittest import mock
 from urllib.parse import urlencode
 
 from campaign_tool.records import admin_panel as ap, approval_queue as aq, console_page_drafts as drafts
@@ -14,6 +15,14 @@ from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import Panel, RUN3, RUN4
 
 PRIVATE = "SECRET-BODY actor-x reason-y signature-z"
+
+
+def setUpModule():
+    # The fixtures are dated 2026. Pin "this year" to 2027 so every expected time keeps its year whatever the clock
+    # says; DraftTimes below sets the year the fixtures are in.
+    patcher = mock.patch.object(drafts, "_this_year", return_value=2027)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 class Source:
@@ -124,10 +133,10 @@ class DraftHistory(unittest.TestCase):
         self.assertEqual(len(listed), len(rows))
         self.assertEqual({r[0] for r in listed}, set(drafts.STATES))
         self.assertEqual(listed[0], ["pending", PLAIN_KINDS.get(rows[0]["kind"], rows[0]["kind"]), "Alpha pd", "Not decided",
-                                     "Jul 1, 2026, 12:30 pm", "Jun 30, 2026, 12:05 am", "/review?id=" + rows[0]["id"]])
+                                     "Jul 1, 2026, 12:30 PM", "Jun 30, 2026, 12:05 AM", "/review?id=" + rows[0]["id"]])
         # Newest change first: row 0 (July), then the January rows from the latest second down.
         self.assertEqual([r[6] for r in listed], ["/review?id=" + r["id"] for r in [rows[0]] + rows[:0:-1]])
-        self.assertEqual(listed[1][4], "Jan 2, 2026, 2:00 am")  # 10:00 UTC in winter is 2:00 am Pacific
+        self.assertEqual(listed[1][4], "Jan 2, 2026, 2:00 AM")  # 10:00 UTC in winter is 2:00 am Pacific
         self.assertEqual(requests(page), [r["request_id"] for r in [rows[0]] + rows[:0:-1]])
         for row, shown in zip([rows[0]] + rows[:0:-1], listed):
             self.assertEqual(shown[1], drafts._what(row["kind"]))
@@ -140,7 +149,7 @@ class DraftHistory(unittest.TestCase):
             self.assertNotIn(text, page)
         self.assertIn("/review?id=a%2Fb%20c", get(Source([{**rows[0], "id": "a/b c"}]))[1])  # the id is encoded
         status, page = get(Source([{**rows[0], "updated_at": "bad"}, {**rows[1], "id": "0" * 63 + "9"}]))
-        self.assertEqual([r[4] for r in table(page)], ["Jan 2, 2026, 2:00 am", "not known"])  # unknown time sorts last
+        self.assertEqual([r[4] for r in table(page)], ["Jan 2, 2026, 2:00 AM", "not known"])  # unknown time sorts last
         # Contract: a reader-accepted timestamp outside Pacific range (year 0001) shows "not known", never a 500.
         status, page = get(Source([{**rows[0], "created_at": "0001-01-01T00:00:00Z", "updated_at": "0001-01-01T00:00:00Z"}]))
         self.assertEqual((status, table(page)[0][4:6]), (200, ["not known", "not known"]))
@@ -337,14 +346,32 @@ class DraftHistoryShort(unittest.TestCase):
         unmatched = dict(same, id="%064x" % 7, kind=drafts.draft_templates.MESSAGE_LINK, agency_id="unmatched")
         page = get(Source([same, moved, unmatched]))[1]
         shown = visible_text(page)
-        self.assertIn("Written Feb 1, 2026, 2:00 am", shown)
+        self.assertIn("Written Feb 1, 2026, 2:00 AM", shown)
         self.assertNotIn("Last changed Feb 1", shown)
-        self.assertIn("Last changed Feb 5, 2026, 10:30 am · written Feb 2, 2026, 2:00 am", shown)
+        self.assertIn("Last changed Feb 5, 2026, 10:30 AM · written Feb 2, 2026, 2:00 AM", shown)
         self.assertIn("Agency not known yet · ", shown)
         self.assertNotIn("Unmatched", shown)
         unknown = get(Source([dict(same, created_at=None, updated_at=None)]))[1]
         self.assertIn("<span>Date not known</span>", unknown)
         self.assertNotIn("Written not known", unknown)
+
+    def test_a_time_this_year_reads_like_every_other_page(self):
+        # AGE-3184 census 12-16: every row read "Written Dec 15, 2026, 11:57 am" under "Last updated Dec 15, 8:30 PM".
+        # Contract: a time in this (Pacific) year reads "Feb 5, 10:30 AM"; one from another year keeps its year, in
+        # either position of the "Last changed · written" line; never a lower-case am/pm. Fails on the old format.
+        same, moved = self.rows(2)
+        moved["updated_at"] = "2026-02-05T18:30:00Z"
+        old = dict(same, id="%064x" % 9, created_at="2025-12-31T20:00:00Z", updated_at="2026-01-03T05:00:00Z")
+        with mock.patch.object(drafts, "_this_year", return_value=2026):
+            page = get(Source([same, moved, old]))[1]
+        shown = visible_text(page)
+        self.assertIn("Written Feb 1, 2:00 AM", shown)
+        self.assertIn("Last changed Feb 5, 10:30 AM · written Feb 2, 2:00 AM", shown)
+        self.assertIn("Last changed Jan 2, 9:00 PM · written Dec 31, 2025, 12:00 PM", shown)  # the old draft
+        self.assertNotIn(", 2026", shown)
+        self.assertIsNone(re.search(r"\d (am|pm)\b", shown))
+        self.assertEqual([r[4] for r in table(page)], ["Feb 5, 10:30 AM", "Feb 1, 2:00 AM", "Jan 2, 9:00 PM"])
+        self.assertEqual(banned_words(page), [])
 
     def test_a_state_with_no_drafts_is_left_out_of_the_counts(self):
         # AGE-3184 live 12-15: "All 357: Not decided 59 · Approved 201 · Rejected 97 · Replaced by a newer draft 0 ·
@@ -391,7 +418,7 @@ class DraftHistoryShort(unittest.TestCase):
         group = items[2]
         self.assertEqual(re.findall(r'<a href="([^"]*)">Draft (\d)</a>', group),
                          [("/review?id=" + r["id"], str(n)) for n, r in enumerate(same, 1)])
-        self.assertIn("<span>Agency not known yet · Not decided</span><span>Written Feb 1, 2026, 2:00 am</span>", group)
+        self.assertIn("<span>Agency not known yet · Not decided</span><span>Written Feb 1, 2026, 2:00 AM</span>", group)
         self.assertIn("Agency not known yet · Approved", items[1])  # same minute, other state: its own row
         for row in [newer, approved] + undated:  # every other draft keeps its own linked row
             self.assertEqual(page.split('<details class="tech">')[0].count('href="/review?id=%s"' % row["id"]), 1)
@@ -433,7 +460,7 @@ class DraftHistoryShort(unittest.TestCase):
         self.assertEqual(heads, [what, "3 messages to match to a request", "Match a message to its request", what,
                                  what])  # newest first: day 7, the group at day 6, the decided day-5 message, ...
         self.assertIn('<a href="/drafts?kind=%s&amp;state=pending">3 messages to match to a request</a>'
-                      "<span>Not decided · newest May 6, 2026, 3:00 am</span>" % link, items[1][1])
+                      "<span>Not decided · newest May 6, 2026, 3:00 AM</span>" % link, items[1][1])
         self.assertIn("Agency not known yet · Approved", items[2][1])
         for row in rows:  # each message waiting is reached through the row's link, not listed here
             self.assertEqual(main.count('href="/review?id=%s"' % row["id"]), 0 if row["kind"] == link and
