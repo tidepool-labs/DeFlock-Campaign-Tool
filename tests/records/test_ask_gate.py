@@ -195,8 +195,12 @@ class Review(unittest.TestCase):
         self.assertEqual(banned_words(html), [])
         # Nearest cases: codes in other shapes are dropped too, words (even with a number) are kept; a search too.
         found = {"source": "minutes", "locator": "page 2", "date": "2026-03-01", "finding": "SUPPORTED"}
-        for ref, lead in (("city#c-12", ""), ("city#SM6a", ""), ("city#2026", ""), ("city#state-approval", "State approval: "),
-                          ("city#project-001", "Project 001: "), ("city#retention", "Retention: ")):
+        # AGE-3184 census 12-16: a two-part code ("MB-C122") read "Mb c122: Meeting recording, ..." on a letter's
+        # page, 8 lines in one box. Words with a number ("Project 001", "Camera 2") keep their name.
+        for ref, lead in (("city#c-12", ""), ("city#SM6a", ""), ("city#2026", ""), ("city#MB-C122", ""),
+                          ("city#MB-C27", ""), ("city#state-approval", "State approval: "),
+                          ("city#project-001", "Project 001: "), ("city#retention", "Retention: "),
+                          ("city#camera-2", "Camera 2: ")):
             with self.subTest(ref=ref):
                 self.assertIn(">%sMinutes, Mar 1, 2026, page 2. Our records back this up.</p>" % lead,
                               cpa._claim(ref, found))
