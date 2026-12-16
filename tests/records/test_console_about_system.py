@@ -13,9 +13,11 @@ import unittest
 from pathlib import Path
 
 from campaign_tool.records import console_documents as cd
+from campaign_tool.records import console_packets as packets
 from campaign_tool.records import console_page_run as run_page
 from campaign_tool.records import console_redactions as redactions
 from campaign_tool.records import site_prs
+from campaign_tool.records.console_snapshot import SnapshotSource
 from tests.records import test_console_documents as tdocs
 from tests.records import test_site_prs as tprs
 from tests.records.test_console_copy import banned_words
@@ -58,6 +60,29 @@ class SystemPages(unittest.TestCase):
     def test_an_update_page_says_what_finished_means(self):
         self.check('<details class="run-details"><summary>About this data</summary>%s</details>' % run_page.CAVEAT,
                    "It does not mean anyone checked the results.")
+
+    def test_read_only_packets_never_offer_approve(self):
+        class Copy(SnapshotSource):  # a saved copy with nothing waiting; only what render() reads
+            def __init__(self):
+                pass
+
+            def packets_pending(self, now=None):
+                return []
+
+            def packets_status(self, now=None):
+                return {"switch": "OFF"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for source, task in ((Copy(), "Nothing was waiting when this copy was saved."),
+                                 (None, "Nothing can be signed on this page.")):
+                page = packets.render(tmp, None, source=source)
+                self.assertIn(task, page)
+                box = page.split("<summary>About this data</summary>", 1)[1].split("</details>", 1)[0]
+                self.assertEqual(box, "<!--run-stamp--><p>Nothing is sent or published from this page, and nothing "
+                                      "goes to the website.</p>")  # no Approve to explain, the copy said once
+                self.assertIn("Technical details</summary><p>Packets switch: OFF.</p>", page)
+            self.assertIn("Pending packets from the pinned export (not the live queue).",
+                          packets.render(tmp, None, source=Copy()))
 
     def test_redactions_name_the_tool_only_in_the_fold(self):
         self.check(redactions.render_page(None, None), "Signing does not approve anything for publication.",

@@ -160,10 +160,11 @@ def render(project, token, source=None, names=None):
     # published or written to site-changes. Writing remains a separate CLI step." G reads it in his own words now; the
     # switch's raw value stays for checking in its own fold after the box (the findings rehearsal's packet-page grammar
     # allows no fold inside a fold, and reads "Packets switch: OFF.").
+    # A read-only copy has no Approve button, and its task box already says it is a copy: say neither again.
     out.append(console_layout.run_details(
+        '<p>Nothing is sent or published from this page, and nothing goes to the website.</p>' if token is None else
         '<p>Approve saves your signed choice only. Nothing is sent or published from this page, and nothing goes to '
-        'the website. That is a separate step the team takes.</p>%s' % (
-            '<p>These are the packets as of the last update, not the newest list.</p>' if pinned_read_only else '')))
+        'the website. That is a separate step the team takes.</p>'))
     out.append('<details class="tech"><summary>Technical details</summary><p>Packets switch: %s.</p>%s</details>' % (
         esc(switch), '<p>Pending packets from the pinned export (not the live queue).</p>' if pinned_read_only else ''))
     return '\n'.join(out + ['</main></body></html>'])
