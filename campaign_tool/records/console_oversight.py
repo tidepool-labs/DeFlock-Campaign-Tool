@@ -21,7 +21,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import approval_queue, ask_gate, ask_ledger, pipeline_health, public_packets
+from . import approval_queue, ask_gate, ask_ledger, draft_templates, pipeline_health, public_packets
 from .. import approval
 from . import public_updates as pu
 from . import console_board as cb
@@ -443,9 +443,17 @@ def render_oversight(model):
     boxed = "letters" if letters else "late" if late else "waiting" if decisions else None
     timeline_why = "Not known: the request timeline could not be read."
     extra = ""
-    if others:  # pending, but not something the Approve page can open: say so and where to see them
-        extra = '<p>%s <a href="/drafts?state=pending">See the drafts not decided</a></p>' % esc(
-            "%s also waiting, but not ready to approve here yet." % _n(others, "other draft is", "other drafts are"))
+    # AGE-3184 census 12-16: "54 other drafts are also waiting, but not ready to approve here yet." Those 54 were
+    # messages to match to a request: not drafts, and never something to approve. They are named as the Draft history
+    # names them, with a link to only them; anything else pending keeps the drafts sentence.
+    matches = sum(p["kind"] == draft_templates.MESSAGE_LINK for p in pending if p["id"] not in approvable)
+    if matches:
+        extra += '<p>%s <a href="/drafts?kind=%s&amp;state=pending">See the messages to match</a></p>' % (
+            esc("%s to match to a request." % _n(matches, "message", "messages")), draft_templates.MESSAGE_LINK)
+    if others - matches:  # pending, but not something the Approve page can open: say so and where to see them
+        extra += '<p>%s <a href="/drafts?state=pending">See the drafts not decided</a></p>' % esc(
+            "%s also waiting, but not ready to approve here yet." % _n(
+                others - matches, "other draft is", "other drafts are"))
     out.append(unknown(queue["state"] == "ok", ['<a href="/approve?id=%s">%s</a>: %s, %s.' % (
         esc(urllib.parse.quote(p["id"], safe="")), esc(p["agency"] or "Agency not known"),
         esc((PLAIN_KINDS.get(p["kind"]) or "a letter").lower()), esc(_waited(p["age_hours"]))) for p in letters],
