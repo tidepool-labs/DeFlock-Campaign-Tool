@@ -1,0 +1,236 @@
+"""Protect the private Sent → request → current reply path with inert synthetic mail."""
+import hashlib
+import json
+import unittest
+
+from campaign_tool.records import approval_queue as aq
+from campaign_tool.records.ledger import store
+from campaign_tool.records.outcomes import mail_filing, mail_routing, mail_signals, unmatched
+from campaign_tool.records.outcomes import received_items as ri
+from tests.records import test_mail_drafts as drafted
+
+
+def message(n, folder="INBOX", sender="clerk@agency.example", subject="Copy", **extra):
+    mid = f"<message{n}@agency.example>"
+    sha = hashlib.sha256(mid.encode()).hexdigest()
+    head = {"From": sender, "To": "desk@agency.example", "Message-ID": mid, "Subject": subject, **extra}
+    raw = dict(schema="verified-eml-headers-v1", fields=list(head.items()), source_original_sha256=sha,
+               parser_defects=[])
+    return dict(account="acct", folder=folder, uidvalidity=7, uid=n, eml_sha256=sha,
+                message_id=mid, headers=json.dumps(raw))
+
+
+class Filing(drafted.Base):
+    def setUp(self):
+        super().setUp()
+        self.build_ledger(link=False)
+        self.draft_row = self.draft()
+        self.messages = [message(2, "Sent"), message(3, **{"In-Reply-To": "<message2@agency.example>"}),
+                         message(4, "Drafts"), message(5, sender="updates@unrelated.example")]
+        self.history = self.project / "mail-history"
+        (self.history / "receipts").mkdir(parents=True)
+        self.sync = dict(time_utc="2026-11-07T00:00:00Z", success=True, failures=[], in_progress=False, messages=4,
+                         folders=[dict(folder=f, uidvalidity=7, messages=c)
+                                  for f, c in (("INBOX", 2), ("Sent", 1), ("Drafts", 1))], message_receipts=[])
+        self.insert()
+
+    def insert(self):
+        with store.ledger(self.ledger) as con:
+            for m in self.messages:
+                n, sha = m["uid"], m["eml_sha256"]
+                con.execute("INSERT INTO originals(sha256,bytes,mime_detected,first_seen_at,role,scope,"
+                            "preservation_status,provenance_json) VALUES(?,20,'message/rfc822','2026-11-06T00:00:00Z',"
+                            "'agency_original','in_scope','verified','{}')", (sha,))
+                con.execute("INSERT INTO occurrences VALUES(?,?,'mail','m',NULL,NULL,'2026-11-06T00:00:00Z','{}')",
+                            (str(n), sha))
+                con.execute("INSERT INTO mail_messages VALUES(?,'acct',?,7,?,?,?,?,NULL,'x')",
+                            (str(n), m["folder"], n, m["message_id"], sha, m["headers"]))
+                self.sync["message_receipts"].append(dict(folder=m["folder"], uidvalidity=7, uid=n, sha256=sha))
+            con.commit()
+        (self.history / "SYNC-STATUS.json").write_text(json.dumps(self.sync))
+
+    def receipts(self, placed_id):
+        for m in self.messages:
+            copy_headers = dict(json.loads(m["headers"])["fields"])
+            if m["folder"] == "Drafts":
+                copy_headers["Message-ID"] = placed_id
+            receipt = dict(self.sync["message_receipts"][m["uid"] - 2], headers=copy_headers,
+                           original_eml={"sha256": m["eml_sha256"]},
+                           internaldate="06-Nov-2026 12:00:0%d +0000" % m["uid"])
+            (self.history / "receipts" / f'{m["uid"]}.json').write_text(json.dumps(receipt))
+
+    def project_run(self):
+        with store.ledger(self.ledger, readonly=True) as db:
+            return ri.collect(db, self.ledger.parent, None, run_id="sample", mail_project=self.project)
+
+    def test_only_placed_approved_sent_creates_a_case_and_headers_do_not_authorize(self):
+        self.receipts("<other@campaign.example>")
+        self.assertEqual(self.project_run()["mail_filing"]["requests"], [])
+        self.assertEqual(self.place()["placed"], 1)
+        self.assertEqual(self.project_run()["mail_filing"]["requests"], [])
+        self.receipts(self.parsed()["Message-ID"].strip())
+        report = self.project_run()
+        self.assertEqual(self.project_run(), report)
+        row, = report["mail_filing"]["requests"]
+        self.assertEqual((row["agency_id"], row["request_id"], row["submitted_at"]),
+                         ("agency-1", "req-1", "2026-11-06"))
+        source, = row["sources"]
+        self.assertEqual((source["draft_id"], source["revision"]), (self.draft_row["id"], self.draft_row["revision"]))
+        self.assertEqual(len(report["mail_filing"]["inbound"]), 2)
+        matches = [item for item in report["items"] if "filing" in item]
+        self.assertCountEqual([i["filing"]["basis"] for i in matches], ["thread", "placed_sent"])
+        self.assertIsNone(next(i for i in matches if i["filing"]["basis"] == "thread")["request_id"])
+        self.assertEqual(len(self.fake.messages), 1)
+        self.assertEqual(len(aq.load_queue(self.project)), 1)
+        with store.ledger(self.ledger, readonly=True) as con:
+            for table in ("requests", "joins"):
+                self.assertEqual(con.execute("SELECT count(*) FROM " + table).fetchone()[0], 0)
+        aq.edit(self.project, self.draft_row["id"], "operator", "now pending")
+        self.assertEqual(self.project_run()["mail_filing"]["requests"], [])
+
+    def test_bad_coverage_never_silently_zero_or_partial(self):
+        self.sync["messages"] += 1
+        (self.history / "SYNC-STATUS.json").write_text(json.dumps(self.sync))
+        report = self.project_run()
+        self.assertIn("mail_filing_unavailable", report["diagnostics"])
+        self.assertEqual(report["mail_filing"], {"error": "filing_unavailable"})
+        self.assertFalse(any("filing" in i for i in report["items"]))
+
+    def test_latest_hold_beats_typed_and_earlier_link_in_both_orders(self):
+        self.receipts("<other@campaign.example>")
+        incoming = [self.messages[n]["eml_sha256"] for n in (1, 3)]
+        with store.ledger(self.ledger) as con:
+            for key in ("old", "current"):
+                con.execute("INSERT INTO agencies VALUES(?,?,NULL,NULL)", (key, key))
+                con.execute("INSERT INTO requests(id,agency_id,status) VALUES(?,?,'open')", (key, key))
+            for n, sha in enumerate(incoming):
+                con.execute("INSERT INTO joins VALUES(?,?,'old','old','fixture','{}','typed',NULL)", (str(n), sha))
+            con.commit()
+        for sha in incoming:
+            unmatched.append_link(self.project, sha, "current", "current", "review")
+
+        def change(sha, target):
+            current = unmatched.current_link_rows(self.project)[0][sha]
+            unmatched.append_link(self.project, sha, "current", target, "review", supersedes=current["line_sha256"])
+
+        for held, filed in (incoming, incoming[::-1]):
+            # An operator replaces the link after an earlier caller read the ties but before this projection.
+            stale, _ = unmatched.read_links(self.project)
+            change(held, "unmatched")
+            with store.ledger(self.ledger, readonly=True) as db:
+                report = ri.collect(db, self.ledger.parent, None, run_id="test", mail_project=self.project, links=stale)
+            data = {i["original_sha256"]: i for i in report["items"]}
+            self.assertIsNone(data[held]["request_id"])
+            self.assertIsNone(data[held]["agency_id"])
+            self.assertIs(data[held]["message_link_held"], True)
+            self.assertNotIn("message_link_held", data[filed])
+            self.assertNotIn("filing", data[held])
+            self.assertEqual(data[filed]["filing"]["request_id"], "current")
+            entries = {i["item_id"]: i for i in report["mail_filing"]["inbound"]}
+            self.assertEqual(entries[ri.item_id(held)]["basis"], "held")
+            self.assertIsNone(entries[ri.item_id(held)]["request_id"])
+            self.assertEqual(entries[ri.item_id(filed)]["request_id"], "current")
+            change(held, "not_a_response")
+            other = self.project_run()
+            self.assertNotIn(ri.item_id(held), {i["item_id"] for i in other["mail_filing"]["inbound"]})
+            self.assertIsNone(next(i["request_id"] for i in other["items"] if i["original_sha256"] == held))
+            change(held, "current")
+        self.assertEqual({i["request_id"] for i in self.project_run()["mail_filing"]["inbound"]}, {"current"})
+
+
+class Routing(unittest.TestCase):
+    case = ("city", "31-100")
+
+    def test_number_change_and_duplicate_are_held_to_both_receipts_and_an_office(self):
+        fact = dict(sent="letter", receipt="ack", request_id="31-100", duplicate_id="31-101")
+        earlier = ("city", "30-456")
+        ack = dict(sent=False, stamp="2026-05-02T00:00:00Z", day="2026-05-01", blocked=False,
+                   reviewed={self.case}, headers={"subject": "Request #31-100"})
+        messages = {"letter": dict(sent=True, stamp="2026-05-01T00:00:00Z"), "ack": ack,
+                    "duplicate": dict(sent=False, reviewed={("city", "31-101")}, headers={"subject": "Case 31-101"})}
+        links = {"letter": earlier}
+        self.assertEqual(mail_filing._portal([fact], messages, links),
+                         ({"letter": self.case}, {("city", "31-101"): self.case}, {self.case: "2026-05-01"}))
+        for change in (dict(reviewed={("other", "31-100")}), dict(headers={"subject": "31-100 and 31-101"}),
+                       dict(stamp="2025-01-01T00:00:00Z"), dict(blocked=True)):
+            with self.assertRaises(ValueError):
+                mail_filing._portal([fact], dict(messages, ack=dict(ack, **change)), links)
+        for order in ([fact, dict(fact, request_id="31-101")], [dict(fact, request_id="31-101"), fact]):
+            with self.assertRaises(ValueError):
+                mail_filing._portal(order, messages, links)
+
+    def test_preserved_id_does_not_override_the_approved_destination(self):
+        r = dict(kind=aq.CORRESPONDENCE, evidence={"envelope": {"to": ["a@city.example", "b@city.example"]}})
+        self.assertTrue(mail_filing._same_recipient(r, {"to": "B@CITY.example, a@city.example"}))
+        for head in ({}, {"to": "b@city.example"}, {"to": "someone@else.example"}):
+            self.assertFalse(mail_filing._same_recipient(r, head))
+
+    @staticmethod
+    def mail(n, *args, **kw):
+        raw = message(n, *args, **kw)
+        return dict(account=raw["account"], sha=raw["eml_sha256"], sent=raw["folder"] == "Sent",
+                    headers=mail_routing.headers(raw), reviewed=set())
+
+    def test_parent_request_and_domain_disagree_or_share(self):
+        other = "city", "31-101"
+        for choices in ((self.case, other), (other, self.case)):
+            ix = mail_routing.Index(choices)
+            ix.remember(self.mail(2, "Sent"), self.case)
+            ix.remember(self.mail(3, "Sent"), other)
+            self.assertEqual(ix.resolve(self.mail(4, References="<message2@agency.example>")), (self.case, "thread"))
+            self.assertEqual(ix.resolve(self.mail(4, subject="File 31-101")), (other, "request_reference"))
+            self.assertIsNone(ix.resolve(self.mail(4))[0])
+            self.assertIsNone(ix.resolve(self.mail(4, subject="31-101", References="<message2@agency.example>"))[0])
+            self.assertIsNone(ix.resolve(self.mail(4, subject="31-100 and 31-999"))[0])
+            ix.remember(dict(self.mail(2, "Sent"), sha="duplicate"), other)
+            self.assertEqual(ix.resolve(self.mail(4, References="<message2@agency.example>"))[1], "ambiguous_parent")
+        ix = mail_routing.Index([self.case])
+        ix.remember(self.mail(2, "Sent"), self.case)
+        self.assertEqual(ix.resolve(self.mail(3)), (self.case, "unique_office"))
+        self.assertIsNone(ix.resolve(self.mail(3, sender="desk@gmail.com"))[0])
+        self.assertIsNone(ix.resolve(self.mail(3, sender="a@agency.example, b@agency.example"))[0])
+
+    def test_portals_are_tenant_scoped_and_need_a_known_number(self):
+        notice = "Hill Town public records request #31-100"
+        case = ("other-office", "P998877-010125")
+        ix = mail_routing.Index([self.case, case])
+        first = self.mail(2, sender="notify@nextrequest.com", subject=notice)
+        second = self.mail(3, sender="notify@mycusthelp.net", subject="Record P998877-010125")
+        self.assertIsNone(ix.resolve(first)[0])
+        ix.portals([(first, self.case), (second, case)])
+        self.assertEqual(ix.resolve(first), (self.case, "portal_reference"))
+        self.assertEqual(ix.resolve(second), (case, "portal_reference"))
+        for sender, title in (("notify@nextrequest.com", notice.replace("Hill", "Beach")),
+                              ("notify@mycusthelp.net", notice), ("alias@mycusthelp.net", "Record P998877-010125")):
+            self.assertIsNone(ix.resolve(self.mail(4, sender=sender, subject=title))[0])
+
+    def test_headers_must_agree_and_be_unique(self):
+        good = message(1)
+        for edit in ("duplicate", "digest", "defect", "mid"):
+            bad = json.loads(good["headers"])
+            if edit == "duplicate":
+                bad["fields"].append(bad["fields"][0])
+            elif edit == "digest":
+                bad["source_original_sha256"] = "0" * 64
+            elif edit == "defect":
+                bad["parser_defects"] = ["UnknownDefect"]
+            else:
+                bad["fields"][2][1] = "<other@agency.example>"
+            self.assertFalse(mail_routing.headers(dict(good, headers=json.dumps(bad))))
+
+    def test_signals_are_current_and_never_promises_or_closure(self):
+        text = dict(status="We are checking the status of your request",
+                    deflection="All this information is available on our department website.",
+                    submission="Records request #31-100 has been submitted.",
+                    acknowledgement="Your request was received.",
+                    records="See attached records responsive to your request.",
+                    duplicate_closed="Closed as a duplicate.")
+        for kind, sentence in text.items():
+            hint = mail_signals.signal([dict(part="1", text=sentence)])
+            self.assertEqual(mail_signals.classify({"kind": "other"}, {}, hint), kind)
+            self.assertIsNone(mail_signals.signal([dict(part="1", text="> " + sentence)]))
+            self.assertIsNone(mail_signals.signal([dict(page=1, text=sentence)]))
+        hint = mail_signals.signal([dict(part="1", text=text["status"] + "\n" + text["deflection"])])
+        self.assertIsNone(hint)
+        self.assertEqual(mail_signals.classify({"kind": "other"}, {"auto-submitted": "auto-replied"}, None),
+                         "auto_reply")

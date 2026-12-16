@@ -288,7 +288,7 @@ def directory(project):
     return root.with_name(root.name + "-draft-evidence")
 
 
-def load(project):
+def load(project, *, mail=False):
     """The records owner supplies the restricted sibling directory. Never write the project."""
     evidence = directory(project)
     history = Path(project) / "mail-history"
@@ -298,6 +298,10 @@ def load(project):
     require(catalog["source_project_id"] == aq._project_id(project))
     tables = {name: table(name, read(evidence / name)) for name in TABLES}
     data = build(sync, tables, catalog)
+    if mail:
+        # Never derive reviewed exclusions from the absence of a transcript.
+        data["active"] = _receipts(sync, tables["MESSAGE-INDEX.csv"])
+        data["non_case"] = {sha for sha, routes in catalog["mail"].items() if routes == []}
     require(raw == read(history / "SYNC-STATUS.json", private=False))
     return data
 
