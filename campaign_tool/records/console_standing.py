@@ -79,7 +79,13 @@ def _fold(model, today, agency, requests):
         return out | {"stage": "closed", "action": "nothing: recorded closed", "owner": "none", "tier1": "", "rank": "closed"}
     marks = [m for r in opened for m in r["overdue_marks"] if m.get("kind") != "unknown"]
     if marks:
-        pick = sorted(marks, key=lambda m: (_basis(m) != "DATED", str(m.get("date"))))[0]
+        # AGE-3184 census 12-15: an agency with an estimated legal deadline (Oct 16) and a passed promised date (Oct 30)
+        # read "Past due since Oct 30" here while Agencies past due and Waiting on agencies on the same Home counted
+        # 61 days from Oct 16. The line now names the same day as those lists: the earliest past-due day up to today,
+        # with how that day was set. Without such a day it keeps the old pick (on-record date first).
+        passed = [m for m in marks if (day := cb._day(m.get("date"))) and day <= today]
+        pick = (min(passed, key=lambda m: (cb._day(m.get("date")), _basis(m) != "DATED")) if passed else
+                sorted(marks, key=lambda m: (_basis(m) != "DATED", str(m.get("date"))))[0])
         out["overdue"], out["basis"] = pick, _basis(pick)
     out["clock_unknown"] = any(m.get("kind") == "unknown" for r in opened for m in r["overdue_marks"])
     top = sorted(opened, key=lambda r: _urgent(model, r))[0]
