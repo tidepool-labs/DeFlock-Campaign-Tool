@@ -109,6 +109,59 @@ class DocumentImportTests(unittest.TestCase):
         self.assertEqual(self.originals(), set())
         self.assertEqual(self.meta(STATE_KEY), self.hold_before)
 
+    def test_csv_original_reverifies_for_extraction_and_replays_without_mail(self):
+        raw = b'\xef\xbb\xbfName,Note\r\n"One, Two","second\nline"\r\nThree,=1+2\r\n'
+        csv_path = self.input / "export.CSV"
+        csv_path.write_bytes(raw)
+        csv_path.chmod(0o600)
+        sha = hashlib.sha256(raw).hexdigest()
+        manifest = drop.snapshot(str(self.input))["sha256"]
+        with self.readonly():
+            report = document_import.run_import(str(self.root), str(self.input), manifest)
+            again = document_import.run_import(str(self.root), str(self.input), manifest)
+        self.assertEqual((report["status"], len(report["preserved"])), ("completed", 4))
+        self.assertEqual((again["status"], len(again["replayed"]), again["preserved"]), ("completed", 4, []))
+        pipeline = Pipeline(str(self.root))
+        original = pipeline._original(sha)
+        self.assertEqual(original["mime_detected"], "text/csv")
+        self.assertEqual(Path(original["storage_path"]).read_bytes(), raw)
+        self.assertEqual(pipeline._form(sha, original), "csv")
+        self.assertEqual(self.stage(sha, "extract"), "pending")
+        self.assertEqual(self.meta(STATE_KEY), self.hold_before)
+        with store.ledger(self.root / "ledger.sqlite", readonly=True) as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM mail_messages").fetchone()[0], 0)
+
+    def test_malformed_csv_stops_before_enrollment(self):
+        path = self.input / "first.csv"
+        path.write_bytes(b"name,value\none,2\nbad\n")
+        path.chmod(0o600)
+        with self.readonly():
+            manifest = drop.snapshot(str(self.input))["sha256"]
+            report = document_import.run_import(str(self.root), str(self.input), manifest)
+        self.assertEqual((report["status"], len(report["failures"])), ("incomplete", 1))
+        self.assertEqual(self.originals(), set())
+        self.assertEqual(self.meta(STATE_KEY), self.hold_before)
+        path.rename(self.input / "z-last.csv")
+        with self.readonly():
+            manifest = drop.snapshot(str(self.input))["sha256"]
+            report = document_import.run_import(str(self.root), str(self.input), manifest)
+        self.assertEqual((report["status"], len(report["failures"])), ("incomplete", 1))
+        self.assertEqual(self.originals(), set(self.shas))
+        self.assertEqual(self.meta(STATE_KEY), self.hold_before)
+
+    def test_csv_bounds_and_invalid_shapes(self):
+        for raw in (b"name\nvalue\n", b"a,b\n", b"a, A \n1,2\n", b",b\n1,2\n", b'a,b\n"open,2',
+                    b"a,b\n\xff,2\n", b"a,b\n\x00,2\n", b"a,b\n\n", b"a," * 128 + b"z\n1,2\n",
+                    b"a,b\n" + b"z" * 65537 + b",2\n", b"a,b\n" + b"1,2\n" * 50001,
+                    b"a,b,c,d,e,f\n" + b"1,2,3,4,5,6\n" * 41667):
+            with self.subTest(size=len(raw)), self.assertRaisesRegex(ValueError, "^document_format_invalid$"):
+                drop.inspect_format("test.csv", raw)
+        path = self.input / "large.csv"
+        path.write_bytes(b"x" * (drop.CSV_LIMIT + 1))
+        path.chmod(0o600)
+        with self.assertRaises(document_import.Rejected):
+            drop.snapshot(str(self.input))
+
     def test_manifest_mismatch_and_writable_input_refused(self):
         out = io.StringIO()
         with self.readonly(), patch("sys.stdout", out):

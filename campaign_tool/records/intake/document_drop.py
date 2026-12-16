@@ -1,5 +1,6 @@
-"""Verified local PDF/XLSX acquisition. No fabricated mail or origin claims."""
+"""Verified local PDF/XLSX/CSV acquisition. No fabricated mail or origin claims."""
 from contextlib import suppress
+import csv
 import ctypes
 import errno
 import hashlib
@@ -12,6 +13,9 @@ import zipfile
 from . import folder
 from ..container_host import PrivateDir, _fingerprint, require, digest, encoded
 
+CSV_LIMIT = 2 * 1024 * 1024
+
+
 def snapshot(path, *, expected=None, readonly=False, prior=None):
     """Bounded flat owner-only document snapshot; no format parsing or callbacks."""
     entries, signatures, total = [], [], 0
@@ -22,12 +26,13 @@ def snapshot(path, *, expected=None, readonly=False, prior=None):
         names = sorted(os.listdir(directory.fd))
         require(len(names) <= 200)
         for name in names:
-            require(Path(name).suffix.lower() in {".pdf", ".xlsx"} and len(name) <= 255
+            suffix = Path(name).suffix.lower()
+            require(suffix in {".pdf", ".xlsx", ".csv"} and len(name) <= 255
                     and not any(ord(c) < 32 for c in name))
             fd = directory.open_file(name)
             try:
                 value = os.fstat(fd)
-                require(0 < value.st_size <= 64 * 1024 * 1024)
+                require(0 < value.st_size <= (CSV_LIMIT if suffix == ".csv" else 64 * 1024 * 1024))
                 total += value.st_size
                 require(total <= 256 * 1024 * 1024)
                 if readonly:
@@ -90,8 +95,32 @@ def read_entry(path, manifest, entry):
             os.close(fd)
 
 
+def _csv_table(raw):
+    """Check a bounded UTF-8 table. Treat cells as opaque strings, even formulas."""
+    if len(raw) > CSV_LIMIT or b"\x00" in raw:
+        return False
+    try:
+        reader = csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)
+        header = next(reader, [])
+        if not 2 <= len(header) <= 128:
+            return False
+        names = {value.strip().casefold() for value in header}
+        if "" in names or len(names) != len(header) or max(map(len, header)) > 1024:
+            return False
+        count = 0
+        for count, row in enumerate(reader, 1):
+            if (count > 50000 or count * len(header) > 250000
+                    or len(row) != len(header) or max(map(len, row)) > 65536):
+                return False
+        return count > 0
+    except (csv.Error, UnicodeDecodeError):
+        return False
+
+
 def inspect_format(name, raw):
     suffix = Path(name).suffix.lower()
+    if suffix == ".csv" and _csv_table(raw):
+        return "csv"
     if suffix == ".pdf" and raw.startswith(b"%PDF-"):
         return "pdf"
     if suffix != ".xlsx" or not raw.startswith(b"PK"):

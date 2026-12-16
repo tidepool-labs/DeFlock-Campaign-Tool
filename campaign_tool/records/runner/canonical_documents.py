@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 import json
 from .canonical_mail import CanonicalMailBackend
-from .core import hid, js
+from .core import js
 from .contracts import IntegrationGap
 from .wp1_bridge import installed_preservation_runner
 from ..intake import document_drop, folder
@@ -31,7 +31,8 @@ class CanonicalDocumentsBackend(CanonicalMailBackend):
                 if original and (original["bytes"], original["storage_path"], original["scope"]) != (size, storage, "in_scope"):
                     raise ValueError("canonical_original_binding_conflict")
                 if not original:
-                    mime = {"pdf": "application/pdf", "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[receipt["form"]]
+                    mime = {"pdf": "application/pdf", "csv": "text/csv",
+                            "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[receipt["form"]]
                     con.execute("INSERT INTO originals VALUES(?,?,?,?,?,?,?,?,?,?)",
                                 (subject, size, mime, stamp, "original", "in_scope", storage, "captured", None,
                                  js({"method": "verified_local_document_drop", "receipt_sha256": receipt_sha})))
@@ -66,8 +67,6 @@ class CanonicalDocumentsBackend(CanonicalMailBackend):
                     "verification_receipt_sha256": receipt_sha, "occurrence_ids": ids}
         if effective.get("resolution_sha256"):
             envelope["resolution_sha256"] = effective["resolution_sha256"]
-        context = {"receipt": {"subject_sha256": subject, "stage": "preserve"},
-                   "content_kind": "preservation_evidence", "preservation_evidence": envelope}
         if state["status"] == "done":
             if not self._validator(self._existing_preservation_context(subject)):
                 raise ValueError("preservation_replay_domain_failed")

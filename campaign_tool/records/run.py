@@ -1177,7 +1177,7 @@ def main(argv=None):
     parser.add_argument("--inbox", help="directory of .eml files to preserve before advancing stages")
     parser.add_argument("--mail-config", dest="mail_config",
                         help="owner-only JSON (0600) naming the IMAP host/account; new messages are fetched and preserved")
-    parser.add_argument("--documents", help="read-only flat PDF/XLSX drop")
+    parser.add_argument("--documents", help="read-only flat PDF/XLSX/CSV drop")
     parser.add_argument("--document-manifest-sha256")
     parser.add_argument("--export-root", help="existing local export root; does not fetch mail")
     parser.add_argument("--export-receipt", action="append", help="explicit receipt path under --export-root; repeat up to 60 times")

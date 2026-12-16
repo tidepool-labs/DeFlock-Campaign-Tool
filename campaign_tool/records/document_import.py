@@ -1,6 +1,6 @@
 """``records document-import``: intake-only standalone document drop (DOC-IMPORT-1).
 
-Preserves one read-only flat PDF/XLSX drop through the existing route (``intake.document_drop.ingest`` and the
+Preserves one read-only flat PDF/XLSX/CSV drop through the existing route (``intake.document_drop.ingest`` and the
 canonical documents backend, docs/RECORDS-DOCUMENT-DROP.md), then stops: no stage advance, no model, no mail, no
 OCR. Each new original gets its stage rows (preserve done, the rest pending), so the scheduled ``run_stages``
 pipeline extracts it on its next run, as it does for every other preserved original.
@@ -75,7 +75,7 @@ def run_import(root, documents, manifest_sha256, *, account="local"):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="records document-import", description=DESCRIPTION)
     parser.add_argument("--root", required=True, help="private records root (the live project's processing-v1)")
-    parser.add_argument("--documents", required=True, help="read-only owner-only flat PDF/XLSX drop")
+    parser.add_argument("--documents", required=True, help="read-only owner-only flat PDF/XLSX/CSV drop")
     parser.add_argument("--document-manifest-sha256", required=True,
                         help="from `container_host document-manifest --documents DIR`")
     parser.add_argument("--account", default="local")
