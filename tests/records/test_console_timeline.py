@@ -30,6 +30,11 @@ def basis_of(row):
     return re.search(r'data-basis="([^"]*)"', row)[1]
 
 
+def heading_of(body, row):
+    """The day heading a row is listed under (AGE-3184: a day is said once, above its rows)."""
+    return re.findall(r'<h2 class="day">(.*?)</h2>', body[:body.index(row)])[-1]
+
+
 def event(kind, day, summary=None, source="manual", **extra):
     return {"type": kind, "date": day, "summary": summary or kind + " sentence", "source": {"kind": source}, **extra}
 
@@ -104,7 +109,7 @@ class TimelinePage(Base):
         self.assertEqual(dates, sorted(dates[:-1], reverse=True) + ["undated"])  # newest first, undated last
         evening = next(r for r in rows if "evening Nov 1 in Pacific" in r)
         self.assertEqual(day_of(evening), "2026-11-01")  # 2026-11-02T03:30Z is the evening of 11-01 in Pacific
-        self.assertIn('<time datetime="2026-11-01">Nov 1, 2026</time>', evening)
+        self.assertEqual(heading_of(body, evening), '<time datetime="2026-11-01">Nov 1, 2026</time>')
         late = next(r for r in rows if "late Oct 31 in Pacific" in r)
         self.assertEqual(day_of(late), "2026-10-31")
         # A request is named by its number on the agency page, never by its code (AGE-3184, main's copy check); an
@@ -120,12 +125,14 @@ class TimelinePage(Base):
         # RETURN #2286: the tracker holds no notice date; its date is our count of the latest reply date, said so in
         # words, never shown as the event's date or called a new due date. Order and filters still use that day.
         self.assertEqual(basis_of(computed), "COMPUTED")
-        self.assertIn("<span>Notice date not known</span><span class=\"what\">They said they need more time. By our "
+        self.assertEqual(heading_of(body, computed), "<span>Notice date not known</span>")
+        self.assertIn("<span class=\"what\">They said they need more time. By our "
                       "count, the latest reply date with the extra time is Nov 23, 2026</span>", computed)
         self.assertNotIn("<time", computed)
         self.assertNotIn("extension limit", computed)  # a machine sentence is not shown; only a person's words are
         self.assertEqual(basis_of(rows[-1]), "UNKNOWN")  # the undated tracker extension: still last
-        self.assertIn("<span>Notice date not known</span><span class=\"what\">They said they need more time. We could "
+        self.assertEqual(heading_of(body, rows[-1]), "<span>Notice date not known</span>")
+        self.assertIn("<span class=\"what\">They said they need more time. We could "
                       "not count the latest reply date</span>", rows[-1])
         self.assertNotIn("New due date", body)
         self.assertEqual(basis_of(next(r for r in rows if "same day</span>" in r)), "DATED")
@@ -400,6 +407,41 @@ class TimelinePage(Base):
         rows, body = self.rows(get, "/timeline")
         self.assertEqual(len(rows), 4)
         self.assertEqual(body.count(" times</span>"), 1)
+
+    def test_each_day_is_said_once_above_its_events(self):
+        # AGE-3184 live census 12-15: every row said its own date ("Dec 7, 2026" seven rows in a row). Contract: one
+        # heading per day, rows below it without a date of their own; a "Notice date not known" row is never listed
+        # under a day, even when its counted day sorts among that day's rows; undated rows share one "No date"
+        # heading; each page starts with the heading of its first row. Fails if a row repeats its date, a heading is
+        # repeated for one day, or a notice row reads as dated.
+        day = [event("call", "2026-11-23", "alpha call %d" % i) for i in range(2)]
+        notice = event("extension notice", "2026-11-23", "extension limit", source="register")
+        undated = [event("call", None, "undated %d" % i) for i in range(2)]
+        write(self.project, [request(ALPHA, "R-1", day + undated), request(BETA, "R-2", [notice]),
+                             request(GAMMA, "R-3", [event("call", "2026-11-23", "gamma call"),
+                                                    event("call", "2026-11-20", "older")])])
+        rows, body = self.rows(self.live(), "/timeline")
+        nov23 = '<time datetime="2026-11-23">Nov 23, 2026</time>'
+        self.assertEqual([heading_of(body, r) for r in rows],
+                         [nov23, nov23, "<span>Notice date not known</span>", nov23,
+                          '<time datetime="2026-11-20">Nov 20, 2026</time>', "<span>No date</span>",
+                          "<span>No date</span>"])
+        self.assertEqual(re.findall(r'<h2 class="day">(.*?)</h2>', body),
+                         [nov23, "<span>Notice date not known</span>", nov23,
+                          '<time datetime="2026-11-20">Nov 20, 2026</time>', "<span>No date</span>"])
+        for r in rows:  # no row says a date of its own
+            self.assertNotIn("<time", r)
+            self.assertNotIn("No date", r)
+            self.assertNotIn("Notice date not known", r)
+        self.assertEqual(body.count("Nov 23, 2026</time>"), 2)  # once per run of that day, split only by the notice
+        self.assertEqual(banned_words(body), [])
+        # Paging: page 2 opens with its own day heading, even when the day began on page 1.
+        write(self.project, [request(ALPHA, "R-1", [event("call", "2026-11-23", "call %d" % i) for i in range(30)])])
+        get = self.live()
+        for path in ("/timeline", "/timeline?page=2"):
+            rows, body = self.rows(get, path)
+            self.assertEqual(re.findall(r'<h2 class="day">(.*?)</h2>', body), [nov23])
+            self.assertEqual(heading_of(body, rows[0]), nov23)
 
     def test_promised_date_labels_tell_recorded_event_days_from_stated_deadlines(self):
         # Fails if an operator-recorded event day is labelled INFERRED because the event type is "promised date".
