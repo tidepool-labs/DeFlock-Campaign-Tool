@@ -421,11 +421,22 @@ def _due(row):
     return "%s (%s)" % (console_layout.day(day), DUE_BASIS.get(row["basis"], "start date not known"))
 
 
-def _status(row):
+def _late_days(row, today):
+    """Days past due as Home counts them (from the earliest passed day), or None when not past due, undated,
+    passed today, or no today is given (AGE-3184)."""
+    since = row.get("late_since")
+    days = (today - since).days if row.get("overdue") and since and today else 0
+    return days if days > 0 else None
+
+
+def _status(row, today=None):
     if row["closed"]:
         return "Closed"
     if row["overdue"]:
-        return '<strong class="overdue">Past due</strong>'
+        days = _late_days(row, today)
+        # AGE-3184 census 12-16: seven rows each read "Past due" while Home's cards said 128, 104, 61 and 29 days.
+        return '<strong class="overdue">%s</strong>' % (
+            "%d day%s past due" % (days, "" if days == 1 else "s") if days else "Past due")
     if row["owner"] == "G":
         return "Waiting for you"
     if row["owner"] == "coordinator":
@@ -478,7 +489,7 @@ def _reference_box(*references):
     return _tech("Technical details", "<p>Request reference %s</p>" % esc(" / ".join(refs))) if refs else ""
 
 
-def _board_item(row, number=None):
+def _board_item(row, number=None, today=None):
     """number: the request's number on its agency's page, when the agency has more than one request (AGE-3184
     census 12-15 22:00: two rows both read "Morro Bay Police Department · Waiting for the team", with nothing to
     tell them apart; the agency page names them "request 1" and "request 2")."""
@@ -500,7 +511,7 @@ def _board_item(row, number=None):
     shown = "" if sent == "Sent date not known" else esc(sent) + " · "
     return ('<details><summary>%s<span>%s%s</span></summary><section aria-label="%s, request %s">'
             '<dl>%s</dl><p><a href="%s">Open %s</a></p>%s</section></details>' % (
-                esc(_name(row)) + (" · request %d" % number if number else ""), shown, _status(row),
+                esc(_name(row)) + (" · request %d" % number if number else ""), shown, _status(row, today),
                 esc(_name(row)), esc(sent[0].lower() + sent[1:]),
                 "".join("<dt>%s</dt><dd>%s</dd>" % (label, value) for label, value in fields),
                 esc(_agency_href(row)), esc(_name(row)), _reference_box(row.get("request_id"), row.get("ledger_request_id"))))
@@ -536,9 +547,8 @@ def _board_task(rows, today=None):
     first = min(late, key=lambda r: (r.get("late_since") is None, r.get("late_since") or date.max), default=None)
     top = first or next((r for r in open_rows if r["owner"] == "G"), None) or open_rows[0]
     if top["overdue"]:
-        since = top.get("late_since")
-        days = (today - since).days if since and today else 0
-        label = "%d day%s past due" % (days, "" if days == 1 else "s") if days > 0 else "Past due"
+        days = _late_days(top, today)
+        label = "%d day%s past due" % (days, "" if days == 1 else "s") if days else "Past due"
         text = _late_text(top)
     elif top["owner"] in OURS:
         label = "Next for you" if top["owner"] == "G" else "Next for the team"
@@ -599,6 +609,16 @@ def render_board(model, today, which="all"):
             ('<strong aria-current="page">%s</strong>' % esc(t)) if k == which else
             '<a href="/board?filter=%s">%s</a>' % (k, esc(t)) for k, t in FILTERS.items()))
         shown = [r for r in rows if keep(r, which)]
+        # AGE-3184 census 12-16: past-due rows came in name order (104, 128, 29, 128 ... days) while the box and
+        # Home's Agencies past due lead with the longest. Open past-due rows go longest first, by the box's own rule
+        # (earliest passed day; undated after dated; a tie keeps the list's order); every other row keeps its place.
+        late = [r for r in shown if r["overdue"] and not r["closed"]]
+        late.sort(key=lambda r: (r.get("late_since") is None, r.get("late_since") or date.max))
+        late_ids = {id(r) for r in late}
+        if late:
+            at = next(i for i, r in enumerate(shown) if id(r) in late_ids)
+            rest = [r for r in shown if id(r) not in late_ids]
+            shown = rest[:at] + late + rest[at:]
         if not shown:
             out.append("<p>No requests to show here.</p>")
         else:
@@ -606,7 +626,7 @@ def render_board(model, today, which="all"):
             numbers = _request_numbers(model)
             out.append('<section class="task-list requests"><h2>Requests</h2>')
             out.extend(_board_item(r, numbers.get((r["agency_key"], r["request_id"]))
-                                   or numbers.get((r["agency_key"], r["ledger_request_id"]))) for r in shown)
+                                   or numbers.get((r["agency_key"], r["ledger_request_id"])), today) for r in shown)
             out.append("</section>")
     out.append(about_dates(model, "".join(_campaign_note(model)) + "".join("<p>%s</p>" % esc(note) for note in notes)))
     return "\n".join(out + ["</main></body></html>"]) + "\n"
