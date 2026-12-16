@@ -295,8 +295,8 @@ def enrich(project_dir, db, report, signals, decisions):
                and doc["source_project_id"] == aq._project_id(project_dir) and type(doc["filings"]) is list
                and len(doc["filings"]) <= 500)
         filings = doc["filings"]
-    placements = mail_drafts.sent_from_mail(project_dir, mail_drafts.placements(project_dir))
     queue = aq.load_queue(project_dir)
+    placements = mail_drafts.sent_from_mail(project_dir, mail_drafts.placements(project_dir), queue=queue)
     rows = received_items._rows(db, "SELECT account,folder,uidvalidity,uid,eml_sha256,headers,message_id FROM mail_messages")
     messages = {_key(row): row for row in rows}
     _check(len(messages) == len(rows))

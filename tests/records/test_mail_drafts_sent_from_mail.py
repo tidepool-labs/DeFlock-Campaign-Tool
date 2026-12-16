@@ -111,6 +111,11 @@ class SentFromMail(unittest.TestCase):
         self.receipt("sent-66", "Sent", 66, to="someone@else.example", subject="changed", message_id=MID)
         self.assertEqual(md.sent_from_mail(self.project, [row()])[0]["sent_from_mail"]["uid"], 66)
 
+    def test_inbox_cannot_supply_a_missing_drafts_copy(self):
+        self.receipt("inbox", "INBOX", 64, message_id=MID)
+        self.receipt("sent", "Sent", 65)
+        self.assertNotIn("sent_from_mail", md.sent_from_mail(self.project, [row()])[0])
+
     def test_superseded_and_failed_rows_are_never_marked(self):
         self.drafts_copy()
         self.receipt("sent-65", "Sent", 65)

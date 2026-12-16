@@ -151,6 +151,81 @@ class Filing(drafted.Base):
         current = json.loads((target / "CURRENT-REQUEST-REGISTER.json").read_bytes())
         return report, result, current
 
+    def test_sent_before_first_drafts_poll_keeps_the_verified_placement(self):
+        """An app can replace Message-ID and remove the draft between mailbox checks."""
+        from unittest import mock
+        from campaign_tool.records import console_export, console_snapshot, draft_import, mail_drafts
+        from tests.records.test_draft_import import document
+        doc = document()
+        doc["envelope"].update(to="desk@agency.example", subject="Copy")
+        with mock.patch.object(aq, "_now", return_value="2026-11-05T11:45:00Z"):
+            ident = aq.add_draft(self.project, **draft_import.validate(doc))["id"]
+            approved = self.approve(ident)
+        self.config["from_addr"] = "clerk@agency.example"
+        self.assertEqual(self.place(only_id=ident)["placed"], 1)
+        self.receipts("<unrelated@campaign.example>")
+        after, result, current = self.publish_run("fast")
+        self.assertEqual(len(current["requests"]), 1)
+        case, = after["mail_filing"]["requests"]
+        original, = case["sources"]
+        self.assertEqual((case["request_id"], case["submitted_at"], original["draft_id"], original["revision"]),
+                         ("req-1", "2026-11-06", ident, approved["revision"]))
+        self.assertEqual([e["type"] for e in result["requests"][0]["events"]].count("sent"), 1)
+        self.assertEqual(self.publish_run("fast"), (after, result, current))
+        live = console_snapshot.LiveSource(self.project).mail_drafts()
+        self.assertEqual(live, console_export._model_mail_drafts(self.project, None)["rows"])
+        self.assertEqual(live[0]["sent_from_mail"]["uid"], 2)
+        placement, = mail_drafts.placements(self.project)
+        self.assertNotIn("sent_from_mail", placement)
+        with mock.patch.object(aq, "load_queue", side_effect=aq.ApprovalQueueError("queue_invalid")):
+            self.assertEqual(console_snapshot.LiveSource(self.project).mail_drafts(), [placement])
+            self.assertEqual(console_export._model_mail_drafts(self.project, None)["rows"], [placement])
+        self.assertEqual(console_snapshot.LiveSource(self.project).mail_drafts(), live)
+
+        def matched(entry=approved, placed=placement):
+            found, = mail_drafts.sent_from_mail(self.project, [placed], queue=[entry])
+            return found.get("sent_from_mail")
+
+        for change in (dict(status="pending"), dict(approval_unverified=True), dict(body="different"),
+                       dict(revision=approved["revision"] + 1), dict(updated_at="2026-11-05T12:01:00Z")):
+            self.assertIsNone(matched(entry=dict(approved, **change)))
+        for change in (dict(fingerprint="0"*64), dict(state="found_existing"), dict(threaded=True),
+                       dict(message_id="<other@campaign.example>"), dict(at="2026-11-07T12:00:00Z")):
+            self.assertIsNone(matched(placed=dict(placement, **change)))
+        sent_path = self.history / "receipts" / "2.json"
+        sent = json.loads(sent_path.read_text())
+        for change in ({"To": "other@agency.example"}, {"Subject": "Different"}, {"From": "other@agency.example"},
+                       {"Cc": "cc@agency.example"}, {"Bcc": "bcc@agency.example"}):
+            sent_path.write_text(json.dumps(dict(sent, headers={**sent["headers"], **change})))
+            self.assertIsNone(matched())
+        sent_path.write_text(json.dumps(sent))
+        self.assertEqual(matched()["uid"], 2)
+        # Two Sent candidates, or two distinct verified placements claiming one copy, stay ambiguous.
+        second = dict(sent, uid=22, headers={**sent["headers"], "Message-ID": "<another@agency.example>"})
+        with mock.patch.object(mail_drafts, "_receipts", return_value=[sent, second]):
+            self.assertIsNone(matched())
+        sender = self.config["from_addr"]
+        other = dict(approved, id="b"*64, body="Another letter")
+        raw = mail_drafts.build_message(other, None, sender, now=mail_drafts._stable_date(other, drafted.NOW))
+        placed = dict(placement, queue_id=other["id"], fingerprint=mail_drafts.fingerprint(raw),
+                      message_id=mail_drafts.message_id(other["id"], other["revision"], sender))
+        for rows in ([placement, placed], [placed, placement]):
+            pair = mail_drafts.sent_from_mail(self.project, rows, queue=[other, approved])
+            self.assertEqual(pair, rows)
+        # A confirmed, retained ID takes precedence over recovery from headers alone.
+        exact = dict(sent, headers={**sent["headers"], "Message-ID": placement["message_id"]})
+        with mock.patch.object(mail_drafts, "_receipts", return_value=[exact]):
+            one, two = mail_drafts.sent_from_mail(self.project, [placement, placed], queue=[approved, other])
+        self.assertEqual(one["sent_from_mail"]["uid"], 2)
+        self.assertNotIn("sent_from_mail", two)
+        # An observed, conflicting Drafts copy must take precedence over the reconstruction.
+        self.receipts(placement["message_id"])
+        draft_path = self.history / "receipts" / "4.json"
+        saved = json.loads(draft_path.read_text())
+        saved["headers"]["To"] = "other@agency.example"
+        draft_path.write_text(json.dumps(saved))
+        self.assertIsNone(matched())
+
     def test_real_placement_rewritten_id_and_missing_match(self):
         self.receipts("<other@campaign.example>")
         before, empty, _ = self.publish_run("before")
