@@ -109,6 +109,16 @@ class DocumentPlainWords(unittest.TestCase):
         self.assertIn("Alpha Police Department", visible_text(listed))
         self.assertIn("<h1>Records from Alpha Police Department</h1>", page)
         self.assertNotIn("Alpha pd", visible_text(page[page.index("<main"):page.index('<details class="tech"')]))
+        # Variants: an unaliased neighbour keeps its own name; an alias whose office the sheets do not name reads the
+        # office key as words, as the list does, never the old key.
+        with mock.patch("campaign_tool.records.console_page_facts.agency_names",
+                        return_value={"beta-so": "Beta Sheriff"}):
+            listed, other, unnamed = (self.get(p)[1] for p in ("/documents", "/document?id=" + H2[:12],
+                                                                "/document?id=" + H1[:12]))
+        self.assertIn("<h1>A refusal from Beta Sheriff</h1>", other)
+        self.assertIn("<h1>Records from Alpha police</h1>", unnamed)
+        self.assertIn("Alpha police", visible_text(listed))
+        self.assertNotIn("Alpha pd", visible_text(listed))
 
 
     # Fails if a findings source that could not be read looks like "no findings", or a finding's state shows as a code.
