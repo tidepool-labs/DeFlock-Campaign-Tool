@@ -392,7 +392,7 @@ STYLE = """
 .office{border-top:1px solid var(--line)}.office>summary{padding:.75rem 0}
 .office ul{padding-left:1.1rem;margin:.25rem 0 .75rem}.office li{margin:.4rem 0}
 .office h3{font-size:1rem;margin:.75rem 0 .25rem}.tech{font-size:.9rem;color:var(--muted)}
-.alike{display:inline-flex;flex-wrap:wrap;column-gap:.35rem}.alike a{justify-content:center}
+.alike{display:flex;flex-wrap:wrap;align-items:center;column-gap:.35rem}.alike a{justify-content:center}
 """
 
 
@@ -496,7 +496,7 @@ def _document_lines(items, numbers=None):
             continue
         opens = ""
         if linked:
-            opens = ' Open: <span class="alike">%s</span>' % " ".join(
+            opens = '<span class="alike">Open: %s</span>' % " ".join(
                 '<a href="/document?id=%s" aria-label="Open document %d of %d">%d</a>' % (esc(p), n, len(prefixes), n)
                 for n, p in enumerate(prefixes, 1))
         out.append("<li>%s%s · %d like this.%s</li>" % (esc(title), facts, len(prefixes), opens))

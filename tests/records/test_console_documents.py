@@ -276,7 +276,7 @@ class ScreenC(unittest.TestCase):
         self.assertEqual(banned_words(page), [])
         links = "".join('<a href="/document?id=%s" aria-label="Open document %d of 3">%d</a>%s' % (
             digit * 12, n, n, " " if n < 3 else "") for n, digit in enumerate("234", 1))
-        self.assertIn('<li>Denial, received Sep 30, 2026 · 3 like this. Open: <span class="alike">%s</span></li>'
+        self.assertIn('<li>Denial, received Sep 30, 2026 · 3 like this.<span class="alike">Open: %s</span></li>'
                       % links, page)
         self.assertIn("<li>Denial, received Sep 30, 2026 · 2 like this.</li>", page)  # no page: no numbers
         self.assertIn('<li><a href="/document?id=666666666666">Denial, received Sep 30, 2026</a> · 1 possible finding'
