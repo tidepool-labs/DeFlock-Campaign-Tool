@@ -521,11 +521,12 @@ def _late_text(row):
     return text
 
 
-def _board_task(rows):
+def _board_task(rows, today=None):
     """The one thing to do on this page: open the agency that needs attention first. Among past-due requests that is
     the one whose date passed first (AGE-3184 census 12-16: the box opened Atascadero, 104 days past due, because
     its name sorts first, while Home's Agencies past due led with the Highway Patrol at 128 days). A row with no
-    readable passed date comes after the dated ones; a tie keeps the list's order."""
+    readable passed date comes after the dated ones; a tie keeps the list's order. The heading says how many days,
+    counted as Home counts them (from the earliest passed day); with no readable day, or no today, just "Past due"."""
     open_rows = [r for r in rows if not r["closed"]]
     if not rows:
         return '<section class="task"><h2>Nothing yet</h2><p>No requests are recorded.</p></section>'
@@ -535,7 +536,9 @@ def _board_task(rows):
     first = min(late, key=lambda r: (r.get("late_since") is None, r.get("late_since") or date.max), default=None)
     top = first or next((r for r in open_rows if r["owner"] == "G"), None) or open_rows[0]
     if top["overdue"]:
-        label = "Past due"
+        since = top.get("late_since")
+        days = (today - since).days if since and today else 0
+        label = "%d day%s past due" % (days, "" if days == 1 else "s") if days > 0 else "Past due"
         text = _late_text(top)
     elif top["owner"] in OURS:
         label = "Next for you" if top["owner"] == "G" else "Next for the team"
@@ -578,7 +581,7 @@ def render_board(model, today, which="all"):
     else:
         rows = board_rows(model, today)
         c = counters(model, rows, today)
-        out.append(_board_task(rows))
+        out.append(_board_task(rows, today))
         links = c["links_expiring_14d"]
         counts = [_count(c["requests"], "request", "requests"), "%d past due" % c["overdue"]]
         # AGE-3184 census 12-16: this line said "1 draft to review" while Home said "2 drafts to review". It counted
