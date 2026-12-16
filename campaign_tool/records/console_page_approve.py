@@ -1,6 +1,6 @@
 """One pending mail draft at a time, using the existing signed review forms."""
 from datetime import datetime
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, quote as urlquote
 from zoneinfo import ZoneInfo
 
 from . import approval_queue, ask_ledger, console_board, console_layout, console_review, mail_drafts, mail_send
@@ -74,7 +74,9 @@ def pending(rows, model, today):
 
 
 def inbound(row, model):
-    if row['kind'] not in REPLY_KINDS:
+    from . import referral_replies
+    referral = referral_replies.marked(row)
+    if row['kind'] not in REPLY_KINDS and not referral:
         return ''
     doc = model['received'].get('doc') or {}
     matches = [item for item in doc.get('items') or [] if isinstance(item, dict)
@@ -86,8 +88,12 @@ def inbound(row, model):
     out = '<section class="draft"><h2>They wrote%s</h2>' % (
         ' on %s %d, %d' % (date.strftime('%b'), date.day, date.year) if date else '')
     if not isinstance(text, str) or not text.strip():
-        basis = message.get('kind_basis')
+        basis = message.get('mail_basis' if referral else 'kind_basis')
         quote = basis.get('quote') if isinstance(basis, dict) else None
+        if referral and isinstance(quote, str) and quote.strip() and referral_replies.bound(row, doc):
+            office = esc(urlquote(row['agency_id'], safe=''))
+            return (out + '<p>From their reply</p><blockquote>%s</blockquote>'
+                    '<a href="/asks?agency=%s">Read the office history</a></section>' % (esc(quote[:240]), office))
         out += '<p>The full message could not be loaded.</p>'
         if isinstance(quote, str) and quote.strip():
             out += '<p>Part of their message:</p><blockquote>%s</blockquote>' % esc(quote)

@@ -8,6 +8,7 @@ mail-draft bytes parsed for the join are hashed against that same manifest, so a
 A nonzero placement
 count is not provenance and a link in the review page does not name a reply: the pair must be a queue row of a reply
 kind AND have a mail-draft row in the Drafts mailbox (placed / found_existing) in that same export.
+A reviewed referral reply must additionally bind to the actual inbound in that export's received-items file.
 
 Read-only on the export; it never opens the live project or the mailbox and prints no draft text, address or subject,
 only ids, kind, state and digests. A PASS is machine-valid evidence for a reviewer, not a semantic acceptance.
@@ -85,7 +86,7 @@ def _word(value, allowed):
     return value if value in allowed else "unknown"
 
 
-def _decide(queue, drafts, queue_id, revision):
+def _decide(queue, drafts, queue_id, revision, *, received=None):
     """(code or None, kind, state) from the exported queue rows and mail-draft rows for one exact pair."""
     same_id = [r for r in queue if r["id"] == queue_id]
     exact = [r for r in same_id if r["revision"] == revision]
@@ -94,7 +95,9 @@ def _decide(queue, drafts, queue_id, revision):
     if not exact:  # the id exists only at another revision: this one is superseded (or not reached)
         return "REPLY_REVISION_MISMATCH", None, None
     kind = exact[0].get("kind")
-    if kind not in REPLY_KINDS:  # first request, follow-up, non-mail decision, anything else
+    from . import referral_replies
+    referral = received is not None and referral_replies.bound(exact[0], received)
+    if kind not in REPLY_KINDS and not referral:
         return "REPLY_NOT_REPLY_KIND", kind, None
     mine = [d for d in drafts if d["queue_id"] == queue_id]
     placed = [d for d in mine if d["revision"] == revision]
@@ -102,7 +105,8 @@ def _decide(queue, drafts, queue_id, revision):
         # a placement of another revision never counts for this one
         return ("REPLY_REVISION_MISMATCH" if mine else "REPLY_NOT_PLACED"), kind, None
     state = placed[0].get("state")
-    if state not in IN_MAILBOX:  # failed-only or superseded: nothing is in the Drafts mailbox
+    if (state not in IN_MAILBOX or
+            (referral and (exact[0].get("status") != "approved" or exact[0].get("approval_unverified")))):
         return "REPLY_NOT_PLACED", kind, state
     return None, kind, state
 
@@ -115,6 +119,11 @@ def check(export_root, name, queue_id, revision, max_age_hours=DEFAULT_MAX_AGE_H
         source = cs.SnapshotSource(pin, expected=_sealed_files(raw))  # parsed bytes must hash to the cited manifest
         queue = _rows(source.queue_rows(), "id")
         drafts = _rows(source.mail_drafts(), "queue_id")
+        from . import referral_replies
+        from .outcomes import received_items as ri
+        received = None
+        if any(r["id"] == queue_id and r["revision"] == revision and referral_replies.marked(r) for r in queue):
+            received = source.outcome("received-items.json", ri.SCHEMA, ri.MAX_OUTPUT_BYTES)
         # The queue is current by id; the placement projection is current by (id, revision).
         # Never choose a winner by row order if either projection is ambiguous.
         if len({r["id"] for r in queue}) != len(queue) or len({(d["queue_id"], d["revision"]) for d in drafts}) != len(drafts):
@@ -133,7 +142,7 @@ def check(export_root, name, queue_id, revision, max_age_hours=DEFAULT_MAX_AGE_H
     elif now - taken > max_age_hours * 3600:
         result["code"] = "EXPORT_STALE"
     else:
-        code, kind, state = _decide(queue, drafts, queue_id, revision)
+        code, kind, state = _decide(queue, drafts, queue_id, revision, received=received)
         result.update(code=code, kind=_word(kind, draft_templates.KINDS), state=_word(state, mail_drafts.STATES))
     return result
 
