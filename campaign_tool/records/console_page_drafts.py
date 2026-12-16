@@ -252,18 +252,23 @@ def _same(shown):
 
 
 def _item(group):
-    """(list item, how many drafts it stands for). One draft links its words; a group says how many and links each
-    draft by its place in the group ("Draft 1 · Draft 2"), in list order."""
+    """(list item, how many drafts it stands for). One draft links its agency; a group says how many and links each
+    draft by its place in the group ("Draft 1 · Draft 2"), in list order. The agency comes first and the kind sits
+    with the state (AGE-3184 census 12-16: 19 of the open rows were links reading just "Letter", so G could not tell
+    them apart without reading the grey line under each)."""
     first = group[0]
+    # A message to match is about finding its agency, so it keeps its words first.
+    lead, rest = ((first["what"], first["name"]) if first["kind"] == draft_templates.MESSAGE_LINK
+                  else (first["name"], first["what"]))
     href = [esc("/review?id=" + urllib.parse.quote(r["id"], safe="")) for r in group]
     if len(group) == 1:
-        head = '<a href="%s">%s</a>' % (href[0], esc(first["what"]))
+        head = '<a href="%s">%s</a>' % (href[0], esc(lead))
     else:
-        head = '<strong>%s, %d drafts</strong>' % (esc(first["what"]), len(group))
+        head = '<strong>%s, %d drafts</strong>' % (esc(lead), len(group))
     links = "" if len(group) == 1 else '<span class="each">%s</span>' % " · ".join(
         '<a href="%s">Draft %d</a>' % (h, n) for n, h in enumerate(href, 1))
     return ('<li data-state="%s">%s<span>%s · %s</span><span>%s</span>%s</li>' % (
-        esc(first["state"]), head, esc(first["name"]), esc(_state(first["state"])), esc(_when(first)), links),
+        esc(first["state"]), head, esc(rest), esc(_state(first["state"])), esc(_when(first)), links),
         len(group))
 
 
