@@ -91,7 +91,9 @@ class Served(snapshots.Panel):
         self.assertNotIn('class="data-age"', main)
         self.assertIn("Last updated Nov 10, 12:00 PM (4 hours ago)</div>", details)
         marker = "<p>Run %s, export %s, exported 2026-11-10T20:00:00Z.</p>" % (snapshots.RUN, name)
-        self.assertIn('<footer class="muted">' + TECH + marker + "</details></footer>", details)
+        # The box has its own Technical details (the date legend), so the footer shares that one fold.
+        self.assertIn(TECH + '<footer class="muted">' + marker + "</footer>", details)
+        self.assertEqual(details.count(TECH), 1)
         self.assertNotIn(snapshots.RUN, re.sub(r'<details class="tech">.*?</details>', "", details, flags=re.S))
         self.assertEqual(page.count('<footer class="muted">'), 1)
         self.assertEqual(page.count(marker), 1)
@@ -108,6 +110,28 @@ class Served(snapshots.Panel):
 
 
 class Unpinned(unittest.TestCase):
+    def test_a_box_with_its_own_fold_takes_the_footer_into_it(self):
+        # One Technical details per box (census 12-16: Settings and the research and date pages showed two).
+        pin = SimpleNamespace(run_id="run_1", name="e", exported_at="2026-11-10T20:00:00+00:00")
+        now = datetime(2026, 11, 11, tzinfo=timezone.utc)
+        footer = '<footer class="muted"><p>Run run_1, export e, exported x.</p></footer>'
+        box = '<details class="run-details"><summary>About this data</summary><!--run-stamp-->'
+        nested = '<details class="x"><summary>s</summary>' + TECH + "<p>deep</p></details></details>"
+        for inside, after, merged in (
+                ("<p>Words.</p>" + TECH + "<p>Own.</p></details>", "", True),
+                ("<p>Words.</p>" + nested + TECH + "<p>Own.</p></details>", "", True),  # the top-level one
+                ("<p>Words.</p>", TECH + "<p>Own.</p></details>", False),  # a fold after the box is not the box's
+                ("<p>Words.</p>" + nested, "", False)):  # nor is one nested in another fold
+            with self.subTest(inside=inside, after=after):
+                out = age.insert("<header></header><main>" + box + inside + "</details>" + after + footer + "</main>",
+                                 pin=pin, now=now)
+                self.assertEqual(out.count("<p>Run run_1, export e, exported x.</p>"), 1)  # the readback line
+                self.assertEqual(out.count('<footer class="muted">'), 1)
+                self.assertEqual(out.count(TECH), inside.count(TECH) + after.count(TECH) + (not merged))
+                self.assertEqual(TECH + footer + "<p>Own.</p></details></details>" in out, merged)
+                if not merged:  # the footer's own fold sits at the top of the box, as before
+                    self.assertIn("</div>" + '<footer class="muted">' + TECH + "<p>Run run_1", out)
+
     def test_no_pin_leaves_the_footer_and_live_label_alone(self):
         body = '<header></header><main>x<footer class="muted"><p>Run r</p></footer></main>'
         self.assertEqual(age.insert(body, live=True),
