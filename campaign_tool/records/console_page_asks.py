@@ -135,16 +135,19 @@ def _newest(items, many):
         len(items) - SHOWN, many, "".join(items[SHOWN:]))
 
 
-def panel(data, key, jump=True):
+def panel(data, key, jump=True, said=""):
     """The office's history. ``jump`` adds the link down to its messages; the letter's page has that link on the
-    letter itself, so it passes False and the link is offered once (AGE-3184 live census 12-15)."""
+    letter itself, so it passes False and the link is offered once (AGE-3184 live census 12-15). ``said`` is the
+    draft check shown on the same page: a history problem it already shows word for word is not shown again."""
     agency = data["agencies"][key]
     asks, messages = agency["asks"], agency["messages"]
     out = ['<section class="asks" id="office-history" aria-label="Prior correspondence" tabindex="0">',
            '<a href="/asks">All agencies</a><h2>%s</h2>' % esc(agency["name"]),
            '<small>%s</small>' % esc(_checked(data["synced"]))]
     for gap in ledger.gaps(data, key):
-        out.append('<p class="diag">%s</p>' % esc(gap))
+        line = '<p class="diag">%s</p>' % esc(gap)
+        if line not in said:  # AGE-3184 live 12-15: "Some files still need to be checked." twice on a held letter
+            out.append(line)
     vendors = data.get("strategy", {}).get("vendors", {}).get(key)
     if vendors:
         out.append("<p>Plate-reader vendor in our records · %s</p>" % esc(
@@ -338,10 +341,12 @@ def assessment(data, row):
     return "".join(out) + "</details></section>"
 
 
-def beside(row, data, edit="", check=""):
+def beside(row, data, edit="", check="", said=None):
     """The letter beside the office's history. ``edit`` (the page's Edit draft link, when it can be edited) sits on
     the letter itself, so G reads it and taps Edit in one place (AGE-3184). ``check`` (the draft check of a letter
-    ready to approve) follows the letter in the same column, so on a phone it comes before the office's history."""
+    ready to approve) follows the letter in the same column, so on a phone it comes before the office's history.
+    ``said`` is the draft check when the page shows it elsewhere (a held letter shows it first); default ``check``."""
+    said = check if said is None else said
     if data:
         try:
             key = ledger.custodian(data, row)
@@ -357,7 +362,8 @@ def beside(row, data, edit="", check=""):
             return ('<div class="ask-pair"><section><h2>Draft letter</h2>%s'
                     '<p class="ask-text">%s</p>%s%s</section>%s</div>' % (
                         '<a class="ask-jump" href="%s">%s</a>' % (jump[0], esc(jump[1])) if jump else "",
-                        esc(row["body"]), "<p>%s</p>" % edit if edit else "", check, panel(data, key, jump=False)))
+                        esc(row["body"]), "<p>%s</p>" % edit if edit else "", check,
+                        panel(data, key, jump=False, said=said)))
     return '<p class="diag">Agency history is missing. <a href="/asks">Check past requests</a>.</p>' + check
 
 

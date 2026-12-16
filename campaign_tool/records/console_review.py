@@ -761,7 +761,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         # keeps its reason first: its status line says the reason is just below, and the reason is what G must read.
         if held:
             out.append(check)
-        pair = console_page_asks.beside(row, prior, edit_link, "" if held else check)
+        pair = console_page_asks.beside(row, prior, edit_link, "" if held else check, said=check)
         out.append(pair)
         if 'class="ask-pair"' in pair:
             edit_link = ""  # AGE-3184: Edit sits on the letter itself; the page does not offer it twice

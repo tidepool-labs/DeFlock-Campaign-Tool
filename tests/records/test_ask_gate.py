@@ -1487,6 +1487,28 @@ class CurrentSource(Apply):
         self.assertNotIn('href="#draft-editor"', done)
         self.assertEqual(self.lines(), [])
 
+    def test_a_held_letter_says_each_office_problem_once(self):
+        # AGE-3184 live census 12-15 17:45: a held letter's page said "Some files still need to be checked." in the
+        # draft check (the reason it is held) and again at the top of the office history beside it. Contract: each
+        # office problem once on the letter's page, in the check; the office's own page still lists it. Fails if
+        # the history repeats a line the check shows, or the office page loses it.
+        source = self.source
+        source.receipts.append(dict(source.receipts[-1], uid=12, sha256="e" * 64))  # a message not yet sorted
+        source.sync["messages"] += 1
+        source.sync["folders"][1]["messages"] += 1
+        source.save()
+        self._refresh()
+        page = self.get("/review?id=" + self.pending_id)
+        self.assertIn("Not ready to approve yet. The reason is just below.", page)
+        check, history = page.split('id="office-history"', 1)
+        gaps = re.findall(r'<p class="diag">([^<]*)</p>', history)
+        shown = re.findall(r'<p class="diag">([^<]*)</p>', check)
+        self.assertTrue(shown)
+        self.assertEqual([g for g in gaps if g in shown], [])
+        office = self.get("/asks?agency=city")
+        self.assertTrue(set(re.findall(r'<p class="diag">([^<]*)</p>', office)) & set(shown))
+        self.assertEqual(self.lines(), [])
+
     def test_arrival_between_review_and_apply_never_approves(self):
         self._review()
         source = self.source
