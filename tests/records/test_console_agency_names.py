@@ -137,6 +137,8 @@ class RequestListNames(unittest.TestCase):
         self.assertEqual(self.names(), {"alpha-pd": "Alpha Police Department", beta: "Beta County Sheriff"})
         self.sheets.unlink()
         self.assertEqual(self.names(), {beta: "Beta County Sheriff"})  # two names on the list: no guess, old words
+        self.rename({"R-1": "Alpha Police (old desk)", "R-2": "Alpha Police"})  # the other order
+        self.assertEqual(self.names(), {beta: "Beta County Sheriff"})
 
     def test_another_runs_or_an_unreadable_list_gives_no_names(self):
         self.rename({}, run=tcd.RUN + "-2")
