@@ -662,6 +662,33 @@ class Review(unittest.TestCase):
                 self.assertNotIn("FOLLOW-UP", plain)
                 self.assertEqual(banned_words(card), [])
 
+    def test_letter_item_words_never_show_a_mailbox_reference(self):
+        # AGE-3184 census 12-16 (main, throwaway copy, GET only): an item's "Why we ask" named a reply followed by
+        # "(INBOX:<number>)". Contract: a reference in brackets (one or several) is dropped, one inside
+        # the sentence reads "a message", the words as written stay in Technical details, and words with no
+        # reference get no extra box. Fails if a mailbox code shows outside Technical details or text is lost.
+        self.row["body"] = BODY.replace("disposal register", "permit history disposition")
+        self.detail.update(record="permit history", verdict="FOLLOW-UP", prior="Sent:5#5")
+        cases = (("The March 2 reply (INBOX:8) left out the permit history", "The March 2 reply left out the permit "
+                  "history"),
+                 ("Two replies (INBOX:8, INBOX:9) left it out; see Sent:5#5", "Two replies left it out; see a message"),
+                 ("The release omitted the permit history", "The release omitted the permit history"))
+        for reason, shown in cases:
+            with self.subTest(reason=reason), mock.patch.dict(self.detail, {"reason": reason}):
+                self.make_receipt()
+                self.assertEqual(self.outcome(), "SEND")
+                data = dict(self.data, reviews={self.row["id"]: gate.check(self.data, self.row, self.receipt, self.now)})
+                card = assessment(data, self.row)
+                plain = card.split('<details class="tech">')[0] + "".join(
+                    part.split("</details>", 1)[1] for part in card.split('<details class="tech">')[1:])
+                self.assertIn("<p><strong>Why we ask</strong> %s</p>" % shown, plain)
+                self.assertNotRegex(plain, r"INBOX|Sent:\d")
+                if reason == shown:
+                    self.assertNotIn("as written", card)
+                else:
+                    self.assertIn("<small>Why we ask as written: %s</small>" % reason, card)
+                self.assertEqual(banned_words(card), [])
+
     def test_every_letter_item_note_has_plain_words(self):
         # A note added to ask_gate without words for G fails here, before it reaches the page as a code.
         from campaign_tool.records.console_page_asks import ITEM_PROBLEMS

@@ -111,6 +111,18 @@ def _refs(text):
     return '<details class="tech"><summary>Technical details</summary><small>%s</small></details>' % esc(text)
 
 
+# A mailbox reference such as "INBOX:8" or "Sent:5#5" (ask_ledger message cites, ask_gate prior refs).
+MAIL_CODE = r"\b(?:INBOX|Sent):\d+(?:#\d+)?\b"
+
+
+def _no_mail_codes(text):
+    """A letter item's own words without mailbox references (AGE-3184 census 12-16: an item's "Why we ask" named a
+    reply followed by "(INBOX:<number>)"). A reference in brackets is dropped, the sentence already names the
+    message; one left in the sentence reads "a message". The caller keeps the words as written in Technical details."""
+    text = re.sub(r"\s*\(\s*%s(?:\s*[,;]\s*%s)*\s*\)" % (MAIL_CODE, MAIL_CODE), "", text)
+    return re.sub(MAIL_CODE, "a message", text)
+
+
 def _claim(ref, claim):
     # data-claim keeps the exact reference for checking which claim is shown; it is not visible text.
     topic = _words(ref.replace("/", "#").rpartition("#")[2])
@@ -313,8 +325,10 @@ def assessment(data, row):
                              ("From", "from"), ("Through", "through"), ("Why we ask", "reason"),
                              ("Leaves out", "exclude")):
             if item.get(field):
-                value = _day(item[field]) if field in ("from", "through") else item[field]
+                value = _day(item[field]) if field in ("from", "through") else _no_mail_codes(item[field])
                 out.append("<p><strong>%s</strong> %s</p>" % (label, esc(value)))
+                if value != item[field] and field not in ("from", "through"):
+                    out.append(_refs("%s as written: %s" % (label, item[field])))
         if item.get("earlier"):
             # The earlier question is named by its filing reference, a code: kept for checking only (AGE-3184).
             out.append("<p>Follows up an earlier question.</p>" + _refs("Earlier question " + item["earlier"]))
