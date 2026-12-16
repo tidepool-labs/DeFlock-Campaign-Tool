@@ -118,6 +118,15 @@ class Boards(unittest.TestCase):
             {"schema": "records-received-item-v1", "run_id": RUN, "items": []})
         self.assertNotIn("could not load", cb.render_board(self.model(), TODAY))
 
+    def test_a_note_added_with_a_console_sign_in_names_the_address(self):
+        # AGE-3184: the journal stores a console sign-in as "<email> via Access"; the event line names the address.
+        event = {"type": "note", "date": "2026-11-01", "summary": "Called the clerk",
+                 "source": {"kind": "manual", "actor": ap.access_actor("owner@example.invalid")}}
+        line = cb._event_line(event, "/documents")
+        self.assertIn("added by hand by owner@example.invalid", line)
+        self.assertNotIn("via Access", line)
+        self.assertIn("added by hand by someone", cb._event_line(dict(event, source={"kind": "manual"}), "/documents"))
+
     def test_filters(self):
         rows = cb.board_rows(self.model(), TODAY)
         ids = lambda f: [r["request_id"] for r in rows if cb.keep(r, f)]
