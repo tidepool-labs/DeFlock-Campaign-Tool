@@ -1103,7 +1103,8 @@ def plan_received_items(doc, run_id, rows, *, signoff=draft_templates.SIGNOFF, b
     for item in doc["items"]:
         try:
             draft_templates.validate_item(item)
-            rendered = (None if brief is not None and ask_gate.gaps(brief, item.get("agency_id"))
+            rendered = (None if (item.get("filing", {}).get("kind") == "sent"
+                                 or (brief is not None and ask_gate.gaps(brief, item.get("agency_id"))))
                         else draft_templates.render(item, signoff=signoff))
         except draft_templates.DraftSourceError as error:
             raise ApprovalQueueError("source_invalid") from error

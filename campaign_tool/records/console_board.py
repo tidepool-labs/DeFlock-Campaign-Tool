@@ -30,7 +30,7 @@ from . import console_page_comparison as _pc, console_page_facts as _pf
 FILTERS = {"all": "All", "overdue": "Past due", "waiting": "Waiting for them", "ours": "Waiting for us",
            "closed": "Closed"}
 OURS = ("G", "coordinator")
-CONTACT_SOURCES = ("received_item", "outbox_receipt", "manual")
+CONTACT_SOURCES = ("received_item", "outbox_receipt", "sent_mail", "manual")
 # Drafts are ours; a promised date is a date the agency stated, not a contact on that day.
 NOT_CONTACT = ("draft", "promised date", "hand note")
 EXPIRING_DAYS = 14
@@ -91,9 +91,33 @@ def _request_ok(r):
             and type(action) is dict and _str_or_none(action.get("owner")) and _str_or_none(action.get("action")))
 
 
+def _agency_mail_ok(mail):
+    if type(mail) is not dict:
+        return False
+    if mail == {"error": "filing_unavailable"}:
+        return True
+    if any(type(mail.get(k)) is not int or mail[k] < 0 for k in ("total", "unregistered_sent", "inactive_crosswalks")):
+        return False
+    for key, fields in (("history", ["date", "agency_id", "agency"]), ("unmatched", ["basis"])):
+        if type(mail.get(key)) is not list:
+            return False
+        for row in mail[key]:
+            if (type(row) is not dict or not all(type(row.get(f)) is str for f in [*fields, "item_id"])
+                    or not re.fullmatch("[0-9a-f]{64}", row["item_id"])):
+                return False
+            if key == "unmatched":
+                choice = row.get("decision")
+                if "received_at" not in row or not _str_or_none(row["received_at"]):
+                    return False
+                if choice is not None and (type(choice) is not str or not re.fullmatch("[0-9a-f]{64}", choice)):
+                    return False
+    return True
+
+
 def _timeline_ok(doc):
     """The fields Screens A and B consume have the expected types; a bad timeline degrades alone."""
-    return type(doc.get("requests")) is list and all(_request_ok(r) for r in doc["requests"])
+    return (type(doc.get("requests")) is list and all(_request_ok(r) for r in doc["requests"])
+            and ("agency_mail" not in doc or _agency_mail_ok(doc["agency_mail"])))
 
 
 def load(project, run_id):
@@ -220,9 +244,10 @@ def _received(model, row):
     """Received items for this request, agencies matched through the alias map; None when the list is unavailable."""
     if model.get("received", {}).get("state") != "ok":
         return None
-    return sum(1 for i in cd._items(model)
-               if cd._key(model, i.get("agency_id")) == row.get("agency_key")
-               and i.get("request_id") in (row.get("request_id"), row.get("ledger_request_id")))
+    from .outcomes.mail_views import identity
+    return sum(1 for i in cd._items(model) if (i.get("filing") or {}).get("kind") != "sent"
+               for office, ref in [identity(i)] if cd._key(model, office) == row.get("agency_key")
+               and ref is not None and ref in (row.get("request_id"), row.get("ledger_request_id")))
 
 
 def board_rows(model, today):
@@ -401,6 +426,9 @@ _REVIEW = re.compile(r"approve, edit or reject the pending (\S+) draft")
 def plain_step(action, owner):
     """One short sentence for a timeline next action; free text the timeline copied from a tracker is not shown."""
     from .console_home import PLAIN_KINDS
+    from .outcomes.mail_views import STEPS
+    if action in STEPS.values():
+        return action
     review = _REVIEW.fullmatch(action or "")
     if review:
         kind = PLAIN_KINDS.get(review.group(1))
@@ -782,7 +810,8 @@ def _date(value):
 def event_words(e):
     """What happened, in plain words (not escaped). Free text is shown only when a person wrote it."""
     from .console_home import PLAIN_KINDS
-    what = EVENT_WORDS.get(e["type"], "Event")
+    from .outcomes.mail_views import summary
+    what = summary(e) or EVENT_WORDS.get(e["type"], "Event")
     source = e.get("source") or {}
     if e["type"] == "draft":
         kind = PLAIN_KINDS.get(e.get("draft_kind"))
@@ -836,6 +865,8 @@ def _event_line(e, docs_href, times=1):
     if kind == "outbox_receipt" and source.get("message_id"):
         mid = str(source["message_id"])
         where = 'our <a href="mid:%s">sent email</a>' % esc(urllib.parse.quote(mid.strip("<>"), safe="@"))
+    elif kind == "sent_mail":
+        where = "our Sent folder"
     elif kind == "received_item":
         where = 'their <a href="%s">documents</a>' % esc(docs_href)
     elif kind == "manual":
@@ -1205,6 +1236,8 @@ def _source(src, docs_href):
         return 'message <a href="mid:%s">%s</a>' % (esc(urllib.parse.quote(mid.strip("<>"), safe="@")), esc(mid))
     if kind == "received_item":
         return 'received item <a href="%s">%s</a>' % (esc(docs_href), esc(src.get("item_id")))
+    if kind == "sent_mail":
+        return "Sent folder · approved draft %s, revision %s" % (esc(src.get("draft_id")), esc(src.get("revision")))
     if kind == "manual":
         return "manual entry %s by %s" % (esc(src.get("event_id")), esc(src.get("actor")))
     if kind == "approval_journal":

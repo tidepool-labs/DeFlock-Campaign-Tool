@@ -690,10 +690,9 @@ def write_run_received_items(project, run_id):
         run_dir = _safe_dir(project / "run-outputs" / run_id)
         comparison, digest = _load_comparison(run_dir / "comparison.json", run_id)
         _need(not (processing / "ledger.sqlite").is_symlink(), "received_items_symlink_path")
-        from .unmatched import read_links
-        links, bad_links = read_links(project)
         with snapshot_ro(processing / "ledger.sqlite") as db:
-            report = collect(db, processing, comparison, run_id=run_id, comparison_sha256=digest, links=links)
+            report = collect(db, processing, comparison, run_id=run_id, comparison_sha256=digest,
+                             mail_project=project)
         try:
             status = load_package("us-ca")["status"]
             _need(status in ("draft", "reviewed"), "law_package_status_unreadable")
@@ -706,8 +705,6 @@ def write_run_received_items(project, run_id):
         for item in report["items"]:
             for finding in item["findings"]:
                 finding.update(law_package_status=status, disclaimer=report["disclaimer"])
-        if bad_links:
-            report["diagnostics"].append("message_links_invalid")
         report["diagnostics"] = sorted(set(report["diagnostics"]))
         encoded = (_canon(report) + "\n").encode()
         _need(len(encoded) <= MAX_OUTPUT_BYTES, "received_items_output_bound")

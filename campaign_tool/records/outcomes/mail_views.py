@@ -1,0 +1,236 @@
+"""Project the same run's private filings onto requests, events and the unresolved inbox."""
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import timeline as tl
+from . import mail_routing
+
+WORDS = {
+    "sent": "We sent the request",
+    "followup": "We sent a follow-up",
+    "auto_reply": "Automatic reply",
+    "status": "They are checking the status",
+    "submission": "Portal submission recorded",
+    "acknowledgement": "They acknowledged receipt",
+    "deflection": "They referred us to a website",
+    "records": "Records arrived",
+    "duplicate_closed": "The duplicate was closed",
+    "history": "Agency correspondence in the office history",
+}
+STEPS = {
+    "auto_reply": "Wait for a substantive response. An automatic reply only confirms delivery.",
+    "status": "Track the agency’s status check and ask for a production date if needed.",
+    "submission": "Watch for the agency’s determination on this request.",
+    "acknowledgement": "Watch for the agency’s determination on this request.",
+    "deflection": "Compare the link with each requested item and review a follow-up for any gaps.",
+    "records": "Check the delivered records against the request and list anything still missing.",
+    "sent": "Watch for a reply to the sent letter.",
+    "followup": "Check for a response to the follow-up.",
+    "reply": "Check what the agency answered and record any remaining gaps.",
+}
+
+
+def identity(item):
+    source = item.get("filing") or item
+    return source.get("agency_id"), source.get("request_id")
+
+
+def for_run(project, run_id):
+    from . import received_items as ri
+    run = Path(project) / "run-outputs" / run_id
+    try:
+        folder = ri._safe_dir(run / "outcomes")
+        doc = tl._loads(tl._read_bytes(folder / "received-items.json"))
+    except FileNotFoundError:
+        return None
+    if not isinstance(doc, dict) or "mail_filing" not in doc:
+        return None
+    tl._need(doc.get("schema") == ri.SCHEMA and doc.get("run_id") == run_id, "mail_run_identity")
+    return doc
+
+
+def add_requests(records, received):
+    """Merge on the agency and external reference. A reminder cannot restart a statutory clock."""
+    filing = (received or {}).get("mail_filing")
+    if not filing or filing.get("error"):
+        return
+    by_internal = {(key[0], r["ledger_id"]): key for key, r in records.items() if r["ledger_id"]}
+    for mail in filing["requests"]:
+        key = mail["agency_id"], mail["request_id"]
+        key = by_internal.get(key, key)
+        row = records.setdefault(key, {"agency": mail["agency"], "request_id": key[1], "ledger_id": None,
+                                      "issues": [], "sources": [], "status": "open"})
+        if not row.get("submitted_at") and not row.get("received_at"):
+            row["submitted_at"] = mail["submitted_at"]
+        if mail["received_at"] and not row.get("received_at") and row.get("submitted_at") == mail["submitted_at"]:
+            row["received_at"] = mail["received_at"]
+        for source in mail["sources"]:
+            row["sources"].append({"file": "received-items.json", "row": source["item_id"], **source})
+    for item in received.get("items", []):
+        if item.get("filing") and item["filing"]["kind"] != "sent":
+            case = identity(item)
+            key = by_internal.get(case, case)
+            if key in records:
+                records[key].setdefault("inbox", {})[item["original_sha256"]] = item["filing"]["at"]
+
+
+def held_deliveries(received, occurrences):
+    """Do not let an older typed join or inherited attachment count an explicitly held letter as an answer."""
+    held = {i["original_sha256"] for i in (received or {}).get("items", []) if i.get("message_link_held")}
+    if not held:
+        return set()
+    children, pending, blocked = {}, [], set()
+    for oid, row in occurrences.items():
+        if row["original_sha256"] in held:
+            pending.append(oid)
+        children.setdefault(row.get("parent_occurrence_id"), []).append(oid)
+    while pending:
+        oid = pending.pop()
+        if oid not in blocked:
+            blocked.add(oid)
+            pending.extend(children.get(oid, ()))
+    return blocked
+
+
+def event(item, row):
+    info = item["filing"]
+    label = info["kind"]
+    when = info["at"] or item["received_at"]
+    day = tl._correspondence_date(when)
+    kind = tl.ITEM_EVENT.get(item["kind"], "received")
+    if label == "sent":
+        if row.get("submitted_at") and day and day > row["submitted_at"]:
+            kind, label = "our follow-up sent", "followup"
+        else:
+            kind = "sent"
+    elif label in ("acknowledgement", "submission"):
+        kind = "acknowledged"
+    elif label == "records":
+        kind = "production"
+    elif label in ("auto_reply", "status", "deflection", "duplicate_closed"):
+        kind = "received"
+    source = {"kind": "sent_mail" if info["kind"] == "sent" else "received_item", "item_id": item["item_id"],
+              "basis": info["basis"]}
+    if info["kind"] == "sent":
+        source.update(draft_id=info["draft_id"], revision=info["revision"])
+    reference = row.get("request_id") or ""
+    return tl._event(tl._day(day), kind, WORDS.get(label, kind), source, correspondence_date=day,
+                     analysed=item.get("comparison_status") not in (None, "unresolved"),
+                     reference=reference if mail_routing.NUMBER.fullmatch(reference) else None,
+                     mail_kind=label, mail_at=when, duplicate=info.get("duplicate"))
+
+
+def action(row, live, default):
+    """A new inbound is actionable even when its first receipt and a later sync share the same day."""
+    if default["owner"] in ("G", "none"):
+        return default
+    times = []
+    for e in live:
+        if not e.get("mail_kind") or e.get("duplicate") or e.get("superseded"):
+            continue
+        try:
+            stamp = datetime.fromisoformat(e["mail_at"].replace("Z", "+00:00"))
+            if stamp.tzinfo is not None:
+                times.append((stamp.astimezone(timezone.utc), e["mail_kind"]))
+        except (TypeError, ValueError, AttributeError):
+            pass
+    if not times:
+        return default
+    latest_sent = max((stamp for stamp, kind in times if kind in ("sent", "followup")), default=None)
+    substantive = [(stamp, kind) for stamp, kind in times
+                   if (not latest_sent or stamp >= latest_sent)
+                   and kind in ("records", "status", "deflection", "reply", "extension", "denial", "fee")]
+    stamp, key = max(substantive or times)
+    # Later substantive events supersede this cue. A subsequent auto-reply cannot erase a production.
+    if any(e.get("date") and e["date"] > tl._correspondence_date(stamp.isoformat())
+           and e["type"] in ("determination", "production", "denial", "closed") for e in live):
+        return default
+    if key in ("submission", "acknowledgement", "auto_reply", "sent") and (
+            (row.get("deadline") or {}).get("state") == "past_due_reminder"):
+        return default
+    return {"owner": "coordinator", "action": STEPS[key]} if key in STEPS else default
+
+
+def summary(e):
+    """Only known administrative words and previously checked reference numbers, never raw header text."""
+    kind = e.get("mail_kind")
+    if not isinstance(kind, str) or kind not in WORDS:
+        return None
+    what = WORDS[kind]
+    ref, duplicate = e.get("reference"), e.get("duplicate")
+    if isinstance(ref, str) and mail_routing.NUMBER.fullmatch(ref):
+        if isinstance(duplicate, str) and mail_routing.REF.fullmatch(duplicate):
+            return ("The portal closed duplicate %s of request %s." if kind == "duplicate_closed"
+                    else "Separate portal entry %s duplicates request %s.") % (duplicate, ref)
+        what += " for " + ref
+    return what
+
+
+def on_timeline(filing, requests, history):
+    """Count dated receipt events and office history, never a proposal, promised date or unrelated office."""
+    expected = {m["item_id"]: m for m in filing["inbound"]}
+    reviewed = {(h["item_id"], h["agency_id"], h["date"]) for h in filing["history"] if h["agency_id"]}
+    seen = {h["item_id"] for h in history if tl._day(h["date"]) and not h.get("conflict")
+            and (h["item_id"], h["agency_id"], h["date"]) in reviewed}
+    for row in requests:
+        for event in row["events"]:
+            source = event.get("source") or {}
+            if (source.get("kind") != "received_item" or event.get("superseded") or not tl._day(event["date"])
+                    or event["type"] not in tl.ITEM_EVENT.values()):
+                continue
+            ident = source["item_id"]
+            route = expected.get(ident)
+            if (route and route.get("agency_id") and route.get("request_id")
+                    and tl._matches(row, route["agency_id"], route["request_id"])
+                    and event["date"] == tl._correspondence_date(route["received_at"])):
+                seen.add(ident)
+    return seen
+
+
+def inbox(filing, requests, drafts):
+    """Unresolved and unadopted mail still count. Link only to a single pending decision for the same original."""
+    from ..draft_templates import MESSAGE_LINK
+    from . import received_items
+    if filing.get("error"):
+        return {"error": "filing_unavailable"}
+    history = filing["history"]
+    seen = on_timeline(filing, requests, history)
+    choices = {}
+    for draft in drafts:
+        if draft.get("kind") == MESSAGE_LINK and draft.get("status") == "pending" and draft.get("item_id"):
+            choices.setdefault(received_items.item_id(draft["item_id"]), []).append(draft["id"])
+    missing = []
+    for row in filing["inbound"]:
+        if row["item_id"] in seen:
+            continue
+        matches = choices.get(row["item_id"], [])
+        missing.append(dict(row, decision=matches[0] if len(matches) == 1 else None))
+    return {"total": len(filing["inbound"]), "history": history, "unmatched": missing,
+            "unregistered_sent": filing["unregistered_sent"], "inactive_crosswalks": filing["inactive_crosswalks"]}
+
+
+def unmatched_panel(timeline):
+    """Queue of outstanding arrivals. No headers, message text or private links from an agency."""
+    from ..draft_templates import MESSAGE_LINK
+    from .reading import esc
+    mail = timeline.get("agency_mail", {})
+    if mail.get("error"):
+        return '<section role="alert"><h2>Agency mail unavailable</h2><p>Check the inbox and filing inputs.</p></section>'
+    rows = mail.get("unmatched") or []
+    out = []
+    if mail.get("unregistered_sent") or mail.get("inactive_crosswalks"):
+        out.append('<section role="alert"><h2>Check sent mail</h2><p>Sent letters without a confirmed request · %d. '
+                   'Portal links missing source mail · %d.</p></section>'
+                   % (mail.get("unregistered_sent", 0), mail.get("inactive_crosswalks", 0)))
+    if not rows:
+        return "".join(out)
+    out += ['<section class="task" id="unmatched"><h2>Unmatched agency mail (%d)</h2>' % len(rows),
+            '<p>These messages still need a timeline. Check the inbox if a message has no match to review.</p>',
+            '<a href="/drafts?kind=%s&amp;state=pending">Review message matches</a><ol>' % MESSAGE_LINK]
+    for row in sorted(rows, key=lambda m: m["received_at"] or ""):
+        day = tl._correspondence_date(row["received_at"]) or "Date unknown"
+        decision = row.get("decision")
+        link = (' · <a href="/review?id=%s">Review this match</a>' % esc(decision)) if decision else ""
+        out.append("<li>%s · message %s · %s%s</li>" % (esc(day), esc(row["item_id"][:12]),
+                                                       esc(row["basis"].replace("_", " ")), link))
+    return "".join(out + ["</ol></section>"])

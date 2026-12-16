@@ -111,7 +111,8 @@ AGENCY_WIDE = "agency-wide"  # next_steps.AGENCY_WIDE: the queue label for a dra
 
 
 def _matches(row, agency, request):
-    return agency == row.get("agency_key") and request in (row.get("ledger_request_id"), row.get("request_id"))
+    return (agency == row.get("agency_key") and request is not None
+            and request in (row.get("ledger_request_id"), row.get("request_id")))
 
 
 def _extension_chain(clock, events):
@@ -183,6 +184,9 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
     _need(today is not None, "timeline_register_as_of")
     requests, matched = [], set()
     items = list((received or {}).get("items", []))
+    from . import mail_views
+    mailed = {(i["filing"]["draft_id"], i["filing"]["revision"]): (i["agency_id"], i["request_id"])
+              for i in items if i.get("filing", {}).get("kind") == "sent"}
 
     for row in register.get("requests", []):
         agency, request = row.get("agency_key"), row.get("ledger_request_id")
@@ -209,21 +213,38 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                                  {"kind": "register", "request": row.get("request_id")},
                                  new_dates=[_iso(_day(promise["date"]))]))
         for it in items:
-            if not _matches(row, it.get("agency_id"), it.get("request_id")):
+            if not _matches(row, *mail_views.identity(it)):
                 continue
             matched.add(("item", it.get("item_id")))
+            label = it.get("filing", {}).get("kind")
+            # Auto-replies and portal notices can quote dates such as a return from leave.
+            # Only substantive items keep the normal stated-date path below.
+            if label in mail_views.WORDS and not (label == "records" and it.get("kind") == "records"):
+                events.append(mail_views.event(it, row))
+                continue
             kind = ITEM_EVENT.get(it.get("kind"), "received")
             stated = sorted({d["date"] for d in it.get("deadlines", []) if isinstance(d, dict) and d.get("date")})
             extra = {"new_dates": stated} if kind == "extension notice" else {}
-            events.append(_event(_day(it.get("received_at")), kind, f"received {it.get('kind')} item",
+            when = (it.get("filing") or {}).get("at") or it.get("received_at")
+            if label:
+                extra.update(mail_kind=label, mail_at=when)
+            events.append(_event(_day(_correspondence_date(when) if label else when), kind, f"received {it.get('kind')} item",
                                  {"kind": "received_item", "item_id": it.get("item_id")},
                                  analysed=it.get("comparison_status") not in (None, "unresolved"),
-                                 correspondence_date=_correspondence_date(it.get("received_at")), **extra))
+                                 correspondence_date=_correspondence_date(when), **extra))
             if kind != "extension notice":
                 for d in stated:
                     events.append(_event(_day(d), "promised date", "date stated by the agency in a received item",
                                          {"kind": "received_item", "item_id": it.get("item_id")}, new_dates=[d]))
         for d in drafts:
+            placed = mailed.get((d.get("id"), d.get("revision")))
+            if placed:
+                if _matches(row, *placed):
+                    matched.add(("draft", d["id"]))
+                    events.append(_event(_day(_correspondence_date(d.get("created_at"))), "draft",
+                                         "draft sent from mail", {"kind": "approval_journal", "draft_id": d["id"]},
+                                         draft_kind=d["kind"], draft_status="sent"))
+                continue
             # An agency-wide next-step draft (queue label for "no request") belongs to every request of that agency.
             if not (_matches(row, d.get("agency_id"), d.get("request_id"))
                     or (d.get("agency_id") == agency and d.get("request_id") == AGENCY_WIDE)):
@@ -258,6 +279,12 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                            new_dates=new, superseded=False, corrects=corrects)
             manual_by_id[event_id] = event
             events.append(event)
+        # A mailbox follow-up can prove the latest contact without being the original submission.
+        # Keep the register's original day on the board when no dated Sent event already covers it.
+        if (any(e.get("mail_kind") == "followup" for e in events) and _day(row.get("submitted_at"))
+                and not any(e["type"] == "sent" and e["date"] and not e.get("superseded") for e in events)):
+            events.append(_event(_day(row["submitted_at"]), "sent", "earlier request submitted",
+                                 {"kind": "register", "request": row.get("request_id")}))
         events = [e for e in events if e["date"] or e["type"] == "extension notice"]
         events.sort(key=lambda e: (e["date"] or "9999", e["type"], json.dumps(e["source"], sort_keys=True)))
         live = [e for e in events if not e.get("superseded")]
@@ -281,7 +308,7 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                                                   "recorded_due", "determination_at")},
             "extension_chain": chain,
             "overdue_marks": marks,
-            "next_action": _next_action(row, stage, draft_rows, closed, marks),
+            "next_action": mail_views.action(row, live, _next_action(row, stage, draft_rows, closed, marks)),
             "issues": issues,
             "events": [{k: v for k, v in e.items() if k not in ("analysed", "undated")} for e in events]})
     unmatched = {kind: sum(1 for t, key in (
@@ -291,7 +318,9 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                  for kind in ("item", "draft", "outbox", "manual")}
     return {"schema": SCHEMA, "run_id": run_id, "as_of": register["as_of"], "register_sha256": register_sha256(register),
             "visibility": "private", "review_required": True, "requests": requests, "request_count": len(requests),
-            "unmatched": unmatched, "limits": list(LIMITS)}
+            "unmatched": unmatched, "limits": list(LIMITS),
+            **({"agency_mail": mail_views.inbox(received["mail_filing"], requests, drafts)}
+               if (received or {}).get("mail_filing") else {})}
 
 
 # ---------------------------------------------------------------- IO

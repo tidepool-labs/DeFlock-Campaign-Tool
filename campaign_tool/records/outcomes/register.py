@@ -336,7 +336,7 @@ def answer_arrived(deliveries, occurrences, mail_rows, start, determination_text
     return result
 
 
-def build_register(data, tracker=(), *, as_of, gaps=(), holiday=("absent", frozenset(), None)):
+def build_register(data, tracker=(), *, as_of, gaps=(), holiday=("absent", frozenset(), None), filing=None):
     """``holiday`` is read_holidays' result; absent leaves the default clock and omits holiday metadata."""
     today = _day(as_of)
     if today is None:
@@ -376,8 +376,11 @@ def build_register(data, tracker=(), *, as_of, gaps=(), holiday=("absent", froze
                     row["issues"].append("source_conflict:" + field)
             else:
                 row[field] = value
+    from . import mail_views
+    mail_views.add_requests(records, filing)
     join_gaps = []
     members, _, occurrences, originals, excluded = correspondence._request_membership(data, join_gaps)
+    held = mail_views.held_deliveries(filing, occurrences)
     messages = {}
     for mail in data["mail_messages"]:
         messages.setdefault(mail["eml_sha256"], []).append(mail)
@@ -396,15 +399,26 @@ def build_register(data, tracker=(), *, as_of, gaps=(), holiday=("absent", froze
             submitted = None
         deliveries = []
         for oid, occurrence in sorted(occurrences.items()):
-            if row["ledger_id"] is None or row["ledger_id"] not in members[oid]:
+            if oid in held:
+                continue
+            # A private inbox filing can pause a no-response reminder. It never changes ledger membership.
+            in_mail = (not members[oid] and oid not in excluded and occurrence["kind"] == "mail"
+                       and occurrence["original_sha256"] in row.get("inbox", ())
+                       and any(m["id"] == oid and m["folder"] == "INBOX"
+                               for m in messages.get(occurrence["original_sha256"], ())))
+            if not in_mail and (row["ledger_id"] is None or row["ledger_id"] not in members[oid]):
                 continue
             deliveries.append({"occurrence_id": oid, "original_sha256": occurrence["original_sha256"],
                                "kind": occurrence["kind"], "arrived_at": occurrence["acquired_at"],
                                "mime": originals[occurrence["original_sha256"]]["mime_detected"],
                                "mail": [{"id": m["id"], "received_at": m["received_at"], "subject": _subject(m)}
                                         for m in messages.get(occurrence["original_sha256"], [])]})
-        arrival = answer_arrived(deliveries, occurrences, data["mail_messages"], started,
-                                 clock["determination_at"])
+        arrivals = data["mail_messages"]
+        if row.get("inbox"):
+            arrivals = [dict(m, received_at=row["inbox"][m["eml_sha256"]])
+                        if m["folder"] == "INBOX" and not m.get("received_at") and m["eml_sha256"] in row["inbox"]
+                        else m for m in arrivals]
+        arrival = answer_arrived(deliveries, occurrences, arrivals, started, clock["determination_at"])
         if arrival["state"] == "unknown":
             issues.append("arrival_unresolved")
         asked = row.get("asked") or "Unknown — request scope not recorded"
@@ -507,7 +521,9 @@ def write_for_run(project, run_id, *, as_of=None):
         project = checked_path(project, existing=False)
         data, gaps = read_ledger(project / "processing-v1" / "ledger.sqlite")
         tracker, tracker_gaps = read_tracker(project / "MASTER-REQUEST-TRACKER.csv")
-        report = build_register(data, tracker, as_of=as_of or datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat(),
+        from . import mail_views
+        report = build_register(data, tracker, filing=mail_views.for_run(project, run_id),
+                                as_of=as_of or datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat(),
                                 gaps=gaps + tracker_gaps, holiday=read_holidays(project))
         payloads = {"CURRENT-REQUEST-REGISTER.json": json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
                     "CURRENT-REQUEST-REGISTER.md": markdown(report)}
