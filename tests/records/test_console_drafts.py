@@ -361,6 +361,41 @@ class DraftHistoryShort(unittest.TestCase):
             self.assertNotIn("state=%s" % state, line)
         self.assertNotIn(" 0</a>", page)
 
+    def test_drafts_that_read_the_same_are_one_row_with_each_draft_linked(self):
+        # AGE-3184 live census 12-15: 18 of the 20 open rows read "Match a message to its request · Agency not known
+        # yet · Not decided", five written the same minute. Contract: neighbours that read exactly the same (what,
+        # agency, state, a known time) are one row saying how many, with each draft linked in list order; the fold
+        # still counts drafts; a draft that differs in any shown word, or has no known time, keeps its own row.
+        # Fails if a draft loses its link, two different rows join, undated drafts join, or the fold miscounts.
+        base = dict(synthetic()[1], kind=drafts.draft_templates.MESSAGE_LINK, agency_id="unmatched", status="pending",
+                    created_at="2026-02-01T10:00:00Z", updated_at="2026-02-01T10:00:00Z")
+        same = [dict(base, id="%064x" % (200 + k), request_id="req-s%d" % k) for k in range(5)]
+        newer = dict(base, id="%064x" % 300, updated_at="2026-02-03T10:00:00Z", created_at="2026-02-03T10:00:00Z")
+        approved = dict(base, id="%064x" % 199, status="approved")  # same minute, other state: sorts first by id
+        undated = [dict(base, id="%064x" % (400 + k), created_at=None, updated_at=None) for k in range(2)]
+        page = get(Source(same + [newer, approved] + undated))[1]
+        items = re.findall(r'<li data-state="[^"]*">(.*?)</li>', page.split('<details class="tech">')[0])
+        heads = [visible_text(re.match(r"<(?:a|strong)[^>]*>.*?</(?:a|strong)>", i)[0]).strip() for i in items]
+        what = "Match a message to its request"
+        self.assertEqual(heads, [what, what, what + ", 5 drafts", what, what])
+        group = items[2]
+        self.assertEqual(re.findall(r'<a href="([^"]*)">Draft (\d)</a>', group),
+                         [("/review?id=" + r["id"], str(n)) for n, r in enumerate(same, 1)])
+        self.assertIn("<span>Agency not known yet · Not decided</span><span>Written Feb 1, 2026, 2:00 am</span>", group)
+        self.assertIn("Agency not known yet · Approved", items[1])  # same minute, other state: its own row
+        for row in [newer, approved] + undated:  # every other draft keeps its own linked row
+            self.assertEqual(page.split('<details class="tech">')[0].count('href="/review?id=%s"' % row["id"]), 1)
+        self.assertEqual(len(requests(page)), 9)  # Technical details still list every draft
+        self.assertEqual(banned_words(page), [])
+        # The fold counts drafts, not rows, in both orders: a group past the fold, then a group before it.
+        distinct = [dict(synthetic()[1], id="%064x" % (500 + k), updated_at="2026-03-%02dT10:00:00Z" % (1 + k),
+                         created_at="2026-03-%02dT10:00:00Z" % (1 + k)) for k in range(drafts.OPEN)]
+        late = get(Source(distinct + same))[1]  # the five same drafts are older: one folded row of 5
+        self.assertIn("Show the other 5 drafts</summary>", late)
+        early = get(Source(distinct[1:] + [dict(r, updated_at="2026-04-01T10:00:00Z", created_at="2026-04-01T10:00:00Z")
+                                            for r in same] + distinct[:1]))[1]
+        self.assertIn("Show the other 1 draft</summary>", early)  # the group is one open row; one draft folds
+
 
 if __name__ == "__main__":
     unittest.main()
