@@ -151,10 +151,11 @@ class TimelinePage(Base):
         self.assertEqual(page._request_words(only, "alpha-pd", "R-1"), "")
         self.assertEqual(page._request_words(only, "beta", "R-3"), "request 2")
         self.assertEqual(page._request_words(only, "beta", "R-9"), "one of their requests")
-        # The raw marks, run id and legend stay for checking, in the collapsed run details box only.
+        # The raw marks, run id and legend stay for checking, folded inside the run details box; the box says the
+        # limit in words (AGE-3184 census 12-16).
         details = body.split('<details class="run-details">', 1)[1]
-        self.assertIn("arithmetic on our records, not a legal finding", details)
-        self.assertIn("OVERDUE (COMPUTED, basis DATED): " + tl.OVERDUE_LABEL, details)
+        self.assertIn("They are not a legal finding.", details.split('<details class="tech">', 1)[0])
+        self.assertIn("OVERDUE (COMPUTED, basis DATED): " + tl.OVERDUE_LABEL, details.split('<details class="tech">', 1)[1])
         self.assertEqual(banned_words(body), [])
         self.assertIn(layout.TASK_STYLE, body)  # the redesigned page keeps the task shell
         self.assertEqual(re.findall(r'aria-current="page">([^<]*)<', body), ["What happened"])

@@ -88,7 +88,7 @@ class Served(snapshots.Panel):
         self.assertNotIn('class="data-age"', main)
         self.assertIn("Last updated Nov 10, 12:00 PM (4 hours ago)</div>", details)
         self.assertIn('<footer class="muted"><p>Run %s, export %s,' % (snapshots.RUN, name), details)
-        self.assertNotIn(TECH + "<p>Run ", page)  # moved into Run details, not folded a second time
+        self.assertNotIn('<footer class="muted">' + TECH, page)  # moved into Run details, not folded a second time
         self.assertEqual(page.count('<footer class="muted">'), 1)
 
     def test_unreadable_time_never_claims_a_time(self):
