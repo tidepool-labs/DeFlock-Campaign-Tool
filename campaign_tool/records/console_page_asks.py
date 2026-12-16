@@ -53,7 +53,7 @@ FINDING_WORDS = {"SUPPORTED": "our records back this up", "CONTRADICTED": "our r
                  "UNSUPPORTED": "our records do not back this up"}
 CLAIMS_HEAD = "What was said at public meetings that this question checks"
 # A claim named by a short code ("SM06", "c-12") rather than words; its name is not shown (AGE-3184).
-CLAIM_CODE = re.compile(r"[A-Za-z]{0,3} ?\d{1,4}[A-Za-z]?")
+CLAIM_CODE = re.compile(r"[A-Za-z]{0,3}(?: [A-Za-z]{1,2})? ?\d{1,4}[A-Za-z]?")  # "AB06", "SM6a", "MB C122" (MB-C122)
 
 
 # What the letter check found wrong with one numbered item (ask_gate._item and screen), as G reads it (AGE-3184).
