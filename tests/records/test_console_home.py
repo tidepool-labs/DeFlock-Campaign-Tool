@@ -609,8 +609,14 @@ class Week(unittest.TestCase):
                 model = self.model()
                 self.assertEqual(model['calendar']['no_clock'], expected)
                 page = home.render_home(model, '')
-                self.assertEqual('1 open request has no usable due date' in page, bool(expected))
+                # AGE-3184 census 12-16: "no usable due date" in plain words, said once (top of Home, not again in
+                # Next 7 days).
+                self.assertEqual(page.count('We cannot work out when 1 open request is due'), int(bool(expected)))
+                self.assertNotIn('usable', page)
                 self.assertEqual('Nothing due in the next 7 days.' in page, not expected)
+                self.assertEqual('Nothing dated in the next 7 days.</p>' in page, bool(expected))
+        from campaign_tool.records import console_calendar
+        self.assertEqual(console_calendar.no_due_words(2), 'We cannot work out when 2 open requests are due')
 
     def test_week_cap_and_order(self):
         cal.build(self.project, [cal.row('alpha-pd', 'R-%02d' % n, cal.clock(due='2026-11-08',

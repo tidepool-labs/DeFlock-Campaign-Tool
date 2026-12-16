@@ -690,8 +690,8 @@ def render_home(model, token):
         out.append('<p role="status" class="approval-wait">%s</p>' % esc(approval_words(model)))
     out += ['<p role="status">%s</p>' % esc(_status_line(decision_count, week_count, overdue,
                                                          len(waiting["rows"]) if overdue is not None else 0))
-           + ('<p role="status" class="diag">%d open request%s no usable due date, so the 7-day count may be low.</p>' % (
-              no_clock, " has" if no_clock == 1 else "s have") if no_clock else ""),
+           + ('<p role="status" class="diag">%s, so the 7-day count may be low.</p>' % esc(
+               console_calendar.no_due_words(no_clock)) if no_clock else ""),
            '<section id="decide"><h2>Needs you</h2>']
     if queue["state"] == "ok":
         out.append('<p class="drafts-count"><strong>%d</strong> draft%s to review</p>' % (
@@ -783,9 +783,9 @@ def render_home(model, token):
     elif not known:
         out.append('<p role="status">Next 7 days: not known, because the list of requests could not be loaded.</p>')
     elif not week:
+        # AGE-3184: the requests we cannot date are said once, at the top of Home; this line says only what it shows.
         out.append('<p>Nothing due in the next 7 days.</p>' if not no_clock else
-                   '<p>Nothing dated in the next 7 days (%d open request%s no usable due date).</p>' % (
-                       no_clock, " has" if no_clock == 1 else "s have"))
+                   '<p>Nothing dated in the next 7 days.</p>')
     else:
         out.append('<ul>')
         for entry in week[:20]:
