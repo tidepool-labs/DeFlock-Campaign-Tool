@@ -150,6 +150,11 @@ class ScreenC(unittest.TestCase):
         self.assertIn("<li>A download site · 2 links · expired</li>", alpha)
         self.assertIn("<li>other.example.test · no end date given</li>", page)  # the other link source still shows
         self.assertIn("What they answered", page)  # and so do the other sources
+        # The other order: the malformed hosts seen first come first; the valid site keeps its own line.
+        doc["links"][0:0] = [doc["links"].pop(1), doc["links"].pop(1)]
+        put(path, doc)
+        alpha = cd.render(self.model(), NOW).split("Download links they sent")[1].split("</ul>")[0]
+        self.assertLess(alpha.index("A download site · 2 links"), alpha.index("files.example.test · expired"))
 
     def test_html_label_escaping_and_no_fetch_wording(self):
         build(self.project)
