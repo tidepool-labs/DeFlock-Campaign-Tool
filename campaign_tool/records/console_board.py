@@ -704,11 +704,11 @@ def _agency_next(model, views):
         active = [v["next_action"] for v in views if not v["closed"]]
         team = next((a for a in active if a.get("owner") == "coordinator"), None)
         if team:
-            label = "Next for the coordinator"
-            action = {"draft a cited follow-up for review": "Prepare a follow-up with sources for review.",
-                      "resolve missing or conflicting scope, identity or dates": "Check the request, agency and dates.",
-                      "establish the clock for this request": "Check when the response is due."}.get(
-                          team.get("action"), "Check the request details before following up.")
+            # AGE-3184 census 12-16: the box read "Next for the coordinator / Prepare a follow-up with sources for
+            # review." while the Agencies list says "Waiting for the team" and "The team writes a follow-up for you to
+            # review." for the same request. One name for the team and the same step words as the Agencies list.
+            label = "Next for the team"
+            action = plain_step(team.get("action"), "coordinator")
         elif any(a.get("owner") == "agency" for a in active):
             label, action = "Waiting for the agency", "Check the deadlines below while you wait for a reply."
         elif not active:
