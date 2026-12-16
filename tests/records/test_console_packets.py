@@ -172,7 +172,7 @@ class Packets(Base):
         self.assertIn('<dt>id</dt><dd>%s</dd>' % self.ident, tech)
         self.assertNotIn(self.ident, page.replace(tech, '').replace(exact, '').replace(
             'value="%s"' % self.ident, ''))  # the id appears only in the box, the text to sign and the forms
-        self.assertIn('Packets switch: OFF.', page.split('<summary>Run details and caveats</summary>', 1)[1])
+        self.assertIn('Packets switch: OFF.', page.split('<summary>About this data</summary>', 1)[1])
 
 
 class PacketWords(unittest.TestCase):

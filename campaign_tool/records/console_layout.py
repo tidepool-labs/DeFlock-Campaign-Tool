@@ -317,8 +317,10 @@ def start(title, active=None, *, page_style="", task=False):
 
 
 def run_details(contents):
-    """The handler adds the pinned snapshot information after the page renders."""
-    return ('<details class="run-details"><summary>Run details and caveats</summary>'
+    """The handler adds the pinned snapshot information after the page renders. AGE-3184 census 12-16: the box was
+    "Run details and caveats" on every page; "caveats" is not an everyday word, and /runs has its own "Run details"
+    page. It is named for what it holds: when the data was updated, where it came from and its limits."""
+    return ('<details class="run-details"><summary>About this data</summary>'
             '<!--run-stamp-->' + contents + '</details>')
 
 

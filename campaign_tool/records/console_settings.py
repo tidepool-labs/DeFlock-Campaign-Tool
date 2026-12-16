@@ -1,7 +1,7 @@
 """Settings: what the console may send and when it drafts reminders. Read-only; no transports.
 
 G-facing text is plain English (AGE-3184). File names, commands, the time zone and the approval-check wording
-stay in the collapsed "Technical details" and "Run details and caveats" boxes.
+stay in the collapsed "Technical details" and "About this data" boxes.
 """
 import os
 

@@ -91,7 +91,7 @@ class LandmarkAndNavTests(ServerCase):
             self.assertTrue(body.startswith('<a class="skip" href="#content">Skip to content</a><header>'), path)
             self.assertIn('<header><p class="notice">Private. Do not share or publish anything on this page.</p></header>', body)
             if path in TASK_SHELL:  # the task shell keeps the same strip inside Run details (AGE-3184)
-                self.assertRegex(body, r'<summary>Run details and caveats</summary><div class="data-age"[^>]*>'
+                self.assertRegex(body, r'<summary>About this data</summary><div class="data-age"[^>]*>'
                                        r'Live project data</div>')
             else:
                 self.assertRegex(body, r'</header><div class="data-age"[^>]*>Live project data</div>')
@@ -130,7 +130,7 @@ class DataAgeTests(snapshots.Panel):
             with self.subTest(stamp=stamp):
                 self.stamp_export(stamp)
                 html = self.get("/agency?agency=caltrans")
-                main, extra = html.split('<details class="run-details"><summary>Run details and caveats</summary>')
+                main, extra = html.split('<details class="run-details"><summary>About this data</summary>')
                 details, end = extra.split("</details>", 1)
                 self.assertEqual('class="freshness" role="status"' in main, warn)
                 self.assertEqual("Check the latest records before acting." in main, warn)
@@ -193,7 +193,7 @@ class DataAgeTests(snapshots.Panel):
             page = self.get(path)
             if path in TASK_SHELL:  # a task-shell page keeps the same stamp inside Run details (AGE-3184)
                 self.assertEqual(page.count('class="data-age"'), 1)
-                self.assertIn("<summary>Run details and caveats</summary>" + strip, page)
+                self.assertIn("<summary>About this data</summary>" + strip, page)
                 continue
             self.assertEqual(self.status_strip(page), strip, path)
         status, headers, calendar = http.send("GET", "/calendar.ics")
