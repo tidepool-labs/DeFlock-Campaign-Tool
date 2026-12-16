@@ -184,8 +184,11 @@ class ReviewCorrespondenceContextTests(unittest.TestCase):
         # history is not known, or a matched request keep their sentence. Fails if any of those lose it.
         first = dict(self.row, kind='first-request', request_id='not-on-record')
         self.assertIsNone(console_review.correspondence_subtitle(first, self.model, self.today, 'Sample Agency', True))
+        # AGE-3184 census 12-16: with earlier messages (or history not known), a letter no request on our records
+        # matches (a new request) read "This letter is about our request to ...". It is not our request; the doubt
+        # about a due date stays, in words that say what we know.
         self.assertEqual(console_review.correspondence_subtitle(first, self.model, self.today, 'Sample Agency', False),
-                         'This letter is about our request to Sample Agency. We cannot tell if it is past due.')
+                         'No request on our records matches this letter, so we cannot check a due date.')
         reminder = dict(self.row, request_id='not-on-record')
         self.assertEqual(console_review.correspondence_subtitle(reminder, self.model, self.today, 'Sample Agency', True),
                          'This letter reminds Sample Agency to answer our request. We cannot tell if it is past due.')

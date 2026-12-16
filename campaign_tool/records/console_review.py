@@ -157,8 +157,13 @@ def correspondence_subtitle(row, model, today, agency, first_letter=False):
     if days is not None:
         return action + ' It is %d %s past due on our records.' % (days, 'day' if days == 1 else 'days')
     if messages is None:
-        if first_letter and kind not in actions and not _matching_requests(model, row):
-            return None
+        if kind not in actions and not _matching_requests(model, row):
+            # AGE-3184 census 12-16: a new request to an office we had written to before read "This letter is about
+            # our request to <office>. We cannot tell if it is past due." No request on our records matches it, so it
+            # is not "our request"; the doubt about a due date stays, said as what we know.
+            if first_letter:
+                return None
+            return 'No request on our records matches this letter, so we cannot check a due date.'
         return action + ' We cannot tell if it is past due.'
     request = next(r for r in console_board._requests(model) if r.get('agency_key') == row['agency_id']
                    and row['request_id'] in (r.get('request_id'), r.get('ledger_request_id')))
