@@ -806,8 +806,9 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         # the editor, plus the sources, changes and Turn down (2,773 words before G opened anything; a ready letter's
         # page: 412). When the letter is already shown beside its history (with Edit draft on it), the box stays
         # closed as it does for a ready letter. Without that, it stays open: the editor is the only copy of the text.
+        # A refused form always opens it (RETURN #2513): the reason and the typed text are inside it.
         out.append('<details%s><summary>Review notes and other actions</summary>' %
-                   (" open" if pending and not decisions and not beside_shown else ""))
+                   (" open" if message or (pending and not decisions and not beside_shown) else ""))
     in_queue = queue_header is not None
     if in_queue:
         out.append(queue_header)

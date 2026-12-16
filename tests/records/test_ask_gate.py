@@ -1550,6 +1550,29 @@ class CurrentSource(Apply):
         self.assertIn("<details open><summary>Review notes and other actions</summary>", bare)
         self.assertEqual(self.lines(), [])
 
+    def test_a_refused_form_opens_the_box_with_its_reason_and_typed_text(self):
+        # RETURN #2513: the refusal and the echoed typed text sit inside "Review notes and other actions"; a closed box
+        # hid both, so a refused edit looked like no answer and lost what G typed. Contract: any refused form opens the
+        # box, for a held letter and a ready one, for an edit and a turn-down; nothing is journaled.
+        typed = " \n\t "
+        for held in (False, True):
+            if held:
+                self.source.make_receipt("FIX")
+                self.source.file()
+                self._refresh()
+            for action, field, extra in (("edit", "body", {"expected_revision": "0"}), ("reject", "reason", {})):
+                with self.subTest(held=held, action=action):
+                    status, _, page = self.decide("/approvals/" + action, id=self.pending_id,
+                                                  **{field: typed, "return": "review"}, **extra)
+                    self.assertEqual(status, 400)
+                    self.assertEqual("Not ready to approve yet. The reason is just below." in page, held)
+                    shown, box = page.split("<summary>Review notes and other actions</summary>", 1)
+                    self.assertTrue(shown.endswith("<details open>"), shown[-60:])
+                    self.assertIn('role="alert"', box)
+                    if action == "edit":
+                        self.assertIn(">\n%s</textarea>" % typed, box)  # what G typed, not the saved letter
+        self.assertEqual(self.lines(), [])
+
     def test_edit_sits_on_the_letter_once(self):
         # AGE-3184 one journey (G 12-14: "the email i need to read, which i can edit in place"): Edit draft sits on the
         # letter itself, before the office's history, and the page offers it once. The believable bug: a second link
