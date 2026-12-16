@@ -128,9 +128,10 @@ def _groups(row):
     return {row["rank"]}
 
 
-def _line(row, today):
+def _line(row, today, step=True):
     """One plain sentence per agency (AGE-3184): where it stands and, when someone on our side acts, what is next.
-    A past-due day keeps its year when it is not this year's (the line is the only place the day is shown)."""
+    A past-due day keeps its year when it is not this year's (the line is the only place the day is shown).
+    ``step=False`` leaves the next step out when the page already says it for this agency (Home's Next steps)."""
     status = "Waiting for you" if row["rank"] == "ours" and "you" in _groups(row) else STATUS[row["rank"]]
     if row["rank"] == "waiting" and row["clock_unknown"]:
         status = "Due date not known"
@@ -141,7 +142,7 @@ def _line(row, today):
         text = '<strong class="overdue">Past due</strong>' + (" since " + esc(since) if since else "")
         if row["basis"] == "INFERRED":
             text += " (estimated from the day we sent it)"
-    if row["rank"] in ("overdue", "ours"):
+    if step and row["rank"] in ("overdue", "ours"):
         text += ". " + esc(cb.plain_step(row["action"], row["owner"]))
     else:
         text += "."
@@ -153,9 +154,11 @@ def _line(row, today):
     return "<li>%s: %s</li>" % (name, text)
 
 
-def render_standing(model, today, legal_note=True):
+def render_standing(model, today, legal_note=True, steps_said=frozenset()):
     """Home 'Where each agency stands' (AGE-3184, G 12-12 plain words): counts first, one line per agency folded.
-    Home passes ``legal_note=False``: it says its legal note once for the whole page (console_home.LEGAL_NOTE)."""
+    Home passes ``legal_note=False``: it says its legal note once for the whole page (console_home.LEGAL_NOTE).
+    ``steps_said`` holds the agency keys whose next step Home's Next steps already says; their lines keep only
+    where they stand."""
     out = ['<section id="standing"><h2>Where each agency stands</h2>']
     if model["timeline"]["state"] != "ok":
         return out[0] + '<p role="status">%s No agency rows can be shown.</p></section>' % esc(
@@ -174,7 +177,7 @@ def render_standing(model, today, legal_note=True):
     out.append('<p class="counts">%s</p>' % " · ".join("%d %s" % (n, words) for n, words in counts if n))
     out.append('<details><summary>See %s %d agenc%s%s</summary><ul>%s</ul></details>' % (
         "the" if partial else "all", len(rows), "y" if len(rows) == 1 else "ies", " with a request" if partial else "",
-        "".join(_line(r, today) for r in rows)))
+        "".join(_line(r, today, r["key"] not in steps_said) for r in rows)))
     if legal_note and any(r["rank"] == "overdue" for r in rows):
         out.append('<p class="muted">Past due is counted from our records. It is not a legal finding.</p>')
     return "\n".join(out + ["</section>"])

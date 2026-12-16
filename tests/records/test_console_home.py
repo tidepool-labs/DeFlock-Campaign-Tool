@@ -20,7 +20,7 @@ from tests.records.test_console_snapshot import Panel, RUN2
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 SECTION = re.compile(r'<section id="system">.*?</section>\n', re.S)
-HOME_REST_SHA256 = "24fafbecaa5f0274a8e5c566c9f77ef3892b9c0b3baa5f7f819c5e26fbc78f3e"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply"; Next steps say "Review the draft: Ask for missing records." not the followup-missing-records code; "since Oct 6" not "Oct 06"; waiting rows drop "Sent date not known" and say "Reminder status not known" once; the legal note is said once, under Agencies past due, not in Next 7 days, Waiting on agencies or Where each agency stands)
+HOME_REST_SHA256 = "eb8517f68a832372cdd2ea1e6760a0daebbeadf13f584af42bc42e4cec337973"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply"; Next steps say "Review the draft: Ask for missing records." not the followup-missing-records code; "since Oct 6" not "Oct 06"; waiting rows drop "Sent date not known" and say "Reminder status not known" once; the legal note is said once, under Agencies past due, not in Next 7 days, Waiting on agencies or Where each agency stands; Where each agency stands leaves out a step Next steps already says)
 
 
 def put_received(project):
@@ -178,6 +178,21 @@ class Home(unittest.TestCase):
                         page.index('<details id="more">') < page.index('<section id="week">') <
                         page.index('<section id="system">'))
         self.assertEqual(page.count('<section id="system">'), 1)
+
+    def test_each_next_step_is_said_once(self):
+        """AGE-3184 live census 12-15: Home's Next steps and Where each agency stands both said each agency's next
+        step. Where each agency stands now keeps only where it stands for an agency Next steps lists; an agency Next
+        steps does not list (past its first 10) keeps its step there."""
+        model = self.model()
+        page = home.render_home(model, "")
+        step = "Review the draft: Ask for missing records."
+        self.assertEqual(page.count(step), 1)
+        self.assertIn("<p>ALPHA-PD: %s</p>" % step, page.split('<section id="next">')[1].split("</section>")[0])
+        standing = page.split('<section id="standing">')[1].split("</section>")[0]
+        self.assertIn('ALPHA-PD</a>: <strong class="overdue">Past due</strong> since Oct 6.</li>', standing)
+        self.assertEqual([r["key"] for r in home.next_step_rows(model, NOW.date())], ["alpha-pd"])
+        alone = home.console_standing.render_standing(model, NOW.date())  # nothing said elsewhere: the step stays
+        self.assertIn("since Oct 6. %s</li>" % step, alone)
 
     def test_layout_labels_and_review_links(self):
         model = self.model()
