@@ -125,6 +125,13 @@ class ScreenC(unittest.TestCase):
         self.assertIn("<li>files.example.test · no end date given</li>", alpha)
         self.assertLess(alpha.index("expired"), alpha.index("no end date"))  # first-seen order kept
         self.assertIn("<li>other.example.test · no end date given</li>", page)  # a single link has no count
+        tech = page.split("<h3>Release links (listed, not fetched)</h3>")[1].split("</table>")[0]
+        self.assertEqual(tech.count("<td>files.example.test</td>"), 4)  # Technical details keeps every link
+        # The other order: the no-end-date link seen first comes first, and the count follows the expired ones.
+        doc["links"].insert(0, doc["links"].pop(3))
+        put(path, doc)
+        alpha = cd.render(self.model(), NOW).split("Download links they sent")[1].split("</ul>")[0]
+        self.assertLess(alpha.index("no end date"), alpha.index("· 3 links · expired"))
 
     def test_html_label_escaping_and_no_fetch_wording(self):
         build(self.project)
