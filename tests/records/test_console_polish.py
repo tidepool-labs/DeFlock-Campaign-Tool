@@ -78,6 +78,33 @@ class RefusedReviewFormTests(ServerCase):
                 self.assertIn(self.tok, response[2])  # the page again carries the current token: one more press works
         self.assert_untouched(tree, log)
 
+    def test_stale_token_after_another_writer_saved_is_a_conflict_not_a_rebase(self):
+        # Terra RETURN 8ccaa69e: G's page showed revision 0, another writer saved revision 1, then the console restarted.
+        # G's stale-token Save/Approve must not re-render revision 1 with G's revision-0 text (one more press would
+        # overwrite the other writer): 409, G's text shown escaped to copy, no form, nothing recorded.
+        status, headers, _ = self.http.post("/approvals/edit", {"csrf_token": self.tok, "id": self.draft_row["id"],
+                                                                "body": "Other writer text", "expected_revision": "0",
+                                                                "return": "review"})
+        self.assertEqual(status, 303)
+        winner, tree, log = self.row(), self.tree(), journal(self.project)
+        self.assertEqual((winner["revision"], winner["body"]), (1, "Other writer text"))
+        for action, fields in (("edit", {"body": TYPED, "expected_revision": "0"}),
+                               ("approve", {"body": TYPED, "signature": "G", "expected_revision": "0"})):
+            with self.subTest(action=action):
+                status, _, page = self.post(action, csrf_token="from-before-the-restart", **fields)
+                self.assertEqual(status, 409)
+                self.assertIn("Your edit was not saved", page)
+                self.assertIn("<pre>&lt;b&gt;typed&lt;/b&gt; &amp; &quot;quoted&quot;</pre>", page)
+                self.assertNotIn("<b>typed</b>", page)
+                for leak in ("<form", self.tok, 'name="expected_revision"'):
+                    self.assertNotIn(leak, page)
+        self.assertEqual((self.tree(), journal(self.project), self.row()), (tree, log, winner))
+        # the same stale token at the current revision is the page again, carrying revision 1 and G's text
+        status, _, page = self.post("edit", csrf_token="from-before-the-restart", body=TYPED, expected_revision="1")
+        self.assertEqual(status, 400)
+        self.assertIn('name="expected_revision" value="1"', page)
+        self.assertEqual((journal(self.project), self.row()), (log, winner))
+
     def test_stale_token_outside_the_review_page_is_still_refused_plainly(self):
         tree, log = self.tree(), journal(self.project)
         status, _, page = self.http.post("/approvals/reject", {"csrf_token": "from-before-the-restart",
