@@ -250,6 +250,37 @@ class Automation(unittest.TestCase):
                 "121 waiting for you in %s: %s" % (step(second), plain("B_CODE"))]))
             self.assertEqual(len(got), 3)
 
+    # AGE-3184 census 12-15 22:00: with the job list unreadable the page listed 17 "<job> could not be confirmed as
+    # working." lines and 4 "<service> could not be checked." lines. Contract: jobs (or services) that share one problem
+    # are one line naming each, in the order first seen; a problem one job has keeps its own sentence; jobs and
+    # services never share a line; running services and the idle update job are not problems. Fails if a job is lost,
+    # two different problems are folded together, or a lone problem loses its sentence.
+    def test_jobs_with_the_same_problem_share_one_line(self):
+        timers = [{"unit": "records-run.timer", "state": "unknown"}, {"unit": "records-health.timer", "state": "failed"},
+                  {"unit": "records-arrival.path", "state": "unknown"}, {"unit": "flock-daily.timer", "state": "unknown"},
+                  {"unit": "inbox-watch.timer", "state": "ok"}]
+        services = [{"unit": "records-run.service", "state": "UNKNOWN"}, {"unit": "records-console.service", "state": "UNKNOWN"},
+                    {"unit": "deflock-console-hosted.service", "state": "INACTIVE"},
+                    {"unit": "deflock-admin-tunnel.service", "state": "RUNNING"}]
+        model = {"report": {"state": "ok", "code": None, "data": None},
+                 "alarms": {"state": "read", "rows": [], "notify_markers": 0}, "timers": timers, "services": services}
+        name = ca.jobs.name
+        self.assertEqual(ca.problems(model), [
+            "Could not be confirmed as working: %s, %s and %s." % (name("records-run.timer"), name("records-arrival.path"),
+                                                                  name("flock-daily.timer")),
+            "%s failed last time." % name("records-health.timer"),
+            "Could not be checked: %s and %s." % (name("records-run.service"), name("records-console.service")),
+            "%s is not running." % name("deflock-console-hosted.service")])
+        model["timers"], model["services"] = timers[:2], services[1:]
+        self.assertEqual(ca.problems(model), [
+            "%s could not be confirmed as working." % name("records-run.timer"),
+            "%s failed last time." % name("records-health.timer"),
+            "%s could not be checked." % name("records-console.service"),
+            "%s is not running." % name("deflock-console-hosted.service")])
+        model["services"] = [dict(s, state="INACTIVE") for s in services]  # the update job idles between runs
+        self.assertEqual(ca.problems(model)[2:], ["Not running: %s, %s and %s." % (
+            name("records-console.service"), name("deflock-console-hosted.service"), name("deflock-admin-tunnel.service"))])
+
     # AGE-3184: the visible page. Fails if a problem the old table listed is dropped from the plain list, a unit name,
     # code or run id shows outside Technical details, the page claims "Everything is working" while saved health
     # warnings could not be read, or there is not exactly one main button pointing at the last update.
