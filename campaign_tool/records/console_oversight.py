@@ -366,7 +366,7 @@ def _expiry(link):
 
 def _site(link):
     """A download site by its host, then the agencies it is linked to. AGE-3184 census 12-16: the portal list read
-    "cityofmorrobayca.nextrequest.com: no agency recorded" on all 6 rows; a site with no agency is now just its
+    "<records portal site>: no agency recorded" on all 6 rows; a site with no agency is now just its
     host, and the list says once that no agency is linked (_unlinked)."""
     names = ", ".join(console_layout.words(a) for a in link["agencies"])
     host = link["host"] or "Unknown site"

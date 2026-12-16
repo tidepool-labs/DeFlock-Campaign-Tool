@@ -84,7 +84,7 @@ class ScreenE(Base):
         self.assertNotIn("0 updates", page)
 
     def test_a_site_with_no_agency_is_its_host_and_the_list_says_so_once(self):
-        """AGE-3184 census 12-16: 'cityofmorrobayca.nextrequest.com: no agency recorded' on all 6 portal rows. A site
+        """AGE-3184 census 12-16: '<records portal site>: no agency recorded' on all 6 portal rows. A site
         with no agency is just its host; one sentence under the list says how many are not linked (all, or N of
         them); a linked site keeps its agency name; nothing is said when every site is linked. Same for the
         expiring-links list. Fails if 'no agency recorded' comes back on a row or the note repeats per row."""
