@@ -222,10 +222,25 @@ def _plain_answers(asks):
     return '<ul class="facts">%s</ul>' % "".join(lines)
 
 
-def _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, findings, analysis_on):
-    """What G reads first: what the document is, whether its text can be used, the one thing to do, what it answers."""
+def _office_names(options):
+    """{agency key: name} from this run's fact sheets, so the heading names the office the way the Documents list
+    does ("Arroyo Grande Police Department", not the key read as words, "Arroyogrande"; AGE-3184 census 12-16).
+    {} when the sheets cannot be read: the heading keeps the key as words."""
+    from .console_page_facts import agency_names  # imported here: console_page_facts reaches console_export
+    try:
+        return agency_names(options["project"], options["run_id"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, findings, analysis_on, names=None,
+           model=None):
+    """What G reads first: what the document is, whether its text can be used, the one thing to do, what it answers.
+    model: the loaded documents model, so an alias resolves to its office key before the name lookup, as on the
+    Documents list (RETURN #2514)."""
     agency, _request, _received_at, kind = next(iter(metadata), ("Unknown",) * 4)
-    title = "%s from %s" % (KIND_WORDS.get(kind, "A document"), cd._name(None if agency == "Unknown" else agency))
+    office = cd._name(None if agency == "Unknown" else cd._key(model or {}, agency), names)
+    title = "%s from %s" % (KIND_WORDS.get(kind, "A document"), office)
     waiting = [row for row in ocr or () if row[2] == "Awaiting review"]
     head = ("%s to check" % cd._count(len(waiting), "scanned page") if waiting else
             TEXT_HEAD.get(state or "") or TEXT_HEAD.get(route) or "Whether its text can be used is not known")
@@ -299,7 +314,8 @@ def _render(options, model, digest, items, analysis):
     tech.append(_section("Release-link expiry", ("Expiry", "Status"), expiries, "No attributable expiry recorded."))
     if analysis is not None:
         tech.append(_section("Citing findings", ("Agency", "Topic", "Review state"), findings, "No findings cite this document."))
-    body = _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, findings, analysis is not None)
+    body = _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, findings, analysis is not None,
+                  _office_names(options), model)
     body.append('<details class="tech"><summary>Technical details</summary>%s</details>' % "\n".join(tech))
     return (console_layout.start("Document details", "Documents", page_style=STYLE, task=True) + "\n".join(body) +
             "\n" + console_layout.run_details("") + console_layout.END + "\n")

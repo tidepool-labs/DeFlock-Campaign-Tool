@@ -4,7 +4,7 @@ from datetime import date
 from urllib.parse import parse_qsl
 
 from . import console_documents as cd, console_layout
-from .console_page_document import FULL_HASH, PREFIX, _label, _received
+from .console_page_document import FULL_HASH, PREFIX, _label, _office_names, _received
 
 PATHS = ("/page",)
 NAV = None
@@ -69,9 +69,10 @@ def _quote_label(label):
         return console_layout.words(label)
 
 
-def _plain(prefix, page, row, omitted):
+def _plain(prefix, page, row, omitted, names=None, model=None):
     esc = console_layout.esc
-    office = cd._name(None if row is None or _label(row["agency"]) == "Unknown" else row["agency"])
+    office = cd._name(None if row is None or _label(row["agency"]) == "Unknown" else cd._key(model or {}, row["agency"]),
+                      names)
     out = ["<h1>Page %d of a document from %s</h1>" % (page, esc(office)) if row is not None else
            "<h1>Page %d of a document</h1>" % page,
            '<p class="purpose">%s</p><p><a href="/document?id=%s">Back to this document</a> '
@@ -97,7 +98,9 @@ def _plain(prefix, page, row, omitted):
     return out
 
 
-def _render(prefix, page, row, omitted):
+def _render(prefix, page, row, omitted, names=None, model=None):
+    """names: the offices' own names (console_page_document._office_names); None or {} keeps the key as words.
+    model: the loaded documents model, so an alias resolves to its office key first, as on the Documents list."""
     esc = console_layout.esc
     # Technical details: the page as it read before AGE-3184, unchanged apart from the heading levels.
     tech = [f"<p>{BANNER}</p>", f"<p>Document {prefix}, page {page}</p>"]
@@ -110,7 +113,7 @@ def _render(prefix, page, row, omitted):
         tech.append("<dl>" + "".join(f"<dt>{name}</dt><dd>{esc(value)}</dd>" for name, value in meta) + "</dl>")
         tech.append("<h3>Cited by</h3><ul>" + "".join(
             "<li>%s: %s</li>" % (KINDS[c["kind"]], esc(_label(c["label"], SHORT))) for c in row["citations"]) + "</ul>")
-    body = _plain(prefix, page, row, omitted)
+    body = _plain(prefix, page, row, omitted, names, model)
     body.append('<details class="tech"><summary>Technical details</summary>%s</details>' % "\n".join(tech))
     return (console_layout.start("Cited page", "Documents", page_style=STYLE, task=True) + "\n".join(body) + "\n" +
             console_layout.run_details("") + console_layout.END + "\n")
@@ -143,5 +146,5 @@ def serve(handler):
     if row is None and skipped is None:
         handler._fail(404, "That page is not one of the quoted pages")
     else:
-        handler._send(200, _render(prefix, page, row, skipped and skipped["reason"]))
+        handler._send(200, _render(prefix, page, row, skipped and skipped["reason"], _office_names(options), received))
     return True
