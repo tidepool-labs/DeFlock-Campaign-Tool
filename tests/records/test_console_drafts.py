@@ -382,7 +382,8 @@ class DraftHistoryShort(unittest.TestCase):
         newer = dict(base, id="%064x" % 300, updated_at="2026-02-03T10:00:00Z", created_at="2026-02-03T10:00:00Z")
         approved = dict(base, id="%064x" % 199, status="approved")  # same minute, other state: sorts first by id
         undated = [dict(base, id="%064x" % (400 + k), created_at=None, updated_at=None) for k in range(2)]
-        page = get(Source(same + [newer, approved] + undated))[1]
+        # Listed under the kind filter: without it, the not-decided ones are one "messages to match" row (below).
+        page = get(Source(same + [newer, approved] + undated), "/drafts?kind=" + drafts.draft_templates.MESSAGE_LINK)[1]
         items = re.findall(r'<li data-state="[^"]*">(.*?)</li>', page.split('<details class="tech">')[0])
         heads = [visible_text(re.match(r"<(?:a|strong)[^>]*>.*?</(?:a|strong)>", i)[0]).strip() for i in items]
         what = "Match a message to its request"
@@ -404,6 +405,56 @@ class DraftHistoryShort(unittest.TestCase):
         early = get(Source(distinct[1:] + [dict(r, updated_at="2026-04-01T10:00:00Z", created_at="2026-04-01T10:00:00Z")
                                             for r in same] + distinct[:1]))[1]
         self.assertIn("Show the other 1 draft</summary>", early)  # the group is one open row; one draft folds
+
+    def test_messages_still_to_match_are_one_row_that_lists_just_them(self):
+        # AGE-3184 census 12-16 (main, throwaway copy, GET only): 13 of the first 20 rows on /drafts were "Match a
+        # message to its request · Agency not known yet · Not decided", so the letters came below them. Contract:
+        # without a kind filter, two or more not-decided messages are one row, where the newest of them sits,
+        # saying how many and linking to just those; decided ones, letters and a lone message keep their own rows;
+        # the fold and Technical details still count every draft. Fails if a message is lost from the count, a
+        # letter moves, a decided message joins, or the kind filter stops listing each message.
+        link = drafts.draft_templates.MESSAGE_LINK
+        letter = synthetic()[1]
+        self.assertNotEqual(letter["kind"], link)
+
+        def at(base, k, **extra):
+            day = "2026-05-%02dT10:00:00Z" % k
+            return dict(base, id="%064x" % (600 + k), request_id="req-m%d" % k, created_at=day, updated_at=day,
+                        **extra)
+
+        message = dict(letter, kind=link, agency_id="unmatched", status="pending")
+        rows = [at(letter, 1), at(message, 2), at(letter, 3), at(message, 4), at(message, 5, status="approved"),
+                at(message, 6), at(letter, 7)]
+        page = get(Source(rows))[1]
+        main = page.split('<details class="tech">')[0]
+        items = re.findall(r'<li data-state="([^"]*)">(.*?)</li>', main)
+        heads = [visible_text(re.match(r"<(?:a|strong)[^>]*>.*?</(?:a|strong)>", i)[0]).strip() for _, i in items]
+        what = PLAIN_KINDS.get(letter["kind"]) or drafts._what(letter["kind"])
+        self.assertEqual(heads, [what, "3 messages to match to a request", "Match a message to its request", what,
+                                 what])  # newest first: day 7, the group at day 6, the decided day-5 message, ...
+        self.assertIn('<a href="/drafts?kind=%s&amp;state=pending">3 messages to match to a request</a>'
+                      "<span>Not decided · newest May 6, 2026, 3:00 am</span>" % link, items[1][1])
+        self.assertIn("Agency not known yet · Approved", items[2][1])
+        for row in rows:  # each message waiting is reached through the row's link, not listed here
+            self.assertEqual(main.count('href="/review?id=%s"' % row["id"]), 0 if row["kind"] == link and
+                             row["status"] == "pending" else 1)
+        self.assertEqual(len(requests(page)), len(rows))  # Technical details still list every draft
+        self.assertEqual(banned_words(page), [])
+        listed = get(Source(rows), "/drafts?kind=%s&state=pending" % link)[1]  # the row's link lists each one
+        for row in rows[1], rows[3], rows[5]:
+            self.assertIn('href="/review?id=%s"' % row["id"], listed)
+        self.assertNotIn("messages to match", listed)
+        lone = get(Source(rows[:2]))[1]  # one message waiting keeps its own row
+        self.assertIn('href="/review?id=%s"' % rows[1]["id"], lone)
+        self.assertNotIn("messages to match", lone)
+        # The fold counts the row's drafts, in both orders: the row past the fold, then before it.
+        letters = [at(letter, 10 + k) for k in range(drafts.OPEN)]
+        old = [at(message, 1 + k) for k in range(3)]
+        self.assertIn("Show the other 3 drafts</summary>", get(Source(letters + old))[1])
+        new = [dict(r, created_at="2026-06-01T10:00:00Z", updated_at="2026-06-01T10:00:00Z") for r in old]
+        early = get(Source(letters + new))[1]
+        self.assertIn("Show the other 1 draft</summary>", early)
+        self.assertLess(early.index("3 messages to match"), early.index("Show the other"))
 
 
 if __name__ == "__main__":

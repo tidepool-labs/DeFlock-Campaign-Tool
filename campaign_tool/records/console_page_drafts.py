@@ -176,7 +176,7 @@ def render(rows, code, found):
     if rows and not shown:
         out.append("<p>No drafts match this filter.</p>")
     elif shown:
-        items = [_item(group) for group in _same(shown)]
+        items = _items(shown, found)
         out.append('<ul class="drafts">%s</ul>' % "".join(html for html, _ in items[:OPEN]))
         if len(items) > OPEN:  # the live list held 342 drafts, all open (AGE-3184 census 12-15): the rest wait folded
             rest = sum(n for _, n in items[OPEN:])
@@ -185,6 +185,30 @@ def render(rows, code, found):
         out.append(_tech(["<ul>%s</ul>" % "".join("<li>%s, %s: request %s, version %d</li>" % (
             esc(r["what"]), esc(r["name"]), esc(r["request"]), r["revision"]) for r in shown)]))
     return _page(out + ["</section>"])
+
+
+def _items(shown, found):
+    """[(list item, how many drafts it stands for)] in list order. Without a kind filter, two or more messages still
+    to match are one row where the newest of them sits, linking to just those (AGE-3184 census 12-16: 13 of the
+    first 20 rows were "Match a message to its request", so the letters G reads came below them)."""
+    waiting = [] if "kind" in found else [r for r in shown if r["kind"] == draft_templates.MESSAGE_LINK
+                                         and r["state"] == "pending"]
+    if len(waiting) < 2:
+        return [_item(group) for group in _same(shown)]
+    picked = {id(r) for r in waiting}
+    before = sum(1 for r in shown[:shown.index(waiting[0])] if id(r) not in picked)
+    rest = [r for r in shown if id(r) not in picked]
+    items = [_item(group) for group in _same(rest[:before])] + [_matches(waiting, found)]
+    return items + [_item(group) for group in _same(rest[before:])]
+
+
+def _matches(waiting, found):
+    """One row for the messages still to match: how many, when the newest changed, and a link to only those."""
+    href = _link(kind=draft_templates.MESSAGE_LINK, state="pending", **{k: found[k] for k in ("agency",) if k in found})
+    newest = waiting[0]["changed"]
+    when = "" if newest == "not known" else " · newest %s" % newest
+    return ('<li data-state="pending"><a href="%s">%d messages to match to a request</a><span>%s%s</span></li>' % (
+        href, len(waiting), esc(_state("pending")), esc(when)), len(waiting))
 
 
 def _same(shown):
