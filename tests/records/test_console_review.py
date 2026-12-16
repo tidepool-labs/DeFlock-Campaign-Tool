@@ -102,6 +102,36 @@ class ReviewTests(ServerCase):
         self.assertEqual(live.count("<dt>Subject</dt>"), 2)
         self.assertEqual(live.count("<dt>Address note</dt>"), 2)
 
+    def test_a_letters_heading_names_the_office_and_the_subject_is_said_once(self):
+        # AGE-3184 census 12-16: a letter's page was headed by its email subject ("Re: California Public Records Act
+        # request - ..."), which the Subject line under the letter says again word for word. The heading says what the
+        # page is: a letter, or a follow-up, to the office. The subject stays, once, on its Subject line. Believable
+        # bugs: the subject vanishing with the heading, or a follow-up losing its "Follow-up" word.
+        envelope = {"envelope": {"to": "clerk@example.test", "subject": "Synthetic subject"}}
+        for evidence, heading in ((envelope, "Letter to "),
+                                  (dict(envelope, followup_kind="reminder-no-response"), "Follow-up to ")):
+            with self.subTest(heading=heading):
+                self.draft_row = aq.add_draft(self.project, item_id="%064x" % (len(heading) + 40),
+                                              kind=aq.CORRESPONDENCE, agency_id="alpha-pd", request_id="req-1",
+                                              body="Please send the records.\n", evidence=evidence, source_run_id=RUN)
+                checked = {"to": "clerk@example.test", "subject": "Synthetic subject",
+                           "recipient_basis": {"source_type": "agency page"}}
+                with mock.patch.object(mail_preview.mail_drafts, "correspondence_envelope",
+                                       return_value=(checked, None, "ok")), \
+                        mock.patch.object(mail_preview.mail_drafts, "load_config",
+                                          return_value={"from_addr": "owner@example.test"}):
+                    self.server.mail_drafts_config = self.project / "synthetic-drafts.json"
+                    status, _, page = self.get()
+                self.assertEqual(status, 200)
+                h1 = unescape(re.search(r"<h1>(.*?)</h1>", page, re.S)[1])
+                self.assertEqual(h1, heading + "Alpha pd")  # the office, by name or in words, never its key
+                self.assertIn("<br>Subject: Synthetic subject</p>", page)
+                shown = page.split("<summary>Review notes and other actions</summary>", 1)[0]  # the open part
+                self.assertEqual(visible_text(shown).count("Synthetic subject"), 1)
+                if heading == "Follow-up to ":  # the line saying what the letter does names the office the same way
+                    self.assertIn("<p>This letter reminds Alpha pd to answer our request.", page)
+                self.assertEqual(banned_words(page), [])
+
     def test_editor_shortcut_lands_before_warnings_in_the_existing_form(self):
         # A fragment pointing below the warnings or at a duplicate form could hide
         # the draft's risks or detach the body from the revision being approved.
