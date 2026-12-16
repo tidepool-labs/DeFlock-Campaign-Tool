@@ -267,9 +267,10 @@ class ScreenC(unittest.TestCase):
         path = self.project / "run-outputs" / RUN / "outcomes" / "received-items.json"
         doc = json.loads(path.read_text())
         beta = doc["items"][0]
+        # Listed by item id: the unlinked "i-c0" sits between linked alike documents, so the groups must not follow order.
         extra = [dict(beta, item_id="i-c", original_sha256="3" * 64), dict(beta, item_id="i-d", original_sha256="4" * 64),
                  dict(beta, item_id="i-e", original_sha256="5" * 64, received_at="2026-10-10T20:00:00Z"),
-                 dict(beta, item_id="i-f", original_sha256="not a hash"), dict(beta, item_id="i-g", original_sha256=None),
+                 dict(beta, item_id="i-c0", original_sha256="not a hash"), dict(beta, item_id="i-g", original_sha256=None),
                  dict(beta, item_id="i-h", original_sha256="6" * 64, findings=[{}])]
         put(path, dict(doc, items=doc["items"] + extra))
         page = cd.render(self.model(), NOW, "beta-so", detail_links=True, request_numbers={"beta-so": {"R-2": 1}})
