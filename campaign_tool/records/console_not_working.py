@@ -46,14 +46,18 @@ def load(run_report_path, now=None):
          "stopped": row["state"] == "BLOCKED"} for row in left]}
 
 
-UNKNOWN = {"golive_not_configured": "Progress is not recorded on this console.",
-           "golive_unreadable": "We could not read the progress. This does not mean that everything works."}
+# AGE-3184: the section heading already says "Not working yet"; the old line repeated it as a label ("Not working yet:
+# unknown.") before the reason. One plain sentence says what is not known and why, never "everything works".
+UNKNOWN = {"golive_not_configured": "We cannot tell which steps are not working yet. This console does not record "
+                                    "their progress.",
+           "golive_unreadable": "We could not read which steps are not working yet. This does not mean that "
+                                "everything works."}
 
 
 def render(state):
     out = ['<section id="not-working"><h2>Not working yet</h2>']
     if state.get("state") != "ok":
-        out.append('<p role="status">Not working yet: unknown. %s</p>' % esc(
+        out.append('<p role="status">%s</p>' % esc(
             UNKNOWN.get(state.get("code"), UNKNOWN["golive_unreadable"])))
         return "".join(out + ['</section>'])
     rows = state["rows"]

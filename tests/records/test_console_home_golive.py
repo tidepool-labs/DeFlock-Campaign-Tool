@@ -47,7 +47,7 @@ class HomeGoLiveTests(Base):
         self.assertNotIn('golive-status', page)
         self.assertNotIn('href="/golive"', page)
         section = re.search(r'<section id="not-working">.*?</section>', page, re.S)[0]
-        self.assertEqual('Not working yet: unknown.' in section, expected == self.UNAVAILABLE)
+        self.assertEqual('which steps are not working yet' in section, expected == self.UNAVAILABLE)
         if expected != self.UNAVAILABLE:
             code, _, internal = (client or self.client).send("GET", "/golive")
             self.assertEqual(code, 200)
