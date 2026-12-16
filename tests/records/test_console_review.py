@@ -132,6 +132,28 @@ class ReviewTests(ServerCase):
                     self.assertIn("<p>This letter reminds Alpha pd to answer our request.", page)
                 self.assertEqual(banned_words(page), [])
 
+    def test_a_reply_page_heading_uses_the_plain_kind_name(self):
+        # AGE-3184 census 12-16: a held reply was headed "Reply extension for County Sheriff" (its kind code read as
+        # words) while Home and Drafts call it "Reply to an extension". Each kind with a plain name reads it; a kind
+        # with none (the review copies) still reads as words, never as its code. Believable bug: the kind lost from the
+        # heading. A letter (correspondence-draft) has its own "Letter to" heading, tested above.
+        from campaign_tool.records.console_home import PLAIN_KINDS
+        from campaign_tool.records import console_layout
+        kinds = [k for k in draft_templates.KINDS if k != aq.CORRESPONDENCE]
+        self.assertIn("reply-extension", kinds)
+        for n, kind in enumerate(kinds):
+            words = PLAIN_KINDS.get(kind) or console_layout.words(kind)
+            with self.subTest(kind=kind):
+                self.draft_row = aq.add_draft(self.project, item_id="%064x" % (n + 70), kind=kind, agency_id="alpha-pd",
+                                              request_id="req-1", body="Please send the records.\n", evidence={},
+                                              source_run_id=RUN)
+                status, _, page = self.get()
+                self.assertEqual(status, 200)
+                h1 = unescape(re.search(r"<h1>(.*?)</h1>", page, re.S).group(1))
+                self.assertTrue(h1.startswith(words + " for "), h1)
+                self.assertNotIn(kind, h1)
+                self.assertNotIn("Reply extension", page)
+
     def test_editor_shortcut_lands_before_warnings_in_the_existing_form(self):
         # A fragment pointing below the warnings or at a duplicate form could hide
         # the draft's risks or detach the body from the revision being approved.
