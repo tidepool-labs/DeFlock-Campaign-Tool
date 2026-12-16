@@ -83,6 +83,19 @@ class PublicUpdates(Base):
         self.assertEqual(about(rendered)[0], "Nothing is sent or published from this page. The buttons here only stop "
                                              "updates or turn automatic posting off.")
 
+    def test_one_approvable_line_next_to_a_signed_one_still_names_approve(self):
+        # A signed line (stop button only) beside an unsigned one, in both positions: the one approval button decides.
+        for signed_place in (0, 1):
+            with self.subTest(signed_place=signed_place):
+                self.setUp()
+                self.put_lines(candidate(), candidate("ex2", "2026-11-03"))
+                model = self.model()
+                line = co.lines_in(model, "proposed")[signed_place]
+                line.update(signed_revision=line["revision"], signed_by="owner@example.invalid")
+                rendered = co.render_public(model, "tok")
+                self.assertEqual(rendered.count(">Approve this update</button>"), 1)
+                self.assertIn(" If you approve an update, a later records update can post it", about(rendered)[0])
+
 
 if __name__ == "__main__":
     unittest.main()
