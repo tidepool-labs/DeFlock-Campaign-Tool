@@ -475,7 +475,8 @@ def _document(i, numbers=None):
     return "<li>%s%s</li>" % (title, "".join(" · " + esc(b) for b in bits))
 
 
-def _link_line(l):
+def _link_words(l):
+    """One download link as G reads it: the site, then when it stops working."""
     status, days = l["status"], l["days"]
     if status == "expired":
         when = "expired"
@@ -485,7 +486,21 @@ def _link_line(l):
         when = "no end date given"
     else:
         when = "end date not known"
-    return "<li>%s · %s</li>" % (esc(l["host"] or "A download site"), esc(when))
+    host = l["host"]
+    # A malformed host (a list or object passes the shape check) reads as an unnamed site, never breaks the page.
+    return host if type(host) is str and host else "A download site", when
+
+
+def _link_lines(links):
+    """Links that read the same (same site, same end date) are said once with how many there are, in first-seen
+    order (AGE-3184 live census 12-15: one office listed the same site 32 times). Nothing is lost: the lines carry
+    no link, since we never open them."""
+    counts = Counter(_link_words(l) for l in links)
+    out = []
+    for site, when in dict.fromkeys(_link_words(l) for l in links):
+        n = counts[(site, when)]
+        out.append("<li>%s%s · %s</li>" % (esc(site), " · %d links" % n if n > 1 else "", esc(when)))
+    return "".join(out)
 
 
 def _answers(d, numbers=None):
@@ -528,7 +543,7 @@ def render_agency(v, *, proposal_ids=frozenset(), opened=False, request_numbers=
                                        else "<p>None received.</p>"))
     if v["release_links"]:
         out.append("<h3>Download links they sent</h3><p>We list these; we do not open them.</p><ul>%s</ul>"
-                   % "".join(_link_line(l) for l in v["release_links"]))
+                   % _link_lines(v["release_links"]))
     if v["dispositions"]:
         out.append("<h3>What they answered</h3><p>%s</p>" % esc(ANSWERS_CAVEAT)
                    + "".join(_answers(d, numbers) for d in v["dispositions"]))

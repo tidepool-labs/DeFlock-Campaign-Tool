@@ -717,10 +717,11 @@ def _step_card(d, number, approved_word, token):
         out.append("<p><strong>Why we suggest it:</strong> %s</p>" % esc(_text(ev.get("why"), 400)))
     if d.get("reason"):
         out.append("<p><strong>Why it was turned down:</strong> %s</p>" % esc(d["reason"]))
+    # AGE-3184: a console sign-in reads as the address, not "<email> via Access" (console_layout.person).
     if d.get("approved_by"):
-        out.append("<p>Approved by %s.</p>" % esc(d["approved_by"]))
+        out.append("<p>Approved by %s.</p>" % esc(console_layout.person(d["approved_by"])))
     elif d["status"] == "rejected" and d.get("actor"):
-        out.append("<p>Turned down by %s.</p>" % esc(d["actor"]))
+        out.append("<p>Turned down by %s.</p>" % esc(console_layout.person(d["actor"])))
     out.append("<p><strong>The text:</strong></p><pre>%s</pre>" % esc(d["body"]))
     based = [p for p in ev.get("proposals") or [] if isinstance(p, dict)]
     if based:

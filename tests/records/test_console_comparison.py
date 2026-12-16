@@ -122,6 +122,24 @@ class Comparison(Panel):
         for name, n in (("Synthetic mesa pd", 16), ("Synthetic harbor pd", 15)):  # each agency is one closed line
             self.assertIn('<h2>%s</h2><details class="cmp-unknown"><summary>%d checks not known yet</summary>' % (name, n),
                           html)
+        # AGE-3184 live census 12-15 17:45: nothing checked, 14 agency headings each over one closed line, below a box
+        # that already says so. The agencies now sit under one closed line, each section kept inside. Fails if an
+        # agency heading shows outside it, a section is lost, or a filter view / a single agency folds as well.
+        before, fold = html.split('<details class="cmp-all"><summary>See the checks for each agency · 2 agencies</summary>')
+        self.assertNotIn('class="task-list"', before)
+        self.assertEqual(re.findall(r'<section class="task-list" aria-label="([^"]*)">', fold),
+                         ["Synthetic harbor pd", "Synthetic mesa pd"])
+        self.assertEqual(fold.count(page.REVIEW), 31)  # every check is still there
+        self.assertEqual(banned_words(html), [])
+        harbor_only = dict(nothing, rows=[r for r in nothing["rows"] if r["agency_id"] == HARBOR])
+        for view in (page.render({"state": "ok", "report": nothing}, MESA),
+                     page.render({"state": "ok", "report": nothing}, None, "unknown"),
+                     page.render({"state": "ok", "report": harbor_only})):
+            self.assertNotIn('class="cmp-all"', view)
+            self.assertIn('class="task-list"', view)
+        # One fact changes: one check is known. Each agency is shown open again, with its tally line.
+        known = dict(nothing, rows=[dict(nothing["rows"][0], status="meets")] + nothing["rows"][1:])
+        self.assertNotIn('class="cmp-all"', page.render({"state": "ok", "report": known}))
 
     def test_a_gap_against_their_own_policy_is_never_called_the_law(self):
         # AGE-3184 self-review: a row measured against the agency's own written policy (supplied_policy_*) counts in
@@ -232,6 +250,9 @@ class Comparison(Panel):
         self.assertNotIn('class="cmp-agencies"', html)
         self.assertNotIn('<nav class="filters"', html)
         self.assertEqual(re.findall(r'<section class="task-list" aria-label="([^"]*)"><h2>', html), ["A one", "A two"])
+        # AGE-3184: served through the real handler, both sit under the one closed line (nothing to do there).
+        self.assertIn('<details class="cmp-all"><summary>See the checks for each agency · 2 agencies</summary>'
+                      '<section class="task-list" aria-label="A one">', html)
         # A filter in use keeps the list and the way back to All.
         gaps_only = self.live_get("/comparison?status=gap")
         self.assertIn(">A two</a>: 0 gaps, 0 matching, 15 not known</li>", flat(gaps_only))

@@ -118,6 +118,16 @@ class Boards(unittest.TestCase):
             {"schema": "records-received-item-v1", "run_id": RUN, "items": []})
         self.assertNotIn("could not load", cb.render_board(self.model(), TODAY))
 
+    def test_a_note_added_with_a_console_sign_in_names_the_address(self):
+        # AGE-3184: the journal stores a console sign-in as "<email> via Access"; the event line names the address.
+        event = {"type": "note", "date": "2026-11-01", "summary": "Called the clerk",
+                 "source": {"kind": "manual", "actor": ap.access_actor("owner@example.invalid")}}
+        line = cb._event_line(event, "/documents")
+        self.assertIn("From a note added by owner@example.invalid</span>", line)
+        self.assertNotIn("via Access", line)
+        self.assertIn("From a note added by someone</span>", cb._event_line(dict(event, source={"kind": "manual"}),
+                                                                           "/documents"))
+
     def test_filters(self):
         rows = cb.board_rows(self.model(), TODAY)
         ids = lambda f: [r["request_id"] for r in rows if cb.keep(r, f)]
@@ -1013,7 +1023,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "a1a45d38f20f5e934c02db96b5cdb19a2b6be35fc0244b2c5ab1108e48b6d96d", TRACKER: "9ec21fabf63eed5ccfc68fbaec3fa98c683fe1ea93592473ed2607082dcc4007"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a draft event reads "Draft not decided at the last update: <kind>")
+        digests = {"alpha-pd": "a1a45d38f20f5e934c02db96b5cdb19a2b6be35fc0244b2c5ab1108e48b6d96d", TRACKER: "67b7905e50ace5a9af528f90b62b02b66b404f2336c7a8a81113667c1cc53035"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a hand-added event reads "From a note added by G", not "From added by hand by G"; a draft event reads "Draft not decided at the last update: <kind>")
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)

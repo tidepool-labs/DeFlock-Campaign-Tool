@@ -220,6 +220,18 @@ def words(code):
     return text[:1].upper() + text[1:]
 
 
+SIGNED_IN = " via Access"  # admin_panel.access_actor's label on a decision taken with a console sign-in
+
+
+def person(actor):
+    """Who did something, as G reads it (AGE-3184): an email address as it is, without the sign-in service's name
+    that the journal adds (admin_panel.access_actor); a name such as "deflock-owner-agent" read as words."""
+    text = str(actor or "")
+    if "@" in text:
+        return text[:-len(SIGNED_IN)] if text.endswith(SIGNED_IN) else text
+    return words(text)
+
+
 def day(value, year=True):
     """A date as G reads it: "Sep 3, 2026" (or "Sep 3"), never a zero-padded "Sep 03, 2026" (AGE-3184)."""
     return ("%s %d, %d" % (value.strftime("%b"), value.day, value.year) if year

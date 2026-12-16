@@ -708,6 +708,16 @@ class NextStepsPageTests(ServerCase):
         self.assertIn("Your last choice here could not be used. Technical details say why.", refused)
         self.assertNotIn("not used yet", refused)
 
+    def test_who_approved_or_turned_down_a_suggestion_reads_as_the_address(self):
+        # AGE-3184: a console sign-in is stored as "<email> via Access"; the card names the address only.
+        card = lambda **row: ap._step_card({"kind": "next-followup-letter", "id": "d" * 64, "agency_id": "caltrans",
+                                            "request_id": "agency-wide", "body": "B", "evidence": {}} | row,
+                                           1, "approved-to-send", None)
+        signed_in = ap.access_actor("owner@example.invalid")
+        self.assertIn("<p>Approved by owner@example.invalid.</p>", card(status="approved", approved_by=signed_in))
+        self.assertIn("<p>Turned down by owner@example.invalid.</p>", card(status="rejected", actor=signed_in))
+        self.assertIn("<p>Turned down by Deflock owner agent.</p>", card(status="rejected", actor="deflock-owner-agent"))
+
     def test_a_waiting_suggestion_past_the_row_limit_is_shown_and_counted(self):
         # Contract: the count and the one button cover every waiting suggestion. Believable bug: the row limit cut
         # the queue (in id order) before waiting ones were put first, so a decided row could push a waiting one off
