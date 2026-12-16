@@ -141,6 +141,13 @@ class DocumentImportTests(unittest.TestCase):
         self.assertEqual((report["status"], len(report["failures"])), ("incomplete", 1))
         self.assertEqual(self.originals(), set())
         self.assertEqual(self.meta(STATE_KEY), self.hold_before)
+        path.rename(self.input / "z-last.csv")
+        with self.readonly():
+            manifest = drop.snapshot(str(self.input))["sha256"]
+            report = document_import.run_import(str(self.root), str(self.input), manifest)
+        self.assertEqual((report["status"], len(report["failures"])), ("incomplete", 1))
+        self.assertEqual(self.originals(), set(self.shas))
+        self.assertEqual(self.meta(STATE_KEY), self.hold_before)
 
     def test_csv_bounds_and_invalid_shapes(self):
         for raw in (b"name\nvalue\n", b"a,b\n", b"a, A \n1,2\n", b",b\n1,2\n", b'a,b\n"open,2',
