@@ -233,13 +233,13 @@ class Boards(unittest.TestCase):
                 rows = {r["request_id"]: r for r in cb.board_rows(model, TODAY)}
                 spans = [re.sub(r"<[^>]+>", "", s) for s in re.findall(r"<summary>[^<]*<span>(.*?)</span></summary>", page)]
                 self.assertEqual(spans, [("Sent Sep 20, 2026 · " if r == "R-1" else "")
-                                         + re.sub(r"<[^>]+>", "", cb._status(rows[r])) for r in expected])
+                                         + re.sub(r"<[^>]+>", "", cb._status(rows[r], TODAY)) for r in expected])
                 self.assertNotIn("Sent date not known", page)
                 self.assertNotIn("<table", page)
                 if selected == "overdue":
                     for label in ("Where it stands", "Next step", "Answer due", "Last contact", "Records received"):
                         self.assertIn(f"<dt>{label}</dt><dd>", page)
-                    self.assertIn('<strong class="overdue">Past due</strong>', page)
+                    self.assertIn('<strong class="overdue">16 days past due</strong>', page)
                     self.assertIn("<dd>The team writes a follow-up for you to review.</dd>", page)
                 self.assertNotIn("<form", page)
         agency = cb.render_agency(model, "alpha-pd")
@@ -283,6 +283,44 @@ class Boards(unittest.TestCase):
         # Each row carries the earliest passed day it is marked late for.
         marks = next(r["overdue_marks"] for r in cb._requests(model) if r.get("request_id") == row["request_id"])
         self.assertEqual(row["late_since"], min(cb._day(m["date"]) for m in marks if m.get("kind") != "unknown"))
+
+    def test_list_rows_say_days_past_due_longest_first(self):
+        # AGE-3184 census 12-16: seven past-due rows each read "Past due" in name order (104, 128, 29, 128 ... days)
+        # while the box and Home's Agencies past due lead with the longest and say how long. Contract: each open
+        # past-due row says its days as Home counts them, open past-due rows go longest first (undated after dated,
+        # a tie keeps the list's order) in both input orders, and every other row keeps its place and words.
+        from unittest import mock
+        model = self.model()
+        real = cb.board_rows(model, TODAY)
+        late = next(r for r in real if r["overdue"])
+        mine = next(r for r in real if not r["overdue"] and not r["closed"])
+
+        def row(key, since, **extra):
+            return dict(late, agency=key.upper(), agency_key=key, request_id="R-" + key, ledger_request_id=None,
+                        late_since=since, **extra)
+
+        a = row("a-pd", date(2026, 9, 1))  # 65 days
+        b = row("b-pd", date(2026, 7, 1))  # 127 days
+        c = row("c-pd", None)  # past due, no readable day
+        d = row("d-pd", date(2026, 7, 1))  # ties with b
+        closed = row("e-pd", date(2026, 6, 1), closed=True)
+        for given in ([a, b, c, d, mine, closed], [d, c, b, a, mine, closed]):
+            with self.subTest(first=given[0]["agency_key"]), mock.patch.object(cb, "board_rows", return_value=given):
+                page = cb.render_board(model, TODAY)
+                listed = page.split('<section class="task-list requests">', 1)[1]
+                names = re.findall(r"<details><summary>([^<]+)<span>", listed)
+                ties = ["B-PD", "D-PD"] if given[0] is a else ["D-PD", "B-PD"]
+                self.assertEqual([n.split(" · ")[0] for n in names], ties + ["A-PD", "C-PD", cb._name(mine), "E-PD"])
+                spans = dict(zip((n.split(" · ")[0] for n in names), (re.sub(r"<[^>]+>", "", s) for s in
+                                         re.findall(r"<summary>[^<]*<span>(.*?)</span></summary>", listed))))
+                self.assertTrue(spans["B-PD"].endswith("127 days past due"))
+                self.assertTrue(spans["A-PD"].endswith("65 days past due"))
+                self.assertTrue(spans["C-PD"].endswith("Past due"))
+                self.assertTrue(spans["E-PD"].endswith("Closed"))
+                self.assertEqual(spans[cb._name(mine)], re.sub(r"<[^>]+>", "", cb._status(mine, TODAY)))
+                self.assertIn("<h2>127 days past due</h2>", page)
+        self.assertEqual(cb._status(dict(a, late_since=TODAY), TODAY), '<strong class="overdue">Past due</strong>')
+        self.assertEqual(cb._status(a), '<strong class="overdue">Past due</strong>')  # an older caller: no today
 
     def test_board_task_heading_says_how_many_days_past_due(self):
         # AGE-3184 census 12-16: the Agencies box heading said only "Past due" while Home's card for the same agency
