@@ -761,6 +761,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     edit_link = ('<a class="draft-editor-link" href="#draft-editor">%s</a>' % (
         "Revise draft" if revise else "Edit draft")) if editable else ""
     out = ["<h1>%s</h1><p role=\"status\">%s</p>" % (esc(title), saved_status(row, status)) + saved_tech(row)]
+    beside_shown = False  # the letter is already on the page, beside the office's history
     if row["kind"] in MAIL_KINDS:
         check = console_page_asks.assessment(prior, row) if pending else ""
         # AGE-3184 one journey (persona runs 12-14: the letter "starts below the first screen, after the checks"): a
@@ -772,6 +773,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         out.append(pair)
         if 'class="ask-pair"' in pair:
             edit_link = ""  # AGE-3184: Edit sits on the letter itself; the page does not offer it twice
+            beside_shown = True
     if simple:
         try:  # the office's history as the draft check reads it (ask_gate.packet: no messages = first contact)
             first_letter = not prior["agencies"][office]["messages"]
@@ -800,8 +802,13 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
                        (esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"])))
         elif decisions and not click_available:
             out.append('<p>Sign in first to approve with one tap.</p>')
+        # AGE-3184 census 12-16: a held letter opened this box, so its page showed the whole letter a second time in
+        # the editor, plus the sources, changes and Turn down (2,773 words before G opened anything; a ready letter's
+        # page: 412). When the letter is already shown beside its history (with Edit draft on it), the box stays
+        # closed as it does for a ready letter. Without that, it stays open: the editor is the only copy of the text.
+        # A refused form always opens it (RETURN #2513): the reason and the typed text are inside it.
         out.append('<details%s><summary>Review notes and other actions</summary>' %
-                   (" open" if pending and not decisions else ""))
+                   (" open" if message or (pending and not decisions and not beside_shown) else ""))
     in_queue = queue_header is not None
     if in_queue:
         out.append(queue_header)
