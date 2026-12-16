@@ -233,10 +233,13 @@ def _office_names(options):
         return {}
 
 
-def _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, findings, analysis_on, names=None):
-    """What G reads first: what the document is, whether its text can be used, the one thing to do, what it answers."""
+def _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, findings, analysis_on, names=None,
+           model=None):
+    """What G reads first: what the document is, whether its text can be used, the one thing to do, what it answers.
+    model: the loaded documents model, so an alias resolves to its office key before the name lookup, as on the
+    Documents list (RETURN #2514)."""
     agency, _request, _received_at, kind = next(iter(metadata), ("Unknown",) * 4)
-    office = cd._name(None if agency == "Unknown" else agency, names)
+    office = cd._name(None if agency == "Unknown" else cd._key(model or {}, agency), names)
     title = "%s from %s" % (KIND_WORDS.get(kind, "A document"), office)
     waiting = [row for row in ocr or () if row[2] == "Awaiting review"]
     head = ("%s to check" % cd._count(len(waiting), "scanned page") if waiting else
@@ -312,7 +315,7 @@ def _render(options, model, digest, items, analysis):
     if analysis is not None:
         tech.append(_section("Citing findings", ("Agency", "Topic", "Review state"), findings, "No findings cite this document."))
     body = _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, findings, analysis is not None,
-                  _office_names(options))
+                  _office_names(options), model)
     body.append('<details class="tech"><summary>Technical details</summary>%s</details>' % "\n".join(tech))
     return (console_layout.start("Document details", "Documents", page_style=STYLE, task=True) + "\n".join(body) +
             "\n" + console_layout.run_details("") + console_layout.END + "\n")

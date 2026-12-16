@@ -741,6 +741,13 @@ class ScreenC(unittest.TestCase):
                             f"/page?doc={H1[:12]}&p=2&p=3", f"/page?doc={H1[:12]}&p=2&x=1", f"/page?doc={H1[:12]}&p=%d" % 10 ** 12):
                     with self.subTest(bad=bad):
                         self.assertEqual(get(bad)[0], 400)
+            # RETURN #2514: an alias resolves to the office the list names before the name lookup (live project).
+            (self.project / "agency-aliases.tsv").write_text("agency_key\talias\nalpha-police\talpha-pd\n")
+            with mock.patch("campaign_tool.records.console_page_facts.agency_names",
+                            return_value={"alpha-police": "Alpha Police Department"}):
+                aliased = live(f"/page?doc={H1[:12]}&p=2")[1]
+            self.assertIn("<h1>Page 2 of a document from Alpha Police Department</h1>", aliased)
+            (self.project / "agency-aliases.tsv").unlink()
             # A second received document sharing the prefix, even one that cites no page, makes it ambiguous.
             self.edit("outcomes/received-items.json", lambda doc: doc["items"].append(
                 {"item_id": "i-c", "original_sha256": H1[:12] + "a" * 52, "agency_id": "alpha-pd"}))

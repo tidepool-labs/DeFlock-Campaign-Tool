@@ -97,6 +97,19 @@ class DocumentPlainWords(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("<h1>Records from Alpha pd</h1>", page)
 
+    def test_heading_resolves_an_alias_as_the_documents_list_does(self):
+        # RETURN #2514: an aliases entry maps the document's old key to the office the fact sheets name; the list
+        # groups under that office's name, so the opened document must say the same name, not the old key as words.
+        (self.project / "agency-aliases.tsv").write_text("agency_key\talias\nalpha-police\talpha-pd\n")
+        with mock.patch("campaign_tool.records.console_page_facts.agency_names",
+                        return_value={"alpha-police": "Alpha Police Department"}):
+            listed = self.get("/documents")[1]
+            status, page = self.get("/document?id=" + H1[:12])
+        self.assertEqual(status, 200)
+        self.assertIn("Alpha Police Department", visible_text(listed))
+        self.assertIn("<h1>Records from Alpha Police Department</h1>", page)
+        self.assertNotIn("Alpha pd", visible_text(page[page.index("<main"):page.index('<details class="tech"')]))
+
 
     # Fails if a findings source that could not be read looks like "no findings", or a finding's state shows as a code.
     def test_findings_and_unreadable_sources_in_words(self):
