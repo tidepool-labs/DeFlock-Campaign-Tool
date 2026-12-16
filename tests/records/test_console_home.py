@@ -93,6 +93,55 @@ class Home(unittest.TestCase):
         for text in ("BODY-SENTINEL-1", "person@example.invalid", "PACKET-TEXT-SENTINEL-1", "LINE-TEXT-SENTINEL", "@", "<form"):
             self.assertNotIn(text, visible)
 
+    def test_letter_cards_do_not_repeat_letter_under_the_count(self):
+        # AGE-3184 census 12-16: under "2 letters to approve", each card's first line read just "Letter". Contract:
+        # when every card is a plain letter to approve, the cards leave the word out (agency, wait and button stay);
+        # with any other kind of card beside them, every card keeps its kind. Two cards for the same agency still say
+        # which is which.
+        model = self.model()
+        letters = [r for r in model["queue"]["rows"] if r["kind"] in ("first-request", "reply-extension")]
+        for row in letters:
+            row["kind"] = "correspondence-draft"
+        others = [r for r in model["queue"]["rows"] if r not in letters]
+        model["ready_mail"] = {r["id"] for r in letters}
+        model["queue"]["held_mail"] = {}
+        public, packets = model["public"]["lines"], model["packets"]["rows"]
+
+        def cards(page):
+            section = page.split('<ul class="decision-cards" role="list">')[1].split("</ul>")[0]
+            return re.findall(r'<div id="decision-context-\d+">(.*?)</div><p>Waiting', section, re.S)
+
+        model["queue"]["rows"], model["public"]["lines"], model["packets"]["rows"] = letters, [], []
+        same = letters[1]["agency_id"], model["mail_offices"].get(letters[1]["id"])
+        letters[1]["agency_id"] = "other-pd"  # two agencies: nothing to tell apart, so the card has no kind line
+        if same[1]:
+            model["mail_offices"][letters[1]["id"]] = ("other-pd", "Other Police Department", *same[1][2:])
+        page = home.render_home(model, "unused")
+        self.assertIn('<strong>2</strong> letters to approve', page)
+        self.assertIn("Other Police Department", page)
+        shown = cards(page)
+        self.assertEqual(len(shown), 2)
+        for card in shown:
+            self.assertFalse(card.startswith("Letter"), card[:80])
+            self.assertNotIn(">Letter<", card)
+            self.assertFalse(card.startswith(("<br>", " ")), card[:80])
+            self.assertNotIn("item 1 of", card.lower())
+        self.assertEqual(page.count('">Review and approve</a>'), 2)
+        letters[1]["agency_id"] = same[0]
+        if same[1]:
+            model["mail_offices"][letters[1]["id"]] = same[1]
+        # Same agency twice: the cards still say which is which, now starting with the words.
+        for row in letters:
+            row["agency_id"], row["request_id"] = letters[0]["agency_id"], letters[0]["request_id"]
+        twice = cards(home.render_home(model, "unused"))
+        self.assertEqual(len(twice), 2)
+        for n, card in enumerate(twice, 1):
+            self.assertRegex(card, r"^(Request \d+, item|Item) %d of 2" % n)
+        # Nearest allowed: a reminder or a public update beside them, and every card keeps its kind.
+        model["queue"]["rows"], model["public"]["lines"], model["packets"]["rows"] = letters + others, public, packets
+        mixed = cards(home.render_home(model, "unused"))
+        self.assertTrue(any(c.startswith("Letter") for c in mixed), [c[:40] for c in mixed])
+
     def test_drafts_ready_to_decide_come_before_the_ones_on_hold(self):
         # AGE-3184 census 12-16: "4 drafts are on hold:" and four reasons stood between "2 drafts to review" and the
         # two letters G can approve. Fails if the held list comes back above the cards. Nearest allowed: with no

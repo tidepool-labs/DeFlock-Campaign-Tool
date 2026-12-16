@@ -723,21 +723,28 @@ def render_home(model, token):
     numbers = console_calendar._request_numbers(model)  # each request named by its number on the agency page
     for row in rows:
         total[(row["agency"], row["what"])] = total.get((row["agency"], row["what"]), 0) + 1
+    # AGE-3184 census 12-16: under "2 letters to approve", each card's first line read just "Letter". When every card
+    # is a plain letter to approve, that word only repeats the count line, so the cards leave it out. A card of any
+    # other kind (a reminder, a public update) keeps its kind, and so does every card beside it.
+    bare = bool(rows) and bool(approvals) and all(
+        row["what"] == PLAIN_KINDS["correspondence-draft"] and row["source"] == "queue" and row["id"] in approval_order
+        for row in rows)
     if rows:
         out.append('<ul class="decision-cards" role="list">')
     for number, row in enumerate(rows, 1):
         context_id = f"decision-context-{number}"
-        what = esc(row["what"])
+        what = "" if bare else esc(row["what"])
         key = (row["agency"], row["what"])
         if total[key] > 1:  # identical rows differ only by their link target: say which of several this is (S2-11)
             seen[key] = seen.get(key, 0) + 1
             request = numbers.get((row["agency"], row["request"])) if row["request"] else None
-            what += " (%sitem %d of %d)" % ("request %d, " % request if request else "", seen[key], total[key])
+            which = "%sitem %d of %d" % ("request %d, " % request if request else "", seen[key], total[key])
+            what += " (%s)" % which if what else which[0].upper() + which[1:]
         if row["overdue_days"] is not None:
-            what += ' <span class="overdue">Past due %s</span>' % _days(row["overdue_days"])
+            what += '%s<span class="overdue">Past due %s</span>' % (" " if what else "", _days(row["overdue_days"]))
         if row["kind"] in (*followup_clock.REMINDERS, followup_clock.NOTICE) or row["why"] == UNCLEAR_SEND:
             dated |= row["why"].endswith(NO_REPLY_NOTE)
-            what += "<br>" + esc(row["why"].removesuffix(NO_REPLY_NOTE))
+            what += ("<br>" if what else "") + esc(row["why"].removesuffix(NO_REPLY_NOTE))
         if row["source"] == "queue":
             from . import mail_preview
             context = mail_preview.context_html(model.get("review_context", {}).get(row["id"]))
