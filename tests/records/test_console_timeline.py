@@ -435,6 +435,11 @@ class TimelinePage(Base):
             self.assertNotIn("Notice date not known", r)
         self.assertEqual(body.count("Nov 23, 2026</time>"), 2)  # once per run of that day, split only by the notice
         self.assertEqual(banned_words(body), [])
+        # The other order: the notice sorts first among that day's rows; the day heading still comes after it, once.
+        write(self.project, [request("aaa-office", "R-0", [notice]), request(ALPHA, "R-1", day)])
+        rows, body = self.rows(self.live(), "/timeline")
+        self.assertEqual(re.findall(r'<h2 class="day">(.*?)</h2>', body), ["<span>Notice date not known</span>", nov23])
+        self.assertEqual([heading_of(body, r) for r in rows], ["<span>Notice date not known</span>", nov23, nov23])
         # Paging: page 2 opens with its own day heading, even when the day began on page 1.
         write(self.project, [request(ALPHA, "R-1", [event("call", "2026-11-23", "call %d" % i) for i in range(30)])])
         get = self.live()
