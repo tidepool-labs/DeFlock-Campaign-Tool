@@ -84,7 +84,7 @@ class Served(snapshots.Panel):
         self.stamp("2026-11-10T20:00:00Z")
         self.up(as_of=self.now.date().isoformat())
         page = self.get("/board")
-        main, details = page.split('<details class="run-details"><summary>Run details and caveats</summary>')
+        main, details = page.split('<details class="run-details"><summary>About this data</summary>')
         self.assertNotIn('class="data-age"', main)
         self.assertIn("Last updated Nov 10, 12:00 PM (4 hours ago)</div>", details)
         self.assertIn('<footer class="muted"><p>Run %s, export %s,' % (snapshots.RUN, name), details)

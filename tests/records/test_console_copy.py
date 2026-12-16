@@ -1,6 +1,6 @@
 """G-facing console pages speak plain English (AGE-3184; G 12-12: no jargon, codes, hashes, run ids or internal labels).
 
-Contract: on each page G works from, the text a reader sees outside the "Run details and caveats" box has no
+Contract: on each page G works from, the text a reader sees outside the "About this data" box has no
 internal term, code, hash or run id. The believable bug this catches: a renderer prints a raw stage or kind code
 ("follow_up_drafted", "followup-missing-records"), a run id, a digest or a word such as "queue" straight from the
 data files. Add each page family to PAGES as its plain-English redesign lands. No upper-case words either (shouted_words):
@@ -44,8 +44,8 @@ _VOID = {"br", "input", "meta", "img", "hr", "link", "wbr", "source", "col"}
 
 
 class _Visible(HTMLParser):
-    """Visible text, leaving out styles, scripts and the collapsed boxes kept for debugging: "Run details and
-    caveats" (run-details) and "Technical details" / "Text to sign" (tech)."""
+    """Visible text, leaving out styles, scripts and the collapsed boxes kept for debugging: "About this data"
+    (run-details) and "Technical details" / "Text to sign" (tech)."""
     def __init__(self):
         super().__init__()
         self.stack, self.hidden, self.parts = [], 0, []

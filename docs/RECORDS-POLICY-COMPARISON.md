@@ -108,7 +108,7 @@ report written by a run reads the file; an existing `comparison.json` does not c
 2. A plain line when no reviewed input is installed ("No checked agency facts were supplied yet...", left out when the task
    box already says it) or an inventory table is missing. The disclaimer, the exact **Input** line ("No reviewed comparison input is installed; every row is unknown";
    "Fact sheets were supplied" does not mean they were reviewed or approved), the "Missing inventory tables" line and the
-   as-of date are under "Run details and caveats".
+   as-of date are under "About this data".
 3. One line per agency with its counts (taken before any status filter; agencies with a gap first), then the filters
    Gaps / Matches / Not known / All. In the query string: `?agency=<agency id>` and `?status=meets|gap|unknown`. A malformed,
    repeated or unknown filter is refused.

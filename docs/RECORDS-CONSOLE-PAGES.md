@@ -89,7 +89,7 @@ Every approval-queue draft in every state, newest change first, in plain words: 
 Every decision this console recorded, newest first, one line each in plain words: when, what, which item, and whether it took effect ("Done", "Waiting for the next records update", "Not done yet", "Not used. <why>" or "Not known yet"). One task box first: a refused decision is named with its reason and one "Open the <item>" button; else how many are waiting; "All done" only when every one took effect. Source: the decision journal and the export's apply results; the model's actor/job and the export stamp sit in collapsed boxes. Buttons: none. Without `--decisions-dir`: "Not turned on" (Technical: "not configured on this console").
 
 ### [Findings](/findings)
-Every finding in every review state, never marked publishable. The top box counts the findings waiting for G and links to Review findings; each finding opens on demand; counts by state and hold sit under "Run details and caveats". Source: analysis root. Buttons: none. Without `--analysis-root`: "not configured on this console".
+Every finding in every review state, never marked publishable. The top box counts the findings waiting for G and links to Review findings; each finding opens on demand; counts by state and hold sit under "About this data". Source: analysis root. Buttons: none. Without `--analysis-root`: "not configured on this console".
 
 ## Which option each page needs
 
