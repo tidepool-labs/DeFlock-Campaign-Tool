@@ -93,6 +93,27 @@ class Home(unittest.TestCase):
         for text in ("BODY-SENTINEL-1", "person@example.invalid", "PACKET-TEXT-SENTINEL-1", "LINE-TEXT-SENTINEL", "@", "<form"):
             self.assertNotIn(text, visible)
 
+    def test_drafts_ready_to_decide_come_before_the_ones_on_hold(self):
+        # AGE-3184 census 12-16: "4 drafts are on hold:" and four reasons stood between "2 drafts to review" and the
+        # two letters G can approve. Fails if the held list comes back above the cards. Nearest allowed: with no
+        # card the held list still shows, and the count line stays first.
+        model = self.model()
+        queue = [r for r in model["queue"]["rows"] if r["kind"] in ("first-request", "reply-extension")]
+        held, ready = queue[0], queue[1]
+        model["ready_mail"] = {ready["id"]}
+        model["queue"]["held_mail"] = {r["id"]: "Some files still need to be checked."
+                                       for r in model["queue"]["rows"] if r["id"] != ready["id"]}
+        page = home.render_home(model, "unused")
+        decide = page.split('<section id="decide">')[1].split('<details id="more">')[0]  # cards hold nested sections
+        self.assertLess(decide.index('class="drafts-count"'), decide.index('class="decision-cards"'))
+        self.assertLess(decide.index("/approve?id=" + ready["id"]), decide.index('class="held-letters"'))
+        self.assertIn('/review?id=%s">' % held["id"], decide.split('class="held-letters"')[1])
+        model["ready_mail"] = set()
+        model["queue"]["held_mail"][ready["id"]] = "Some files still need to be checked."
+        alone = home.render_home(model, "unused").split('<section id="decide">')[1].split('<details id="more">')[0]
+        self.assertIn('class="held-letters"', alone)
+        self.assertLess(alone.index('class="drafts-count"'), alone.index('class="held-letters"'))
+
     def test_routine_matches_stay_out_of_home_without_hiding_human_work(self):
         # Legacy evidence is not a reviewed escalation, even when the match names a request.
         tie = aq.add_draft(self.project, item_id='a' * 64, kind='message_link', agency_id='alpha-pd', request_id='R-1',

@@ -684,7 +684,7 @@ def render_home(model, token):
            '<section id="decide"><h2>Needs you</h2>']
     if queue["state"] == "ok":
         out.append('<p class="drafts-count"><strong>%d</strong> draft%s to review</p>' % (
-            len(approvals), "" if len(approvals) == 1 else "s") + blocked)
+            len(approvals), "" if len(approvals) == 1 else "s"))
     # AGE-3184 live census 12-15: "See all 1 approval" and "Follow-ups 1" only repeated the one card below them. The
     # link to the approvals list stays when there is more than one, or when the one approval has no card here; the
     # count by kind stays only when the cards are of more than one kind.
@@ -750,6 +750,10 @@ def render_home(model, token):
         out.append('<li><h3>%s</h3><div id="%s">%s</div>%s%s</li>' % (agency, context_id, what, waited, link))
     if rows:
         out.append('</ul>')
+    # AGE-3184 census 12-16: four held drafts and their reasons stood between "2 drafts to review" and the two
+    # letters G can act on. The drafts G can decide come first; the ones on hold follow them.
+    if queue["state"] == "ok":
+        out.append(blocked)
     waiting_html = render_waiting(waiting, today, numbers, legal_note=False)
     standing_html = console_standing.render_standing(model, today, legal_note=False,
                                                      steps_said=frozenset(r["key"] for r in next_step_rows(model, today)))
