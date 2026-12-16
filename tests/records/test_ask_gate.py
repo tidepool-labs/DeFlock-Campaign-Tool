@@ -1522,6 +1522,34 @@ class CurrentSource(Apply):
         self.assertEqual(held.count("<h2>Changes needed</h2>"), 1)
         self.assertEqual(self.lines(), [])
 
+    def test_a_held_letter_shows_its_text_once_with_other_actions_closed(self):
+        # AGE-3184 census 12-16: a held letter opened "Review notes and other actions", so its page showed the whole
+        # letter a second time in the editor, plus sources, changes and Turn down (2,773 words before G opened
+        # anything; a ready letter: 412). Contract: with the letter shown beside its history, the box is closed for a
+        # held letter as for a ready one; Edit draft and Turn down stay reachable. Without the history beside it, the
+        # box stays open, since the editor is then the only copy of the text.
+        ready = self.get("/review?id=" + self.pending_id)
+        self.assertIn("<details><summary>Review notes and other actions</summary>", ready)
+        self.source.make_receipt("FIX")
+        self.source.file()
+        self._refresh()
+        page = self.get("/review?id=" + self.pending_id)
+        self.assertIn("Not ready to approve yet. The reason is just below.", page)
+        shown, box = page.split("<summary>Review notes and other actions</summary>", 1)
+        self.assertTrue(shown.endswith("<details>"), shown[-60:])
+        self.assertIn('<a class="draft-editor-link" href="#draft-editor">Edit draft</a>',
+                      shown.split("<h2>Draft letter</h2>", 1)[1])
+        self.assertNotIn("<textarea", shown)
+        self.assertIn('<textarea id="body" name="body"', box)
+        self.assertIn('id="draft-editor"', box)
+        self.assertIn("Turn down", box)
+        with mock.patch.object(console_snapshot.SnapshotSource, "ask_history", return_value=None), \
+                mock.patch.object(console_snapshot.LiveSource, "ask_history", return_value=None):
+            bare = self.get("/review?id=" + self.pending_id)
+        self.assertNotIn('class="ask-pair"', bare)
+        self.assertIn("<details open><summary>Review notes and other actions</summary>", bare)
+        self.assertEqual(self.lines(), [])
+
     def test_edit_sits_on_the_letter_once(self):
         # AGE-3184 one journey (G 12-14: "the email i need to read, which i can edit in place"): Edit draft sits on the
         # letter itself, before the office's history, and the page offers it once. The believable bug: a second link
