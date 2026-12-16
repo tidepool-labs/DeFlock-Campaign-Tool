@@ -22,10 +22,11 @@ _TEXT = ("id", "status", "kind", "agency_id", "request_id")
 _KIND_LINK = {"appeal-denial": "Reply to a refusal (appeal)", "followup-playbook": "Reply to a refusal (automatic follow-up)"}
 _KIND_WORDS = {draft_templates.MESSAGE_LINK: "Match a message to its request"}
 PURPOSE = "Every letter written for an agency, newest change first. Open one to read it."
-OPEN = 20  # drafts listed open; the rest sit under one closed "Show the other N drafts"
+OPEN = 20  # rows listed open (same-reading drafts are one row); the rest sit under one closed "Show the other N drafts"
 STYLE = """
 .drafts{list-style:none;padding:0;margin:.5rem 0}.drafts li{padding:.55rem 0;border-bottom:1px solid var(--line)}
-.drafts span{display:block;color:var(--muted);font-size:.95rem}.drafts a{font-weight:650}
+.drafts span{display:block;color:var(--muted);font-size:.95rem}.drafts a,.drafts strong{font-weight:650}
+.drafts .each a{display:inline-block;padding:.45rem 0}
 .drafts-more>summary{padding:.65rem 0}
 .tech{font-size:.9rem;color:var(--muted)}
 """
@@ -174,17 +175,47 @@ def render(rows, code, found):
     if rows and not shown:
         out.append("<p>No drafts match this filter.</p>")
     elif shown:
-        items = ['<li data-state="%s"><a href="%s">%s</a><span>%s · %s</span><span>%s</span></li>' % (
-            esc(r["state"]), esc("/review?id=" + urllib.parse.quote(r["id"], safe="")), esc(r["what"]),
-            esc(r["name"]), esc(_state(r["state"])), esc(_when(r))) for r in shown]
-        out.append('<ul class="drafts">%s</ul>' % "".join(items[:OPEN]))
+        items = [_item(group) for group in _same(shown)]
+        out.append('<ul class="drafts">%s</ul>' % "".join(html for html, _ in items[:OPEN]))
         if len(items) > OPEN:  # the live list held 342 drafts, all open (AGE-3184 census 12-15): the rest wait folded
-            rest = len(items) - OPEN
+            rest = sum(n for _, n in items[OPEN:])
             out.append('<details class="drafts-more"><summary>Show the other %d draft%s</summary><ul class="drafts">%s</ul>'
-                       '</details>' % (rest, "" if rest == 1 else "s", "".join(items[OPEN:])))
+                       '</details>' % (rest, "" if rest == 1 else "s", "".join(html for html, _ in items[OPEN:])))
         out.append(_tech(["<ul>%s</ul>" % "".join("<li>%s, %s: request %s, version %d</li>" % (
             esc(r["what"]), esc(r["name"]), esc(r["request"]), r["revision"]) for r in shown)]))
     return _page(out + ["</section>"])
+
+
+def _same(shown):
+    """Runs of rows next to each other that would read exactly the same (what, agency, state and a known time) as
+    one group. AGE-3184 live census 12-15: 18 of the 20 open rows were "Match a message to its request · Agency not
+    known yet · Not decided", five of them written the same minute. Rows with no known time never join: nothing
+    shows they were written together."""
+    groups, last = [], None
+    for r in shown:
+        key = (r["state"], r["what"], r["name"], _when(r)) if r["created"] != "not known" else None
+        if key is not None and key == last:
+            groups[-1].append(r)
+        else:
+            groups.append([r])
+        last = key
+    return groups
+
+
+def _item(group):
+    """(list item, how many drafts it stands for). One draft links its words; a group says how many and links each
+    draft by its place in the group ("Draft 1 · Draft 2"), in list order."""
+    first = group[0]
+    href = [esc("/review?id=" + urllib.parse.quote(r["id"], safe="")) for r in group]
+    if len(group) == 1:
+        head = '<a href="%s">%s</a>' % (href[0], esc(first["what"]))
+    else:
+        head = '<strong>%s, %d drafts</strong>' % (esc(first["what"]), len(group))
+    links = "" if len(group) == 1 else '<span class="each">%s</span>' % " · ".join(
+        '<a href="%s">Draft %d</a>' % (h, n) for n, h in enumerate(href, 1))
+    return ('<li data-state="%s">%s<span>%s · %s</span><span>%s</span>%s</li>' % (
+        esc(first["state"]), head, esc(first["name"]), esc(_state(first["state"])), esc(_when(first)), links),
+        len(group))
 
 
 def _when(row):
