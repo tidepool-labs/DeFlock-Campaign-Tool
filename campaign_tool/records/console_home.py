@@ -306,6 +306,19 @@ def _due_how(r):
     return "" if basis == "DATED" else (console_calendar.PLAIN_BASIS.get(basis) or "how this date was set is not known")
 
 
+def _only_promise(r):
+    """True when the one kind of date that passed is the date the agency gave (they may have answered already)."""
+    return set(r.get("late_kinds") or ()) == {"promised_date_passed"}
+
+
+def _shows_due(r, today):
+    """Whether a waiting row shows its answer due date. AGE-3184 census 12-15: a row read "Past due 29 days, since
+    Nov 17 / Answer was due Aug 10, 2026" when only the date the agency gave had passed; the answer due date was not
+    what made it late, so beside the past-due line it read as a contradiction. Such a row leaves a passed answer due
+    date out (the agency page keeps every date); a future one stays."""
+    return bool(r["due_day"]) and not (r["overdue"] and _only_promise(r) and r["due_day"] < today)
+
+
 def _waiting_item(r, today, numbers, notes, how_said=False):
     """One request waiting on an agency in plain words: who, which request, where it stands, then its dates.
 
@@ -319,7 +332,8 @@ def _waiting_item(r, today, numbers, notes, how_said=False):
         " · request %d" % number if number else "")
     if r["overdue"]:
         status = '<span class="overdue">%s</span>' % esc(
-            "Past due %s, since %s" % (_days(r["days"]), _when(r["since"], today))
+            "Past due %s, since %s%s" % (_days(r["days"]), _when(r["since"], today),
+                                         ", the date they promised" if _only_promise(r) else "")
             if r["days"] is not None else "Past due")
     else:
         days = (r["due_day"] - today).days if r["due_day"] else None
@@ -327,7 +341,7 @@ def _waiting_item(r, today, numbers, notes, how_said=False):
                      "Answer due in %s" % _days(days) if days > 0 else
                      "The answer date has passed, but it is not marked past due yet")
     facts = ["Sent " + _full_day(r["asked"])] if r["asked"] else []
-    if r["due_day"]:
+    if _shows_due(r, today):
         how = "" if how_said else _due_how(r)
         if r["overdue"] and r["days"] is not None and r["since"] == r["due_day"]:
             if how:  # the date is already in the past-due line; only how it was set is new
@@ -359,8 +373,8 @@ def render_waiting(state, today, numbers=None, legal_note=True):
         shared = None
     # AGE-3184 live census 12-15: "Due date: an estimate" under 6 of 7 rows, "(an estimate)" on the 7th. When every
     # due date shown was set the same known way, that is said once under the list; any other mix stays on each row.
-    hows = {_due_how(r) for r in rows[:40] if r["due_day"]}
-    dated = sum(1 for r in rows[:40] if r["due_day"])
+    hows = {_due_how(r) for r in rows[:40] if _shows_due(r, today)}
+    dated = sum(1 for r in rows[:40] if _shows_due(r, today))
     how_once = next(iter(hows)) if dated > 1 and len(hows) == 1 else None
     if how_once not in console_calendar.PLAIN_BASIS.values():  # on-record ("") or not known: nothing to say once
         how_once = None
