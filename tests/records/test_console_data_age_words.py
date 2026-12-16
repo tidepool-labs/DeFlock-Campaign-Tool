@@ -32,6 +32,22 @@ class Words(unittest.TestCase):
             with self.subTest(stamp=stamp):
                 self.assertEqual(age._when(datetime.fromisoformat(stamp)), words)
 
+    def test_a_page_ending_on_its_own_fold_takes_the_footer_into_it(self):
+        # Draft history (census 12-16) ended on its own Technical details, then the footer's: two folds in a row.
+        footer = '<footer class="muted"><p>Run run_1, export e, exported x.</p></footer>'
+        own = TECH + "<p>Own.</p></details>"
+        nested = '<details class="x"><summary>s</summary>' + own + "</details>"
+        for before, merged in (("<section>" + own + "</section>", True), (own + "\n", True),
+                               (own + '<p><a href="/">Back</a></p>', False),  # something G reads sits between
+                               (nested, False), ('<details class="x"><summary>s</summary></details>', False),
+                               (own + '<details class="x"><summary>s</summary></details>', False)):
+            with self.subTest(before=before):
+                out = age._fold_footer("<main>" + before + footer + "</main>")
+                self.assertEqual(out.count("<p>Run run_1, export e, exported x.</p>"), 1)  # the readback line
+                self.assertEqual(out.count('<footer class="muted">'), 1)
+                self.assertEqual(out.count(TECH), before.count(TECH) + (not merged))
+                self.assertEqual(("<p>Own.</p>" + footer + "</details>") in out, merged)
+
     def test_footer_folds_only_the_panel_footer_at_the_end_of_main(self):
         footer = '<footer class="muted"><p>Run run_1, export e, exported x.</p></footer>'
         self.assertEqual(age._fold_footer("<main>a" + footer + "</main>"),

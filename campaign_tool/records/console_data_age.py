@@ -106,8 +106,29 @@ def _fold_footer(body):
     content, end, rest = tail.partition("</footer>")
     if not footer or not content.startswith("<p>Run ") or not rest.startswith("</main>"):
         return body
-    return (page + footer + '<details class="tech"><summary>Technical details</summary>' + content + "</details>" +
-            end + rest)
+    # A page that already ends on its own Technical details fold (only closing tags after it, e.g. Draft history)
+    # takes the footer into that fold, last: two "Technical details" one under the other read as clutter.
+    last = _last_page_fold(page)
+    if last is not None:
+        return page[:last] + footer + content + end + page[last:] + rest
+    return (page + footer + TECH + content + "</details>" + end + rest)
+
+
+def _last_page_fold(page):
+    """Index of the closing </details> of the page's last top-level Technical details fold, when only closing tags
+    and spaces follow it; else None (a fold nested in another fold, or text or a link after it, never takes it)."""
+    stack, last = [], None
+    for tag in re.finditer(r"<details\b|</details>", page):
+        if tag.group(0) == "</details>":
+            if not stack:
+                return None  # unbalanced: leave the page alone
+            opened = stack.pop()
+            last = tag.start() if not stack and page.startswith(TECH, opened) else None
+        else:
+            stack.append(tag.start())
+    if stack or last is None or not re.fullmatch(r"(?:\s|</(?!details)[a-z]+>)*", page[last + len("</details>"):]):
+        return None
+    return last
 
 
 def _into_box_fold(body, footer):
