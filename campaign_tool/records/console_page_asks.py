@@ -412,11 +412,13 @@ def serve(handler):
         offices = sorted(data["agencies"].items(), key=lambda item: item[1]["name"])
         unchecked = [(k, a) for k, a in offices if a["gaps"]]
         others = [(k, a) for k, a in offices if not a["gaps"]]
-        for title, group in (("Not fully checked yet", unchecked), ("Other offices", others)):
+        # AGE-3184 census 12-16: "Not fully checked yet: 17" did not say 17 of what. The count comes first, with its
+        # noun: "17 offices not fully checked yet", "4 other offices".
+        for heading, group in (("%d %s not fully checked yet", unchecked), ("%d other %s", others)):
             if not group:
                 continue
             if unchecked:  # with no unchecked office there is one plain list and no heading
-                out.append("<h2>%s: %d</h2>" % (title, len(group)))
+                out.append("<h2>%s</h2>" % (heading % (len(group), "office" if len(group) == 1 else "offices")))
             out.append('<ul class="ask-list">')
             for key, agency in group:
                 out.append('<li><a href="/asks?agency=%s"><strong>%s</strong><small>%s</small></a></li>'

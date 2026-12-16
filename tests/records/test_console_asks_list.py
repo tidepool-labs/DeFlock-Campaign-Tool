@@ -39,14 +39,17 @@ class AskList(unittest.TestCase):
 
     def test_each_office_says_what_may_be_missing_in_words(self):
         # AGE-3184 live census 12-15: 17 of 21 lines ended " · Incomplete", then " · Not fully checked yet". Contract:
-        # offices with their own gaps are listed under one "Not fully checked yet: N" heading, the rest under
-        # "Other offices: N", each group by name; a fresh, finished mail check adds no line. Fails if "Incomplete"
+        # offices with their own gaps are listed under one "N offices not fully checked yet" heading, the rest under
+        # "N other offices", each group by name; a fresh, finished mail check adds no line. Fails if "Incomplete"
         # comes back, the words repeat per office, a clean office is put under the heading, or an office's gap is
-        # dropped.
+        # dropped. AGE-3184 census 12-16: the heading read "Not fully checked yet: 17", 17 of nothing named; the
+        # count now comes first with its noun.
         code, body = get(self.data())
         self.assertEqual(code, 200)
-        self.assertEqual(body.count("Not fully checked yet"), 1)
-        unchecked, others = body.split("<h2>Not fully checked yet: 2</h2>", 1)[1].split("<h2>Other offices: 1</h2>")
+        self.assertEqual(body.count("not fully checked yet"), 1)
+        self.assertNotIn("Not fully checked yet:", body)
+        listed = body.split("<h2>2 offices not fully checked yet</h2>", 1)[1]
+        unchecked, others = listed.split("<h2>1 other office</h2>")
         self.assertIn("<strong>Arroyo</strong><small>15 questions · 13 messages</small>", unchecked)
         self.assertIn("<strong>Cedar</strong><small>No questions or messages found</small>", unchecked)
         self.assertLess(unchecked.index("Arroyo"), unchecked.index("Cedar"))
@@ -62,14 +65,18 @@ class AskList(unittest.TestCase):
             agency["gaps"] = []
         body = get(data)[1]
         self.assertNotIn("<h2>", body)
-        self.assertNotIn("Not fully checked yet", body)
+        self.assertNotIn("not fully checked yet", body)
         self.assertEqual(body.count('<ul class="ask-list">'), 1)
         self.assertEqual(body.count("<li>"), 3)
-        for agency in data["agencies"].values():  # every office unchecked: one heading, no "Other offices"
+        for agency in data["agencies"].values():  # every office unchecked: one heading, no other offices
             agency["gaps"] = ["Some files still need to be checked."]
         body = get(data)[1]
-        self.assertIn("<h2>Not fully checked yet: 3</h2>", body)
-        self.assertNotIn("Other offices", body)
+        self.assertIn("<h2>3 offices not fully checked yet</h2>", body)
+        self.assertNotIn("other office", body)
+        data["agencies"]["b"]["gaps"] = data["agencies"]["c"]["gaps"] = []  # one of each: singular words
+        body = get(data)[1]
+        self.assertIn("<h2>1 office not fully checked yet</h2>", body)
+        self.assertIn("<h2>2 other offices</h2>", body)
 
     def test_an_office_line_never_says_zero(self):
         # AGE-3184 census 12-16: "California Highway Patrol 0 questions · 0 messages", "County Probation 0 questions ·
