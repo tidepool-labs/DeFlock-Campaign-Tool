@@ -236,6 +236,28 @@ class Filing(drafted.Base):
 class Routing(unittest.TestCase):
     case = ("city", "31-100")
 
+    def test_unlisted_portal_numbers_keep_their_arrival_times_and_only_their_own_choices(self):
+        # Two notices a second apart, with an older menu that cannot offer the new number.
+        first = dict(item_id="a"*64, received_at="2026-06-01T03:00:04Z", basis="unregistered_reference",
+                     decision="d"*64)
+        other = dict(first, item_id="b"*64, received_at="2026-05-31T20:00:05-07:00", decision=None)
+        unknown = dict(other, item_id="c"*64, received_at=None, basis="From private agency text")
+        for rows in ([other, unknown, first], [first, unknown, other]):
+            panel = mail_views.unmatched_panel({"agency_mail": {"unmatched": rows}})
+            self.assertIn("Unmatched agency mail (3)", panel)
+            self.assertIn("If the right request is missing", panel)
+            self.assertNotIn("Review this match", panel)
+            self.assertNotIn(unknown["basis"], panel)
+            self.assertIn("Time unknown", panel)
+            self.assertEqual(panel.count("Unrecognized number."), 2)
+            self.assertIn("letter in Sent", panel)
+            self.assertEqual(panel.count("/review?id="), 1)
+            before = panel.index("May 31, 2026 · 08:00:04 PM PDT")
+            after = panel.index("May 31, 2026 · 08:00:05 PM PDT")
+            self.assertIn("a"*12, panel[before:after])
+            self.assertIn("/review?id=" + first["decision"], panel[before:after])
+            self.assertIn("b"*12, panel[after:])
+
     def test_reminder_keeps_first_clock_and_automatic_dates_do_not_become_promises(self):
         original = {self.case: dict(ledger_id="first", submitted_at="2026-01-13", sources=[])}
         records = copy.deepcopy(original)
