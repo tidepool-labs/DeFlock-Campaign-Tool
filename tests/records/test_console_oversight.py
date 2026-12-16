@@ -270,6 +270,28 @@ class ScreenE(Base):
         self.assertIn("<summary>Download links that expire within 14 days: not known</summary>", co.render_oversight(m))
         self.assertEqual(banned_words(page), [])
 
+    def test_messages_to_match_are_not_called_drafts(self):
+        """Census 12-16: '54 other drafts are also waiting, but not ready to approve here yet.' All 54 were messages
+        to match to a request. They are named so, with a link to only them; another pending item keeps the drafts
+        sentence; neither is linked to the Approve page."""
+        row = {"id": "a" * 64, "kind": "message_link", "agency_id": "alpha-pd", "request_id": "R-2",
+               "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
+        for rows, other in (([row, dict(row, id="b" * 64)], False),
+                            ([dict(row, id="c" * 64, kind="unknown-kind"), row], True)):
+            with self.subTest(other=other), mock.patch.object(co.approval_queue, "load_queue", return_value=rows):
+                m = self.model()
+                m["queue"]["ready_mail"] = {r["id"] for r in rows}
+                page = co.render_oversight(m)
+                n = 1 if other else 2
+                self.assertIn("<p>No letters wait for your approval.</p><p>%d message%s to match to a request. "
+                              '<a href="/drafts?kind=message_link&amp;state=pending">See the messages to match</a></p>'
+                              % (n, "" if n == 1 else "s"), page)
+                self.assertEqual("other draft" in page, other)
+                if other:
+                    self.assertIn("1 other draft is also waiting, but not ready to approve here yet.", page)
+                self.assertNotIn("/approve?id=", page)
+                self.assertEqual(banned_words(page), [])
+
     def test_missing_timeline_degrades_without_error(self):
         (self.project / "run-outputs" / tcb.RUN / "outcomes" / "timeline.json").unlink()
         page = co.render_oversight(self.model())

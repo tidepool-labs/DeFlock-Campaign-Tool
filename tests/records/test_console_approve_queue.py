@@ -203,8 +203,10 @@ class ApproveQueue(ServerCase):
             self.assertEqual(re.findall(r'href="/approve\?id=([0-9a-f]{64})"', page), [ready['id']])
             self.assertIn('<h2>1 letter waits for your approval</h2>', page)
             self.assertIn('<summary>Letters to approve</summary>', page)  # the count is in the heading above
-            self.assertIn('2 other drafts are also waiting, but not ready to approve here yet. '
-                          '<a href="/drafts?state=pending">', page)  # the link and the recorded one; the
+            self.assertIn('<p>1 message to match to a request. <a href="/drafts?kind=message_link&amp;state=pending">'
+                          'See the messages to match</a></p>', page)  # census 12-16: not called a draft
+            self.assertIn('1 other draft is also waiting, but not ready to approve here yet. '
+                          '<a href="/drafts?state=pending">', page)  # the recorded one; the
             # unverified letter is not ready mail at all, so it is neither counted nor linked
             self.assertEqual(self.get('/approve?id=' + ready['id'])[0], 200)
             for row in refused:  # why they are not linked: the real route refuses them
