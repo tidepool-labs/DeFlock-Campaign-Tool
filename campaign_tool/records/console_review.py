@@ -761,6 +761,30 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     edit_link = ('<a class="draft-editor-link" href="#draft-editor">%s</a>' % (
         "Revise draft" if revise else "Edit draft")) if editable else ""
     out = ["<h1>%s</h1><p role=\"status\">%s</p>" % (esc(title), saved_status(row, status)) + saved_tech(row)]
+    # AGE-3184 one journey (G 12-14: "The email i need to read ... and a big save and approve button"; census 12-16:
+    # on a phone the Approve button sat 1,363 px below the letter's end, past the office's history and the message
+    # dates). Who it goes to, any warning and the button are built once here; for a letter shown beside its history
+    # they follow the letter and its check in the letter's column, otherwise they stay where they were.
+    act = ""
+    if simple:
+        act = '<p>To: %s<br>Subject: %s</p>' % (esc(preview.get('to') or 'Unknown'),
+                                                esc(preview.get('subject') or 'Unknown'))
+        visible_warnings = [RESIDUE[code] for code in preview['residue']]
+        if preview['body_header_lines']:
+            visible_warnings.append('The body contains header lines; check the actual headers shown above.')
+        if visible_warnings:
+            act += '<p role="alert">%s</p>' % esc('; '.join(visible_warnings))
+        if decisions and live and click_available and not row.get("edit_pending"):
+            act += ('<form class="correspondence-editor" method="post" action="/approvals/edit-click-approve">'
+                    '<input type="hidden" name="csrf_token" value="%s">'
+                    '<input type="hidden" name="id" value="%s">%s'
+                    '<input type="hidden" name="body" value="%s">'
+                    '<button type="submit">Approve this letter</button>'
+                    '<p>Approving is for your mail Drafts only. Nothing is sent. The Approve page then says '
+                    'whether it got there.</p></form>' %
+                    (esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"])))
+        elif decisions and not click_available:
+            act += '<p>Sign in first to approve with one tap.</p>'
     beside_shown = False  # the letter is already on the page, beside the office's history
     if row["kind"] in MAIL_KINDS:
         check = console_page_asks.assessment(prior, row) if pending else ""
@@ -769,11 +793,14 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         # keeps its reason first: its status line says the reason is just below, and the reason is what G must read.
         if held:
             out.append(check)
-        pair = console_page_asks.beside(row, prior, edit_link, "" if held else check, said=check)
+        pair = console_page_asks.beside(row, prior, edit_link, "" if held else check, said=check,
+                                        act="" if held else act)
         out.append(pair)
         if 'class="ask-pair"' in pair:
             edit_link = ""  # AGE-3184: Edit sits on the letter itself; the page does not offer it twice
             beside_shown = True
+            if not held:
+                act = ""  # said once, in the letter's column
     if simple:
         try:  # the office's history as the draft check reads it (ask_gate.packet: no messages = first contact)
             first_letter = not prior["agencies"][office]["messages"]
@@ -784,24 +811,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
             out.append('<p>%s</p>' % esc(subtitle))
         if messages is not None:
             out.append(correspondence_calendar(messages, today))
-        out.append('<p>To: %s<br>Subject: %s</p>' % (esc(preview.get('to') or 'Unknown'),
-                                                       esc(preview.get('subject') or 'Unknown')))
-        visible_warnings = [RESIDUE[code] for code in preview['residue']]
-        if preview['body_header_lines']:
-            visible_warnings.append('The body contains header lines; check the actual headers shown above.')
-        if visible_warnings:
-            out.append('<p role="alert">%s</p>' % esc('; '.join(visible_warnings)))
-        if decisions and live and click_available and not row.get("edit_pending"):
-            out.append('<form class="correspondence-editor" method="post" action="/approvals/edit-click-approve">'
-                       '<input type="hidden" name="csrf_token" value="%s">'
-                       '<input type="hidden" name="id" value="%s">%s'
-                       '<input type="hidden" name="body" value="%s">'
-                       '<button type="submit">Approve this letter</button>'
-                       '<p>Approving is for your mail Drafts only. Nothing is sent. The Approve page then says '
-                       'whether it got there.</p></form>' %
-                       (esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"])))
-        elif decisions and not click_available:
-            out.append('<p>Sign in first to approve with one tap.</p>')
+        out.append(act)
         # AGE-3184 census 12-16: a held letter opened this box, so its page showed the whole letter a second time in
         # the editor, plus the sources, changes and Turn down (2,773 words before G opened anything; a ready letter's
         # page: 412). When the letter is already shown beside its history (with Edit draft on it), the box stays
