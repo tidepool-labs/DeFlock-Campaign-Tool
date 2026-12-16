@@ -474,7 +474,9 @@ def render_page(row, items, token, cites=None, names=None):
     """token None: read-only (no form). One page: who sent it, its text and the two decisions."""
     item = items.get(row["original_sha256"]) or {}
     title = _name(row, items, names)
-    facts = [status_words(row)] + (["request " + str(item["request_id"])] if item.get("request_id") else [])
+    # AGE-3184 census 12-15: the status line read "Awaiting confirmation · request 26-190"; the reference code does not
+    # help compare a page with its text, so it sits in Technical details with the other keys.
+    facts = [status_words(row)]
     out = ["<h1>%s</h1>" % esc(title), '<p role="status">%s</p>' % esc(" · ".join(facts)),
            '<p class="purpose">Compare the text below with page %d of the original document. Confirm it if it matches; '
            "reject it if it does not.</p>" % row["page_no"],
@@ -504,6 +506,7 @@ def render_page(row, items, token, cites=None, names=None):
         forms.append(_form("/ocr-review/reject", token, row, "Reject this page"))
         out.append('<div class="decide">%s</div>' % "".join(forms))
     tech = [("Item", item.get("item_id") or "not in this run's received items"), ("Agency key", item.get("agency_id")),
+            ("Request reference", item.get("request_id") or None),
             ("Received at", item.get("received_at")), ("Document", row["original_sha256"][:12]),
             ("Confidence", _confidence(row)), ("Queue", BUCKET_WORDS[row["bucket"]])]
     if row["state"] == "corrected":

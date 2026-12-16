@@ -163,9 +163,17 @@ class ListAndPage(OcrBase):
         self.assertEqual(banned_words(page), [])
         self.assertRegex(page, r"<h2>What the computer read</h2>\s*<pre>Alpha scan text: 12 cameras")
         tech = page.split("<summary>Technical details</summary>", 1)[1].split("</details>", 1)[0]
-        for raw in ("item-alpha", self.sha_a[:12], "2026-11-02T18:00:00Z", "spot check"):
+        for raw in ("item-alpha", self.sha_a[:12], "2026-11-02T18:00:00Z", "spot check", "rq1"):
             self.assertIn(raw, tech)
         self.assertNotIn(self.sha_a[:12], visible_text(page.replace(tech, "")))
+        # AGE-3184 census 12-15: the status line read "Awaiting confirmation · request 26-190"; the code does not help
+        # compare a page with its text, so the line is the page's state alone and the code is a Technical detail.
+        self.assertIn('<p role="status">Awaiting confirmation</p>', page)
+        self.assertNotIn("rq1", visible_text(page.replace(tech, "")))
+        # Nearest case: an item with an empty request code shows neither the status suffix nor an empty detail row.
+        row = next(r for r in self.model()["rows"] if r["id"] == self.id_a)
+        bare = console_ocr.render_page(row, {self.sha_a: {"item_id": "item-alpha", "request_id": ""}}, None)
+        self.assertNotIn("<dt>Request reference</dt>", bare)
 
     def test_each_page_names_its_office_by_the_office_s_own_name(self):
         # AGE-3184 census 12-15 22:00: pages read "Slo sheriff, received Oct 27, 2026, page 1" and "Caltrans d5, ..."
