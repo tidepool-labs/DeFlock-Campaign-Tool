@@ -454,8 +454,9 @@ def _office_numbers(v, request_numbers):
 
 
 def _document(i, numbers=None):
-    """One received document as a line: what and when (linked when it has a detail page), then the facts G needs."""
-    what = console_layout.words(i["kind"]) if i["kind"] else "Document"
+    """One received document as a line: what and when (linked when it has a detail page), then the facts G needs.
+    A kind the reader could not name ("other") reads "Document" (AGE-3184 live 12-15: 297 of 324 lines began "Other,")."""
+    what = console_layout.words(i["kind"]) if i["kind"] and i["kind"] != "other" else "Document"
     when = _day(i["received_at"])
     title = esc(what + (", received " + when if when else ", date not known"))
     if i.get("document_prefix"):
@@ -503,12 +504,13 @@ def _link_lines(links):
     return "".join(out)
 
 
-def _answers(d, numbers=None):
+def _answers(d, numbers=None, only=False):
     asks = d["asks"]
     sent = sum(a["state"] in item_tiers.DONE for a in asks)
     number = (numbers or {}).get(d["request_id"])
-    head = "%s: %s of %s answered." % ("Request %d" % number if number else "A request", sent,
-                                        _count(len(asks), "question"))
+    head = "%s of %s answered." % (sent, _count(len(asks), "question"))
+    if not (only and number):
+        head = "%s: %s" % ("Request %d" % number if number else "A request", head)
     rows = "".join("<li>%s · %s</li>" % (esc(a["text"][:200] or "A question"), esc(ASK_WORDS.get(a["state"], "not read yet")))
                    for a in asks)
     return "<p>%s</p><ul>%s</ul>" % (esc(head), rows) if rows else "<p>%s</p>" % esc(head)
@@ -534,19 +536,26 @@ def render_agency(v, *, proposal_ids=frozenset(), opened=False, request_numbers=
     names: console_page_facts.agency_names(), the offices' own names; None or {} keeps the key read as words."""
     name = _name(v["agency_id"], names)
     numbers = _office_numbers(v, request_numbers)
-    counts = [_count(len(v["items"]), "document")]
+    # AGE-3184 live 12-15: every one of an office's 23 lines said "for request 1" when the Agency page lists only that
+    # one request. Then the number tells G nothing, so no line says it; Technical details still maps it. A line for a
+    # request the Agency page does not list keeps the others numbered, so the two never read alike.
+    listed = (request_numbers or {}).get(v["agency_id"]) or {}
+    only = v["agency_id"] is not None and len(listed) == 1 and set(_requests(v)) <= set(listed)
+    check = sum(1 for i in v["items"] if i["text_state"] in TO_CHECK)
+    counts = [_count(len(v["items"]), "document")] + (["%d to check" % check] if check else [])
     if v["findings"]:
         counts.append(_count(len(v["findings"]), "possible finding"))
     out = ['<details class="office"%s><summary><strong>%s</strong> · %s</summary>' % (
-        " open" if opened else "", esc(name), esc(" · ".join(counts)))]
-    out.append("<h3>Documents</h3>" + ("<ul>%s</ul>" % "".join(_document(i, numbers) for i in v["items"]) if v["items"]
+        " open" if opened else "", esc(name), " · ".join(esc(c).replace(" ", "&nbsp;") for c in counts))]
+    out.append("<h3>Documents</h3>" + ("<ul>%s</ul>" % "".join(_document(i, {} if only else numbers)
+                                                               for i in v["items"]) if v["items"]
                                        else "<p>None received.</p>"))
     if v["release_links"]:
         out.append("<h3>Download links they sent</h3><p>We list these; we do not open them.</p><ul>%s</ul>"
                    % _link_lines(v["release_links"]))
     if v["dispositions"]:
         out.append("<h3>What they answered</h3><p>%s</p>" % esc(ANSWERS_CAVEAT)
-                   + "".join(_answers(d, numbers) for d in v["dispositions"]))
+                   + "".join(_answers(d, numbers, only) for d in v["dispositions"]))
     if v["findings"]:
         out.append("<h3>Possible findings</h3><p>A lead is a reason to ask, not proof.</p><ul>%s</ul>"
                    % "".join(_lead(p, proposal_ids) for p in v["findings"]))
