@@ -252,9 +252,8 @@ def _tech(pairs):
 
 
 def _who(actor):
-    """A person or agent name in words; an email address is shown as it is."""
-    text = str(actor or "")
-    return text if "@" in text else console_layout.words(text) or "Unknown"
+    """A person or agent name in words; an email address is shown as it is (console_layout.person)."""
+    return console_layout.person(actor) or "Unknown"
 
 
 def _at(stamp):
@@ -832,14 +831,14 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
             tech = []
         elif proof.get("payload_sha256"):  # AGE-746: a letter approved for Drafts on G's chat approval
             out.append("<p>Approved for the Drafts folder by %s on G's chat approval, with no separate signature. "
-                       "Nothing is sent: G sends it from the Drafts folder.</p>" % esc(row.get("approved_by")))
+                       "Nothing is sent: G sends it from the Drafts folder.</p>" % esc(_who(row.get("approved_by"))))
             tech += [("Chat approval", proof["delegation"]), ("Version approved", proof.get("signed_revision"))]
         elif proof.get("delegation"):  # AGE-2432: a message tie filed on G's batch approval, not a per-item signature
             out.append("<p>Matched to its request by %s on G's batch approval, with no separate signature.</p>"
-                       % esc(row.get("approved_by")))
+                       % esc(_who(row.get("approved_by"))))
             tech += [("Batch approval", proof["delegation"]), ("Version", proof.get("revision"))]
         else:
-            out.append("<p>Approved by %s. The signature was checked.</p>" % esc(row.get("approved_by")))
+            out.append("<p>Approved by %s. The signature was checked.</p>" % esc(_who(row.get("approved_by"))))
             tech += [("Version signed", proof.get("signed_revision")),
                      ("Signature fingerprint", str(proof.get("signature_sha256"))[:12])]
         if tech:
