@@ -1,7 +1,10 @@
 """Mailbox health starts at receipt time and ends only at a corresponding, dated timeline entry."""
 import copy
+import fcntl
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Event
 from unittest import TestCase, mock
 
 from campaign_tool.records import console_export as ce, console_page_health as page
@@ -107,6 +110,67 @@ class Check(TestCase):
 
 
 class Owner(health.Base):
+    def test_lock_failure_refuses_recording_without_writes_and_spares_read_only_checks(self):
+        args = ["--runtime-dir", str(self.runtime), "--target", "t", "--root", str(self.root),
+                "--json", "--now", NOW.isoformat()]
+        with mock.patch.object(fcntl, "flock", side_effect=OSError("private path")) as lock, \
+                mock.patch("builtins.print") as output:
+            self.assertEqual(ph.main(args + ["--record-alerts"]), 2)
+            output.assert_called_once_with("records pipeline-health: refused alerts_unsafe", file=ph.sys.stderr)
+            self.assertEqual(list((self.target_dir / "alerts").iterdir()), [])
+            ph.main(args)
+            lock.assert_called_once()
+
+    def test_overlapping_recorders_cannot_clear_a_new_red_or_lose_a_refresh(self):
+        alerts = self.target_dir / "alerts"
+        late = alerts / "health-agency_mail-agency_mail_overdue.json"
+        args = ["--runtime-dir", str(self.runtime), "--target", "t", "--root", str(self.root),
+                "--record-alerts", "--json", "--now"]
+
+        def report(at, filed=False):
+            item = mc.check(*docs(filed=filed), at)
+            return dict(now=at.isoformat(), checks=[item], exit_code=ph.EXIT[item["state"]])
+
+        ph.write_alerts(report(NOW), alerts)
+        put, flock = ph._put, fcntl.flock
+        for clear, offset, expected in ((True, 1, 1), (False, 3, 3)):
+            first = NOW + timedelta(seconds=offset)
+            second = first + timedelta(seconds=1)
+            paused, resume, blocked_or_done, early = Event(), Event(), Event(), Event()
+
+            def assess(*, now, **kwargs):
+                if now == second and not resume.is_set():
+                    early.set()
+                return report(now, clear and now == first)
+
+            def pause_write(directory, name, data):
+                if data.get("cleared_at", data["last_seen"]) == first.isoformat():
+                    paused.set()  # Hold the old decision after the file snapshot.
+                    self.assertTrue(resume.wait(10))
+                put(directory, name, data)
+
+            def observe_lock(fd, flags):
+                if paused.is_set() and flags == fcntl.LOCK_EX:
+                    blocked_or_done.set()
+                flock(fd, flags)
+
+            with mock.patch.object(ph, "assess", assess), mock.patch.object(ph, "_put", pause_write), \
+                    mock.patch.object(fcntl, "flock", observe_lock), mock.patch("builtins.print"), \
+                    ThreadPoolExecutor(2) as workers:
+                older = workers.submit(ph.main, args + [first.isoformat()])
+                try:
+                    self.assertTrue(paused.wait(10))
+                    newer = workers.submit(ph.main, args + [second.isoformat()])
+                    newer.add_done_callback(lambda _: blocked_or_done.set())
+                    self.assertTrue(blocked_or_done.wait(10))
+                finally:
+                    resume.set()
+                self.assertEqual((older.result(), newer.result()), (0 if clear else 3, 3))
+            self.assertTrue(late.exists(), "stale recovery erased the newer red alert")
+            data = json.loads(late.read_text())
+            self.assertEqual((data["count"], data["last_seen"]), (expected, second.isoformat()))
+            self.assertFalse(early.is_set(), "new assessment ran before the previous write finished")
+
     def test_warning_escalates_and_clears_with_real_health_status(self):
         alerts = self.target_dir / "alerts"
         waiting = alerts / "health-agency_mail-agency_mail_waiting.json"
