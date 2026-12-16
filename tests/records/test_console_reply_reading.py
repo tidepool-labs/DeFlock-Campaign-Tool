@@ -111,3 +111,27 @@ class ReplyReading(Panel):
                           1)[1]
         self.assertIn(cf.NOT_IN_EXPORT, fold.split("</details>", 1)[0])
         self.assertNotIn(cf.LABEL, visible_text(page))
+
+    def test_review_page_with_no_entry_for_this_request_shows_nothing(self):
+        # AGE-3184 live census 12-15: a new records request read "Computer reading of their reply: not available".
+        # Contract: when the reading loaded and has no entry at all for the letter's request, the page says nothing
+        # about a reply, open or closed. One fact changes: the reading holds only the other request (req-2), while
+        # the letter is for req-1; that request's reading is never shown beside this letter.
+        write_run(self.live, [("caltrans", "req-2", "led-2", WITHHELD)])
+        self.make_export()
+        self.up()
+        page = self.get("/review?id=" + self.pending_id)
+        for gone in ("Computer reading of their reply", cf.LABEL, 'class="reply-reading"', "Reading: unknown",
+                     "They held back records"):
+            self.assertNotIn(gone, page)
+        # Nearest allowed results stay: a missing reading keeps its closed box (test above), and two entries for one
+        # request are not "no entry", so the box would keep what the computer could not settle.
+        reading = cf.read(self.live, RUN)
+        self.assertTrue(cf.no_entry(reading, "caltrans", "req-1"))
+        self.assertFalse(cf.no_entry(reading, "caltrans", "req-2"))
+        self.assertFalse(cf.no_entry(reading, "caltrans", "led-2"))  # the ledger's own name for that request
+        twice = dict(reading, requests=reading["requests"] * 2)
+        self.assertIsNone(cf.find(twice, "caltrans", "req-2"))
+        self.assertFalse(cf.no_entry(twice, "caltrans", "req-2"))
+        for not_loaded in (None, {"state": "not_in_export"}, cf.unavailable(RUN), dict(reading, requests=None)):
+            self.assertFalse(cf.no_entry(not_loaded, "caltrans", "req-1"))
