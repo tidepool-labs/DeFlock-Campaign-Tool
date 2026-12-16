@@ -111,6 +111,15 @@ def _refs(text):
     return '<details class="tech"><summary>Technical details</summary><small>%s</small></details>' % esc(text)
 
 
+def _held(agency):
+    """What the ledger holds for one office in the list: only counts above zero (AGE-3184 census 12-16: "0 questions ·
+    0 messages" and "0 questions · 2 messages"); with neither, one plain line. The office's own page is unchanged."""
+    n, m = len(agency["asks"]), len(agency["messages"])
+    parts = (["%d question%s" % (n, "" if n == 1 else "s")] if n else []) + (
+        ["%d message%s" % (m, "" if m == 1 else "s")] if m else [])
+    return " · ".join(parts) or "Nothing on record yet"
+
+
 def _claim(ref, claim):
     # data-claim keeps the exact reference for checking which claim is shown; it is not visible text.
     topic = _words(ref.replace("/", "#").rpartition("#")[2])
@@ -408,10 +417,8 @@ def serve(handler):
                 out.append("<h2>%s: %d</h2>" % (title, len(group)))
             out.append('<ul class="ask-list">')
             for key, agency in group:
-                n, m = len(agency["asks"]), len(agency["messages"])
-                out.append('<li><a href="/asks?agency=%s"><strong>%s</strong><small>%d question%s · %d message%s'
-                           '</small></a></li>' % (quote(key, safe=""), esc(agency["name"]), n, "" if n == 1 else "s",
-                                                  m, "" if m == 1 else "s"))
+                out.append('<li><a href="/asks?agency=%s"><strong>%s</strong><small>%s</small></a></li>'
+                           % (quote(key, safe=""), esc(agency["name"]), esc(_held(agency))))
             out.append("</ul>")
     handler._send(200, console_layout.shell(NAV[0], "".join(out), NAV[0], page_style=STYLE))
     return True
