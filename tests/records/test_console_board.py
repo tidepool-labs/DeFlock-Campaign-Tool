@@ -775,6 +775,37 @@ class Boards(unittest.TestCase):
                 self.assertNotIn("Draft:", words(kind, status))
                 self.assertNotIn("rejected", words(kind, status))
 
+    def test_a_filed_email_reads_without_the_request_reference(self):
+        # AGE-3184 census 12-16: What happened and the agency page read "They acknowledged receipt for 26-325", "We
+        # sent the request for P003160-121526" and "Separate portal entry 26-326 duplicates request 26-325." on rows
+        # that already name the agency and request (whose reference stays in Technical details). Contract: each filed
+        # email reads in its own words with no reference; the line reporting a second portal entry keeps that entry's
+        # number (the one thing G may need to ask the office about it), the line saying it was closed does not; an
+        # unknown kind still falls back to the event's type. Fails if a reference comes back or a duplicate loses what
+        # it is.
+        from campaign_tool.records.outcomes.mail_views import WORDS
+        from tests.records.test_console_copy import banned_words
+        filed = {"type": "received", "date": "2026-12-15", "source": {"kind": "received_item"}}
+        for kind, words in WORDS.items():
+            for ref in ("26-325", "P003160-121526", None, "not a number"):
+                with self.subTest(kind=kind, ref=ref):
+                    self.assertEqual(cb.event_words(dict(filed, mail_kind=kind, reference=ref)), words)
+        submission = dict(filed, mail_kind="submission", reference="26-325", duplicate="26-326")
+        closed = dict(submission, mail_kind="duplicate_closed")
+        self.assertEqual(cb.event_words(submission), "A second portal entry, number 26-326, repeats this request.")
+        self.assertEqual(cb.event_words(closed), "The portal closed a second entry for this request.")
+        self.assertEqual(cb.event_words(dict(submission, duplicate="odd text")), WORDS["submission"])
+        self.assertEqual(cb.event_words(dict(filed, mail_kind="new_kind", reference="26-325")),
+                         cb.EVENT_WORDS["received"])
+        lines = cb._event_lines([dict(filed, mail_kind="acknowledgement", reference="26-325"), submission, closed],
+                                "/documents?agency=alpha-pd")
+        self.assertEqual(len(lines), 3)
+        shown = "".join(lines)
+        self.assertNotIn("26-325", shown)
+        self.assertEqual(shown.count("26-326"), 1)
+        self.assertIn("<span>They acknowledged receipt</span>", shown)
+        self.assertEqual(banned_words(shown), [])
+
     def test_register_only_extension_keeps_its_notice_date_unknown(self):
         # outcomes/timeline.py dates a tracker-only extension by its calculated limit; it holds no notice date, and the
         # limit is our count, never a new due date the agency gave (RETURN #2286).

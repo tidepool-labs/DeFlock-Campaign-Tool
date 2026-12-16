@@ -810,11 +810,31 @@ def _date(value):
     return console_layout.day(day) if day else "date not known"
 
 
+def _mail_words(e):
+    """A filed email's plain words, without the request's reference number. AGE-3184 census 12-16: What happened and
+    the agency page read "They acknowledged receipt for 26-325", "We sent the request for P003160-121526" and "Separate
+    portal entry 26-326 duplicates request 26-325." under a row that already names the agency and request; the
+    reference stays in the request's Technical details. The line reporting a second portal entry keeps that entry's
+    own number (the one thing G may need to ask the office about it); the line saying the portal closed it does not
+    repeat it. Same checks as mail_views.summary: None for an unknown kind."""
+    from .outcomes import mail_routing
+    from .outcomes.mail_views import WORDS, summary
+
+    if summary(e) is None:
+        return None
+    kind, ref, duplicate = e["mail_kind"], e.get("reference"), e.get("duplicate")
+    if (isinstance(ref, str) and mail_routing.NUMBER.fullmatch(ref)
+            and isinstance(duplicate, str) and mail_routing.REF.fullmatch(duplicate)):
+        if kind == "duplicate_closed":
+            return "The portal closed a second entry for this request."
+        return "A second portal entry, number %s, repeats this request." % duplicate
+    return WORDS[kind]
+
+
 def event_words(e):
     """What happened, in plain words (not escaped). Free text is shown only when a person wrote it."""
     from .console_home import PLAIN_KINDS
-    from .outcomes.mail_views import summary
-    what = summary(e) or EVENT_WORDS.get(e["type"], "Event")
+    what = _mail_words(e) or EVENT_WORDS.get(e["type"], "Event")
     source = e.get("source") or {}
     if e["type"] == "draft":
         kind = PLAIN_KINDS.get(e.get("draft_kind"))
