@@ -1571,6 +1571,10 @@ class CurrentSource(Apply):
                     self.assertIn('role="alert"', box)
                     if action == "edit":
                         self.assertIn(">\n%s</textarea>" % typed, box)  # what G typed, not the saved letter
+            # Nearest allowed result: reloading the page after the refusal closes the box again (no refusal shown).
+            again = self.get("/review?id=" + self.pending_id)
+            self.assertIn("<details><summary>Review notes and other actions</summary>", again)
+            self.assertNotIn('role="alert"', again)
         self.assertEqual(self.lines(), [])
 
     def test_edit_sits_on_the_letter_once(self):
