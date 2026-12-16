@@ -26,7 +26,8 @@ STYLE = """
 .steps{padding-left:1.1rem;margin:.25rem 0 .5rem}.steps li{margin:.5rem 0}main>h2{margin-top:1.1rem}
 .pager{display:flex;flex-wrap:wrap;gap:0 1.25rem;margin-top:.75rem}.tech{font-size:.9rem;color:var(--muted)}
 """
-CAVEAT = "<p>A finished run is machine-valid evidence, not semantic acceptance.</p>"
+# AGE-3184 census 12-16: "A finished run is machine-valid evidence, not semantic acceptance." in G's words.
+CAVEAT = "<p>A finished update means the computer finished its steps. It does not mean anyone checked the results.</p>"
 WHERE = {"GATE_REVIEW_REQUIRED": ("/findings/review", "Review findings")}  # needs-G codes G clears on a console page
 
 

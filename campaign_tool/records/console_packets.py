@@ -156,10 +156,17 @@ def render(project, token, source=None, names=None):
     out = [console_layout.start("Update packets", "Packets", page_style=STYLE, task=True), '<h1>Update packets</h1>',
            '<p class="purpose">%s</p>' % esc(PURPOSE), _task(rows, token, pinned_read_only)]
     out += [_packet(row, number, token, source, names) for number, row in enumerate(rows, 1)]
+    # AGE-3184 census 12-16: the box read "Packets switch: OFF. Approve records G's signed decision only. Nothing is sent,
+    # published or written to site-changes. Writing remains a separate CLI step." G reads it in his own words now; the
+    # switch's raw value stays for checking in its own fold after the box (the findings rehearsal's packet-page grammar
+    # allows no fold inside a fold, and reads "Packets switch: OFF.").
+    # A read-only copy has no Approve button, and its task box already says it is a copy: say neither again.
     out.append(console_layout.run_details(
-        '<p>Packets switch: %s. Approve records G\'s signed decision only. Nothing is sent, published or written to '
-        'site-changes. Writing remains a separate CLI step.</p>%s' % (esc(switch), '<p>Pending packets from the pinned '
-                                                                     'export (not the live queue).</p>' if pinned_read_only else '')))
+        '<p>Nothing is sent or published from this page, and nothing goes to the website.</p>' if token is None else
+        '<p>Approve saves your signed choice only. Nothing is sent or published from this page, and nothing goes to '
+        'the website. That is a separate step the team takes.</p>'))
+    out.append('<details class="tech"><summary>Technical details</summary><p>Packets switch: %s.</p>%s</details>' % (
+        esc(switch), '<p>Pending packets from the pinned export (not the live queue).</p>' if pinned_read_only else ''))
     return '\n'.join(out + ['</main></body></html>'])
 
 

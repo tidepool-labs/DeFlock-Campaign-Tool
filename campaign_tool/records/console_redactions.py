@@ -21,8 +21,11 @@ from .outcomes.reading import esc
 ACTION, ROUTE = "redaction_signoff", "/redactions/signoff"
 FIELDS = {"csrf_token", "slug", "sha", "proposal_sha256", "signature"}
 REFUSED = "This copy of the console cannot take a signature. Nothing was saved."
-NOTE = ("Your pasted signature is recorded here and checked only when an operator runs `flock_redact.py signoff-apply`; "
-        "until then the proposal is unsigned. Eligibility is not publication approval. Nothing is sent or published.")
+NOTE = ("Your pasted signature is saved here. It is checked later, when the team applies it; until then the proposal "
+        "is unsigned. Signing does not approve anything for publication. Nothing is sent or published.")
+# AGE-3184 census 12-16: NOTE named the tool ("when an operator runs `flock_redact.py signoff-apply`") and said
+# "Eligibility is not publication approval". The tool name stays for checking, folded.
+TOOL_NOTE = "The team applies signatures with flock_redact.py signoff-apply."
 # Plain words (AGE-3184): what this page is for and what each proposal would cover. Codes, document ids, byte offsets
 # and the tool names above stay under Technical details; the exact text to sign stays byte for byte in its own box.
 PURPOSE = ("Private details we found in documents from agencies, and what we would cover up. Your signature confirms "
@@ -328,7 +331,9 @@ def render_body(doc, token, held=frozenset(), last=None):
 
 def render_page(doc, token, held=frozenset(), last=None):
     return (console_layout.start("Redactions to sign", page_style=STYLE, task=True) +
-            render_body(doc, token, held, last) + console_layout.run_details("<p>%s</p>" % esc(NOTE)) +
+            render_body(doc, token, held, last) + console_layout.run_details(
+                "<p>%s</p><details class=\"tech\"><summary>Technical details</summary><p>%s</p></details>" % (
+                    esc(NOTE), esc(TOOL_NOTE))) +
             console_layout.END + "\n")
 
 

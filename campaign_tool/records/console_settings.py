@@ -184,7 +184,10 @@ def render(project, send_config=None, drafts_config=None, source=None):
         stamp = pin.exported_at
         details.insert(0, '<p>Pinned export readings: run %s; export time: %s.</p>' % (
             esc(pin.run_id), esc(stamp if stamp and stamp != 'unknown time' else 'unavailable')))
-    out.append(console_layout.run_details(''.join(details)))
+    # AGE-3184 census 12-16: the box read "Pinned export readings: run run_...; export time: 2026-...Z. approvals verify.
+    # Approval anchor state from the pinned export; ..." Your approvals (above) says it in words; this stays for checking.
+    out.append(console_layout.run_details('<details class="tech"><summary>Technical details</summary>%s</details>'
+                                          % ''.join(details)))
     return ''.join(out) + console_layout.END + '\n'
 
 

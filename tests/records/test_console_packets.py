@@ -172,7 +172,13 @@ class Packets(Base):
         self.assertIn('<dt>id</dt><dd>%s</dd>' % self.ident, tech)
         self.assertNotIn(self.ident, page.replace(tech, '').replace(exact, '').replace(
             'value="%s"' % self.ident, ''))  # the id appears only in the box, the text to sign and the forms
-        self.assertIn('Packets switch: OFF.', page.split('<summary>About this data</summary>', 1)[1])
+        about = page.split('<summary>About this data</summary>', 1)[1]
+        self.assertIn('</details>\n<details class="tech"><summary>Technical details</summary><p>Packets switch: OFF.</p>',
+                      about)  # its own fold right after the box: the findings rehearsal allows no fold in a fold
+        # AGE-3184 census 12-16: G's own words in the box, never "G's signed decision", "site-changes" or "CLI".
+        self.assertIn('<p>Approve saves your signed choice only. Nothing is sent or published from this page, and '
+                      'nothing goes to the website. That is a separate step the team takes.</p>', about)
+        self.assertNotRegex(about.split('</details>', 1)[0], r"G's|site-changes|CLI|switch")
 
 
 class PacketWords(unittest.TestCase):
