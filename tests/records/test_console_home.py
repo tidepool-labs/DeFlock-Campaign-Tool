@@ -1024,6 +1024,7 @@ class Reminders(unittest.TestCase):
             if s == "rejected":
                 aq.reject(self.project, q["id"], "G", "not needed")
         model, initial_page = self.page(requests)
+        self.assertEqual(model["waiting"]["reminders"]["off_agencies"], ["off-pd"])  # from Settings, for Home's once-line
         self.assertIn('Reminder draft ready - <a href="/review?id=' + ids['drafted'], initial_page)
         model['deadlines'] = {('alpha-pd', 'drafted'): {'determination_due': {
             'date': '2026-10-01', 'label': 'COMPUTED', 'package': 'us-ca sha256:' + 'a' * 64}}}
@@ -1156,6 +1157,41 @@ class PlainWordsOnHome(unittest.TestCase):
         one = home.render_waiting({"state": "ok", "rows": rows[:1], "reminders": {"state": "unavailable"}}, NOW.date())
         self.assertIn("<br>Reminder status not known.</li>", one)  # one row keeps its own line
         self.assertEqual(banned_words(text), [])
+
+    def test_reminders_off_said_once_when_a_row_has_no_reminder_line(self):
+        # AGE-3184 census 12-15: "Reminders are off for this agency (see Settings)." under 6 of 7 rows; the 7th (a
+        # promised date) had no reminder line. Fails if the line stays on each row when Settings has reminders off
+        # for the 7th agency too. Nearest allowed: that agency on, or an older model with no Settings list, keeps
+        # the line on each row, and a row with another line keeps it.
+        from datetime import date
+        off = "Reminders are off for this agency (see Settings)"
+        aug = date(2026, 8, 10)
+        rows = [{"agency_key": "a%d" % n, "agency": "Agency %d" % n, "request_id": "R-%d" % n, "overdue": True,
+                 "days": (NOW.date() - aug).days, "since": aug, "asked": None, "due_day": aug, "basis": "submission_proxy"}
+                for n in (1, 2, 3)]
+
+        def waiting(reasons, **extra):
+            reminders = {"state": "ok", "rows": [{"agency_key": r["agency_key"], "request_id": r["request_id"],
+                                                  "state": None, "reason": why}
+                                                 for r, why in zip(rows, reasons) if why], **extra}
+            return visible_text(home.render_waiting({"state": "ok", "rows": rows, "reminders": reminders}, NOW.date()))
+
+        text = waiting([off, off, None], off_agencies=["a1", "a2", "a3"])
+        self.assertNotIn("for this agency", text)
+        self.assertEqual(text.count("Reminders are off for all of these agencies (see Settings)."), 1)
+        self.assertEqual(banned_words(text), [])
+        first = waiting([None, off, off], off_agencies=["a1", "a2", "a3"])  # the row with no line first: same
+        self.assertNotIn("for this agency", first)
+        self.assertEqual(first.count("Reminders are off for all of these agencies (see Settings)."), 1)
+        self.assertEqual(waiting([None, off, off], off_agencies=["a2", "a3"]).count("for this agency"), 2)
+        for case in (waiting([off, off, None], off_agencies=["a1", "a2"]), waiting([off, off, None])):
+            self.assertEqual(case.count("Reminders are off for this agency (see Settings)."), 2)
+            self.assertNotIn("all of these", case)
+        mixed = waiting([off, "Reminder due 2026-11-08", None], off_agencies=["a1", "a2", "a3"])
+        self.assertEqual(mixed.count("Reminders are off for this agency (see Settings)."), 1)
+        self.assertNotIn("all of these", mixed)
+        lone = waiting([off, None, None], off_agencies=["a1", "a2", "a3"])
+        self.assertEqual(lone.count("Reminders are off for this agency (see Settings)."), 1)  # one line stays put
 
     def test_waiting_list_says_once_how_every_due_date_was_set(self):
         # AGE-3184 live census 12-15: "Due date: an estimate" under 6 of 7 rows and "(an estimate)" on the 7th. When

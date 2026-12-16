@@ -102,8 +102,14 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
     try:
         followup = calendar["followup"]
         if followup["state"] == "ok":
+            settings = followup["settings"]
+            # Agencies whose reminders are off in Settings, so Home can say it once for a request with no reminder line.
+            off = [] if settings.get("invalid") else sorted({
+                k for k in (r.get("agency_key") for r in followup["register"].get("requests", []))
+                if isinstance(k, str) and followup_clock._setting(settings, k)["autonomy"] != "draft"})
             model["reminders"] = {"state": "ok", "rows": followup_clock.reminder_status(
-                followup["register"], followup["settings"], model["queue"]["rows"], as_of=model["now"].date().isoformat())}
+                followup["register"], settings, model["queue"]["rows"], as_of=model["now"].date().isoformat()),
+                "off_agencies": off}
     except (KeyError, ValueError, TypeError, AttributeError):
         pass
     try:
@@ -369,8 +375,13 @@ def render_waiting(state, today, numbers=None, legal_note=True):
     # the only reminder line of every row (reminders off, or their status not known), it is said once under the list.
     once = {esc(REMINDERS_OFF): "Reminders are off for all of these agencies (see Settings).",
             "Reminder status not known.": "Reminder status not known for these agencies."}
-    shared = notes[0][0] if len(notes) > 1 and len(notes[0]) == 1 and notes[0][0] in once else None
-    if shared and any(n != [shared] for n in notes):
+    # AGE-3184 census 12-15: the line under 6 of 7 rows; the 7th (a promised date) had no reminder line at all. A row
+    # with no line counts as sharing "reminders off" only when Settings has reminders off for its agency too.
+    off = set(reminders.get("off_agencies") or ())
+    lined = [n for n in notes if n]
+    shared = lined[0][0] if len(lined) > 1 and len(lined[0]) == 1 and lined[0][0] in once else None
+    if shared and any(n != [shared] if n or shared != esc(REMINDERS_OFF) else r["agency_key"] not in off
+                      for r, n in zip(rows, notes)):
         shared = None
     # AGE-3184 live census 12-15: "Due date: an estimate" under 6 of 7 rows, "(an estimate)" on the 7th. When every
     # due date shown was set the same known way, that is said once under the list; any other mix stays on each row.
