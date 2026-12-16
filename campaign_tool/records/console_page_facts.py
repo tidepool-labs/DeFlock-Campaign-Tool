@@ -162,17 +162,21 @@ def _list(doc):
     found = [a for a in agencies if any(st for _, _, st in _quotes(a))]
     # AGE-3184 live census 12-15: "Quotes found for 0 of 14 agencies", then 14 lines each saying "No quotes found
     # yet". Agencies with quotes are listed open; the ones with none share one closed box with their count.
-    out = ['<section class="task"><h2>%s</h2><p>Quotes found for %d of %d agencies.</p></section>' % (
-        "%d agenc%s" % (len(agencies), "y" if len(agencies) == 1 else "ies") if found else "No quotes found yet",
-        len(found), len(agencies))]
+    # Census 12-16: under "No quotes found yet" the "0 of 14" line said it again with a 0; it now names the count.
+    n = len(agencies)
+    out = ['<section class="task"><h2>%s</h2><p>%s</p></section>' % (
+        ("%d agenc%s" % (n, "y" if n == 1 else "ies"), "Quotes found for %d of %d agencies." % (len(found), n))
+        if found else ("No quotes found yet", "The one agency has no quote yet." if n == 1
+                       else "None of the %d agencies has a quote yet." % n))]
     if found:
         out.append('<ul class="agencies">%s</ul>' % "".join(
             '<li><a href="/facts?agency=%s">%s</a><br><span>%s</span></li>' % (
                 esc(urllib.parse.quote(a["agency_id"], safe="")), esc(_name(a)), _summary(a)) for a in found))
     none = [a for a in agencies if a not in found]
-    if none:
-        out.append('<details class="none-found"><summary>%s · %d</summary><ul class="agencies">%s</ul></details>' % (
-            "No quotes found yet" if found else "See the agencies", len(none), "".join(
+    if none:  # the count first, in words (census 12-16: "See the agencies · 14")
+        out.append('<details class="none-found"><summary>%s</summary><ul class="agencies">%s</ul></details>' % (
+            ("%d with no quotes yet" % len(none)) if found else (
+                "See the agency" if len(none) == 1 else "See the %d agencies" % len(none)), "".join(
                 '<li><a href="/facts?agency=%s">%s</a></li>' % (esc(urllib.parse.quote(a["agency_id"], safe="")),
                                                                 esc(_name(a))) for a in none)))
     out.append("<p>%s</p>" % esc(NOT_FOUND_WORDS))
