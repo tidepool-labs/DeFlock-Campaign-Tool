@@ -983,18 +983,23 @@ def render_agency(model, agency, request=None):
                 continue
             dates.append('<p class="overdue"><strong>OVERDUE</strong> %s: %s%s</p>' % (
                 esc(m.get("kind")), esc(m.get("label")), esc(" (%s, basis %s)" % (m["date"], m.get("basis")) if m.get("date") else "")))
-        out.append(_tech("How we estimated the dates", "".join(dates)))
+        # AGE-3184 census 12-16: each request showed three more boxes after the plain lines above ("How we estimated
+        # the dates", "What the last report said", "Where each event came from"), all of them the engine's own words
+        # kept for checking. They are one "Technical details" box at the end of the request now, as on other pages;
+        # every line in them is unchanged.
+        tech = ["<h3>How we estimated the dates</h3>" + "".join(dates)]
         ladder = " &rarr; ".join(("<strong>%s</strong>" % esc(s)) if s == v["stage"] else esc(s) for s in _tl.STAGES)
-        out.append(_tech("What the last report said", (
+        tech.append(
+            "<h3>What the last report said</h3>"
             "<p>This report may predate a decision. Check the current draft before acting.</p>"
             "<p>Request reference %s</p>"
-            "<h3>Stage</h3><p>%s%s</p><h3>Next action</h3><p>%s: %s</p>%s" % (
+            "<h4>Stage</h4><p>%s%s</p><h4>Next action</h4><p>%s: %s</p>%s" % (
                 esc(" / ".join(dict.fromkeys(r for r in (v["request_id"], v.get("ledger_request_id")) if r))
                     or "unavailable"),
                 ladder, " (closed)" if v["closed"] else "", esc(v["next_action"].get("owner")),
                 esc(v["next_action"].get("action")),
                 console_followups.render(model.get("followups"), agency, v["request_id"],
-                                         ledger_request_id=v.get("ledger_request_id"), request_number=number)))))
+                                         ledger_request_id=v.get("ledger_request_id"), request_number=number)))
         if v["asks"]:
             out.append("<details><summary>What we asked for</summary><ul>%s</ul>%s</details>" % ("".join(
                 "<li>%s <span class=\"muted\">· %s</span></li>" % (esc((a["text"] or "No wording on file")[:200]),
@@ -1007,10 +1012,11 @@ def render_agency(model, agency, request=None):
             out.append("<p>Nothing recorded yet.</p>")
         else:
             out.append('<ol class="events" role="list">%s</ol>' % "".join(_event_lines(v["events"], docs_href)))
-            out.append(_tech("Where each event came from", "<ol>%s</ol>" % "".join(
+            tech.append("<h3>Where each event came from</h3><ol>%s</ol>" % "".join(
                 "<li>%s · %s: %s · %s</li>" % (esc(e.get("date") or "undated"), esc(e["type"]), esc(e.get("summary") or ""),
                                               _source(e.get("source") or {}, docs_href))
-                for e in v["events"])))
+                for e in v["events"]))
+        out.append(_tech("Technical details", "".join(tech)))
         if reference:
             query = urllib.parse.urlencode({"agency": agency, "request": reference})
             out.append('<p><a href="/manual-event?%s">Add a call or note</a></p>' % esc(query))
