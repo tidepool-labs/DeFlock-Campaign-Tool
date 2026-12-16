@@ -1,6 +1,7 @@
 """Screens E (oversight) and F (public updates), on synthetic run outputs (two invented agencies)."""
 import http.client
 import json
+import re
 import tempfile
 import threading
 import unittest
@@ -65,12 +66,15 @@ class ScreenE(Base):
         self.assertEqual([r["request_id"] for r in co.overdue_requests(m)], ["R-1"])
         self.assertEqual([x["host"] for x in co.expiring_links(m)], ["files.example.test"])
         page = co.render_oversight(m)
-        for text in ("<h1>What needs attention</h1>", "<h2>1 request is past due</h2>", "Past due: 1",
-                     "has not answered in time. You sent the request on Sep 20, 2026.", "Requests waiting on you: 1",
-                     "Stuck on our side for 3 days or more: 2", "nothing new for 35 days.",
+        for text in ("<h1>What needs attention</h1>", "<h2>1 request is past due</h2>", "<summary>Past due</summary>",
+                     "has not answered in time. You sent the request on Sep 20, 2026.",
+                     "<summary>1 request waiting on you</summary>",
+                     "<summary>2 requests stuck on our side for 3 days or more</summary>", "nothing new for 35 days.",
+                     "<summary>1 download link expires within 14 days</summary>",
                      "files.example.test (Alpha pd): the download link expires Nov 12, in 7 days.",
                      "The newest finished Nov 5, 2:00 AM and worked.", "2 documents are on hold.",
-                     "Automatic posting is off. 0 updates are waiting to post.", "Letters to approve: 0"):
+                     "Automatic posting is off. 0 updates are waiting to post.",
+                     "<p>No letters wait for your approval.</p>"):
             self.assertIn(text, page)
         self.assertEqual(page.count('class="task-primary"'), 1)  # one main button: the past-due requests
         self.assertIn('class="task-primary" href="/board?filter=overdue"', page)
@@ -94,26 +98,26 @@ class ScreenE(Base):
                 mock.patch.object(co, "g_decisions", return_value=waits), \
                 mock.patch.object(co.cb, "STEP_WORDS", {check: "The team checks the request."}):
             page = co.render_oversight(m)
-        stuck_fold = page.split("Stuck on our side", 1)[1].split("</details>", 1)[0]
+        stuck_fold = page.split("stuck on our side", 1)[1].split("</details>", 1)[0]
         self.assertEqual(stuck_fold.count("The team checks the request."), 1)
         self.assertLess(stuck_fold.index("Alpha"), stuck_fold.index("Gamma"))
         self.assertLess(stuck_fold.index("Gamma"), stuck_fold.index("Delta"))
         self.assertIn("Delta</a>: nothing new for 9 days.</li>", stuck_fold)
         self.assertIn("Beta</a>: nothing new for 30 days. Next: Send the approved letter from your own email.",
                       stuck_fold)  # a step only one request has keeps its one line
-        self.assertIn("days or more: 4", stuck_fold)  # the count is still requests, not steps
-        wait_fold = page.split("Requests waiting on you", 1)[1].split("</details>", 1)[0]
+        self.assertIn("4 requests stuck on our side", page)  # the count is still requests, not steps
+        wait_fold = page.split("requests waiting on you", 1)[1].split("</details>", 1)[0]
         self.assertEqual(wait_fold.count("Send the approved letter from your own email."), 1)
         self.assertIn("Gamma</a></li>", wait_fold)
         self.assertIn("Alpha</a>: Open the agency to see the next step.", wait_fold)
-        self.assertIn(": 3", wait_fold)
+        self.assertIn("<summary>3 requests waiting on you</summary>", page)
         self.assertEqual(banned_words(page.split('<details class="tech">', 1)[0]), [])
 
     def test_a_past_due_row_names_the_agency_once_as_its_link(self):
         """Live 12-15: 'Morro Bay has not answered in time. Open Morro Bay' on all 7 rows. The name in the sentence
         is now the link; a sentence that does not hold the name keeps the old 'Open ...' link."""
         page = co.render_oversight(self.model())
-        late = page.split("Past due: 1", 1)[1].split("</details>", 1)[0]
+        late = page.split("<summary>Past due</summary>", 1)[1].split("</details>", 1)[0]
         self.assertEqual(late.count("ALPHA-PD"), 1, late)
         self.assertIn('<a href="/agency?agency=alpha-pd&amp;request=R-1#request-1">ALPHA-PD (request 1)</a> has not '
                       'answered in time.', late)
@@ -129,10 +133,10 @@ class ScreenE(Base):
         request by its number on the agency page and opens it there; an agency's only request gets no number."""
         m = self.model()  # synthetic: alpha-pd has requests R-1 and R-2; the beta sheriff has R-3 (closed) and R-4
         page = co.render_oversight(m)
-        stuck = page.split("Stuck on our side", 1)[1].split("</details>", 1)[0]
+        stuck = page.split("stuck on our side", 1)[1].split("</details>", 1)[0]
         self.assertIn('<a href="/agency?agency=alpha-pd&amp;request=R-1#request-1">ALPHA-PD (request 1)</a>', stuck)
         self.assertIn('<a href="/agency?agency=alpha-pd&amp;request=R-2#request-2">ALPHA-PD (request 2)</a>', stuck)
-        wait = page.split("Requests waiting on you", 1)[1].split("</details>", 1)[0]
+        wait = page.split("waiting on you</summary>", 1)[1].split("</details>", 1)[0]
         self.assertIn(">ALPHA-PD (request 2)</a>", wait)
         self.assertEqual(banned_words(page.split('<details class="tech">', 1)[0]), [])
         # An agency with one request (or an unreadable request list) keeps the bare name and link.
@@ -233,6 +237,37 @@ class ScreenE(Base):
         # RETURN #2326: a pending item that is not a letter is counted, never linked to a page that cannot open it
         self.assertNotIn("/approve?id=%s" % ("b" * 64), page)
         self.assertIn("1 other draft is also waiting, but not ready to approve here yet.", page)
+        self.assertEqual(banned_words(page), [])
+
+    def test_each_count_is_said_once_first_and_never_as_zero(self):
+        """Census 12-16: '2 letters wait for your approval' over 'Letters to approve: 2', 'Requests waiting on you: 6'
+        with the count last, and 'Download links that expire within 14 days: 0'. The list the task box counts has
+        no second count; the other headings put the count first; an empty list is one sentence, never 0. A list
+        that could not be read still says not known."""
+        row = {"id": "a" * 64, "kind": "followup-missing-records", "agency_id": "alpha-pd", "request_id": "R-2",
+               "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
+        rows = [row, dict(row, id="b" * 64, kind="unknown-kind")]
+        with mock.patch.object(co.approval_queue, "load_queue", return_value=rows):
+            m = self.model()
+        m["queue"]["ready_mail"] = {r["id"] for r in rows}
+        page = co.render_oversight(m)  # the letters lead the task box; past due is now just another list
+        self.assertIn("<h2>1 letter waits for your approval</h2>", page)
+        self.assertIn("<summary>Letters to approve</summary>", page)
+        self.assertIn("<summary>1 request past due</summary>", page)
+        self.assertNotIn("<summary>Past due</summary>", page)
+        self.assertIsNone(re.search(r"<summary>[^<]*: \d+</summary>", page), page)
+        with mock.patch.object(co, "expiring_links", return_value=[]):
+            m["queue"]["ready_mail"] = {"b" * 64}  # no letter the Approve page opens; one other draft waits
+            page = co.render_oversight(m)
+        self.assertIn("<summary>Past due</summary>", page)  # the task box now counts the past-due requests
+        self.assertIn("<p>No letters wait for your approval.</p><p>1 other draft is also waiting, but not ready to "
+                      "approve here yet. <a href=\"/drafts?state=pending\">", page)
+        self.assertIn("<p>No download link expires soon.</p>", page)
+        for gone in ("Letters to approve", "Download links that expire"):
+            self.assertNotIn(gone, page)
+        self.assertIsNone(re.search(r"\b0 (letters|download links|requests)\b|: 0\b", page), page)
+        m["links"] = {"state": "unavailable", "code": "x"}
+        self.assertIn("<summary>Download links that expire within 14 days: not known</summary>", co.render_oversight(m))
         self.assertEqual(banned_words(page), [])
 
     def test_missing_timeline_degrades_without_error(self):

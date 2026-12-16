@@ -202,7 +202,7 @@ class ApproveQueue(ServerCase):
             self.assertEqual(status, 200)
             self.assertEqual(re.findall(r'href="/approve\?id=([0-9a-f]{64})"', page), [ready['id']])
             self.assertIn('<h2>1 letter waits for your approval</h2>', page)
-            self.assertIn('Letters to approve: 1', page)
+            self.assertIn('<summary>Letters to approve</summary>', page)  # the count is in the heading above
             self.assertIn('2 other drafts are also waiting, but not ready to approve here yet. '
                           '<a href="/drafts?state=pending">', page)  # the link and the recorded one; the
             # unverified letter is not ready mail at all, so it is neither counted nor linked
