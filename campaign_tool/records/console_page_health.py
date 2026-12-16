@@ -345,7 +345,7 @@ def _task_box(checks):
     off = [_name(c) for c in checks if c.get("reason_code") in OFF]
     stops, warns, unread = (states.count(s) for s in ("stop", "warn", "unknown"))
     button = '<a class="task-primary" href="#problems">See what is wrong</a>'
-    if not checks or (any(c is UNREAD for c in checks) and not (stops or warns)):
+    if _cannot_tell(checks):
         return ('<section class="task"><h2>We cannot tell</h2><p>We could not read the system checks. This does not '
                 "mean everything is fine.</p></section>")
     if stops:
@@ -375,6 +375,12 @@ def _things(n, one="thing", many="things"):
     return "%d %s" % (n, one if n == 1 else many)
 
 
+def _cannot_tell(checks):
+    """The system checks could not be read and nothing else has stopped or needs a look: the box says so."""
+    return not checks or (any(c is UNREAD for c in checks) and not any(
+        _state(c) in ("stop", "warn") for c in checks if c.get("reason_code") not in OFF))
+
+
 def _names(checks, state):
     """The plain names of the checks in one state, lower case and joined ("a, b and c")."""
     names = [_name(c).lower() for c in checks if _state(c) == state and c.get("reason_code") not in OFF]
@@ -383,7 +389,9 @@ def _names(checks, state):
 
 def _plain_checks(checks):
     order = {"stop": 0, "warn": 1, "unknown": 2}
-    wrong = sorted((c for c in checks if _state(c) != "ok" and c.get("reason_code") not in OFF),
+    # When the box already says the system checks could not be read, the list does not say it again (census 12-16).
+    said = UNREAD if _cannot_tell(checks) else None
+    wrong = sorted((c for c in checks if _state(c) != "ok" and c.get("reason_code") not in OFF and c is not said),
                    key=lambda c: order[_state(c)])  # stable: the engine's order within one state
     fine = [c for c in checks if _state(c) == "ok"]
     off = [c for c in checks if c.get("reason_code") in OFF]
