@@ -128,6 +128,49 @@ class Boards(unittest.TestCase):
         self.assertIn("From a note added by someone</span>", cb._event_line(dict(event, source={"kind": "manual"}),
                                                                            "/documents"))
 
+    def test_the_same_dated_event_in_a_row_is_said_once_with_how_many_times(self):
+        # AGE-3184 live 12-15: one agency's history said "Oct 29, 2026 Something arrived from them" 19 times in a row.
+        arrived = {"type": "received", "date": "2026-10-29", "source": {"kind": "received_item"}}
+        undated = {"type": "received", "source": {"kind": "received_item"}}
+        note = {"type": "note", "date": "2026-11-01", "summary": "Called the clerk", "source": {"kind": "manual"}}
+        events = [arrived] * 3 + [dict(arrived, date="2026-10-30"), arrived, undated, undated, note, note]
+        lines = cb._event_lines(events, "/documents")
+        self.assertEqual(len(lines), 7)
+        self.assertIn("<span>%s, 3\u00a0times</span>" % cb.event_words(arrived), lines[0])
+        self.assertEqual(lines[0].count("Oct 29, 2026"), 1)
+        self.assertEqual(lines[1:3], [cb._event_line(dict(arrived, date="2026-10-30"), "/documents"),
+                                      cb._event_line(arrived, "/documents")])  # only a run in a row joins
+        self.assertEqual(lines[3:5], [cb._event_line(undated, "/documents")] * 2)  # no date: never joined
+        self.assertEqual(lines[5:], [cb._event_line(note, "/documents")] * 2)  # a person's note: never joined
+        self.assertNotIn("times", "".join(lines[1:]))
+        self.assertEqual(cb._event_lines([arrived], "/documents"), [cb._event_line(arrived, "/documents")])
+
+    def test_events_whose_date_cannot_be_read_never_join(self):
+        # RETURN #2466 at 2b454b6b: "bad-one" and "bad-two" both render "date not known" and were joined as one day.
+        for dates in (("bad-one", "bad-two"), ("bad-one", "bad-one"), ("2026-13-40", "bad-one")):
+            with self.subTest(dates=dates):
+                events = [{"type": "received", "date": d, "source": {"kind": "received_item"}} for d in dates]
+                lines = cb._event_lines(events, "/documents")
+                self.assertEqual(len(lines), 2)
+                self.assertNotIn("times", "".join(lines))
+                self.assertEqual(lines[0], lines[1])  # they read alike, and still stay two lines
+        good = {"type": "received", "date": "2026-10-29", "source": {"kind": "received_item"}}
+        for order in ((good, dict(good, date="bad")), (dict(good, date="bad"), good)):  # both orders
+            self.assertEqual(len(cb._event_lines(list(order), "/documents")), 2)
+
+    def test_agency_page_says_a_repeated_arrival_once(self):
+        m = self.model()
+        request = next(r for r in cb._requests(m) if r.get("agency_key") == "alpha-pd")
+        arrived = {"type": "received", "date": "2026-10-29", "summary": "Synthetic file",
+                   "source": {"kind": "received_item"}}
+        request["events"] = list(request["events"]) + [arrived] * 4
+        page = cb.render_agency(m, "alpha-pd")
+        shown = page.split('<ol class="events"', 1)[1].split("</ol>", 1)[0]
+        self.assertEqual(shown.count("Oct 29, 2026"), 1)
+        self.assertIn("%s, 4\u00a0times</span>" % cb.esc(cb.event_words(arrived)), shown)
+        where = page.split("Where each event came from", 1)[1]
+        self.assertEqual(where.count("2026-10-29 · received"), 4)  # every event kept in the technical box
+
     def test_filters(self):
         rows = cb.board_rows(self.model(), TODAY)
         ids = lambda f: [r["request_id"] for r in rows if cb.keep(r, f)]
