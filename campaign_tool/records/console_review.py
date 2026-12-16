@@ -245,7 +245,11 @@ def approval_status(project, row, switches, source=None, delivery_block=None):
         return ('Approved. Next: <a href="/send?id=%s">open the send check</a>. It checks the copy in your '
                 'mailbox again and asks for your signature to send.') % esc(row["id"])
     reason = switches["reason"]
-    return esc("Approved, not sent. Sending is off: %s" % (NOT_SENT.get(reason) or mail_send.REASONS.get(reason, reason)))
+    # AGE-3184 census 12-16: "Approved, not sent. Sending is off: Sending is not set up on this console." said
+    # sending twice, called a daily limit or test mode "off", and left out the one thing G can use: the copy is in
+    # his Drafts folder. The reason is said once, in its own words.
+    return esc("Approved, not sent. A copy went to your Drafts folder. %s"
+               % (NOT_SENT.get(reason) or mail_send.REASONS.get(reason, reason)))
 
 
 def _tech(pairs):
