@@ -211,8 +211,11 @@ def _detail(a):
 
 
 def _page(title, body, basis):
+    # AGE-3184 census 12-16: "About this data" read "Exact source excerpts; NOT FOUND means no supported page-cited
+    # statement, not absence of conduct." The page already says what "no quote found" means (NOT_FOUND_WORDS) and shows
+    # no "NOT FOUND"; the fact sheets' own wording stays for checking, folded.
     return (console_layout.start(title, NAV[0], page_style=STYLE, task=True) + "\n".join(body) + "\n" +
-            console_layout.run_details("<p>%s</p>" % basis) + console_layout.END + "\n")
+            console_layout.run_details(_tech(["<p>%s</p>" % basis])) + console_layout.END + "\n")
 
 
 def render(loaded, agency=None):

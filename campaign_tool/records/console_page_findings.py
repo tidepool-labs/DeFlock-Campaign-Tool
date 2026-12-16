@@ -164,11 +164,12 @@ def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True):
     out = ["<h1>All findings</h1>", '<p class="purpose">Check what the records show. Nothing here is published.</p>']
     if doc is None:
         return "".join(out) + ('<p class="diag" role="status">This page is not set up yet. Ask the operator to connect '
-                               'the findings folder.</p>') + console_layout.run_details("<p>%s.</p>" % esc(NOT_CONFIGURED))
+                               'the findings folder.</p>') + console_layout.run_details(cf.TECH % (
+                                   "<p>%s.</p>" % esc(NOT_CONFIGURED)))
     if doc["state"] != "ok":
         return "".join(out) + ('<p class="diag" role="status">We could not read the findings, so none are shown. '
-                               'This does not mean there are none.</p>') + console_layout.run_details(
-            "<p>Findings: unavailable (%s). Nothing is listed; this is not an empty list.</p>" % esc(doc["code"]))
+                               'This does not mean there are none.</p>') + console_layout.run_details(cf.TECH % (
+            "<p>Findings: unavailable (%s). Nothing is listed; this is not an empty list.</p>" % esc(doc["code"])))
     rows, broken = doc["rows"], doc["broken"]
     # AGE-3184 live census 12-15: an unreadable agency was said three times (a line above the box, the box, and "The
     # total is not known." under Findings). The task box says it once, with the count; a readable count is still never
@@ -201,18 +202,22 @@ def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True):
         else:
             out.append('<p role="status">No findings to show here.</p>')
     out.append("</section>")
+    # AGE-3184 census 12-16: the box showed the code "(finding_inputs_unavailable)" in plain view; it is folded now.
+    # The count lines stay as they are: the findings rehearsal reads "1 finding in every review state.".
     out.append(console_layout.run_details(
         ("<p>No findings could be listed from the readable agencies. The total for the analysis root is unknown.</p>"
          if broken and not rows else
          "<p>%d finding%s in every review state from the readable agencies only. The total for the analysis root is "
          "unknown.</p>" % (len(rows), "" if len(rows) == 1 else "s") if broken else
          "<p>%d finding%s in every review state.</p>" % (len(rows), "" if len(rows) == 1 else "s")) +
-        ("<p>%d agency review%s could not be read (finding_inputs_unavailable); its findings are not listed.</p>" % (
-            broken, "" if broken == 1 else "s") if broken else "") +
+        ("<p>%d agency review%s could not be read, so %s findings are not listed.</p>%s" % (
+            broken, "" if broken == 1 else "s", "its" if broken == 1 else "their",
+            cf.TECH % "<p>finding_inputs_unavailable</p>") if broken else "") +
         _counts("By review state", states, lambda k: STATES.get(k, "unknown")) +
         _counts("By hold", holds, lambda k: HOLDS.get(k) or ("held for an unknown reason" if k == "unknown" else
                                                              "held for another reason (%s)" % k)) +
-        "<p>This page cannot approve, reject or publish anything; a waiting finding is decided on the finding review page.</p>"))
+        "<p>This page cannot approve, turn down or publish anything. You decide a waiting finding on the Review "
+        "findings page.</p>"))
     return "".join(out)
 
 

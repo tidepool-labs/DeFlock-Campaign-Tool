@@ -134,7 +134,8 @@ class AllFindings(AnalysisRoot):
         self.assertEqual(tree_state(self.root), before)  # nothing created, locked or written under the root
         self.assertFalse(os.path.lexists(os.path.join(self.root, ".analysis")))
         review = html.unescape(get_review(self.root))  # the review page still lists only what it did
-        self.assertIn("2 findings waiting for a human review. 1 rejected, 1 deferred, 2 held for another reason.", review)
+        self.assertIn("2 findings waiting for your review. Turned down: 1. Cannot be reviewed right now: 1. On hold for "
+                      "another reason: 2.", review)
         self.assertIn("Waiting claim.", review)
         for absent in ("Approved claim.", "Rejected claim.", "Deferred claim."):
             self.assertNotIn(absent, review)
@@ -161,7 +162,8 @@ class AllFindings(AnalysisRoot):
                     # Reject totals recomputed from filtered rows or warnings hidden by selection.
                     self.assertEqual(re.findall(totals, body), re.findall(totals, unfiltered))
                     self.assertIn("6 findings in every review state", body)
-                    self.assertIn("1 agency review could not be read (finding_inputs_unavailable)", body)
+                    self.assertIn("1 agency review could not be read, so its findings are not listed.", body)
+                    self.assertIn("<p>finding_inputs_unavailable</p></details>", body)  # AGE-3184: the code, folded
                     # Reset must clear the query, rather than leaving the user stuck in the selected state.
                     self.assertIn('<a href="/findings">Clear filter</a>', body)
                     self.assertNotIn("<form", body)  # selecting a state must not expose a decision form

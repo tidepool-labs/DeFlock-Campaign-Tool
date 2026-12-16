@@ -140,8 +140,8 @@ def render(history):
             max(0, len(reports) - runs.SHOWN), skipped))
         body.append(_tech(tech))
     return (console_layout.start("Coverage", NAV[0], page_style=STYLE, task=True) + "\n".join(body) + "\n" +
-            console_layout.run_details("<p>Processing counts only: not evidence review or approval. A finished run is "
-                                       "machine-valid, not semantically accepted.</p>") + console_layout.END + "\n")
+            console_layout.run_details("<p>These are counts of what the computer handled. They do not mean anyone "
+                                       "checked or approved the records.</p>") + console_layout.END + "\n")
 
 
 def serve(handler):

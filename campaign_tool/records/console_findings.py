@@ -23,8 +23,10 @@ FIELDS = {"finding_approve": {"csrf_token", "agency", "finding_id", "finding_sha
           "finding_reject": {"csrf_token", "agency", "finding_id", "finding_sha256", "reason"}}
 HEX64 = re.compile(r"[0-9a-f]{64}")
 REFUSED = "This copy of the console cannot save finding reviews"
-NOTE = ("The checks below are a model's (F4); only your signature or rejection is the human review. Approve records your pasted "
-        "signature and Reject your reason; either is recorded here and applied at the next analysis tick. Nothing is sent or published.")
+NOTE = ("A computer made the checks on this page. Only your signature, or your reason for turning a finding down, is a "
+        "person's review. Your choice is saved here. A later analysis update may use it or turn it down. Nothing is "
+        "sent or published.")
+TECH = '<details class="tech"><summary>Technical details</summary>%s</details>'
 
 
 def check_root(root, *write_locations):
@@ -196,13 +198,13 @@ def render_body(doc, token, held=frozenset()):
     if doc is None:
         out.append('<p class="diag" role="status">This page is not set up yet. Ask the operator to connect the '
                    'findings folder.</p>')
-        return "".join(out) + console_layout.run_details(
-            "<p>Finding review needs configuration: start the console with --analysis-root ROOT.</p>")
+        return "".join(out) + console_layout.run_details(TECH % (
+            "<p>Finding review needs configuration: start the console with --analysis-root ROOT.</p>"))
     if doc["state"] != "ok":
         out.append('<p class="diag" role="status">We could not read the findings, so none are shown. '
                    'This does not mean there are none.</p>')
-        return "".join(out) + console_layout.run_details(
-            "<p>Finding review: unavailable (%s). Nothing is listed; this is not an empty list.</p>" % esc(doc["code"]))
+        return "".join(out) + console_layout.run_details(TECH % (
+            "<p>Finding review: unavailable (%s). Nothing is listed; this is not an empty list.</p>" % esc(doc["code"])))
     out.append(_task(doc, token, held))
     if token is None:
         out.append('<p class="diag" role="status">View only. Decisions can be saved only on the console that '
@@ -220,12 +222,18 @@ def render_body(doc, token, held=frozenset()):
                 " · decision saved" if key in held else "", item)
         out.append(item)
     count = len(doc["rows"])
-    status = ("Queue incomplete. Readable agencies only: %s listed for human review." % _plural(count, "finding", "findings")
-              if doc["broken"] else "%s waiting for a human review." % _plural(count, "finding", "findings"))
-    out.append(console_layout.run_details("<p>%s %d rejected, %d deferred, %d held for another reason.</p><p>%s</p>%s" % (
+    # AGE-3184 census 12-16: "About this data" said "Queue incomplete. Readable agencies only: ... listed for human
+    # review", "deferred", "(finding_inputs_unavailable)" and "a model's (F4) ... applied at the next analysis tick".
+    # The same counts now read in words; the code stays for checking, folded.
+    status = ("Some agencies could not be read, so this list may be missing findings. %s listed." % _plural(
+        count, "finding is", "findings are") if doc["broken"] else
+              "%s waiting for your review." % _plural(count, "finding", "findings"))
+    out.append(console_layout.run_details("<p>%s Turned down: %d. Cannot be reviewed right now: %d. On hold for "
+                                          "another reason: %d.</p><p>%s</p>%s" % (
         status, doc["rejected"], doc["deferred"], doc["other"], esc(NOTE),
-        "<p>%d agency review%s could not be read (finding_inputs_unavailable).</p>" % (
-            doc["broken"], "" if doc["broken"] == 1 else "s") if doc["broken"] else "")))
+        "<p>%d agency review%s could not be read.</p>%s" % (
+            doc["broken"], "" if doc["broken"] == 1 else "s", TECH % "<p>finding_inputs_unavailable</p>")
+        if doc["broken"] else "")))
     return "".join(out)
 
 
