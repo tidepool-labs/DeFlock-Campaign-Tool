@@ -71,7 +71,7 @@ def _reports(directory, now):
         os.close(fd)
 
 
-def _evidence(run_report_path):
+def _evidence(run_report_path, *, reply_id=None):
     """(plain words, Technical details) for the page: the plain progress first, the old ledger kept for checking."""
     from .console_oversight import _target  # Use the same target without a registry import cycle.
 
@@ -92,7 +92,7 @@ def _evidence(run_report_path):
         return UNREAD, _status("Go-live evidence unavailable", match[1] if match and match[1].isprintable() else None)
 
     rows = golive_ledger.build(reports, evidence, now)
-    return _plain(rows), (f'<p role="status">{esc(golive_ledger._summary(rows))}</p>'
+    return _plain(rows, reply_id=reply_id), (f'<p role="status">{esc(golive_ledger._summary(rows))}</p>'
                           + f'<p>{esc(golive_ledger.proof_summary(golive_ledger.proven_count(rows)))}. Human acceptance '
                           "is separate.</p>"
                           + _table("Pipeline stages", (row for row in rows if row["pipeline"]))
@@ -149,27 +149,53 @@ def _step(row):
     return "Runs for real, but its %s %s." % (part, done)
 
 
-def _plain(rows):
+def _reply_to_review(source):
+    """A pending, checked referral is actionable on Approve even before the first live placement."""
+    from . import approval_queue, ask_gate, ask_ledger, console_page_approve, referral_replies
+    if source is None:
+        return None
+    try:
+        rows = [r for r in source.queue_rows() if referral_replies.marked(r)
+                and console_page_approve._awaiting(r) and approval_queue.HEX64.fullmatch(r["id"])]
+        if rows:
+            data = source.ask_history()
+            return next((r["id"] for r in rows if ask_gate.eligible(data, r)), None)
+    except ask_ledger.ERRORS:
+        return None
+
+
+def _plain(rows, *, reply_id=None):
     """One task box (how many records steps run for real, and what waits for G), then what is left, worst first.
     What is left is every step with an open part (row["next"]), including one that already runs for real."""
     pipeline = [row for row in rows if row["pipeline"]]
     live = sum(row["state"] == "LIVE" for row in pipeline)
     left = [row for row in rows if row["state"] != "LIVE" or row["next"] is not None]
-    yours = [row for row in left if _who(row) == "you"]
+    def needs_reply(row):
+        return reply_id is not None and row["stage"] == "13" and row["next"] == "live" and not _failed(row)
+
+    yours = [row for row in left if _who(row) == "you" or needs_reply(row)]
     count = "%d of %d records steps run for real." % (live, len(pipeline))
     if yours:
         box = _box("Needs you", "%s %d %s for you: %s." % (
             count, len(yours), "step waits" if len(yours) == 1 else "steps wait",
             ", ".join(_name(row).lower() for row in yours)),
             '<a class="task-primary" href="#left">See what is left</a>')
+    elif reply_id is not None:
+        box = _box("Needs you", count + " A reply to an agency is ready for your decision.",
+                   '<a class="task-primary" href="/approve?id=%s">Review the reply</a>' % esc(reply_id))
     elif left:
         box = _box("Nothing needs you", count + " The team and the system handle the rest.")
     else:
         box = _box("All done", "Every step runs for real.")
     lines = []
     for row in sorted(left, key=lambda row: 0 if _failed(row) else 1):  # failed first, else catalogue order
-        lines.append("<li><strong>%s</strong><span>%s Who: %s.</span></li>" % (
-            esc(_name(row)), esc(_step(row)), esc(_who(row))))
+        if needs_reply(row):
+            lines.append('<li><strong>%s</strong><span><a href="/approve?id=%s">Review the reply</a>. '
+                         'After approval, its placement in Drafts still needs verification.</span></li>'
+                         % (esc(_name(row)), esc(reply_id)))
+        else:
+            lines.append("<li><strong>%s</strong><span>%s Who: %s.</span></li>" % (
+                esc(_name(row)), esc(_step(row)), esc(_who(row))))
     out = [box]
     if lines:
         out.append('<section id="left"><h2>What is left</h2><ul class="steps">%s</ul></section>' % "".join(lines))
@@ -183,7 +209,8 @@ def _plain(rows):
 def serve(handler):
     if handler.path.partition("?")[0] not in PATHS:
         return False
-    plain, tech = _evidence(handler.options.get("run_report_path"))
+    reply = _reply_to_review(handler.options.get("source"))
+    plain, tech = _evidence(handler.options.get("run_report_path"), reply_id=reply)
     body = ('<h1>Go-live</h1><p class="purpose">%s</p>%s<details class="tech"><summary>Technical details</summary>'
             "<p>Read-only. Evidence shows recorded progress; it does not authorize a stage to run.</p>%s</details>"
             % (esc(PURPOSE), plain, tech))

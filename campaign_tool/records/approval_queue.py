@@ -1151,6 +1151,14 @@ def _received_summary(root, doc, run_id, *, write):
         raise ApprovalQueueError(campaign_config.CONFIG_ERROR) from error
     from . import ask_gate
     wanted, _, skipped = plan_received_items(doc, run_id, {}, signoff=signoff, brief=ask_gate.drafting_data(root))
+    from . import referral_replies
+    replies = referral_replies.plan(root, doc, run_id)
+    # One incoming letter cannot trigger both a template and a separate referral response.
+    sources = {r["item_id"] for r in wanted.values()}
+    _need(not wanted.keys() & replies.keys() and not any(r["item_id"] in sources for r in replies.values()),
+          "source_conflict")
+    wanted.update(replies)
+    skipped -= len(replies)
     with _Store(root, write) as store:
         # No approvals directory is an empty snapshot. If the directory exists
         # without a lock, a first writer may be about to append. Don't read it

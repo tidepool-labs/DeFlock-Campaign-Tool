@@ -337,6 +337,24 @@ class SnapshotSource:
     def queue_rows(self):
         return self._doc("queue.json", aq.ApprovalQueueError, "rows", list)
 
+    def outcome(self, name, schema, cap):
+        """Read a private same-run outcome only from this verified manifest. No live fallback."""
+        _need(name in ("received-items.json", "timeline.json") and self.expected is not None, "export_rows_invalid")
+        parts = ["run-outputs", self.pin.run_id, "outcomes"]
+        with ExitStack() as held:
+            root = aq._open_chain(self.pin.path)
+            held.callback(os.close, root)
+            folder = ce._open_chain(root, parts)
+            _need(folder is not None, "export_missing")
+            held.callback(os.close, folder)
+            raw = _read_file(folder, name, cap)
+        key = "/".join([*parts, name])
+        _need(raw is not None and hashlib.sha256(raw).hexdigest() == self.expected.get(key), "export_hash_mismatch")
+        doc = aq._strict_load(raw, "export_rows_invalid")
+        _need(type(doc) is dict and doc.get("schema") == schema and doc.get("run_id") == self.pin.run_id,
+              "export_rows_invalid")
+        return doc
+
     def ask_history(self):
         from . import ask_ledger
         try:
