@@ -691,9 +691,11 @@ class Waiting(unittest.TestCase):
                          ['oldest', 'recent', 'sooner', 'future', 'unknown'])
         section = page.split('<section id="waiting">')[1].split('</section>')[0]
         for text in ('<span class="overdue">Past due 16 days, since Oct 20</span>', 'Past due 2 days, since Nov 3',
-                     'Sent Oct 1, 2026', 'Answer due Nov 9, 2026 (an estimate)', 'Answer due in 4 days',
-                     'Answer due date not known', 'href="/agency?agency=alpha-pd"'):
+                     'Sent Oct 1, 2026', 'Answer due Nov 9, 2026<', 'Answer due in 4 days',
+                     'Answer due date not known', 'href="/agency?agency=alpha-pd"',
+                     '<p>Every due date above is an estimate.</p>'):  # every date here is an estimate: said once
             self.assertIn(text, section)
+        self.assertNotIn('(an estimate)', section)
         self.assertNotIn('legal finding', section)  # said once for Home, under Agencies past due
         self.assertEqual(page.count(home.LEGAL_NOTE), 1)
         self.assertIn(home.PAST_DUE_NOTE, home.render_waiting(model['waiting'], NOW.date()))  # another caller keeps it
@@ -1092,6 +1094,45 @@ class PlainWordsOnHome(unittest.TestCase):
         one = home.render_waiting({"state": "ok", "rows": rows[:1], "reminders": {"state": "unavailable"}}, NOW.date())
         self.assertIn("<br>Reminder status not known.</li>", one)  # one row keeps its own line
         self.assertEqual(banned_words(text), [])
+
+    def test_waiting_list_says_once_how_every_due_date_was_set(self):
+        # AGE-3184 live census 12-15: "Due date: an estimate" under 6 of 7 rows and "(an estimate)" on the 7th. When
+        # every due date shown was set the same known way it is said once under the list. Nearest allowed: a mix
+        # (an estimate and a date on record, or a way not known) and a single row keep it on each row.
+        from datetime import date
+
+        def row(n, since, due, basis="submission_proxy"):
+            return {"agency_key": "a%d" % n, "agency": "Agency %d" % n, "request_id": "R-%d" % n,
+                    "overdue": since is not None, "days": (NOW.date() - since).days if since else None,
+                    "since": since, "asked": None, "due_day": due, "basis": basis}
+
+        def waiting(rows):
+            return visible_text(home.render_waiting({"state": "ok", "rows": rows,
+                                                     "reminders": {"state": "ok", "rows": []}}, NOW.date()))
+
+        aug, nov = date(2026, 8, 10), date(2026, 10, 17)
+        same = [row(1, aug, aug), row(2, aug, aug), row(3, nov, aug), row(4, None, None)]
+        for order in (same, same[::-1]):
+            with self.subTest(first=order[0]["agency"]):
+                text = waiting(order)
+                self.assertEqual(text.count("estimate"), 1)
+                self.assertIn("Every due date above is an estimate.", text)
+                self.assertNotIn("Due date:", text)
+                self.assertIn("since Oct 17 Answer was due Aug 10, 2026 Agency", text.replace("Agency 4", "Agency"))
+                self.assertIn("Answer due date not known", text)  # a row with no due date is unchanged
+                self.assertEqual(banned_words(text), [])
+        for basis in ("recorded_receipt", "unknown_basis"):
+            for flip in (False, True):
+                with self.subTest(mixed=basis, flip=flip):
+                    pair = [row(1, aug, aug), row(2, aug, aug, basis=basis)]
+                    text = waiting(pair[::-1] if flip else pair)
+                    self.assertNotIn("Every due date", text)
+                    self.assertEqual(text.count("Due date: an estimate"), 1)
+        alone = waiting([row(1, aug, aug)])
+        self.assertIn("Due date: an estimate", alone)
+        self.assertNotIn("Every due date", alone)
+        law = waiting([row(1, aug, aug, basis="unknown_basis"), row(2, aug, aug, basis="unknown_basis")])
+        self.assertEqual(law.count("Due date: how this date was set is not known"), 2)  # not said as "Every ..."
 
     def test_system_links_the_optional_pages_only_when_they_are_set_up(self):
         model = {"queue": {"state": "unavailable"}, "approval_anchor": "ok", "approval_anchor_pinned": True}
