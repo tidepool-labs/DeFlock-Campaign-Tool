@@ -23,6 +23,12 @@ PLAIN_KINDS = {
 OPTIONAL_PAGES = (("redactions_configured", "/redactions", "Redactions to sign", "redactions to sign"),
                   ("findings_configured", "/findings/review", "Findings to review", "findings to review"))
 PAST_DUE_NOTE = "Past due is counted from our records. It is not a legal finding."
+# AGE-3184 live census 12-15: Home said "not a legal finding" up to six times (each past-due card, a reminder card,
+# Agencies past due, Next 7 days, Waiting on agencies, Where each agency stands). Home now says it once, under
+# Agencies past due, whenever the page shows a due date or a day past due.
+LEGAL_NOTE = ("Due dates and days past due come from our records and the public records law. "
+              "They are not a legal finding.")
+NO_REPLY_NOTE = " Counted from our records, not a legal finding."  # kept in decision_rows for other readers
 # An earlier send may have gone out. Our sends leave no copy in Sent mail, so never point there (mail_send).
 UNCLEAR_SEND = "We cannot tell if it went out. Do not send it again until someone checks what happened."
 # Reminder status lines (followup_clock.reminder_status reasons) as G reads them on Home (AGE-3184).
@@ -269,9 +275,9 @@ def _public_what(event):
 def _no_reply(day, label):
     """A reminder's reason in words (AGE-3184): the date in words and how its due date was set, never the label code."""
     parsed = cb._day(day)
-    return "No reply since %s. Due date: %s. Counted from our records, not a legal finding." % (
+    return "No reply since %s. Due date: %s.%s" % (
         _full_day(parsed) if parsed else day,
-        console_calendar.PLAIN_BASIS.get(label) or "how this date was set is not known")
+        console_calendar.PLAIN_BASIS.get(label) or "how this date was set is not known", NO_REPLY_NOTE)
 
 
 REMINDERS_OFF = REMINDER_WORDS["Reminders are off for this agency (see Settings)"]
@@ -327,9 +333,10 @@ def _waiting_item(r, today, numbers, notes):
     return '<li>%s · %s%s%s</li>' % (head, status, dates, "".join("<br>" + n for n in notes))
 
 
-def render_waiting(state, today, numbers=None):
+def render_waiting(state, today, numbers=None, legal_note=True):
     """Requests waiting on agencies, past due first (AGE-3184: a list that reads on a phone, no codes or date labels).
-    ``numbers`` names each request by its number on the agency page; without it no number is shown."""
+    ``numbers`` names each request by its number on the agency page; without it no number is shown. Home passes
+    ``legal_note=False`` because it says LEGAL_NOTE once for the whole page."""
     out = ['<section id="waiting"><h2>Waiting on agencies</h2>']
     if state["state"] != "ok":
         return "\n".join(out + ['<p role="status">%s</p></section>' % esc(
@@ -349,7 +356,7 @@ def render_waiting(state, today, numbers=None):
             _waiting_item(r, today, numbers or {}, [] if shared else n) for r, n in zip(rows[:40], notes)))
     if shared:
         out.append('<p>%s</p>' % once[shared])
-    if any(r["overdue"] for r in rows[:40]):
+    if legal_note and any(r["overdue"] for r in rows[:40]):
         out.append('<p class="muted">%s</p>' % PAST_DUE_NOTE)
     if not rows:
         out.append('<p>No requests waiting on agencies.</p>' if state.get("received", "ok") == "ok"
@@ -523,14 +530,16 @@ def render_system(model):
     return '<section id="system"><h2>System</h2><ul>%s</ul></section>' % "".join(lines)
 
 
-def render_overview(overdue, waiting=None):
+def render_overview(overdue, waiting=None, note=None):
     """Agencies past due (AGE-894): one card per agency, most days past due first, each opening its timeline in one
-    tap. AGE-3184: the same words as the Agencies page and the waiting list ("Past due"), never shouted."""
+    tap. AGE-3184: the same words as the Agencies page and the waiting list ("Past due"), never shouted. ``note`` is
+    Home's one legal note (LEGAL_NOTE), said at the end of this section."""
+    end = ('<p class="muted legal-note">%s</p>' % esc(note) if note else "") + "</section>"
     out = ['<section id="home-overview"><h2>Agencies past due</h2>']
     if overdue is None:
         out.append('<p role="status">%s</p>' % esc(
             'Not known which agencies are past due: some request information could not be loaded.'))
-        return "".join(out + ['</section>'])
+        return "".join(out + [end])
     if not overdue:
         out.append('<p>No agency is past due on our records.</p>')
     else:
@@ -539,8 +548,7 @@ def render_overview(overdue, waiting=None):
             if row["overdue"]:
                 agency = agencies.setdefault(row["agency_key"] or "", {"name": row["agency"], "days": row["days"], "count": 0})
                 agency["count"] += 1
-        out.append('<p class="muted">Days past the due date on our records; not a legal finding.</p>'
-                   '<ul class="agency-cards" role="list">')
+        out.append('<ul class="agency-cards" role="list">')
         for key, agency in list(agencies.items())[:8]:
             # AGE-3184 live census 12-15: each card said "Past due" twice ("Past due 127 days · 1 request past due")
             # under the heading "Agencies past due". It now says "127 days past due"; the number of requests only when
@@ -556,7 +564,7 @@ def render_overview(overdue, waiting=None):
     if overdue:
         out.append('<p><a href="/board?filter=overdue">%s</a></p>' % (
             "See the request past due" if overdue == 1 else "See all %s past due" % _requests(overdue)))
-    return "".join(out + ['</section>'])
+    return "".join(out + [end])
 
 
 def _status_line(decisions, week, overdue, waiting):
@@ -652,7 +660,7 @@ def render_home(model, token):
     if not rows and not blocked:
         out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>'
                    if decision_count == "unknown" else '<p>All caught up. Nothing needs you.</p>')
-    seen, total = {}, {}
+    seen, total, dated = {}, {}, False
     numbers = console_calendar._request_numbers(model)  # each request named by its number on the agency page
     for row in rows:
         total[(row["agency"], row["what"])] = total.get((row["agency"], row["what"]), 0) + 1
@@ -667,9 +675,10 @@ def render_home(model, token):
             request = numbers.get((row["agency"], row["request"])) if row["request"] else None
             what += " (%sitem %d of %d)" % ("request %d, " % request if request else "", seen[key], total[key])
         if row["overdue_days"] is not None:
-            what += ' <span class="overdue">Past due %s</span> (on our records; not a legal finding)' % _days(row["overdue_days"])
+            what += ' <span class="overdue">Past due %s</span>' % _days(row["overdue_days"])
         if row["kind"] in (*followup_clock.REMINDERS, followup_clock.NOTICE) or row["why"] == UNCLEAR_SEND:
-            what += "<br>" + esc(row["why"])
+            dated |= row["why"].endswith(NO_REPLY_NOTE)
+            what += "<br>" + esc(row["why"].removesuffix(NO_REPLY_NOTE))
         if row["source"] == "queue":
             from . import mail_preview
             context = mail_preview.context_html(model.get("review_context", {}).get(row["id"]))
@@ -696,8 +705,17 @@ def render_home(model, token):
         out.append('<li><h3>%s</h3><div id="%s">%s</div>%s%s</li>' % (agency, context_id, what, waited, link))
     if rows:
         out.append('</ul>')
+    waiting_html = render_waiting(waiting, today, numbers, legal_note=False)
+    standing_html = console_standing.render_standing(model, today, legal_note=False)
+    # The one legal note: whenever any part of Home shows a day past due or a due date (#2454 review: also an answer
+    # due later than this week on Waiting on agencies, and a next expected date on Latest from each agency).
+    waiting_dated = waiting["state"] == "ok" and any(r["overdue"] or r["due_day"] for r in waiting["rows"][:40])
+    latest_dated = model["timeline"]["state"] == "ok" and any(r["next"] for r in timeline_rows(model, today)[:30])
+    dated = (dated or bool(overdue) or (known and bool(week)) or waiting_dated or latest_dated
+             or any('class="overdue"' in part for part in (*out, waiting_html, standing_html)))
     # AGE-894: Home shows three sections (Needs you, Agencies past due, Not working yet); the rest sits under More detail.
-    out.extend(('</section>', render_overview(overdue, waiting), console_not_working.render(model.get("not_working", {})),
+    out.extend(('</section>', render_overview(overdue, waiting, LEGAL_NOTE if dated else None),
+                console_not_working.render(model.get("not_working", {})),
                 '<details id="more"><summary>More detail</summary>', '<section id="week"><h2>Next 7 days</h2>'))
     if calendar["state"] != "ok":
         out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note("Calendar", calendar.get("code"))))
@@ -712,13 +730,12 @@ def render_home(model, token):
         for entry in week[:20]:
             out.append('<li><a href="/calendar?month=%s">%s</a></li>' % (
                 entry["date"].strftime("%Y-%m"), esc(_week_line(entry, numbers))))
-        out.append('</ul><p class="muted">Due dates come from our records and the public records law. '
-                   'They are not a legal finding.</p>')
+        out.append('</ul>')
     out.append('</section>')
-    out.append(render_waiting(waiting, model["now"].date(), numbers))
-    out.append(render_progress(model, model["now"].date()))
+    out.append(waiting_html)
+    out.append(render_progress(model, today))
     out.append(render_system(model))
-    out.append(console_standing.render_standing(model, model["now"].date()))
+    out.append(standing_html)
     out.append(console_outstanding.render_outstanding(model))
     if "site_prs" in model:  # DF2007-09: read from the operator-captured sidecar, never a count of zero when unavailable
         out.append(site_prs.home_card(model["site_prs"]))

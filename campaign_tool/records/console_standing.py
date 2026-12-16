@@ -153,8 +153,9 @@ def _line(row, today):
     return "<li>%s: %s</li>" % (name, text)
 
 
-def render_standing(model, today):
-    """Home 'Where each agency stands' (AGE-3184, G 12-12 plain words): counts first, one line per agency folded."""
+def render_standing(model, today, legal_note=True):
+    """Home 'Where each agency stands' (AGE-3184, G 12-12 plain words): counts first, one line per agency folded.
+    Home passes ``legal_note=False``: it says its legal note once for the whole page (console_home.LEGAL_NOTE)."""
     out = ['<section id="standing"><h2>Where each agency stands</h2>']
     if model["timeline"]["state"] != "ok":
         return out[0] + '<p role="status">%s No agency rows can be shown.</p></section>' % esc(
@@ -174,6 +175,6 @@ def render_standing(model, today):
     out.append('<details><summary>See %s %d agenc%s%s</summary><ul>%s</ul></details>' % (
         "the" if partial else "all", len(rows), "y" if len(rows) == 1 else "ies", " with a request" if partial else "",
         "".join(_line(r, today) for r in rows)))
-    if any(r["rank"] == "overdue" for r in rows):
+    if legal_note and any(r["rank"] == "overdue" for r in rows):
         out.append('<p class="muted">Past due is counted from our records. It is not a legal finding.</p>')
     return "\n".join(out + ["</section>"])
