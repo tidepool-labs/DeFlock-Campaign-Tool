@@ -52,10 +52,22 @@ def held_note(rows, approvals, held=None, offices=None):
     # AGE-3184 live census 12-15: "4 drafts are on hold, so not shown here." stood over the list that shows them. When
     # each one is listed with its reason, the line says what the list is instead.
     head = '%d draft%s on hold:' % (count, 's are' if count != 1 else ' is')
-    items = ''.join('<li><a href="/review?id=%s">%s</a>: %s</li>' % (
-        esc(r['id']), esc((offices or {}).get(r['id'], (None, None))[1] or console_layout.words(r['agency_id'])),
-        esc(held[r['id']])) for r in waiting)
-    return '<section class="held-letters" role="status"><p>%s</p><ul>%s</ul></section>' % (head, items)
+    # AGE-3184 census 12-16: Home listed "Santa Maria Police: A later letter replaced this draft. Keep it in history."
+    # twice, word for word. Drafts with the same office and the same reason are one line that says how many and
+    # links each one ("Draft 1 · Draft 2", as Draft history does), in list order.
+    groups = {}
+    for r in waiting:
+        name = (offices or {}).get(r['id'], (None, None))[1] or console_layout.words(r['agency_id'])
+        groups.setdefault((name, held[r['id']]), []).append(r['id'])
+    items = []
+    for (name, reason), ids in groups.items():
+        if len(ids) == 1:
+            items.append('<li><a href="/review?id=%s">%s</a>: %s</li>' % (esc(ids[0]), esc(name), esc(reason)))
+            continue
+        links = ' · '.join('<a href="/review?id=%s">Draft %d</a>' % (esc(i), n) for n, i in enumerate(ids, 1))
+        items.append('<li>%s, %d drafts. For each: %s <span class="each">%s</span></li>' % (
+            esc(name), len(ids), esc(reason), links))
+    return '<section class="held-letters" role="status"><p>%s</p><ul>%s</ul></section>' % (head, ''.join(items))
 
 
 def pending(rows, model, today):
