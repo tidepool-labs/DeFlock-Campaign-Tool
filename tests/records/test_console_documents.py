@@ -236,6 +236,24 @@ class ScreenC(unittest.TestCase):
                 mixed = cd.render(self.model(), NOW, "alpha-pd", request_numbers={"alpha-pd": {"R-1": 1}})
                 self.assertEqual(mixed.count("· for request 1 ·"), 1)
                 self.assertIn("<p>Request 1: 1 of 2 questions answered.</p>", mixed)
+        # RETURN #2467 at c048e846: a document or an answer with no request is not the sole request's, in both orders.
+        for first in (True, False):
+            with self.subTest(no_request_first=first):
+                extra = dict(doc["items"][1], item_id="i-c", request_id=None)
+                put(path, dict(doc, items=[doc["items"][0]] + ([extra, doc["items"][1]] if first
+                                                                else [doc["items"][1], extra])))
+                mixed = cd.render(self.model(), NOW, "alpha-pd", request_numbers={"alpha-pd": {"R-1": 1}})
+                self.assertEqual(mixed.count("· for request 1 ·"), 1)
+                self.assertIn("<p>Request 1: 1 of 2 questions answered.</p>", mixed)
+        put(path, doc)
+        v = cd.view(self.model(), "alpha-pd", NOW)
+        known = v["dispositions"][0]
+        for order in ([known, dict(known, request_id=None)], [dict(known, request_id=None), known]):
+            with self.subTest(answers=[d["request_id"] for d in order]):
+                block = cd.render_agency(dict(v, dispositions=order), request_numbers={"alpha-pd": {"R-1": 1}})
+                self.assertIn("<p>Request 1: 1 of 2 questions answered.</p>", block)
+                self.assertIn("<p>A request: 1 of 2 questions answered.</p>", block)
+                self.assertEqual(block.count("· for request 1 ·"), 1)
 
     def test_task_box_never_claims_clear_from_a_missing_or_unknown_source(self):
         """Terra RETURN at 0c29f8ab: an unread list is not an empty or checked one.

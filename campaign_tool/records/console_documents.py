@@ -538,9 +538,11 @@ def render_agency(v, *, proposal_ids=frozenset(), opened=False, request_numbers=
     numbers = _office_numbers(v, request_numbers)
     # AGE-3184 live 12-15: every one of an office's 23 lines said "for request 1" when the Agency page lists only that
     # one request. Then the number tells G nothing, so no line says it; Technical details still maps it. A line for a
-    # request the Agency page does not list keeps the others numbered, so the two never read alike.
+    # request the Agency page does not list, or with no request at all, keeps the others numbered, so the two never
+    # read alike (RETURN #2467: a document with no request must not read as the sole request's).
     listed = (request_numbers or {}).get(v["agency_id"]) or {}
-    only = v["agency_id"] is not None and len(listed) == 1 and set(_requests(v)) <= set(listed)
+    refs = [i["request_id"] for i in v["items"]] + [d["request_id"] for d in v["dispositions"]]
+    only = v["agency_id"] is not None and len(listed) == 1 and all(ref and ref in listed for ref in refs)
     check = sum(1 for i in v["items"] if i["text_state"] in TO_CHECK)
     counts = [_count(len(v["items"]), "document")] + (["%d to check" % check] if check else [])
     if v["findings"]:
