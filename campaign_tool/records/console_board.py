@@ -767,13 +767,13 @@ def _event_lines(events, docs_href):
     """The events as list items, where the same dated line in a row is said once with how many times.
 
     AGE-3184 live 12-15: one agency's history read "Oct 29, 2026 Something arrived from them From their documents"
-    19 times in a row. Only lines that read exactly the same join; a line with no date or an unknown notice date never
-    joins, nor does a note a person added (its words would read as one thing done twice), and "Where each event came
-    from" still lists every event on its own."""
+    19 times in a row. Only lines that read exactly the same join; a line with no date, a date we cannot read or an
+    unknown notice date never joins, nor does a note a person added (its words would read as one thing done twice),
+    and "Where each event came from" still lists every event on its own."""
     runs = []
     for e in events:
         line = _event_line(e, docs_href)
-        joins = (bool(e.get("date")) and not _register_notice(e)
+        joins = (_day(e.get("date")) is not None and not _register_notice(e)
                  and (e.get("source") or {}).get("kind") != "manual")
         if joins and runs and runs[-1][1] == line:
             runs[-1][2] += 1

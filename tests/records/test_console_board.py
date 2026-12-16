@@ -145,6 +145,19 @@ class Boards(unittest.TestCase):
         self.assertNotIn("times", "".join(lines[1:]))
         self.assertEqual(cb._event_lines([arrived], "/documents"), [cb._event_line(arrived, "/documents")])
 
+    def test_events_whose_date_cannot_be_read_never_join(self):
+        # RETURN #2466 at 2b454b6b: "bad-one" and "bad-two" both render "date not known" and were joined as one day.
+        for dates in (("bad-one", "bad-two"), ("bad-one", "bad-one"), ("2026-13-40", "bad-one")):
+            with self.subTest(dates=dates):
+                events = [{"type": "received", "date": d, "source": {"kind": "received_item"}} for d in dates]
+                lines = cb._event_lines(events, "/documents")
+                self.assertEqual(len(lines), 2)
+                self.assertNotIn("times", "".join(lines))
+                self.assertEqual(lines[0], lines[1])  # they read alike, and still stay two lines
+        good = {"type": "received", "date": "2026-10-29", "source": {"kind": "received_item"}}
+        for order in ((good, dict(good, date="bad")), (dict(good, date="bad"), good)):  # both orders
+            self.assertEqual(len(cb._event_lines(list(order), "/documents")), 2)
+
     def test_agency_page_says_a_repeated_arrival_once(self):
         m = self.model()
         request = next(r for r in cb._requests(m) if r.get("agency_key") == "alpha-pd")
