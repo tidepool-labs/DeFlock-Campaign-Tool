@@ -290,6 +290,19 @@ def why_held(data, row):
     return "The letter check has not cleared it yet. Open it to see why."
 
 
+def _held_words(held):
+    """How many records we already have that look like an item, in words. The matches are pages ("<file> p.<n>");
+    AGE-3184 census 12-16: "223 records we already have" were pages, 200 of them from one file. When several matched
+    pages share a file they are counted by file; a match that is not a page counts as one record, as before."""
+    held = set(held)  # the same page matched twice is one page
+    files = {ref.split(" p.", 1)[0] for ref in held}
+    if len(files) == len(held):
+        return "%d record%s we already have" % (len(held), "" if len(held) == 1 else "s")
+    if len(files) == 1:
+        return "%d pages of 1 file we already have" % len(held)
+    return "pages from %d files we already have" % len(files)
+
+
 def assessment(data, row):
     result = ask_gate.result(data, row)
     heading, gaps = CHECK.get(result["verdict"], "Draft on hold"), result["gaps"]
@@ -332,9 +345,10 @@ def assessment(data, row):
             # of match is named with its own count.
             found = ["%d %s" % (len(hits), one if len(hits) == 1 else many)
                      for hits, one, many in ((item["prior"], "earlier question", "earlier questions"),
-                                             (item["answers"], "earlier answer", "earlier answers"),
-                                             (item["held"], "record we already have", "records we already have"))
+                                             (item["answers"], "earlier answer", "earlier answers"))
                      if hits]
+            if item["held"]:
+                found.append(_held_words(item["held"]))
             kind += " · Looks like " + (" and ".join([", ".join(found[:-1]), found[-1]]) if len(found) > 1
                                         else found[0])
         out.append('<details><summary>%s · %s</summary>' % (esc(title), kind))

@@ -1722,6 +1722,25 @@ class ItemWords(unittest.TestCase):
         self.assertNotIn("question or answer", card)
         self.assertEqual(banned_words(card), [])
 
+    def test_matched_pages_counted_by_file(self):
+        """AGE-3184 census 12-16: a held letter's item read "Looks like ... 223 records we already have"; the matches
+        were pages, 200 of them from one file. Contract: pages of files we hold are counted by file; a match that is
+        not a page (or pages of different files only) keeps the record count; both orders read the same."""
+        pages = ["f1 p.%d" % n for n in range(1, 4)] + ["f2 p.9"]
+        for held in (pages, pages[::-1]):
+            with self.subTest(first=held[0]):
+                card = self.card([self.item("1", [], held=held), self.item("2", ["a"], held=["f1 p.2"]),
+                                  self.item("3", [], held=["f1 p.1", "f1 p.2"]), self.item("4", [], held=["f1 p.1", "f2 p.1"])])
+                self.assertIn("<summary>Item 1 · New question · Looks like pages from 2 files we already have</summary>",
+                              card)
+                self.assertIn("<summary>Item 2 · New question · Looks like 1 earlier question and 1 record we already "
+                              "have</summary>", card)
+                self.assertIn("<summary>Item 3 · New question · Looks like 2 pages of 1 file we already have</summary>",
+                              card)
+                self.assertIn("<summary>Item 4 · New question · Looks like 2 records we already have</summary>", card)
+                self.assertNotIn("4 records", card)
+                self.assertEqual(banned_words(card), [])
+
     def contact_card(self, office, problems=()):
         result = {"verdict": "SEND", "gaps": [], "agency": "city", "items": [],
                   "first_contact": {"problems": list(problems), "exceptions": {}}}
