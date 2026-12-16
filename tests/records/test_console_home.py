@@ -664,6 +664,27 @@ class Waiting(unittest.TestCase):
         model = home.load(self.project, RUN, now=NOW)
         return model, home.render_home(model, '')
 
+    def test_a_passed_promised_date_is_named_and_the_met_answer_date_left_out(self):
+        # AGE-3184 census 12-15: a row read "Past due 29 days, since Nov 17 / Answer was due Aug 10, 2026" when only the
+        # date the agency gave had passed, so the answer due date read as a contradiction. Contract: such a row says
+        # the past-due day is the date they promised and leaves the passed answer due date out. Nearest allowed: a missed
+        # legal deadline keeps its row as before, and a promise row whose answer is due later keeps that date.
+        promise = [{'kind': 'promised_date_passed', 'label': 'promised date passed', 'date': '2026-10-27',
+                    'basis': 'recorded_receipt'}]
+        unsure = promise + [{'kind': 'unknown', 'label': 'x', 'date': None, 'basis': None}]
+        model, page = self.page([self.request('promise', due='2026-10-03', overdue_marks=promise),
+                                 self.request('late', due='2026-10-20', overdue='2026-10-20'),
+                                 self.request('later', due='2026-11-20', overdue_marks=promise),
+                                 self.request('unsure', due='2026-10-02', overdue_marks=unsure)])
+        section = visible_text(page.split('<section id="waiting">')[1].split('</section>')[0])
+        self.assertEqual(section.count('Past due 9 days, since Oct 27, the date they promised'), 2, section)
+        self.assertNotIn('Oct 3', section)
+        self.assertIn('Answer was due Oct 2, 2026', section)  # a due date marked not known keeps the date we have
+        self.assertIn('Past due 16 days, since Oct 20 ', section)
+        self.assertNotIn('Oct 20, the date they promised', section)
+        self.assertIn('Answer due Nov 20, 2026', section)
+        self.assertEqual(banned_words(section), [])
+
     def test_legal_note_when_the_only_dates_are_later_than_this_week(self):
         """#2454 review: one request due in 30 days, nothing past due and nothing in the next 7 days. Waiting on agencies
         and Latest from each agency still show a date, so Home says its legal note once. With no due date at all, none."""
