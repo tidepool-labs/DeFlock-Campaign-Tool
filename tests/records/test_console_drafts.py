@@ -444,6 +444,10 @@ class DraftHistoryShort(unittest.TestCase):
         for row in rows[1], rows[3], rows[5]:
             self.assertIn('href="/review?id=%s"' % row["id"], listed)
         self.assertNotIn("messages to match", listed)
+        # The main button's list (not decided) has the same row; an agency filter stays on the row's link.
+        self.assertIn(">3 messages to match to a request</a>", get(Source(rows), "/drafts?state=pending")[1])
+        self.assertIn('href="/drafts?kind=%s&amp;state=pending&amp;agency=unmatched">3 messages' % link,
+                      get(Source(rows), "/drafts?agency=unmatched")[1])
         lone = get(Source(rows[:2]))[1]  # one message waiting keeps its own row
         self.assertIn('href="/review?id=%s"' % rows[1]["id"], lone)
         self.assertNotIn("messages to match", lone)
