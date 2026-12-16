@@ -58,16 +58,30 @@ class PublicUpdates(Base):
     def test_box_explains_buttons_only_when_there_are_buttons(self):
         self.put_lines(candidate())
         model = self.model()
-        for token, says, buttons in (("tok", "Nothing is sent or published from this page. The buttons here only stop "
-                                             "updates or turn automatic posting off.", True),
+        # RETURN #2492: an unsigned waiting line shows "Approve this update", which lets a later records update post it
+        # even with automatic posting off; the box must say so next to that button, never "only stop updates".
+        approve = ("Nothing is sent or published from this page. If you approve an update, a later records update can "
+                   "post it, even with automatic posting off. The other buttons only stop updates or turn automatic "
+                   "posting off.")
+        for token, says, buttons in (("tok", approve, True),
                                      (None, "Nothing is sent or published from this page.", False)):
             with self.subTest(token=token):
                 rendered = co.render_public(model, token)
                 plain, tech = about(rendered)
                 self.assertEqual(plain, says)
                 self.assertEqual("<button" in rendered, buttons)
+                self.assertEqual('action="/public-updates/approve-line"' in rendered, buttons)
+                self.assertEqual(rendered.count(">Approve this update</button>"), 1 if buttons else 0)
                 self.assertEqual(JARGON.findall(plain), [])
                 self.assertIn("Run %s. %s" % (model["run_id"], co.LABEL), html.unescape(tech))
+        # The same line once signed: no approval button is left, so every button only stops or turns posting off.
+        line = model["public"]["lines"][0]
+        line.update(signed_revision=line["revision"], signed_by="owner@example.invalid")
+        rendered = co.render_public(model, "tok")
+        self.assertNotIn("Approve this update", rendered)
+        self.assertIn("<button", rendered)
+        self.assertEqual(about(rendered)[0], "Nothing is sent or published from this page. The buttons here only stop "
+                                             "updates or turn automatic posting off.")
 
 
 if __name__ == "__main__":

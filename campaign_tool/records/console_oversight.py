@@ -728,10 +728,18 @@ def render_public(model, token):
         out.append('<details class="tech"><summary>Technical details</summary>%s</details>' % "".join(tech))
     # AGE-3184 census 12-16: the box read "Run run_.... Private; review required. Stuck and overdue are arithmetic on our
     # records, not a legal finding." This page shows neither stuck nor past-due requests, so only what G can use stays
-    # open; the run and the label stay for checking, folded. A read-only copy (token None) has no buttons to explain.
+    # open; the run and the label stay for checking, folded. The box explains only the buttons the page shows (RETURN
+    # #2492: "Approve this update" lets a later records update post that line even with automatic posting off, so the
+    # box never says every button only stops updates while that button is there).
+    shown = "".join(out)
+    buttons = ""
+    if 'action="/public-updates/approve-line"' in shown:
+        buttons = (" If you approve an update, a later records update can post it, even with automatic posting off."
+                   " The other buttons only stop updates or turn automatic posting off.")
+    elif "<form" in shown:
+        buttons = " The buttons here only stop updates or turn automatic posting off."
     out.append(console_layout.run_details(
-        "<p>Nothing is sent or published from this page.%s</p>" % (
-            "" if token is None else " The buttons here only stop updates or turn automatic posting off.") +
+        "<p>Nothing is sent or published from this page.%s</p>" % buttons +
         '<details class="tech"><summary>Technical details</summary><p>Run %s. %s</p></details>' % (
             esc(model["run_id"]), esc(LABEL))))
     return "\n".join(out + [console_layout.END]) + "\n"
