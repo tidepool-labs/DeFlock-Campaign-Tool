@@ -488,12 +488,19 @@ def _who(e):
 
 def _request_numbers(model):
     """{(agency key, request reference): the request's number on that agency's page} (AGE-3184: a request is named
-    by its number there, never by its code). Empty, so no number is shown, when the request list cannot be read."""
+    by its number there, never by its code). Empty, so no number is shown, when the request list cannot be read.
+
+    An agency with only one request gets no number (AGE-3184 live census 12-15: Calendar and Home said "request 1"
+    after every agency, though most have one request; the agency's name already says which)."""
     if (model.get("timeline") or {}).get("state") != "ok":
         return {}
     try:
-        return {(agency, ref): number for agency in cb.agencies(model)
-                for ref, number in cb.request_numbers(cb.agency_view(model, agency)).items()}
+        out = {}
+        for agency in cb.agencies(model):
+            numbers = cb.request_numbers(cb.agency_view(model, agency))
+            if len(set(numbers.values())) > 1:
+                out.update(((agency, ref), number) for ref, number in numbers.items())
+        return out
     except (KeyError, TypeError, AttributeError, ValueError):
         return {}
 

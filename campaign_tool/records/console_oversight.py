@@ -310,6 +310,33 @@ def _fold(title, count, items, empty, *, opened=False):
         " open" if opened and items else "", esc("%s: %s" % (title, count)), body)
 
 
+def _step_once(rows, lead=""):
+    """List rows of (plain step, agency link html, plain note) so a step shared by several rows is said once
+    (AGE-3184): the step, then one line per agency under it. A step only one row has keeps its own line.
+    Groups keep the order of their first row; rows keep their order inside a group."""
+    groups = {}
+    for step, link, note in rows:
+        groups.setdefault(step, []).append((link, note))
+    items = []
+    for step, members in groups.items():
+        if len(members) == 1:  # the old single line: "Agency: note. Next: step" or "Agency: step"
+            link, note = members[0]
+            items.append("%s: %s%s" % (link, esc(note + " ") if note else "", esc(lead + step)))
+        else:
+            items.append('%s<ul class="lines">%s</ul>' % (esc(lead + step), "".join(
+                "<li>%s%s</li>" % (link, esc(": " + note) if note else "") for link, note in members)))
+    return items
+
+
+def _late_linked(row):
+    """One past-due sentence with the agency's name as its link (AGE-3184 live 12-15: every row said the name twice,
+    'X has not answered in time. Open X'). A sentence without the name keeps the old 'Open X' link after it."""
+    text, name = esc(cb._late_text(row)), cb._name(row)
+    if name and esc(name) in text:
+        return text.replace(esc(name), _agency_link(row["agency_key"], name), 1)
+    return "%s %s" % (text, _agency_link(row["agency_key"], "Open " + name))
+
+
 def _expiry(link):
     day = cb._day(link["expiry"])
     shown = "%s %d" % (day.strftime("%b"), day.day) if day else "on a date not known"
@@ -386,10 +413,10 @@ def render_oversight(model):
            console_layout.sources_banner(missing),
            _oversight_task(len(letters), len(late), len(decisions), queue["state"] == "ok" and timeline_ok)]
 
-    def unknown(ok, items, title, empty, why, opened=False):
+    def unknown(ok, items, title, empty, why, opened=False, count=None):
         if not ok:
             return _fold(title, "not known", [], why)
-        return _fold(title, len(items), items, empty, opened=opened)
+        return _fold(title, len(items) if count is None else count, items, empty, opened=opened)
 
     timeline_why = "Not known: the request timeline could not be read."
     letter_fold = unknown(queue["state"] == "ok", ['<a href="/approve?id=%s">%s</a>: %s, %s.' % (
@@ -403,16 +430,16 @@ def render_oversight(model):
                                               "%s also waiting, but not ready to approve here yet." % _n(
                                                   others, "other draft is", "other drafts are")))
     out.append(letter_fold)
-    out.append(unknown(timeline_ok, ["%s: %s" % (_agency_link(d["agency_key"], d["agency"]),
-                                                 esc(cb.plain_step(d["action"], "G"))) for d in decisions],
-                       "Requests waiting on you", "No request waits on you.", timeline_why))
-    out.append(unknown(timeline_ok, ["%s %s" % (esc(cb._late_text(r)), _agency_link(r["agency_key"], "Open " + cb._name(r)))
-                                     for r in late],
+    out.append(unknown(timeline_ok, _step_once(
+        [(cb.plain_step(d["action"], "G"), _agency_link(d["agency_key"], d["agency"]), "") for d in decisions]),
+                       "Requests waiting on you", "No request waits on you.", timeline_why, count=len(decisions)))
+    out.append(unknown(timeline_ok, [_late_linked(r) for r in late],
                        "Past due", "Nothing is past due.", timeline_why))
-    out.append(unknown(timeline_ok, ["%s: nothing new for %s. Next: %s" % (
-        _agency_link(s["agency_key"], s["agency"]), esc(_n(s["idle_days"], "day", "days")),
-        esc(cb.plain_step(s["action"], s["owner"]))) for s in stuck],
-        "Stuck on our side for %d days or more" % (STUCK_HOURS // 24), "Nothing is stuck with us.", timeline_why))
+    out.append(unknown(timeline_ok, _step_once(
+        [(cb.plain_step(s["action"], s["owner"]), _agency_link(s["agency_key"], s["agency"]),
+          "nothing new for %s." % _n(s["idle_days"], "day", "days")) for s in stuck], lead="Next: "),
+        "Stuck on our side for %d days or more" % (STUCK_HOURS // 24), "Nothing is stuck with us.", timeline_why,
+        count=len(stuck)))
     out.append(unknown(links_ok, [_expiry(x) for x in expiring],
                        "Download links that expire within %d days" % EXPIRING_DAYS, "No download link expires soon.",
                        "Not known: the list of download links could not be read."))

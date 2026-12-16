@@ -190,9 +190,9 @@ def coded_note(name, code):
 # Why a records update refused a saved choice, for the refusal codes console_apply.outcome writes (AGE-3184: G reads
 # the reason, not "Technical details say why"). Any other code keeps that pointer; the code itself is never shown.
 REFUSAL_REASONS = {
-    "STALE_REVISION": "The item changed after you decided. Decide again if you still want it.",
+    "STALE_REVISION": "It changed after you decided. Decide again if you still want it.",
     "SIGNATURE_REFUSED": "Your approval signature could not be checked.",
-    "INVALID_TRANSITION": "The item could no longer take this decision.",
+    "INVALID_TRANSITION": "It was no longer at a step where this choice could be used.",
     "REFUSED phone_expired": "The phone approval ran out before the update. Tap again.",
     "REFUSED phone_replay": "This phone approval was already used. Tap again.",
     # Older records updates turned a held letter down instead of keeping it waiting (now console_apply.HELD).

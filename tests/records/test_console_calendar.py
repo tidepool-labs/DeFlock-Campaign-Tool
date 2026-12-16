@@ -158,8 +158,23 @@ class Calendar(unittest.TestCase):
         self.assertNotIn("Nothing due in the next 7 days", page)
         self.assertIn("1 due in the next 7 days", page)
         week = page.split('<section id="week">')[1].split("</section>")[0]
-        self.assertIn("Sun, Nov 8 · BETA-SO · Answer due · request 1 · not yet checked against the law", week)
-        self.assertNotIn("R-only-due", week)  # named by its number, never by its code (AGE-3184)
+        self.assertIn("Sun, Nov 8 · BETA-SO · Answer due · not yet checked against the law", week)
+        self.assertNotIn("R-only-due", week)  # never by its code (AGE-3184), and BETA-SO's only request needs no number
+        self.assertNotIn("request 1", week)
+
+    def test_a_request_number_only_when_the_agency_has_more_than_one(self):
+        # AGE-3184 live census 12-15: Calendar listed "Aug 10 California Highway Patrol · request 1" for agencies with
+        # one request. Fails if an agency's only request gets a number, or one of two loses it. Nearest allowed: two
+        # requests at one agency keep "request 1" / "request 2", in either order.
+        for rows in ([row("alpha-pd", "R-1"), row("alpha-pd", "R-2"), row("beta-so", "R-9")],
+                     [row("beta-so", "R-9"), row("alpha-pd", "R-2"), row("alpha-pd", "R-1")]):
+            numbers = cc._request_numbers(self.model(rows))
+            self.assertEqual(sorted(set(numbers.values())), [1, 2], numbers)  # each request may have two references
+            self.assertEqual({agency for agency, _ in numbers}, {"alpha-pd"})
+            page = cc.render(self.model(rows), TODAY, TODAY.replace(day=1))
+            self.assertIn("BETA-SO · Answer due", visible_text(page))
+            self.assertNotRegex(visible_text(page), r"BETA-SO · [^·]*· request \d")
+            self.assertRegex(visible_text(page), r"ALPHA-PD · [^·]*· request [12]")
 
     def test_each_kind_with_basis_source_and_month_day(self):
         rows = [row("alpha-pd", "R-1"),

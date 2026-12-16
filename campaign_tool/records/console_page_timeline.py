@@ -67,7 +67,12 @@ def _request_numbers(model):
 
 
 def _request_words(numbers, agency_key, request_id):
+    """"request 2" by its number on the agency page; "" for an agency's only request (AGE-3184 live census 12-15:
+    "request 1" after every agency that has one request; the name already says which); "one of their requests"
+    when the number cannot be worked out (no guess)."""
     number = numbers.get((agency_key, request_id)) if request_id else None
+    if number and {n for (agency, _), n in numbers.items() if agency == agency_key} == {number}:
+        return ""
     return "request %d" % number if number else "one of their requests"
 
 
@@ -195,9 +200,8 @@ def _dates_passed(model, agency):
         # AGE-3184 live census 12-15: a request with two passed dates had two lines, the name said twice. Now one
         # line per request names it once and says each date.
         if texts:
-            lines.append("<li>%s, %s: %s</li>" % (esc(_who(r)), esc(_request_words(numbers, r.get("agency_key"),
-                                                                                    r.get("request_id"))),
-                                                  esc(" ".join(texts))))
+            words = _request_words(numbers, r.get("agency_key"), r.get("request_id"))
+            lines.append("<li>%s: %s</li>" % (esc(_who(r) + (", " + words if words else "")), esc(" ".join(texts))))
     if not lines:
         return ""
     return ('<details class="passed"><summary>Which deadlines passed</summary><ul>%s</ul><p class="muted">These dates are '
@@ -221,11 +225,12 @@ def _event(r):
             if r["day"] else "<span>No date</span>")
     note = "" if r.get("notice") else BASIS_NOTE.get(r["basis"], "")
     times = r.get("times", 1)
-    return ('<li class="event" data-day="%s" data-basis="%s">%s<span class="what">%s</span><span class="who">%s · '
-            '%s</span>%s</li>' % (
+    return ('<li class="event" data-day="%s" data-basis="%s">%s<span class="what">%s</span><span class="who">%s%s'
+            '</span>%s</li>' % (
                 r["day"].isoformat() if r["day"] else "undated", r["basis"], when,
                 esc(r["what"]) + (", %d times" % times if times > 1 else ""), agency,
-                esc(r["request_words"]), '<span class="muted">%s</span>' % esc(note) if note else ""))
+                " · " + esc(r["request_words"]) if r["request_words"] else "",
+                '<span class="muted">%s</span>' % esc(note) if note else ""))
 
 
 def repeats(chosen):
