@@ -5,6 +5,7 @@ No changes to original messages, ledger joins, approval decisions or the placeme
 from collections import Counter, defaultdict
 import os
 from pathlib import Path
+import re
 import sqlite3
 
 from .. import approval_queue as aq, ask_ledger, mail_drafts
@@ -99,7 +100,33 @@ def _portal(filings, by_sha, assigned):
     return mapped, aliases, receipts
 
 
-def _prepare(active, data, queue, placements, messages, stamps, items, decisions):
+def _split_reminder(row, office, headers, day, reviewed, earlier, registered):
+    """A reviewed envelope split can preserve the parent office's request ID on the approved row.
+
+    Use only a single earlier request of the actual custodian. Require its number in the approved
+    subject and body and the identical Sent subject. Never copy the parent ID or open a case by guess.
+    """
+    if row["kind"] != aq.CORRESPONDENCE or not day:
+        return None
+    cases = {case for routes in reviewed.values() for case in routes if case[0] == office}
+    cases.update(case for case in registered if case[0] == office)
+    case = routing._one(cases)
+    if not case or case not in earlier or earlier[case] >= day:
+        return None
+    ref = re.fullmatch(r"[A-Za-z]{2,8}-([0-9]{2,10})", case[1])
+    subject = row["evidence"]["envelope"].get("subject")
+    if not ref or not subject or subject != headers.get("subject"):
+        return None
+    number = ref[1]
+    marker = r"#\s*" + number + r"(?=$|\s|[.,:;](?:\s|$))"
+    if (not re.search(r"\b(?:PRR|CPRA|PRA|request)\s*" + marker, subject, re.I)
+            or subject.count("#") != 1 or re.findall(r"\d{2,}", subject) != [number]
+            or row["body"].count("#") != 1 or not re.search(marker, row["body"])):
+        return None
+    return case
+
+
+def _prepare(active, data, queue, placements, messages, stamps, items, decisions, registered):
     reviewed, earlier = _cases(data)
     approved = _approved(data, queue, placements)
     counts = Counter(sha for (folder, _, _), sha in active.items() if folder in ("INBOX", "Sent"))
@@ -129,10 +156,14 @@ def _prepare(active, data, queue, placements, messages, stamps, items, decisions
             if not (cite in approved and item and msg and not mail["blocked"]):
                 continue
             office, row, at = approved[cite]
-            case = routing._one(routes) if routes else (office, row["request_id"])
+            if routes:
+                case = routing._one(routes)
+            elif row["agency_id"] != office:
+                case = _split_reminder(row, office, mail["headers"], day, reviewed, earlier, registered)
+            else:
+                case = office, row["request_id"]
             if (not case or case[0] != office or not when or when != at or not routing.IDENT.fullmatch(case[1])
                     or case[1] == "agency-wide" or not _same_recipient(row, mail["headers"])
-                    or (not routes and row["agency_id"] != office)
                     or (known and case != known) or (mail["office"] and mail["office"] != office)):
                 continue
             sent[sha] = case
@@ -148,7 +179,8 @@ def project(report, *, data, queue, placements, messages, stamps, decisions, reg
     """Only new run outputs are enriched. Keep active inbox coverage even without an adopted item."""
     respect_holds(report["items"], decisions)
     items = {item["original_sha256"]: item for item in report["items"]}
-    mails, approved, earlier, absent = _prepare(data["active"], data, queue, placements, messages, stamps, items, decisions)
+    mails, approved, earlier, absent = _prepare(data["active"], data, queue, placements, messages, stamps,
+                                               items, decisions, registered)
     by_sha = {m["sha"]: m for m in mails}
     current = [f for f in filings if f["sent"] in approved and f["receipt"] in by_sha]
     mapped, aliases, receipts = _portal(current, by_sha, approved)
