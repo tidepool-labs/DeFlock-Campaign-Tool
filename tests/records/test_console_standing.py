@@ -126,6 +126,32 @@ class Standing(unittest.TestCase):
         self.assertIn("It is not a legal finding.", page)
         self.assertEqual(banned_words(page), [])
 
+    def test_line_names_the_same_past_due_day_as_home_s_lists(self):
+        # AGE-3184 census 12-15: an agency with an estimated legal deadline (Oct 16) and a passed promised date (Oct 30)
+        # read "Past due since Oct 30" here, while Agencies past due and Waiting on agencies on the same Home counted
+        # from Oct 16. Contract: this line names the earliest past-due day up to today, with how that day was set, in
+        # either mark order. Nearest allowed: a single on-record day keeps its line as before (test above).
+        original = {}
+
+        def two(order):
+            def change(doc):
+                first = original.setdefault("mark", doc["requests"][0]["overdue_marks"][0])
+                guess = dict(first, kind="statutory_date_passed", date="2026-10-10", basis="submission_proxy")
+                promised = dict(first, kind="promised_date_passed", date="2026-10-20")
+                doc["requests"][0]["overdue_marks"] = [guess, promised] if order else [promised, guess]
+            return change
+
+        for order in (0, 1):
+            with self.subTest(order=order):
+                self.edit(two(order))
+                model = home.load(self.project, RUN, now=NOW)
+                standing = cs.render_standing(model, TODAY)
+                self.assertTrue(lines(standing)[0].startswith(
+                    "ALPHA-PD: Past due since Oct 10 (estimated from the day we sent it). "), lines(standing))
+                self.assertNotIn("Oct 20", visible_text(standing))
+                waiting = home.render_waiting(model["waiting"], TODAY)
+                self.assertIn("Past due 26 days, since Oct 10", visible_text(waiting))
+
     # #2312 review 1: without the agency list only agencies with a request are known, and the page says so.
     def test_no_agency_list_says_only_agencies_with_a_request_show(self):
         note = "Only agencies with a request are shown. The full agency list is not set up here."
