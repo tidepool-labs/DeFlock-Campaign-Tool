@@ -250,6 +250,9 @@ class Comparison(Panel):
         self.assertNotIn('class="cmp-agencies"', html)
         self.assertNotIn('<nav class="filters"', html)
         self.assertEqual(re.findall(r'<section class="task-list" aria-label="([^"]*)"><h2>', html), ["A one", "A two"])
+        # AGE-3184: served through the real handler, both sit under the one closed line (nothing to do there).
+        self.assertIn('<details class="cmp-all"><summary>See the checks for each agency · 2 agencies</summary>'
+                      '<section class="task-list" aria-label="A one">', html)
         # A filter in use keeps the list and the way back to All.
         gaps_only = self.live_get("/comparison?status=gap")
         self.assertIn(">A two</a>: 0 gaps, 0 matching, 15 not known</li>", flat(gaps_only))
