@@ -224,6 +224,9 @@ def _citation(c):
 PURPOSE = ("How each agency's records compare with the law and with the agency's own written policy on "
            "plate-reading cameras and records requests. It is a screening for a lawyer to check, not a legal "
            "conclusion.")
+# AGE-3184 census 12-16: the report's own notice in G's words (the notice itself stays in Technical details).
+ABOUT = ("A gap is a difference we found in the records, not proof that the law was broken. Records that are missing "
+         "or blacked out do not prove an agency has no rules. A lawyer must check every row before anyone uses it.")
 # "gap" stays the word: a documented difference from the rule, never a violation (see the disclaimer).
 STATUS_WORDS = {"meets": "Matches", "gap": "Gap found", "unknown": "Not known"}
 FILTER_WORDS = (("gap", "Gaps"), ("meets", "Matches"), ("unknown", "Not known"))
@@ -334,8 +337,13 @@ def render(loaded, agency=None, status=None, names=None):
         sentence = ("The policy comparison has not been made for this records update yet." if loaded["code"] == "missing"
                     else "The policy comparison could not be read, so nothing is shown.")
         out.append('<section class="task"><h2>Nothing to show yet</h2><p>%s</p></section>' % esc(sentence))
-        out.append(console_layout.run_details('<p role="status" class="diag">Policy comparison: unavailable: %s. %s</p>' % (
-            esc(loaded["code"]), esc(UNAVAILABLE.get(loaded["code"]) or console_layout.reason(loaded["code"])))))
+        # AGE-3184 census 12-16: the box read "Policy comparison: unavailable: missing. ..." in plain view, a code
+        # under the task box that already says it. The line stays byte for byte for checking (the console rehearsal
+        # reads it), folded.
+        out.append(console_layout.run_details(
+            '<details class="tech"><summary>Technical details</summary><p role="status" class="diag">Policy '
+            'comparison: unavailable: %s. %s</p></details>' % (
+                esc(loaded["code"]), esc(UNAVAILABLE.get(loaded["code"]) or console_layout.reason(loaded["code"])))))
         return "".join(out) + console_layout.END + "\n"
     doc = loaded["report"]
     every = counts(doc["rows"])
@@ -376,9 +384,14 @@ def render(loaded, agency=None, status=None, names=None):
         sections = ['<details class="cmp-all"><summary>See the checks for each agency · %d agencies</summary>' % len(shown),
                     *sections, "</details>"]
     out.extend(sections)
+    # AGE-3184 census 12-16: the box read "Private documentary screening; REVIEW REQUIRED, not a legal conclusion. meets
+    # means only the supplied cited documentary criteria match; ... us-ca law package status and revision as package
+    # metadata ..." then "Input: ..." and "Missing inventory tables: none. As of 2026-...". What it means for G, in his
+    # words; the report's own notice, input, tables and date stay for checking, folded.
     out.append(console_layout.run_details(
-        "<p>%s</p><p>Input: %s</p><p>Missing inventory tables: %s. As of %s.</p>" % (
-            esc(doc["disclaimer"]), esc(input_status_text(doc["input_status"])),
+        "<p>%s</p><details class=\"tech\"><summary>Technical details</summary><p>%s</p><p>Input: %s</p>"
+        "<p>Missing inventory tables: %s. As of %s.</p></details>" % (
+            esc(ABOUT), esc(doc["disclaimer"]), esc(input_status_text(doc["input_status"])),
             esc(", ".join(doc["inventory_gaps"]) or "none"), esc(doc["as_of"]))))
     return "".join(out) + console_layout.END + "\n"
 
