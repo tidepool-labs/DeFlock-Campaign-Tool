@@ -118,7 +118,7 @@ class FindingPage(FindingConsole):
         self.add_unreadable_agency()
         partial = self.get("/findings/review")
         self.assertIn("1 agency review could not be read", partial)
-        self.assertIn("Queue incomplete. Readable agencies only: 1 finding listed for human review.", partial)
+        self.assertIn("Some agencies could not be read, so this list may be missing findings. 1 finding is listed.", partial)
         self.assertNotIn("1 finding waiting", partial)
         self.assertEqual(re.findall(r'<section class="draft">.*?</section>', partial, re.S),
                          re.findall(r'<section class="draft">.*?</section>', page, re.S))
@@ -133,9 +133,9 @@ class FindingPage(FindingConsole):
         public_ok.write_text(public_ok.read_text().splitlines()[0] + "\n")  # a readable run with no findings
         self.up_findings()
         empty = self.get("/findings/review")
-        self.assertIn("0 findings waiting for a human review.", empty)
+        self.assertIn("0 findings waiting for your review.", empty)
         self.assertIn("No finding waits for your review.", empty)
-        self.assertNotIn("Queue incomplete", empty)
+        self.assertNotIn("may be missing findings", empty)
         self.assertNotIn("<form", empty)
         self.all_findings_target(empty)
 
@@ -150,7 +150,7 @@ class FindingPage(FindingConsole):
         self.assertIn("No readable finding waits for your review. 1 agency could not be read, so findings there may "
                       "still wait.", partial)
         self.assertNotIn("0 findings waiting", partial)
-        self.assertIn("Queue incomplete. Readable agencies only: 0 findings listed for human review.", partial)
+        self.assertIn("Some agencies could not be read, so this list may be missing findings. 0 findings are listed.", partial)
         self.assertNotIn("<form", partial)
 
     def test_without_an_analysis_root_the_page_says_configuration_is_needed_and_posts_are_refused(self):
@@ -176,7 +176,7 @@ class FindingPage(FindingConsole):
         self.assertIn("Finding review: unavailable (finding_inputs_unavailable). Nothing is listed; this is not an empty list.", page)
         self.assertIn("We could not read the findings, so none are shown. This does not mean there are none.", page)
         self.assertNotIn("No finding waits", page)
-        self.assertNotIn("Queue incomplete", page)
+        self.assertNotIn("may be missing findings", page)
         self.assertNotIn("0 findings waiting", page)
         self.assertNotIn("<form", page)
         self.all_findings_target(page)
