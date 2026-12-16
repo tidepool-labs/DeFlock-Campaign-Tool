@@ -129,17 +129,33 @@ def _page(body):
             console_layout.END + "\n")
 
 
+def _count(n, one, many):
+    return ("1 " + one) if n == 1 else "%d %s" % (n, many)
+
+
 def _task(rows, found):
-    """Counts first: how many drafts still wait for a decision, and one button that lists only those."""
-    waiting = sum(r["state"] == "pending" for r in rows)
+    """Counts first: how many drafts still wait for a decision, and one button that lists only those.
+
+    AGE-3184 census 12-16 (main, throwaway copy, GET only): the box read "60 drafts not decided yet" while Home said
+    "2 need your decision" and 4 letters on hold; 54 of the 60 were messages to match to a request. Letters and
+    messages to match are counted apart, letters first, so the number reads like Home's."""
+    pending = [r for r in rows if r["state"] == "pending"]
     if not rows:
         return '<section class="task"><h2>No drafts yet</h2><p>Nothing here waits for you.</p></section>'
-    if not waiting:
+    if not pending:
         return '<section class="task"><h2>Every draft is decided</h2><p>Nothing here waits for you.</p></section>'
-    head = "1 draft not decided yet" if waiting == 1 else "%d drafts not decided yet" % waiting
+    messages = sum(r["kind"] == draft_templates.MESSAGE_LINK for r in pending)
+    letters = len(pending) - messages
+    to_match = _count(messages, "message to match to a request", "messages to match to a request")
+    if letters:
+        head = _count(letters, "letter", "letters") + " not decided yet"
+        also = " Also %s." % to_match if messages else ""
+    else:
+        head, also = to_match, ""
     button = ("" if found == {"state": "pending"} else
               '<a class="task-primary" href="%s">Show the ones not decided</a>' % _link(state="pending"))
-    return '<section class="task"><h2>%s</h2><p>Open each one to read it and decide.</p>%s</section>' % (esc(head), button)
+    return '<section class="task"><h2>%s</h2><p>Open each one to read it and decide.%s</p>%s</section>' % (
+        esc(head), esc(also), button)
 
 
 def _chosen(rows, found):
