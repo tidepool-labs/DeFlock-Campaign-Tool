@@ -239,7 +239,7 @@ class Ledger(unittest.TestCase):
     def test_phone_link_on_the_letter_names_what_it_opens(self):
         # AGE-4824 persona run: "Read past requests and replies" landed on the questions and the messages needed a
         # second "Jump to messages". Each link now names what it opens, with the count.
-        from campaign_tool.records.console_page_asks import beside
+        from campaign_tool.records.console_page_asks import beside, panel
         data = ledger.load(self.project)
         city = data["agencies"]["city"]
         count = len(city["messages"])
@@ -249,8 +249,11 @@ class Ledger(unittest.TestCase):
         letter = page.split('id="office-history"', 1)[0]
         self.assertIn('<a class="ask-jump" href="#past-messages">Past messages (%d)</a>' % count, letter)
         self.assertIn('id="past-messages"', page)
+        # AGE-3184 live census 12-15: the letter's page offered "Past messages (40)" on the letter and again at the
+        # top of the office history. Offered once, on the letter; the office's own page keeps its link.
+        self.assertEqual(page.count('href="#past-messages"'), 1, page)
         if city["asks"]:
-            self.assertIn('<a href="#past-messages">Past messages (%d)</a>' % count, page)
+            self.assertIn('<a href="#past-messages">Past messages (%d)</a>' % count, panel(data, "city"))
         for old in ("Read past requests and replies", "Jump to messages"):
             self.assertNotIn(old, page)
         # One fact changes: no messages on record. The link opens the questions and says how many.

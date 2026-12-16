@@ -135,7 +135,9 @@ def _newest(items, many):
         len(items) - SHOWN, many, "".join(items[SHOWN:]))
 
 
-def panel(data, key):
+def panel(data, key, jump=True):
+    """The office's history. ``jump`` adds the link down to its messages; the letter's page has that link on the
+    letter itself, so it passes False and the link is offered once (AGE-3184 live census 12-15)."""
     agency = data["agencies"][key]
     asks, messages = agency["asks"], agency["messages"]
     out = ['<section class="asks" id="office-history" aria-label="Prior correspondence" tabindex="0">',
@@ -147,7 +149,7 @@ def panel(data, key):
     if vendors:
         out.append("<p>Plate-reader vendor in our records · %s</p>" % esc(
             "Not known" if vendors[0]["vendor"] == "unknown" else " · ".join(v["name"] for v in vendors)))
-    if asks and messages:
+    if asks and messages and jump:
         out.append('<br><a href="#past-messages">%s</a>' % esc(_messages_link(messages)))
     if not asks and not messages:
         # AGE-3184 live census 12-15: a first letter's office read "Questions we asked · 0", "No numbered questions in
@@ -355,7 +357,7 @@ def beside(row, data, edit="", check=""):
             return ('<div class="ask-pair"><section><h2>Draft letter</h2>%s'
                     '<p class="ask-text">%s</p>%s%s</section>%s</div>' % (
                         '<a class="ask-jump" href="%s">%s</a>' % (jump[0], esc(jump[1])) if jump else "",
-                        esc(row["body"]), "<p>%s</p>" % edit if edit else "", check, panel(data, key)))
+                        esc(row["body"]), "<p>%s</p>" % edit if edit else "", check, panel(data, key, jump=False)))
     return '<p class="diag">Agency history is missing. <a href="/asks">Check past requests</a>.</p>' + check
 
 
