@@ -159,14 +159,14 @@ class DraftHistory(unittest.TestCase):
         # reference, version number or time zone code, and its one button lists the drafts not decided yet.
         # Bug caught: the old table printed "pending", "message_link", "req-0", "Revision" and "PST" to G.
         rows = synthetic()
-        pending = sum(r["status"] == "pending" for r in rows)
+        pending = sum(r["status"] == "pending" and r["kind"] != drafts.draft_templates.MESSAGE_LINK for r in rows)
         for path in ("/drafts", "/drafts?state=pending", "/drafts?kind=message_link", "/drafts?agency=beta-sheriff&state=sent"):
             with self.subTest(path=path):
                 status, page = get(Source(rows), path)
                 self.assertEqual((status, banned_words(page)), (200, []))
                 self.assertNotIn("req-", visible_text(page))
                 self.assertNotIn("PST", visible_text(page))
-                self.assertIn("<h2>%d drafts not decided yet</h2>" % pending, page)
+                self.assertIn("<h2>%d letters not decided yet</h2>" % pending, page)
                 self.assertEqual(page.count('class="task-primary"'), 0 if path == "/drafts?state=pending" else 1)
         self.assertIn('<a class="task-primary" href="/drafts?state=pending">Show the ones not decided</a>', get(Source(rows))[1])
         sent_beta = sum(r["status"] == "sent" and r["agency_id"] == "beta-sheriff" for r in rows)
@@ -176,6 +176,37 @@ class DraftHistory(unittest.TestCase):
         self.assertNotIn('class="task-primary"', get(Source(decided))[1])
         for source in (Source([]), Source(error=OSError("x"))):
             self.assertEqual(banned_words(get(source)[1]), [])
+
+    def test_the_box_counts_letters_apart_from_messages_to_match(self):
+        # AGE-3184 census 12-16 (main, throwaway copy, GET only): the box read "60 drafts not decided yet" while Home
+        # said 2 letters need a decision and 4 are on hold; 54 of the 60 were messages to match. Contract: letters
+        # not decided lead the heading; messages to match are a second sentence; with only messages they are the
+        # heading; singulars read right; decided drafts are not counted; the button is unchanged. Fails if the two
+        # are added together again, a message is counted as a letter, or a decided draft is counted.
+        link = drafts.draft_templates.MESSAGE_LINK
+        letter = next(r for r in synthetic() if r["kind"] == "correspondence-draft")
+
+        def make(n, kind, status="pending"):
+            return [dict(letter, id="%064x" % (900 + k + (50 if kind == link else 0) + (20 if status != "pending" else 0)),
+                         kind=kind, status=status) for k in range(n)]
+
+        cases = (
+            (make(6, letter["kind"]) + make(54, link) + make(3, link, "approved"),
+             "<h2>6 letters not decided yet</h2><p>Open each one to read it and decide. Also 54 messages to match to "
+             "a request.</p>"),
+            (make(1, letter["kind"]) + make(1, link), "<h2>1 letter not decided yet</h2><p>Open each one to read it "
+                                                      "and decide. Also 1 message to match to a request.</p>"),
+            (make(2, letter["kind"]) + make(2, letter["kind"], "approved"),
+             "<h2>2 letters not decided yet</h2><p>Open each one to read it and decide.</p>"),
+            (make(3, link) + make(4, letter["kind"], "rejected"),
+             "<h2>3 messages to match to a request</h2><p>Open each one to read it and decide.</p>"),
+        )
+        for rows, box in cases:
+            with self.subTest(box=box[:40]):
+                page = get(Source(rows))[1]
+                self.assertIn('<section class="task">%s<a class="task-primary" href="/drafts?state=pending">' % box, page)
+                self.assertNotIn("drafts not decided", page)
+                self.assertEqual(banned_words(page), [])
 
     def test_filters_intersect_and_unknown_or_duplicate_values_are_refused(self):
         # Contract: one each of state/agency/kind, intersecting; anything else is a 400, not an empty list.
@@ -472,7 +503,7 @@ class DraftHistoryShort(unittest.TestCase):
         listed = get(Source(rows), "/drafts?kind=%s&state=pending" % link)[1]  # the row's link lists each one
         for row in rows[1], rows[3], rows[5]:
             self.assertIn('href="/review?id=%s"' % row["id"], listed)
-        self.assertNotIn("messages to match", listed)
+        self.assertNotIn("messages to match to a request</a>", listed)
         # The main button's list (not decided) has the same row; an agency filter stays on the row's link.
         self.assertIn(">3 messages to match to a request</a>", get(Source(rows), "/drafts?state=pending")[1])
         self.assertIn('href="/drafts?kind=%s&amp;state=pending&amp;agency=unmatched">3 messages' % link,
