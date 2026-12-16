@@ -323,7 +323,8 @@ def render(model, filters, page_rows=(), total=0, lines=None):
         destinations.insert(0, (1, "First page"))
     links = " ".join('<a href="%s">%s</a>' % (esc(_href(filters, n)), text)
                      for n, text in destinations if 1 <= n <= pages)
-    out.append('<nav class="pager" aria-label="Timeline pagination"><p role="status">%d event%s, newest first.%s</p>%s'
+    # AGE-3184 census 12-16: the purpose line above already says "newest first"; the count says only how many.
+    out.append('<nav class="pager" aria-label="Timeline pagination"><p role="status">%d event%s.%s</p>%s'
                '</nav>' % (total, "" if total == 1 else "s", " Page %d of %d." % (page, pages) if pages > 1 else "",
                            links))
     out.append('<section class="days" aria-label="Events">%s</section>' % _days(page_rows))
