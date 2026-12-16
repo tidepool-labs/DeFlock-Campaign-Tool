@@ -361,13 +361,21 @@ def render(loaded, agency=None, status=None, names=None):
         out.append('<nav class="filters" aria-label="Show only">%s<a href="%s"%s>All</a></nav>' % (
             "".join('<a href="%s"%s>%s</a>' % (esc(_href(agency, s)), current if s == status else "", esc(words))
                     for s, words in FILTER_WORDS), esc(_href(agency)), current if status is None else ""))
+    sections = []
     for a in shown:
         rows = sorted((r for r in doc["rows"] if r["agency_id"] == a and status in (None, r["status"])),
                       key=lambda r: ORDER[r["status"]])
-        out.append('<section class="task-list" aria-label="%s"><h2>%s</h2>' % (esc(agency_name(a, names)),
-                                                                                  esc(agency_name(a, names))))
-        out.append(_rows(rows, status) if rows else "<p>%s</p>" % esc(NONE_SHOWN.get(status, "No checks for this agency.")))
-        out.append("</section>")
+        sections.append('<section class="task-list" aria-label="%s"><h2>%s</h2>' % (esc(agency_name(a, names)),
+                                                                                      esc(agency_name(a, names))))
+        sections.append(_rows(rows, status) if rows else "<p>%s</p>" % esc(NONE_SHOWN.get(status, "No checks for this agency.")))
+        sections.append("</section>")
+    if nothing_known and status is None and agency is None and len(shown) > 1:
+        # AGE-3184 live census 12-15 17:45: with nothing checked yet the page still ran 14 agency headings, each over
+        # one closed "15 checks not known yet" line, below a box that already says none could be made. G has nothing
+        # to do there, so the agencies sit under one closed line; each keeps its own section inside.
+        sections = ['<details class="cmp-all"><summary>See the checks for each agency · %d agencies</summary>' % len(shown),
+                    *sections, "</details>"]
+    out.extend(sections)
     out.append(console_layout.run_details(
         "<p>%s</p><p>Input: %s</p><p>Missing inventory tables: %s. As of %s.</p>" % (
             esc(doc["disclaimer"]), esc(input_status_text(doc["input_status"])),
