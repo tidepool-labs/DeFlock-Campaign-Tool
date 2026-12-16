@@ -44,7 +44,7 @@ class Filing(drafted.Base):
                 con.execute("INSERT INTO originals(sha256,bytes,mime_detected,first_seen_at,role,scope,"
                             "preservation_status,provenance_json) VALUES(?,20,'message/rfc822','2026-11-06T00:00:00Z',"
                             "'agency_original','in_scope','verified','{}')", (sha,))
-                con.execute("INSERT INTO occurrences VALUES(?,?,'mail','m',NULL,NULL,'2026-11-06T00:00:00Z','{}')",
+                con.execute("INSERT INTO occurrences VALUES(?,?,'mail','m',NULL,'2026-11-06T12:00:14Z','mail','{}')",
                             (str(n), sha))
                 con.execute("INSERT INTO mail_messages VALUES(?,'acct',?,7,?,?,?,?,NULL,'x')",
                             (str(n), m["folder"], n, m["message_id"], sha, m["headers"]))
@@ -204,6 +204,33 @@ class Filing(drafted.Base):
         with store.ledger(self.ledger, readonly=True) as con:
             for table in ("requests", "joins"):
                 self.assertEqual(con.execute("SELECT count(*) FROM " + table).fetchone()[0], 0)
+
+    def test_new_inbox_receipt_after_the_ledger_read_is_visible_in_the_health_count(self):
+        from datetime import datetime
+        from campaign_tool.records import mail_coverage as health
+        self.assertEqual(self.place()["placed"], 1)
+        self.receipts(self.parsed()["Message-ID"].strip())
+        after, result, _ = self.publish_run("after")
+        self.assertTrue(after["mail_coverage_required"])
+        self.assertEqual({r["adopted_at"] for r in after["mail_filing"]["inbound"]}, {"2026-11-06T12:00:14Z"})
+        at = datetime.fromisoformat("2026-11-07T00:00:01+00:00")
+        first = health.check(health.model(self.project), after, result, at)
+        self.assertEqual((first["total"], first["unhandled"], first["overdue"]), (2, 1, 1))
+        # Add an active receipt without inserting its original into the processing ledger.
+        third = message(6, sender="records@other.example")
+        self.messages.append(third)
+        self.sync["messages"] += 1
+        self.sync["folders"][0]["messages"] += 1
+        self.sync["message_receipts"].append(dict(folder="INBOX", uidvalidity=7, uid=6, sha256=third["eml_sha256"]))
+        (self.history / "SYNC-STATUS.json").write_text(json.dumps(self.sync))
+        self.receipts(self.parsed()["Message-ID"].strip())
+        result["agency_mail"]["unmatched"] = []
+        latest = health.check(health.model(self.project), after, result, at)
+        self.assertEqual((latest["total"], latest["unhandled"], latest["overdue"]), (3, 2, 2))
+        self.assertEqual(latest["state"], "stop")
+        self.sync["success"] = False
+        (self.history / "SYNC-STATUS.json").write_text(json.dumps(self.sync))
+        self.assertEqual(health.check(health.model(self.project), after, result, at), health.unavailable())
 
     def test_coverage_failure_on_persisted_timeline(self):
         self.sync["messages"] += 1

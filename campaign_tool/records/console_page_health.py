@@ -14,6 +14,12 @@ STATES = ("stop", "warn", "unknown", "ok")
 TOKEN = re.compile(r"[a-z_]{1,64}")
 ROLES = {"runtime": "Runtime", "records_root": "Records root"}
 REASONS = {
+    "agency_mail_late_intake": "Mail filed in the last day took at least an hour to reach intake.",
+    "agency_mail_old_snapshot": "The last exported inbox check is at least an hour old. Check for newer mail.",
+    "agency_mail_overdue": "Agency mail has been off the timeline for at least an hour.",
+    "agency_mail_waiting": "Recent incoming mail still needs a timeline.",
+    "agency_mail_filed": "All known incoming agency mail appears on a timeline.",
+    "agency_mail_unavailable": "The inbox and timeline could not be compared.",
     "arrival_unreadable": "The waiting arrivals could not be read.",
     "none_waiting": "No arrivals are waiting to be processed.",
     "waiting_within_limit": "Arrivals are waiting but are not overdue.",
@@ -294,7 +300,8 @@ SAYS = {
     "backup_alerts_not_configured": "Backup warnings are not set up on this console.",
     "checks_unreadable": "We could not read the system checks.",
 }
-NAMES.update(backup="Backups", system_checks="System checks")
+NAMES.update(backup="Backups", system_checks="System checks", agency_mail="Agency mail")
+SAYS.update({k: v for k, v in REASONS.items() if k.startswith("agency_mail_")})
 # Backup warnings are read apart from the engine's checks but count in the summary and the list of problems, so the
 # page never says everything is fine while a backup warning is open or cannot be read (AGE-3184 #2304 review).
 OFF = health.NOT_CONFIGURED | {"backup_alerts_not_configured"}
@@ -336,6 +343,10 @@ def _state_words(check):
 def _problem(check):
     since = _when(_time(check.get("since")))
     head = _state_words(check) + (" since " + since if since else "")
+    if check.get("check") == "agency_mail" and since:
+        head = "Oldest unfiled message arrived " + since
+        if threshold := _when(_time(check.get("escalate_at"))):
+            head += ". The red alert starts " + threshold
     return "<li><strong>%s</strong><span>%s. %s</span></li>" % (esc(_name(check)), esc(head), esc(_says(check)))
 
 
@@ -482,7 +493,9 @@ def serve(handler):
     others = (("Backups", _plain_backups(backups)),
               ("Storage space", _plain_space(system, ((places["runtime"], runtime), (places["records_root"], root)))),
               ("This console's data", _plain_data(pin, path, now)))
-    plain = ["<h1>System health</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE), _task_box(rolled),
+    from . import mail_coverage
+    mail = next((c for c in checks if c.get("check") == "agency_mail"), None)
+    plain = ["<h1>System health</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE), mail_coverage.banner(mail), _task_box(rolled),
              _plain_checks(rolled),
              "<h2>Other checks</h2><ul class=\"checks\">%s</ul>" % "".join(
                  "<li><strong>%s</strong><span>%s</span></li>" % (esc(k), esc(v)) for k, v in others if v)]

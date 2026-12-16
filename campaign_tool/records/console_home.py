@@ -683,6 +683,10 @@ def render_home(model, token):
     overdue = (sum(bool(r["overdue"]) for r in waiting["rows"])
                if waiting["state"] == "ok" and "received" not in missing else None)
     out = ["<h1>Home</h1>"]
+    from . import mail_coverage
+    checks = model.get("health", {}).get("report", {}).get("checks", [])
+    out.append(mail_coverage.banner(next((c for c in checks if c.get("check") == "agency_mail"), None),
+                                     show_clear=False))
     if missing:
         out.append(console_layout.sources_banner(console_layout.plain(missing)))
     if model.get("approval_anchor_pinned", True) and model.get("approval_anchor") == approval_anchor_status.UNAVAILABLE:

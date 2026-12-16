@@ -1256,7 +1256,9 @@ MODULE_FUNCTIONS = {
         'cmd_notify_suppressed', 'write_notify_alert'
     ),
     'records.run_stages': ('backup_adoption_dbs', 'stage_outputs',),
-    'records.pipeline_health': ('_put', 'main',),
+    # Both entry points call _write_alerts_locked under the private directory lock.
+    # _put still writes only the 0600 health alert and its clearance, without message content.
+    'records.pipeline_health': ('_put', 'main', 'write_alerts'),
     'records.console_check': ('_record_alerts',),
     'records.rehearse_console': ('_build_export', '_get'),
     'records.rehearsal_case_exhibit': ('_write_new', 'main'),  # exhibit.json + EXHIBIT.md into a new 0700 dir, mode 0600

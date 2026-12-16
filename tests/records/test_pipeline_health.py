@@ -813,7 +813,9 @@ class AnalysisExportTests(Base):
     def exported(self, run_id):
         folder = self.export / "exports" / ("20261104T220000Z-" + run_id)
         folder.mkdir(parents=True)
-        (folder / "EXPORT.json").write_text(json.dumps({"schema": "records-console-export-v1", "run_id": run_id}))
+        # Valid pre-monitor seal. An incomplete manifest must never imply a healthy inbox.
+        (folder / "EXPORT.json").write_text(json.dumps({"schema": "records-console-export-v1", "run_id": run_id,
+                                                        "source_project_id": "0" * 16, "files": {}}))
         (self.export / "current").unlink(missing_ok=True)
         (self.export / "current").symlink_to(Path("exports") / folder.name)
 

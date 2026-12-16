@@ -594,6 +594,12 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
         # A cover note can mention an attachment that was never supplied.
         signals = {sha: hit for sha, hit in signals.items() if hit and (hit[0] != "records" or sha in parents)}
         mail_filing.attach(mail_project, db, report, signals, decisions)
+        if "mail_filing" in report:
+            report["mail_coverage_required"] = True
+            first = {item_id(sha): min(o["acquired_at"] for o in rows if o["kind"] == "mail" and o["acquired_at"])
+                     for sha, rows in occurrences.items() if any(o["kind"] == "mail" and o["acquired_at"] for o in rows)}
+            for entry in report["mail_filing"].get("inbound", []):
+                entry["adopted_at"] = first.get(entry["item_id"])
     return report
 
 

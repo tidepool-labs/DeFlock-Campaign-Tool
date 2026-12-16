@@ -7,19 +7,21 @@ failed runs, a failed notify, a run report that went stale, an outputs stage tha
 (when their roots
 are given) an analysis lane that stopped ticking or a console export left behind
 the newest run. ``assess`` only
-reads existing state files. ``write_alerts`` is the only write: one small alert
+reads existing state files. Recording only writes one small alert
 file per open problem under ``<runtime>/<target>/alerts``. Nothing here runs,
 retries, restarts, notifies, clears a hold or writes the ledger, and no timer is
 installed by this module. Reports and the status line carry fixed codes and
 counts only: never a path, id, address or record text.
 """
 import argparse
+import fcntl
 import json
 import os
 import re
 import stat
 import sys
 import tempfile
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -534,6 +536,11 @@ def assess(*, runtime_dir, target, records_root, mail_store=None, now=None, limi
               _outputs(target_dir, limits, now), _notify(target_dir, limits, now), _schedule(records_root, now, spec, schedule_snapshot_path, latest), _analysis(analysis_root, now, limits),
               _console_export(console_export_root, latest, now, limits, pinned_run_id=pinned_export_run_id),
               _release_links(records_root, latest, now, console_export_root)]
+    from . import mail_coverage
+    mail = mail_coverage.assess(Path(records_root).parent, pinned_export_run_id or (latest or {}).get("run_id"),
+                                now, export_root=console_export_root)
+    if mail is not None:
+        checks.append(mail)
     if check_disk:
         checks.append(_disk(runtime_dir, records_root, limits))
     states = {item["state"] for item in checks if item["reason_code"] not in NOT_CONFIGURED}
@@ -571,24 +578,42 @@ def status_line(report):
         if outputs:
             tail = (("; " if reasons else "") + outputs)
             text = text[:LINE_MAX - len(tail)] + tail
+    from . import mail_coverage
+    mail = next((item for item in report.get("checks", []) if item["check"] == "agency_mail"), None)
+    if mail:
+        counts = mail_coverage.status(mail)
+        prefix, _, reason = text.partition(" - ")
+        if state != "ok" and outputs:
+            # Preserve both the output failure and the mail count, even when other reasons fill the line.
+            reason = outputs + "; " + "; ".join(reasons)
+        text = f"{prefix} - {counts}; {reason}"
     return text[:LINE_MAX]
 
 
 # ----- alerts (the only write) ------------------------------------------------------------------
 
-def _safe_dir(path):
+@contextmanager
+def _alert_lock(path):
+    """Hold the private directory across assessment, snapshot, refresh and clear."""
     try:
-        info = os.lstat(path)
-    except FileNotFoundError:
-        try:
-            os.mkdir(path, 0o700)
-        except OSError:
-            raise HealthError("alerts_unsafe") from None
-        info = os.lstat(path)
+        path.mkdir(mode=0o700, exist_ok=True)
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError:
         raise HealthError("alerts_unsafe") from None
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise HealthError("alerts_unsafe")
+    try:
+        try:
+            info = os.fstat(fd)
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise HealthError("alerts_unsafe")
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            current = os.lstat(path)
+            if not os.path.samestat(info, current) or current.st_uid != os.getuid() or current.st_mode & 0o077:
+                raise HealthError("alerts_unsafe")
+        except OSError:
+            raise HealthError("alerts_unsafe") from None
+        yield
+    finally:
+        os.close(fd)
 
 
 def _safe_file(path):
@@ -633,7 +658,11 @@ def _put(directory, name, data):
 def write_alerts(report, alerts_dir):
     """Write/refresh one alert file per open problem; mark resolved ones cleared. Returns files written."""
     alerts_dir = Path(alerts_dir)
-    _safe_dir(alerts_dir)
+    with _alert_lock(alerts_dir):
+        return _write_alerts_locked(report, alerts_dir)
+
+
+def _write_alerts_locked(report, alerts_dir):
     stamp = report["now"]
     states = {item["check"]: item for item in report["checks"]}
     # Validate every health file first so an unsafe one writes nothing at all.
@@ -657,6 +686,12 @@ def write_alerts(report, alerts_dir):
         count = (prior.get("count", 0) if prior else 0) + 1
         payload = {"schema": ALERT_SCHEMA, "check": item["check"], "state": item["state"],
                    "reason_code": item["reason_code"], "first_seen": first, "last_seen": stamp, "count": count}
+        if item["check"] == "agency_mail":
+            for field in ("unhandled", "overdue", "oldest_minutes", "late_intake"):
+                if type(item.get(field)) is int:
+                    payload[field] = item[field]
+            if item.get("escalate_at"):
+                payload["escalate_at"] = item["escalate_at"]
         if item["reason_code"] == "outputs_degraded":  # a bounded code and a count; never report text
             if OUTPUTS_CODE_RE.match(str(item.get("code"))) and isinstance(item.get("streak"), int):
                 payload.update(code=item["code"], streak=item["streak"])
@@ -711,19 +746,25 @@ def main(argv=None):
         parser.error("--mail-poll-warn-hours and --mail-poll-stop-hours: expected 0 < warn < stop")
     try:
         now = datetime.fromisoformat(args.now.replace("Z", "+00:00")) if args.now else None
-        report = assess(runtime_dir=args.runtime_dir, target=args.target, records_root=args.root,
-                        mail_store=args.mail_store, now=now, spec=spec, analysis_root=args.analysis_root,
-                        console_export_root=args.console_export_root, schedule_snapshot_path=args.schedule_snapshot,
-                        limits=dict(LIMITS, analysis_max_minutes=args.analysis_max_minutes,
-                                    mail_poll_warn_hours=args.mail_poll_warn_hours,
-                                    mail_poll_stop_hours=args.mail_poll_stop_hours,
-                                    disk_warn_gib=args.disk_warn_gib, disk_stop_gib=args.disk_stop_gib,
-                                    outputs_streak=args.outputs_streak))
-        if args.record_alerts:
-            try:
-                report["alerts_written"] = write_alerts(report, _target_dir(args.runtime_dir, args.target) / "alerts")
-            except OSError:
-                raise HealthError("alerts_unsafe") from None
+        if now is not None and now.tzinfo is None:
+            raise HealthError("now_naive")
+        alerts = _target_dir(args.runtime_dir, args.target) / "alerts"
+        # A delayed recovery must never unlink a newer overdue alert. Take the
+        # real clock and read the inputs only once this recorder has its turn.
+        with _alert_lock(alerts) if args.record_alerts else nullcontext():
+            report = assess(runtime_dir=args.runtime_dir, target=args.target, records_root=args.root,
+                            mail_store=args.mail_store, now=now, spec=spec, analysis_root=args.analysis_root,
+                            console_export_root=args.console_export_root, schedule_snapshot_path=args.schedule_snapshot,
+                            limits=dict(LIMITS, analysis_max_minutes=args.analysis_max_minutes,
+                                        mail_poll_warn_hours=args.mail_poll_warn_hours,
+                                        mail_poll_stop_hours=args.mail_poll_stop_hours,
+                                        disk_warn_gib=args.disk_warn_gib, disk_stop_gib=args.disk_stop_gib,
+                                        outputs_streak=args.outputs_streak))
+            if args.record_alerts:
+                try:
+                    report["alerts_written"] = _write_alerts_locked(report, alerts)
+                except OSError:
+                    raise HealthError("alerts_unsafe") from None
     except (HealthError, ValueError) as error:
         print("records pipeline-health: refused " + (error.code if isinstance(error, HealthError) else "now_invalid"),
               file=sys.stderr)

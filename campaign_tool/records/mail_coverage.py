@@ -1,0 +1,208 @@
+"""Private mailbox accountability. Count active arrivals independently of adoption and actual timeline events.
+
+Never project header or message text. Owner reports and alerts receive only counts, age and fixed words.
+"""
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+import os
+from pathlib import Path
+
+from . import approval_queue as aq
+from .outcomes import mail_filing, received_items as ri, timeline
+
+MODEL = "mail-coverage.json"
+WINDOW = timedelta(minutes=60)
+
+
+def model(project, now=None):
+    """Read the sync inventory again at export. Include unadopted and not yet classified INBOX mail."""
+    if not os.path.lexists(Path(project) / "mail-history"):
+        return {"monitored": False}
+    try:
+        data, stamps = mail_filing.snapshot(project)
+        decisions, invalid = mail_filing.unmatched.current_link_rows(project)
+        if invalid:
+            raise ValueError("links_invalid")
+        rows = []
+        for key, sha in data["active"].items():
+            if key[0] != "INBOX" or sha in data["non_case"]:
+                continue
+            if decisions.get(sha, {}).get("request_id") == "not_a_response":
+                continue
+            rows.append({"item_id": ri.item_id(sha), "received_at": stamps.get(key)})
+        return {"monitored": True, "rows": rows, "synced_at": data["synced"]}
+    except mail_filing.ERRORS:
+        return {"state": "unavailable", "code": "mail_coverage_unavailable"}
+
+
+def unavailable():
+    return dict(check="agency_mail", state="stop", reason_code="agency_mail_unavailable", since=None, unhandled=None)
+
+
+def _stamp(value):
+    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if stamp.tzinfo is None:
+        raise ValueError("naive")
+    return stamp.astimezone(timezone.utc)
+
+
+def _verified(events, filing, dates):
+    """Count actual dated placements only. A bad or truncated inventory cannot report zero."""
+    from .outcomes import mail_views
+    seen = set()
+    for entry in filing["inbound"]:
+        ident = entry["item_id"]
+        if ident in seen or dates.get(ident) != _stamp(entry["received_at"]):
+            raise ValueError("mail_identity")
+        seen.add(ident)
+    if any(h["item_id"] not in seen for h in filing["history"]):
+        raise ValueError("mail_history")
+    return mail_views.on_timeline(filing, events["requests"], events.get("agency_mail", {}).get("history", []))
+
+
+def check(inventory, received, events, now):
+    """Age from IMAP INTERNALDATE. Exact sixty-minute boundary, unaffected by the last poll or export time."""
+    try:
+        if inventory.get("state") == "unavailable" or inventory["monitored"] is not True:
+            return unavailable()
+        filing = received["mail_filing"]
+        if (received["schema"] != ri.SCHEMA or events["schema"] != timeline.SCHEMA
+                or received["run_id"] != events["run_id"] or filing.get("error") or not isinstance(inventory["rows"], list)):
+            return unavailable()
+        dates = {}
+        for row in inventory["rows"]:
+            ident, stamp = row["item_id"], _stamp(row["received_at"])
+            if not aq.HEX64.fullmatch(ident) or ident in dates or stamp > now:
+                return unavailable()
+            dates[ident] = stamp
+        seen = _verified(events, filing, dates)
+        synced = _stamp(inventory["synced_at"]) if "synced_at" in inventory else None
+        if synced and synced > now:
+            return unavailable()
+        stale = bool(synced and now - synced >= WINDOW)
+        # A message first adopted after an hour can already have its timeline event by the next
+        # assessment. Keep the late intake visible for a full day, separately from outstanding work.
+        delayed = 0
+        for entry in filing["inbound"]:
+            if entry.get("adopted_at"):
+                adopted = _stamp(entry["adopted_at"])
+                if (now - timedelta(days=1) < adopted <= now and entry["item_id"] in seen
+                        and adopted - dates[entry["item_id"]] >= WINDOW):
+                    delayed += 1
+        missing = [t for key, t in dates.items() if key not in seen]
+        oldest = min(missing, default=None)
+        late = sum(now - t >= WINDOW for t in missing)
+        state, reason = (("stop", "agency_mail_overdue") if late else
+                         ("warn", "agency_mail_waiting") if missing else
+                         ("warn", "agency_mail_late_intake") if delayed else
+                         ("warn", "agency_mail_old_snapshot") if stale else ("ok", "agency_mail_filed"))
+        return dict(check="agency_mail", state=state, reason_code=reason, total=len(dates), unhandled=len(missing),
+                    late_intake=delayed, synced_at=synced.isoformat() if synced else None, stale=stale,
+                    overdue=late, since=oldest.isoformat() if oldest else None,
+                    escalate_at=(oldest + WINDOW).isoformat() if oldest else None,
+                    oldest_minutes=int((now - oldest).total_seconds() // 60) if oldest else None)
+    except (AttributeError, KeyError, ValueError, TypeError, OverflowError):
+        return unavailable()
+
+
+@lru_cache(maxsize=4)
+def _pinner(root):
+    """Reuse directory checks only. Re-read and hash all three inputs against this manifest on every assessment."""
+    from . import console_snapshot
+    return console_snapshot.Pinner(root)
+
+
+def _sealed(root, name, now):
+    from . import console_export as ce, console_snapshot as cs
+    try:
+        pin, raw = _pinner(str(root)).historical_sealed(name)
+        files = aq._strict_load(raw, "export_manifest_invalid")["files"]
+        source = cs.SnapshotSource(pin, expected=files)
+        configured = ce.MODEL_DIR + "/" + MODEL in files
+        inventory = source._doc(MODEL, aq.ApprovalQueueError) if configured else None
+        if inventory is None or inventory.get("monitored") is False:
+            key = "run-outputs/" + pin.run_id + "/outcomes/received-items.json"
+            if key in files:
+                doc = source.outcome("received-items.json", ri.SCHEMA, ri.MAX_OUTPUT_BYTES)
+                if doc.get("mail_coverage_required") or (configured and "mail_filing" in doc):
+                    return unavailable()
+            return None  # pre-monitor exports or a project without a mailbox
+        if not inventory.get("synced_at"):
+            return unavailable()
+        received = source.outcome("received-items.json", ri.SCHEMA, ri.MAX_OUTPUT_BYTES)
+        events = source.outcome("timeline.json", timeline.SCHEMA, timeline.MAX_OUTPUT_BYTES)
+        return check(inventory, received, events, now)
+    except (cs.SnapshotError, ce.ExportError, *mail_filing.ERRORS):
+        return unavailable()
+
+
+def assess(project, run_id, now, *, export_root=None):
+    """Follow only the configured seal or the console's exact pin. A live project reads its own run."""
+    from . import console_snapshot as cs
+    project = Path(project)
+    try:
+        if export_root is not None:
+            current = Path(export_root) / "current"
+            if current.is_symlink():
+                target = os.readlink(current)
+                name = cs.LINK.fullmatch(target)
+                result = _sealed(export_root, name[1], now) if name else unavailable()
+                return result if os.readlink(current) == target else unavailable()
+            if os.path.lexists(current) or (current.parent / "exports").exists():
+                return unavailable()
+        if project.parent.name == "exports" and cs.LINK.fullmatch("exports/" + project.name):
+            return _sealed(project.parent.parent, project.name, now)
+        if not os.path.lexists(project / "mail-history"):
+            return None
+        if run_id is None or not timeline._RUN_ID.fullmatch(run_id):
+            return unavailable()
+        folder = ri._safe_dir(project / "run-outputs" / run_id / "outcomes")
+        received = timeline._loads(timeline._read_bytes(folder / "received-items.json"))
+        events = timeline._loads(timeline._read_bytes(folder / "timeline.json"))
+        if events["run_id"] != run_id:
+            return unavailable()
+        return check(model(project), received, events, now)
+    except mail_filing.ERRORS:
+        return unavailable()
+
+
+def status(result):
+    if not result:
+        return ""
+    n = result.get("unhandled")
+    if type(n) is not int:
+        return "unhandled agency mail unknown"
+    late = result["overdue"]
+    detail = f" ({late} overdue)" if late else ""
+    if result.get("late_intake"):
+        detail += " · %d filed after late intake" % result["late_intake"]
+    if result.get("stale"):
+        detail += " · inbox snapshot at least one hour old"
+    return f"unhandled agency mail {n}" + detail
+
+
+def banner(result, *, show_clear=True):
+    """Counts stay visible between consecutive quiet runs, even when the change list is empty."""
+    from .outcomes.reading import esc
+    if not result or (result["state"] == "ok" and not show_clear):
+        return ""
+    text = status(result)
+    red = result["state"] == "stop" or result.get("late_intake")
+    attrs = 'role="alert" class="diag overdue"' if red else 'role="status"'
+    if result.get("synced_at"):
+        from zoneinfo import ZoneInfo
+        covered = _stamp(result["synced_at"]).astimezone(ZoneInfo("America/Los_Angeles"))
+        text += " · Inbox through " + covered.strftime("%b %d, %I:%M %p %Z")
+    link = '<a href="/timeline">Check the timeline</a>'
+    return '<p %s><strong>%s</strong> · %s</p>' % (attrs, esc(text[0].upper() + text[1:]), link)
+
+
+def for_page(options):
+    if not options.get("project"):
+        return None
+    from . import admin_panel
+    return assess(options["project"], options.get("run_id"), admin_panel.parse_as_of(options.get("as_of"))[0])
+
+
+def page(options):
+    return banner(for_page(options))
