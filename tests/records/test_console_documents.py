@@ -108,6 +108,24 @@ class ScreenC(unittest.TestCase):
         self.assertEqual((link["host"], link["status"], link["fetched"]), ("files.example.test", "expired", False))
         self.assertEqual([l["host"] for l in cd.view(m, None, NOW)["release_links"]], ["other.example.test"])
 
+    def test_same_download_link_said_once_with_count(self):
+        """AGE-3184 live census 12-15: one office listed the same site 32 times under Download links. Links that read
+        the same are said once with their count; a different end date for the same site stays its own line."""
+        build(self.project)
+        path = self.project / "run-outputs" / RUN / "outcomes" / "release-links.json"
+        doc = json.loads(path.read_text())
+        first = doc["links"][0]
+        doc["links"][1:1] = [dict(first, link_id=c * 64) for c in "NP"] + [
+            dict(first, link_id="Q" * 64, expiry=None, expiry_state="none_stated")]
+        put(path, doc)
+        page = cd.render(self.model(), NOW)
+        alpha = page.split("Download links they sent")[1].split("</ul>")[0]
+        self.assertEqual(alpha.count("<li>"), 2)
+        self.assertIn("<li>files.example.test · 3 links · expired</li>", alpha)
+        self.assertIn("<li>files.example.test · no end date given</li>", alpha)
+        self.assertLess(alpha.index("expired"), alpha.index("no end date"))  # first-seen order kept
+        self.assertIn("<li>other.example.test · no end date given</li>", page)  # a single link has no count
+
     def test_html_label_escaping_and_no_fetch_wording(self):
         build(self.project)
         page = cd.render(self.model(), NOW)
