@@ -269,6 +269,9 @@ class PinnedSettingsTests(Panel):
                 self.assertEqual(page.count('Pinned export readings:'), 1, page)
                 details = page.split('<details class="run-details">', 1)[1].split('</details>', 1)[0]
                 self.assertIn(f'<p>Pinned export readings: run {run}; export time: {shown}.</p>', details)
+                # AGE-3184 census 12-16: folded under Technical details inside the box, not in its open words.
+                self.assertIn('<details class="tech"><summary>Technical details</summary><p>Pinned export readings:',
+                              details)
                 self.assertEqual(banned_words(page), [])  # the run and time stay in Run details
                 top = page.split('<h1>Settings</h1>', 1)[1].split('<details class="run-details">', 1)[0]
                 for hidden in (self.pid, str(self.root), name):

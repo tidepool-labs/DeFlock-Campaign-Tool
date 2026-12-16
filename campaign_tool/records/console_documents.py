@@ -612,8 +612,11 @@ def render(model, now, agency=..., *, detail_links=False, request_numbers=None, 
     head = [console_layout.start("Documents and findings", "Documents", task=True, page_style=STYLE),
             "<h1>Documents and findings</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE),
             _task(views, received_ok=model["received"]["state"] == "ok")]
-    details = "<p>Run %s. %s Nothing is fetched, sent or published.</p>%s" % (
-        esc(model["run_id"]), esc(LABEL), '<p><a href="/holds">Holds</a></p>' if detail_links else "")
+    # AGE-3184 census 12-16: the box read "Run run_.... Review required, not publishable until G approves a public
+    # version. Nothing is fetched, sent or published." In G's words now; the run stays for checking.
+    details = ('<p>Nothing here is public until you approve a public version. Nothing is sent or published from this '
+               'page.</p>%s<details class="tech"><summary>Technical details</summary><p>Run %s. %s</p></details>' % (
+                   '<p><a href="/holds">Holds</a></p>' if detail_links else "", esc(model["run_id"]), esc(LABEL)))
     return "\n".join(head + notes + ['<section class="task-list" aria-label="Offices">'] + body + ["</section>",
                      console_layout.run_details(details), "</main></body></html>"]) + "\n"
 

@@ -341,8 +341,10 @@ def render(model, now):
     """Plain words first (AGE-3184): how many draft website changes wait, one button to the oldest, one line each;
     repository, numbers, branches and exact times sit under Technical details."""
     body = ["<h1>Website changes</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE)]
-    caveat = ("<p>Read-only copy of the list, captured by the operator with <code>gh pr list</code>. This console never "
-              "contacts GitHub, and cannot merge, approve or refresh anything. The list may be out of date or incomplete.</p>")
+    # AGE-3184 census 12-16: "captured by the operator with gh pr list" -> who, in words; the command stays for checking.
+    caveat = ("<p>A copy of the list the team saved. This console never contacts GitHub, and cannot merge, approve or "
+              "refresh anything. The list may be out of date or incomplete.</p>" +
+              _tech(["<p>Captured with <code>gh pr list</code>.</p>"]))
     if model["state"] != "ok":
         body.append('<p role="status" class="diag">The list of website changes is unavailable right now. '
                     "This does not mean there are none.</p>")
