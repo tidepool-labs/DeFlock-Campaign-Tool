@@ -14,6 +14,36 @@ from campaign_tool.records import approval_queue as aq, ask_ledger as ledger, co
 from campaign_tool.records.console_page_asks import beside
 
 
+def displayed(style, classes, width_px):
+    """The ``display`` value that ``style`` gives an element with ``classes`` at ``width_px``, for one-class
+    selectors only (the console's own rules for these links): rules apply in order, and a ``@media(min-width:Nrem)``
+    block (16 px a rem) only when the width reaches it. Returns None when no such rule sets display."""
+    value = None
+    for media, body in _blocks(style):
+        if media and width_px < float(media) * 16:
+            continue
+        for selectors, decls in re.findall(r"([^{}]+)\{([^{}]*)\}", body):
+            shown = re.search(r"display:([\w-]+)", decls)
+            if shown and any(s.strip() in {"." + c for c in classes} for s in selectors.split(",")):
+                value = shown.group(1)
+    return value
+
+
+def _blocks(style):
+    """(min-width rem or "", rule text) in source order: top-level rules and each @media(min-width) block."""
+    out, at = [], 0
+    for m in re.finditer(r"@media\(min-width:([\d.]+)rem\)\{", style):
+        out.append(("", style[at:m.start()]))
+        depth, i = 1, m.end()
+        while depth:
+            depth += {"{": 1, "}": -1}.get(style[i], 0)
+            i += 1
+        out.append((m.group(1), style[m.end():i - 1]))
+        at = i
+    out.append(("", style[at:]))
+    return out
+
+
 def write(path, data):
     path.write_text(json.dumps(data), encoding="utf-8")
     path.chmod(0o600)
@@ -239,7 +269,7 @@ class Ledger(unittest.TestCase):
     def test_phone_link_on_the_letter_names_what_it_opens(self):
         # AGE-4824 persona run: "Read past requests and replies" landed on the questions and the messages needed a
         # second "Jump to messages". Each link now names what it opens, with the count.
-        from campaign_tool.records.console_page_asks import beside
+        from campaign_tool.records.console_page_asks import beside, panel
         data = ledger.load(self.project)
         city = data["agencies"]["city"]
         count = len(city["messages"])
@@ -247,10 +277,13 @@ class Ledger(unittest.TestCase):
         row = dict(id="item", agency_id="city", request_id="new", revision=0, body="1. Draft")
         page = beside(row, data)
         letter = page.split('id="office-history"', 1)[0]
-        self.assertIn('<a class="ask-jump" href="#past-messages">Past messages (%d)</a>' % count, letter)
+        self.assertIn('<a class="ask-link" href="#past-messages">Past messages (%d)</a>' % count, letter)
         self.assertIn('id="past-messages"', page)
+        # AGE-3184 live census 12-15: the letter's page offered "Past messages (40)" on the letter and again at the
+        # top of the office history. Offered once, on the letter; the office's own page keeps its link.
+        self.assertEqual(page.count('href="#past-messages"'), 1, page)
         if city["asks"]:
-            self.assertIn('<a href="#past-messages">Past messages (%d)</a>' % count, page)
+            self.assertIn('<a href="#past-messages">Past messages (%d)</a>' % count, panel(data, "city"))
         for old in ("Read past requests and replies", "Jump to messages"):
             self.assertNotIn(old, page)
         # One fact changes: no messages on record. The link opens the questions and says how many.
@@ -258,6 +291,28 @@ class Ledger(unittest.TestCase):
         page = beside(row, quiet)
         self.assertIn('<a class="ask-jump" href="#office-history">Past questions (%d)</a>' % len(city["asks"]), page)
         self.assertNotIn("#past-messages", page)
+
+    def test_past_messages_link_shows_on_phone_and_wide_screen(self):
+        # AGE-3184 review of #2461: the letter's page keeps one "Past messages" link, on the letter. It carried the
+        # class the wide-screen rule hides, so at 1366 px no link to the messages showed, though the history pane
+        # beside the letter can hold many questions before them. Contract: at 390 px and at 1366 px the one link is
+        # displayed. The page's own style is applied as the browser would for these one-class rules, in order,
+        # with the wide-screen block (min-width 58rem = 928 px) applied only at the wide width.
+        from campaign_tool.records.console_page_asks import STYLE
+        data = ledger.load(self.project)
+        city = data["agencies"]["city"]
+        self.assertTrue(city["asks"] and city["messages"])  # both kinds, the case the review found
+        row = dict(id="item", agency_id="city", request_id="new", revision=0, body="1. Draft")
+        links = re.findall(r'<a class="([^"]*)" href="#past-messages">', beside(row, data))
+        self.assertEqual(len(links), 1, links)
+        for width in (390, 1366):
+            self.assertNotEqual(displayed(STYLE, links[0].split(), width), "none", width)
+        # The phone-only questions link (no messages on record) still hides beside the history on a wide screen.
+        quiet = dict(data, agencies=dict(data["agencies"], city=dict(city, messages=[])))
+        links = re.findall(r'<a class="([^"]*)" href="#office-history">', beside(row, quiet))
+        self.assertEqual(len(links), 1, links)
+        self.assertNotEqual(displayed(STYLE, links[0].split(), 390), "none")
+        self.assertEqual(displayed(STYLE, links[0].split(), 1366), "none")
 
     def test_first_letter_office_history_says_it_once(self):
         # AGE-3184 live census 12-15: a first letter to an office offered "Past questions (0)" (a link to nothing),

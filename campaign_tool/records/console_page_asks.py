@@ -21,7 +21,7 @@ STYLE = """
 .asks details{border-top:1px solid var(--line)}.asks summary{cursor:pointer;min-height:44px;padding:.65rem 0}
 .asks small{color:var(--muted)}.asks p,.ask-text{white-space:pre-wrap}
 .asks,.ask-text{overflow-wrap:anywhere}.ask-gate{margin:1rem 0}.asks .diag{margin:.5rem 0}
-.asks a,.ask-jump{display:inline-block;min-height:44px;padding:.6rem 0}
+.asks a,.ask-jump,.ask-link{display:inline-block;min-height:44px;padding:.6rem 0}
 .ask-pair{display:grid;gap:1rem;align-items:start}.ask-pair>*{min-width:0}
 .ask-text{margin:0;line-height:1.6}.ask-pair>.asks{font-size:1rem}
 @media(min-width:58rem){
@@ -135,19 +135,24 @@ def _newest(items, many):
         len(items) - SHOWN, many, "".join(items[SHOWN:]))
 
 
-def panel(data, key):
+def panel(data, key, jump=True, said=""):
+    """The office's history. ``jump`` adds the link down to its messages; the letter's page has that link on the
+    letter itself, so it passes False and the link is offered once (AGE-3184 live census 12-15). ``said`` is the
+    draft check shown on the same page: a history problem it already shows word for word is not shown again."""
     agency = data["agencies"][key]
     asks, messages = agency["asks"], agency["messages"]
     out = ['<section class="asks" id="office-history" aria-label="Prior correspondence" tabindex="0">',
            '<a href="/asks">All agencies</a><h2>%s</h2>' % esc(agency["name"]),
            '<small>%s</small>' % esc(_checked(data["synced"]))]
     for gap in ledger.gaps(data, key):
-        out.append('<p class="diag">%s</p>' % esc(gap))
+        line = '<p class="diag">%s</p>' % esc(gap)
+        if line not in said:  # AGE-3184 live 12-15: "Some files still need to be checked." twice on a held letter
+            out.append(line)
     vendors = data.get("strategy", {}).get("vendors", {}).get(key)
     if vendors:
         out.append("<p>Plate-reader vendor in our records · %s</p>" % esc(
             "Not known" if vendors[0]["vendor"] == "unknown" else " · ".join(v["name"] for v in vendors)))
-    if asks and messages:
+    if asks and messages and jump:
         out.append('<br><a href="#past-messages">%s</a>' % esc(_messages_link(messages)))
     if not asks and not messages:
         # AGE-3184 live census 12-15: a first letter's office read "Questions we asked · 0", "No numbered questions in
@@ -267,7 +272,16 @@ def assessment(data, row):
         out.append('<p class="diag">%s</p>' % esc(gap))
     contact = result.get("first_contact")
     if contact:
-        out.append("<h3>First contact</h3><p>No earlier messages appear for this office.</p>")
+        # AGE-3184 live census 12-15: a first letter's page said "First contact. No earlier messages appear for this
+        # office." here and "No earlier questions or messages for this office." in the office history beside it.
+        # When the history says so (no questions, no messages) this box says no more; it keeps a heading only to
+        # put any first-letter problems under it.
+        agencies = data.get("agencies") if isinstance(data, dict) else None
+        office = agencies.get(result.get("agency")) if isinstance(agencies, dict) else None
+        history_says = isinstance(office, dict) and not office.get("asks") and not office.get("messages")
+        said = "" if history_says else "<p>No earlier messages appear for this office.</p>"
+        if said or contact["problems"]:
+            out.append("<h3>First letter to this office</h3>" + said)
         for problem in contact["problems"]:
             out.append('<p class="diag">%s</p>' % esc(problem))
     for problem in result.get("vendor", []):
@@ -278,9 +292,17 @@ def assessment(data, row):
         kind = {"NEW": "New question", "FOLLOW-UP": "Follow-up"}.get(item.get("verdict"), "Needs review")
         if item.get("problems"):
             kind = "Check this item"
-        if refs:  # earlier questions, their answers and held questions this item resembles
-            kind += (" · Looks like 1 earlier question or answer" if len(refs) == 1
-                     else " · Looks like %d earlier questions or answers" % len(refs))
+        if refs:
+            # AGE-3184 live census 12-15: a first letter's item read "Looks like 1 earlier question or answer" beside
+            # "No earlier questions or messages for this office": the match was a record we already hold. Each kind
+            # of match is named with its own count.
+            found = ["%d %s" % (len(hits), one if len(hits) == 1 else many)
+                     for hits, one, many in ((item["prior"], "earlier question", "earlier questions"),
+                                             (item["answers"], "earlier answer", "earlier answers"),
+                                             (item["held"], "record we already have", "records we already have"))
+                     if hits]
+            kind += " · Looks like " + (" and ".join([", ".join(found[:-1]), found[-1]]) if len(found) > 1
+                                        else found[0])
         out.append('<details><summary>%s · %s</summary>' % (esc(title), kind))
         # AGE-3184 live 12-15: "4 of 4 required details" told G nothing to do; a missing detail is already named
         # below in words ("Name the record you want in this item."), so the count is not shown.
@@ -319,10 +341,12 @@ def assessment(data, row):
     return "".join(out) + "</details></section>"
 
 
-def beside(row, data, edit="", check=""):
+def beside(row, data, edit="", check="", said=None):
     """The letter beside the office's history. ``edit`` (the page's Edit draft link, when it can be edited) sits on
     the letter itself, so G reads it and taps Edit in one place (AGE-3184). ``check`` (the draft check of a letter
-    ready to approve) follows the letter in the same column, so on a phone it comes before the office's history."""
+    ready to approve) follows the letter in the same column, so on a phone it comes before the office's history.
+    ``said`` is the draft check when the page shows it elsewhere (a held letter shows it first); default ``check``."""
+    said = check if said is None else said
     if data:
         try:
             key = ledger.custodian(data, row)
@@ -335,10 +359,16 @@ def beside(row, data, edit="", check=""):
             jump = (('#past-messages', _messages_link(messages)) if messages
                     else ('#office-history', "Past questions (%d)" % len(asks)) if asks else None)
             # AGE-3184 live census 12-15: a first letter offered "Past questions (0)", a link to nothing.
+            # The messages link is the only one on the page (the history beside it has none), and on a wide screen
+            # the messages can sit far down the history pane, so it stays visible at every width ("ask-link");
+            # the questions link only matters on a phone, where the history is below the letter ("ask-jump").
             return ('<div class="ask-pair"><section><h2>Draft letter</h2>%s'
                     '<p class="ask-text">%s</p>%s%s</section>%s</div>' % (
-                        '<a class="ask-jump" href="%s">%s</a>' % (jump[0], esc(jump[1])) if jump else "",
-                        esc(row["body"]), "<p>%s</p>" % edit if edit else "", check, panel(data, key)))
+                        '<a class="%s" href="%s">%s</a>' % (
+                            "ask-link" if jump[0] == "#past-messages" else "ask-jump", jump[0], esc(jump[1]))
+                        if jump else "",
+                        esc(row["body"]), "<p>%s</p>" % edit if edit else "", check,
+                        panel(data, key, jump=False, said=said)))
     return '<p class="diag">Agency history is missing. <a href="/asks">Check past requests</a>.</p>' + check
 
 
