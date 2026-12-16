@@ -446,7 +446,13 @@ class ReviewTests(ServerCase):
             self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": state}])
             self.assertIn('href="/send?id=' + self.draft_row["id"] + '">open the send check</a>. It checks the copy in your mailbox again', self.get()[2])
         self.configure_send(enabled=False)
-        self.assertIn("Approved, not sent. Sending is off: " + ms.REASONS["send_disabled"], self.get()[2])
+        # AGE-3184 census 12-16: the copy's place is said, and the reason once, never "Sending is off: Sending ...".
+        page = self.get()[2]
+        self.assertIn("Approved, not sent. A copy went to your Drafts folder. " + ms.REASONS["send_disabled"], page)
+        self.assertNotIn("Sending is off", visible_text(page))
+        with mock.patch.object(ms, "switch_state", return_value={"can_send": False, "reason": "daily_cap_reached"}):
+            self.assertIn("Approved, not sent. A copy went to your Drafts folder. The limit of emails for today is "
+                          "reached.", self.get()[2])
         for state in ("attempt", "unknown"):
             self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": state}])
             page = self.get()[2]
