@@ -101,6 +101,39 @@ class Review(unittest.TestCase):
         self.assertTrue(gate.gaps(data, "city"))
         self.assertFalse(gate.gaps(data, "park"))
 
+    def test_a_letters_page_lists_an_open_question_once(self):
+        # AGE-3184 census 12-16: a letter's page listed its open questions twice: as the letter's items, then again
+        # word for word in the office history's "Open questions · 3" box. Contract: with the draft check on the page
+        # (said), a question it already shows with every claim the box would list is not listed again; the others stay
+        # under "Other open questions"; with nothing left there is no box. Elsewhere (no said) the box is unchanged.
+        page = (STRATEGY + "- `city/cost` Which invoices document the charges?\n"
+                + fixture.comparison("city", "cost", cite="INBOX:8", name="charges", day="2026-03-02"))
+        self.path.write_text(page)
+        self.data = gate.drafting_data(self.project)
+        self.make_receipt()
+        self.file()
+        model = ledger.model(self.project)
+        card = assessment(model, self.row)
+        self.assertIn("<strong>Open question</strong> Does the retention schedule match actual removals?</p>", card)
+        boxes = r'<details class="open-questions"><summary>([^<]*)</summary>(.*?)</details>'
+        alone = re.findall(boxes, panel(model, "city"), re.S)
+        self.assertEqual([s for s, _ in alone], ["Open questions · 2"])  # the agency page: unchanged
+        self.assertIn("Does the retention schedule match actual removals?", alone[0][1])
+        beside = re.findall(boxes, panel(model, "city", jump=False, said=card), re.S)
+        self.assertEqual([s for s, _ in beside], ["Other open questions · 1"])
+        self.assertIn("Which invoices document the charges?", beside[0][1])
+        self.assertIn('data-claim="city#charges"', beside[0][1])
+        self.assertNotIn("retention schedule", beside[0][1])
+        self.assertEqual(banned_words(beside[0][1]), [])
+        # A claim the page does not show keeps the question in the box, so no claim is lost.
+        partial = re.sub(r'<p data-claim="city#retention">.*?</p>', "", card)
+        self.assertEqual([s for s, _ in re.findall(boxes, panel(model, "city", jump=False, said=partial), re.S)],
+                         ["Open questions · 2"])
+        # Every open question already shown: no box at all.
+        both = card + "<p><strong>Open question</strong> Which invoices document the charges?</p>" + re.search(
+            r'<p data-claim="city#charges">.*?</p>', panel(model, "city"), re.S)[0]
+        self.assertEqual(re.findall(boxes, panel(model, "city", jump=False, said=both), re.S), [])
+
     def test_review_must_name_the_claims_for_each_question_without_exporting_the_notes(self):
         page = (STRATEGY + "- `city/cost` Which invoices document the charges?\n"
                 + fixture.comparison("city", "cost", cite="INBOX:8", name="charges", day="2026-03-02"))
