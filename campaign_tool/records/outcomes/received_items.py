@@ -462,7 +462,7 @@ def release_acquired(occurrences):
     return released and not kinds & MAIL_OCCURRENCE_KINDS
 
 
-def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None, links=None):
+def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None, links=None, mail_project=None):
     """Pure read-only inventory + projection. `comparison_report` is the parsed
     same-run comparison.json (or None when it is unavailable). `links` maps a message sha256 to the
     organizer-approved (agency_id, request_id) from message-links.jsonl (DFGL-04)."""
@@ -476,6 +476,7 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
         report["diagnostics"].append("inventory_tables_unavailable")
         return report
     mail_times = mail_received_times(db, processing)
+    signals = {}
     occurrences = {}
     for row in _rows(db, "SELECT id,original_sha256,parent_occurrence_id,acquired_at,kind,acquisition_method "
                          "FROM occurrences ORDER BY id"):
@@ -548,6 +549,9 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
         triples = [(u["page"], u["ordinal"], u["unit_id"], u["text"]) for u in units]
         parts = {u["unit_id"]: u["part"] for u in units if "part" in u}
         kind, basis, candidates, extra = classify(triples, parts)
+        if mail_project and parts:
+            from .mail_signals import signal
+            signals[subject] = signal(units)
         diagnostics += extra
         if not units and "page_locator_unavailable" not in diagnostics and extraction_status == "current":
             diagnostics.append("no_usable_text")
@@ -567,6 +571,13 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
         by_original[subject] = {"item": item, "units": units}
     report["items"].sort(key=lambda i: i["item_id"])
     _project(report, comparison_report, by_original)
+    if mail_project:
+        from . import mail_filing
+        parents = {owner.get(o["parent_occurrence_id"]) for sha, rows in occurrences.items() if sha in by_original
+                   for o in rows if o["kind"] == "attachment"}
+        # A cover note can mention an attachment that was never supplied.
+        signals = {sha: hit for sha, hit in signals.items() if hit and (hit[0] != "records" or sha in parents)}
+        mail_filing.attach(mail_project, db, report, signals)
     return report
 
 
