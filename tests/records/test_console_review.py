@@ -327,7 +327,8 @@ class ReviewTests(ServerCase):
         before = journal(self.project)
         self.assertEqual(self.post("edit", body="x", expected_revision="0", **{"return": "/elsewhere"})[0], 400)
         self.assertEqual(self.post("edit", body="x", expected_revision="0", csrf_token="")[0], 403)
-        self.assertEqual(self.post("edit", body="x", expected_revision="0", csrf_token="old-start-token")[0], 403)
+        # AGE-3184 P0: a token from before a console restart shows the letter page again (400), nothing recorded
+        self.assertEqual(self.post("edit", body="x", expected_revision="0", csrf_token="old-start-token")[0], 400)
         self.assertEqual(self.http.post("/approvals/edit", {"id": self.draft_row["id"], "body": "x",
                                                           "expected_revision": "0", "return": "review"})[0], 400)
         self.assertEqual(self.http.post("/approvals/edit", {"csrf_token": self.tok, "id": self.draft_row["id"],

@@ -50,6 +50,9 @@ QUEUE_CODES = frozenset({"queue_invalid", "queue_io", "queue_unwritable", "unkno
                          "invalid_draft", "invalid_actor", "source_invalid", "source_conflict", "console_model_missing",
                          "console_model_invalid", "console_model_mismatch"})
 MISSING_CSRF = "The form expired; reload the page and try again."
+# AGE-3184 P0 (G 12-16 13:03/14:07): a console restart gives forms a new token, so a review page opened before it
+# came back as a bare 403 and lost G's typed letter. Origin and sign-in already passed; show the page again, text kept.
+STALE_FORM = "The console was updated while this page was open. Your text is still below; press the button again"
 EMPTY_FIELD = {"approve": "Paste your signature", "reject": "Say why you are turning it down",
                "edit": "The edited text is empty"}
 ACTION_STATUS = {"unknown_id": 404, "invalid_transition": 409, "approval_required": 403,
@@ -1293,6 +1296,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if set(fields) != {"csrf_token", "id", "body", "expected_revision"}:
             return self._fail(400)
         if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):
+            if fields["csrf_token"] and DRAFT_ID.fullmatch(fields["id"]):
+                return console_review.refuse(self, fields["id"], STALE_FORM, ("body", fields["body"].replace("\r\n", "\n")))
             return self._fail(403)
         ident, body, revision = fields["id"], fields["body"].replace("\r\n", "\n"), fields["expected_revision"]
         if not DRAFT_ID.fullmatch(ident) or not REVISION.fullmatch(revision) or not body.strip() or len(body.encode()) > approval_queue.MAX_BODY:
@@ -1371,6 +1376,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if set(fields) != set(names):
             return self._fail(400)
         if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):
+            if back == "review" and action in ("approve", "reject", "edit") and fields["csrf_token"] \
+                    and DRAFT_ID.fullmatch(fields["id"]):
+                kept = "reason" if action == "reject" else "body"
+                typed = (kept, fields[kept].replace("\r\n", "\n")) if kept in fields else None
+                return console_review.refuse(self, fields["id"], STALE_FORM, typed, choice)
             return self._fail(403)
         if back not in RETURNS and not (back == "review" and action in ("approve", "reject", "edit")):
             return self._fail(400)

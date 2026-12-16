@@ -65,6 +65,27 @@ class RefusedReviewFormTests(ServerCase):
         self.assertNotIn("<b>typed", page)
         self.assert_untouched(tree, log)
 
+    def test_stale_token_after_a_restart_keeps_typed_text_and_changes_nothing(self):
+        # AGE-3184 P0: a restart rotates the token; the open page's Save/Approve/Reject must not lose the typed text
+        tree, log = self.tree(), journal(self.project)
+        for action, fields, kept in (("edit", {"body": TYPED, "expected_revision": "0"}, "&lt;b&gt;typed&lt;/b&gt;"),
+                                     ("approve", {"body": TYPED, "signature": "G", "expected_revision": "0"},
+                                      "&lt;b&gt;typed&lt;/b&gt;"),
+                                     ("reject", {"reason": TYPED}, "&lt;b&gt;typed&lt;/b&gt;")):
+            with self.subTest(action=action):
+                response = self.post(action, csrf_token="from-before-the-restart", **fields)
+                self.refused(response, "The console was updated while this page was open.", kept)
+                self.assertIn(self.tok, response[2])  # the page again carries the current token: one more press works
+        self.assert_untouched(tree, log)
+
+    def test_stale_token_outside_the_review_page_is_still_refused_plainly(self):
+        tree, log = self.tree(), journal(self.project)
+        status, _, page = self.http.post("/approvals/reject", {"csrf_token": "from-before-the-restart",
+                                                               "id": self.draft_row["id"], "reason": TYPED})
+        self.assertEqual(status, 403)
+        self.assertNotIn("&lt;b&gt;typed", page)
+        self.assert_untouched(tree, log)
+
     def test_dashboard_forms_still_get_a_shared_layout_error(self):
         status, _, page = self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": self.draft_row["id"],
                                                                "reason": " "})

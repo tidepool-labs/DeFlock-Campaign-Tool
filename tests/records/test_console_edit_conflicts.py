@@ -144,7 +144,10 @@ class EditConflictTests(ServerCase):
         self.assert_conflict(self.save("1" + "0" * 19, STALE_MARK))
         unknown = self.save("0", STALE_MARK, ident=sha(77))
         self.assertEqual(unknown[0], 404)
-        self.assertEqual(self.save("0", STALE_MARK, csrf_token="wrong")[0], 403)
+        # AGE-3184 P0: a stale token on the review page is the letter page again (400) with the text, nothing recorded
+        wrong = self.save("0", STALE_MARK, csrf_token="wrong")
+        self.assertEqual(wrong[0], 400)
+        self.assertIn("The console was updated while this page was open.", wrong[2])
         foreign = self.http.post("/approvals/edit", {**missing, "expected_revision": "0"},
                                  headers={"Origin": "http://foreign.invalid"})
         self.assertEqual(foreign[0], 403)
