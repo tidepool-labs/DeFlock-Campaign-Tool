@@ -1,5 +1,6 @@
 """Synthetic Settings acceptance: no live files, transport or decisions."""
 import json
+import re
 import sqlite3
 import threading
 from contextlib import closing
@@ -267,11 +268,13 @@ class PinnedSettingsTests(Panel):
                 page = self.get('/settings')
                 self.assertEqual(tree_state(self.root), before)
                 self.assertEqual(page.count('Pinned export readings:'), 1, page)
-                details = page.split('<details class="run-details">', 1)[1].split('</details>', 1)[0]
+                details = page.split('<details class="run-details">', 1)[1].split('</main>', 1)[0]  # the whole box
                 self.assertIn(f'<p>Pinned export readings: run {run}; export time: {shown}.</p>', details)
-                # AGE-3184 census 12-16: folded under Technical details inside the box, not in its open words.
-                self.assertIn('<details class="tech"><summary>Technical details</summary><p>Pinned export readings:',
-                              details)
+                # AGE-3184 census 12-16: folded under Technical details inside the box, not in its open words; the
+                # run line from the footer shares that one fold.
+                fold = '<details class="tech"><summary>Technical details</summary><footer class="muted"><p>Run '
+                self.assertEqual(details.count('<details class="tech">'), 1, details)
+                self.assertRegex(details, re.escape(fold) + r'[^<]*</p></footer><p>Pinned export readings:')
                 self.assertEqual(banned_words(page), [])  # the run and time stay in Run details
                 top = page.split('<h1>Settings</h1>', 1)[1].split('<details class="run-details">', 1)[0]
                 for hidden in (self.pid, str(self.root), name):

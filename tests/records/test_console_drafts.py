@@ -290,7 +290,9 @@ class DraftHistoryServed(Panel):
             status, _, live = self.live_get("/drafts" + query)
             self.assertEqual(status, 200)
             exported = self.get("/drafts" + query)
-            cut = lambda page: re.search(r'<section id="drafts">.*?</section>', page, re.S)[0]
+            # the export's footer line (run and export names) may sit inside the section's last Technical details fold
+            cut = lambda page: re.sub(r'<footer class="muted">.*?</footer>', "",
+                                      re.search(r'<section id="drafts">.*?</section>', page, re.S)[0], flags=re.S)
             self.assertEqual(cut(exported), cut(live), query)
         rows = table(self.get("/drafts"))
         self.assertEqual(sorted(r[0] for r in rows), sorted(r["status"] for r in aq.load_queue(self.live)))

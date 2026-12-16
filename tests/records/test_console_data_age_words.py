@@ -32,6 +32,22 @@ class Words(unittest.TestCase):
             with self.subTest(stamp=stamp):
                 self.assertEqual(age._when(datetime.fromisoformat(stamp)), words)
 
+    def test_a_page_ending_on_its_own_fold_takes_the_footer_into_it(self):
+        # Draft history (census 12-16) ended on its own Technical details, then the footer's: two folds in a row.
+        footer = '<footer class="muted"><p>Run run_1, export e, exported x.</p></footer>'
+        own = TECH + "<p>Own.</p></details>"
+        nested = '<details class="x"><summary>s</summary>' + own + "</details>"
+        for before, merged in (("<section>" + own + "</section>", True), (own + "\n", True),
+                               (own + '<p><a href="/">Back</a></p>', False),  # something G reads sits between
+                               (nested, False), ('<details class="x"><summary>s</summary></details>', False),
+                               (own + '<details class="x"><summary>s</summary></details>', False)):
+            with self.subTest(before=before):
+                out = age._fold_footer("<main>" + before + footer + "</main>")
+                self.assertEqual(out.count("<p>Run run_1, export e, exported x.</p>"), 1)  # the readback line
+                self.assertEqual(out.count('<footer class="muted">'), 1)
+                self.assertEqual(out.count(TECH), before.count(TECH) + (not merged))
+                self.assertEqual(("<p>Own.</p>" + footer + "</details>") in out, merged)
+
     def test_footer_folds_only_the_panel_footer_at_the_end_of_main(self):
         footer = '<footer class="muted"><p>Run run_1, export e, exported x.</p></footer>'
         self.assertEqual(age._fold_footer("<main>a" + footer + "</main>"),
@@ -80,6 +96,9 @@ class Served(snapshots.Panel):
                     self.assertEqual(page.count('<footer class="muted">'), 1)
 
     def test_a_task_page_keeps_the_run_inside_run_details_once(self):
+        # AGE-3184 census 12-16: the box opened "Run run_..., export ..., exported 2026-...Z." in plain view. Contract:
+        # the footer moves into the box once and its run and export names fold under Technical details there, the
+        # readback line byte for byte; the box's open words carry no run id.
         name = self.make_export()
         self.stamp("2026-11-10T20:00:00Z")
         self.up(as_of=self.now.date().isoformat())
@@ -87,9 +106,13 @@ class Served(snapshots.Panel):
         main, details = page.split('<details class="run-details"><summary>About this data</summary>')
         self.assertNotIn('class="data-age"', main)
         self.assertIn("Last updated Nov 10, 12:00 PM (4 hours ago)</div>", details)
-        self.assertIn('<footer class="muted"><p>Run %s, export %s,' % (snapshots.RUN, name), details)
-        self.assertNotIn('<footer class="muted">' + TECH, page)  # moved into Run details, not folded a second time
+        marker = "<p>Run %s, export %s, exported 2026-11-10T20:00:00Z.</p>" % (snapshots.RUN, name)
+        # The box has its own Technical details (the date legend), so the footer shares that one fold.
+        self.assertIn(TECH + '<footer class="muted">' + marker + "</footer>", details)
+        self.assertEqual(details.count(TECH), 1)
+        self.assertNotIn(snapshots.RUN, re.sub(r'<details class="tech">.*?</details>', "", details, flags=re.S))
         self.assertEqual(page.count('<footer class="muted">'), 1)
+        self.assertEqual(page.count(marker), 1)
 
     def test_unreadable_time_never_claims_a_time(self):
         self.make_export()
@@ -103,6 +126,28 @@ class Served(snapshots.Panel):
 
 
 class Unpinned(unittest.TestCase):
+    def test_a_box_with_its_own_fold_takes_the_footer_into_it(self):
+        # One Technical details per box (census 12-16: Settings and the research and date pages showed two).
+        pin = SimpleNamespace(run_id="run_1", name="e", exported_at="2026-11-10T20:00:00+00:00")
+        now = datetime(2026, 11, 11, tzinfo=timezone.utc)
+        footer = '<footer class="muted"><p>Run run_1, export e, exported x.</p></footer>'
+        box = '<details class="run-details"><summary>About this data</summary><!--run-stamp-->'
+        nested = '<details class="x"><summary>s</summary>' + TECH + "<p>deep</p></details></details>"
+        for inside, after, merged in (
+                ("<p>Words.</p>" + TECH + "<p>Own.</p></details>", "", True),
+                ("<p>Words.</p>" + nested + TECH + "<p>Own.</p></details>", "", True),  # the top-level one
+                ("<p>Words.</p>", TECH + "<p>Own.</p></details>", False),  # a fold after the box is not the box's
+                ("<p>Words.</p>" + nested, "", False)):  # nor is one nested in another fold
+            with self.subTest(inside=inside, after=after):
+                out = age.insert("<header></header><main>" + box + inside + "</details>" + after + footer + "</main>",
+                                 pin=pin, now=now)
+                self.assertEqual(out.count("<p>Run run_1, export e, exported x.</p>"), 1)  # the readback line
+                self.assertEqual(out.count('<footer class="muted">'), 1)
+                self.assertEqual(out.count(TECH), inside.count(TECH) + after.count(TECH) + (not merged))
+                self.assertEqual(TECH + footer + "<p>Own.</p></details></details>" in out, merged)
+                if not merged:  # the footer's own fold sits at the top of the box, as before
+                    self.assertIn("</div>" + '<footer class="muted">' + TECH + "<p>Run run_1", out)
+
     def test_no_pin_leaves_the_footer_and_live_label_alone(self):
         body = '<header></header><main>x<footer class="muted"><p>Run r</p></footer></main>'
         self.assertEqual(age.insert(body, live=True),

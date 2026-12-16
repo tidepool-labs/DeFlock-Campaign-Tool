@@ -12,6 +12,7 @@ DEFAULT_STALE_HOURS = 13
 MAX_STALE_HOURS = 168
 PACIFIC = ZoneInfo("America/Los_Angeles")
 RUN_STAMP = re.compile(r"run_([0-9]{8}T[0-9]{6}Z)_[0-9a-f]{8}")
+TECH = '<details class="tech"><summary>Technical details</summary>'
 
 
 def _run_start(run_id):
@@ -105,8 +106,48 @@ def _fold_footer(body):
     content, end, rest = tail.partition("</footer>")
     if not footer or not content.startswith("<p>Run ") or not rest.startswith("</main>"):
         return body
-    return (page + footer + '<details class="tech"><summary>Technical details</summary>' + content + "</details>" +
-            end + rest)
+    # A page that already ends on its own Technical details fold (only closing tags after it, e.g. Draft history)
+    # takes the footer into that fold, last: two "Technical details" one under the other read as clutter.
+    last = _last_page_fold(page)
+    if last is not None:
+        return page[:last] + footer + content + end + page[last:] + rest
+    return (page + footer + TECH + content + "</details>" + end + rest)
+
+
+def _last_page_fold(page):
+    """Index of the closing </details> of the page's last top-level Technical details fold, when only closing tags
+    and spaces follow it; else None (a fold nested in another fold, or text or a link after it, never takes it)."""
+    stack, last = [], None
+    for tag in re.finditer(r"<details\b|</details>", page):
+        if tag.group(0) == "</details>":
+            if not stack:
+                return None  # unbalanced: leave the page alone
+            opened = stack.pop()
+            last = tag.start() if not stack and page.startswith(TECH, opened) else None
+        else:
+            stack.append(tag.start())
+    if stack or last is None or not re.fullmatch(r"(?:\s|</(?!details)[a-z]+>)*", page[last + len("</details>"):]):
+        return None
+    return last
+
+
+def _into_box_fold(body, footer):
+    """body with footer put first inside the box's own top-level Technical details fold (the box starts at
+    <!--run-stamp-->), or None when the box has no such fold. Folds nested deeper, and folds after the box, never
+    take it."""
+    start = body.find("<!--run-stamp-->")
+    depth = 0
+    for tag in re.finditer(r"<details\b|</details>", body[start:]):
+        at = start + tag.start()
+        if tag.group(0) == "</details>":
+            if not depth:
+                return None  # the box ended
+            depth -= 1
+        elif not depth and body.startswith(TECH, at):
+            return body[:at + len(TECH)] + footer + body[at + len(TECH):]
+        else:
+            depth += 1
+    return None
 
 
 def insert(body, *, live=False, pin=None, now=None, report_path=None, stale_hours=DEFAULT_STALE_HOURS, static=False):
@@ -129,8 +170,16 @@ def insert(body, *, live=False, pin=None, now=None, report_path=None, stale_hour
         page, footer, tail = body.rpartition('<footer class="muted">')
         if pin is not None and footer and "</footer></main>" in tail:
             content, end, rest = tail.partition("</footer>")
-            strip += footer + content + end
+            # AGE-3184 census 12-16: the box opened "Last updated ..." then "Run run_..., export ..., exported
+            # 2026-...Z." in plain view. The run and export names fold under Technical details, as on Home and the
+            # error pages (_fold_footer); the footer line itself stays byte for byte (the host console readback).
+            # A box with its own Technical details takes the footer into that fold: one fold per box, not two.
             body = page + rest
+            merged = _into_box_fold(body, footer + content + end)
+            if merged is None:
+                strip += footer + TECH + content + "</details>" + end
+            else:
+                body = merged
         body = body.replace("<!--run-stamp-->", strip, 1)
         if not reason and label != UNKNOWN:
             return body
