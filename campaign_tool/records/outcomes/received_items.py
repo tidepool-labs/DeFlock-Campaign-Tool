@@ -462,10 +462,26 @@ def release_acquired(occurrences):
     return released and not kinds & MAIL_OCCURRENCE_KINDS
 
 
+def _apply_links(db, report, links):
+    if not links:
+        return
+    request_owner = {r["id"]: r["agency_id"] for r in _rows(db, "SELECT id,agency_id FROM requests")}
+    for item in report["items"]:
+        link = links.get(item["original_sha256"])
+        if link is None:
+            continue
+        if request_owner.get(link[1]) == link[0]:
+            item.update(agency_id=link[0], request_id=link[1])
+        else:
+            item["diagnostics"] = sorted(set(item["diagnostics"]) | {"message_link_request_missing"})
+            report["diagnostics"].append("message_link_request_missing")
+
+
 def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None, links=None, mail_project=None):
     """Pure read-only inventory + projection. `comparison_report` is the parsed
     same-run comparison.json (or None when it is unavailable). `links` maps a message sha256 to the
-    organizer-approved (agency_id, request_id) from message-links.jsonl (DFGL-04)."""
+    organizer-approved (agency_id, request_id) from message-links.jsonl (DFGL-04). A mail_project
+    supplies its own snapshot of both links and holds, replacing any previously read links."""
     db.row_factory = sqlite3.Row
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     report = {"schema": SCHEMA, "run_id": run_id, "review_required": True, "legal_conclusion": False,
@@ -486,7 +502,6 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
     for row in _rows(db, "SELECT j.original_sha256,j.agency_id,j.request_id,r.agency_id AS request_agency "
                          "FROM joins j LEFT JOIN requests r ON r.id=j.request_id WHERE j.status='typed' ORDER BY j.id"):
         joins.setdefault(row["original_sha256"], []).append(row)
-    request_owner = {r["id"]: r["agency_id"] for r in _rows(db, "SELECT id,agency_id FROM requests")} if links else {}
     has_extraction = "extraction_adapter_current" in tables and "extraction_adapter_imports" in tables and "units" in tables
     by_original = {}
     for subject in [r["sha256"] for r in _rows(db, "SELECT sha256 FROM originals ORDER BY sha256")]:
@@ -516,13 +531,6 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
             diagnostics.append("typed_join_request_mismatch")
         if request_id is not None and agency_id is None:
             request_id = None
-        link = (links or {}).get(subject)
-        if link is not None:  # an approved link takes the linked ids; one to a vanished request is counted, never used
-            if request_owner.get(link[1]) == link[0]:
-                agency_id, request_id = link
-            else:
-                diagnostics.append("message_link_request_missing")
-                report["diagnostics"].append("message_link_request_missing")
         # Time: earliest valid incoming mail time, else occurrence time, else a unique parent's mail time.
         received_at, source = None, None
         times = sorted(mail_times.get(subject, []))
@@ -570,14 +578,22 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
         report["items"].append(item)
         by_original[subject] = {"item": item, "units": units}
     report["items"].sort(key=lambda i: i["item_id"])
+    if mail_project:
+        # One read at the projection boundary. Typed joins, findings and filings must agree about every hold.
+        from . import mail_filing, unmatched
+        decisions, invalid = unmatched.current_link_rows(mail_project)
+        if invalid:
+            report["diagnostics"].append("message_links_invalid")
+        links = {sha: (d["agency_id"], d["request_id"]) for sha, d in decisions.items() if unmatched.is_tie(d)}
+        mail_filing.respect_holds(report["items"], decisions)
+    _apply_links(db, report, links)
     _project(report, comparison_report, by_original)
     if mail_project:
-        from . import mail_filing
         parents = {owner.get(o["parent_occurrence_id"]) for sha, rows in occurrences.items() if sha in by_original
                    for o in rows if o["kind"] == "attachment"}
         # A cover note can mention an attachment that was never supplied.
         signals = {sha: hit for sha, hit in signals.items() if hit and (hit[0] != "records" or sha in parents)}
-        mail_filing.attach(mail_project, db, report, signals)
+        mail_filing.attach(mail_project, db, report, signals, decisions)
     return report
 
 

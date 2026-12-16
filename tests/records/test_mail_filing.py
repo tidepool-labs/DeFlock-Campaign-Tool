@@ -5,7 +5,7 @@ import unittest
 
 from campaign_tool.records import approval_queue as aq
 from campaign_tool.records.ledger import store
-from campaign_tool.records.outcomes import mail_filing, mail_routing, mail_signals
+from campaign_tool.records.outcomes import mail_filing, mail_routing, mail_signals, unmatched
 from campaign_tool.records.outcomes import received_items as ri
 from tests.records import test_mail_drafts as drafted
 
@@ -95,6 +95,47 @@ class Filing(drafted.Base):
         self.assertIn("mail_filing_unavailable", report["diagnostics"])
         self.assertEqual(report["mail_filing"], {"error": "filing_unavailable"})
         self.assertFalse(any("filing" in i for i in report["items"]))
+
+    def test_latest_hold_beats_typed_and_earlier_link_in_both_orders(self):
+        self.receipts("<other@campaign.example>")
+        incoming = [self.messages[n]["eml_sha256"] for n in (1, 3)]
+        with store.ledger(self.ledger) as con:
+            for key in ("old", "current"):
+                con.execute("INSERT INTO agencies VALUES(?,?,NULL,NULL)", (key, key))
+                con.execute("INSERT INTO requests(id,agency_id,status) VALUES(?,?,'open')", (key, key))
+            for n, sha in enumerate(incoming):
+                con.execute("INSERT INTO joins VALUES(?,?,'old','old','fixture','{}','typed',NULL)", (str(n), sha))
+            con.commit()
+        for sha in incoming:
+            unmatched.append_link(self.project, sha, "current", "current", "review")
+
+        def change(sha, target):
+            current = unmatched.current_link_rows(self.project)[0][sha]
+            unmatched.append_link(self.project, sha, "current", target, "review", supersedes=current["line_sha256"])
+
+        for held, filed in (incoming, incoming[::-1]):
+            # An operator replaces the link after an earlier caller read the ties but before this projection.
+            stale, _ = unmatched.read_links(self.project)
+            change(held, "unmatched")
+            with store.ledger(self.ledger, readonly=True) as db:
+                report = ri.collect(db, self.ledger.parent, None, run_id="test", mail_project=self.project, links=stale)
+            data = {i["original_sha256"]: i for i in report["items"]}
+            self.assertIsNone(data[held]["request_id"])
+            self.assertIsNone(data[held]["agency_id"])
+            self.assertIs(data[held]["message_link_held"], True)
+            self.assertNotIn("message_link_held", data[filed])
+            self.assertNotIn("filing", data[held])
+            self.assertEqual(data[filed]["filing"]["request_id"], "current")
+            entries = {i["item_id"]: i for i in report["mail_filing"]["inbound"]}
+            self.assertEqual(entries[ri.item_id(held)]["basis"], "held")
+            self.assertIsNone(entries[ri.item_id(held)]["request_id"])
+            self.assertEqual(entries[ri.item_id(filed)]["request_id"], "current")
+            change(held, "not_a_response")
+            other = self.project_run()
+            self.assertNotIn(ri.item_id(held), {i["item_id"] for i in other["mail_filing"]["inbound"]})
+            self.assertIsNone(next(i["request_id"] for i in other["items"] if i["original_sha256"] == held))
+            change(held, "current")
+        self.assertEqual({i["request_id"] for i in self.project_run()["mail_filing"]["inbound"]}, {"current"})
 
 
 class Routing(unittest.TestCase):

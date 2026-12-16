@@ -20,6 +20,15 @@ def _key(row):
     return row["folder"], str(row["uidvalidity"]), str(row["uid"])
 
 
+def respect_holds(items, decisions):
+    """An explicit no-tie outranks an older tie and a typed join, even if filing later fails."""
+    for item in items:
+        choice = decisions.get(item["original_sha256"])
+        if choice is not None and not unmatched.is_tie(choice):
+            item.update(agency_id=None, request_id=None, message_link_held=True)
+            item.pop("filing", None)
+
+
 def _cases(data):
     """Mail reviewed by the custodian can be split across offices. Never pick one by order."""
     reviewed = defaultdict(set)
@@ -137,6 +146,7 @@ def _prepare(active, data, queue, placements, messages, stamps, items, decisions
 
 def project(report, *, data, queue, placements, messages, stamps, decisions, registered, filings, signals):
     """Only new run outputs are enriched. Keep active inbox coverage even without an adopted item."""
+    respect_holds(report["items"], decisions)
     items = {item["original_sha256"]: item for item in report["items"]}
     mails, approved, earlier, absent = _prepare(data["active"], data, queue, placements, messages, stamps, items, decisions)
     by_sha = {m["sha"]: m for m in mails}
@@ -241,7 +251,7 @@ def snapshot(project_dir):
     return data, stamps
 
 
-def enrich(project_dir, db, report, signals):
+def enrich(project_dir, db, report, signals, decisions):
     data, stamps = snapshot(project_dir)
     source = ask_ledger.directory(project_dir) / "mail-filings.json"
     if not os.path.lexists(source):
@@ -260,8 +270,6 @@ def enrich(project_dir, db, report, signals):
     _check(len(messages) == len(rows))
     known = {(r[0], name) for r in received_items._rows(db, "SELECT agency_id,id,external_ref FROM requests")
              for name in r[1:] if name}
-    decisions, invalid = unmatched.current_link_rows(project_dir)
-    _check(not invalid)
     project(report, data=data, queue=queue, placements=placements, messages=messages, stamps=stamps,
             decisions=decisions, registered=known, filings=filings, signals=signals)
 
@@ -269,13 +277,14 @@ def enrich(project_dir, db, report, signals):
 ERRORS = ask_ledger.ERRORS + (sqlite3.Error, RecursionError, IndexError, mail_drafts.MailDraftError)
 
 
-def attach(project_dir, db, report, signals):
+def attach(project_dir, db, report, signals, decisions):
     """One coherent projection or a visible error. A corrupt input cannot partially alter later drafting."""
     if not os.path.lexists(Path(project_dir) / "mail-history" / "SYNC-STATUS.json"):
         return
     candidate = {"items": [dict(item) for item in report["items"]]}
     try:
-        enrich(project_dir, db, candidate, signals)
+        _check("message_links_invalid" not in report["diagnostics"])
+        enrich(project_dir, db, candidate, signals, decisions)
     except ERRORS:
         report["diagnostics"].append("mail_filing_unavailable")
         report["mail_filing"] = {"error": "filing_unavailable"}
