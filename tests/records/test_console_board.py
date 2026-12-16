@@ -284,6 +284,34 @@ class Boards(unittest.TestCase):
         marks = next(r["overdue_marks"] for r in cb._requests(model) if r.get("request_id") == row["request_id"])
         self.assertEqual(row["late_since"], min(cb._day(m["date"]) for m in marks if m.get("kind") != "unknown"))
 
+    def test_board_task_heading_says_how_many_days_past_due(self):
+        # AGE-3184 census 12-16: the Agencies box heading said only "Past due" while Home's card for the same agency
+        # said "128 days past due". Contract: the heading counts days as Home does, from the earliest passed day to
+        # today; an undated row, a same-day pass, an older row without the field or no today keep "Past due". Fails if
+        # the count goes, drifts from Home's count, or a 0 / negative count shows.
+        model = self.model()
+        row = next(r for r in cb.board_rows(model, TODAY) if r["overdue"])
+        older = dict(row, agency="OLDER-PD", agency_key="older-pd", late_since=date(2026, 8, 10))
+        self.assertIn("<h2>87 days past due</h2><p>OLDER-PD ", cb._board_task([older], TODAY))
+        undated = dict(older, agency="UNDATED-PD", agency_key="undated-pd", late_since=None)
+        for rows in ([undated, older], [older, undated]):  # an undated past-due row never takes the count
+            with self.subTest(first=rows[0]["agency_key"]):
+                self.assertIn("<h2>87 days past due</h2><p>OLDER-PD ", cb._board_task(rows, TODAY))
+        self.assertIn("<h2>1 day past due</h2>", cb._board_task([dict(older, late_since=date(2026, 11, 4))], TODAY))
+        for case, rows, today in (("undated", [dict(older, late_since=None)], TODAY),
+                                  ("today", [dict(older, late_since=TODAY)], TODAY),
+                                  ("older row", [{k: v for k, v in older.items() if k != "late_since"}], TODAY),
+                                  ("no today", [older], None)):
+            with self.subTest(case=case):
+                self.assertIn("<h2>Past due</h2><p>OLDER-PD ", cb._board_task(rows, today))
+        # The served page and Home's Agencies past due give the same number for the same request.
+        page = cb.render_board(model, TODAY)
+        heading = re.search(r'<section class="task"><h2>(\d+) days? past due</h2>', page)
+        self.assertIsNotNone(heading)
+        from campaign_tool.records import console_home
+        home_days = max(r["days"] for r in console_home.waiting_rows(model, TODAY) if r["overdue"] and r["days"])
+        self.assertEqual(int(heading.group(1)), home_days)
+
     def test_requests_are_named_by_the_day_they_were_sent(self):
         # AGE-3184: the live board showed "request EMAIL-20260824-ATASCADERO". A request is named by the day it was
         # first sent; a later follow-up or a replaced send does not move that day; a row from an older caller
