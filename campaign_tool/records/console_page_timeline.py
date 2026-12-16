@@ -213,12 +213,12 @@ def _dates_passed(model, agency):
         return ""
     title = ("Which deadlines passed, and which we do not know" if lines and unknown else
              "Which deadlines passed" if lines else "Which answer dates we do not know")
-    body = ("<ul>%s</ul>" % "".join(lines) if lines else "") + (
+    # The caveat follows the dates it is about; a box with no date shown has none.
+    body = ('<ul>%s</ul><p class="muted">These dates are counted from our records. They are not a legal finding.</p>'
+            % "".join(lines) if lines else "") + (
         ("<p>We do not know when these answers are due:</p><ul>%s</ul>" if lines else "<ul>%s</ul>") % "".join(unknown)
         if unknown else "")
-    note = ('<p class="muted">These dates are counted from our records. They are not a legal finding.</p>'
-            if lines else "")  # no date shown, no note about dates
-    return '<details class="passed"><summary>%s</summary>%s%s</details>' % (title, body, note)
+    return '<details class="passed"><summary>%s</summary>%s</details>' % (title, body)
 
 
 # How a date was found, when it is not simply the day it happened (DATED). The code stays in data-basis for checks.

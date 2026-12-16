@@ -241,6 +241,7 @@ class TimelinePage(Base):
             passed = box.split("<ul>", 1)[1].split("</ul>", 1)[0]
             self.assertEqual(passed, "<li>BETA-SHERIFF: The legal deadline passed on Sep 3, 2026.</li>")
             self.assertIn("<p>We do not know when these answers are due:</p><ul><li>ALPHA-PD</li></ul>", box)
+            self.assertLess(box.index("not a legal finding"), box.index("We do not know when these"))  # caveat by dates
             self.assertEqual(box.count("ALPHA-PD"), 1)
             self.assertNotIn("their answer is due", box)
             self.assertEqual(banned_words(body), [])
