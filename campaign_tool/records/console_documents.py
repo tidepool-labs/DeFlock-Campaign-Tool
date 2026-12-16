@@ -392,6 +392,7 @@ STYLE = """
 .office{border-top:1px solid var(--line)}.office>summary{padding:.75rem 0}
 .office ul{padding-left:1.1rem;margin:.25rem 0 .75rem}.office li{margin:.4rem 0}
 .office h3{font-size:1rem;margin:.75rem 0 .25rem}.tech{font-size:.9rem;color:var(--muted)}
+.alike{display:inline-flex;flex-wrap:wrap;column-gap:.35rem}.alike a{justify-content:center}
 """
 
 
@@ -453,14 +454,12 @@ def _office_numbers(v, request_numbers):
     return dict(sorted(((ref, numbers[ref]) for ref in _requests(v) if ref in numbers), key=lambda pair: pair[1]))
 
 
-def _document(i, numbers=None):
-    """One received document as a line: what and when (linked when it has a detail page), then the facts G needs.
+def _document_words(i, numbers=None):
+    """One received document in words: what and when, then the facts G needs, as (title, (fact, ...)).
     A kind the reader could not name ("other") reads "Document" (AGE-3184 live 12-15: 297 of 324 lines began "Other,")."""
     what = console_layout.words(i["kind"]) if i["kind"] and i["kind"] != "other" else "Document"
     when = _day(i["received_at"])
-    title = esc(what + (", received " + when if when else ", date not known"))
-    if i.get("document_prefix"):
-        title = '<a href="/document?id=%s">%s</a>' % (esc(i["document_prefix"]), title)
+    title = what + (", received " + when if when else ", date not known")
     bits = []
     number = (numbers or {}).get(i["request_id"])
     if number:
@@ -473,7 +472,35 @@ def _document(i, numbers=None):
         bits.append("answers " + _count(len(i["answers_asks"]), "of our questions", "of our questions"))
     if i["findings"]:
         bits.append(_count(i["findings"], "possible finding"))
-    return "<li>%s%s</li>" % (title, "".join(" · " + esc(b) for b in bits))
+    return title, tuple(bits)
+
+
+def _document_lines(items, numbers=None):
+    """Each received document as a line, linked to its page when it has one. Documents whose lines read exactly alike
+    are said once, in first-seen order, with how many there are and a numbered link to each (AGE-3184 census 12-16:
+    one office listed 22 lines reading "Document, received Oct 29, 2026 · scanned, not checked yet"; 324 lines read
+    as 85). Every document keeps its own link; a line that differs in any fact stays its own line, and documents with
+    no page of their own are counted on a line apart, so every number on a line opens a document."""
+    groups = {}
+    for i in items:
+        prefix = i.get("document_prefix")
+        groups.setdefault((_document_words(i, numbers), bool(prefix)), []).append(prefix)
+    out = []
+    for ((title, bits), linked), prefixes in groups.items():
+        facts = "".join(" · " + esc(b) for b in bits)
+        if len(prefixes) == 1:
+            text = esc(title)
+            if linked:
+                text = '<a href="/document?id=%s">%s</a>' % (esc(prefixes[0]), text)
+            out.append("<li>%s%s</li>" % (text, facts))
+            continue
+        opens = ""
+        if linked:
+            opens = ' Open: <span class="alike">%s</span>' % " ".join(
+                '<a href="/document?id=%s" aria-label="Open document %d of %d">%d</a>' % (esc(p), n, len(prefixes), n)
+                for n, p in enumerate(prefixes, 1))
+        out.append("<li>%s%s · %d like this.%s</li>" % (esc(title), facts, len(prefixes), opens))
+    return "".join(out)
 
 
 def _link_words(l):
@@ -549,9 +576,8 @@ def render_agency(v, *, proposal_ids=frozenset(), opened=False, request_numbers=
         counts.append(_count(len(v["findings"]), "possible finding"))
     out = ['<details class="office"%s><summary><strong>%s</strong> · %s</summary>' % (
         " open" if opened else "", esc(name), " · ".join(esc(c).replace(" ", "&nbsp;") for c in counts))]
-    out.append("<h3>Documents</h3>" + ("<ul>%s</ul>" % "".join(_document(i, {} if only else numbers)
-                                                               for i in v["items"]) if v["items"]
-                                       else "<p>None received.</p>"))
+    out.append("<h3>Documents</h3>" + ("<ul>%s</ul>" % _document_lines(v["items"], {} if only else numbers)
+                                       if v["items"] else "<p>None received.</p>"))
     if v["release_links"]:
         out.append("<h3>Download links they sent</h3><p>We list these; we do not open them.</p><ul>%s</ul>"
                    % _link_lines(v["release_links"]))
