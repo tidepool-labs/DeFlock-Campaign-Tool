@@ -534,6 +534,10 @@ WHY_START = {"from recorded receipt": "Counted from the day they got our request
              "receipt/send date not recorded": "We have no record of the day we sent our request or they got it."}
 HOW_SURE = {"DATED": "This date is on our records.", "INFERRED": "This date is an estimate.",
             "UNVERIFIED": "This date is not yet checked against the law."}
+# The reminder's kind, as the letter's own page says it (console_review).
+WHY_REMINDER = {"reminder-no-response": "A reminder that they have not answered our request.",
+                "reminder-promised-date": "A reminder about the reply they promised.",
+                "formal-notice-no-response": "A formal notice that they have not answered our request."}
 LAW = "Gov. Code § 7922.535"
 
 
@@ -547,6 +551,8 @@ def _why(e):
         if kind == "extension_limit":
             out.append("This is the latest day if they take the 14 extra days the law allows.")
         out.append(next((text for start, text in WHY_START.items() if label.endswith("(%s)" % start)), ""))
+    elif kind == "followup_draft_due":  # label: "<reminder kind> (pattern silence) — <state>"
+        out.append(WHY_REMINDER.get(label.split(" ", 1)[0], ""))
     elif kind == "meeting":  # label: "<body>: <agenda item> - keyword lead, verify on the official agenda (...)"
         body = "%s: " % e["agency"]
         item = label[len(body):].split(" - keyword lead", 1)[0] if label.startswith(body) else ""
