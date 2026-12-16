@@ -260,6 +260,10 @@ def _item(group):
     if first["kind"] == draft_templates.MESSAGE_LINK:
         return _message_item(group)
     lead, rest = first["name"], first["what"]
+    # AGE-3184 census 12-16: 19 of the 20 open rows read "Letter · <state>" on a page that says every row is a
+    # letter. A plain letter's line is its state alone; every other kind keeps its name ("Reply to an extension").
+    said = esc(_state(first["state"])) if first["kind"] == approval_queue.CORRESPONDENCE else "%s · %s" % (
+        esc(rest), esc(_state(first["state"])))
     href = [esc("/review?id=" + urllib.parse.quote(r["id"], safe="")) for r in group]
     if len(group) == 1:
         head = '<a href="%s">%s</a>' % (href[0], esc(lead))
@@ -267,8 +271,8 @@ def _item(group):
         head = '<strong>%s, %d drafts</strong>' % (esc(lead), len(group))
     links = "" if len(group) == 1 else '<span class="each">%s</span>' % " · ".join(
         '<a href="%s">Draft %d</a>' % (h, n) for n, h in enumerate(href, 1))
-    return ('<li data-state="%s">%s<span>%s · %s</span><span>%s</span>%s</li>' % (
-        esc(first["state"]), head, esc(rest), esc(_state(first["state"])), esc(_when(first)), links),
+    return ('<li data-state="%s">%s<span>%s</span><span>%s</span>%s</li>' % (
+        esc(first["state"]), head, said, esc(_when(first)), links),
         len(group))
 
 
