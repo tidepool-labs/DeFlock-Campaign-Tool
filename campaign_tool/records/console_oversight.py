@@ -454,9 +454,12 @@ def render_oversight(model):
         extra += '<p>%s <a href="/drafts?state=pending">See the drafts not decided</a></p>' % esc(
             "%s also waiting, but not ready to approve here yet." % _n(
                 others - matches, "other draft is", "other drafts are"))
-    out.append(unknown(queue["state"] == "ok", ['<a href="/approve?id=%s">%s</a>: %s, %s.' % (
+    # AGE-3184 census 12-16: each line under "Letters to approve" read "<office>: letter, waiting 4 days." A plain letter
+    # says only how long it has waited; any other kind keeps its name ("ask for missing records, waiting 2 days.").
+    out.append(unknown(queue["state"] == "ok", ['<a href="/approve?id=%s">%s</a>: %s.' % (
         esc(urllib.parse.quote(p["id"], safe="")), esc(p["agency"] or "Agency not known"),
-        esc((PLAIN_KINDS.get(p["kind"]) or "a letter").lower()), esc(_waited(p["age_hours"]))) for p in letters],
+        esc(_waited(p["age_hours"]) if p["kind"] == approval_queue.CORRESPONDENCE else "%s, %s" % (
+            (PLAIN_KINDS.get(p["kind"]) or "a letter").lower(), _waited(p["age_hours"])))) for p in letters],
         "Letters to approve", "No letters wait for your approval.",
         "Not known: the approval list could not be read.", opened=True,
         noun=("letter to approve", "letters to approve"), said=boxed == "letters", extra=extra))

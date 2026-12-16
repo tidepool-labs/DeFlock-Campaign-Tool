@@ -78,7 +78,7 @@ def table(page):
     out = []
     for block in re.findall(r'<ul class="drafts">(.*?)</ul>', page, re.S):
         for state, href, head, sub, word, when in re.findall(
-                r'<li data-state="([^"]*)"><a href="([^"]*)">(.*?)</a><span>(?:(.*?) · )?([^·<]*)</span><span>(.*?)</span></li>',
+                r'<li data-state="([^"]*)"><a href="([^"]*)">(.*?)</a><span>(?:([^<]*?) · )?([^·<]*)</span><span>(.*?)</span></li>',
                 block):
             # the agency is the link and the kind sits with the state; a message to match has no agency line when
             # its agency is not known (AGE-3184 12-16) and reads as its kind
@@ -86,7 +86,8 @@ def table(page):
             if unescape(head) in (message, "A message to match"):
                 what, name = message, sub or "Agency not known yet"
             else:
-                what, name = sub, head
+                # a plain letter's line is its state alone (AGE-3184 census 12-16): its kind reads as "Letter"
+                what, name = sub or drafts._what(aq.CORRESPONDENCE), head
             both = re.fullmatch(r"Last changed (.*?) · written (.*)", when)
             changed, made = both.groups() if both else (("not known",) * 2 if when == "Date not known"
                                                         else (when.removeprefix("Written "),) * 2)
@@ -441,6 +442,28 @@ class DraftHistoryShort(unittest.TestCase):
         shown = visible_text(get(Source(rows))[1])
         self.assertIn("Turned down %d" % len(rows), shown)
         self.assertNotIn("Rejected", shown)
+
+    def test_a_plain_letter_row_does_not_repeat_letter(self):
+        # AGE-3184 census 12-16: 19 of the 20 open rows read "<agency> / Letter · Not decided" under "Every letter
+        # written for an agency". Contract: a plain letter's line is its state alone, alone or as a group of drafts;
+        # any other kind keeps its name beside the state, in either order. Nearest allowed: the reply row below.
+        letter = dict(synthetic()[0], kind=aq.CORRESPONDENCE, status="pending", agency_id="alpha-pd",
+                      created_at="2026-02-01T10:00:00Z", updated_at="2026-02-01T10:00:00Z")
+        reply = dict(letter, id="%064x" % 90, kind="reply-extension", agency_id="beta-sheriff")
+        for rows in ([letter, reply], [reply, letter]):
+            with self.subTest(first=rows[0]["kind"]):
+                page = get(Source(rows))[1]
+                listed = page.split('<ul class="drafts">')[1].split("</ul>")[0]
+                self.assertIn('<a href="/review?id=%s">Alpha pd</a><span>Not decided</span>' % letter["id"], listed)
+                self.assertIn('<a href="/review?id=%s">Beta sheriff</a><span>%s · Not decided</span>' % (
+                    reply["id"], drafts._what("reply-extension")), listed)
+                self.assertNotIn("Letter ·", visible_text(listed))
+                self.assertEqual(banned_words(page), [])
+        twins = [dict(letter, id="%064x" % (91 + k), request_id="req-t%d" % k) for k in range(2)]
+        group = get(Source(twins))[1]
+        self.assertIn("<strong>Alpha pd, 2 drafts</strong><span>Not decided</span>", group)
+        tech = get(Source([letter]))[1].split('<details class="tech">')[1]
+        self.assertIn("<li>Letter, Alpha pd: request", tech)  # Technical details still name the kind
 
     def test_drafts_that_read_the_same_are_one_row_with_each_draft_linked(self):
         # AGE-3184 live census 12-15: 18 of the 20 open rows read "Match a message to its request · Agency not known
