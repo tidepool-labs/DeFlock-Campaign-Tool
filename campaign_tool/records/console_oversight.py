@@ -296,11 +296,18 @@ def _pacific(moment):
     return when(moment.astimezone(ZONE))
 
 
-def _agency_link(key, name):
+def _agency_link(key, name, ref=None, numbers=None):
+    """The agency's name as a link to its page. An agency with several requests also names which one, by its number
+    on the agency page, and the link opens that request (AGE-3184 census 12-16: 'Morro Bay Police Department'
+    twice in one list, 131 and 103 days, with nothing to tell the two apart)."""
     shown = name or console_layout.words(key) or "Agency not known"
     if not key:
         return esc(shown)
-    return '<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(key, safe="")), esc(shown))
+    number = (numbers or {}).get((key, ref)) if ref else None
+    if not number:
+        return '<a href="/agency?agency=%s">%s</a>' % (esc(urllib.parse.quote(key, safe="")), esc(shown))
+    return '<a href="/agency?%s#request-%d">%s</a>' % (
+        esc(urllib.parse.urlencode({"agency": key, "request": ref})), number, esc("%s (request %d)" % (shown, number)))
 
 
 def _fold(title, count, items, empty, *, opened=False):
@@ -328,13 +335,15 @@ def _step_once(rows, lead=""):
     return items
 
 
-def _late_linked(row):
+def _late_linked(row, numbers=None):
     """One past-due sentence with the agency's name as its link (AGE-3184 live 12-15: every row said the name twice,
     'X has not answered in time. Open X'). A sentence without the name keeps the old 'Open X' link after it."""
     text, name = esc(cb._late_text(row)), cb._name(row)
+    ref = next((r for r in (row.get("request_id"), row.get("ledger_request_id"))
+                if r and (row["agency_key"], r) in (numbers or {})), None)
     if name and esc(name) in text:
-        return text.replace(esc(name), _agency_link(row["agency_key"], name), 1)
-    return "%s %s" % (text, _agency_link(row["agency_key"], "Open " + name))
+        return text.replace(esc(name), _agency_link(row["agency_key"], name, ref, numbers), 1)
+    return "%s %s" % (text, _agency_link(row["agency_key"], "Open " + name, ref, numbers))
 
 
 def _expiry(link):
@@ -430,13 +439,16 @@ def render_oversight(model):
                                               "%s also waiting, but not ready to approve here yet." % _n(
                                                   others, "other draft is", "other drafts are")))
     out.append(letter_fold)
+    from .console_calendar import _request_numbers  # imported here: console_calendar imports this module
+    numbers = _request_numbers(model)  # {} when the timeline cannot be read; an agency's only request gets none
     out.append(unknown(timeline_ok, _step_once(
-        [(cb.plain_step(d["action"], "G"), _agency_link(d["agency_key"], d["agency"]), "") for d in decisions]),
+        [(cb.plain_step(d["action"], "G"), _agency_link(d["agency_key"], d["agency"], d.get("request_id"), numbers), "")
+         for d in decisions]),
                        "Requests waiting on you", "No request waits on you.", timeline_why, count=len(decisions)))
-    out.append(unknown(timeline_ok, [_late_linked(r) for r in late],
+    out.append(unknown(timeline_ok, [_late_linked(r, numbers) for r in late],
                        "Past due", "Nothing is past due.", timeline_why))
     out.append(unknown(timeline_ok, _step_once(
-        [(cb.plain_step(s["action"], s["owner"]), _agency_link(s["agency_key"], s["agency"]),
+        [(cb.plain_step(s["action"], s["owner"]), _agency_link(s["agency_key"], s["agency"], s.get("request_id"), numbers),
           "nothing new for %s." % _n(s["idle_days"], "day", "days")) for s in stuck], lead="Next: "),
         "Stuck on our side for %d days or more" % (STUCK_HOURS // 24), "Nothing is stuck with us.", timeline_why,
         count=len(stuck)))

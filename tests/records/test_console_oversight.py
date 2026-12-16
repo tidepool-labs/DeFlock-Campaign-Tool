@@ -115,11 +115,34 @@ class ScreenE(Base):
         page = co.render_oversight(self.model())
         late = page.split("Past due: 1", 1)[1].split("</details>", 1)[0]
         self.assertEqual(late.count("ALPHA-PD"), 1, late)
-        self.assertIn('<a href="/agency?agency=alpha-pd">ALPHA-PD</a> has not answered in time.', late)
+        self.assertIn('<a href="/agency?agency=alpha-pd&amp;request=R-1#request-1">ALPHA-PD (request 1)</a> has not '
+                      'answered in time.', late)
         self.assertNotIn(">Open ", late)
         with mock.patch.object(co.cb, "_late_text", return_value="A date has passed."):
             page = co.render_oversight(self.model())
-        self.assertIn('A date has passed. <a href="/agency?agency=alpha-pd">Open ALPHA-PD</a>', page)
+        self.assertIn('A date has passed. <a href="/agency?agency=alpha-pd&amp;request=R-1#request-1">Open ALPHA-PD '
+                      '(request 1)</a>', page)
+
+    def test_an_agency_with_several_requests_says_which_one(self):
+        """Census 12-16: 'Morro Bay Police Department: nothing new for 131 days.' then '... 103 days.' in one list,
+        and one agency twice under Requests waiting on you. Each row of an agency with several requests names the
+        request by its number on the agency page and opens it there; an agency's only request gets no number."""
+        m = self.model()  # synthetic: alpha-pd has requests R-1 and R-2; the beta sheriff has R-3 (closed) and R-4
+        page = co.render_oversight(m)
+        stuck = page.split("Stuck on our side", 1)[1].split("</details>", 1)[0]
+        self.assertIn('<a href="/agency?agency=alpha-pd&amp;request=R-1#request-1">ALPHA-PD (request 1)</a>', stuck)
+        self.assertIn('<a href="/agency?agency=alpha-pd&amp;request=R-2#request-2">ALPHA-PD (request 2)</a>', stuck)
+        wait = page.split("Requests waiting on you", 1)[1].split("</details>", 1)[0]
+        self.assertIn(">ALPHA-PD (request 2)</a>", wait)
+        self.assertEqual(banned_words(page.split('<details class="tech">', 1)[0]), [])
+        # An agency with one request (or an unreadable request list) keeps the bare name and link.
+        with mock.patch.object(co.cb, "agency_view", side_effect=lambda model, agency: [
+                {"request_id": "R-1", "ledger_request_id": "L-R-1"}]):
+            page = co.render_oversight(m)
+        self.assertNotIn("(request ", page)
+        self.assertIn('<a href="/agency?agency=alpha-pd">ALPHA-PD</a>', page)
+        m["timeline"] = dict(m["timeline"], state="unavailable")
+        self.assertNotIn("(request ", co.render_oversight(m))
 
     def test_stuck_means_ours_open_and_idle_over_72_hours(self):
         stuck = {s["request_id"]: s for s in co.stuck_requests(self.model())}
