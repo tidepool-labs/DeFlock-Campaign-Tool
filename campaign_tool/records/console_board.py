@@ -37,6 +37,9 @@ EXPIRING_DAYS = 14
 RETENTION_FILE = "agency-retention.csv"  # per campaign: <project>/agency-retention.csv, never the repo's pilot copy
 RETENTION_ABSENT = "No statements yet on how long agencies keep data."
 READING_LABEL = "Some rows were read by a computer and still need a person to check them. Not a legal finding."
+# AGE-3184 live census 12-15: the agency page read "No reviewed comparison input is installed; every row is unknown".
+# #2453 review: it says only the fact, never how many checks it leaves not known (the counts line above says that).
+NO_FACTS = "No checked agency facts were supplied yet."
 CHECKED_WORDS = {"VERIFIED-ORIGINAL": "checked against the original", "UNVERIFIED": "not checked against the original"}
 # CON-HOME-2's clock-basis vocabulary: a recorded receipt is dated, a submission proxy is inferred.
 BASIS_WORD = {"recorded_receipt": "DATED", "submission_proxy": "INFERRED"}
@@ -839,10 +842,17 @@ def render_agency(model, agency, request=None):
         reference = v["request_id"] or v.get("ledger_request_id")
         chosen = request is not None and request in (v["request_id"], v.get("ledger_request_id"))
         out.append('<details id="request-%d"%s>' % (number, " open" if chosen else "") + _request_summary(v, number))
-        out.append('<section aria-label="Request %d"><p class="muted">%s.</p>' % (number, esc(_sent_words(v))))
-        out.append("<dl><dt>Where it stands</dt><dd>%s%s</dd><dt>Next step</dt><dd>%s</dd>" % (
-            esc(_stage_words(v)), " (closed)" if v["closed"] else "",
-            esc(plain_step(v["next_action"].get("action"), v["next_action"].get("owner")))))
+        # AGE-3184 live census 12-15: an open request read "Request 1 · Sent, date not known", then "Sent date not
+        # known.", then "Where it stands: Sent, date not known". The title already says where it stands, so the box
+        # repeats neither; a known sent day ("Sent Aug 24, 2026.") stays, and a stage the title cannot name keeps
+        # both lines.
+        named = v["stage"] in STAGE_WORDS
+        sent = '<p class="muted">%s.</p>' % esc(_sent_words(v)) if v.get("sent") or not named else ""
+        out.append('<section aria-label="Request %d">%s' % (number, sent))
+        stands = "" if named else "<dt>Where it stands</dt><dd>%s%s</dd>" % (
+            esc(_stage_words(v)), " (closed)" if v["closed"] else "")
+        out.append("<dl>%s<dt>Next step</dt><dd>%s</dd>" % (
+            stands, esc(plain_step(v["next_action"].get("action"), v["next_action"].get("owner")))))
         if v["promised"]:
             out.append("<dt>They promised to reply by</dt><dd><strong>%s</strong></dd>" % esc(
                 ", ".join(_date(d) for d in v["promised"])))
@@ -955,7 +965,7 @@ def _facts_policy_section(summary, agency):
         words = {"meets": "%d met", "gap": "%d missing", "unknown": "%d not known"}
         policy_line = absent if found is None else ", ".join(words.get(k, k + " %d") % found[k] for k in _pc.STATUSES)
         if comparison["input_status"] == "fact_sheets_missing":
-            lines.append("<p>%s</p>" % esc(_pc.NO_INPUT))
+            lines.append("<p>%s</p>" % esc(NO_FACTS))
     link = urllib.parse.quote(agency, safe="")
     return ('<section aria-label="Facts and policy"><h2>Facts and policy</h2><p>Fact sheets: %s</p><p>Policy comparison: %s</p>%s'
             '<p><a href="%s">Fact sheets</a> <a href="%s">Policy comparison</a></p></section>' % (
@@ -1055,11 +1065,13 @@ def _agency_sections(model, agency):
         out.append("</table>")
         out.append(_tech("Technical details", "<ol>%s</ol>" % "".join(
             "<li>Refusal %d: request reference %s</li>" % (n, esc(ref or "none")) for n, ref in enumerate(references, 1))))
-    out.extend(["<p>%s</p></section>" % esc(READING_LABEL), "<section><h2>Retention</h2>"])
+        out.append("<p>%s</p>" % esc(READING_LABEL))
+    # AGE-3184 live census 12-15: "Some rows were read by a computer ..." stood under "No refusals on our records."
+    # and again under "No statements yet ...": a caveat about rows where no row is shown. It now follows a shown list.
+    out.extend(["</section>", "<section><h2>Retention</h2>"])
     state = model.get("retention", {"state": "absent"})
     if state.get("state") != "ok":
-        out.append("<p>%s</p>" % esc(RETENTION_ABSENT))
-        out.append("<p>%s</p></section>" % esc(READING_LABEL))
+        out.append("<p>%s</p></section>" % esc(RETENTION_ABSENT))
         return out
     retention, problems = state["rows"], state["problems"]
     selected = agency_retention.summary(retention, agency)
@@ -1089,7 +1101,9 @@ def _agency_sections(model, agency):
         if sources:
             out.append(_tech("Which document each line comes from", "<ul>%s</ul>" % "".join(sources)))
     out.extend("<p>%s</p>" % _plain_compare(line, retention) for line in agency_retention.compare(retention, agency))
-    out.append("<p>%s</p></section>" % esc(READING_LABEL))
+    if selected:  # the caveat is about the rows shown; "No retention statement on file." has none
+        out.append("<p>%s</p>" % esc(READING_LABEL))
+    out.append("</section>")
     return out
 
 

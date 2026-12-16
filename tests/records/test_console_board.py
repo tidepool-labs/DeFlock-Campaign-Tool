@@ -202,7 +202,10 @@ class Boards(unittest.TestCase):
                               'EMAIL-20260824-GAMMA / R010689-073026</p></details>', page)
                 agency = cb.render_agency(self.model(), "gamma-pd")
                 self.assertIn('<section aria-label="Request 1"><p class="muted">Sent Aug 24, 2026.</p>', agency)
-                self.assertIn('<section aria-label="Request 2"><p class="muted">Not sent yet.</p>', agency)
+                # AGE-3184: the title says "Not sent yet"; the box does not say it again.
+                self.assertIn("<summary>Request 2 · Not sent yet<span>", agency)
+                self.assertIn('<section aria-label="Request 2">\n<dl><dt>Next step</dt>', agency)
+                self.assertEqual(agency.count("Not sent yet"), 1)
                 self.assertIn("<p>Request reference EMAIL-20260824-GAMMA / R010689-073026</p>", agency)
                 for shown in (task, page, agency):
                     self.assertNotIn("Reference EMAIL", shown)
@@ -238,10 +241,17 @@ class Boards(unittest.TestCase):
         put(self.project / "run-outputs" / RUN / "outcomes/timeline.json",
             tl.build_timeline(register, {"items": []}, [], outbox, [], run_id=RUN))
         agency = cb.render_agency(self.model(), "gamma-pd")
-        self.assertIn('<section aria-label="Request 2"><p class="muted">Sent date not known.</p>', agency)
+        # AGE-3184 live census 12-15: "Sent, date not known" three times (title, first line, Where it stands). Once now.
+        self.assertIn('<section aria-label="Request 2">\n<dl><dt>Next step</dt>', agency)
         self.assertIn("<summary>Request 2 · Sent, date not known<span>", agency)
-        self.assertIn("<dt>Where it stands</dt><dd>Sent, date not known</dd>", agency)
+        self.assertEqual(agency.count("Sent, date not known") + agency.count("Sent date not known"), 1)
         self.assertNotIn("Not sent yet", agency)
+        # Nearest allowed: a stage the title cannot name keeps the first line and Where it stands.
+        with mock.patch.object(cb, "STAGE_WORDS", {k: w for k, w in cb.STAGE_WORDS.items() if k != "not_started"}):
+            agency = cb.render_agency(self.model(), "gamma-pd")
+        self.assertIn("<summary>Request 2<span>", agency)
+        self.assertIn('<section aria-label="Request 2"><p class="muted">Sent date not known.</p>\n<dl><dt>Where it stands'
+                      '</dt><dd>Sent, date not known</dd>', agency)
 
     def test_two_passed_dates_share_one_past_due_line(self):
         # AGE-3184 (sibling of the "Which deadlines passed" fix): the agency page said "Past due. ... This is from our
@@ -457,8 +467,9 @@ class Boards(unittest.TestCase):
             self.assertIn(text, page)  # the raw report stays in the collapsed technical boxes
         for text in ("<strong>Past due.</strong> The legal deadline passed on Oct 20, 2026.",
                      "<strong>Their extensions add up to more than 14 days</strong>",
-                     "<dt>Where it stands</dt><dd>They took more time</dd>", "From our <a href=\"mid:m1@example.test\">"):
+                     "<summary>Request 1 · They took more time<span>", "From our <a href=\"mid:m1@example.test\">"):
             self.assertIn(text, page)  # and the same facts in plain words
+        self.assertNotIn("<dt>Where it stands</dt>", page)  # the title already says it (AGE-3184)
         self.assertNotIn("tracker:beta sheriff / coroner", page.replace('href="/documents?agency=alpha-pd"', ""))
         self.assertLess(page.index("2026-09-20"), page.index("2026-10-01"))  # oldest first
         self.assertLess(page.index("Sep 20, 2026"), page.index("Oct 1, 2026"))
@@ -698,8 +709,26 @@ class AgencySections(unittest.TestCase):
                      'href="/review?id=draft-1"', "Not drafted", "&lt;script&gt;Withheld&lt;/script&gt;"):
             self.assertIn(text, section)
         self.assertNotIn("<script>", section)
-        self.assertEqual(page.count(cb.READING_LABEL), 2)
+        # AGE-3184 live 12-15: the caveat follows the refusal table once; the Retention section of this agency has no
+        # statement ("No retention statement on file."), so no caveat there.
+        self.assertEqual(section.count(cb.READING_LABEL), 1)
+        self.assertEqual(page.count(cb.READING_LABEL), 1)
+        self.assertNotIn(cb.READING_LABEL, page.split("<h2>Retention</h2>")[1].split("</section>")[0])
         self.assertNotIn("<form", page)
+
+    def test_the_computer_reading_caveat_only_follows_rows_that_are_shown(self):
+        """Live 12-15: 'Some rows were read by a computer ...' stood under 'No refusals on our records.' and under
+        'No statements yet ...'. No rows: no caveat. A retention statement shown: the caveat follows it."""
+        self.retention_path.unlink()
+        page = cb.render_agency(self.model(), "beta-so")
+        self.assertIn("No refusals on our records.", page)
+        self.assertIn(cb.RETENTION_ABSENT, page)
+        self.assertNotIn(cb.READING_LABEL, page)
+        self.write_retention([dict(self.statement(), agency="beta-so")])
+        section = cb.render_agency(self.model(), "beta-so").split("<h2>Retention</h2>")[1].split("</section>")[0]
+        self.assertIn("<table>", section)
+        self.assertEqual(section.count(cb.READING_LABEL), 1)
+        self.assertLess(section.index("</table>"), section.index(cb.READING_LABEL))
 
     def test_reply_states_cancelled_expired_duplicate_and_stale_receipts(self):
         from unittest.mock import patch
@@ -917,7 +946,23 @@ class FactsAndPolicy(unittest.TestCase):
                       cmp_row("alpha-pd", "unknown", request="R-1"), cmp_row(TRACKER, "gap")], input_status="fact_sheets_missing")
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
                          "<p>Fact sheets: 2 of 10 questions answered from the records</p><p>Policy comparison: 1 met, 1 missing, 2 not known</p>"
-                         "<p>No reviewed comparison input is installed; every row is unknown</p>" + self.links("alpha-pd"))
+                         "<p>No checked agency facts were supplied yet.</p>" + self.links("alpha-pd"))
+
+    def test_facts_note_never_claims_a_share_of_not_known(self):
+        """#2453 review: the no-facts note said "most checks are not known" over any counts. Where known results are
+        the majority, or nothing is not known, the page claims no share; the counts line alone gives the numbers."""
+        from tests.records import test_console_facts as tf
+        self.put_facts([tf.sheet("alpha-pd")])
+        for rows, counts in (([cmp_row("alpha-pd", "meets"), cmp_row("alpha-pd", "meets", request="R-1"),
+                               cmp_row("alpha-pd", "gap"), cmp_row("alpha-pd", "unknown")], "2 met, 1 missing, 1 not known"),
+                             ([cmp_row("alpha-pd", "gap")], "0 met, 1 missing, 0 not known")):
+            with self.subTest(counts=counts):
+                self.put_cmp(rows, input_status="fact_sheets_missing")
+                section = self.section()
+                self.assertIn("<p>Policy comparison: %s</p><p>No checked agency facts were supplied yet.</p>" % counts,
+                              section)
+                self.assertNotIn("most", section)
+                self.assertEqual(section.count("not known"), 1)  # only the count itself
 
     def test_facts_and_policy_golden_agency_in_one_file(self):
         from tests.records import test_console_facts as tf
@@ -925,7 +970,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.put_cmp([cmp_row(TRACKER, "gap")], input_status="fact_sheets_missing")
         self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
                          "<p>Fact sheets: 0 of 10 questions answered from the records</p><p>Policy comparison: none yet for this agency</p>"
-                         "<p>No reviewed comparison input is installed; every row is unknown</p>" + self.links("alpha-pd"))
+                         "<p>No checked agency facts were supplied yet.</p>" + self.links("alpha-pd"))
         self.put_facts([tf.sheet(TRACKER, {"cost": [tf.statement("Cost: $2.")]})])
         self.put_cmp([cmp_row(TRACKER, "gap"), cmp_row("alpha-pd-extra", "meets")])
         self.assertEqual(self.section(TRACKER), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
@@ -949,7 +994,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "b3d9becdd7a5bd74e0b69c1949557b72bee31466941cc7b0bbe81d91247d923f", TRACKER: "855cc066ba8d6f22e2fb34fb0b2f61605f15e4fc8df8c43add52bb8e8a9a4a5b"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (both re-pinned: only dates changed, "Oct 1, 2026" not "Oct 01, 2026")
+        digests = {"alpha-pd": "310a770ea5f76372579e07b79e079ae8aeffc649df9f0c439928a7569519b650", TRACKER: "9ec21fabf63eed5ccfc68fbaec3fa98c683fe1ea93592473ed2607082dcc4007"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known.")
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)
