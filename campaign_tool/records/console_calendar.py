@@ -487,6 +487,9 @@ def _status(e):
         if "delivery unresolved" in label:  # an earlier send may have gone out: never prompt a plain resend
             return ("Approved, but we cannot tell if it already went out. Do not send it again until someone checks "
                     "what happened.")  # our sends leave no copy in Sent mail, so never point there (mail_send)
+        if "send not tracked" in label:  # RETURN #2530: sends are not tracked here, so an earlier send is unseen
+            return ("Approved. You send it yourself. This console does not track sending, so it cannot tell if it "
+                    "already went out. Check before you send.")
         if "sending is yours" in label:
             return "Approved. You send it yourself."
         return "Only a draft. Nothing goes out without your approval."
@@ -522,6 +525,52 @@ def _request_numbers(model):
         return {}
 
 
+# AGE-3184 census 12-16: each row's Details box showed the engine's own note ("statutory_date_passed: past the
+# statutory date on our records; not a legal finding", even for a date the agency gave us), the date type in capitals
+# ("an estimate (INFERRED)") and where the engine got it ("timeline overdue mark", "law package bb80c8500caf"). The box
+# now says, in words, why the date is there and how sure it is. The .ics file keeps the date type and source, and the
+# command-line listing (main) prints all three.
+WHY_PASSED = {"statutory_date_passed": "The date the law sets for their answer has passed.",
+              "promised_date_passed": "The date they gave us has passed."}
+WHY_START = {"from recorded receipt": "Counted from the day they got our request.",
+             "from send date; receipt not recorded": "We have no record of the day they got our request.",
+             "receipt/send date not recorded": "We have no record of the day we sent our request or they got it."}
+HOW_SURE = {"DATED": "This date is on our records.", "INFERRED": "This date is an estimate.",
+            "UNVERIFIED": "This date is not yet checked against the law."}
+# The reminder's kind, as the letter's own page says it (console_review).
+WHY_REMINDER = {"reminder-no-response": "A reminder that they have not answered our request.",
+                "reminder-promised-date": "A reminder about the reply they promised.",
+                "formal-notice-no-response": "A formal notice that they have not answered our request."}
+LAW = "Gov. Code § 7922.535"
+
+
+def _why(e):
+    """Plain sentences for one date's Details box: why it is on the calendar, then how sure we are of it. Only notes
+    this page knows the meaning of are put in words; any other note is left out rather than shown as a code."""
+    kind, label, out = e["kind"], e["label"] or "", []
+    if kind == "overdue":
+        out.append(WHY_PASSED.get(label.split(":", 1)[0], ""))
+    elif kind in ("statutory_due", "extension_limit"):
+        if kind == "extension_limit":
+            out.append("This is the latest day if they take the 14 extra days the law allows.")
+        out.append(next((text for start, text in WHY_START.items() if label.endswith("(%s)" % start)), ""))
+    elif kind == "followup_draft_due":  # label: "<reminder kind> (pattern silence) — <state>"
+        out.append(WHY_REMINDER.get(label.split(" ", 1)[0], ""))
+    elif kind == "meeting":  # label: "<body>: <agenda item> - keyword lead, verify on the official agenda (...)"
+        body = "%s: " % e["agency"]
+        item = label[len(body):].split(" - keyword lead", 1)[0] if label.startswith(body) else ""
+        out.append("On the agenda: %s." % item.strip().rstrip(".") if item.strip() else "")
+    elif kind == "link_expiry":
+        host = re.fullmatch(r"release link on (.+) expires", label)
+        out.append("The download link from %s stops working." % host.group(1) if host and host.group(1) != "None" else "")
+    if e["basis"] == "COMPUTED":
+        out.append("This date is worked out from the public records law (%s)." % LAW if str(e["source"]).startswith(
+            LAW) else "This date is worked out from the law.")
+    else:
+        out.append(HOW_SURE.get(e["basis"], ""))
+    return [line for line in out if line]
+
+
 def _agenda_item(e, numbers, heading_says_kind=False):
     """One date. ``heading_says_kind``: the list's heading already names this kind ("Past due"), so the row does not
     say it again (AGE-3184 live census 12-15: every row under "Past due" read "... · Past due · request 1")."""
@@ -529,12 +578,16 @@ def _agenda_item(e, numbers, heading_says_kind=False):
     parts = [_who(e)] + ([] if heading_says_kind else [PLAIN_KINDS[e["kind"]]]) + (
         ["request %d" % number] if number else [])
     status = _status(e)
-    return ('<li%s><span class="when">%s</span><span>%s</span>%s<details class="tech"><summary>Details</summary>'
-            '<p>%s</p><p>Date type: %s (%s). Source: %s.</p>%s</details></li>' % (
+    if e["kind"] == "meeting" and "(stale source)" in (e["label"] or ""):
+        # RETURN #2530: the old Details label was the only place a stale meeting list showed; say it on the row, in
+        # Home's words and order (console_home adds the same sentence before _status there).
+        status = "The meeting list may be out of date. " + status
+    lines = _why(e) + (["Request reference %s." % e["request"]] if e["request"] else [])
+    return ('<li%s><span class="when">%s</span><span>%s</span>%s%s</li>' % (
                 ' class="late"' if e["kind"] == "overdue" else "", esc(_short(e["date"])), esc(" · ".join(parts)),
-                '<span>%s</span>' % esc(status) if status else "", esc(e["label"]),
-                esc(PLAIN_BASIS.get(e["basis"], e["basis"])), esc(e["basis"]), esc(e["source"]),
-                "<p>Request reference %s.</p>" % esc(e["request"]) if e["request"] else ""))
+                '<span>%s</span>' % esc(status) if status else "",
+                '<details class="tech"><summary>Details</summary>%s</details>' % "".join(
+                    "<p>%s</p>" % esc(line) for line in lines) if lines else ""))
 
 
 def _task(groups, known, partial=False):

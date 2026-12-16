@@ -120,8 +120,11 @@ class SilenceWindow(unittest.TestCase):
                              [("D", "2026-11-09"), ("P", "2026-11-09")])
             self.assertEqual(cc.to_ics(items, NOW).count("DTSTART;VALUE=DATE:20261109"), 2)
             page = cc.render(model, TODAY, TODAY.replace(day=1))
-            self.assertIn("reminder-no-response", page)
-            self.assertIn("reminder-promised-date", page)
+            # AGE-3184: each reminder's kind is said in words in its Details box, never as the code.
+            self.assertIn("<p>A reminder that they have not answered our request.</p>", page)
+            self.assertIn("<p>A reminder about the reply they promised.</p>", page)
+            self.assertNotIn("reminder-no-response", page)
+            self.assertNotIn("reminder-promised-date", page)
             home = console_home.load(project, RUN, now=NOW)
             week = [(e["request"], e["date"].isoformat()) for e in home["calendar"]["rows"]
                     if e["kind"] == "followup_draft_due"]

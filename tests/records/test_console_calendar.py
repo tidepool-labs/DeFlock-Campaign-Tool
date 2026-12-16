@@ -218,8 +218,8 @@ class Calendar(unittest.TestCase):
         self.assertIn("follow-up drafting is off for this agency", " ".join(notes))
         self.assertRegex(html, r'<td>17<span>Download link expires</span>')
         self.assertRegex(html, r'<td>8<span>Public update decision due</span>')
-        self.assertIn("draft only, sends after your approval", html)  # the planner's words, in Details
         self.assertIn("<span>Only a draft. Nothing goes out without your approval.</span>", html)
+        self.assertNotIn("draft only, sends after your approval", html)  # the planner's note: said by the line above
         # The one task: the past-due request, with one button to its agency (AGE-3184).
         self.assertIn('<section class="task"><h2>Past due</h2><p>1 date has passed.</p>'
                       '<a class="task-primary" href="/agency?agency=alpha-pd">Open ALPHA-PD</a></section>', html)
@@ -242,9 +242,51 @@ class Calendar(unittest.TestCase):
         self.assertLess(agenda.index('<span class="when">Oct 20</span>'), agenda.index("<h3>Coming up</h3>"))
         self.assertLess(agenda.index("<h3>Coming up</h3>"), agenda.index('<span class="when">Nov 9</span>'))
         expiry_rows = re.findall(r'<span class="when">(\w+ \d+)</span><span>[^<]*Download link expires</span>'
-                                 r'<details class="tech"><summary>Details</summary><p>[^<]*</p>'
-                                 r'<p>Date type: [^(<]*\((\w+)\)\. Source: release-link register\.</p>', agenda)
-        self.assertEqual(expiry_rows, [("Nov 17", "DATED"), ("Nov 27", "INFERRED")])
+                                 r'<details class="tech"><summary>Details</summary>'
+                                 r'<p>The download link from files\.example\.test stops working\.</p>'
+                                 r'<p>This date is ([^<]*)\.</p></details>', agenda)
+        self.assertEqual(expiry_rows, [("Nov 17", "on our records"), ("Nov 27", "an estimate")])
+        # AGE-3184 census 12-16: each row's Details box is in words: why the date is there, how sure we are, and the
+        # request's reference. No engine notes, capitals codes or where the engine read it.
+        boxes = re.findall(r'<details class="tech"><summary>Details</summary>(.*?)</details>', agenda)
+        self.assertTrue(boxes)
+        for box in boxes:
+            for code in ("DATED", "INFERRED", "COMPUTED", "UNVERIFIED", "_date_passed", "Source:", "Date type",
+                         "law package", "timeline overdue mark", "register", "journal", "projection"):
+                self.assertNotIn(code, box)
+        self.assertIn("<p>The date the law sets for their answer has passed.</p><p>This date is on our records.</p>"
+                      "<p>Request reference R-4.</p>", agenda)
+        self.assertIn("<p>Counted from the day they got our request.</p><p>This date is worked out from the public "
+                      "records law (Gov. Code § 7922.535).</p><p>Request reference R-1.</p>", agenda)
+        self.assertIn("<p>This is the latest day if they take the 14 extra days the law allows.</p><p>Counted from "
+                      "the day they got our request.</p>", agenda)
+        self.assertIn("<p>We have no record of the day they got our request.</p><p>This date is worked out from the "
+                      "public records law (Gov. Code § 7922.535).</p><p>Request reference R-2.</p>", agenda)
+        self.assertIn("<p>This date is an estimate.</p><p>Request reference R-1.</p>", agenda)  # reminder draft
+
+    def test_row_details_say_which_date_passed_and_never_show_an_unknown_note(self):
+        """AGE-3184 census 12-16: a passed date the agency gave us read "promised_date_passed: past the statutory date
+        on our records" in its Details. Contract: a promised date says it was theirs, the law's date says it was the
+        law's; a note this page does not know is left out (never shown as a code); nothing to say means no box."""
+        def entry(label, basis, request="R-9", kind="overdue"):
+            return {"date": date(2026, 10, 30), "kind": kind, "agency_key": "alpha-pd", "agency": "Alpha PD",
+                    "request": request, "label": label, "basis": basis, "source": "timeline overdue mark"}
+        promised = cc._agenda_item(entry("promised_date_passed: past the statutory date on our records", "DATED"), {})
+        self.assertIn("<details class=\"tech\"><summary>Details</summary><p>The date they gave us has passed.</p>"
+                      "<p>This date is on our records.</p><p>Request reference R-9.</p></details>", promised)
+        self.assertNotIn("statutory", promised)
+        law = cc._agenda_item(entry("statutory_date_passed: past the statutory date on our records", "INFERRED"), {})
+        self.assertIn("<p>The date the law sets for their answer has passed.</p><p>This date is an estimate.</p>", law)
+        odd = cc._agenda_item(entry("new_mark_kind: something new", "SOMETHING"), {})
+        self.assertIn("<summary>Details</summary><p>Request reference R-9.</p></details>", odd)
+        for text in (promised, law, odd):
+            for code in ("_passed", "new_mark", "SOMETHING", "DATED", "INFERRED", "overdue mark"):
+                self.assertNotIn(code, text)
+            self.assertEqual(banned_words(text), [])
+        bare = cc._agenda_item(entry("status line hold ends (veto window)", "OTHER", request="",
+                                     kind="publication_pending"), {})
+        self.assertNotIn("<details", bare)
+        self.assertNotIn("veto", bare)
 
     def assert_calendar_jumps(self, html):
         # C1: a phone user can reach the month grid and get back to the dates without scrolling,
@@ -476,10 +518,13 @@ class Calendar(unittest.TestCase):
         self.assertTrue(all(e["basis"] == "INFERRED" and
                             e["source"] == "follow-up engine route (run route_run)" for e in items))
         html, ics = cc.render(model, TODAY, TODAY.replace(day=1)), cc.to_ics(items, NOW)
-        self.assertIn("awaiting your approval (Home)", html)
-        self.assertIn("approved; sending is yours", html)
+        self.assertNotIn("awaiting your approval (Home)", html)  # the engine's note: the lines below say it in words
+        self.assertNotIn("approved; sending is yours", html)
         self.assertIn("<span>Waiting for your approval.</span>", html)
-        self.assertIn("<span>Approved. You send it yourself.</span>", html)
+        # RETURN #2530: sends are not tracked in this setup, so the approved one says an earlier send cannot be seen.
+        self.assertIn("<span>Approved. You send it yourself. This console does not track sending, so it cannot tell "
+                      "if it already went out. Check before you send.</span>", html)
+        self.assertNotIn("<span>Approved. You send it yourself.</span>", html)
         self.assertEqual(banned_words(html), [])
         self.assertEqual(ics.count("BEGIN:VEVENT"), 2)
         self.assertIn("DTSTART;VALUE=DATE:20261112", ics)
@@ -513,18 +558,25 @@ class Calendar(unittest.TestCase):
     def test_unresolved_delivery_is_said_not_a_plain_send_prompt(self):
         # AGE-3184 self-review: an approved follow-up whose earlier send is unknown or mid-attempt must not read as
         # "You send it yourself"; the planner's do-not-retry warning has to be visible, not only in Details.
+        # RETURN #2530: sends not tracked at all is the same doubt, said on the row; a tracked send with no earlier
+        # attempt keeps the plain prompt.
         q = self.engine_row("approved")
-        for state, unresolved in (("unknown", True), ("attempt", True), ("failed", False)):
-            with self.subTest(state=state):
+        untracked = ("Approved. You send it yourself. This console does not track sending, so it cannot tell if it "
+                     "already went out. Check before you send.")
+        for state, unresolved, configured in (("unknown", True, True), ("attempt", True, True),
+                                              ("failed", False, True), ("failed", False, False)):
+            with self.subTest(state=state, configured=configured):
                 model = stub(register([]), [q])
-                model["sends"] = {"state": "ok", "configured": True,
+                model["sends"] = {"state": "ok", "configured": configured,
                                   "rows": [{"queue_id": q["id"], "revision": 2, "state": state}]}
                 shown = visible_text(cc.render(model, TODAY, TODAY.replace(day=1)))
                 warning = ("Approved, but we cannot tell if it already went out. Do not send it again until someone "
                            "checks what happened.")
                 self.assertEqual(warning in shown, unresolved)
                 self.assertNotIn("sent mail", shown.lower())  # our sends leave no copy there: never point at it
+                self.assertEqual(untracked in shown, not configured)
                 self.assertEqual("Approved. You send it yourself." in shown, not unresolved)
+                self.assertEqual("Approved. You send it yourself. This console" in shown, not configured)
 
     def test_next_date_button_opens_the_named_entry_only(self):
         # AGE-3184 self-review: the box names the next date; its button must open that entry's agency, never a later
@@ -591,13 +643,15 @@ class Calendar(unittest.TestCase):
         self.assertEqual(notes, [])
         self.assertTrue(all(e["kind"] == "meeting" and e["basis"] == "DATED" for e in items))
         html = cc.render(model, TODAY, TODAY.replace(day=1))
-        self.assertIn("keyword lead, verify on the official agenda", html)
+        self.assertIn("<p>On the agenda: %s.</p><p>This date is on our records.</p>" % SENTINEL, html)
+        self.assertNotIn("keyword lead", html)  # the status line says "Check the official agenda."
         self.assertIn("comment kit staged", items[0]["label"])
         self.assertNotIn("comment kit staged", items[1]["label"])
         self.assertIn("cancelled", items[1]["label"])
         self.assertIn("time unknown", items[1]["label"])
-        self.assertIn("legistar agenda via kit/meetings.json (generated 2026-11-05)", html)
-        self.assertIn("manual agenda via kit/meetings-manual.json (generated unknown)", html)
+        self.assertIn("legistar agenda via kit/meetings.json (generated 2026-11-05)", [e["source"] for e in items])
+        self.assertIn("manual agenda via kit/meetings-manual.json (generated unknown)", [e["source"] for e in items])
+        self.assertNotIn("kit/meetings", html)  # where the engine read it is not G's business on this page
         self.assertIn("<span>Comment kit ready. Check the official agenda.</span>", html)
         self.assertIn("<span>Cancelled. Time not known. Check the official agenda.</span>", html)
         self.assertNotIn('class="task-primary"', html)  # a meeting has no agency page to open
@@ -625,6 +679,13 @@ class Calendar(unittest.TestCase):
         self.assertIn("2 meetings have no date, so they are not on this calendar. Check the official agenda.", shown)
         self.assertEqual(cc.to_ics(items, NOW).count("BEGIN:VEVENT"), 1)
         self.assertEqual(len(cc.entries(model, TODAY, since=date(2026, 11, 1))), 2)
+        # RETURN #2530: a stale meeting says so on its row (not only in a Details label); a fresh one does not.
+        stale_row = cc.render(model, TODAY, TODAY.replace(day=1)).split("<h2>Dates</h2>", 1)[1]
+        self.assertIn("The meeting list may be out of date. Check the official agenda.", visible_text(stale_row))
+        _, fresh = self.meetings_model([self.meeting()])
+        fresh_row = visible_text(cc.render(fresh, TODAY, TODAY.replace(day=1)).split("<h2>Dates</h2>", 1)[1])
+        self.assertIn("Check the official agenda.", fresh_row)
+        self.assertNotIn("out of date", fresh_row)
 
     def test_meetings_absent_unreadable_bounded_and_independent(self):
         self.model([])
@@ -668,7 +729,7 @@ class Calendar(unittest.TestCase):
             handler = mock.Mock(path="/calendar?month=2026-11", server=server, options=server.options, command="GET",
                                 wfile=BytesIO())
             self.assertTrue(cc.serve(handler))
-            self.assertIn("keyword lead", handler._send.call_args.args[1])
+            self.assertIn("On the agenda: %s." % SENTINEL, handler._send.call_args.args[1])
             handler.path = "/calendar.ics"
             self.assertTrue(cc.serve(handler))
             self.assertNotIn(SENTINEL.encode(), handler.wfile.getvalue())
