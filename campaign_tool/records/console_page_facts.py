@@ -156,7 +156,10 @@ def _request_names(project, run_id):
             key = row.get("agency_key")
             if isinstance(key, str) and isinstance(row.get("agency"), str) and row["agency"].strip():
                 seen.setdefault(key, set()).add(console_board._name(row))
-        return {key: next(iter(found)) for key, found in seen.items() if len(found) == 1}
+        # One name only, compared as written (redaction could make two names look the same). A name holding a hash
+        # or a file path is not used at all (RETURN #2535): the office keeps its old wording, never "[removed]".
+        return {key: name for key, (name,) in ((k, tuple(f)) for k, f in seen.items() if len(f) == 1)
+                if _clean(name) == name}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 

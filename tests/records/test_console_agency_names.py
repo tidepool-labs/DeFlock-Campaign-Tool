@@ -146,6 +146,22 @@ class RequestListNames(unittest.TestCase):
         self.timeline.write_text("{not json")
         self.assertEqual(self.names(), {})
 
+    def test_a_list_name_with_a_hash_or_a_path_is_never_shown(self):
+        # RETURN #2535: a request-list name is free text; one holding a full hash or a file path must not reach a
+        # heading (the fact-sheet names are redacted, the old fallback was the key). Contract: such a name is not used
+        # at all (old wording, never "[removed]"); two names that would redact alike still count as two names.
+        digest = "ab" * 32
+        for unsafe in ("Alpha Police " + digest, "Alpha Police /home/user/private/file"):
+            self.rename({"R-1": unsafe, "R-2": unsafe})
+            self.assertNotIn("alpha-pd", self.names())
+            self.assertEqual(self.names()["tracker:beta sheriff / coroner"], "Beta County Sheriff")  # a safe name stays
+            page = self.get("/documents")[1]
+            self.assertIn("<summary><strong>Alpha pd</strong> · 1&nbsp;document", page)
+            for bit in (digest, "/home/user/private", "[removed]"):
+                self.assertNotIn(bit, page)
+        self.rename({"R-1": "Alpha Police " + digest, "R-2": "Alpha Police " + "cd" * 32})
+        self.assertNotIn("alpha-pd", self.names())
+
     def test_documents_heads_the_office_by_the_name_the_agencies_list_shows(self):
         page = self.get("/documents")[1]
         self.assertIn("<summary><strong>Alpha Police</strong> · 1&nbsp;document", page)
