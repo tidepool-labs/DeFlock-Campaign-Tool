@@ -78,10 +78,15 @@ def table(page):
     out = []
     for block in re.findall(r'<ul class="drafts">(.*?)</ul>', page, re.S):
         for state, href, head, sub, word, when in re.findall(
-                r'<li data-state="([^"]*)"><a href="([^"]*)">(.*?)</a><span>(.*?) · (.*?)</span><span>(.*?)</span></li>',
+                r'<li data-state="([^"]*)"><a href="([^"]*)">(.*?)</a><span>(?:(.*?) · )?([^·<]*)</span><span>(.*?)</span></li>',
                 block):
-            # the agency is the link and the kind sits with the state; a message to match keeps its words first
-            what, name = (head, sub) if unescape(head) == drafts._what(drafts.draft_templates.MESSAGE_LINK) else (sub, head)
+            # the agency is the link and the kind sits with the state; a message to match has no agency line when
+            # its agency is not known (AGE-3184 12-16) and reads as its kind
+            message = drafts._what(drafts.draft_templates.MESSAGE_LINK)
+            if unescape(head) in (message, "A message to match"):
+                what, name = message, sub or "Agency not known yet"
+            else:
+                what, name = sub, head
             both = re.fullmatch(r"Last changed (.*?) · written (.*)", when)
             changed, made = both.groups() if both else (("not known",) * 2 if when == "Date not known"
                                                         else (when.removeprefix("Written "),) * 2)
@@ -388,7 +393,8 @@ class DraftHistoryShort(unittest.TestCase):
         self.assertIn("Written Feb 1, 2026, 2:00 AM", shown)
         self.assertNotIn("Last changed Feb 1", shown)
         self.assertIn("Last changed Feb 5, 2026, 10:30 AM · written Feb 2, 2026, 2:00 AM", shown)
-        self.assertIn("Agency not known yet · ", shown)
+        self.assertIn("Match a message to its request Approved", shown)  # AGE-3184 12-16: no "Agency not known yet"
+        self.assertNotIn("Agency not known yet", shown)
         self.assertNotIn("Unmatched", shown)
         unknown = get(Source([dict(same, created_at=None, updated_at=None)]))[1]
         self.assertIn("<span>Date not known</span>", unknown)
@@ -453,12 +459,19 @@ class DraftHistoryShort(unittest.TestCase):
         items = re.findall(r'<li data-state="[^"]*">(.*?)</li>', page.split('<details class="tech">')[0])
         heads = [visible_text(re.match(r"<(?:a|strong)[^>]*>.*?</(?:a|strong)>", i)[0]).strip() for i in items]
         what = "Match a message to its request"
-        self.assertEqual(heads, [what, what, what + ", 5 drafts", what, what])
+        waiting = "A message to match"  # AGE-3184 census 12-16: messages, not "drafts"; no "Agency not known yet"
+        self.assertEqual(heads, [waiting, what, "5 messages to match", waiting, waiting])
         group = items[2]
-        self.assertEqual(re.findall(r'<a href="([^"]*)">Draft (\d)</a>', group),
+        self.assertEqual(re.findall(r'<a href="([^"]*)">Message (\d)</a>', group),
                          [("/review?id=" + r["id"], str(n)) for n, r in enumerate(same, 1)])
-        self.assertIn("<span>Agency not known yet · Not decided</span><span>Written Feb 1, 2026, 2:00 AM</span>", group)
-        self.assertIn("Agency not known yet · Approved", items[1])  # same minute, other state: its own row
+        self.assertIn("<span>Not decided</span><span>Written Feb 1, 2026, 2:00 AM</span>", group)
+        self.assertIn("<span>Approved</span>", items[1])  # same minute, other state: its own row
+        self.assertNotIn("Agency not known yet", visible_text(page))
+        self.assertNotIn("Draft 1", page)
+        # A known agency stays on the line under it; decided messages in a row count messages too.
+        known = [dict(r, agency_id="beta-sheriff", status="approved") for r in same[:2]]
+        named = get(Source(known), "/drafts?kind=" + drafts.draft_templates.MESSAGE_LINK)[1]
+        self.assertIn("<strong>%s, 2 messages</strong><span>Beta sheriff · Approved</span>" % what, named)
         for row in [newer, approved] + undated:  # every other draft keeps its own linked row
             self.assertEqual(page.split('<details class="tech">')[0].count('href="/review?id=%s"' % row["id"]), 1)
         self.assertEqual(len(requests(page)), 9)  # Technical details still list every draft
@@ -500,7 +513,8 @@ class DraftHistoryShort(unittest.TestCase):
                                  what])  # newest first: day 7, the group at day 6, the decided day-5 message, ...
         self.assertIn('<a href="/drafts?kind=%s&amp;state=pending">3 messages to match to a request</a>'
                       "<span>Not decided · newest May 6, 2026, 3:00 AM</span>" % link, items[1][1])
-        self.assertIn("Agency not known yet · Approved", items[2][1])
+        self.assertIn("<span>Approved</span>", items[2][1])  # decided: its kind's words, no "Agency not known yet"
+        self.assertNotIn("Agency not known yet", visible_text(main))
         for row in rows:  # each message waiting is reached through the row's link, not listed here
             self.assertEqual(main.count('href="/review?id=%s"' % row["id"]), 0 if row["kind"] == link and
                              row["status"] == "pending" else 1)
@@ -508,7 +522,8 @@ class DraftHistoryShort(unittest.TestCase):
         self.assertEqual(banned_words(page), [])
         listed = get(Source(rows), "/drafts?kind=%s&state=pending" % link)[1]  # the row's link lists each one
         for row in rows[1], rows[3], rows[5]:
-            self.assertIn('href="/review?id=%s"' % row["id"], listed)
+            self.assertIn('href="/review?id=%s">A message to match</a><span>Not decided</span>' % row["id"], listed)
+        self.assertNotIn("Agency not known yet", visible_text(listed))
         self.assertNotIn("messages to match to a request</a>", listed)
         # The main button's list (not decided) has the same row; an agency filter stays on the row's link.
         self.assertIn(">3 messages to match to a request</a>", get(Source(rows), "/drafts?state=pending")[1])

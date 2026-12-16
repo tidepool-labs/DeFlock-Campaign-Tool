@@ -257,9 +257,9 @@ def _item(group):
     with the state (AGE-3184 census 12-16: 19 of the open rows were links reading just "Letter", so G could not tell
     them apart without reading the grey line under each)."""
     first = group[0]
-    # A message to match is about finding its agency, so it keeps its words first.
-    lead, rest = ((first["what"], first["name"]) if first["kind"] == draft_templates.MESSAGE_LINK
-                  else (first["name"], first["what"]))
+    if first["kind"] == draft_templates.MESSAGE_LINK:
+        return _message_item(group)
+    lead, rest = first["name"], first["what"]
     href = [esc("/review?id=" + urllib.parse.quote(r["id"], safe="")) for r in group]
     if len(group) == 1:
         head = '<a href="%s">%s</a>' % (href[0], esc(lead))
@@ -270,6 +270,28 @@ def _item(group):
     return ('<li data-state="%s">%s<span>%s · %s</span><span>%s</span>%s</li>' % (
         esc(first["state"]), head, esc(rest), esc(_state(first["state"])), esc(_when(first)), links),
         len(group))
+
+
+def _message_item(group):
+    """A message to match to its request, or several that read the same, called messages (not "drafts"), with no
+    "Agency not known yet": finding its agency is what matching does. AGE-3184 census 12-16: the "54 messages to
+    match" link landed on rows each reading "Match a message to its request, 5 drafts / Agency not known yet · Not
+    decided / Draft 1 · Draft 2 ...". A message whose agency is known keeps its agency on the line under it."""
+    first = group[0]
+    href = [esc("/review?id=" + urllib.parse.quote(r["id"], safe="")) for r in group]
+    waiting = first["state"] == "pending"  # a decided one is no longer "to match": it keeps its kind's words
+    if len(group) == 1:
+        head = '<a href="%s">%s</a>' % (href[0], "A message to match" if waiting else esc(first["what"]))
+        links = ""
+    else:
+        head = '<strong>%s</strong>' % ("%d messages to match" % len(group) if waiting
+                                         else "%s, %d messages" % (esc(first["what"]), len(group)))
+        links = '<span class="each">%s</span>' % " · ".join(
+            '<a href="%s">Message %d</a>' % (h, n) for n, h in enumerate(href, 1))
+    known = first["agency"] != "unmatched"
+    return ('<li data-state="%s">%s<span>%s%s</span><span>%s</span>%s</li>' % (
+        esc(first["state"]), head, esc(first["name"]) + " · " if known else "", esc(_state(first["state"])),
+        esc(_when(first)), links), len(group))
 
 
 def _when(row):
