@@ -574,12 +574,18 @@ def _missing(model, notes):
     return missing
 
 
+def no_due_words(count):
+    """AGE-3184 census 12-16: "2 open requests have no usable date" left G to guess what "usable" meant. Home and
+    the Calendar say it the same way: what we cannot do, for how many."""
+    return "We cannot work out when %d open request%s due" % (count, " is" if count == 1 else "s are")
+
+
 def _banner(model, notes):
     missing = _missing(model, notes)
     text = ["We could not load the %s, so some dates may be missing." % ", ".join(missing)] if missing else []
-    text += ["%s open request%s no usable date, so %s not on this calendar." % (
-        m.group(1), " has" if m.group(1) == "1" else "s have", "it is" if m.group(1) == "1" else "they are")
-        for n in notes if (m := re.match(r"no clock: (\d+) ", n))]
+    text += ["%s, so %s not on this calendar." % (no_due_words(int(m.group(1))),
+                                                  "it is" if m.group(1) == "1" else "they are")
+             for n in notes if (m := re.match(r"no clock: (\d+) ", n))]
     undated = sum(int(m.group(1)) for n in notes if (m := re.match(r"undated meetings skipped: (\d+) ", n)))
     if undated:  # RETURN #2280: a meeting without a date is said up front, not only in Run details
         text.append("%d meeting%s no date, so %s not on this calendar. Check the official agenda." % (
