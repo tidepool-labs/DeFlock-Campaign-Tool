@@ -177,6 +177,10 @@ class Filing(drafted.Base):
         self.assertEqual(live[0]["sent_from_mail"]["uid"], 2)
         placement, = mail_drafts.placements(self.project)
         self.assertNotIn("sent_from_mail", placement)
+        with mock.patch.object(aq, "load_queue", side_effect=aq.ApprovalQueueError("queue_invalid")):
+            self.assertEqual(console_snapshot.LiveSource(self.project).mail_drafts(), [placement])
+            self.assertEqual(console_export._model_mail_drafts(self.project, None)["rows"], [placement])
+        self.assertEqual(console_snapshot.LiveSource(self.project).mail_drafts(), live)
 
         def matched(entry=approved, placed=placement):
             found, = mail_drafts.sent_from_mail(self.project, [placed], queue=[entry])

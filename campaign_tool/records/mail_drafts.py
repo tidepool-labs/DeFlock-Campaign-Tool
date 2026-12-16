@@ -493,7 +493,17 @@ def _between_polls(placement, draft, placed_at, sent):
     return None
 
 
-def sent_from_mail(project, rows, *, queue=()):
+def _current_approvals(project, queue):
+    """Only reconstruction needs the queue. A broken queue must not hide the placement history."""
+    try:
+        if queue is None:
+            queue = approval_queue.load_queue(project)
+        return {(r["id"], r["revision"]): r for r in queue}
+    except (approval_queue.ApprovalQueueError, OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def sent_from_mail(project, rows, *, queue=None):
     """``rows`` (from ``placements``) with ``sent_from_mail`` {folder, uid, at} on each placed draft that the
     organizer sent from a mail program, read from the synced mail history. Reads only; writes and sends nothing.
 
@@ -512,7 +522,7 @@ def sent_from_mail(project, rows, *, queue=()):
         if not r["folder"].lower().startswith("sent"):
             for mid in _MSGID.findall(_header(r, "message-id")):
                 ours.setdefault((r["folder"], mid), set()).add(_recipients_and_subject(r))
-    current = {(r["id"], r["revision"]): r for r in queue}
+    current = None
     # Never let the recovery rule compete with a retained placement Message-ID.
     placed_ids = {r["message_id"] for r in rows if isinstance(r.get("message_id"), str)}
     retained = {mid for r, _ in sent for mid in _MSGID.findall(_header(r, "message-id")) if mid in placed_ids}
@@ -531,7 +541,9 @@ def sent_from_mail(project, rows, *, queue=()):
         observed = ours.get((folder, mid)) if isinstance(folder, str) and folder else set()
         keys = (observed or set()) - {None}
         recovered = None
-        if observed is None and mid not in retained:
+        if observed is None and mid not in retained and rewritten:
+            if current is None:
+                current = _current_approvals(project, queue)
             draft = current.get((row["queue_id"], row["revision"]))
             recovered = _between_polls(row, draft, placed_at, rewritten)
         for receipt, at in sent:
