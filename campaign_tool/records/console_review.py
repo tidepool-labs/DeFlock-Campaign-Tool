@@ -736,8 +736,12 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         timeline_row = dict(row, agency_id=office)
         agency, messages = correspondence_context(review_model, timeline_row)
         agency = name or agency
+        if agency == office:  # known only by its key: read it as words, as the other headings do
+            agency = console_layout.words(office)
         kind = (row.get("evidence") or {}).get("followup_kind")
-        title = ("Follow-up to " + agency if kind else preview.get("subject") or "Draft for " + agency)
+        # AGE-3184 census 12-16: the heading was the email subject, which the To/Subject lines under the letter say
+        # again word for word. The heading says what the page is (a letter, to whom); the subject is said once.
+        title = ("Follow-up to " if kind else "Letter to ") + agency
     pending = row["status"] == "pending"
     unverified = row.get("approval_unverified")
     switches = mail_send.switch_state(project, send_config)
