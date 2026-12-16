@@ -1138,6 +1138,10 @@ class PlainWordsOnHome(unittest.TestCase):
         self.assertNotIn("for this agency", text)
         self.assertEqual(text.count("Reminders are off for all of these agencies (see Settings)."), 1)
         self.assertEqual(banned_words(text), [])
+        first = waiting([None, off, off], off_agencies=["a1", "a2", "a3"])  # the row with no line first: same
+        self.assertNotIn("for this agency", first)
+        self.assertEqual(first.count("Reminders are off for all of these agencies (see Settings)."), 1)
+        self.assertEqual(waiting([None, off, off], off_agencies=["a2", "a3"]).count("for this agency"), 2)
         for case in (waiting([off, off, None], off_agencies=["a1", "a2"]), waiting([off, off, None])):
             self.assertEqual(case.count("Reminders are off for this agency (see Settings)."), 2)
             self.assertNotIn("all of these", case)
