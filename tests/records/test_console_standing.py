@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from campaign_tool.records import console_home as home, console_standing as cs
+from campaign_tool.records import console_board as cb, console_home as home, console_standing as cs
 from tests.records.test_console_board import RUN, TODAY, build, put
 from tests.records.test_console_copy import banned_words, visible_text
 from datetime import datetime, timezone
@@ -161,12 +161,30 @@ class Standing(unittest.TestCase):
             mark = dict(doc["requests"][0]["overdue_marks"][0], basis="submission_proxy")
             doc["requests"][0]["overdue_marks"] = []
             doc["requests"][1]["overdue_marks"] = [mark]
+            doc["requests"][1]["clocks"] = dict(doc["requests"][1]["clocks"], basis="submission_proxy",
+                                                due="2026-10-20")
         self.edit(on_r2)
         self.assertEqual(self.rows()[0]["alpha-pd"]["basis"], "INFERRED")
         first = lines(self.page())[0]
         self.assertTrue(first.startswith(
             "ALPHA-PD: Past due since Oct 20 (estimated from the request date on our list). "), first)
         self.assertNotIn("we sent it", self.page())
+        # The Agencies list reads the same request the same way.
+        board = cb.render_board(cb.load(self.project, RUN), TODAY)
+        self.assertIn("<dt>Answer due</dt><dd>Oct 20, 2026 (estimated from the request date on our list)</dd>", board)
+
+        # Both requests estimated: the line follows whichever past-due day came first, in either direction.
+        for sent_first, words in ((True, "estimated from the day we sent it"),
+                                  (False, "estimated from the request date on our list")):
+            with self.subTest(sent_first=sent_first):
+                def both(doc, sent_first=sent_first):
+                    mark = doc["requests"][1]["overdue_marks"][0]
+                    doc["requests"][0]["overdue_marks"] = [dict(mark, date="2026-10-10" if sent_first else "2026-10-25")]
+                    doc["requests"][1]["overdue_marks"] = [dict(mark, date="2026-10-20")]
+                self.edit(both)
+                day = "Oct 10" if sent_first else "Oct 20"
+                first = lines(self.page())[0]
+                self.assertTrue(first.startswith("ALPHA-PD: Past due since %s (%s). " % (day, words)), first)
 
     # #2312 review 1: without the agency list only agencies with a request are known, and the page says so.
     def test_no_agency_list_says_only_agencies_with_a_request_show(self):
