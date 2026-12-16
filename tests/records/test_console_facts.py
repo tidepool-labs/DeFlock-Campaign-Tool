@@ -75,7 +75,7 @@ class Facts(Panel):
                       '</span></li>', html)
         self.assertIn('<a href="/facts?agency=synthetic-harbor-pd">HARBOR-PD</a><br><span>1 quote: Vendor (1)</span>', html)
         # AGE-3184 live census 12-15: an agency with no quote waits in one closed box with the count, not a line each.
-        self.assertIn('<details class="none-found"><summary>No quotes found yet · 1</summary><ul class="agencies"><li>'
+        self.assertIn('<details class="none-found"><summary>1 with no quotes yet</summary><ul class="agencies"><li>'
                       '<a href="/facts?agency=synthetic-cedar-pd">CEDAR-PD</a></li></ul></details>', html)
         self.assertEqual(html.count('href="/facts?agency=synthetic-cedar-pd"'), 1)
         self.assertNotIn("<table", html)
@@ -119,13 +119,19 @@ class Facts(Panel):
         agencies = [sheet(AGENCIES[2]), sheet("synthetic-birch-pd")]
         status, html = page.render({"state": "ok", "report": doc(agencies=agencies)})
         self.assertEqual(status, 200)
-        self.assertIn('<section class="task"><h2>No quotes found yet</h2><p>Quotes found for 0 of 2 agencies.</p>', html)
+        self.assertIn('<section class="task"><h2>No quotes found yet</h2><p>None of the 2 agencies has a quote yet.</p>',
+                      html)
+        self.assertNotIn("0 of 2", html)  # census 12-16: the heading said it; the 0 only said it again
         self.assertEqual(html.count('<ul class="agencies">'), 1)
-        self.assertIn('<details class="none-found"><summary>See the agencies · 2</summary><ul class="agencies">', html)
+        self.assertIn('<details class="none-found"><summary>See the 2 agencies</summary><ul class="agencies">', html)
         for agency in (AGENCIES[2], "synthetic-birch-pd"):
             self.assertEqual(html.count('href="/facts?agency=%s"' % agency), 1)
         self.assertEqual(visible_text(html).count("No quotes found yet"), 1)
         self.assertEqual(banned_words(html), [])
+        status, html = page.render({"state": "ok", "report": doc(agencies=agencies[:1])})  # one agency: no "1 agencies"
+        self.assertIn("<p>The one agency has no quote yet.</p>", html)
+        self.assertIn("<summary>See the agency</summary>", html)
+        self.assertNotIn("1 agencies", html)
 
     # Owner: the agency filter. Fails if an unknown id renders an empty detail (200) instead of 404, or a blank, duplicate or
     # extra query value is accepted or reflected; unavailable data is never 404.

@@ -77,9 +77,11 @@ def table(page):
     "Written X" (written and last changed at the same time) reads as X twice; "Date not known" as "not known" twice."""
     out = []
     for block in re.findall(r'<ul class="drafts">(.*?)</ul>', page, re.S):
-        for state, href, what, name, word, when in re.findall(
+        for state, href, head, sub, word, when in re.findall(
                 r'<li data-state="([^"]*)"><a href="([^"]*)">(.*?)</a><span>(.*?) · (.*?)</span><span>(.*?)</span></li>',
                 block):
+            # the agency is the link and the kind sits with the state; a message to match keeps its words first
+            what, name = (head, sub) if unescape(head) == drafts._what(drafts.draft_templates.MESSAGE_LINK) else (sub, head)
             both = re.fullmatch(r"Last changed (.*?) · written (.*)", when)
             changed, made = both.groups() if both else (("not known",) * 2 if when == "Date not known"
                                                         else (when.removeprefix("Written "),) * 2)
@@ -134,6 +136,10 @@ class DraftHistory(unittest.TestCase):
         self.assertEqual({r[0] for r in listed}, set(drafts.STATES))
         self.assertEqual(listed[0], ["pending", PLAIN_KINDS.get(rows[0]["kind"], rows[0]["kind"]), "Alpha pd", "Not decided",
                                      "Jul 1, 2026, 12:30 PM", "Jun 30, 2026, 12:05 AM", "/review?id=" + rows[0]["id"]])
+        # AGE-3184 census 12-16: 19 open rows were links reading just "Letter". The agency is the link; the kind
+        # sits with the state under it.
+        self.assertIn('<a href="/review?id=%s">Alpha pd</a><span>%s · Not decided</span>' % (
+            rows[0]["id"], PLAIN_KINDS.get(rows[0]["kind"], rows[0]["kind"])), page)
         # Newest change first: row 0 (July), then the January rows from the latest second down.
         self.assertEqual([r[6] for r in listed], ["/review?id=" + r["id"] for r in [rows[0]] + rows[:0:-1]])
         self.assertEqual(listed[1][4], "Jan 2, 2026, 2:00 AM")  # 10:00 UTC in winter is 2:00 am Pacific
@@ -489,7 +495,7 @@ class DraftHistoryShort(unittest.TestCase):
         main = page.split('<details class="tech">')[0]
         items = re.findall(r'<li data-state="([^"]*)">(.*?)</li>', main)
         heads = [visible_text(re.match(r"<(?:a|strong)[^>]*>.*?</(?:a|strong)>", i)[0]).strip() for _, i in items]
-        what = PLAIN_KINDS.get(letter["kind"]) or drafts._what(letter["kind"])
+        what = "Beta sheriff"  # a letter's row leads with its agency (census 12-16), not "Letter"
         self.assertEqual(heads, [what, "3 messages to match to a request", "Match a message to its request", what,
                                  what])  # newest first: day 7, the group at day 6, the decided day-5 message, ...
         self.assertIn('<a href="/drafts?kind=%s&amp;state=pending">3 messages to match to a request</a>'
