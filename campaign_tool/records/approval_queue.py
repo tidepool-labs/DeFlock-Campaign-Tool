@@ -1128,6 +1128,14 @@ def plan_received_items(doc, run_id, rows, *, signoff=draft_templates.SIGNOFF, b
 def _match_received_items(wanted, rows):
     if not rows:
         return wanted, 0
+    # A retry can produce a different draft kind for the same letter. Compare the original
+    # identities in the locked journal, even if the earlier input is no longer eligible.
+    from . import ask_gate, referral_replies
+    claims = {d["item_id"]: (ident, referral_replies.marked(d)) for ident, d in wanted.items()}
+    for ident, row in rows.items():
+        claim = claims.get(row.get("item_id"))
+        if claim and claim[0] != ident and row.get("kind") in ask_gate.MAIL:
+            _need(not (claim[1] or referral_replies.marked(row)), "source_conflict")
     new, existing = {}, 0
     for ident, draft in wanted.items():
         if ident in rows:
@@ -1151,6 +1159,14 @@ def _received_summary(root, doc, run_id, *, write):
         raise ApprovalQueueError(campaign_config.CONFIG_ERROR) from error
     from . import ask_gate
     wanted, _, skipped = plan_received_items(doc, run_id, {}, signoff=signoff, brief=ask_gate.drafting_data(root))
+    from . import referral_replies
+    replies = referral_replies.plan(root, doc, run_id)
+    # One incoming letter cannot trigger both a template and a separate referral response.
+    sources = {r["item_id"] for r in wanted.values()}
+    _need(not wanted.keys() & replies.keys() and not any(r["item_id"] in sources for r in replies.values()),
+          "source_conflict")
+    wanted.update(replies)
+    skipped -= len(replies)
     with _Store(root, write) as store:
         # No approvals directory is an empty snapshot. If the directory exists
         # without a lock, a first writer may be about to append. Don't read it

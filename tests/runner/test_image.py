@@ -12,7 +12,7 @@ class RunnerImageTests(unittest.TestCase):
     def test_base_is_pinned_by_digest(self):
         bases = [line for line in RECIPE if line.startswith("FROM ")]
         self.assertEqual(len(bases), 1)
-        self.assertRegex(bases[0], r"^FROM python:3\.12-slim@sha256:[a-f0-9]{64} AS base$")
+        self.assertRegex(bases[0], r"^FROM mirror\.gcr\.io/library/python:3\.12-slim@sha256:[a-f0-9]{64} AS base$")
 
     def test_only_the_shared_hashed_wheels_are_installed(self):
         # test_flock_ocr_container already compares this lock to all runner pins.
