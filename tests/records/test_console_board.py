@@ -1064,9 +1064,13 @@ class FactsAndPolicy(unittest.TestCase):
         start = body.index('<section aria-label="Facts and policy">')
         return body[start:body.index("</section>", start) + len("</section>")]
 
-    def links(self, agency):
+    def golden(self, agency, facts, policy, note=False):
+        """The whole section: each half's name is its link, then its words; the no-facts note, if any, after."""
         q = urllib.parse.quote(agency, safe="")
-        return ('<p><a href="/facts?agency=%s">Fact sheets</a> <a href="/comparison?agency=%s">Policy comparison</a></p></section>' % (q, q))
+        return ('<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
+                '<p><a href="/facts?agency=%s">Fact sheets</a>: %s</p><p><a href="/comparison?agency=%s">Policy comparison'
+                '</a>: %s</p>%s</section>' % (q, facts, q, policy, "<p>No checked agency facts were supplied yet.</p>" if note
+                                             else ""))
 
     def test_facts_and_policy_golden_both_files(self):
         from tests.records import test_console_facts as tf
@@ -1074,9 +1078,8 @@ class FactsAndPolicy(unittest.TestCase):
         self.put_facts([tf.sheet("alpha-pd", {"cost": quotes, "retention": [tf.statement("Retained 30 days.")]})])
         self.put_cmp([cmp_row("alpha-pd", "meets"), cmp_row("alpha-pd", "gap"), cmp_row("alpha-pd", "unknown"),
                       cmp_row("alpha-pd", "unknown", request="R-1"), cmp_row(TRACKER, "gap")], input_status="fact_sheets_missing")
-        self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: 2 of 10 questions answered from the records</p><p>Policy comparison: 1 met, 1 missing, 2 not known</p>"
-                         "<p>No checked agency facts were supplied yet.</p>" + self.links("alpha-pd"))
+        self.assertEqual(self.section(), self.golden("alpha-pd", "2 of 10 questions answered from the records",
+                                                     "1 met, 1 missing, 2 not known", note=True))
 
     def test_facts_note_never_claims_a_share_of_not_known(self):
         """#2453 review: the no-facts note said "most checks are not known" over any counts. Where known results are
@@ -1085,43 +1088,40 @@ class FactsAndPolicy(unittest.TestCase):
         self.put_facts([tf.sheet("alpha-pd")])
         for rows, counts in (([cmp_row("alpha-pd", "meets"), cmp_row("alpha-pd", "meets", request="R-1"),
                                cmp_row("alpha-pd", "gap"), cmp_row("alpha-pd", "unknown")], "2 met, 1 missing, 1 not known"),
-                             ([cmp_row("alpha-pd", "gap")], "0 met, 1 missing, 0 not known")):
+                             ([cmp_row("alpha-pd", "gap")], "1 missing")):
             with self.subTest(counts=counts):
                 self.put_cmp(rows, input_status="fact_sheets_missing")
                 section = self.section()
-                self.assertIn("<p>Policy comparison: %s</p><p>No checked agency facts were supplied yet.</p>" % counts,
+                self.assertIn("Policy comparison</a>: %s</p><p>No checked agency facts were supplied yet.</p>" % counts,
                               section)
                 self.assertNotIn("most", section)
-                self.assertEqual(section.count("not known"), 1)  # only the count itself
+                self.assertEqual(section.count("not known"), counts.count("not known"))  # only the count itself
 
     def test_facts_and_policy_golden_agency_in_one_file(self):
         from tests.records import test_console_facts as tf
         self.put_facts([tf.sheet("alpha-pd")])  # present, nothing supported: a real zero
         self.put_cmp([cmp_row(TRACKER, "gap")], input_status="fact_sheets_missing")
-        self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: 0 of 10 questions answered from the records</p><p>Policy comparison: none yet for this agency</p>"
-                         "<p>No checked agency facts were supplied yet.</p>" + self.links("alpha-pd"))
+        self.assertEqual(self.section(), self.golden("alpha-pd", "none of the 10 questions answered from the records yet",
+                                                     "none yet for this agency", note=True))
         self.put_facts([tf.sheet(TRACKER, {"cost": [tf.statement("Cost: $2.")]})])
         self.put_cmp([cmp_row(TRACKER, "gap"), cmp_row("alpha-pd-extra", "meets")])
-        self.assertEqual(self.section(TRACKER), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: 1 of 10 questions answered from the records</p><p>Policy comparison: 0 met, 1 missing, 0 not known</p>"
-                         + self.links(TRACKER))
-        self.assertIn("/facts?agency=tracker%3Abeta%20sheriff%20%2F%20coroner", self.links(TRACKER))
+        self.assertEqual(self.section(TRACKER), self.golden(TRACKER, "1 of 10 questions answered from the records",
+                                                            "1 missing"))
+        self.assertIn("/facts?agency=tracker%3Abeta%20sheriff%20%2F%20coroner", self.section(TRACKER))
         self.assertIn("none yet for this agency", self.section())  # alpha-pd is in neither: exact match, no aliasing
 
     def test_facts_and_policy_golden_comparison_unavailable(self):
         from tests.records import test_console_facts as tf
         self.put_facts([tf.sheet("alpha-pd", {"cost": [tf.statement("Cost: $2.")]})])
         self.put_cmp([cmp_row("alpha-pd", "gap")], run="other-run")  # refused: wrong run
-        self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: 1 of 10 questions answered from the records</p><p>Policy comparison: could not be loaded</p>" + self.links("alpha-pd"))
+        self.assertEqual(self.section(), self.golden("alpha-pd", "1 of 10 questions answered from the records",
+                                                     "could not be loaded"))
         self.put_facts([tf.sheet("alpha-pd")], run="other-run")  # swapped: facts refused, comparison fine
         self.put_cmp([cmp_row("alpha-pd", "gap")])
-        self.assertEqual(self.section(), '<section aria-label="Facts and policy"><h2>Facts and policy</h2>'
-                         "<p>Fact sheets: could not be loaded</p><p>Policy comparison: 0 met, 1 missing, 0 not known</p>" + self.links("alpha-pd"))
+        self.assertEqual(self.section(), self.golden("alpha-pd", "could not be loaded", "1 missing"))
         (self.project / "run-outputs" / RUN / "comparison.json").unlink()  # both missing
         (self.project / "run-outputs" / RUN / "agency-factsheets.json").unlink()
-        self.assertIn("<p>Fact sheets: could not be loaded</p><p>Policy comparison: could not be loaded</p>", self.section())
+        self.assertEqual(self.section(), self.golden("alpha-pd", "could not be loaded", "could not be loaded"))
 
     def test_agency_bytes_unchanged_outside_summary(self):
         digests = {"alpha-pd": "89fb2949b488f1e6a21d9985063e247632d90a16abc54dab03c565d7f2183fab", TRACKER: "b4f0c64926ba225dc8605f8541e7e536d0a5e049d2c3701651a24963548be054"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a hand-added event reads "From a note added by G", not "From added by hand by G"; a draft event reads "Draft not decided at the last update: <kind>"; the bottom box reads "About this data", not "Run details and caveats"; that box says the due-date limit in words and folds the run, code legend and agency reference under Technical details)
