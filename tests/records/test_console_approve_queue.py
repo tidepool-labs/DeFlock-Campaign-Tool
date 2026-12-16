@@ -147,6 +147,38 @@ class ApproveQueue(ServerCase):
         self.assertIn('2 drafts are on hold, so not shown here.', partial)  # nearest allowed: no list, so it says so
         self.assertIn('<p>1 draft is on hold:</p><ul><li>', cpa.held_note([first, ready], [ready], held, offices))
 
+    def test_held_drafts_with_the_same_office_and_reason_are_one_line(self):
+        # AGE-3184 census 12-16: Home's held list read "Santa Maria Police: A later letter replaced this draft. Keep it
+        # in history." twice, word for word. Contract: drafts with the same office and the same reason are one line
+        # that says how many and links each draft in list order. Nearest allowed: the same office with another
+        # reason, or another office with the same reason, keep their own lines. Fails if a line repeats or a link is
+        # lost.
+        from campaign_tool.records import console_page_approve as cpa
+        from tests.records.test_console_copy import banned_words
+        base = self.draft_row | {'kind': 'reminder-no-response', 'status': 'pending'}
+        a, b, c, d = (base | {'id': x * 64, 'agency_id': 'alpha-pd'} for x in 'abcd')
+        e = base | {'id': 'e' * 64, 'agency_id': 'beta-so'}
+        ready = base | {'id': 'f' * 64}
+        replaced = 'A later letter replaced this draft. Keep it in history.'
+        files = 'Some files still need to be checked.'
+        held = {a['id']: replaced, b['id']: files, c['id']: replaced, d['id']: replaced, e['id']: replaced}
+        for rows in ([a, b, c, d, e, ready], [ready, e, d, c, b, a]):
+            with self.subTest(first=rows[0]['id'][0]):
+                note = cpa.held_note(rows, [ready], held)
+                self.assertIn('<p>5 drafts are on hold:</p>', note)
+                self.assertEqual(note.count('<li>'), 3)
+                self.assertEqual(note.count(replaced), 2)  # Alpha pd's three, Beta so's own
+                order = [r['id'] for r in rows if r['id'] in (a['id'], c['id'], d['id'])]
+                self.assertIn('<li>Alpha pd, 3 drafts. For each: %s <span class="each">%s</span></li>' % (
+                    replaced, ' · '.join('<a href="/review?id=%s">Draft %d</a>' % (i, n)
+                                         for n, i in enumerate(order, 1))), note)
+                self.assertIn('<li><a href="/review?id=%s">Alpha pd</a>: %s</li>' % (b['id'], files), note)
+                self.assertIn('<li><a href="/review?id=%s">Beta so</a>: %s</li>' % (e['id'], replaced), note)
+                for row in (a, b, c, d, e):
+                    self.assertEqual(note.count('/review?id=%s"' % row['id']), 1)
+                self.assertNotIn(ready['id'], note)
+                self.assertEqual(banned_words(note), [])
+
     def test_empty_unknown_and_receipt_are_distinct(self):
         from campaign_tool.records.console_page_approve import receipt
         row = self.draft_row | {'status': 'approved', 'revision': 3}
