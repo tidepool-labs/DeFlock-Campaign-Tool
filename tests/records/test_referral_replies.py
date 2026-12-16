@@ -2,6 +2,7 @@
 import copy
 import json
 import unittest
+from types import SimpleNamespace
 
 from campaign_tool.records import approval_queue as aq, ask_gate, console_page_approve, draft_import, golive_draft_join
 from campaign_tool.records import referral_replies as rr
@@ -51,6 +52,106 @@ class Review(unittest.TestCase):
 
     def write(self, *inputs):
         ledger.write(self.input, {"schema": "records-referral-replies-v1", "inputs": list(inputs)})
+
+    def _snapshot(self, run):
+        from campaign_tool.records import console_snapshot
+        folder = self.project / "run-outputs" / run / "outcomes"
+        folder.mkdir(parents=True)
+        ledger.write(folder / "received-items.json", received(run))
+        harness = SimpleNamespace(live=self.project, tmp=self.project.parent, root=self.project.parent / "sealed")
+        harness.root.mkdir(mode=0o700, exist_ok=True)
+        self.addCleanup(join.tcs.unlock, harness.root)
+        name = join.tcs.Panel.make_export(harness, run)
+        pin, raw = console_snapshot.Pinner(str(harness.root)).historical_sealed(name)
+        return str(harness.root), name, console_snapshot.SnapshotSource(pin, expected=json.loads(raw)["files"])
+
+    def test_saved_edit_needs_a_new_review_then_approval_and_that_exact_placement(self):
+        from campaign_tool.records import mail_drafts
+        self.assertEqual(aq._received_summary(self.project, self.doc, "run", write=True), (1, 0, 0))
+        edited = checks.BODY + " Thank you."
+        self.row = aq.edit(self.project, KEY, "Reader", edited, expected_revision=0)
+        root, old, held = self._snapshot(join.RUN)
+        self.assertFalse(ask_gate.eligible(held.ask_history(), self.row))
+        self.assertEqual(golive_draft_join.check(root, old, KEY, 1)["code"], "REPLY_NOT_REPLY_KIND")
+        self.make_receipt()
+        self.file()
+        root, waiting, window = self._snapshot(join.tcs.RUN2)
+        self.assertTrue(ask_gate.eligible(window.ask_history(), self.row))
+        self.assertEqual(golive_draft_join.check(root, waiting, KEY, 1)["code"], "REPLY_NOT_PLACED")
+        self.assertEqual(golive_draft_join.check(root, old, KEY, 1)["code"], "REPLY_NOT_REPLY_KIND")
+        text = console_page_approve.inbound(self.row, {"received": {"doc": self.doc}}, source=window)
+        self.assertIn("Read the office history", text)
+        self.assertNotIn("could not be loaded", text)
+
+        claims = dict(sub="test", email="reader@example.invalid", iat=123, token_sha256="a"*64)
+        approved = aq.edit_and_click_approve(self.project, KEY, "Reader", edited, claims, expected_revision=1)
+        self.assertEqual((approved["revision"], approved["status"]), (3, "approved"))
+        journal = self.project / "approvals" / mail_drafts.JOURNAL
+        placement = dict(schema=mail_drafts.SCHEMA, at=STAMP, message_id=join.MSGID, folder=join.FOLDER,
+                         queue_id=KEY, revision=1, state="placed")
+        journal.write_text(json.dumps(placement) + "\n")
+        journal.chmod(0o600)
+        root, stale, _ = self._snapshot(join.tcs.RUN3)
+        self.assertEqual(golive_draft_join.check(root, stale, KEY, 3)["code"], "REPLY_REVISION_MISMATCH")
+        with journal.open("a") as stream:
+            stream.write(json.dumps(dict(placement, revision=3)) + "\n")
+        root, ready, sealed = self._snapshot(join.tcs.RUN4)
+        self.assertIsNone(golive_draft_join.check(root, ready, KEY, 3)["code"])
+        self.assertEqual(golive_draft_join.check(root, ready, KEY, 1)["code"], "REPLY_REVISION_MISMATCH")
+        self.assertEqual(approved["body"], edited)
+        self.assertEqual(sealed.queue_history(KEY)["original"]["body"], checks.BODY)
+        self.assertTrue(rr.bound(approved, self.doc, source=sealed))
+        proof = approved["approval_evidence"]
+        for change in (dict(approval_unverified="untrusted"), dict(approved_by=""),
+                       dict(approval_evidence=dict(proof, project="0"*16)),
+                       dict(approval_evidence=dict(proof, signed_revision=1)),
+                       dict(approval_evidence=dict(proof, payload_sha256="0"*64)),
+                       dict(approval_evidence={}), dict(agency_id="another")):
+            self.assertFalse(rr.bound(dict(approved, **change), self.doc, source=sealed))
+        self.assertFalse(rr.bound(approved, self.doc, source=window))
+        self.assertFalse(rr.bound(self.row, self.doc, source=sealed))
+
+    def test_signed_edited_text_still_has_to_be_placed(self):
+        from tests.approval_signing import Signer
+        signer = Signer()
+        self.addCleanup(signer.close)
+        self.enterContext(signer.trust())
+        aq._received_summary(self.project, self.doc, "run", write=True)
+        self.row = aq.edit(self.project, KEY, "Reader", checks.BODY + " Thank you.", expected_revision=0)
+        self.make_receipt()
+        self.file()
+        decision = dict(kind="ssh", signature=signer.sign(aq.approval_payload(self.project, KEY)))
+        approved = aq.approve(self.project, KEY, decision, expected_revision=1)
+        root, name, window = self._snapshot(join.RUN)
+        self.assertTrue(rr.bound(approved, self.doc, source=window))
+        self.assertEqual(golive_draft_join.check(root, name, KEY, 2)["code"], "REPLY_NOT_PLACED")
+        self.assertFalse(rr.bound(dict(approved, approval_unverified="unavailable"), self.doc, source=window))
+
+    def test_edit_history_cannot_replace_the_original_or_the_latest_review(self):
+        aq._received_summary(self.project, self.doc, "run", write=True)
+        self.row = aq.edit(self.project, KEY, "Reader", checks.BODY + " Thank you.", expected_revision=0)
+        self.make_receipt()
+        self.file()
+        _, _, window = self._snapshot(join.RUN)
+        history = window.queue_history(KEY)
+        original, current, edit = history["original"], history["current"], history["edits"][0]
+        for change in (dict(id="0"*64), dict(status="approved"), dict(revision=True), dict(changed=False),
+                       dict(original=dict(original, sha256=current["sha256"])),
+                       dict(original=dict(original, body=current["body"])),
+                       dict(current=dict(current, body=original["body"])),
+                       dict(current=dict(current, revision=2)), dict(current=dict(current, bytes=1)),
+                       dict(edits=[]), dict(edits=[edit, edit]), dict(edits=[dict(edit, revision=True)]),
+                       dict(edits=[dict(edit, sha256=original["sha256"])])):
+            bad = SimpleNamespace(queue_history=lambda _: dict(history, **change), ask_history=window.ask_history)
+            self.assertFalse(rr.bound(self.row, self.doc, source=bad))
+            self.assertTrue(rr.bound(self.row, self.doc, source=window))
+        # Replacing the import digest with today's body digest is not a review.
+        replaced = dict(self.row["evidence"], body_sha256=current["sha256"])
+        self.assertFalse(rr.bound(dict(self.row, evidence=replaced), self.doc, source=window))
+        wrong = received("run")
+        wrong["mail_filing"]["inbound"].clear()
+        self.assertFalse(rr.bound(self.row, wrong, source=window))
+        self.assertFalse(rr.bound(self.row, self.doc))
 
     def test_go_live_links_only_to_a_decidable_reply_and_keeps_placement_open(self):
         from unittest.mock import Mock

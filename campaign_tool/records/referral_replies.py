@@ -22,7 +22,57 @@ def marked(row):
             and ev.get("reply_kind") == KIND and "followup_kind" not in ev)
 
 
-def bound(row, doc):
+def _matches(entry, body):
+    raw = body.encode()
+    return (entry["body"] == body and entry["sha256"] == hashlib.sha256(raw).hexdigest()
+            and type(entry["bytes"]) is int and entry["bytes"] == len(raw))
+
+
+def _body_bound(row, source):
+    """The import digest still names the original. Trace later saves through the same queue history."""
+    expected = row["evidence"]["body_sha256"]
+    revision = row.get("revision", 0)
+    if type(revision) is not int or revision < 0:
+        return False
+    # A decision consumes one revision even when the text was never edited.
+    if revision == 0 or (revision == 1 and row.get("status") == "approved"):
+        return hashlib.sha256(row["body"].encode()).hexdigest() == expected
+    if source is None or row.get("approval_unverified") or row.get("edit_pending"):
+        return False
+    history = source.queue_history(row["id"])
+    original, current, edits = history["original"], history["current"], history["edits"]
+    if (any(history[k] != row[k] for k in ("id", "kind", "revision", "status"))
+            or type(history["revision"]) is not int or not isinstance(edits, list) or not edits
+            or history["changed"] is not (original["body"] != row["body"]) or original["sha256"] != expected
+            or not _matches(original, original["body"]) or not _matches(current, row["body"])):
+        return False
+    last = 0
+    for entry in edits:
+        if (type(entry["revision"]) is not int or not last < entry["revision"] <= last + 2
+                or not _matches(entry, entry["body"])):
+            return False
+        last = entry["revision"]
+    if type(current["revision"]) is not int or last != current["revision"] or edits[-1]["body"] != row["body"]:
+        return False
+    if row["status"] == "pending":
+        return last == revision and ask_gate.eligible(source.ask_history(), row)
+    # Approval consumes a revision. Its verified proof must name the last edited bytes.
+    # A subsequent save, including one after a placement, needs a fresh decision.
+    if row["status"] != "approved" or revision != last + 1 or not row.get("approved_by"):
+        return False
+    proof = row["approval_evidence"]
+    project = source.pin.source_project_id
+    if (type(proof["signed_revision"]) is not int or proof["signed_revision"] != last
+            or proof["project"] != project):
+        return False
+    if "payload_sha256" in proof:
+        return proof["payload_sha256"] == hashlib.sha256(aq._project_payload(project, row, last)).hexdigest()
+    # For a signed decision the verified queue exports a signature digest instead.
+    return set(proof) == {"project", "signed_revision", "signature_sha256"} and bool(
+        aq.HEX64.fullmatch(proof["signature_sha256"]))
+
+
+def bound(row, doc, *, source=None):
     """Verify the original, its current INBOX filing and the cited sources in one received-items outcome."""
     if not isinstance(doc, dict) or not marked(row) or doc.get("schema") != ri.SCHEMA:
         return False
@@ -32,7 +82,7 @@ def bound(row, doc):
         ident = ri.item_id(sha)
         if not (aq.HEX64.fullmatch(sha) and row["item_id"] == ident == ev["reply_item_id"]
                 and row["id"] == aq.draft_id(ident, draft_import.KIND)
-                and hashlib.sha256(row["body"].encode()).hexdigest() == ev["body_sha256"]):
+                and _body_bound(row, source)):
             return False
         item, = [x for x in doc["items"] if x["item_id"] == ident or x["original_sha256"] == sha]
         active, = [x for x in doc["mail_filing"]["inbound"] if x["item_id"] == ident]
@@ -52,7 +102,7 @@ def bound(row, doc):
         current = {x["original_sha256"] for x in doc["items"] if x["item_id"] == ri.item_id(x["original_sha256"])}
         return len(inbound) == 1 and all(c["verification"] == "verified" and c["original_sha256"] in current
                                          for c in originals)
-    except (AttributeError, TypeError, ValueError, KeyError, IndexError):
+    except (*ask_ledger.ERRORS, aq.approval.ApprovalError, IndexError):
         return False
 
 

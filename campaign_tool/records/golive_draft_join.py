@@ -86,7 +86,7 @@ def _word(value, allowed):
     return value if value in allowed else "unknown"
 
 
-def _decide(queue, drafts, queue_id, revision, *, received=None):
+def _decide(queue, drafts, queue_id, revision, *, received=None, source=None):
     """(code or None, kind, state) from the exported queue rows and mail-draft rows for one exact pair."""
     same_id = [r for r in queue if r["id"] == queue_id]
     exact = [r for r in same_id if r["revision"] == revision]
@@ -96,7 +96,7 @@ def _decide(queue, drafts, queue_id, revision, *, received=None):
         return "REPLY_REVISION_MISMATCH", None, None
     kind = exact[0].get("kind")
     from . import referral_replies
-    referral = received is not None and referral_replies.bound(exact[0], received)
+    referral = received is not None and referral_replies.bound(exact[0], received, source=source)
     if kind not in REPLY_KINDS and not referral:
         return "REPLY_NOT_REPLY_KIND", kind, None
     mine = [d for d in drafts if d["queue_id"] == queue_id]
@@ -128,6 +128,7 @@ def check(export_root, name, queue_id, revision, max_age_hours=DEFAULT_MAX_AGE_H
         # Never choose a winner by row order if either projection is ambiguous.
         if len({r["id"] for r in queue}) != len(queue) or len({(d["queue_id"], d["revision"]) for d in drafts}) != len(drafts):
             raise Unverified("export_rows_invalid")
+        decision = _decide(queue, drafts, queue_id, revision, received=received, source=source)
         if cs.Pinner(export_root).historical_sealed(name) != (pin, raw):  # a swap or edit after we read is refused
             raise Unverified("export_changed")
         taken = _exported_at(pin)
@@ -142,7 +143,7 @@ def check(export_root, name, queue_id, revision, max_age_hours=DEFAULT_MAX_AGE_H
     elif now - taken > max_age_hours * 3600:
         result["code"] = "EXPORT_STALE"
     else:
-        code, kind, state = _decide(queue, drafts, queue_id, revision, received=received)
+        code, kind, state = decision
         result.update(code=code, kind=_word(kind, draft_templates.KINDS), state=_word(state, mail_drafts.STATES))
     return result
 

@@ -73,7 +73,7 @@ def pending(rows, model, today):
     return sorted((row for row in rows if _awaiting(row) and row['id'] in ready), key=key)
 
 
-def inbound(row, model):
+def inbound(row, model, *, source=None):
     from . import referral_replies
     referral = referral_replies.marked(row)
     if row['kind'] not in REPLY_KINDS and not referral:
@@ -90,7 +90,7 @@ def inbound(row, model):
     if not isinstance(text, str) or not text.strip():
         basis = message.get('mail_basis' if referral else 'kind_basis')
         quote = basis.get('quote') if isinstance(basis, dict) else None
-        if referral and isinstance(quote, str) and quote.strip() and referral_replies.bound(row, doc):
+        if referral and isinstance(quote, str) and quote.strip() and referral_replies.bound(row, doc, source=source):
             office = esc(urlquote(row['agency_id'], safe=''))
             return (out + '<p>From their reply</p><blockquote>%s</blockquote>'
                     '<a href="/asks?agency=%s">Read the office history</a></section>' % (esc(quote[:240]), office))
@@ -179,7 +179,7 @@ def serve(handler):
         # AGE-3184: the order sentence only when there is an order to explain (two letters or more).
         order = ' Most overdue first, then the oldest.' if len(ids) > 1 else ''
         header = (note + blocked + '<p id="approve-queue">Letter %d of %d.%s</p>' % (index + 1, len(ids), order) +
-                  '<nav aria-label="Letters to approve">%s</nav>' % links + inbound(row, model))
+                  '<nav aria-label="Letters to approve">%s</nav>' % links + inbound(row, model, source=source))
     except ERRORS:
         handler._fail(503)
         return True

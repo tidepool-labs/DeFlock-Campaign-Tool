@@ -95,6 +95,14 @@ written. The rows are stored as the adapter wrote them (their SHA-256 links to
 the output file the adapter read). A recorded live row is observed proof only:
 the ledger can show `LIVE` with a gap under **Next**, which is not a go-live.
 
+For a website referral in stage 13, the import digest identifies the first
+letter. If the owner saves different wording, the new text needs its own
+independent review. Approve shows the quoted reply again after that review.
+For the live check use the **approved** revision on the current queue row.
+Saving and approving can each advance the revision. The check follows the
+saved text in that same export and requires a matching Drafts placement.
+An older placement cannot stand in for the current letter.
+
 The reply-draft and follow-up joins (stages 13 and 14) print such an array with
 `--evidence-row` instead of their result: one live row whose source is the
 export manifest (`EXPORT.json`, the same SHA-256 the join prints), a pass only
