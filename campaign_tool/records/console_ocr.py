@@ -382,29 +382,42 @@ def _shell(title, body):
             console_layout.END + "\n")
 
 
+def _tally(counts, waiting_said):
+    """What is already decided, in words, zero counts left out (AGE-3184 census 12-15: "957 pages to check" sat over
+    "957 awaiting confirmation, 88 confirmed, 0 rejected."). The waiting count only when no heading says it."""
+    out = []
+    if counts["pending"] and not waiting_said:
+        out.append("%d page%s waiting to be checked." % (counts["pending"], "" if counts["pending"] == 1 else "s"))
+    done = ["%d %s" % (counts[k], k) for k in ("confirmed", "rejected") if counts[k]]
+    if done:
+        out.append("Already checked: %s." % " and ".join(done))
+    return " ".join(out)
+
+
+def _box(heading, *sentences, button=""):
+    text = " ".join(s for s in sentences if s)
+    return '<section class="task"><h2>%s</h2>%s%s</section>' % (heading, "<p>%s</p>" % text if text else "", button)
+
+
 def _task(counts, rows, form_ok):
     """One box: how many pages still need G and one button to the first; saved choices are not counted as waiting."""
-    tally = "%d awaiting confirmation, %d confirmed, %d rejected." % (
-        counts["pending"], counts["confirmed"], counts["rejected"])
     if not form_ok:
-        return ('<section class="task"><h2>Read-only copy</h2><p>%s Pages can be confirmed or rejected only on the '
-                'console that saves your decisions.</p></section>' % tally)
+        return _box("Read-only copy", _tally(counts, False), "Pages can be confirmed or rejected only on the console "
+                    "that saves your decisions.")
     first = next((r for r in rows if _open(r)), None)
     saved = sum(1 for r in rows if r["state"] == "pending" and not _open(r))
-    if saved:
-        tally = "%d choice%s saved but not used yet. %s" % (saved, "" if saved == 1 else "s", tally)
+    saved_line = "%d choice%s saved but not used yet." % (saved, "" if saved == 1 else "s") if saved else ""
+    tally = _tally(counts, True)  # each box below says how many still wait, or that none does
     if first is None:
         later = counts["pending"] - saved  # waiting pages past the list's limit: shown after the next update
         if later > 0:
-            return ('<section class="task"><h2>Nothing to check until the next records update</h2><p>%d more page%s '
-                    "%s waiting. %s here after the next records update. %s</p></section>" % (
-                        later, "" if later == 1 else "s", "is" if later == 1 else "are",
-                        "It shows" if later == 1 else "They show", tally))
-        return '<section class="task"><h2>Nothing to check</h2><p>%s</p></section>' % tally
+            return _box("Nothing to check until the next records update", "%d more page%s %s waiting. %s here after "
+                        "the next records update." % (later, "" if later == 1 else "s", "is" if later == 1 else "are",
+                                                      "It shows" if later == 1 else "They show"), saved_line, tally)
+        return _box("Nothing to check", saved_line, tally)
     waiting = max(counts["pending"] - saved, 1)
-    return ('<section class="task"><h2>%d page%s to check</h2><p>%s</p><a class="task-primary" '
-            'href="/ocr-review?id=%s">Check the next page</a></section>' % (
-                waiting, "" if waiting == 1 else "s", tally, esc(first["id"])))
+    return _box("%d page%s to check" % (waiting, "" if waiting == 1 else "s"), saved_line, tally,
+                button='<a class="task-primary" href="/ocr-review?id=%s">Check the next page</a>' % esc(first["id"]))
 
 
 def render_list(doc, items, form_ok, error=None, cites=None):
