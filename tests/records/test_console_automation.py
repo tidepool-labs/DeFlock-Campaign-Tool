@@ -271,6 +271,11 @@ class Automation(unittest.TestCase):
             "%s failed last time." % name("records-health.timer"),
             "Could not be checked: %s and %s." % (name("records-run.service"), name("records-console.service")),
             "%s is not running." % name("deflock-console-hosted.service")])
+        model["timers"] = timers[::-1]  # the other order: same lines, each listing its jobs in the order shown
+        self.assertEqual(ca.problems(model)[:2], [
+            "Could not be confirmed as working: %s, %s and %s." % (name("flock-daily.timer"), name("records-arrival.path"),
+                                                                  name("records-run.timer")),
+            "%s failed last time." % name("records-health.timer")])
         model["timers"], model["services"] = timers[:2], services[1:]
         self.assertEqual(ca.problems(model), [
             "%s could not be confirmed as working." % name("records-run.timer"),
