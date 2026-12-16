@@ -439,6 +439,31 @@ class Boards(unittest.TestCase):
         self.assertEqual(len(re.findall(r"<details id=\"request-\d\"><summary>Request ", page)), 2)
         self.assertNotIn("Request R-2", page.split("<details id=\"request-1\"><summary>Request ", 1)[0])
 
+    def test_the_team_step_reads_the_same_on_the_agency_page_and_the_agencies_list(self):
+        # AGE-3184 census 12-16: the agency page said "Next for the coordinator / Prepare a follow-up with sources for
+        # review." while the Agencies list said "Waiting for the team" and "The team writes a follow-up for you to
+        # review." Contract: for each step the team owns, the agency box is headed "Next for the team" and says the
+        # Agencies list's own words for that step; never "coordinator" in what G reads.
+        from html import escape
+
+        from tests.records.test_console_copy import visible_text  # imported here: that module imports this one
+        for action in ("draft a cited follow-up for review", "resolve missing or conflicting scope, identity or dates",
+                       "establish the clock for this request", "an agency reply arrived; record the reply"):
+            with self.subTest(action=action):
+                model = self.model()
+                model["agency_draft"] = {}
+                row = cb._requests(model)[0]
+                model["timeline"]["doc"]["requests"] = [row]
+                row.update(closed=False, overdue_marks=[], next_action={"owner": "coordinator", "action": action})
+                words = cb.plain_step(action, "coordinator")
+                self.assertTrue(words.startswith("The team "))
+                first = cb.render_agency(model, "alpha-pd").split('<section aria-label="Request 1">')[0]
+                self.assertIn("<h2>Next for the team</h2><p>%s</p>" % escape(words), first)
+                self.assertNotIn("coordinator", visible_text(first))
+                board = cb.render_board(model, TODAY)
+                self.assertIn(words, visible_text(board))
+                self.assertIn("Waiting for the team", visible_text(board))
+
     def test_agency_status_and_references_do_not_masquerade_as_tasks(self):
         # An unknown date or agency key must not be presented as a verified date or a name.
         model = self.model()
