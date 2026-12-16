@@ -107,7 +107,22 @@ class Boards(unittest.TestCase):
         self.assertEqual(rows[0]["overdue"], [tl.OVERDUE_LABEL])
         self.assertEqual(rows[0]["last_contact_days"], 35)  # latest of sent 09-20, received 10-01
         c = cb.counters(m, rows, TODAY)
-        self.assertEqual((c["requests"], c["overdue"], c["drafts_pending"], c["links_expiring_14d"]), (4, 1, 1, 1))
+        self.assertEqual((c["requests"], c["overdue"], c["links_expiring_14d"]), (4, 1, 1))
+
+    def test_the_counts_line_never_counts_drafts_from_the_records_timeline(self):
+        # AGE-3184 census 12-16: Agencies said "1 draft to review" (a draft not decided at the last records update)
+        # while Home said "2 drafts to review" (the approval list now). Contract: the fixture's timeline holds one
+        # pending draft; the counts line keeps requests, past due and download links and says nothing about drafts.
+        from html import unescape
+
+        from tests.records.test_console_copy import visible_text  # imported here: that module imports this one
+        m = self.model()
+        self.assertTrue(any(e["type"] == "draft" and e.get("draft_status") == "pending"
+                            for r in m["timeline"]["doc"]["requests"] for e in cb._live(r)))
+        page = cb.render_board(m, TODAY)
+        line = re.search(r'<p class="counts" role="status">(.*?)</p>', page).group(1)
+        self.assertEqual(unescape(line), "4 requests · 1 past due · 1 download link ends within 14 days")
+        self.assertIsNone(re.search(r"\d drafts? to review", visible_text(page)))
 
     def test_two_requests_at_one_agency_are_told_apart_by_their_agency_page_number(self):
         # AGE-3184 census 12-15 22:00: two Agencies rows both read "Morro Bay Police Department · Waiting for the team"
