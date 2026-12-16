@@ -1531,17 +1531,53 @@ class ItemWords(unittest.TestCase):
         with mock.patch.object(gate, "result", return_value=result):
             return assessment({"strategy": {}}, {})
 
-    def item(self, number, refs, problems=(), specificity=4):
-        return {"number": number, "verdict": "NEW", "prior": list(refs), "answers": [], "held": [],
+    def item(self, number, refs, problems=(), specificity=4, answers=(), held=()):
+        return {"number": number, "verdict": "NEW", "prior": list(refs), "answers": list(answers), "held": list(held),
                 "problems": list(problems), "specificity": specificity, "record": "invoices"}
 
     def test_matches_in_words_and_no_detail_count(self):
         card = self.card([self.item("1", ["a"]), self.item("2", ["a", "b"]),
                           self.item("3", [], ["name a record in this item"], 3)])
-        self.assertIn("<summary>Item 1 · New question · Looks like 1 earlier question or answer</summary>", card)
-        self.assertIn("<summary>Item 2 · New question · Looks like 2 earlier questions or answers</summary>", card)
+        self.assertIn("<summary>Item 1 · New question · Looks like 1 earlier question</summary>", card)
+        self.assertIn("<summary>Item 2 · New question · Looks like 2 earlier questions</summary>", card)
         self.assertIn("<summary>Item 3 · Check this item</summary>", card)
         self.assertIn("Name the record you want in this item.", card)
         for gone in ("possible match", "required details", "of 4"):
             self.assertNotIn(gone, card)
         self.assertEqual(banned_words(card), [])
+
+    def test_each_kind_of_match_named(self):
+        """AGE-3184 live census 12-15: a first letter's item read "Looks like 1 earlier question or answer" while the
+        office history beside it said there were none; the match was a record we already have. Fails if the kinds
+        are lumped again."""
+        card = self.card([self.item("1", [], held=["r"]), self.item("2", ["a"], answers=["b", "c"]),
+                          self.item("3", ["a", "b"], answers=["c"], held=["r", "s"])])
+        self.assertIn("<summary>Item 1 · New question · Looks like 1 record we already have</summary>", card)
+        self.assertIn("<summary>Item 2 · New question · Looks like 1 earlier question and 2 earlier answers</summary>",
+                      card)
+        self.assertIn("<summary>Item 3 · New question · Looks like 2 earlier questions, 1 earlier answer and 2 records "
+                      "we already have</summary>", card)
+        self.assertNotIn("question or answer", card)
+        self.assertEqual(banned_words(card), [])
+
+    def contact_card(self, office, problems=()):
+        result = {"verdict": "SEND", "gaps": [], "agency": "city", "items": [],
+                  "first_contact": {"problems": list(problems), "exceptions": {}}}
+        data = {"strategy": {}, "agencies": {"city": office}} if office is not None else {"strategy": {}}
+        with mock.patch.object(gate, "result", return_value=result):
+            return assessment(data, {})
+
+    def test_first_letter_said_once(self):
+        """AGE-3184 live census 12-15: the check said "First contact. No earlier messages appear for this office." and
+        the office history beside it said "No earlier questions or messages for this office." When the history says
+        it, the check does not; first-letter problems keep a heading; with questions on record, or no history to
+        show, the check still says it."""
+        empty = {"asks": [], "messages": []}
+        self.assertNotIn("First", self.contact_card(empty))
+        self.assertNotIn("No earlier", self.contact_card(empty))
+        held = self.contact_card(empty, ["Use one verified records desk and cite its source."])
+        self.assertIn("<h3>First letter to this office</h3><p class=\"diag\">Use one verified records desk", held)
+        self.assertNotIn("No earlier", held)
+        for office in ({"asks": [{"id": "q"}], "messages": []}, None):
+            self.assertIn("<h3>First letter to this office</h3><p>No earlier messages appear for this office.</p>",
+                          self.contact_card(office))

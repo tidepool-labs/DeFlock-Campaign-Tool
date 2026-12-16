@@ -267,7 +267,16 @@ def assessment(data, row):
         out.append('<p class="diag">%s</p>' % esc(gap))
     contact = result.get("first_contact")
     if contact:
-        out.append("<h3>First contact</h3><p>No earlier messages appear for this office.</p>")
+        # AGE-3184 live census 12-15: a first letter's page said "First contact. No earlier messages appear for this
+        # office." here and "No earlier questions or messages for this office." in the office history beside it.
+        # When the history says so (no questions, no messages) this box says no more; it keeps a heading only to
+        # put any first-letter problems under it.
+        agencies = data.get("agencies") if isinstance(data, dict) else None
+        office = agencies.get(result.get("agency")) if isinstance(agencies, dict) else None
+        history_says = isinstance(office, dict) and not office.get("asks") and not office.get("messages")
+        said = "" if history_says else "<p>No earlier messages appear for this office.</p>"
+        if said or contact["problems"]:
+            out.append("<h3>First letter to this office</h3>" + said)
         for problem in contact["problems"]:
             out.append('<p class="diag">%s</p>' % esc(problem))
     for problem in result.get("vendor", []):
@@ -278,9 +287,17 @@ def assessment(data, row):
         kind = {"NEW": "New question", "FOLLOW-UP": "Follow-up"}.get(item.get("verdict"), "Needs review")
         if item.get("problems"):
             kind = "Check this item"
-        if refs:  # earlier questions, their answers and held questions this item resembles
-            kind += (" · Looks like 1 earlier question or answer" if len(refs) == 1
-                     else " · Looks like %d earlier questions or answers" % len(refs))
+        if refs:
+            # AGE-3184 live census 12-15: a first letter's item read "Looks like 1 earlier question or answer" beside
+            # "No earlier questions or messages for this office": the match was a record we already hold. Each kind
+            # of match is named with its own count.
+            found = ["%d %s" % (len(hits), one if len(hits) == 1 else many)
+                     for hits, one, many in ((item["prior"], "earlier question", "earlier questions"),
+                                             (item["answers"], "earlier answer", "earlier answers"),
+                                             (item["held"], "record we already have", "records we already have"))
+                     if hits]
+            kind += " · Looks like " + (" and ".join([", ".join(found[:-1]), found[-1]]) if len(found) > 1
+                                        else found[0])
         out.append('<details><summary>%s · %s</summary>' % (esc(title), kind))
         # AGE-3184 live 12-15: "4 of 4 required details" told G nothing to do; a missing detail is already named
         # below in words ("Name the record you want in this item."), so the count is not shown.

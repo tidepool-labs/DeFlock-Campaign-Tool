@@ -59,9 +59,10 @@ class HostedClickTests(home.HostedDecisions):
                       'it got there.</p></form>', page[2])
         self.assertNotIn('puts it in your Drafts', page[2])
         # AGE-3184 live census 12-15: this synthetic letter is a first letter to its office (no messages on record,
-        # no request on the timeline). The page says so once, in the draft check, with no past-due guess, no
-        # "Past questions (0)" link and no empty history lists.
-        self.assertIn('First contact', page[2])
+        # no request on the timeline). The page says so once, in the office history, with no past-due guess, no
+        # "Past questions (0)" link and no empty history lists; the draft check does not say it again.
+        self.assertNotIn('First contact', page[2])
+        self.assertEqual(len(re.findall(r'No earlier (?:questions or )?messages', page[2])), 1, page[2])
         self.assertIn('<p>No earlier questions or messages for this office.</p>', page[2])
         for empty in ('We cannot tell if it is past due', 'This letter is about our request', 'Past questions (0)',
                       'Questions we asked · 0', 'Messages · 0'):
