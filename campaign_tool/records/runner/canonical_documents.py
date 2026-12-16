@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 import json
 from .canonical_mail import CanonicalMailBackend
-from .core import hid, js
+from .core import js
 from .contracts import IntegrationGap
 from .wp1_bridge import installed_preservation_runner
 from ..intake import document_drop, folder
@@ -67,8 +67,6 @@ class CanonicalDocumentsBackend(CanonicalMailBackend):
                     "verification_receipt_sha256": receipt_sha, "occurrence_ids": ids}
         if effective.get("resolution_sha256"):
             envelope["resolution_sha256"] = effective["resolution_sha256"]
-        context = {"receipt": {"subject_sha256": subject, "stage": "preserve"},
-                   "content_kind": "preservation_evidence", "preservation_evidence": envelope}
         if state["status"] == "done":
             if not self._validator(self._existing_preservation_context(subject)):
                 raise ValueError("preservation_replay_domain_failed")

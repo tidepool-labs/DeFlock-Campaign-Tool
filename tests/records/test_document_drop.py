@@ -299,7 +299,7 @@ class DocumentDropTests(unittest.TestCase):
                 self.assertEqual(pipeline._form(subject, pipeline._original(subject)), "xlsx")
 
     def test_cap_one_manifest_bound_progress_prevents_starvation(self):
-        first = self.add("first.xlsx")
+        self.add("first.xlsx")
         self.add("second.xlsx", xlsx_bytes() + b"synthetic ZIP trailing bytes")
         manifest = self.manifest()
         from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy
