@@ -186,7 +186,7 @@ def panel(data, key, jump=True, said=""):
         # AGE-3184 live census 12-15: a first letter's office read "Questions we asked · 0", "No numbered questions in
         # the available history.", "Messages · 0", "No messages in the available history.": one fact, said once.
         out.append("<p>No earlier questions or messages for this office.</p>")
-        return "".join(out + _open_questions(data, key)) + "</section>"
+        return "".join(out + _open_questions(data, key, said)) + "</section>"
     out.append("<h3>Questions we asked · %d</h3>" % len(asks))
     if not asks:
         out.append("<p>No numbered questions in the available history.</p>")
@@ -210,24 +210,32 @@ def panel(data, key, jump=True, said=""):
         items.append('<details><summary>%s · %s</summary><p>%s</p>%s</details>' % (
             esc(_day(msg["date"])), esc(label), esc(msg["text"]), _refs("Request %s · %s" % (msg["request"], msg["cite"]))))
     out.append(_newest(items, "messages"))
-    return "".join(out + _open_questions(data, key)) + "</section>"
+    return "".join(out + _open_questions(data, key, said)) + "</section>"
 
 
-def _open_questions(data, key):
-    # Open questions repeat the letter's own items on Approve, so they sit folded with a count; " · internal only" is
-    # gone (the page is private already; AGE-3184 live census 12-15).
+def _open_questions(data, key, said=""):
+    # Open questions sit folded with a count; " · internal only" is gone (the page is private already; AGE-3184 live
+    # census 12-15). AGE-3184 census 12-16: on a letter's page the box listed again, word for word, the questions the
+    # letter's items already show above it. ``said`` is that draft check: an open question it already shows, with
+    # every meeting claim the box would list under it, is not listed again; the box then counts only the others
+    # ("Other open questions"), or is left out. Questions on hold are never in a letter, so they always stay.
     out = []
     for group, label in (("questions", "Open questions"), ("holds", "Questions on hold")):
         questions = data.get("strategy", {}).get(group, {}).get(key, {})
         if not questions:
             continue
-        out.append('<details class="open-questions"><summary>%s · %d</summary>' % (label, len(questions)))
+        rows, shown = [], 0
         for name, question in questions.items():
-            out.append("<p>%s</p>" % esc(question))
-            for ref, claim in meeting_claims.registry(data["strategy"], key).items():
-                if name in claim["questions"]:
-                    out.append(_claim(ref, claim))
-        out.append("</details>")
+            claims = [_claim(ref, claim) for ref, claim in meeting_claims.registry(data["strategy"], key).items()
+                      if name in claim["questions"]]
+            if (group == "questions" and said and "<strong>Open question</strong> %s</p>" % esc(question) in said
+                    and all(line in said for line in claims)):
+                shown += 1
+                continue
+            rows.append("<p>%s</p>%s" % (esc(question), "".join(claims)))
+        if rows:
+            out.append('<details class="open-questions"><summary>%s · %d</summary>%s</details>' % (
+                "Other open questions" if shown else label, len(rows), "".join(rows)))
     return out
 
 
