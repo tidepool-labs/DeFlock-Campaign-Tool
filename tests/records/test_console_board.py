@@ -210,6 +210,41 @@ class Boards(unittest.TestCase):
         where = page.split("Where each event came from", 1)[1]
         self.assertEqual(where.count("2026-10-29 · received"), 4)  # every event kept in the technical box
 
+    def test_each_request_keeps_its_checking_lines_in_one_technical_box(self):
+        """AGE-3184 census 12-16: an open request showed three more boxes after its plain lines ("How we estimated the
+        dates", "What the last report said", "Where each event came from"), each the engine's words. Contract: one
+        "Technical details" box per request, after its events and before "Add a call or note", holding all three in
+        that order with their lines; a request with no events keeps the first two; no box is titled with those names."""
+        m = self.model()
+        page = cb.render_agency(m, "alpha-pd")
+        blocks = re.findall(r'<details id="request-\d+".*?</section></details>', page, flags=re.S)
+        self.assertTrue(blocks)
+        for title in ("How we estimated the dates", "What the last report said", "Where each event came from"):
+            self.assertNotIn("<summary>%s</summary>" % title, page)
+        for block in blocks:
+            tech = re.findall(r'<details class="tech"><summary>Technical details</summary>(.*?)</details>', block,
+                              flags=re.S)
+            own = [t for t in tech if "How we estimated the dates" in t]
+            self.assertEqual(len(own), 1, block[:120])
+            heads = re.findall(r"<h3>(How we estimated the dates|What the last report said|Where each event came "
+                               r"from)</h3>", own[0])
+            events = '<ol class="events"' in block
+            self.assertEqual(heads, ["How we estimated the dates", "What the last report said"] + (
+                ["Where each event came from"] if events else []))
+            self.assertIn("Check these dates against the original notice before acting.", own[0])
+            self.assertIn("<h4>Stage</h4>", own[0])
+            box = block.index("<summary>Technical details</summary><h3>How we estimated")
+            if events:
+                self.assertLess(block.index('<ol class="events"'), box)
+            if "Add a call or note" in block:
+                self.assertLess(box, block.index("Add a call or note"))
+        request = next(r for r in cb._requests(m) if r.get("agency_key") == "alpha-pd")
+        request["events"] = []
+        quiet = cb.render_agency(m, "alpha-pd")
+        self.assertIn("<p>Nothing recorded yet.</p>", quiet)
+        self.assertNotIn("Where each event came from", quiet.split('id="request-1"', 1)[1].split("</section></details>")[0])
+        self.assertIn("<h3>What the last report said</h3>", quiet)
+
     def test_filters(self):
         rows = cb.board_rows(self.model(), TODAY)
         ids = lambda f: [r["request_id"] for r in rows if cb.keep(r, f)]
@@ -1246,7 +1281,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertEqual(self.section(), self.golden("alpha-pd", "could not be loaded", "could not be loaded"))
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "89fb2949b488f1e6a21d9985063e247632d90a16abc54dab03c565d7f2183fab", TRACKER: "b4f0c64926ba225dc8605f8541e7e536d0a5e049d2c3701651a24963548be054"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a hand-added event reads "From a note added by G", not "From added by hand by G"; a draft event reads "Draft not decided at the last update: <kind>"; the bottom box reads "About this data", not "Run details and caveats"; that box says the due-date limit in words and folds the run, code legend and agency reference under Technical details)
+        digests = {"alpha-pd": "fa6af18629d889cf186ab94ebe43e0a78d4511bebc346d0d126e7f1bdcfd978c", TRACKER: "cc2fa25d8bc52d4a7fb6bfd8c0ca308f914fa2aae8e3a9db02d748870abc5a38"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a hand-added event reads "From a note added by G", not "From added by hand by G"; a draft event reads "Draft not decided at the last update: <kind>"; the bottom box reads "About this data", not "Run details and caveats"; that box says the due-date limit in words and folds the run, code legend and agency reference under Technical details; each request's three checking boxes are one Technical details box after its events, same lines)
         for agency, digest in digests.items():
             _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)

@@ -22,7 +22,7 @@ Home starts with the approval-anchor status and [Needs you](/#decide). Then it s
 Home links here for mail drafts ready for review, most overdue first. Routine email matches are not part of Home's decision list. Other decisions, including update packets and public status lines, still open their own review pages. If a source is unavailable, Home's total says "unknown", never 0.
 
 ### [Agencies](/board)
-Every request for every agency, with filters, then one page per agency ([agency page](/agency?agency=AGENCY_ID)) with refusals, stated retention and message ties. Source: export timeline, received items and retention table.
+Every request for every agency, with filters, then one page per agency ([agency page](/agency?agency=AGENCY_ID)) with refusals, stated retention and message ties. Each request ends with one Technical details box (how the dates were worked out, the last report, where each event came from) for checking. Source: export timeline, received items and retention table.
 Button: "Wrong request", on an agency page only when decisions are on; it queues a replacement for review and changes nothing until signed and applied at the next run. Link: "Add a call or note", on every agency request; it opens a form (What happened, When, What was said or found, and a folded field to replace an earlier note) with a "Save note" button. It needs `--manual-events DIR` (a private directory) and does not need `--decisions-dir`: saving appends at once to that separate manual-event journal. Nothing is sent or published, and the event shows on the agency timeline only after the next data refresh. Without `--manual-events` the hosted console refuses the save.
 
 ### [Calendar](/calendar)
