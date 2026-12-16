@@ -1,5 +1,6 @@
 """Synthetic, offline inspection of the headers placement actually builds."""
 import email
+import re
 from email import policy
 from unittest import mock
 
@@ -150,6 +151,36 @@ class PreviewTests(Base):
         self.assertIn("<dt>Email address</dt><dd>Not ready to email</dd>", unthreaded)
         self.assertIn("so it will start a new conversation.", unthreaded)
         self.assertEqual(banned_words(unthreaded), [])
+
+    def test_records_that_read_the_same_are_said_once_with_how_many(self):
+        # AGE-3184 live census 12-15: a letter on Home listed "item 1. Public record. Checked, as of Apr 20, 2021."
+        # twice (two meeting claims with the same place and date). Contract: a visible line is said once, with how
+        # many records read that way, in first-seen order; every record stays apart in Technical details; a record
+        # that differs in any shown word (here its date) keeps its own line. Fails if the count is lost, a record is
+        # dropped from the details, or two different lines are joined.
+        def cite(source_id, as_of="2021-04-20", locator="item 1"):
+            return {"source_type": "public", "source_id": source_id, "as_of": as_of, "locator": locator,
+                    "verification": "verified"}
+        same = "item 1. Public record. Checked, as of Apr 20, 2021."
+        other = "Board minutes pp. 1-2. Public record. Checked, as of Dec 11, 2026."
+        board = cite("https://example.test/minutes", "2026-12-11", "Board minutes pp. 1-2")
+        for order in ([cite("claim:a#SM06"), board, cite("claim:a#SM01")],
+                      [board, cite("claim:a#SM06"), cite("claim:a#SM01")]):
+            rendered = mail_preview.context_html({"send_ready": True, "citations": order})
+            visible, tech = rendered.split('<details class="tech"><summary>Technical details</summary>', 1)
+            items = re.findall(r"<li>(.*?)</li>", visible)
+            self.assertEqual(sorted(items), sorted(["2 records: " + same, other]))
+            self.assertEqual(items.index("2 records: " + same) < items.index(other), order[0] is not board)
+            for n, source in ((1, order[0]["source_id"]), (2, order[1]["source_id"]), (3, order[2]["source_id"])):
+                self.assertIn("Record %d" % n, tech)
+                self.assertIn("source_id: " + source, tech)
+            self.assertEqual(banned_words(rendered), [])
+        # Nearest allowed: the same place on another date is a different line, so both stay, with no count.
+        apart = mail_preview.context_html({"send_ready": True, "citations": [cite("claim:a#SM06"),
+                                                                            cite("claim:a#SM01", "2021-05-01")]})
+        self.assertEqual(re.findall(r"<li>(.*?)</li>", apart.split('<details class="tech">', 1)[0]),
+                         [same, "item 1. Public record. Checked, as of May 1, 2021."])
+        self.assertNotIn("records: ", apart)
 
     def test_our_working_references_in_letter_notes_read_as_plain_words(self):
         # AGE-3184 live census 12-14: the Why line, record places and limits written with a letter carried task

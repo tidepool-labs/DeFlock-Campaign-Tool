@@ -303,11 +303,18 @@ def context_html(context):
     elif not citations:
         out.append('<p>The letter lists no records.</p>')
     else:
-        out.append('<ul>')
+        # AGE-3184 live census 12-15: two records with the same place, kind and check ("item 1. Public record.
+        # Checked, as of Apr 20, 2021.") read as one line said twice. A line is said once, in first-seen order, with
+        # how many records read that way; each record stays apart under Technical details.
+        lines = {}
         for citation in citations:
             # Preserve typed provenance and all caveats, including missing-original/tracker-only facts.
-            out.append('<li>%s</li>' % esc(_citation_line(citation) if isinstance(citation, dict) else
-                                           _plain(citation, "Under Technical details.")))
+            line = (_citation_line(citation) if isinstance(citation, dict) else
+                    _plain(citation, "Under Technical details."))
+            lines[line] = lines.get(line, 0) + 1
+        out.append('<ul>')
+        for line, count in lines.items():
+            out.append('<li>%s</li>' % esc(line if count == 1 else "%d records: %s" % (count, line)))
         out.append('</ul>')
         tech += [("Record %d" % n, _raw_citation(c)) for n, c in enumerate(citations, 1)]
     limits = context.get("limits") or []
