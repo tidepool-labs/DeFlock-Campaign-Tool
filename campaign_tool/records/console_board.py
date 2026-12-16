@@ -209,10 +209,6 @@ def _promised(row):
     return dates[-1] if dates else None
 
 
-def _pending(row):
-    return sum(1 for e in _live(row) if e["type"] == "draft" and e.get("draft_status") == "pending")
-
-
 def _sent(row):
     """The day the request itself was first sent, from the timeline's 'sent' events; None when none is dated."""
     days = [_day(e.get("date")) for e in _live(row) if e["type"] == "sent"]
@@ -245,7 +241,7 @@ def board_rows(model, today):
                                if d and d <= today), default=None),
             "clock_unknown": any(m.get("kind") == "unknown" for m in r["overdue_marks"]),
             "next_action": r["next_action"].get("action"), "owner": owner, "closed": bool(r.get("closed")),
-            "drafts_pending": _pending(r), "sent": _sent(r)})
+            "sent": _sent(r)})
     # needs action first: overdue, then ball in our court, then waiting on agency, then closed
     rows.sort(key=lambda x: (x["closed"], not x["overdue"], x["owner"] not in OURS, x["agency_key"] or "",
                              x["request_id"] or ""))
@@ -279,7 +275,6 @@ def links_expiring(model, today):
 
 def counters(model, rows, today):
     return {"requests": len(rows), "overdue": sum(1 for r in rows if r["overdue"] and not r["closed"]),
-            "drafts_pending": sum(r["drafts_pending"] for r in rows),
             "links_expiring_14d": links_expiring(model, today) if model["links"]["state"] == "ok" else None}
 
 
@@ -586,8 +581,9 @@ def render_board(model, today, which="all"):
         out.append(_board_task(rows))
         links = c["links_expiring_14d"]
         counts = [_count(c["requests"], "request", "requests"), "%d past due" % c["overdue"]]
-        if c["drafts_pending"]:
-            counts.append(_count(c["drafts_pending"], "draft to review", "drafts to review"))
+        # AGE-3184 census 12-16: this line said "1 draft to review" while Home said "2 drafts to review". It counted
+        # drafts in the records run's timeline (as of the last records update), not the approval list Home and
+        # Approve read now. Drafts are counted once, where G approves them; this page is about what offices owe.
         if links is None:
             counts.append("download links not known")
         elif links:
