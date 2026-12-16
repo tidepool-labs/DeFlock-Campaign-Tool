@@ -113,11 +113,13 @@ def _refs(text):
 
 def _held(agency):
     """What the ledger holds for one office in the list: only counts above zero (AGE-3184 census 12-16: "0 questions ·
-    0 messages" and "0 questions · 2 messages"); with neither, one plain line. The office's own page is unchanged."""
+    0 messages" and "0 questions · 2 messages"); with neither, one plain line about questions and messages only. It
+    never says "nothing on record": an office can hold received files with no question or message, and an office not
+    fully checked may have messages we have not found. The office's own page is unchanged."""
     n, m = len(agency["asks"]), len(agency["messages"])
     parts = (["%d question%s" % (n, "" if n == 1 else "s")] if n else []) + (
         ["%d message%s" % (m, "" if m == 1 else "s")] if m else [])
-    return " · ".join(parts) or "Nothing on record yet"
+    return " · ".join(parts) or "No questions or messages found"
 
 
 def _claim(ref, claim):

@@ -48,7 +48,7 @@ class AskList(unittest.TestCase):
         self.assertEqual(body.count("Not fully checked yet"), 1)
         unchecked, others = body.split("<h2>Not fully checked yet: 2</h2>", 1)[1].split("<h2>Other offices: 1</h2>")
         self.assertIn("<strong>Arroyo</strong><small>15 questions · 13 messages</small>", unchecked)
-        self.assertIn("<strong>Cedar</strong><small>Nothing on record yet</small>", unchecked)
+        self.assertIn("<strong>Cedar</strong><small>No questions or messages found</small>", unchecked)
         self.assertLess(unchecked.index("Arroyo"), unchecked.index("Cedar"))
         self.assertIn("<strong>Bay City</strong><small>2 questions · 1 message</small>", others)
         self.assertNotIn("Bay City", unchecked)
@@ -80,10 +80,25 @@ class AskList(unittest.TestCase):
             "d": office("Neither", 0, 0)}}
         body = get(data)[1]
         for name, line in (("Asks only", "3 questions"), ("Both", "1 question · 1 message"),
-                           ("Messages only", "2 messages"), ("Neither", "Nothing on record yet")):
+                           ("Messages only", "2 messages"), ("Neither", "No questions or messages found")):
             with self.subTest(office=name):
                 self.assertIn("<strong>%s</strong><small>%s</small>" % (name, line), body)
         self.assertNotRegex(body, r"\b0 (question|message)")
+        self.assertEqual(banned_words(body), [])
+
+    def test_no_questions_or_messages_never_claims_nothing_is_held(self):
+        # #2497 RETURN: "Nothing on record yet" was shown for an office holding received files but no question or
+        # message, and for an office whose files or messages are not fully checked. Contract: the line speaks only of
+        # questions and messages, for both. Fails if any "nothing on record" wording comes back for either office.
+        held = office("Holds files")
+        held["held"] = [{"cite": "R1 p.1", "text": "Purchase order"}]
+        data = {"healthy": True, "synced": datetime.now(timezone.utc).isoformat(), "agencies": {
+            "h": held, "u": office("Not checked", 0, 0, ["Some messages could not be read."])}}
+        body = get(data)[1]
+        for name in ("Holds files", "Not checked"):
+            with self.subTest(office=name):
+                self.assertIn("<strong>%s</strong><small>No questions or messages found</small>" % name, body)
+        self.assertNotIn("othing on record", body)
         self.assertEqual(banned_words(body), [])
 
     def test_a_stale_or_failed_mail_check_is_said_once_above_the_list(self):
