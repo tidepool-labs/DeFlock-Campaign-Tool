@@ -671,12 +671,15 @@ class Waiting(unittest.TestCase):
         # legal deadline keeps its row as before, and a promise row whose answer is due later keeps that date.
         promise = [{'kind': 'promised_date_passed', 'label': 'promised date passed', 'date': '2026-10-27',
                     'basis': 'recorded_receipt'}]
+        unsure = promise + [{'kind': 'unknown', 'label': 'x', 'date': None, 'basis': None}]
         model, page = self.page([self.request('promise', due='2026-10-03', overdue_marks=promise),
                                  self.request('late', due='2026-10-20', overdue='2026-10-20'),
-                                 self.request('later', due='2026-11-20', overdue_marks=promise)])
+                                 self.request('later', due='2026-11-20', overdue_marks=promise),
+                                 self.request('unsure', due='2026-10-02', overdue_marks=unsure)])
         section = visible_text(page.split('<section id="waiting">')[1].split('</section>')[0])
         self.assertEqual(section.count('Past due 9 days, since Oct 27, the date they promised'), 2, section)
         self.assertNotIn('Oct 3', section)
+        self.assertIn('Answer was due Oct 2, 2026', section)  # a due date marked not known keeps the date we have
         self.assertIn('Past due 16 days, since Oct 20 ', section)
         self.assertNotIn('Oct 20, the date they promised', section)
         self.assertIn('Answer due Nov 20, 2026', section)

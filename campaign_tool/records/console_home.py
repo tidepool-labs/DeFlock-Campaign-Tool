@@ -307,8 +307,9 @@ def _due_how(r):
 
 
 def _only_promise(r):
-    """True when the one kind of date that passed is the date the agency gave (they may have answered already)."""
-    return set(r.get("late_kinds") or ()) == {"promised_date_passed"}
+    """True when the one kind of date that passed is the date the agency gave (they may have answered already), and no
+    due date of theirs is marked not known."""
+    return set(r.get("late_kinds") or ()) == {"promised_date_passed"} and not r.get("clock_unknown")
 
 
 def _shows_due(r, today):
