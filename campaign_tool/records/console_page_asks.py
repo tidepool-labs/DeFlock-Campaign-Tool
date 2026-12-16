@@ -21,7 +21,7 @@ STYLE = """
 .asks details{border-top:1px solid var(--line)}.asks summary{cursor:pointer;min-height:44px;padding:.65rem 0}
 .asks small{color:var(--muted)}.asks p,.ask-text{white-space:pre-wrap}
 .asks,.ask-text{overflow-wrap:anywhere}.ask-gate{margin:1rem 0}.asks .diag{margin:.5rem 0}
-.asks a,.ask-jump{display:inline-block;min-height:44px;padding:.6rem 0}
+.asks a,.ask-jump,.ask-link{display:inline-block;min-height:44px;padding:.6rem 0}
 .ask-pair{display:grid;gap:1rem;align-items:start}.ask-pair>*{min-width:0}
 .ask-text{margin:0;line-height:1.6}.ask-pair>.asks{font-size:1rem}
 @media(min-width:58rem){
@@ -359,9 +359,14 @@ def beside(row, data, edit="", check="", said=None):
             jump = (('#past-messages', _messages_link(messages)) if messages
                     else ('#office-history', "Past questions (%d)" % len(asks)) if asks else None)
             # AGE-3184 live census 12-15: a first letter offered "Past questions (0)", a link to nothing.
+            # The messages link is the only one on the page (the history beside it has none), and on a wide screen
+            # the messages can sit far down the history pane, so it stays visible at every width ("ask-link");
+            # the questions link only matters on a phone, where the history is below the letter ("ask-jump").
             return ('<div class="ask-pair"><section><h2>Draft letter</h2>%s'
                     '<p class="ask-text">%s</p>%s%s</section>%s</div>' % (
-                        '<a class="ask-jump" href="%s">%s</a>' % (jump[0], esc(jump[1])) if jump else "",
+                        '<a class="%s" href="%s">%s</a>' % (
+                            "ask-link" if jump[0] == "#past-messages" else "ask-jump", jump[0], esc(jump[1]))
+                        if jump else "",
                         esc(row["body"]), "<p>%s</p>" % edit if edit else "", check,
                         panel(data, key, jump=False, said=said)))
     return '<p class="diag">Agency history is missing. <a href="/asks">Check past requests</a>.</p>' + check
