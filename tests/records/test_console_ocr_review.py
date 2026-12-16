@@ -183,6 +183,34 @@ class ListAndPage(OcrBase):
         self.assertEqual(console_ocr._name(row, items, named), console_ocr._name(row, items))  # not in the sheets
         self.assertEqual(console_ocr._name(row, items, {}), "Beta so, page 3")
 
+    def test_a_malformed_office_key_never_breaks_the_list_or_a_page(self):
+        # Review RETURN on #2475: received items are checked only for their outer shape, so an item whose agency_id is
+        # a list or an object reaches the name lookup; a dict lookup with it raised TypeError and took down the whole
+        # list and every page. Contract: that page keeps its old fallback name and the other page still reads by name,
+        # with readable fact sheets and without.
+        named = {AGENCY: "Alpha Police Department"}
+        for run in (RUN, RUN2):
+            path = self.live / "run-outputs" / run / "outcomes" / "received-items.json"
+            doc = json.loads(path.read_text())
+            doc["items"][1]["agency_id"] = [AGENCY]
+            path.write_text(json.dumps(doc))
+        self.make_export()
+        self.up()
+        for sheets in (named, {}):
+            with self.subTest(sheets=bool(sheets)):
+                with mock.patch("campaign_tool.records.console_page_facts.agency_names", return_value=sheets):
+                    listing = self.get("/ocr-review")
+                    page_a = self.get("/ocr-review?id=" + self.id_a)
+                    page_b = self.get("/ocr-review?id=" + self.id_b)
+                good = sheets.get(AGENCY) or console_ocr.console_layout.words(AGENCY)
+                self.assertIn("<h1>%s, received Nov 2, 2026, page 1</h1>" % good, page_a)
+                self.assertIn(", received Nov 3, 2026, page 1</h1>", page_b)
+                self.assertIn(self.id_b, listing)
+        row = {"original_sha256": "c" * 64, "page_no": 3}
+        for bad in ([AGENCY], {"id": AGENCY}):
+            items = {"c" * 64: {"agency_id": bad}}
+            self.assertEqual(console_ocr._name(row, items, named), console_ocr._name(row, items))  # old fallback
+
     def test_a_page_from_an_older_or_unknown_item_still_has_a_plain_name(self):
         # Believable bug: a page whose item is missing from the received items, or whose time has no zone, falls back
         # to the file hash as its name. It reads "A document" and leaves the day out instead.

@@ -326,10 +326,12 @@ def _name(row, items, names=None):
     """The page as G knows it: who sent it and when, never a file hash ("Alpha pd, received Nov 02, 2026, page 1").
     names: console_page_facts.agency_names(), so the office reads by its own name (AGE-3184 census 12-15: "Slo
     sheriff", "Caltrans d5", "Slocity parking" here while Documents named the same offices); None or {} keeps the
-    key read as words."""
+    key read as words. A key that is not text (received items are checked only for their outer shape) is never looked
+    up: it keeps the words fallback instead of breaking the list."""
     item = items.get(row["original_sha256"]) or {}
     key = item.get("agency_id")
-    parts = [(names or {}).get(key) or console_layout.words(key) or "A document"]
+    named = (names or {}).get(key) if isinstance(key, str) else None
+    parts = [named or console_layout.words(key) or "A document"]
     day = _day(item.get("received_at"))
     if day:
         parts.append("received " + day)
