@@ -163,6 +163,26 @@ class ListAndPage(OcrBase):
             self.assertIn(raw, tech)
         self.assertNotIn(self.sha_a[:12], visible_text(page.replace(tech, "")))
 
+    def test_each_page_names_its_office_by_the_office_s_own_name(self):
+        # AGE-3184 census 12-15 22:00: pages read "Slo sheriff, received Oct 27, 2026, page 1" and "Caltrans d5, ..."
+        # while Documents named the same offices by their own names. Contract: the list and one page's heading use the
+        # office's name from the checked fact sheets; an office with no name there, or no readable sheets, keeps its
+        # key read as words. Fails if the served list or page still shows the key.
+        self.make_export()
+        self.up()
+        named = {AGENCY: "Alpha Police Department"}
+        with mock.patch("campaign_tool.records.console_page_facts.agency_names", return_value=named) as names:
+            listing = self.get("/ocr-review")
+            page = self.get("/ocr-review?id=" + self.id_a)
+        self.assertTrue(names.called)
+        self.assertIn(">Alpha Police Department, received Nov 2, 2026, page 1</a>", listing)
+        self.assertIn("<h1>Alpha Police Department, received Nov 2, 2026, page 1</h1>", page)
+        self.assertNotIn(console_ocr.console_layout.words(AGENCY) + ", received", visible_text(listing + page))
+        row = {"original_sha256": "c" * 64, "page_no": 3}
+        items = {"c" * 64: {"agency_id": "beta-so"}}
+        self.assertEqual(console_ocr._name(row, items, named), console_ocr._name(row, items))  # not in the sheets
+        self.assertEqual(console_ocr._name(row, items, {}), "Beta so, page 3")
+
     def test_a_page_from_an_older_or_unknown_item_still_has_a_plain_name(self):
         # Believable bug: a page whose item is missing from the received items, or whose time has no zone, falls back
         # to the file hash as its name. It reads "A document" and leaves the day out instead.

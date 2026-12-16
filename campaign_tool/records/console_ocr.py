@@ -322,10 +322,14 @@ def _day(value):
     return None if moment.tzinfo is None else console_layout.day(moment.astimezone(ZoneInfo("America/Los_Angeles")))
 
 
-def _name(row, items):
-    """The page as G knows it: who sent it and when, never a file hash ("Alpha pd, received Nov 02, 2026, page 1")."""
+def _name(row, items, names=None):
+    """The page as G knows it: who sent it and when, never a file hash ("Alpha pd, received Nov 02, 2026, page 1").
+    names: console_page_facts.agency_names(), so the office reads by its own name (AGE-3184 census 12-15: "Slo
+    sheriff", "Caltrans d5", "Slocity parking" here while Documents named the same offices); None or {} keeps the
+    key read as words."""
     item = items.get(row["original_sha256"]) or {}
-    parts = [console_layout.words(item.get("agency_id")) or "A document"]
+    key = item.get("agency_id")
+    parts = [(names or {}).get(key) or console_layout.words(key) or "A document"]
     day = _day(item.get("received_at"))
     if day:
         parts.append("received " + day)
@@ -407,7 +411,7 @@ def _task(counts, rows, form_ok):
                 waiting, "" if waiting == 1 else "s", tally, esc(first["id"])))
 
 
-def render_list(doc, items, form_ok, error=None, cites=None):
+def render_list(doc, items, form_ok, error=None, cites=None, names=None):
     out = ["<h1>%s</h1>" % TITLE, '<p class="purpose">%s</p>' % esc(PURPOSE)]
     if error:
         out.append('<div role="status" class="diag">The scanned pages could not be read. This is not a count of '
@@ -427,17 +431,18 @@ def render_list(doc, items, form_ok, error=None, cites=None):
         if cites is None:
             out.append("<p>We could not tell which pages our research uses, so the most important pages may not "
                        "come first.</p>")
-        out.append('<ul class="pages">%s</ul>' % "".join(_row(row, items, cites) for row in rows[:SHOWN]))
+        out.append('<ul class="pages">%s</ul>' % "".join(_row(row, items, cites, names) for row in rows[:SHOWN]))
         rest = rows[SHOWN:]
         if rest:  # the rest stay one tap away, folded, so the page opens on the next few pages only
             out.append('<details class="rest"><summary>Show the other %d page%s</summary><ul class="pages">%s</ul></details>' % (
-                len(rest), "" if len(rest) == 1 else "s", "".join(_row(row, items, cites) for row in rest)))
+                len(rest), "" if len(rest) == 1 else "s", "".join(_row(row, items, cites, names) for row in rest)))
         out.append('<details class="tech"><summary>Technical details</summary><ul>%s</ul></details>' % "".join(
-            "<li>%s: %s, page %d</li>" % (esc(_name(row, items)), esc(_label(row, items)), row["page_no"]) for row in rows))
+            "<li>%s: %s, page %d</li>" % (esc(_name(row, items, names)), esc(_label(row, items)), row["page_no"])
+            for row in rows))
     return _shell(TITLE, out)
 
 
-def _row(row, items, cites):
+def _row(row, items, cites, names=None):
     """One listed page: its name as the link, then only what helps G pick it. A page that is simply waiting says nothing
     about its state (the box above already counts them); how often our research uses the page shows only when it does."""
     status = status_words(row)
@@ -447,13 +452,13 @@ def _row(row, items, cites):
     if uses:
         facts.append("our research uses it in %d place%s" % (uses, "" if uses == 1 else "s"))
     return '<li><a href="/ocr-review?id=%s">%s</a><br>%s</li>' % (
-        esc(row["id"]), esc(_name(row, items)), esc(" · ".join(facts)))
+        esc(row["id"]), esc(_name(row, items, names)), esc(" · ".join(facts)))
 
 
-def render_page(row, items, token, cites=None):
+def render_page(row, items, token, cites=None, names=None):
     """token None: read-only (no form). One page: who sent it, its text and the two decisions."""
     item = items.get(row["original_sha256"]) or {}
-    title = _name(row, items)
+    title = _name(row, items, names)
     facts = [status_words(row)] + (["request " + str(item["request_id"])] if item.get("request_id") else [])
     out = ["<h1>%s</h1>" % esc(title), '<p role="status">%s</p>' % esc(" · ".join(facts)),
            '<p class="purpose">Compare the text below with page %d of the original document. Confirm it if it matches; '
@@ -522,14 +527,16 @@ def serve(handler):
         return True
     items = _items(options["project"], options["run_id"])
     cites = _citations(options["project"], options["run_id"])
+    from .console_page_facts import agency_names  # imported here: console_page_facts reaches console_export
+    names = agency_names(options["project"], options["run_id"])
     if ident is None:
-        handler._send(200, render_list(doc, items, form_ok, cites=cites))
+        handler._send(200, render_list(doc, items, form_ok, cites=cites, names=names))
         return True
     row = next((r for r in doc["rows"] if r["id"] == ident), None)
     if row is None:
         handler._fail(404)
         return True
-    handler._send(200, render_page(row, items, token, cites))
+    handler._send(200, render_page(row, items, token, cites, names))
     return True
 
 
