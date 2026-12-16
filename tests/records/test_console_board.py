@@ -109,6 +109,30 @@ class Boards(unittest.TestCase):
         c = cb.counters(m, rows, TODAY)
         self.assertEqual((c["requests"], c["overdue"], c["drafts_pending"], c["links_expiring_14d"]), (4, 1, 1, 1))
 
+    def test_two_requests_at_one_agency_are_told_apart_by_their_agency_page_number(self):
+        # AGE-3184 census 12-15 22:00: two Agencies rows both read "Morro Bay Police Department · Waiting for the team"
+        # with nothing to tell them apart. Contract: a row whose agency has several requests says "request N", the
+        # number its agency page gives it ("Request N"), whatever order the list shows them in; an agency's only request
+        # gets no number. Fails if two rows of one agency read the same or a lone request gets a number.
+        from tests.records.test_console_copy import visible_text  # imported here: that module imports this one
+        requests = [row("alpha-pd", "R-1", clock(state="past_due_reminder", due="2026-10-20")), row("alpha-pd", "R-2"),
+                    row("gamma-pd", "R-5")]
+        for order in (requests, requests[::-1]):
+            put(self.project / "run-outputs" / RUN / "outcomes/timeline.json",
+                tl.build_timeline({"as_of": "2026-11-05", "requests": order}, {"items": []}, [], [], [], run_id=RUN))
+            model = self.model()
+            rows = re.findall(r"<details><summary>(.*?)</summary>.*?Request reference (R-\d)",
+                              cb.render_board(model, TODAY).split("<h2>Requests</h2>")[1], re.S)
+            said = {ref: visible_text(summary) for summary, ref in rows}
+            self.assertEqual(sorted(said), ["R-1", "R-2", "R-5"])
+            agency = cb.render_agency(model, "alpha-pd")
+            numbers = cb.request_numbers(cb.agency_view(model, "alpha-pd"))
+            for ref in ("R-1", "R-2"):
+                self.assertIn('aria-label="Request %d"' % numbers[ref], agency)
+                self.assertTrue(said[ref].startswith("ALPHA-PD · request %d" % numbers[ref]), said)
+            self.assertNotEqual(numbers["R-1"], numbers["R-2"])
+            self.assertNotRegex(said["R-5"], r"request \d")
+
     def test_banner_names_unavailable_sources_and_complete_run_has_none(self):
         page = cb.render_board(self.model(), TODAY)
         self.assertIn('<p class="diag" role="status">We could not load received documents, so some numbers show as '
