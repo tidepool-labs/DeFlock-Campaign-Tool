@@ -282,6 +282,47 @@ class Boards(unittest.TestCase):
         self.assertIn(cb.AGENCY_STYLE, agency)
         self.assertNotIn(cb.AGENCY_STYLE, page)
 
+    def test_agency_page_request_says_days_past_due_as_the_list_does(self):
+        # AGE-3184 census 12-16: the Agencies list and Home said "129 days past due" for an agency whose own page
+        # said "Past due on our records". Contract: a past-due request on the agency page says the same words as its
+        # Agencies list row (days from the earliest passed day). Nearest allowed: with no today, or no readable
+        # passed day, it says just "Past due"; a request not past due keeps its own words.
+        model = self.model()
+        rows = {r["request_id"]: r for r in cb.board_rows(model, TODAY)}
+        late = next(r for r in rows.values() if r["overdue"] and r["agency_key"] == "alpha-pd")
+
+        def summaries(page):
+            return dict(re.findall(r'<details id="request-\d+"[^>]*><summary>([^<]*)<span>(.*?)</span></summary>', page))
+
+        shown = summaries(cb.render_agency(model, "alpha-pd", today=TODAY))
+        self.assertIn(cb._status(late, TODAY), shown.values())
+        self.assertIn('<strong class="overdue">16 days past due</strong>', shown.values())
+        for status in shown.values():
+            self.assertNotIn("on our records", status)
+        self.assertIn('<strong class="overdue">Past due</strong>', summaries(cb.render_agency(model, "alpha-pd")).values())
+        for request in model["timeline"]["doc"]["requests"]:
+            for mark in request["overdue_marks"]:
+                if mark.get("kind") != "unknown":
+                    mark["date"] = "not a date"
+        undated = summaries(cb.render_agency(model, "alpha-pd", today=TODAY))
+        self.assertIn('<strong class="overdue">Past due</strong>', undated.values())
+        # Served: the agency page and the Agencies list count from the same day (the route passes today).
+        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def get(path):
+            with closing(http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)) as conn:
+                conn.request("GET", path)
+                return conn.getresponse().read().decode()
+
+        listed = re.findall(r'<strong class="overdue">(\d+ days? past due)</strong>', get("/board?filter=overdue"))
+        served = re.findall(r'<summary>[^<]*<span><strong class="overdue">(\d+ days? past due)</strong></span>',
+                            get("/agency?agency=alpha-pd"))
+        self.assertTrue(listed)
+        self.assertEqual(served, listed[:1])
+
     def test_board_task_opens_the_agency_that_needs_attention_first(self):
         # One main button. Past due beats a draft for G; with nothing open there is no button at all.
         rows = cb.board_rows(self.model(), TODAY)
@@ -1178,6 +1219,15 @@ class AgencySections(unittest.TestCase):
 TRACKER = "tracker:beta sheriff / coroner"
 
 
+class _FixedNow(cb.datetime):
+    """The /agency route's today fixed at TODAY: a request past due says its days, so a pinned page would otherwise
+    change with the calendar (AGE-3184)."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls(TODAY.year, TODAY.month, TODAY.day, 12, tzinfo=tz)
+
+
 def served_agency(project, agency):
     server = ap.build_server(project, RUN, actor="op", system=False)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -1281,9 +1331,10 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertEqual(self.section(), self.golden("alpha-pd", "could not be loaded", "could not be loaded"))
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "fa6af18629d889cf186ab94ebe43e0a78d4511bebc346d0d126e7f1bdcfd978c", TRACKER: "cc2fa25d8bc52d4a7fb6bfd8c0ca308f914fa2aae8e3a9db02d748870abc5a38"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a hand-added event reads "From a note added by G", not "From added by hand by G"; a draft event reads "Draft not decided at the last update: <kind>"; the bottom box reads "About this data", not "Run details and caveats"; that box says the due-date limit in words and folds the run, code legend and agency reference under Technical details; each request's three checking boxes are one Technical details box after its events, same lines)
+        digests = {"alpha-pd": "1ff753bda2ed6c3d1c66df94227a69a1f46940141ec295dd7cd024e124bb2cbf", TRACKER: "cc2fa25d8bc52d4a7fb6bfd8c0ca308f914fa2aae8e3a9db02d748870abc5a38"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a hand-added event reads "From a note added by G", not "From added by hand by G"; a draft event reads "Draft not decided at the last update: <kind>"; the bottom box reads "About this data", not "Run details and caveats"; that box says the due-date limit in words and folds the run, code legend and agency reference under Technical details; each request's three checking boxes are one Technical details box after its events, same lines; a past-due request says its days, "16 days past due" with the route's today fixed at TODAY, not "Past due on our records")
         for agency, digest in digests.items():
-            _, body = served_agency(self.project, agency)
+            with mock.patch.object(cb, "datetime", _FixedNow):
+                _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)
             start = body.index('<section aria-label="Facts and policy">')
             end = body.index("</section>\n", start) + len("</section>\n")
