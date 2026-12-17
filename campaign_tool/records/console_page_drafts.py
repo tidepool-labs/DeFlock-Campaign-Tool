@@ -67,7 +67,13 @@ def _time(value, year=None):
 
 
 def _project(queue, year=None):
+    from .console_page_approve import MAIL_KINDS, _awaiting  # lazy: Home builds the nav at import (see _time)
     rows, offices = queue["rows"], queue.get("mail_offices", {})
+    # Pending letters as Home sorts them (console_page_approve.held_note): one waiting for G's decision is on hold
+    # when the letter check does not offer it (mail_context's held_mail, Home's "On hold" list), else ready. A letter
+    # G already approved here, not yet used by a records update, is "saved": neither (live 12-14: two were counted
+    # on hold).
+    held = queue.get("held_mail") or {}
     if not isinstance(rows, list):
         raise TypeError("queue rows")
     out = []
@@ -82,7 +88,10 @@ def _project(queue, year=None):
         out.append({"id": row["id"], "state": row["status"], "kind": row["kind"], "what": _what(row["kind"]),
                     "agency": agency, "name": name or unmatched or console_layout.words(agency) or "Agency not known",
                     "request": row["request_id"], "revision": row["revision"],
-                    "created": made, "changed": changed, "changed_at": changed_at})
+                    "created": made, "changed": changed, "changed_at": changed_at,
+                    "wait": "held" if _awaiting(row) and row["id"] in held else
+                            "saved" if row["status"] == "pending" and row["kind"] in MAIL_KINDS and not _awaiting(row)
+                            else None})
     return sorted(out, key=lambda r: (r["changed_at"] is None, -(r["changed_at"] or 0), r["id"]))
 
 
@@ -133,12 +142,20 @@ def _count(n, one, many):
     return ("1 " + one) if n == 1 else "%d %s" % (n, many)
 
 
+def _are(n):
+    return "%d %s" % (n, "is" if n == 1 else "are")
+
+
 def _task(rows, found):
     """Counts first: how many drafts still wait for a decision, and one button that lists only those.
 
     AGE-3184 census 12-16 (main, throwaway copy, GET only): the box read "60 drafts not decided yet" while Home said
     "2 need your decision" and 4 letters on hold; 54 of the 60 were messages to match to a request. Letters and
-    messages to match are counted apart, letters first, so the number reads like Home's."""
+    messages to match are counted apart, letters first, so the number reads like Home's.
+
+    AGE-3184 census of main 12-17 (throwaway copy, GET only): Home said "Nothing needs your decision" and listed 5
+    letters on hold, while this box said "5 letters not decided yet. Open each one to read it and decide." Letters on
+    hold (the same list Home names, mail_context's held_mail) are said as on hold, so the two pages agree."""
     pending = [r for r in rows if r["state"] == "pending"]
     if not rows:
         return '<section class="task"><h2>No drafts yet</h2><p>Nothing here waits for you.</p></section>'
@@ -146,16 +163,23 @@ def _task(rows, found):
         return '<section class="task"><h2>Every draft is decided</h2><p>Nothing here waits for you.</p></section>'
     messages = sum(r["kind"] == draft_templates.MESSAGE_LINK for r in pending)
     letters = len(pending) - messages
+    held = sum(r["wait"] == "held" for r in pending)
+    ready = letters - held - sum(r["wait"] == "saved" for r in pending)
     to_match = _count(messages, "message to match to a request", "messages to match to a request")
-    if letters:
-        head = _count(letters, "letter", "letters") + " not decided yet"
-        also = " Also %s." % to_match if messages else ""
+    line = "Open each one to read it and decide."
+    if not letters:
+        head = to_match
+    elif held and not ready:
+        head = _count(letters, "letter", "letters") + (" on hold" if held == letters else " not decided yet")
+        line = ("" if held == letters else _are(held) + " on hold. ") + "None is ready to approve yet. Open one to see why."
     else:
-        head, also = to_match, ""
+        head = _count(letters, "letter", "letters") + " not decided yet"
+        if held:
+            line = "%s ready for you. %s on hold. %s" % (_are(ready), _are(held), line)
+    also = " Also %s." % to_match if letters and messages else ""
     button = ("" if found == {"state": "pending"} else
               '<a class="task-primary" href="%s">Show the ones not decided</a>' % _link(state="pending"))
-    return '<section class="task"><h2>%s</h2><p>Open each one to read it and decide.%s</p>%s</section>' % (
-        esc(head), esc(also), button)
+    return '<section class="task"><h2>%s</h2><p>%s%s</p>%s</section>' % (esc(head), esc(line), esc(also), button)
 
 
 def _chosen(rows, found):
