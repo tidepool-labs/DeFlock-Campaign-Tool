@@ -40,7 +40,8 @@ class AskList(unittest.TestCase):
     def test_each_office_says_what_may_be_missing_in_words(self):
         # AGE-3184 live census 12-15: 17 of 21 lines ended " · Incomplete", then " · Not fully checked yet". Contract:
         # offices with their own gaps are listed under one "N offices not fully checked yet" heading, the rest under
-        # "N other offices", each group by name; a fresh, finished mail check adds no line. Fails if "Incomplete"
+        # "N offices fully checked" (12-17; was "N other offices"), each group by name; a fresh, finished mail check
+        # adds no line. Fails if "Incomplete"
         # comes back, the words repeat per office, a clean office is put under the heading, or an office's gap is
         # dropped. AGE-3184 census 12-16: the heading read "Not fully checked yet: 17", 17 of nothing named; the
         # count now comes first with its noun.
@@ -49,7 +50,7 @@ class AskList(unittest.TestCase):
         self.assertEqual(body.count("not fully checked yet"), 1)
         self.assertNotIn("Not fully checked yet:", body)
         listed = body.split("<h2>2 offices not fully checked yet</h2>", 1)[1]
-        unchecked, others = listed.split("<h2>1 other office</h2>")
+        unchecked, others = listed.split("<h2>1 office fully checked</h2>")
         self.assertIn("<strong>Arroyo</strong><small>15 questions · 13 messages</small>", unchecked)
         self.assertIn("<strong>Cedar</strong><small>No questions or messages found</small>", unchecked)
         self.assertLess(unchecked.index("Arroyo"), unchecked.index("Cedar"))
@@ -76,7 +77,8 @@ class AskList(unittest.TestCase):
         data["agencies"]["b"]["gaps"] = data["agencies"]["c"]["gaps"] = []  # one of each: singular words
         body = get(data)[1]
         self.assertIn("<h2>1 office not fully checked yet</h2>", body)
-        self.assertIn("<h2>2 other offices</h2>", body)
+        self.assertIn("<h2>2 offices fully checked</h2>", body)
+        self.assertNotIn("other office", body)
 
     def test_an_office_line_never_says_zero(self):
         # AGE-3184 census 12-16: "California Highway Patrol 0 questions · 0 messages", "County Probation 0 questions ·
@@ -120,6 +122,9 @@ class AskList(unittest.TestCase):
                                             "may be missing messages."), 1)
                 self.assertLess(body.index("The last mail check"), body.index('<ul class="ask-list">'))
                 self.assertIn("<strong>Bay City</strong><small>2 questions · 1 message</small>", body)
+                # AGE-3184 census 12-17: "fully checked" only after a fresh, finished check; here the rest stay "other"
+                self.assertIn("<h2>1 other office</h2>", body)
+                self.assertNotIn("fully checked</h2>", body)
                 self.assertNotIn("Incomplete", body)
                 self.assertEqual(banned_words(body), [])
 
