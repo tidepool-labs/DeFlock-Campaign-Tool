@@ -164,6 +164,49 @@ class Home(unittest.TestCase):
         # AGE-3184: no letter to approve, so no "0 letters to approve" count above the held list.
         self.assertNotIn('class="drafts-count"', alone)
 
+    def test_only_drafts_on_hold_are_headed_on_hold(self):
+        # AGE-3184 census 12-16: Home read "Nothing needs your decision", then the heading "Needs you" over only drafts
+        # on hold that wait on something else. Contract: when nothing needs a decision and the section shows only the
+        # held list, its heading is "On hold" and the list's first line is the count alone, with no "No packets
+        # pending" beside it. Nearest allowed: with one letter to approve, the heading stays "Needs you" and the held
+        # list keeps "on hold" in its first line.
+        model = self.model()
+        letters = [r for r in model["queue"]["rows"] if r["kind"] in ("first-request", "reply-extension")]
+        model["queue"]["rows"], model["public"]["lines"], model["packets"]["rows"] = letters, [], []
+        model["ready_mail"] = set()
+        model["queue"]["held_mail"] = {r["id"]: "Some files still need to be checked." for r in letters}
+
+        def decide(page):
+            return page.split('<section id="decide">')[1].split('<section id="home-overview">')[0]
+
+        page = home.render_home(model, "unused")
+        self.assertIn("Nothing needs your decision", page)
+        section = decide(page)
+        self.assertTrue(section.startswith("<h2>On hold</h2>"), section[:80])
+        self.assertNotIn("Needs you", section)
+        self.assertIn("<p>%d drafts:</p>" % len(letters), section)
+        self.assertNotIn("on hold:", section)
+        self.assertNotIn("No packets pending", section)
+        for row in letters:
+            self.assertIn('/review?id=%s"' % row["id"], section)
+        # A source that could not be loaded: we cannot say nothing needs G, so the heading stays "Needs you".
+        for source in ("timeline", "public"):
+            with self.subTest(unloaded=source):
+                saved = model[source]
+                model[source] = {"state": "unavailable", "code": "fixture_unavailable"}
+                try:
+                    section = decide(home.render_home(model, "unused"))
+                finally:
+                    model[source] = saved
+                self.assertTrue(section.startswith("<h2>Needs you</h2>"), section[:80])
+                self.assertIn("on hold:", section)
+        model["ready_mail"] = {letters[0]["id"]}
+        del model["queue"]["held_mail"][letters[0]["id"]]
+        section = decide(home.render_home(model, "unused"))
+        self.assertTrue(section.startswith("<h2>Needs you</h2>"), section[:80])
+        self.assertIn("<p>%d draft%s on hold:</p>" % (len(letters) - 1, " is" if len(letters) == 2 else "s are"),
+                      section)
+
     def test_routine_matches_stay_out_of_home_without_hiding_human_work(self):
         # Legacy evidence is not a reviewed escalation, even when the match names a request.
         tie = aq.add_draft(self.project, item_id='a' * 64, kind='message_link', agency_id='alpha-pd', request_id='R-1',

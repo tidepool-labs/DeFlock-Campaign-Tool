@@ -38,9 +38,10 @@ def _awaiting(row):
             and not row.get('approval_unverified') and row.get('pending_apply') not in RECORDED)
 
 
-def held_note(rows, approvals, held=None, offices=None):
+def held_note(rows, approvals, held=None, offices=None, *, titled=False):
     """How many letters wait and, when the reasons are known (mail_context's held_mail), each one by office with its
-    one plain reason and a link to it (AGE-4824: the old link opened every undecided draft, 42 live, not these)."""
+    one plain reason and a link to it (AGE-4824: the old link opened every undecided draft, 42 live, not these).
+    titled: the caller's heading already says "On hold", so the listed form's first line is just the count."""
     shown = {row['id'] for row in approvals}
     waiting = [r for r in rows if _awaiting(r) and r['id'] not in shown]
     count = sum(_awaiting(r) for r in rows) - len(approvals)
@@ -51,7 +52,8 @@ def held_note(rows, approvals, held=None, offices=None):
         return ('<p role="status">%s <a href="/drafts?state=pending">See the drafts not decided</a></p>' % head)
     # AGE-3184 live census 12-15: "4 drafts are on hold, so not shown here." stood over the list that shows them. When
     # each one is listed with its reason, the line says what the list is instead.
-    head = '%d draft%s on hold:' % (count, 's are' if count != 1 else ' is')
+    head = ('%d draft%s:' % (count, 's' if count != 1 else '') if titled else
+            '%d draft%s on hold:' % (count, 's are' if count != 1 else ' is'))
     # AGE-3184 census 12-16: Home listed "Santa Maria Police: A later letter replaced this draft. Keep it in history."
     # twice, word for word. Drafts with the same office and the same reason are one line that says how many and
     # links each one ("Draft 1 · Draft 2", as Draft history does), in list order.

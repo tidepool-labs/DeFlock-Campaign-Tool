@@ -660,8 +660,6 @@ def render_home(model, token):
     today = model["now"].date()
     queue = model["queue"]
     approvals = console_page_approve.pending(queue.get("rows", []), model, today) if queue["state"] == "ok" else []
-    blocked = console_page_approve.held_note(queue.get("rows", []), approvals, queue.get("held_mail"),
-                                             model.get("mail_offices")) if queue["state"] == "ok" else ""
     approval_order = {row['id']: i for i, row in enumerate(approvals)}
     # S7a carries line metadata only, not a reviewed escalation. Never infer a
     # human decision from a legacy candidate, actor, or pending status.
@@ -674,6 +672,14 @@ def render_home(model, token):
                     if req.get('agency_key') and req.get('agency')}
     missing = unavailable_sources(model)
     decision_count = str(len(rows)) if not {"queue", "public", "packets", "sends"} & set(missing) else "unknown"
+    # AGE-3184 census 12-16: with nothing to decide, Home read "Nothing needs your decision" and then, under the
+    # heading "Needs you", only drafts on hold that wait on something else. When that list is all the section holds,
+    # its heading says what it is ("On hold") and the list's first line is just the count.
+    only_held = decision_count == "0" and not approvals and all(
+        model[source]["state"] == "ok" for source in ("timeline", "queue", "public", "packets", "sends"))
+    blocked = console_page_approve.held_note(queue.get("rows", []), approvals, queue.get("held_mail"),
+                                             model.get("mail_offices"), titled=only_held) if queue["state"] == "ok" else ""
+    only_held = only_held and bool(blocked)
     calendar = model["calendar"]
     week = calendar.get("rows", [])
     known = calendar["state"] == "ok" and "timeline" not in missing  # the calendar is built from the timeline
@@ -696,7 +702,7 @@ def render_home(model, token):
                                                          len(waiting["rows"]) if overdue is not None else 0))
            + ('<p role="status" class="diag">%s, so the 7-day count may be low.</p>' % esc(
                console_calendar.no_due_words(no_clock)) if no_clock else ""),
-           '<section id="decide"><h2>Needs you</h2>']
+           '<section id="decide"><h2>%s</h2>' % ("On hold" if only_held else "Needs you")]
     # AGE-3184 census 12-16: one list read "2 drafts to review" over a "See all 2 approvals" button: one thing, two
     # names, its count twice. The count names the letters as the Approve page does and is never 0 (nothing to approve
     # says so below); the button says what tapping does: the Approve page opens the first letter, then the next.
@@ -718,7 +724,7 @@ def render_home(model, token):
         state = model[source]
         if state["state"] != "ok":
             out.append('<p role="status">%s</p>' % esc(console_layout.unavailable_note(*console_layout.plain([source]), state.get("code"))))
-    if model["packets"]["state"] == "ok" and not model["packets"]["rows"]:
+    if model["packets"]["state"] == "ok" and not model["packets"]["rows"] and not only_held:
         out.append("<p>No packets pending.</p>")
     if not rows and not blocked:
         out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>'
