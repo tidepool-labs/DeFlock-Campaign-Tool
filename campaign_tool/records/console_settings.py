@@ -87,7 +87,9 @@ def _sending(project, send_config):
             present.append(('approvals/SEND-STOP', 'modes/RECORDS-SEND-STOP')[index]
                            if index < 2 else os.path.basename(path))
     unread = send_config is not None and config is None  # its own stop file cannot be checked
-    rows.append(_row('Emergency stop', 'On' if present else 'Not known' if unread else 'Off'))
+    # AGE-3184 census 12-16: "Emergency stop: Off" read as if sending were off. Say whether the stop is in use.
+    rows.append(_row('Emergency stop', 'In use: nothing can be sent' if present else 'Not known' if unread
+                     else 'Not in use'))
     tech.append('Stop files present: %s%s.' % (esc(', '.join(present) or 'none'),
                                                '; the settings file\u2019s own stop file is unknown' if unread else ''))
     tech.append('Send settings file: %s. <code>records mail-send init ...</code> writes it switched off; only G edits '
