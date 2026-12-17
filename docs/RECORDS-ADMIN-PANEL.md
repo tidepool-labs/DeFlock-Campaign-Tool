@@ -579,8 +579,9 @@ be absolute, owner-only 0700, its own `realpath` and disjoint from `DIR` (else `
 export stays read-only (every POST is 503 `read_only_export`).
 
 **Form token across restarts (G card 54).** With `--decisions-dir` the CSRF form token is kept in `J/form-token`: made once
-(owner-only 0600, under the `J/decisions.lock` flock, written to `J/.form-token.tmp` then renamed) and read back at every later
-start, so a page opened before a console restart still saves after it. A token file that is not a regular 0600 file of this
+(owner-only 0600, written to a private `J/.form-token.tmp.<random>` then hard-linked into place, so two starts at once share one
+token) and read back at every later start, so a page opened before a console restart still saves after it. No lock is taken:
+the engine installer holds `J/decisions.lock` across the console restart it verifies. A token file that is not a regular 0600 file of this
 account holding one token refuses the start (`form_token_unusable`, exit 2); it is never replaced or repaired. Without
 `--decisions-dir` the token is new on each start. Origin, Host and Access checks are unchanged.
 
