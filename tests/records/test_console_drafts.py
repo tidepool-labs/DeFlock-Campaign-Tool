@@ -301,8 +301,9 @@ class DraftHistory(unittest.TestCase):
                 (make(2, other, 960), set(), 0, 0,
                  "<h2>2 drafts not decided yet</h2><p>Open each one to read it and decide.</p>"),
             )
-            for rows, ready, ready_n, held, box in cases:
-                with self.subTest(kind=other, box=box[:40]), mock.patch.object(
+            for (rows, ready, ready_n, held, box), order in ((case, order) for case in cases for order in (1, -1)):
+                rows = rows[::order]  # the other draft listed after and before the letters
+                with self.subTest(kind=other, box=box[:40], order=order), mock.patch.object(
                         ask_gate, "eligible", side_effect=lambda _data, row, ready=ready: row["id"] in ready):
                     page = get(Source(rows))[1]
                     self.assertIn('<section class="task">%s<a class="task-primary" href="/drafts?state=pending">' % box,
