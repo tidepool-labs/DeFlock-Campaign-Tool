@@ -1724,6 +1724,29 @@ class ItemWords(unittest.TestCase):
         return {"number": number, "verdict": "NEW", "prior": list(refs), "answers": list(answers), "held": list(held),
                 "problems": list(problems), "specificity": specificity, "record": "invoices"}
 
+    def test_needs_review_said_once_when_every_item_is_unmarked(self):
+        """AGE-3184 census of main 12-16: a held letter's six items each read "Item N · Needs review · Looks like
+        ...". Contract: when no item is marked new or follow-up and none has a problem, one line says it above the
+        items and each line keeps only its matches; a mix keeps each item's own word; one item keeps its word."""
+        def unmarked(number, refs=()):
+            return dict(self.item(number, refs), verdict=None)
+        card = self.card([unmarked("1", ["a"]), unmarked("2"), unmarked("3", ["a", "b"])])
+        self.assertEqual(card.count("Needs review"), 0)
+        self.assertEqual(card.count("<p>Every item below still needs review.</p>"), 1)
+        self.assertLess(card.index("Every item below"), card.index("<summary>Item 1"))
+        self.assertIn("<summary>Item 1 · Looks like 1 earlier question</summary>", card)
+        self.assertIn("<summary>Item 2</summary>", card)
+        self.assertIn("<summary>Item 3 · Looks like 2 earlier questions</summary>", card)
+        self.assertEqual(banned_words(card), [])
+        problem = self.item("3", [], ["name a record in this item"])
+        for items in ([unmarked("1"), self.item("2", [])], [self.item("2", []), unmarked("1")],
+                      [unmarked("1"), unmarked("2"), problem], [problem, unmarked("2"), unmarked("1")],
+                      [unmarked("1", ["a"])]):
+            with self.subTest(items=[(i["number"], i["verdict"], bool(i["problems"])) for i in items]):
+                card = self.card(items)
+                self.assertNotIn("Every item below", card)
+                self.assertIn("<summary>Item 1 · Needs review", card)
+
     def test_matches_in_words_and_no_detail_count(self):
         card = self.card([self.item("1", ["a"]), self.item("2", ["a", "b"]),
                           self.item("3", [], ["name a record in this item"], 3)])

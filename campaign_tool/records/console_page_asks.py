@@ -340,12 +340,20 @@ def assessment(data, row):
             out.append('<p class="diag">%s</p>' % esc(problem))
     for problem in result.get("vendor", []):
         out.append('<p class="diag">%s</p>' % esc(problem))
+    # AGE-3184 census of main 12-16: a held letter's six items each read "Item N · Needs review · ...". When no item
+    # is marked new or follow-up and none has a problem, the page says it once above them.
+    unmarked = [item.get("verdict") not in ("NEW", "FOLLOW-UP") and not item.get("problems")
+                for item in result["items"]]
+    all_unmarked = len(unmarked) > 1 and all(unmarked)
+    if all_unmarked:
+        out.append("<p>Every item below still needs review.</p>")
     for item in result["items"]:
         refs = item["prior"] + item["answers"] + item["held"]
         title = "Whole letter" if item["number"] == "letter" else "Item " + item["number"]
         kind = {"NEW": "New question", "FOLLOW-UP": "Follow-up"}.get(item.get("verdict"), "Needs review")
         if item.get("problems"):
             kind = "Check this item"
+        parts = [] if all_unmarked else [kind]
         if refs:
             # AGE-3184 live census 12-15: a first letter's item read "Looks like 1 earlier question or answer" beside
             # "No earlier questions or messages for this office": the match was a record we already hold. Each kind
@@ -356,9 +364,9 @@ def assessment(data, row):
                      if hits]
             if item["held"]:
                 found.append(_held_words(item["held"]))
-            kind += " · Looks like " + (" and ".join([", ".join(found[:-1]), found[-1]]) if len(found) > 1
-                                        else found[0])
-        out.append('<details><summary>%s · %s</summary>' % (esc(title), kind))
+            parts.append("Looks like " + (" and ".join([", ".join(found[:-1]), found[-1]]) if len(found) > 1
+                                          else found[0]))
+        out.append('<details><summary>%s</summary>' % " · ".join([esc(title)] + parts))
         # AGE-3184 live 12-15: "4 of 4 required details" told G nothing to do; a missing detail is already named
         # below in words ("Name the record you want in this item."), so the count is not shown.
         for label, field in (("Open question", "purpose"), ("Office", "custodian"), ("Record", "record"),
