@@ -11,7 +11,7 @@ from . import ask_gate, ask_ledger, denial_log, denial_reply_check, followup_clo
 READ_ONLY = "This copy of the console is read-only. Decide on the main console."
 # AGE-3184: a saved edit not yet in this copy, in the same words as the refusal ("Your edit is still being applied").
 EDIT_WAITING = "Your edit is saved and still being applied."
-HELD_STATUS = "Not ready to approve yet. The reason is just below."
+HELD_STATUS = "Not ready to approve yet."
 # Never promises what the next records update does: apply may defer an edit with no reason or refuse it.
 LATER = "A later records update may use it or turn it down."
 EDIT_STALE = "This page still shows the text from before your edit."
@@ -840,10 +840,12 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
             act += '<p>Sign in first to approve with one tap.</p>'
     beside_shown = False  # the letter is already on the page, beside the office's history
     if row["kind"] in MAIL_KINDS:
-        check = console_page_asks.assessment(prior, row) if pending else ""
+        # AGE-3184 census of main 12-17: a held letter read "Not ready to approve yet. The reason is just below." over a
+        # box headed "Draft on hold", the same news twice. Under that status line the box is headed "Why not yet".
+        check = console_page_asks.assessment(prior, row, why=status == esc(HELD_STATUS)) if pending else ""
         # AGE-3184 one journey (persona runs 12-14: the letter "starts below the first screen, after the checks"): a
         # letter ready to approve comes first and its check follows it, before the office's history. A held letter
-        # keeps its reason first: its status line says the reason is just below, and the reason is what G must read.
+        # keeps its reason first, right under its status line: the reason is what G must read.
         if held:
             out.append(check)
         pair = console_page_asks.beside(row, prior, edit_link, "" if held else check, said=check,
