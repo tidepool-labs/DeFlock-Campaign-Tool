@@ -76,9 +76,10 @@ class DocumentPlainWords(unittest.TestCase):
         self.assertNotIn('class="task-primary"', page)
         self.assertEqual(visible_text(page[page.index("<main"):]).strip(), (
             "A refusal from Beta so What this document is, whether its text can be used, and what it answers. Nothing "
-            "here is public. Back to documents Whether its text can be used is not known Received Sep 30, 2026 · "
-            "number of pages not known. What it answers It does not answer any of our questions that "
+            "here is public. Back to documents Whether its text can be used is not known Received Sep 30, 2026. "
+            "What it answers It does not answer any of our questions that "
             "we know of."))
+        self.assertNotIn("pages not known", page)
 
     def test_heading_names_the_office_as_the_documents_list_does(self):
         # AGE-3184 census 12-16: "A document from Arroyogrande" (the key read as words) under a Documents list that
