@@ -304,6 +304,34 @@ class HealthPage(Panel):
         self.assertIn("<p>2 things stopped: records updates and storage space. The team fixes them. 1 thing also needs "
                       "a look: alerts to the team.</p>", page._task_box(two))
 
+    # Owner: one list (AGE-3184 live 12-17: "Storage space" and "This console's data" were each listed under Working
+    # and again under Other checks). Fails if a check's extra line is said twice or lost, whether the check works or not.
+    def test_a_check_says_its_extra_line_once(self):
+        self.start_health()
+        fine = [dict(check="disk", state="ok", reason_code="disk_ok", since=None),
+                dict(check="console_export", state="ok", reason_code="console_export_current", since=None)]
+        with mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=fine, waiting=0)):
+            shown = visible_text(self.get("/health"))
+        self.assertIn("Working or not set up · 3 Storage space There is enough storage space. Storage is not checked "
+                      "on this console. This console's data This console shows live data.", shown)
+        self.assertNotIn("Other checks", shown)
+        for name in ("Storage space", "This console's data"):
+            self.assertEqual(shown.split("Technical details")[0].count(name), 1, name)
+        wrong = [dict(check="disk", state="stop", reason_code="disk_critical", since=None), fine[1]]
+        with mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=wrong, waiting=0)):
+            html = self.get("/health")
+        shown = visible_text(html)
+        self.assertIn("What is wrong Storage space Stopped. Storage is almost full. Storage is not checked on this "
+                      "console. Working or not set up · 2 This console's data This console shows live data.", shown)
+        self.assertNotIn("Other checks", shown)
+        self.assertEqual(shown.split("Technical details")[0].count("Storage space"), 1)  # the row only
+        # Only extra lines no check names stay under Other checks (no system checks read: both do).
+        with mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=[], waiting=0)):
+            shown = visible_text(self.get("/health"))
+        self.assertIn("Other checks Storage space Storage is not checked on this console. This console's data This "
+                      "console shows live data.", shown)
+        self.assertEqual(banned_words(html), [])
+
     # Owner: the Agency mail row says the mail facts in the words the rest of the console uses (AGE-3184 live 12-17:
     # it read "Mail filed in the last day took at least an hour to reach intake.", "exported inbox check", "off the
     # timeline"). Fails if any agency mail reason shows the engine's words, or a reason has no plain sentence.
