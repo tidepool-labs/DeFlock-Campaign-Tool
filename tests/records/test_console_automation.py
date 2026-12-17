@@ -403,6 +403,17 @@ class Automation(unittest.TestCase):
         never = load(service(ExecMainExitTimestamp=""))
         self.assertEqual(ca.problems(never), ["%s has not run yet." % ca.jobs.name("records-run.timer")])
         self.assertIn("Update job · Waits for the next update", visible_text(ca.render(never)))
+        # RETURN at 28ca1f67 (finding 2): an update started by hand while its timer is stopped. The update job still
+        # reads "Running now", but the stopped schedule stays a thing to look at.
+        runner = fake({"records-run.timer": timer(ActiveState="inactive"),
+                       "records-run.service": service(ActiveState="activating", ExecMainExitTimestamp=""),
+                       "records-console.service": up, "deflock-console-hosted.service": up,
+                       "deflock-admin-tunnel.service": up})
+        stopped = ca.load(self.path, units=["records-run.timer"], runner=runner, now=NOW)
+        self.assertEqual(ca.problems(stopped), ["%s could not be confirmed as working." % ca.jobs.name("records-run.timer")])
+        shown = visible_text(ca.render(stopped))
+        self.assertIn("Update job · Running now", shown)
+        self.assertNotIn("Everything is working", shown)
 
     # Fails if a failed update's skipped steps are listed one by one, a held lock reads as a pass, or an open alarm or
     # notify marker loses its plain sentence.

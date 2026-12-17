@@ -108,6 +108,22 @@ class JobsUnit(unittest.TestCase):
         failed = service(ActiveState="activating", Result="exit-code", ExecMainStatus="1")
         self.assertEqual(cj.inspect("a.timer", fake({"a.timer": timer(), "a.service": failed}))["state"], "failed")
 
+    # RETURN at 28ca1f67 (finding 1): Jobs counted a running job as a thing to look at. Fails if a running job under an
+    # active timer is counted or listed first, or if one whose timer is stopped stops counting.
+    def test_running_job_is_not_a_thing_to_look_at_unless_its_timer_is_stopped(self):
+        going = service(ActiveState="activating", ExecMainExitTimestamp="")
+        shown = visible_text(cj.render(["a.timer", "b.timer"], fake({"a.timer": timer(), "a.service": going,
+                                                                     "b.timer": timer(), "b.service": service()})))
+        self.assertIn("Every job worked last time A · Running now", shown.replace("\xa0", " "))
+        self.assertNotIn("need a look", shown)
+        self.assertNotIn("needs a look", shown)
+        stopped = cj.inspect("a.timer", fake({"a.timer": timer(ActiveState="inactive"), "a.service": going}))
+        self.assertEqual(stopped["state"], "unknown")
+        self.assertIn("timer is not active", stopped["detail"])
+        shown = visible_text(cj.render(["a.timer"], fake({"a.timer": timer(ActiveState="inactive"), "a.service": going})))
+        self.assertIn("1 thing needs a look", shown)
+        self.assertIn("A · Not confirmed", shown)
+
     def test_held_arrival_exit_zero_is_not_ok(self):
         # run-records.sh --arrival exits 0 when the lock is held (arrival queued), so a path unit is never ok
         path = {"LoadState": "loaded", "UnitFileState": "enabled", "ActiveState": "active", "Unit": "p.service"}
