@@ -20,7 +20,7 @@ from tests.records.test_console_snapshot import Panel, RUN2
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 SECTION = re.compile(r'<section id="system">.*?</section>\n', re.S)
-HOME_REST_SHA256 = "eb8517f68a832372cdd2ea1e6760a0daebbeadf13f584af42bc42e4cec337973"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply"; Next steps say "Review the draft: Ask for missing records." not the followup-missing-records code; "since Oct 6" not "Oct 06"; waiting rows drop "Sent date not known" and say "Reminder status not known" once; the legal note is said once, under Agencies past due, not in Next 7 days, Waiting on agencies or Where each agency stands; Where each agency stands leaves out a step Next steps already says)
+HOME_REST_SHA256 = "395e0e036782db44f156560daa9cb0398bf0d5a9ffae31e5c93bea52f76ea5aa"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply"; Next steps say "Review the draft: Ask for missing records." not the followup-missing-records code; "since Oct 6" not "Oct 06"; waiting rows drop "Sent date not known" and say "Reminder status not known" once; the legal note is said once, under Agencies past due, not in Next 7 days, Waiting on agencies or Where each agency stands; Where each agency stands leaves out a step Next steps already says; Latest from each agency links each office's name, no "Full timeline" per line)
 
 
 def put_received(project):
@@ -950,9 +950,13 @@ class Waiting(unittest.TestCase):
                      'Next: Nov 9, Answer due (not yet checked against the law)',
                      'Oct 5: Records arrived; Oct 4: Records arrived; Oct 3: Records arrived', '/agency?agency=empty%2Fpd'):
             self.assertIn(text, section)
-        self.assertEqual(section.count('Full timeline</a>'), 3)
+        # each office's name is the link to its page; "Full timeline" is not said on every line (AGE-3184 census 12-16)
+        self.assertEqual(re.findall(r'<p><a href="(/agency\?agency=[^"]*)"><strong>([^<]*)</strong></a>\. ', section),
+                         [('/agency?agency=beta-pd', '&lt;Beta&gt;'), ('/agency?agency=alpha-pd', 'ALPHA-PD'),
+                          ('/agency?agency=empty%2Fpd', 'Empty')])
+        self.assertNotIn('Full timeline', section)
         # a row with no next date says nothing about it (AGE-3184), where it used to say "Next: not known"
-        self.assertIn('<strong>Empty</strong>. Nothing recorded yet. <a href="/agency?agency=empty%2Fpd">', section)
+        self.assertIn('<a href="/agency?agency=empty%2Fpd"><strong>Empty</strong></a>. Nothing recorded yet.</p>', section)
         for text in ('They refused', 'Draft', 'Oct 2', '<Beta>', 'not known'):
             self.assertNotIn(text, section)
         self.assertEqual(banned_words(section), [])
@@ -976,7 +980,8 @@ class Waiting(unittest.TestCase):
                     agency='Agency %02d' % n, next_action={'owner': 'coordinator', 'action': 'Review reply'})
                     for n in range(35)]
         model, page = self.page(requests)
-        self.assertEqual(page.split('<section id="timeline">')[1].split('</section>')[0].count('Full timeline</a>'), 30)
+        self.assertEqual(len(re.findall(r'<p><a href="/agency\?agency=[^"]*"><strong>',
+                                        page.split('<section id="timeline">')[1].split('</section>')[0])), 30)
         self.assertEqual(page.split('<section id="next">')[1].split('</section>')[0].count('<p>'), 10)
         model['queue']['rows'] = [{'id': 'synthetic', 'revision': 1, 'kind': 'next-site-update', 'status': 'pending'}]
         section = home.render_progress(model, NOW.date()).split('<section id="next">')[1]
@@ -1074,7 +1079,7 @@ class Waiting(unittest.TestCase):
         model, _ = self.page([self.request('r')])
         model['queue'] = {'state': 'unavailable', 'code': '<bad>'}
         page = home.render_progress(model, NOW.date())
-        self.assertIn('Full timeline</a>', page)
+        self.assertIn('<p><a href="/agency?agency=', page)  # the timeline still shows, its office names linked
         self.assertIn('Suggested drafts: unavailable. It could not be read. Ask the team to check it.', page)
         self.assertNotIn('&lt;bad&gt;', page)  # an unknown code is never shown in the words
         self.assertNotIn('No next steps recorded.', page)
