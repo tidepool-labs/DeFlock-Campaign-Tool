@@ -478,6 +478,18 @@ def _short(day):
     return "%s %d" % (day.strftime("%b"), day.day)
 
 
+# AGE-3184 census of main 12-17 (throwaway copy, GET only): the month grid's Dec 28 read "Answer due Answer due", two
+# requests' dates as the same words twice. A day says each kind once, with how many when there is more than one.
+PLURAL_KINDS = {"statutory_due": "%d answers due", "extension_limit": "%d latest dates if they take more time",
+                "expected_window": "%d dates they gave us", "followup_draft_due": "%d reminder drafts due",
+                "publication_pending": "%d public update decisions due", "link_expiry": "%d download links expire",
+                "overdue": "%d past due", "followup_planned_send": "%d follow-ups to send", "meeting": "%d meetings"}
+
+
+def _day_label(kind, count):
+    return PLAIN_KINDS[kind] if count == 1 else PLURAL_KINDS[kind] % count
+
+
 def _status(e):
     """One plain line for a follow-up's approval state, or a meeting's flags; "" for everything else."""
     label = e["label"]
@@ -693,7 +705,8 @@ def render(model, today, first):
         cells = []
         for n in week:
             day = date(first.year, first.month, n) if n else None
-            labels = "".join("<span>%s</span>" % esc(PLAIN_KINDS[e["kind"]]) for e in items if e["date"] == day)
+            kinds = Counter(e["kind"] for e in items if e["date"] == day)  # first-seen order, as the list
+            labels = "".join("<span>%s</span>" % esc(_day_label(kind, count)) for kind, count in kinds.items())
             cells.append("<td%s>%s%s</td>" % (' class="today"' if day == today else "",
                                                "<strong>%d</strong>" % n if day == today else (n or ""), labels))
         out.append("<tr>%s</tr>" % "".join(cells))
