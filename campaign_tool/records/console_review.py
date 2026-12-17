@@ -739,7 +739,11 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     source = source or console_snapshot.LiveSource(project)
     prior = source.ask_history() if row["kind"] in MAIL_KINDS else None
     office, name = ask_ledger.display_office(prior, row)
-    title = "%s for %s" % (console_layout.words(row["kind"]), name or console_layout.words(office))
+    from .console_home import PLAIN_KINDS
+    # AGE-3184 census 12-16: a held reply's page was headed "Reply extension for County Sheriff" (the kind code read as
+    # words) while Home and Drafts call it "Reply to an extension". The heading uses the same plain kind name.
+    kind_words = PLAIN_KINDS.get(row["kind"]) or console_layout.words(row["kind"])
+    title = "%s for %s" % (kind_words, name or console_layout.words(office))
     simple = row["kind"] == approval_queue.CORRESPONDENCE and review_model is not None and today is not None
     if simple:
         timeline_row = dict(row, agency_id=office)
