@@ -795,6 +795,49 @@ class ShortList(unittest.TestCase):
         self.assertEqual(page.count(UNKNOWN_ORDER), 1)
         self.assertNotIn("our research uses it", page)
 
+    def test_pages_of_one_document_in_a_row_are_one_item_with_a_link_to_each_page(self):
+        # AGE-3184 census 12-16 (throwaway copy, GET only): 1,045 rows, 80 in a row "Caltrans District5 / Public Records
+        # Center, received Oct 27, 2026, page N / computer confidence not recorded". Contract: pages next to each other
+        # from one file that read the same are one item (document once, "N pages", a "Page N" link each). Another file
+        # with the same shown name ("A document" here), another reading, or a saved choice never joins. Fails if a page
+        # loses its link, two files join, or the open/folded page counts change.
+        def page(sha, no, **extra):
+            return {"id": "%064x-%d" % (sha, no), "original_sha256": "%064x" % sha, "page_no": no, "state": "pending",
+                    "confidence": None, "pending_apply": None, **extra}
+
+        one = [page(1, n) for n in (2, 3, 5)]
+        other = [page(2, n) for n in (1, 2)]  # same shown name, another file
+        split = [page(1, 7, confidence=96.4), page(4, 1, pending_apply="pending apply: ocr_confirm 2026-12-15")]
+        for rows in (one + other + split, other + one + split):  # listed sha 1 then sha 2, side by side, either way
+            with self.subTest(first=rows[0]["original_sha256"][-1]):
+                listed = self.listing(rows, cites={})
+                opened = listed.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0]
+                items = re.findall(r"<li>(.*?)</li>", opened)
+                self.assertEqual(len(items), 4, items)
+                self.assertIn("<strong>A document, 3 pages</strong><br>computer confidence not recorded<br>"
+                              '<span class="each"><a href="/ocr-review?id=%s">Page 2</a> · ' % one[0]["id"], opened)
+                self.assertEqual(opened.count("<strong>A document, 2 pages</strong>"), 1)
+                self.assertEqual(sorted(re.findall(r'/ocr-review\?id=([0-9a-f]{64}-\d)"', opened)),
+                                 sorted(r["id"] for r in rows))  # every page one tap away, each once
+                self.assertIn("A document, page 7</a><br>computer 96% sure", opened)
+                self.assertIn("A document, page 1</a><br>Confirmed; saved but not used yet", opened)
+                tech = listed.split('<details class="tech">', 1)[1]
+                self.assertEqual(tech.count("<li>"), len(rows))  # Technical details still list each page
+                self.assertEqual(banned_words(listed), [])
+        # The open list still holds SHOWN pages, whatever the grouping; the fold counts pages and groups too
+        many = [page(3, n) for n in range(1, console_ocr.SHOWN + 5)]
+        listed = self.listing(many, cites={})
+        opened = listed.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0]
+        self.assertIn("<strong>A document, %d pages</strong>" % console_ocr.SHOWN, opened)
+        folded = listed.split('<details class="rest">', 1)[1].split("</details>", 1)[0]
+        self.assertIn("<summary>Show the other 4 pages</summary>", folded)
+        self.assertIn("<strong>A document, 4 pages</strong>", folded)
+        self.assertNotIn("A document, 1 pages", listed)
+        # Ranked by confidence, a group's links still read in page order (96.4% page 9 ranks before 96.9% page 6)
+        ranked = [page(5, 9, confidence=96.4), page(5, 6, confidence=96.9)]
+        self.assertIn('Page 6</a> · <a href="/ocr-review?id=%s">Page 9</a>' % ranked[0]["id"],
+                      self.listing(ranked, cites={}))
+
     def test_confidence_is_rounded_down_never_up(self):
         sure = [console_ocr._sure({"confidence": v}) for v in (99.99, 0, 31.16, None)]
         self.assertEqual(sure, ["computer 99% sure", "computer 0% sure", "computer 31% sure",

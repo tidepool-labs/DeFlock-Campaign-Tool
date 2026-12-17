@@ -328,6 +328,11 @@ def _name(row, items, names=None):
     sheriff", "Caltrans d5", "Slocity parking" here while Documents named the same offices); None or {} keeps the
     key read as words. A key that is not text (received items are checked only for their outer shape) is never looked
     up: it keeps the words fallback instead of breaking the list."""
+    return "%s, page %d" % (_document(row, items, names), row["page_no"])
+
+
+def _document(row, items, names=None):
+    """The page's document as G knows it, without the page number ("Alpha pd, received Nov 02, 2026")."""
     item = items.get(row["original_sha256"]) or {}
     key = item.get("agency_id")
     named = (names or {}).get(key) if isinstance(key, str) else None
@@ -335,7 +340,7 @@ def _name(row, items, names=None):
     day = _day(item.get("received_at"))
     if day:
         parts.append("received " + day)
-    return "%s, page %d" % (", ".join(parts), row["page_no"])
+    return ", ".join(parts)
 
 
 def _label(row, items):
@@ -446,28 +451,58 @@ def render_list(doc, items, form_ok, error=None, cites=None, names=None):
         if cites is None:
             out.append("<p>We could not tell which pages our research uses, so the most important pages may not "
                        "come first.</p>")
-        out.append('<ul class="pages">%s</ul>' % "".join(_row(row, items, cites, names) for row in rows[:SHOWN]))
+        out.append('<ul class="pages">%s</ul>' % _rows(rows[:SHOWN], items, cites, names))
         rest = rows[SHOWN:]
         if rest:  # the rest stay one tap away, folded, so the page opens on the next few pages only
             out.append('<details class="rest"><summary>Show the other %d page%s</summary><ul class="pages">%s</ul></details>' % (
-                len(rest), "" if len(rest) == 1 else "s", "".join(_row(row, items, cites, names) for row in rest)))
+                len(rest), "" if len(rest) == 1 else "s", _rows(rest, items, cites, names)))
         out.append('<details class="tech"><summary>Technical details</summary><ul>%s</ul></details>' % "".join(
             "<li>%s: %s, page %d</li>" % (esc(_name(row, items, names)), esc(_label(row, items)), row["page_no"])
             for row in rows))
     return _shell(TITLE, out)
 
 
-def _row(row, items, cites, names=None):
-    """One listed page: its name as the link, then only what helps G pick it. A page that is simply waiting says nothing
-    about its state (the box above already counts them); how often our research uses the page shows only when it does."""
+def _facts(row, cites):
+    """What helps G pick a listed page. A page that is simply waiting says nothing about its state (the box above
+    already counts them); how often our research uses the page shows only when it does."""
     status = status_words(row)
     facts = [] if status == "Awaiting confirmation" else [status]  # a choice that could not be used is still said
     facts.append(_sure(row))
     uses = _uses(row, cites)
     if uses:
         facts.append("our research uses it in %d place%s" % (uses, "" if uses == 1 else "s"))
+    return " · ".join(facts)
+
+
+def _rows(rows, items, cites, names=None):
+    """The list items, in list order. Pages next to each other from one document (the same file, not just the same
+    name) that read the same are one item: the document once, then a link to each page. AGE-3184 census 12-16
+    (throwaway copy, GET only): 1,045 rows, 80 in a row reading "Caltrans District5 / Public Records Center, received
+    Oct 27, 2026, page N / computer confidence not recorded"; 795 items once grouped by file."""
+    groups, last = [], None
+    for row in rows:
+        key = (row["original_sha256"], _facts(row, cites))
+        if key == last:
+            groups[-1].append(row)
+        else:
+            groups.append([row])
+        last = key
+    return "".join(_row(g[0], items, cites, names) if len(g) == 1 else _group(g, items, cites, names) for g in groups)
+
+
+def _row(row, items, cites, names=None):
+    """One listed page: its name as the link, then only what helps G pick it."""
     return '<li><a href="/ocr-review?id=%s">%s</a><br>%s</li>' % (
-        esc(row["id"]), esc(_name(row, items, names)), esc(" · ".join(facts)))
+        esc(row["id"]), esc(_name(row, items, names)), esc(_facts(row, cites)))
+
+
+def _group(group, items, cites, names=None):
+    """Several pages of one document that read the same: the document and how many pages, what they share, and a
+    link to each page by its number, in page order."""
+    return '<li><strong>%s, %d pages</strong><br>%s<br><span class="each">%s</span></li>' % (
+        esc(_document(group[0], items, names)), len(group), esc(_facts(group[0], cites)), " · ".join(
+            '<a href="/ocr-review?id=%s">Page %d</a>' % (esc(r["id"]), r["page_no"])
+            for r in sorted(group, key=lambda r: r["page_no"])))
 
 
 def render_page(row, items, token, cites=None, names=None):
