@@ -4,6 +4,8 @@ G-facing text is plain English (AGE-3184). File names, commands, the time zone a
 stay in the collapsed "Technical details" and "About this data" boxes.
 """
 import os
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from . import approval_anchor_status, console_layout, console_snapshot, followup_clock, mail_drafts, mail_send, public_packets, public_updates
 from .outcomes.reading import esc
@@ -158,6 +160,30 @@ def _drafts_readable(drafts_config):
     return True
 
 
+def _drafts_text(drafts, source):
+    """The Email drafts folder sentence. Without the console's own drafts setting, approved letters can still reach
+    G's Drafts at a records update: AGE-3184 live 12-17 this section said "Not set up. Approved letters are not put
+    in your email Drafts." while Home and three letter pages said a copy went to his Drafts folder. The records
+    update's own copy log (the one those pages read) says which it is; an unreadable log claims neither."""
+    if drafts is not None:
+        return _DRAFTS[drafts]
+    try:
+        rows = source.mail_drafts()
+        placed = [row["at"] for row in rows if row.get("state") in ("placed", "found_existing")]
+    except (mail_drafts.MailDraftError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ("Approved letters are not put in your email Drafts right after you approve. We could not read "
+                "whether a records update put any there.")
+    if not placed:
+        return _DRAFTS[None]
+    text = "Approved letters go to your email Drafts at the next records update, not right after you approve."
+    try:
+        last = max(datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) for at in placed)
+        local, now = last.astimezone(ZoneInfo(mail_send.TZ)), datetime.now(ZoneInfo(mail_send.TZ))
+    except (TypeError, ValueError, OverflowError):
+        return text  # a copy with no readable time: its day is not guessed
+    return "%s The last one went there on %s." % (text, console_layout.day(local, year=local.year != now.year))
+
+
 def render(project, send_config=None, drafts_config=None, source=None):
     source = source or console_snapshot.LiveSource(project)
     headline, sending_rows, sending_tech = _sending(project, send_config)
@@ -172,7 +198,8 @@ def render(project, send_config=None, drafts_config=None, source=None):
            '<section class="task-list settings"><h2>Your approvals</h2><p>%s</p></section>' % esc(
                _APPROVALS[anchor] if pinned else _UNPINNED),
            '<section class="task-list settings"><h2>Email drafts folder</h2><p>%s</p>%s</section>' % (
-               esc(_DRAFTS[drafts]), _tech('Drafts settings file: %s. Change the console\u2019s <code>records panel '
+               esc(_drafts_text(drafts, source)),
+               _tech('Drafts settings file: %s. Change the console\u2019s <code>records panel '
                                            '--mail-drafts-config ...</code> option.' % (
                                                'not given' if drafts is None else 'given and valid' if drafts
                                                else 'given but invalid or unavailable'))),
