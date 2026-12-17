@@ -181,20 +181,51 @@ def status(result):
     return f"unhandled agency mail {n}" + detail
 
 
+def _emails(n):
+    return "1 email" if n == 1 else "%d emails" % n
+
+
+def words(result):
+    """The console's plain sentences for one check (AGE-3184). The census of 12-17 read "Unhandled agency mail 0 ·
+    inbox snapshot at least one hour old · Inbox through Dec 16, 08:30 PM PST · Check the timeline" on Go-live and
+    What changed. Same facts in words: how many agency emails are not on What happened yet, how many waited over an
+    hour, and when mail was last checked. status() keeps the short form for the owner's health line and alerts."""
+    n = result.get("unhandled")
+    if type(n) is not int:
+        return "We could not check whether every email from an agency is on What happened."
+    if not n:
+        text = "Every email from an agency is on What happened."
+    else:
+        late = result.get("overdue") or 0
+        text = "%s from %s not on What happened yet" % (
+            _emails(n), "an agency is" if n == 1 else "agencies are")
+        if late:
+            text += "; " + ("it came in" if n == 1 else "all came in" if late == n else
+                            "%d came in" % late) + " over an hour ago"
+        text += "."
+    if result.get("late_intake"):
+        k = result["late_intake"]
+        text += " In the last day, %s reached What happened more than an hour after %s came in." % (
+            _emails(k), "it" if k == 1 else "they")
+    if result.get("synced_at"):
+        from zoneinfo import ZoneInfo
+        from .console_layout import day
+        local = _stamp(result["synced_at"]).astimezone(ZoneInfo("America/Los_Angeles"))
+        text += " Mail checked %s at %d:%02d %s%s." % (
+            day(local), local.hour % 12 or 12, local.minute, "AM" if local.hour < 12 else "PM",
+            ", over an hour ago" if result.get("stale") else "")
+    return text
+
+
 def banner(result, *, show_clear=True):
     """Counts stay visible between consecutive quiet runs, even when the change list is empty."""
     from .outcomes.reading import esc
     if not result or (result["state"] == "ok" and not show_clear):
         return ""
-    text = status(result)
     red = result["state"] == "stop" or result.get("late_intake")
     attrs = 'role="alert" class="diag overdue"' if red else 'role="status"'
-    if result.get("synced_at"):
-        from zoneinfo import ZoneInfo
-        covered = _stamp(result["synced_at"]).astimezone(ZoneInfo("America/Los_Angeles"))
-        text += " · Inbox through " + covered.strftime("%b %d, %I:%M %p %Z")
-    link = '<a href="/timeline">Check the timeline</a>'
-    return '<p %s><strong>%s</strong> · %s</p>' % (attrs, esc(text[0].upper() + text[1:]), link)
+    link = '<a href="/timeline">Open What happened</a>'
+    return '<p %s><strong>%s</strong> %s</p>' % (attrs, esc(words(result)), link)
 
 
 def for_page(options):
