@@ -543,18 +543,52 @@ def _answers(d, numbers=None, only=False):
     return "<p>%s</p><ul>%s</ul>" % (esc(head), rows) if rows else "<p>%s</p>" % esc(head)
 
 
+def _anchor(p, proposal_ids):
+    return ' id="proposal-%s"' % esc(p["proposal_id"]) if p["proposal_id"] in proposal_ids else ""
+
+
 def _lead(p, proposal_ids):
-    anchor = ' id="proposal-%s"' % esc(p["proposal_id"]) if p["proposal_id"] in proposal_ids else ""
+    return "<li%s>%s</li>" % (_anchor(p, proposal_ids), _lead_words(p, link=True))
+
+
+def _lead_words(p, link, alike=1):
+    """A lead's line; link=False says its page without the link, and alike > 1 says how many leads read like it
+    (a line standing for several alike leads: "Weak lead, 24 like this.")."""
     page = ""
     if p["page"] is not None:
         page = "page %s" % esc(p["page"])
-        if p.get("page_link"):
+        if link and p.get("page_link"):
             page = '<a href="%s">%s</a>' % (esc(p["page_link"]), page)
         page = " (%s)" % page
     quote = '“%s”%s' % (esc(p["quote"]), page) if p["quote"] else ("A passage" + page if page else "")
-    parts = ["<strong>%s.</strong>" % esc(LEAD_WORDS.get(p["confidence"], "Lead")), quote,
+    label = LEAD_WORDS.get(p["confidence"], "Lead") + (", %d like this" % alike if alike > 1 else "")
+    parts = ["<strong>%s.</strong>" % esc(label), quote,
              esc(p["question"]) if p["question"] else "", "Not proven: review required."]
-    return "<li%s>%s</li>" % (anchor, " ".join(part for part in parts if part))
+    return " ".join(part for part in parts if part)
+
+
+def _lead_lines(findings, proposal_ids):
+    """Each lead as a line, in list order. Leads whose lines read exactly alike are said once, where the first one
+    sits, with how many there are and a numbered link to each one's page (AGE-3184 census 12-16, throwaway copy, GET
+    only: one office listed 48 leads reading as 2 lines, the same quote and page in 24 alike documents each). Every
+    lead keeps its page link and its anchor (on its number); leads with no page link are counted on a line apart."""
+    groups = {}
+    for p in findings:
+        groups.setdefault((_lead_words(p, link=False), bool(p.get("page_link"))), []).append(p)
+    out = []
+    for (_, linked), group in groups.items():
+        if len(group) == 1:
+            out.append(_lead(group[0], proposal_ids))
+            continue
+        if linked:
+            opens = '<span class="alike">Open: %s</span>' % " ".join(
+                '<a%s href="%s" aria-label="Open lead %d of %d">%d</a>' % (
+                    _anchor(p, proposal_ids), esc(p["page_link"]), n, len(group), n)
+                for n, p in enumerate(group, 1))
+        else:
+            opens = "".join("<span%s></span>" % _anchor(p, proposal_ids) for p in group if _anchor(p, proposal_ids))
+        out.append("<li>%s%s</li>" % (_lead_words(group[0], link=False, alike=len(group)), opens))
+    return "".join(out)
 
 
 def render_agency(v, *, proposal_ids=frozenset(), opened=False, request_numbers=None, names=None):
@@ -586,7 +620,7 @@ def render_agency(v, *, proposal_ids=frozenset(), opened=False, request_numbers=
                    + "".join(_answers(d, numbers, only) for d in v["dispositions"]))
     if v["findings"]:
         out.append("<h3>Possible findings</h3><p>A lead is a reason to ask, not proof.</p><ul>%s</ul>"
-                   % "".join(_lead(p, proposal_ids) for p in v["findings"]))
+                   % _lead_lines(v["findings"], proposal_ids))
     out.append(_technical(v, numbers))
     return "".join(out) + "</details>"
 
