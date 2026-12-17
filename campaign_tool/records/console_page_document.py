@@ -252,7 +252,10 @@ def _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, find
     check = bool(waiting) or bool(gap) and scanned
     day = next((d for d in (cd._day(i.get("received_at")) for i in items if i.get("received_at")) if d), None)
     facts = ["Received " + day if day else "Date received not known"]
-    facts.append(cd._count(len(pages), "page") if pages else "number of pages not known")
+    # AGE-3184 census 12-17: "Received Oct 27, 2026 · number of pages not known." An unknown page count gives G
+    # nothing to do or check, so it is left out; a known count is still said.
+    if pages:
+        facts.append(cd._count(len(pages), "page"))
     out = ["<h1>%s</h1>" % esc(title),
            '<p class="purpose">%s <a href="/documents">Back to documents</a></p>' % esc(PURPOSE),
            '<section class="task"><h2>%s</h2><p>%s.</p>%s%s</section>' % (
