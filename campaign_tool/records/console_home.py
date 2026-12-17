@@ -674,13 +674,13 @@ def _requests(count):
 
 
 def render_in_drafts(model, agency_names):
-    """Approved letters G still has to send from his own email (AGE-3184 census 12-17: Home said "Nothing needs your
-    decision" and nothing else about three approved letters sitting in his Drafts folder; only each letter's own page
-    and one Agencies row said so). Said only when there is one, or when we cannot tell."""
+    """Approved letters we put in G's Drafts folder and have not seen sent (AGE-3184 census 12-17: Home said "Nothing
+    needs your decision" and nothing else about three approved letters placed in his Drafts folder; only each letter's
+    own page and one Agencies row said so). Said only when there is one, or when we cannot tell."""
     state = model.get("in_drafts") or {"state": "ok", "rows": []}
     if state["state"] != "ok":
-        return ('<section id="to-send"><h2>Ready to send</h2><p role="status">We cannot tell which approved letters '
-                'are still in your Drafts folder.</p></section>')
+        return ('<section id="to-send"><h2>Check your Drafts folder</h2><p role="status">We cannot tell which approved '
+                'letters we put in your Drafts folder.</p></section>')
     rows = state["rows"]
     if not rows:
         return ""
@@ -691,9 +691,14 @@ def render_in_drafts(model, agency_names):
         name = (office and office[1]) or agency_names.get(key) or console_layout.words(key)
         items.append('<li><a href="/review?id=%s">%s</a></li>' % (esc(urllib.parse.quote(row["id"], safe="")),
                                                                    esc(name or "Agency not identified")))
-    head = ("1 approved letter is in your Drafts folder. Send it from your email." if len(rows) == 1 else
-            "%d approved letters are in your Drafts folder. Send each one from your email." % len(rows))
-    return '<section id="to-send"><h2>Ready to send</h2><p>%s</p><ul class="waiting">%s</ul></section>' % (
+    # #2576 review: a letter G sent from his mail app shows here until the next mail check sees it (or never, if the
+    # mail history cannot be read), so the words never say it is still in Drafts. The Drafts folder itself is the
+    # current check: a sent letter is no longer there.
+    head = ("We put 1 approved letter in your Drafts folder and have not seen it sent. If it is still there, send it "
+            "from your email." if len(rows) == 1 else
+            "We put %d approved letters in your Drafts folder and have not seen them sent. Send each one that is still "
+            "there from your email." % len(rows))
+    return '<section id="to-send"><h2>Check your Drafts folder</h2><p>%s</p><ul class="waiting">%s</ul></section>' % (
         esc(head), "".join(items))
 
 

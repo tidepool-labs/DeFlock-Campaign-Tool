@@ -536,21 +536,30 @@ class Home(unittest.TestCase):
         page = home.render_home(model, "")
         section = re.search(r'<section id="to-send">.*?</section>', page, re.S)[0]
         self.assertEqual(visible_text(section).split(), (
-            "Ready to send 2 approved letters are in your Drafts folder. Send each one from your email. "
-            "ALPHA-PD Beta pd").split())
+            "Check your Drafts folder We put 2 approved letters in your Drafts folder and have not seen them sent. "
+            "Send each one that is still there from your email. ALPHA-PD Beta pd").split())
         self.assertEqual(re.findall(r'href="([^"]+)"', section), ["/review?id=approved", "/review?id=second"])
         self.assertLess(page.index('id="to-send"'), page.index('id="decide"'))
         self.assertEqual(banned_words(section), [])
         # A letter to send is something to do: never "Nothing needs you" beside it.
         self.assertIn("<p>Nothing to approve.</p>", page)
         self.assertNotIn("All caught up", page)
+        # #2576 RETURN: G may have sent it from his mail app since the last mail check, and with no readable mail history
+        # sent_from_mail (the real producer) leaves the copy unmarked. The letter is still named, but the words never
+        # say it is in Drafts now, nor tell G to send it without looking: only one still there is sent.
         model["queue"]["rows"] = model["queue"]["rows"][:1]
-        model["in_drafts"] = home.in_drafts_model(model, Source([], [place()]))
-        self.assertIn("1 approved letter is in your Drafts folder. Send it from your email.", home.render_home(model, ""))
+        unseen = md.sent_from_mail(self.project, [place(message_id="<synthetic@example.test>")])
+        self.assertNotIn("sent_from_mail", unseen[0])
+        model["in_drafts"] = home.in_drafts_model(model, Source([], unseen))
+        shown = visible_text(home.render_home(model, ""))
+        self.assertIn("We put 1 approved letter in your Drafts folder and have not seen it sent. If it is still there, "
+                      "send it from your email.", shown)
+        for claim in ("is in your Drafts", "are in your Drafts", "Drafts folder. Send", "Ready to send"):
+            self.assertNotIn(claim, shown)
         # Copies that cannot be read: say so, never "nothing to send".
         model["in_drafts"] = home.in_drafts_model(model, Source(error=md.MailDraftError("mail_drafts_invalid")))
         self.assertEqual(model["in_drafts"]["state"], "unavailable")
-        self.assertIn("We cannot tell which approved letters are still in your Drafts folder.", home.render_home(model, ""))
+        self.assertIn("We cannot tell which approved letters we put in your Drafts folder.", home.render_home(model, ""))
         # When the console can send, Home's send cards cover these letters: nothing is read twice.
         model["sends"] = {"state": "ok", "rows": [], "configured": True}
         self.assertEqual(home.in_drafts_model(model, Source(error=md.MailDraftError("unused"))), {"state": "ok", "rows": []})
