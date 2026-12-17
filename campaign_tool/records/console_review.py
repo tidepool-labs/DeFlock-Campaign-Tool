@@ -371,6 +371,36 @@ def delivery_context(source, row):
     return True, "We have no record of it being sent."
 
 
+def waiting_in_drafts(rows, source):
+    """The approved letters whose own page says "Approved, not sent. A copy went to your Drafts folder." when the
+    console cannot send (AGE-3184 census 12-17: three such letters, none named on Home). The same checks, in the same
+    order, as the page's status line: delivery_context first, then this revision's send result and its copy in
+    Drafts. Unreadable results or copies raise, so the caller says it cannot tell, never "nothing to send"."""
+    results, placements = source.send_results(), source.mail_drafts()
+
+    class Rows:
+        def send_results(self):
+            return results
+
+        def mail_drafts(self):
+            return placements
+
+    out = []
+    for row in rows:
+        if row.get("status") != "approved" or row.get("approval_unverified") or row.get("kind") not in ask_gate.MAIL:
+            continue
+        if not delivery_context(Rows(), row)[0]:
+            continue
+        key = (row["id"], row["revision"])
+        result = next((r for r in reversed(results) if (r["queue_id"], r.get("revision")) == key), {})
+        if result.get("state") in ("sent", "attempt", "unknown"):
+            continue
+        placement = next((r for r in reversed(placements) if (r["queue_id"], r["revision"]) == key), {})
+        if placement.get("state") in ("placed", "found_existing") and not mail_drafts.sent_note(placement):
+            out.append(row)
+    return out
+
+
 def refusal_panel(project, row, run_id):
     if row["kind"] not in ("appeal-denial", "followup-playbook"):
         return ""

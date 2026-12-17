@@ -47,9 +47,9 @@ NEXT = {"next-site-update": ("site-update", "site"), "next-social-post": ("socia
         "next-followup-probe": ("follow-up", "followup")}
 HOME_STYLE = """
 #approval-anchor,main>p[role=status]{font-size:.9rem;color:var(--muted);margin:.25rem 0}
-#decide,#home-overview,#not-working{background:var(--card);border:1px solid var(--line);border-radius:1rem;
+#decide,#to-send,#home-overview,#not-working{background:var(--card);border:1px solid var(--line);border-radius:1rem;
     padding:.1rem 1rem 1rem;margin-block:1rem}
-#decide>h2,#home-overview>h2,#not-working>h2{margin:.9rem 0 .5rem;font-size:1.3rem}
+#decide>h2,#to-send>h2,#home-overview>h2,#not-working>h2{margin:.9rem 0 .5rem;font-size:1.3rem}
 .drafts-count{display:flex;align-items:baseline;gap:.5rem;margin:.25rem 0 .75rem;font-weight:650}
 .drafts-count strong{font-size:2.4rem;line-height:1;color:var(--ink);background:var(--mint);border-radius:.6rem;
     padding:.15rem .6rem}
@@ -136,7 +136,21 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
     model["ready_mail"] = model["queue"].get("ready_mail", ())
     model["review_context"] = {r["id"]: source.review_context(r["id"])
                                for r in model["queue"].get("rows", [])}
+    model["in_drafts"] = in_drafts_model(model, source)
     return model
+
+
+def in_drafts_model(model, source):
+    """Approved letters waiting in G's Drafts folder for him to send (console_review.waiting_in_drafts). Not read when
+    the console can send: Home's send cards cover those letters then (decision_rows)."""
+    from . import console_review, mail_drafts, mail_send
+    sends = model["sends"]
+    if model["queue"]["state"] != "ok" or (sends.get("configured") and sends["state"] == "ok"):
+        return {"state": "ok", "rows": []}
+    try:
+        return {"state": "ok", "rows": console_review.waiting_in_drafts(model["queue"]["rows"], source)}
+    except (mail_drafts.MailDraftError, mail_send.MailSendError, OSError, ValueError, KeyError, TypeError):
+        return co._unavailable("in_drafts_unreadable")
 
 
 def _age(now, made):
@@ -659,6 +673,30 @@ def _requests(count):
     return "%d request%s" % (count, "" if count == 1 else "s")
 
 
+def render_in_drafts(model, agency_names):
+    """Approved letters G still has to send from his own email (AGE-3184 census 12-17: Home said "Nothing needs your
+    decision" and nothing else about three approved letters sitting in his Drafts folder; only each letter's own page
+    and one Agencies row said so). Said only when there is one, or when we cannot tell."""
+    state = model.get("in_drafts") or {"state": "ok", "rows": []}
+    if state["state"] != "ok":
+        return ('<section id="to-send"><h2>Ready to send</h2><p role="status">We cannot tell which approved letters '
+                'are still in your Drafts folder.</p></section>')
+    rows = state["rows"]
+    if not rows:
+        return ""
+    items = []
+    for row in rows:
+        office = model.get("mail_offices", {}).get(row["id"])
+        key = office[0] if office else row["agency_id"]
+        name = (office and office[1]) or agency_names.get(key) or console_layout.words(key)
+        items.append('<li><a href="/review?id=%s">%s</a></li>' % (esc(urllib.parse.quote(row["id"], safe="")),
+                                                                   esc(name or "Agency not identified")))
+    head = ("1 approved letter is in your Drafts folder. Send it from your email." if len(rows) == 1 else
+            "%d approved letters are in your Drafts folder. Send each one from your email." % len(rows))
+    return '<section id="to-send"><h2>Ready to send</h2><p>%s</p><ul class="waiting">%s</ul></section>' % (
+        esc(head), "".join(items))
+
+
 def render_home(model, token):
     from . import console_page_approve
     today = model["now"].date()
@@ -705,6 +743,7 @@ def render_home(model, token):
                                                          len(waiting["rows"]) if overdue is not None else 0))
            + ('<p role="status" class="diag">%s, so the 7-day count may be low.</p>' % esc(
                console_calendar.no_due_words(no_clock)) if no_clock else ""),
+           render_in_drafts(model, agency_names),
            '<section id="decide"><h2>%s</h2>' % ("On hold" if only_held else "Needs you")]
     # AGE-3184 census 12-16: one list read "2 drafts to review" over a "See all 2 approvals" button: one thing, two
     # names, its count twice. The count names the letters as the Approve page does and is never 0 (nothing to approve
@@ -730,8 +769,11 @@ def render_home(model, token):
     if model["packets"]["state"] == "ok" and not model["packets"]["rows"] and not only_held:
         out.append("<p>No packets pending.</p>")
     if not rows and not blocked:
+        # A letter still to send is something G does (Ready to send, above), so Home never says "Nothing needs you".
+        to_send = bool((model.get("in_drafts") or {}).get("rows"))
         out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>'
-                   if decision_count == "unknown" else '<p>All caught up. Nothing needs you.</p>')
+                   if decision_count == "unknown" else '<p>Nothing to approve.</p>' if to_send
+                   else '<p>All caught up. Nothing needs you.</p>')
     seen, total, dated = {}, {}, False
     numbers = console_calendar._request_numbers(model)  # each request named by its number on the agency page
     for row in rows:
