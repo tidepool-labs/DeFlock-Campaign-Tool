@@ -646,8 +646,13 @@ def render_next_steps(model, *, csrf_token=None):
         if more > 0:
             cards.append("<p>%s</p>" % esc("%d more not shown here." % more))
         groups.append((ident, kind, cards, pending))
+    # AGE-3184 census 12-17: with no suggestion at all the page still opened "Approve or turn down each one. Approving
+    # records your decision on this draft only. Nothing is posted, ..." above "Nothing needs you". The page says what
+    # it is; what approving does is said only when a suggestion is shown (waiting, or decided and read "Approved to
+    # post"), and the task box already says "Read each one, then approve it or turn it down".
+    purpose = STEPS_PURPOSE + (" " + NEXT_CAVEAT if number else "")
     out = [console_layout.start("Next steps", page_style=STEPS_STYLE, task=True), "<h1>Next steps</h1>",
-           '<p class="purpose">%s</p>' % esc(STEPS_PURPOSE),
+           '<p class="purpose">%s</p>' % esc(purpose),
            console_layout.sources_banner([] if ok else ["the list of suggested drafts"]),
            _steps_task(q, waiting, total, csrf_token)]
     # AGE-3184 live 12-15: under "Nothing needs you" the page went on "Social media posts: 0 waiting. No suggested
@@ -667,8 +672,7 @@ def render_next_steps(model, *, csrf_token=None):
     return "\n".join(out) + console_layout.END + "\n"
 
 
-STEPS_PURPOSE = ("Posts, website updates and follow-up letters we suggest. Approve or turn down each one. "
-                 + NEXT_CAVEAT)
+STEPS_PURPOSE = "Posts, website updates and follow-up letters we suggest."
 STEPS_STYLE = """
 .step{border-top:1px solid var(--line);padding:.75rem 0 1rem}.step h3{font-size:1.05rem;margin:0 0 .25rem}
 .step pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);border-radius:.5rem;padding:.75rem}

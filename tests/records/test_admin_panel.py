@@ -682,6 +682,14 @@ class NextStepsPageTests(ServerCase):
         # AGE-3184 live 12-15: no "Social media posts: 0 waiting / No suggested posts." x3 under "Nothing needs you".
         self.assertNotIn('class="task-list"', empty)
         self.assertNotIn("0 waiting", empty)
+        # AGE-3184 census 12-17: with no suggestion the page says what it is, not how approving works (nothing to
+        # approve); the caveat stays wherever a suggestion is shown, waiting (above) or decided (below).
+        self.assertIn('<p class="purpose">Posts, website updates and follow-up letters we suggest.</p>', empty)
+        for page in (empty, unread):
+            self.assertNotIn("Approving records", page)
+            self.assertNotIn("Approve or turn down each one", page)
+        self.assertIn(ap.NEXT_CAVEAT, html)
+        self.assertNotIn("Approve or turn down each one", html)  # the box says "Read each one, then approve it ..."
         # Nearest allowed: a kind with only a decided suggestion keeps its section (0 waiting) and folded card;
         # the other kinds, with none, have no section.
         decided = [dict(d, status="rejected", reason="not now") for d in self.load()["queue"]["drafts"]
@@ -691,6 +699,7 @@ class NextStepsPageTests(ServerCase):
         self.assertIn("<h2>Social media posts: 0 waiting</h2>", page)
         self.assertEqual(page.count('class="task-list"'), 1)
         self.assertIn('<details class="fold">', page)
+        self.assertIn(ap.NEXT_CAVEAT, page)  # a decided card can read "Approved to post": still say nothing is posted
 
     def test_a_saved_choice_on_a_suggestion_keeps_its_status_and_is_never_promised(self):
         # AGE-3184 (sibling of the #2372 RETURN): the next records update can defer or refuse a saved choice (a stale
