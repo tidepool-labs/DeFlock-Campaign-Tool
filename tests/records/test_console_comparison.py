@@ -164,14 +164,15 @@ class Comparison(Panel):
                 self.assertEqual(banned_words(html), [])
         mesa = html[html.index("<h2>Synthetic mesa pd</h2>"):]
         self.assertLess(mesa.index(once), mesa.index('<details class="cmp-row">'))  # said before the checks
-        # Two reasons in one agency: no shared line, each check keeps its own Why
-        first = next(i for i, r in enumerate(nothing["rows"]) if r["agency_id"] == MESA)
-        rows = [dict(r, reason="missing_redacted_or_unresolved_fact") if i == first else r
-                for i, r in enumerate(nothing["rows"])]
-        mixed = flat(page.render({"state": "ok", "report": dict(nothing, rows=rows)}, MESA))
-        self.assertNotIn('class="cmp-why"', mixed)
-        self.assertEqual(mixed.count("<strong>Why:</strong> We have no checked record for this yet."), 15)
-        self.assertEqual(mixed.count("<strong>Why:</strong> %s" % page.REASONS["missing_redacted_or_unresolved_fact"]), 1)
+        # Two reasons in one agency, the odd one first or last: no shared line, each check keeps its own Why
+        mesa_rows = [i for i, r in enumerate(nothing["rows"]) if r["agency_id"] == MESA]
+        for odd_one in (mesa_rows[0], mesa_rows[-1]):
+            rows = [dict(r, reason="missing_redacted_or_unresolved_fact") if i == odd_one else r
+                    for i, r in enumerate(nothing["rows"])]
+            mixed = flat(page.render({"state": "ok", "report": dict(nothing, rows=rows)}, MESA))
+            self.assertNotIn('class="cmp-why"', mixed)
+            self.assertEqual(mixed.count("<strong>Why:</strong> We have no checked record for this yet."), 15)
+            self.assertEqual(mixed.count("<strong>Why:</strong> %s" % page.REASONS["missing_redacted_or_unresolved_fact"]), 1)
         # One not-known check keeps its own Why
         self.assertIn("<strong>Why:</strong> We have no checked record for this yet.", page._rows(nothing["rows"][:1], None))
         self.assertNotIn('class="cmp-why"', page._rows(nothing["rows"][:1], None))
