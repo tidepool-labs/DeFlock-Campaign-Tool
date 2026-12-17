@@ -272,6 +272,44 @@ class DraftHistory(unittest.TestCase):
                 note = console_page_approve.held_note(rows, approvals, state["held_mail"])
                 self.assertEqual(re.search(r"(\d+) drafts?\b", note).group(1), str(held))
 
+    def test_a_replaced_letter_reads_as_replaced_as_home_says(self):
+        # AGE-3184 census of main 12-17 (throwaway copy, GET only): Home listed two Santa Maria letters under On hold as
+        # "A later letter replaced this draft. Nothing to do.", while this list called both "Not decided", as if G
+        # still had to decide them. Contract: a pending letter whose held reason (the same held_mail Home lists) is
+        # the replaced one reads "Replaced by a later letter"; an ordinary held letter, a ready letter and a decided
+        # one keep their words; two replaced letters written together never join a held one; the box and Home's On
+        # hold count are unchanged (both still count it). Fails if the row says "Not decided" where Home says
+        # "Nothing to do", or a letter Home does not call replaced reads as replaced.
+        from campaign_tool.records import console_page_asks
+        letter = next(r for r in synthetic() if r["kind"] == "correspondence-draft")
+        same = {"created_at": "2026-03-01T10:00:00Z", "updated_at": "2026-03-01T10:00:00Z"}
+        ids = ["%064x" % n for n in range(900, 905)]  # replaced x2, held, ready, approved
+        rows = [dict(letter, id=i, status="approved" if n == 4 else "pending", **same) for n, i in enumerate(ids)]
+        gone, ready = set(ids[:2]), {ids[3]}
+        for order in (1, -1):
+            with self.subTest(order=order), \
+                    mock.patch.object(ask_gate, "eligible", side_effect=lambda _d, row: row["id"] in ready), \
+                    mock.patch.object(console_page_asks, "replaced", side_effect=lambda _d, row: row["id"] in gone):
+                listed = rows[::order]
+                page = get(Source(listed))[1]
+                rows_said = re.findall(r'<li data-state="([^"]*)">(?:<a [^>]*>|<strong>)([^<]*)</(?:a|strong)>'
+                                       r'<span>([^<]*)</span>', page)
+                # listed by id at one time: the two replaced (one row), the held + ready (one row), the approved
+                self.assertEqual([(s, w) for s, _, w in rows_said], [
+                    ("pending", "Replaced by a later letter"), ("pending", "Not decided"), ("approved", "Approved")])
+                self.assertEqual([h.endswith(", 2 drafts") for _, h, _ in rows_said], [True, True, False])
+                self.assertEqual(page.count("Replaced by a later letter"), 1)
+                self.assertIn("<h2>4 letters not decided yet</h2><p>1 is ready for you. 3 are on hold.", page)
+                self.assertEqual(banned_words(page), [])
+                # Home names the same two with the replaced reason and counts all three held, as the box does.
+                state = console_oversight._load_queue("unused", Source(listed))
+                self.assertEqual(sorted(i for i, why in state["held_mail"].items()
+                                        if why == console_page_asks.REPLACED), sorted(gone))
+                approvals = [r for r in listed if console_page_approve._awaiting(r) and r["id"] in state["ready_mail"]]
+                note = console_page_approve.held_note(listed, approvals, state["held_mail"])
+                self.assertIn("2 drafts. For each: %s" % console_page_asks.REPLACED, note)
+                self.assertEqual(re.search(r"(\d+) drafts?\b", note).group(1), "3")
+
     def test_a_draft_that_is_not_a_letter_never_counts_as_a_letter(self):
         # #2568 review at 7f738858: with one letter on hold and one pending social post, the box said "2 letters not
         # decided yet. 1 is ready for you. 1 is on hold", though Home and Approve offered no letter. Contract: only
