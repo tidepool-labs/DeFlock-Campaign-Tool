@@ -162,7 +162,8 @@ class CopyReviewTests(ServerCase):
         self.assertNotIn("Approve and send", page)
         self.http.send("GET", "/")
         self.assertEqual(journal(self.project), before)
-        self.assertEqual(self.post("edit", body="Expired", expected_revision="0", csrf_token="old-start-token")[0], 403)
+        # AGE-3184 P0: a token from before a console restart shows the letter page again (400), nothing recorded
+        self.assertEqual(self.post("edit", body="Expired", expected_revision="0", csrf_token="old-start-token")[0], 400)
         self.assertEqual(journal(self.project), before)
         sig = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
         self.assertEqual(self.post("edit", body="New copy", expected_revision="0")[0], 303)

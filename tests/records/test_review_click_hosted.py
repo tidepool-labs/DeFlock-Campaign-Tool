@@ -86,6 +86,14 @@ class HostedClickTests(home.HostedDecisions):
         for old_words in ('Approve reviewed draft', 'request a new review', 'Drafts placement'):
             self.assertNotIn(old_words, page[2])
         self.assertEqual(self.public('POST', route, None, **fields)[0], 403)
+        # AGE-3184 P0 (G 12-16 14:07): a console restart gives a new form token. The open page's click shows the
+        # letter page again with the typed text and the current token, records nothing, and one more press works.
+        status, _, stale = self.public('POST', route, token, csrf_token='from-before-the-restart', **fields)
+        self.assertEqual(status, 400)
+        self.assertIn('The console was updated while this page was open.', stale)
+        self.assertIn('Edited synthetic letter', stale)
+        self.assertIn(self.server.csrf_token, stale)
+        self.assertEqual(self.lines(), [])
         self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
         self.assertEqual(self.lines(), [])
         fields['body'] = self.row(ident)['body']

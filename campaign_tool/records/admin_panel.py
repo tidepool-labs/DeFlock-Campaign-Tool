@@ -50,6 +50,9 @@ QUEUE_CODES = frozenset({"queue_invalid", "queue_io", "queue_unwritable", "unkno
                          "invalid_draft", "invalid_actor", "source_invalid", "source_conflict", "console_model_missing",
                          "console_model_invalid", "console_model_mismatch"})
 MISSING_CSRF = "The form expired; reload the page and try again."
+# AGE-3184 P0 (G 12-16 13:03/14:07): a console restart gives forms a new token, so a review page opened before it
+# came back as a bare 403 and lost G's typed letter. Origin and sign-in already passed; show the page again, text kept.
+STALE_FORM = "The console was updated while this page was open. Your text is still below; press the button again"
 EMPTY_FIELD = {"approve": "Paste your signature", "reject": "Say why you are turning it down",
                "edit": "The edited text is empty"}
 ACTION_STATUS = {"unknown_id": 404, "invalid_transition": 409, "approval_required": 403,
@@ -1046,11 +1049,33 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._send(status, console_layout.shell(text, "<h1>%s</h1><p>%s</p><p><a href=\"/\">Back to Home</a></p>%s" % (
             esc(text), esc(detail), tech)))
 
-    def _stale(self, ident):
-        """409 for an edit made from an older page: nothing was saved; the submitted text is not echoed."""
+    def _stale(self, ident, kept=None):
+        """409 for an edit made from an older page: nothing was saved. Only a stale-token form (kept) echoes its text,
+        escaped and outside any form, so G can copy it into the newer draft by hand."""
+        copy = "" if kept is None else ("<p>Your text, not saved (copy it into the newer draft if you still want it):"
+                                        "</p><pre>%s</pre>" % esc(kept))
         self._send(409, console_layout.shell("Draft changed", "<h1>Draft changed</h1><p>This draft changed after your "
-                   "page was loaded. Your edit was not saved. Reload the draft and make the edit again.</p>"
+                   "page was loaded. Your edit was not saved. Reload the draft and make the edit again.</p>" + copy +
                    '<p><a href="/review?id=%s">Reload the draft</a></p>' % esc(urllib.parse.quote(ident))))
+
+    def _stale_form(self, ident, fields, typed, choice=None):
+        """A review-page form whose token predates a console restart: the page again with the typed text, unless the
+        draft moved past the revision that page showed (then 409 with the text to copy; never re-based on the newer
+        revision). Nothing is recorded either way. The page is rendered from the same rows read that was checked, so a
+        save by another writer between the check and the page cannot pair the typed text with a newer revision."""
+        rows = None
+        if "expected_revision" in fields:
+            try:
+                rows = {r["id"]: r for r in self.options["source"].queue_rows()}
+            except (OSError, ValueError, KeyError, TypeError, approval_queue.ApprovalQueueError):
+                return self._fail(503, "journal_unavailable")
+            row = rows.get(ident)
+            if row is None:
+                return self._fail(404)
+            if not REVISION.fullmatch(fields["expected_revision"]) or row["revision"] != int(fields["expected_revision"]) \
+                    or row["status"] != "pending":
+                return self._stale(ident, typed[1] if typed else None)
+        return console_review.refuse(self, ident, STALE_FORM, typed, choice, rows=rows)
 
     def _approve_refused(self, code):
         return self._fail(409, code, detail=("Your last edit is still being applied. " if code == "approve_edit_pending"
@@ -1293,6 +1318,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if set(fields) != {"csrf_token", "id", "body", "expected_revision"}:
             return self._fail(400)
         if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):
+            if fields["csrf_token"] and DRAFT_ID.fullmatch(fields["id"]):
+                return self._stale_form(fields["id"], fields, ("body", fields["body"].replace("\r\n", "\n")))
             return self._fail(403)
         ident, body, revision = fields["id"], fields["body"].replace("\r\n", "\n"), fields["expected_revision"]
         if not DRAFT_ID.fullmatch(ident) or not REVISION.fullmatch(revision) or not body.strip() or len(body.encode()) > approval_queue.MAX_BODY:
@@ -1371,6 +1398,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if set(fields) != set(names):
             return self._fail(400)
         if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):
+            if back == "review" and action in ("approve", "reject", "edit") and fields["csrf_token"] \
+                    and DRAFT_ID.fullmatch(fields["id"]):
+                kept = "reason" if action == "reject" else "body"
+                typed = (kept, fields[kept].replace("\r\n", "\n")) if kept in fields else None
+                return self._stale_form(fields["id"], fields, typed, choice)
             return self._fail(403)
         if back not in RETURNS and not (back == "review" and action in ("approve", "reject", "edit")):
             return self._fail(400)
