@@ -286,6 +286,39 @@ class Automation(unittest.TestCase):
         self.assertEqual(ca.problems(model)[2:], ["Not running: %s, %s and %s." % (
             name("records-console.service"), name("deflock-console-hosted.service"), name("deflock-admin-tunnel.service"))])
 
+    # AGE-3184 live census 12-17 13:30: Automation said "1 waiting for you in adding new records: No backup was needed
+    # because nothing new was going to be added." and "344 waiting for you in reading documents: ..." for notes the
+    # update marked as information, not as something for G to do (the update page lists only action items). Fails if
+    # an information note reads as waiting for G or counts as a thing that needs a look, if an action item is lost, or
+    # if a warning step whose only note is information loses its own warning line. Both orders of the notes.
+    def test_information_notes_are_not_waiting_for_you(self):
+        stage = {s["name"]: s for s in self.data["stages"]}
+        stage["adoption"].update(status="warn", error_code="ADOPTION_CODED_GAPS")
+        stage["extract"].update(status="warn", error_code="EXTRACT_NOT_ACCEPTED")
+        self.data["overall_status"] = "warn"
+        notes = [{"stage": "delta", "code": "ADOPTION_CODED_GAPS", "count": 121, "severity": "info"},
+                 {"stage": "adoption", "code": "ADOPTION_CODED_GAPS", "count": 121, "severity": "info"},
+                 {"stage": "adoption", "code": "ADOPT_BACKUP_SKIPPED", "count": 1, "severity": "info"},
+                 {"stage": "extract", "code": "EXTRACT_NOT_ACCEPTED", "count": 2, "severity": "action"},
+                 {"stage": "extract", "code": "EXTRACT_PRESERVE_PENDING", "count": 344, "severity": "info"}]
+        step, plain = ca.runs.step, ca.codes.plain
+        for order in (notes, notes[::-1]):
+            with self.subTest(first=order[0]["code"]):
+                self.data["needs_g"] = order
+                self.put()
+                found = ca.problems(self.model())
+                self.assertIn("2 waiting for you in %s: %s" % (step("extract"), plain("EXTRACT_NOT_ACCEPTED")), found)
+                self.assertIn("In the last update, %s had a warning: %s" % (step("adoption"),
+                                                                            plain("ADOPTION_CODED_GAPS")), found)
+                self.assertEqual([line for line in found if "waiting for you" in line],
+                                 ["2 waiting for you in %s: %s" % (step("extract"), plain("EXTRACT_NOT_ACCEPTED"))])
+                for gone in (plain("ADOPT_BACKUP_SKIPPED"), plain("EXTRACT_PRESERVE_PENDING")):
+                    self.assertFalse([line for line in found if gone in line], gone)
+                page = ca.render(self.model())
+                self.assertIn("%d things need a look" % len(found), visible_text(page))
+                for code in ("ADOPT_BACKUP_SKIPPED (needs G); count=1", "EXTRACT_PRESERVE_PENDING (needs G); count=344"):
+                    self.assertIn(code, page)  # the evidence stays under Technical details
+
     # AGE-3184: the visible page. Fails if a problem the old table listed is dropped from the plain list, a unit name,
     # code or run id shows outside Technical details, the page claims "Everything is working" while saved health
     # warnings could not be read, or there is not exactly one main button pointing at the last update.
