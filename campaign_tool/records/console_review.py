@@ -770,6 +770,9 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         # AGE-4824: a held letter read "Waiting for you." above a "Draft on hold" box, so G could not tell whether to
         # act or wait. The box just below says why; the status line only says it cannot be approved yet.
         status = esc(HELD_STATUS)
+        if console_page_asks.replaced(prior, row):
+            # AGE-3184 census 12-17: a replaced draft never goes out; "Not ready to approve yet" read as "wait".
+            status = esc(console_page_asks.REPLACED)
     if not unsent and row["status"] != "approved":
         status = esc(delivery)
     if unverified:
