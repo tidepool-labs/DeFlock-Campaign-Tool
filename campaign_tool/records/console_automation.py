@@ -106,11 +106,11 @@ def alarms(path):
     count their markers separately without claiming they are unresolved health alarms.
     Only a complete scan can supply rows or a marker count.
     """
-    result = {"state": "unknown", "rows": [], "notify_markers": 0}
+    result = {"state": "unknown", "rows": [], "notify_markers": 0, "seen": []}
     if not path or Path(path).name != "run-report.json":
         return result
     directory = Path(path).parent / "alerts"
-    rows, notify_markers = [], 0
+    rows, notify_markers, seen = [], 0, []
     try:
         if not stat.S_ISDIR(directory.lstat().st_mode):
             return result
@@ -130,9 +130,44 @@ def alarms(path):
                 if entry.name != "health-%s-%s.json" % (data["check"], data["reason_code"]):
                     raise ValueError("mismatched_alert")
                 rows.append((data["check"], data["reason_code"], data["state"]))
+                if isinstance(data.get("last_seen"), str):
+                    seen.append((data["state"], data["last_seen"]))
     except (OSError, ValueError, TypeError):
         return result
-    return {"state": "read", "rows": sorted(rows), "notify_markers": notify_markers}
+    return {"state": "read", "rows": sorted(rows), "notify_markers": notify_markers, "seen": seen}
+
+
+def _systemd_time(value):
+    """A systemd time ("Thu 2026-12-17 14:00:12 PST") as an aware time, or None. Only the console's own zone and UTC
+    are read; any other zone is not guessed."""
+    found = re.search(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) ([A-Z]{2,5})$", value or "")
+    if not found or found.group(2) not in ("UTC", "PST", "PDT"):
+        return None
+    zone = timezone.utc if found.group(2) == "UTC" else runs.ZONE
+    return datetime.strptime(found.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=zone)
+
+
+def _health_found(alarm, runner):
+    """Whether the system health check's "failed" last run only means it found problems (AGE-3184 live 12-17: "System
+    health check failed last time." beside the warning it had found). pipeline-health exits 1 for a warning and 3 for
+    a stop, and systemd calls that a failure; but a crash also exits 1. So it counts only when that same run saved a
+    health alarm of that level: one whose last_seen falls between the run's start and end."""
+    props = jobs._show(runner, "records-health.service", ("LoadState", "Result", "ExecMainStatus",
+                                                         "ExecMainStartTimestamp", "ExecMainExitTimestamp"))
+    level = {"1": "warn", "3": "stop"}.get((props or {}).get("ExecMainStatus", ""))
+    if not props or props.get("Result") != "exit-code" or level is None or alarm["state"] != "read":
+        return False
+    start, end = _systemd_time(props.get("ExecMainStartTimestamp")), _systemd_time(props.get("ExecMainExitTimestamp"))
+    if start is None or end is None:
+        return False
+    for state, stamp in alarm["seen"]:
+        try:
+            when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if state == level and when.tzinfo is not None and start <= when < end + timedelta(seconds=1):
+            return True
+    return False
 
 
 def _service(unit, runner):
@@ -170,8 +205,17 @@ def load(path=None, *, units=None, runner=jobs.system_runner, now=None):
         if row["state"] == "ok" and row["active"] != "active":
             row.update(state="unknown", detail="last service succeeded but the trigger is not active")
     current = report(path, now)
+    alarm = alarms(path)
+    settle_health(timers, alarm, runner)
     return {"now": now.isoformat(), "report": current, "archived": _archived(path, current["data"], now),
-            "alarms": alarms(path), "timers": timers, "services": [_service(unit, runner) for unit in SERVICES]}
+            "alarms": alarm, "timers": timers, "services": [_service(unit, runner) for unit in SERVICES]}
+
+
+def settle_health(timers, alarm, runner):
+    """A "failed" System health check whose own run saved the warning (or stop) it exited for reads "found"."""
+    for row in timers:
+        if row["unit"] == "records-health.timer" and row["state"] == "failed" and _health_found(alarm, runner):
+            row.update(state="found", detail="the check ran; its exit code reports the health alarms it saved")
 
 
 def _table(caption, headers, rows):
@@ -242,7 +286,7 @@ def problems(model):
         out.append("No update has finished in the last %d hours." % STALE_HOURS)
     missing = [jobs.name(r["unit"]) for r in model["timers"] if r["state"] == "not_installed"]
     missing += [jobs.name(r["unit"]) for r in model["services"] if r["state"] == "NOT INSTALLED"]
-    out += _grouped(model["timers"], lambda r: r["state"] if r["state"] not in ("ok", "not_installed") else None,
+    out += _grouped(model["timers"], lambda r: r["state"] if r["state"] not in ("ok", "not_installed", "found") else None,
                     lambda r: "%s %s." % (jobs.name(r["unit"]), TIMER_PROBLEM[r["state"]]), TIMER_GROUP)
     out += _grouped(model["services"], _service_kind, _service_problem, SERVICE_GROUP)
     if missing:

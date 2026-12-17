@@ -43,7 +43,8 @@ DEFAULT_WORKFLOWS = ("check", "camera-source-review", "production")
 REPO_SLUG = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 MAX_TOKEN = 4096
 SHOWN = {"ok": "ok", "failed": "FAILED", "skipped": "SKIPPED (not a pass)", "disabled": "DISABLED",
-         "never": "installed, never run", "not_installed": "NOT INSTALLED", "unknown": "UNKNOWN (not a pass)"}
+         "never": "installed, never run", "not_installed": "NOT INSTALLED", "unknown": "UNKNOWN (not a pass)",
+         "found": "ran; found problems (see the saved health alarms)"}
 # Plain words (AGE-3184), shared with /automation: a plain name per unit, a state in words, a time as G reads it.
 NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update job",
          "records-arrival.path": "New mail trigger", "records-analysis.timer": "Document analysis",
@@ -58,7 +59,7 @@ NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update
          "deflock-console-health.timer": "Online console health check"}
 JOB_STATE = {"ok": "Worked last time", "failed": "Failed last time", "skipped": "Skipped last time",
              "disabled": "Turned off", "never": "Has not run yet", "not_installed": "Not set up",
-             "unknown": "Not confirmed"}
+             "unknown": "Not confirmed", "found": "Worked last time and found something to look at"}
 SYSTEMD_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})")
 PURPOSE = "Each job that runs on its own, and how it went last time. Nothing here starts or stops a job."
 STYLE = """
@@ -257,14 +258,18 @@ def _check_line(row):
         esc(console_layout.words(row["workflow"])), esc(state), "<br><span>%s</span>" % esc(stamp) if stamp else "")
 
 
-def render(units, runner=system_runner, github=None):
+def render(units, runner=system_runner, github=None, run_report_path=None):
     rows = [inspect(unit, runner) for unit in units]
+    if run_report_path:  # the same health alarms /automation reads (imported here: that module imports this one)
+        from . import console_automation
+        console_automation.settle_health(rows, console_automation.alarms(run_report_path), runner)
     github = github or {"state": "not_configured", "rows": [], "reason": "not configured"}
     # AGE-3184 live census 12-15: six of the eight lines that needed a look read "... · Not set up", one line each.
     # Two or more jobs that are not set up share one line and count as one thing to look at; one keeps its own line.
+    # A health check that found a problem worked; the problem itself is on Automation.
     missing = [row for row in rows if row["state"] == "not_installed"]
     grouped = len(missing) > 1
-    problems = sum(row["state"] != "ok" for row in rows) - (len(missing) - 1 if grouped else 0) + (
+    problems = sum(row["state"] not in ("ok", "found") for row in rows) - (len(missing) - 1 if grouped else 0) + (
         sum(row["state"] != "ok" for row in github["rows"]) if github["state"] == "ok" else github["state"] != "not_configured")
     if not units:
         title = "The job list could not be found"
@@ -274,12 +279,13 @@ def render(units, runner=system_runner, github=None):
         title = "%d thing%s need%s a look" % (problems, "" if problems == 1 else "s", "s" if problems == 1 else "")
     body = ["<h1>Jobs</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE),
             '<section class="task"><h2>%s</h2>%s</section>' % (esc(title), "<p>Jobs that need a look are listed first.</p>"
-                                                                if any(row["state"] != "ok" for row in rows) else "")]
+                                                                if any(row["state"] not in ("ok", "found") for row in rows)
+                                                                else "")]
     if units:
-        ordered = sorted(rows, key=lambda row: (row["state"] == "ok", name(row["unit"])))  # problems first
+        ordered = sorted(rows, key=lambda row: (row["state"] in ("ok", "found"), name(row["unit"])))  # problems first
         lines = [job_line(row) for row in ordered if not (grouped and row["state"] == "not_installed")]
         if grouped:  # after the other problems, before the jobs that worked
-            lines.insert(sum(row["state"] not in ("ok", "not_installed") for row in rows),
+            lines.insert(sum(row["state"] not in ("ok", "not_installed", "found") for row in rows),
                          "<li><strong>Not set up</strong> · %s</li>" % esc(listed(sorted(name(r["unit"]) for r in missing))))
         body.append('<ul class="jobs">%s</ul>' % "".join(lines))
     body.append("<h2>Website and code checks</h2>")
@@ -334,5 +340,5 @@ def serve(handler):
     options = handler.server.options
     runner = hooks.get("runner") or (system_runner if options.get("system", True) else _disabled)
     github = github_runs(hooks.get("environ"), hooks.get("github_fetch", default_fetch))
-    handler._send(200, render(discover(extra=options.get("timers", ())), runner, github))
+    handler._send(200, render(discover(extra=options.get("timers", ())), runner, github, options.get("run_report_path")))
     return True
