@@ -241,6 +241,11 @@ class Filing(drafted.Base):
         self.assertEqual(row["answer_arrived"]["state"], "arrived_unrecorded")
         request, = result["requests"]
         self.assertCountEqual([e["type"] for e in request["events"]], ["sent", "draft", "received"])
+        # AGE-3184 census of main 12-16: the draft that went out is dated the day it was written, so its row never
+        # reads as a second send ("Draft sent" two days before "We sent the request").
+        draft, = [e for e in request["events"] if e["type"] == "draft"]
+        self.assertEqual(draft["draft_status"], "sent")
+        self.assertRegex(board.event_words(draft), r"^Draft written, then sent(: |$)")
         # A missing request is not a match to a row whose optional ledger ID is also None.
         no_ref = copy.deepcopy(after["mail_filing"])
         for entry in no_ref["inbound"]:

@@ -807,7 +807,9 @@ EVENT_WORDS = {"sent": "Request sent", "acknowledged": "They confirmed they got 
                "closed": "Closed", "received": "Something arrived from them", "draft": "Draft",
                "hand note": "Note", "clarification requested": "They asked us to clarify"}
 DRAFT_STATES = {"pending": "not decided at the last update", "approved": "approved", "rejected": "turned down",
-                "sent": "sent"}
+                # AGE-3184 census of main 12-16: a sent draft's row is dated the day it was written, so "Draft sent"
+                # on Dec 12 sat two days before "We sent the request" on Dec 14. The row says what that day was.
+                "sent": "written, then sent"}
 MARK_WORDS = {"statutory_date_passed": "The legal deadline passed on %s.",
               "promised_date_passed": "The date they promised, %s, has passed."}
 
