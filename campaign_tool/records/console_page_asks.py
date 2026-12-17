@@ -462,7 +462,8 @@ def serve(handler):
         # AGE-3184 live census 12-15 14:15: 17 of 21 lines then ended " · Not fully checked yet". The offices with
         # their own unchecked files or messages are listed under one heading that says it once; the rest follow
         # under "Other offices". Each office's page lists each reason.
-        if data["healthy"] is not True or not ledger.fresh(data["synced"]):
+        fresh = data["healthy"] is True and ledger.fresh(data["synced"])
+        if not fresh:
             out.append('<p class="diag">The last mail check did not finish or is too old, so any office below may be '
                        'missing messages.</p>')
         offices = sorted(((k, dict(a, name=names.get(k) or a["name"])) for k, a in data["agencies"].items()),
@@ -470,8 +471,11 @@ def serve(handler):
         unchecked = [(k, a) for k, a in offices if a["gaps"]]
         others = [(k, a) for k, a in offices if not a["gaps"]]
         # AGE-3184 census 12-16: "Not fully checked yet: 17" did not say 17 of what. The count comes first, with its
-        # noun: "17 offices not fully checked yet", "4 other offices".
-        for heading, group in (("%d %s not fully checked yet", unchecked), ("%d other %s", others)):
+        # noun: "17 offices not fully checked yet". AGE-3184 census 12-17: the rest read "4 other offices", which
+        # did not say what they were; after a fresh, finished mail check they are "4 offices fully checked". After
+        # an old or unfinished check (the line above says any office may be missing messages) they stay "other".
+        rest = "%d %s fully checked" if fresh else "%d other %s"
+        for heading, group in (("%d %s not fully checked yet", unchecked), (rest, others)):
             if not group:
                 continue
             if unchecked:  # with no unchecked office there is one plain list and no heading
