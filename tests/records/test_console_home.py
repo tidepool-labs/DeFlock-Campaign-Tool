@@ -470,6 +470,100 @@ class Home(unittest.TestCase):
             row = next(r for r in rows if r["kind"] == kind)
             self.assertEqual((row["kind_group"], row["link"]), (group, "/review?id=" + kind))
 
+    def test_approved_letters_in_drafts_are_named_once_as_their_pages_say(self):
+        """AGE-3184 census 12-17: three approved letters sat in G's Drafts folder, each page said "Approved, not sent. A
+        copy went to your Drafts folder.", and Home said only "Nothing needs your decision"."""
+        from campaign_tool.records import console_review as review, mail_drafts as md
+
+        model = self.model()
+        base = dict(model["queue"]["rows"][0], kind="reply-extension", status="approved", revision=2)
+
+        class Source:
+            def __init__(self, results=(), placements=(), error=None):
+                self.results, self.placements, self.error = list(results), list(placements), error
+
+            def send_results(self):
+                return self.results
+
+            def mail_drafts(self):
+                if self.error:
+                    raise self.error
+                return self.placements
+
+        def place(state="placed", revision=2, **extra):
+            return {"queue_id": "approved", "revision": revision, "state": state, "at": "2026-11-04T20:00:00Z", **extra}
+
+        sent = {"at": "2026-11-04T21:00:00Z"}
+        cases = [  # (row changes, send results, copies in Drafts, listed on Home)
+            ({}, [], [place()], True),
+            ({}, [], [place("found_existing")], True),
+            ({}, [], [place(revision=1)], False),  # only an older text's copy: this one is not in Drafts
+            ({}, [], [place(sent_from_mail=sent)], False),
+            ({}, [], [place("failed", code="mailbox_unavailable")], False),
+            ({}, [], [], False),
+            ({}, [{"queue_id": "approved", "revision": 2, "state": "attempt"}], [place()], False),
+            ({}, [{"queue_id": "approved", "revision": 1, "state": "sent"}], [place()], False),
+            ({"status": "pending"}, [], [place()], False),
+            ({"approval_unverified": "anchor"}, [], [place()], False),
+            ({"kind": "next-site-update"}, [], [place()], False),
+            ({"kind": "message_link"}, [], [place()], False),
+        ]
+        switches = {"can_send": False, "reason": "not_configured"}
+        for changes, results, placements, listed in cases:
+            with self.subTest(changes=changes, results=results, placements=placements):
+                row = base | {"id": "approved"} | changes
+                model["queue"]["rows"] = [row]
+                source = Source(results, placements)
+                state = home.in_drafts_model(model, source)
+                self.assertEqual([r["id"] for r in state["rows"]], ["approved"] if listed else [])
+                # The letter's own page says it waits in Drafts exactly when Home lists it (a message link's page has
+                # its own status line, LINK_STATUS).
+                if row["status"] == "approved" and not row.get("approval_unverified") and row["kind"] != "message_link":
+                    unsent, delivery = review.delivery_context(source, row)
+                    status = review.approval_status(None, row, switches, source, None if unsent else delivery)
+                    self.assertEqual(status.startswith("Approved, not sent. A copy went to your Drafts folder."), listed)
+                page = home.render_home(dict(model, in_drafts=state), "")
+                self.assertEqual('id="to-send"' in page, listed)
+        model["queue"]["rows"] = [base | {"id": "approved"}, base | {"id": "second", "agency_id": "beta-pd"}]
+        # One letter in Drafts beside one already sent from mail, in both orders: only the one in Drafts is listed.
+        for order in (1, -1):
+            mixed = Source([], [place(), place(sent_from_mail=sent) | {"queue_id": "second"}][::order])
+            self.assertEqual([r["id"] for r in home.in_drafts_model(dict(model, queue=dict(
+                model["queue"], rows=model["queue"]["rows"][::order])), mixed)["rows"]], ["approved"])
+        source = Source([], [place(), place() | {"queue_id": "second"}])
+        model["in_drafts"] = home.in_drafts_model(model, source)
+        model["public"]["lines"] = model["packets"]["rows"] = []
+        page = home.render_home(model, "")
+        section = re.search(r'<section id="to-send">.*?</section>', page, re.S)[0]
+        self.assertEqual(visible_text(section).split(), (
+            "Check your Drafts folder We put 2 approved letters in your Drafts folder and have not seen them sent. "
+            "Send each one that is still there from your email. ALPHA-PD Beta pd").split())
+        self.assertEqual(re.findall(r'href="([^"]+)"', section), ["/review?id=approved", "/review?id=second"])
+        self.assertLess(page.index('id="to-send"'), page.index('id="decide"'))
+        self.assertEqual(banned_words(section), [])
+        # A letter to send is something to do: never "Nothing needs you" beside it.
+        self.assertIn("<p>Nothing to approve.</p>", page)
+        self.assertNotIn("All caught up", page)
+        # #2576 RETURN: G may have sent it from his mail app since the last mail check, and with no readable mail history
+        # sent_from_mail (the real producer) leaves the copy unmarked. The letter is still named, but the words never
+        # say it is in Drafts now, nor tell G to send it without looking: only one still there is sent.
+        model["queue"]["rows"] = model["queue"]["rows"][:1]
+        unseen = md.sent_from_mail(self.project, [place(message_id="<synthetic@example.test>")])
+        self.assertNotIn("sent_from_mail", unseen[0])
+        model["in_drafts"] = home.in_drafts_model(model, Source([], unseen))
+        shown = visible_text(home.render_home(model, ""))
+        self.assertIn("We put 1 approved letter in your Drafts folder and have not seen it sent. If it is still there, "
+                      "send it from your email.", shown)
+        for claim in ("is in your Drafts", "are in your Drafts", "Drafts folder. Send", "Ready to send"):
+            self.assertNotIn(claim, shown)
+        # Copies that cannot be read: say so, never "nothing to send".
+        model["in_drafts"] = home.in_drafts_model(model, Source(error=md.MailDraftError("mail_drafts_invalid")))
+        self.assertEqual(model["in_drafts"]["state"], "unavailable")
+        self.assertIn("We cannot tell which approved letters we put in your Drafts folder.", home.render_home(model, ""))
+        # When the console can send, Home's send cards cover these letters: nothing is read twice.
+        model["sends"] = {"state": "ok", "rows": [], "configured": True}
+        self.assertEqual(home.in_drafts_model(model, Source(error=md.MailDraftError("unused"))), {"state": "ok", "rows": []})
+
     def test_pending_exact_keys_readonly_and_legacy_status(self):
         path = self.project / pp.JOURNAL
         before = path.read_bytes()
