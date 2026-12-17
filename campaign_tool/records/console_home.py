@@ -495,8 +495,10 @@ def render_progress(model, today):
             events = _latest_words(row["all_events"], today) or "Nothing recorded yet"
             # No next date is simply not said: "Next: not known" on every line told G nothing (AGE-3184).
             expected = " Next: %s, %s." % (_when(row["next"][0], today), row["next"][1]) if row["next"] else ""
-            out.append('<p><strong>%s</strong>. %s.%s <a href="/agency?agency=%s">Full timeline</a></p>' % (
-                esc(row["agency"]), esc(events), esc(expected), esc(urllib.parse.quote(row["key"], safe=""))))
+            # The office's name is the link to its page: "Full timeline" after every line said the same two words 20
+            # times on Home (AGE-3184 census 12-16, a throwaway copy of the live data) and was the smallest thing to tap.
+            out.append('<p><a href="/agency?agency=%s"><strong>%s</strong></a>. %s.%s</p>' % (
+                esc(urllib.parse.quote(row["key"], safe="")), esc(row["agency"]), esc(events), esc(expected)))
         if not rows:
             out.append('<p>No agency events recorded.</p>')
     out.append('</section><section id="next"><h2>Next steps</h2>')
