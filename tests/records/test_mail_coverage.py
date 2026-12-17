@@ -84,7 +84,9 @@ class Check(TestCase):
         self.assertEqual(fresh["state"], "ok")
         stale = mc.check(inv, received, events, NOW)
         self.assertEqual(stale["reason_code"], "agency_mail_old_snapshot")
-        self.assertIn("Mail checked Nov 4, 2026 at 1:30 PM, over an hour ago.", mc.banner(stale))
+        self.assertIn("The copy of the mail check shown here is from Nov 4, 2026 at 1:30 PM, over an hour old.",
+                      mc.banner(stale))
+        self.assertNotIn("Mail checked", mc.banner(stale))
         self.assertIn("Mail checked Nov 4, 2026 at 1:30 PM.", mc.banner(fresh))
         self.assertIn("hour old", mc.status(stale))
         inv["synced_at"] = NOW.isoformat()
@@ -125,8 +127,8 @@ class Check(TestCase):
                  "Every email from an agency is on What happened. In the last day, 2 emails reached What happened "
                  "more than an hour after they came in."),
                 (dict(unhandled=0, overdue=0, stale=True, synced_at=START.isoformat(), state="warn"),
-                 "Every email from an agency is on What happened. Mail checked Nov 4, 2026 at 1:30 PM, "
-                 "over an hour ago."),
+                 "Every email from an agency is on What happened. The copy of the mail check shown here is from "
+                 "Nov 4, 2026 at 1:30 PM, over an hour old."),
                 (dict(mc.unavailable()), "We could not check whether every email from an agency is on What happened.")):
             result = dict(base, **fields)
             with self.subTest(said=said):
@@ -296,6 +298,32 @@ class Sealed(panel.Panel):
     def test_absent_after_activation_is_a_stop(self):
         self.make_export(mutate=lambda dest: self.write(dest, absent=True))
         self.assertEqual(mc.assess(self.live, panel.RUN, NOW, export_root=self.root), mc.unavailable())
+
+    def test_old_pinned_copy_says_its_age_not_when_mail_was_last_checked(self):
+        # RETURN #2590: a pinned export can hold a mail check over an hour old even when a newer check has already
+        # succeeded. The pages read that copy; they say the copy is old and never claim when mail was last checked.
+        def old(dest):
+            self.write(dest, filed=True)
+            model = dest / ce.MODEL_DIR / mc.MODEL
+            model.write_text(json.dumps(dict(json.loads(model.read_bytes()),
+                                             synced_at=(NOW - timedelta(hours=2)).isoformat())))
+
+        self.make_export(mutate=old)
+        got = mc.assess(self.live, panel.RUN, NOW, export_root=self.root)
+        self.assertEqual((got["reason_code"], got["stale"], got["unhandled"]), ("agency_mail_old_snapshot", True, 0))
+        target = self.tmp / "runtime" / "target"
+        target.mkdir(parents=True)
+        self.up(run_report_path=str(target / "run-report.json"), as_of="2026-11-12")
+        with mock.patch("campaign_tool.records.console_oversight.datetime", wraps=type(NOW)) as clock:
+            clock.now.return_value = NOW
+            body = self.get("/health")
+        from tests.records.test_console_copy import visible_text
+        shown = visible_text(body)
+        self.assertIn("The copy of the mail check shown here is from", shown)  # the mail line at the top
+        self.assertIn(page.SAYS["agency_mail_old_snapshot"], shown)  # the Agency mail row
+        for claim in ("Mail checked", "Mail was last checked", "last checked"):
+            self.assertNotIn(claim, shown)
+        # the nearest allowed result (a fresh copy still says "Mail checked <time>.") is in Check above
 
     def test_disabled_after_activation_is_a_stop(self):
         self.make_export(mutate=lambda dest: self.write(dest, disabled=True))

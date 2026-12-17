@@ -301,7 +301,19 @@ SAYS = {
     "checks_unreadable": "We could not read the system checks.",
 }
 NAMES.update(backup="Backups", system_checks="System checks", agency_mail="Agency mail")
-SAYS.update({k: v for k, v in REASONS.items() if k.startswith("agency_mail_")})
+# AGE-3184 live 12-17: the Agency mail row copied the engine's reasons ("Mail filed in the last day took at least an
+# hour to reach intake.", "... exported inbox check ...", "... off the timeline ..."). The same facts in the words the
+# mail line at the top of the page uses (mail_coverage.words): emails, What happened, mail checked.
+SAYS.update({
+    "agency_mail_late_intake": "In the last day, at least one email reached What happened more than an hour after it "
+                               "came in.",
+    "agency_mail_old_snapshot": "The copy of the mail check shown here is over an hour old, so newer emails may not "
+                                "show yet.",  # RETURN #2590: the copy's age, not when the mailbox was last checked
+    "agency_mail_overdue": "At least one email from an agency came in over an hour ago and is not on What happened yet.",
+    "agency_mail_waiting": "At least one new email from an agency is not on What happened yet.",
+    "agency_mail_filed": "Every email from an agency is on What happened.",  # = mail_coverage.words(), same page
+    "agency_mail_unavailable": "We could not check whether every email from an agency is on What happened.",
+})
 # Backup warnings are read apart from the engine's checks but count in the summary and the list of problems, so the
 # page never says everything is fine while a backup warning is open or cannot be read (AGE-3184 #2304 review).
 OFF = health.NOT_CONFIGURED | {"backup_alerts_not_configured"}
