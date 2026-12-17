@@ -171,14 +171,20 @@ class DraftHistory(unittest.TestCase):
         # reference, version number or time zone code, and its one button lists the drafts not decided yet.
         # Bug caught: the old table printed "pending", "message_link", "req-0", "Revision" and "PST" to G.
         rows = synthetic()
-        pending = sum(r["status"] == "pending" and r["kind"] != drafts.draft_templates.MESSAGE_LINK for r in rows)
+        # #2568 review: a pending draft that is not a letter (here a suggested follow-up) is never counted as a letter;
+        # no letter here passes the letter check, so every pending letter is on hold, as Home says.
+        pending = sum(r["status"] == "pending" and r["kind"] in ask_gate.MAIL for r in rows)
+        others = sum(r["status"] == "pending" and r["kind"] not in ask_gate.MAIL | {drafts.draft_templates.MESSAGE_LINK}
+                     for r in rows)
+        self.assertEqual((pending, others), (3, 1))
         for path in ("/drafts", "/drafts?state=pending", "/drafts?kind=message_link", "/drafts?agency=beta-sheriff&state=sent"):
             with self.subTest(path=path):
                 status, page = get(Source(rows), path)
                 self.assertEqual((status, banned_words(page)), (200, []))
                 self.assertNotIn("req-", visible_text(page))
                 self.assertNotIn("PST", visible_text(page))
-                self.assertIn("<h2>%d letters not decided yet</h2>" % pending, page)
+                self.assertIn("<h2>%d letters on hold</h2><p>None is ready to approve yet. Open one to see why. Also 1 "
+                              "other draft not decided yet.</p>" % pending, page)
                 self.assertEqual(page.count('class="task-primary"'), 0 if path == "/drafts?state=pending" else 1)
         self.assertIn('<a class="task-primary" href="/drafts?state=pending">Show the ones not decided</a>', get(Source(rows))[1])
         sent_beta = sum(r["status"] == "sent" and r["agency_id"] == "beta-sheriff" for r in rows)
@@ -265,6 +271,48 @@ class DraftHistory(unittest.TestCase):
                 approvals = [r for r in rows if console_page_approve._awaiting(r) and r["id"] in state["ready_mail"]]
                 note = console_page_approve.held_note(rows, approvals, state["held_mail"])
                 self.assertEqual(re.search(r"(\d+) drafts?\b", note).group(1), str(held))
+
+    def test_a_draft_that_is_not_a_letter_never_counts_as_a_letter(self):
+        # #2568 review at 7f738858: with one letter on hold and one pending social post, the box said "2 letters not
+        # decided yet. 1 is ready for you. 1 is on hold", though Home and Approve offered no letter. Contract: only
+        # letters the letter check offers (ready_mail, what Approve opens) count as ready; a social post, site update,
+        # follow-up check or review copy is "other draft", never a letter, never ready, never on hold. Fails if the
+        # box's ready count differs from the letters Approve opens, or Home's on-hold count differs from the box's.
+        link = drafts.draft_templates.MESSAGE_LINK
+        letter = next(r for r in synthetic() if r["kind"] == "correspondence-draft")
+
+        def make(n, kind, base):
+            return [dict(letter, id="%064x" % (base + k), kind=kind, status="pending") for k in range(n)]
+
+        for other in drafts.draft_templates.NEXT_STEP_KINDS + drafts.draft_templates.REVIEW_COPY_KINDS:
+            cases = (  # rows, ids the letter check offers, letters ready, letters on hold, box
+                (make(1, letter["kind"], 900) + make(1, other, 960), set(), 0, 1,
+                 "<h2>1 letter on hold</h2><p>None is ready to approve yet. Open one to see why. Also 1 other draft "
+                 "not decided yet.</p>"),
+                (make(2, letter["kind"], 900) + make(1, other, 960), {"%064x" % 900}, 1, 1,
+                 "<h2>2 letters not decided yet</h2><p>1 is ready for you. 1 is on hold. Open each one to read it "
+                 "and decide. Also 1 other draft not decided yet.</p>"),
+                (make(1, letter["kind"], 900) + make(2, link, 950) + make(2, other, 960), {"%064x" % 900}, 1, 0,
+                 "<h2>1 letter not decided yet</h2><p>Open each one to read it and decide. Also 2 messages to match "
+                 "to a request and 2 other drafts not decided yet.</p>"),
+                (make(1, link, 950) + make(1, other, 960), set(), 0, 0,
+                 "<h2>1 message to match to a request</h2><p>Open each one to read it and decide. Also 1 other draft "
+                 "not decided yet.</p>"),
+                (make(2, other, 960), set(), 0, 0,
+                 "<h2>2 drafts not decided yet</h2><p>Open each one to read it and decide.</p>"),
+            )
+            for rows, ready, ready_n, held, box in cases:
+                with self.subTest(kind=other, box=box[:40]), mock.patch.object(
+                        ask_gate, "eligible", side_effect=lambda _data, row, ready=ready: row["id"] in ready):
+                    page = get(Source(rows))[1]
+                    self.assertIn('<section class="task">%s<a class="task-primary" href="/drafts?state=pending">' % box,
+                                  page)
+                    self.assertEqual(banned_words(page), [])
+                    state = console_oversight._load_queue("unused", Source(rows))
+                    self.assertEqual(len(console_oversight.approvable_ids({"queue": state})), ready_n)
+                    approvals = [r for r in rows if console_page_approve._awaiting(r) and r["id"] in state["ready_mail"]]
+                    note = console_page_approve.held_note(rows, approvals, state["held_mail"])
+                    self.assertEqual(int(re.search(r"(\d+) drafts?\b", note).group(1)) if note else 0, held)
 
     def test_filters_intersect_and_unknown_or_duplicate_values_are_refused(self):
         # Contract: one each of state/agency/kind, intersecting; anything else is a 400, not an empty list.

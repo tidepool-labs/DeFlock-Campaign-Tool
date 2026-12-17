@@ -72,8 +72,10 @@ def _project(queue, year=None):
     # Pending letters as Home sorts them (console_page_approve.held_note): one waiting for G's decision is on hold
     # when the letter check does not offer it (mail_context's held_mail, Home's "On hold" list), else ready. A letter
     # G already approved here, not yet used by a records update, is "saved": neither (live 12-14: two were counted
-    # on hold).
-    held = queue.get("held_mail") or {}
+    # on hold). Ready is the letter check's own list (ready_mail, the letters Home and Approve offer); every other
+    # letter waiting for G is on hold, as Home's held_note counts it. Any other kind (a social post, a site update,
+    # a message to match) gets no wait: it is not a letter (#2568 review: a pending social post was counted ready).
+    ready = queue.get("ready_mail") or ()
     if not isinstance(rows, list):
         raise TypeError("queue rows")
     out = []
@@ -89,7 +91,7 @@ def _project(queue, year=None):
                     "agency": agency, "name": name or unmatched or console_layout.words(agency) or "Agency not known",
                     "request": row["request_id"], "revision": row["revision"],
                     "created": made, "changed": changed, "changed_at": changed_at,
-                    "wait": "held" if _awaiting(row) and row["id"] in held else
+                    "wait": ("ready" if row["id"] in ready else "held") if _awaiting(row) else
                             "saved" if row["status"] == "pending" and row["kind"] in MAIL_KINDS and not _awaiting(row)
                             else None})
     return sorted(out, key=lambda r: (r["changed_at"] is None, -(r["changed_at"] or 0), r["id"]))
@@ -162,13 +164,14 @@ def _task(rows, found):
     if not pending:
         return '<section class="task"><h2>Every draft is decided</h2><p>Nothing here waits for you.</p></section>'
     messages = sum(r["kind"] == draft_templates.MESSAGE_LINK for r in pending)
-    letters = len(pending) - messages
+    letters = sum(r["wait"] is not None for r in pending)  # letters only: _project gives every pending letter a wait
+    others = len(pending) - messages - letters  # a social post, site update or other draft that is not a letter
     held = sum(r["wait"] == "held" for r in pending)
-    ready = letters - held - sum(r["wait"] == "saved" for r in pending)
+    ready = sum(r["wait"] == "ready" for r in pending)
     to_match = _count(messages, "message to match to a request", "messages to match to a request")
     line = "Open each one to read it and decide."
     if not letters:
-        head = to_match
+        head = to_match if messages else _count(others, "draft", "drafts") + " not decided yet"
     elif held and not ready:
         head = _count(letters, "letter", "letters") + (" on hold" if held == letters else " not decided yet")
         line = ("" if held == letters else _are(held) + " on hold. ") + "None is ready to approve yet. Open one to see why."
@@ -176,7 +179,10 @@ def _task(rows, found):
         head = _count(letters, "letter", "letters") + " not decided yet"
         if held:
             line = "%s ready for you. %s on hold. %s" % (_are(ready), _are(held), line)
-    also = " Also %s." % to_match if letters and messages else ""
+    also = [to_match] if letters and messages else []
+    if others and (letters or messages):
+        also.append(_count(others, "other draft", "other drafts") + " not decided yet")
+    also = " Also %s." % " and ".join(also) if also else ""
     button = ("" if found == {"state": "pending"} else
               '<a class="task-primary" href="%s">Show the ones not decided</a>' % _link(state="pending"))
     return '<section class="task"><h2>%s</h2><p>%s%s</p>%s</section>' % (esc(head), esc(line), esc(also), button)
