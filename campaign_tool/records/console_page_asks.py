@@ -163,6 +163,23 @@ def _newest(items, many):
         len(items) - SHOWN, many, "".join(items[SHOWN:]))
 
 
+STILL_TO_CHECK = re.compile(r"Messages still to check for this office · (\d+)")
+UNREAD_NUMBERS = re.compile(r".+ · ambiguous numbering")
+
+
+def gap_words(gap):
+    """A history problem as G reads it. AGE-3184 census 12-17: Home, Approve and the letter page read "Messages still to
+    check for this office · 4" (a label with a count) and a letter with unclear numbering read "<mail code> · ambiguous
+    numbering". Display only: the ledger and the letter check keep their own text."""
+    match = STILL_TO_CHECK.fullmatch(gap) if isinstance(gap, str) else None
+    if match:
+        count = int(match[1])
+        return "%d message%s from this office still to check." % (count, "" if count == 1 else "s")
+    if isinstance(gap, str) and UNREAD_NUMBERS.fullmatch(gap):
+        return "We could not read how the items are numbered in one of our letters to this office."
+    return gap
+
+
 def panel(data, key, jump=True, said="", name=None):
     """The office's history. ``jump`` adds the link down to its messages; the letter's page has that link on the
     letter itself, so it passes False and the link is offered once (AGE-3184 live census 12-15). ``said`` is the
@@ -174,7 +191,7 @@ def panel(data, key, jump=True, said="", name=None):
            '<a href="/asks">All agencies</a><h2>%s</h2>' % esc(name or agency["name"]),
            '<small>%s</small>' % esc(_checked(data["synced"]))]
     for gap in ledger.gaps(data, key):
-        line = '<p class="diag">%s</p>' % esc(gap)
+        line = '<p class="diag">%s</p>' % esc(gap_words(gap))
         if line not in said:  # AGE-3184 live 12-15: "Some files still need to be checked." twice on a held letter
             out.append(line)
     vendors = data.get("strategy", {}).get("vendors", {}).get(key)
@@ -301,7 +318,7 @@ def why_held(data, row):
     if result["verdict"] == "HOLD" and "agency" not in result:
         return hold_reason(data, row)[1]
     if result["gaps"]:
-        return result["gaps"][0]
+        return gap_words(result["gaps"][0])
     if result["verdict"] == "FIX":
         return "The letter needs changes. Open it to see what to fix."
     return "The letter check has not cleared it yet. Open it to see why."
@@ -341,7 +358,7 @@ def assessment(data, row, why=False):
     if replaced(data, row) and result["verdict"] == "HOLD":
         # A replaced draft: the status line above says it once (console_review); this box only names the case. Its
         # other reasons and items do not apply to a letter that will not go out; they stay in the closed details box.
-        others = "".join('<p class="diag">%s</p>' % esc(gap) for gap in gaps
+        others = "".join('<p class="diag">%s</p>' % esc(gap_words(gap)) for gap in gaps
                          if gap not in ask_gate._superseded(data, row))
         return ('<section class="asks ask-gate"><h2>Replaced by a later letter</h2>'
                 '<details class="ask-report tech"><summary>Review details</summary><p>Draft check · %s</p>%s'
@@ -352,7 +369,7 @@ def assessment(data, row, why=False):
     if result["verdict"] == "FIX":
         out.append("<p>Check the items below. Save any changes for a new review.</p>")
     for gap in gaps:
-        out.append('<p class="diag">%s</p>' % esc(gap))
+        out.append('<p class="diag">%s</p>' % esc(gap_words(gap)))
     contact = result.get("first_contact")
     if contact:
         # AGE-3184 live census 12-15: a first letter's page said "First contact. No earlier messages appear for this

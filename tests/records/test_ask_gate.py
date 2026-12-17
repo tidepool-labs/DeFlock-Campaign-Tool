@@ -1707,6 +1707,26 @@ class CurrentSource(Apply):
         self.assertTrue(set(re.findall(r'<p class="diag">([^<]*)</p>', office)) & set(shown))
         self.assertEqual(self.lines(), [])
 
+    def test_messages_still_to_check_reads_as_a_sentence(self):
+        # AGE-3184 census of main 12-17: Home, Approve and the letter page read "Messages still to check for this
+        # office · 4", a label with a count. Contract: every served page says "N message(s) from this office still to
+        # check." and never the label; the ledger's own text is unchanged (display only).
+        source = self.source
+        source.receipts.append(dict(source.receipts[-1], uid=12, sha256="e" * 64))  # a message not yet sorted
+        source.sync["messages"] += 1
+        source.sync["folders"][1]["messages"] += 1
+        source.save()
+        self._refresh()
+        said = "1 message from this office still to check."
+        for path in ("/review?id=" + self.pending_id, "/asks?agency=city", "/approve"):
+            page = self.get(path)
+            self.assertNotIn("Messages still to check", page, path)
+            self.assertNotIn("· 1</p>", page, path)
+            self.assertIn(said, page, path)
+            if path != "/approve":
+                self.assertIn('<p class="diag">%s</p>' % said, page)
+        self.assertEqual(self.lines(), [])
+
     def test_a_held_letter_says_not_ready_once(self):
         # AGE-3184 census of main 12-17: a held letter read "Not ready to approve yet. The reason is just below." and
         # right under it a box headed "Draft on hold": the same news twice, plus a line pointing at the next line.
@@ -1883,3 +1903,19 @@ class ItemWords(unittest.TestCase):
         for office in ({"asks": [{"id": "q"}], "messages": []}, None):
             self.assertIn("<h3>First letter to this office</h3><p>No earlier messages appear for this office.</p>",
                           self.contact_card(office))
+
+
+class GapWords(unittest.TestCase):
+    def test_coded_history_problems_read_as_sentences(self):
+        # AGE-3184 census 12-17 (display only): the count label and a mail code with "ambiguous numbering" read as
+        # plain sentences; any other problem, or a value that is not text, passes through unchanged.
+        from campaign_tool.records.console_page_asks import gap_words
+        self.assertEqual(gap_words("Messages still to check for this office · 1"),
+                         "1 message from this office still to check.")
+        self.assertEqual(gap_words("Messages still to check for this office · 4"),
+                         "4 messages from this office still to check.")
+        unread = gap_words("Sent:12 · ambiguous numbering")
+        self.assertEqual(unread, "We could not read how the items are numbered in one of our letters to this office.")
+        self.assertEqual(banned_words(unread), [])
+        for other in ("Some files still need to be checked.", "Messages still to check for this office · many", None, 4):
+            self.assertEqual(gap_words(other), other)
