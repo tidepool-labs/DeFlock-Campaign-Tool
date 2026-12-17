@@ -9,6 +9,7 @@ through ``finding_review`` (see ``finding_review_apply``). Success here means "r
 is served with forms only from a pinned export with a decision journal. No signing happens here.
 """
 import hmac
+import json
 import os
 import re
 import stat
@@ -146,9 +147,9 @@ def _forms(token, row):
             % (hidden, esc(key), esc(key), hidden, esc(key), esc(key), fr.MAX_REASON))
 
 
-def _item(row, token, waiting):
+def _item(row, token, waiting, names=None):
     out = ['<section class="draft"><h2>%s: %s</h2><p class="claim">%s</p>' % (
-        esc(console_layout.words(row["agency"])), esc(console_layout.words(row["topic"])), esc(row["claim"]))]
+        esc(office(row, names)), esc(console_layout.words(row["topic"])), esc(row["claim"]))]
     out.append("<h3>What the records say</h3><ul class=\"quotes\">%s</ul>" % "".join(_fact(f) for f in row["facts"]))
     out.append('<p class="muted">%s You make the final call.</p>' % esc(
         CHECK_WORDS.get(row["f4_verdict"]) or "The computer check gave another answer (see Technical details)."))
@@ -159,6 +160,41 @@ def _item(row, token, waiting):
     elif token is not None:
         out.append(_forms(token, row))
     return "".join(out) + _tech(row) + "</section>"
+
+
+def office_names(handler, root, rows):
+    """{analysis agency slug: the office's name as the Agencies list shows it}, display only.
+
+    AGE-3184 live census 12-17: the findings pages named an office by its analysis folder read as words ("Slo county
+    sheriff") while every other page said "San Luis Obispo County Sheriff-Coroner". An analysis profile
+    (profiles/<slug>.json) names its records agency (records_agency_id); that key's Agencies-list name is used.
+    Read-only. Any slug whose profile cannot be read, or whose agency the list does not name, keeps its old wording, and
+    a console with no records copy gets {} (old wording everywhere): a name never makes a finding unavailable."""
+    from .console_page_facts import list_names  # imported here: console_page_facts reaches the console pages
+
+    options = getattr(handler, "options", None) or {}
+    names = list_names(options.get("project"), options.get("run_id"))
+    found = {}
+    if not names:
+        return found
+    for slug in {r.get("agency") for r in rows if isinstance(r, dict)}:
+        if not isinstance(slug, str) or not ac.SLUG.fullmatch(slug):
+            continue
+        path = Path(root) / "profiles" / (slug + ".json")
+        try:
+            if not path.is_file() or path.stat().st_size > 1 << 20:
+                continue
+            key = json.loads(path.read_text(encoding="utf-8")).get("records_agency_id")
+        except (OSError, ValueError, AttributeError, RecursionError):  # RecursionError: deeply nested JSON (RETURN #2589)
+            continue
+        if isinstance(key, str) and isinstance(names.get(key), str) and names[key].strip():
+            found[slug] = names[key]
+    return found
+
+
+def office(row, names=None):
+    """The finding's office: its Agencies-list name (office_names), else its folder read as words, as before."""
+    return (names or {}).get(row["agency"]) or console_layout.words(row["agency"])
 
 
 def unread_note(broken):
@@ -190,8 +226,8 @@ def _task(doc, token, held=frozenset()):
     return '<section class="task"><h2>%s</h2><p>%s</p></section>' % (esc(title), esc(text))
 
 
-def render_body(doc, token, held=frozenset()):
-    """The page fragment. token None: the read-only list (no form, button, token or submit URL)."""
+def render_body(doc, token, held=frozenset(), names=None):
+    """The page fragment. token None: the read-only list (no form, button, token or submit URL). names: office_names()."""
     out = ["<h1>Review findings</h1>",
            '<p class="purpose">Check each finding against the records it cites. Then approve or reject it.</p>',
            '<p><a href="/findings">All findings</a></p>']
@@ -215,10 +251,10 @@ def render_body(doc, token, held=frozenset()):
     keys = [(r["agency"] + ":" + r["finding_id"], r["finding_sha256"]) for r in doc["rows"]]
     shown = next((i for i, key in enumerate(keys) if key not in held), 0)
     for i, (r, key) in enumerate(zip(doc["rows"], keys)):
-        item = _item(r, token, key in held)
+        item = _item(r, token, key in held, names)
         if i != shown:  # one decision at a time: every other finding stays folded until G opens it
             item = '<details class="later"><summary>%s: %s%s</summary>%s</details>' % (
-                esc(console_layout.words(r["agency"])), esc(console_layout.words(r["topic"])),
+                esc(office(r, names)), esc(console_layout.words(r["topic"])),
                 " · decision saved" if key in held else "", item)
         out.append(item)
     count = len(doc["rows"])
@@ -237,9 +273,9 @@ def render_body(doc, token, held=frozenset()):
     return "".join(out)
 
 
-def render_page(doc, token, held=frozenset()):
+def render_page(doc, token, held=frozenset(), names=None):
     return console_layout.start("Review findings", "Findings", task=True, page_style=STYLE) + \
-        render_body(doc, token, held) + console_layout.END + "\n"
+        render_body(doc, token, held, names) + console_layout.END + "\n"
 
 
 def serve(handler):
@@ -260,7 +296,8 @@ def serve(handler):
             held = pending(handler, root)
         except ValueError:
             doc, token = {"state": "unavailable", "code": "finding_pending_unreadable"}, None
-    handler._send(200, render_page(doc, token, held))
+    names = office_names(handler, root, doc["rows"]) if doc["state"] == "ok" else {}
+    handler._send(200, render_page(doc, token, held, names))
     return True
 
 

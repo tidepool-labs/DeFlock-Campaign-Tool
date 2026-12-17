@@ -6,6 +6,7 @@ view is said, never shown as 'no findings'. Reader states are controlled by repl
 (its real row shape); one test runs the real reader, route and page over the DF2007-06 analysis fixture.
 """
 import html
+import json
 import os
 import re
 import tempfile
@@ -377,6 +378,85 @@ class RealConsole(FindingConsole):
         self.assertNotIn('class="task-primary"', body)
         self.assertNotIn('<a href="/findings/review">review it</a>', body)
         self.assertEqual(body.count(page.DECIDED), 1)
+
+
+class OfficeNames(AnalysisRoot):
+    """AGE-3184 live census 12-17: /findings read "Slo county sheriff" (the analysis folder read as words) while every
+    other page said "San Luis Obispo County Sheriff-Coroner". Contract: a finding's office goes by the Agencies list's
+    name of the records agency its analysis profile names; any slug without a readable profile, a records agency the
+    list does not name, or no list at all keeps the old wording. Display only: forms, keys and the root are untouched."""
+
+    LIST = {"alpha": "Alpha Police Department", "beta": "Beta County Sheriff"}
+
+    def handler(self, path, names=LIST, options=True):
+        handler = Handler(path, self.root)
+        if options:
+            handler.options = {"project": "/project", "run_id": "run_1"}
+        self.enterContext(mock.patch("campaign_tool.records.console_page_facts.list_names",
+                                     lambda project, run_id: dict(names) if (project, run_id) == ("/project", "run_1")
+                                     else {}))
+        return handler
+
+    def profile(self, slug, text):
+        (Path(self.root) / "profiles").mkdir(exist_ok=True)
+        (Path(self.root) / "profiles" / (slug + ".json")).write_text(text)
+
+    def pages(self, **kw):
+        handler = self.handler("/findings", **kw)
+        self.assertIs(page.serve(handler), True)
+        review = self.handler("/findings/review", **kw)
+        self.assertIs(cf.serve(review), True)
+        return handler.sent[1], review.sent[1]
+
+    def test_office_goes_by_the_agencies_list_name(self):
+        self.profile("alpha-pd", json.dumps({"records_agency_id": "alpha", "agency_name": "Alpha PD"}))
+        before = tree_state(self.root)
+        listing, review = self.pages()
+        self.assertEqual(listing.count("<summary>Alpha Police Department · "), 4)
+        self.assertNotIn("Alpha pd", listing)
+        self.assertIn("<h2>Alpha Police Department: Topic of N1</h2>", review)
+        self.assertNotIn("Alpha pd", review)
+        # beta-sheriff has no profile: its old wording stays, in both orders on both pages
+        self.assertEqual(listing.count("<summary>Beta sheriff · "), 2)
+        self.assertIn("Beta sheriff: ", review)
+        self.assertIn("Agency alpha-pd · topic", review)  # the key stays, folded, for checking
+        self.assertIn("agency alpha-pd · topic", listing)
+        self.assertEqual(tree_state(self.root), before)
+        self.assertEqual(banned_words(listing.split("<details", 1)[0]), [])
+
+    def test_unusable_profiles_and_names_keep_the_old_wording(self):
+        cases = {"broken json": ('{"records_agency_id": ', self.LIST, True),
+                 "not a list name": ('{"records_agency_id": "gamma"}', self.LIST, True),
+                 "id not text": ('{"records_agency_id": ["alpha"]}', self.LIST, True),
+                 "profile a list": ('["alpha"]', self.LIST, True),
+                 # RETURN #2589: a deeply nested profile under the size cap makes the parser raise RecursionError
+                 # (on Python 3.12, 1,500 deep still parses; 100,000 deep, about 200 KB, raises)
+                 "deeply nested": ('{"x": %s, "records_agency_id": "alpha"}' % ("[" * 100000 + "]" * 100000),
+                                   self.LIST, True),
+                 "blank list name": ('{"records_agency_id": "alpha"}', {"alpha": "  "}, True),
+                 "no records copy": ('{"records_agency_id": "alpha"}', self.LIST, False)}
+        for case, (text, names, options) in cases.items():
+            with self.subTest(case):
+                self.profile("alpha-pd", text)
+                listing, review = self.pages(names=names, options=options)
+                self.assertEqual(listing.count("<summary>Alpha pd · "), 4, case)
+                self.assertIn("<h2>Alpha pd: Topic of N1</h2>", review)
+                self.assertNotIn("Alpha Police Department", listing + review)
+        # the nested profile only costs its own office the name: another office's good profile still names it
+        self.profile("alpha-pd", cases["deeply nested"][0])
+        self.profile("beta-sheriff", json.dumps({"records_agency_id": "beta"}))
+        listing, review = self.pages()
+        self.assertEqual(listing.count("<summary>Alpha pd · "), 4)
+        self.assertEqual(listing.count("<summary>Beta County Sheriff · "), 2)
+        self.assertNotIn("Alpha Police Department", listing + review)
+
+    def test_each_office_takes_only_its_own_name(self):
+        self.profile("alpha-pd", json.dumps({"records_agency_id": "beta"}))
+        self.profile("beta-sheriff", json.dumps({"records_agency_id": "alpha"}))
+        listing, review = self.pages()
+        self.assertEqual(listing.count("<summary>Beta County Sheriff · "), 4)
+        self.assertEqual(listing.count("<summary>Alpha Police Department · "), 2)
+        self.assertIn("<h2>Beta County Sheriff: Topic of N1</h2>", review)
 
 
 if __name__ == "__main__":

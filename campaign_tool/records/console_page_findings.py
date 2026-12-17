@@ -101,8 +101,9 @@ def _decided(row, held):
     return (str(row.get("agency")) + ":" + str(row.get("finding_id")), row.get("finding_sha256")) in held
 
 
-def _row(row, held=frozenset()):
-    """One finding, collapsed to agency, topic and review state; the claim and its sources open on demand."""
+def _row(row, held=frozenset(), names=None):
+    """One finding, collapsed to agency, topic and review state; the claim and its sources open on demand. names:
+    console_findings.office_names() (the Agencies list's name for the office; else its folder read as words)."""
     agency = row.get("agency") if isinstance(row.get("agency"), str) and ac.SLUG.fullmatch(row["agency"]) else None
     state = _state(row)
     notice = APPROVED_NOTICE if state == "approved" else NOT_PUBLISHABLE
@@ -120,7 +121,8 @@ def _row(row, held=frozenset()):
             '<p>%s</p><p class="muted">%s</p>%s<p class="muted">%s</p>'
             '<details class="tech"><summary>Technical details</summary><p>Finding %s · agency %s · topic %s</p>'
             '<p>Records cited: %s</p></details></section></details>' % (
-                esc(console_layout.words(agency) or "Unknown agency"), console_layout.words(_text(row.get("topic"), 120)),
+                esc((names or {}).get(agency) or console_layout.words(agency) or "Unknown agency"),
+                console_layout.words(_text(row.get("topic"), 120)),
                 esc(STATES.get(state, "unknown")), _text(row.get("claim"), CLAIM_CHARS),
                 "Based on %d page%s of records." % (pages, "" if pages == 1 else "s") if pages else "No records cited.",
                 "" if code is None or hold == STATES.get(state) else '<p class="muted">%s</p>' % esc(hold.capitalize() + "."), notice,
@@ -160,7 +162,7 @@ def _next(rows, broken, held=frozenset(), pending_ok=True):
     return '<section class="task"><h2>Nothing to review</h2><p>%s</p></section>' % action
 
 
-def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True):
+def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True, names=None):
     out = ["<h1>All findings</h1>", '<p class="purpose">Check what the records show. Nothing here is published.</p>']
     if doc is None:
         return "".join(out) + ('<p class="diag" role="status">This page is not set up yet. Ask the operator to connect '
@@ -198,7 +200,7 @@ def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True):
             out.append(_filter_links(selected_state))
         shown = rows if selected_state is None else [row for row in rows if _state(row) == selected_state]
         if shown:
-            out += [_row(r, held) for r in shown]
+            out += [_row(r, held, names) for r in shown]
         else:
             out.append('<p role="status">No findings to show here.</p>')
     out.append("</section>")
@@ -242,7 +244,8 @@ def serve(handler):
             pending_ok = False
     try:
         doc = None if root is None else cf.load_all(root)
-        body = render_body(doc, selected_state, held, pending_ok)
+        names = cf.office_names(handler, root, doc["rows"]) if doc is not None and doc["state"] == "ok" else {}
+        body = render_body(doc, selected_state, held, pending_ok, names)
     except (TypeError, KeyError, AttributeError, ValueError):  # a row of an unexpected shape: said, never an empty list
         body = render_body({"state": "unavailable", "code": "finding_rows_invalid"})
     handler._send(200, console_layout.start("All findings", "Findings", task=True, page_style=STYLE) + body +
