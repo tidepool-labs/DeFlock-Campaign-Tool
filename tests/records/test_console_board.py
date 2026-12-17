@@ -889,7 +889,7 @@ class Boards(unittest.TestCase):
 
         self.assertEqual(words("correspondence-draft", "approved"), "Draft approved: Letter")
         self.assertEqual(words("correspondence-draft", "rejected"), "Draft turned down: Letter")
-        self.assertEqual(words("reply-extension", "sent"), "Draft sent: Reply to an extension")
+        self.assertEqual(words("reply-extension", "sent"), "Draft written, then sent: Reply to an extension")
         self.assertEqual(words("first-request", "pending"), "Draft not decided at the last update: First request")
         self.assertEqual(words(None, "approved"), "Draft approved")
         self.assertEqual(words("correspondence-draft", "odd"), "Draft status not known: Letter")
