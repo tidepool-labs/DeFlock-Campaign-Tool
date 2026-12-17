@@ -185,7 +185,7 @@ def office_names(handler, root, rows):
             if not path.is_file() or path.stat().st_size > 1 << 20:
                 continue
             key = json.loads(path.read_text(encoding="utf-8")).get("records_agency_id")
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, RecursionError):  # RecursionError: deeply nested JSON (RETURN #2589)
             continue
         if isinstance(key, str) and isinstance(names.get(key), str) and names[key].strip():
             found[slug] = names[key]

@@ -429,6 +429,10 @@ class OfficeNames(AnalysisRoot):
                  "not a list name": ('{"records_agency_id": "gamma"}', self.LIST, True),
                  "id not text": ('{"records_agency_id": ["alpha"]}', self.LIST, True),
                  "profile a list": ('["alpha"]', self.LIST, True),
+                 # RETURN #2589: a deeply nested profile under the size cap makes the parser raise RecursionError
+                 # (on Python 3.12, 1,500 deep still parses; 100,000 deep, about 200 KB, raises)
+                 "deeply nested": ('{"x": %s, "records_agency_id": "alpha"}' % ("[" * 100000 + "]" * 100000),
+                                   self.LIST, True),
                  "blank list name": ('{"records_agency_id": "alpha"}', {"alpha": "  "}, True),
                  "no records copy": ('{"records_agency_id": "alpha"}', self.LIST, False)}
         for case, (text, names, options) in cases.items():
@@ -438,6 +442,13 @@ class OfficeNames(AnalysisRoot):
                 self.assertEqual(listing.count("<summary>Alpha pd · "), 4, case)
                 self.assertIn("<h2>Alpha pd: Topic of N1</h2>", review)
                 self.assertNotIn("Alpha Police Department", listing + review)
+        # the nested profile only costs its own office the name: another office's good profile still names it
+        self.profile("alpha-pd", cases["deeply nested"][0])
+        self.profile("beta-sheriff", json.dumps({"records_agency_id": "beta"}))
+        listing, review = self.pages()
+        self.assertEqual(listing.count("<summary>Alpha pd · "), 4)
+        self.assertEqual(listing.count("<summary>Beta County Sheriff · "), 2)
+        self.assertNotIn("Alpha Police Department", listing + review)
 
     def test_each_office_takes_only_its_own_name(self):
         self.profile("alpha-pd", json.dumps({"records_agency_id": "beta"}))
