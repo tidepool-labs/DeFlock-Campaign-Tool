@@ -184,8 +184,11 @@ def serve(handler):
         if field == 'id' and ident not in ids:
             return handler._fail(404) or True
         if not queue:
-            handler._send(200, console_layout.shell('Approve', '<h1>Approve</h1>' + note +
-                          (blocked or '<p>All caught up. No letters wait for your approval.</p>'), active='Approve'))
+            # AGE-3184 live 12-17 (GET only): with every letter on hold the page read "Approve" then "5 drafts are on
+            # hold:", so G had to work out from the list that there was nothing to approve. The answer comes first.
+            body = ('<section class="task"><h2>Nothing to approve</h2>%s</section>' % blocked if blocked else
+                    '<p>All caught up. No letters wait for your approval.</p>')
+            handler._send(200, console_layout.shell('Approve', '<h1>Approve</h1>' + note + body, active='Approve'))
             return True
         index = ids.index(ident) if field == 'id' else 0
         row = queue[index]

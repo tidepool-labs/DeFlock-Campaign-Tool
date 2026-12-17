@@ -93,7 +93,9 @@ class ApproveQueue(ServerCase):
                 self.assertEqual(banned_words(text), [])
                 self.assertNotIn('R-1', visible_text(text))
         with mock.patch.object(aq, 'load_queue', return_value=[]):
-            self.assertIn('All caught up. No letters wait for your approval.', self.get('/approve')[2])
+            page = self.get('/approve')[2]
+            self.assertIn('All caught up. No letters wait for your approval.', page)
+            self.assertNotIn('Nothing to approve', page)  # nothing on hold: the one plain line, no empty box
 
     def test_edit_and_approve_reads_as_an_approval_never_as_on_hold(self):
         # Live 12-14 (AGE-4824): G pressed Edit and approve on two letters. Until the next records update used his
