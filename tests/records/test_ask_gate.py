@@ -1573,7 +1573,8 @@ class CurrentSource(Apply):
         self.source.file()
         self._refresh()
         held = self.get("/review?id=" + self.pending_id)
-        self.assertIn("Not ready to approve yet. The reason is just below.", held)
+        self.assertIn("Not ready to approve yet.", held)
+        self.assertNotIn("Why not yet", held)  # AGE-3184: a box with its own news keeps its heading
         self.assertLess(held.index("<h2>Changes needed</h2>"), held.index("<h2>Draft letter</h2>"))
         self.assertEqual(held.count("<h2>Changes needed</h2>"), 1)
         self.assertEqual(self.lines(), [])
@@ -1613,7 +1614,7 @@ class CurrentSource(Apply):
         self.source.file()
         self._refresh()
         page = self.get("/review?id=" + self.pending_id)
-        self.assertIn("Not ready to approve yet. The reason is just below.", page)
+        self.assertIn("Not ready to approve yet.", page)
         shown, box = page.split("<summary>Review notes and other actions</summary>", 1)
         self.assertTrue(shown.endswith("<details>"), shown[-60:])
         self.assertIn('<a class="draft-editor-link" href="#draft-editor">Edit draft</a>',
@@ -1644,7 +1645,7 @@ class CurrentSource(Apply):
                     status, _, page = self.decide("/approvals/" + action, id=self.pending_id,
                                                   **{field: typed, "return": "review"}, **extra)
                     self.assertEqual(status, 400)
-                    self.assertEqual("Not ready to approve yet. The reason is just below." in page, held)
+                    self.assertEqual("Not ready to approve yet." in page, held)
                     shown, box = page.split("<summary>Review notes and other actions</summary>", 1)
                     self.assertTrue(shown.endswith("<details open>"), shown[-60:])
                     self.assertIn('role="alert"', box)
@@ -1685,7 +1686,7 @@ class CurrentSource(Apply):
         source.save()
         self._refresh()
         page = self.get("/review?id=" + self.pending_id)
-        self.assertIn("Not ready to approve yet. The reason is just below.", page)
+        self.assertIn("Not ready to approve yet.", page)
         check, history = page.split('id="office-history"', 1)
         gaps = re.findall(r'<p class="diag">([^<]*)</p>', history)
         shown = re.findall(r'<p class="diag">([^<]*)</p>', check)
@@ -1693,6 +1694,30 @@ class CurrentSource(Apply):
         self.assertEqual([g for g in gaps if g in shown], [])
         office = self.get("/asks?agency=city")
         self.assertTrue(set(re.findall(r'<p class="diag">([^<]*)</p>', office)) & set(shown))
+        self.assertEqual(self.lines(), [])
+
+    def test_a_held_letter_says_not_ready_once(self):
+        # AGE-3184 census of main 12-17: a held letter read "Not ready to approve yet. The reason is just below." and
+        # right under it a box headed "Draft on hold": the same news twice, plus a line pointing at the next line.
+        # Contract: the status line says "Not ready to approve yet." and the box below is headed "Why not yet", with
+        # the reasons unchanged. The check box built without that status line above it (any other caller) keeps
+        # "Draft on hold"; a box with other news keeps its own heading ("Changes needed", checked in
+        # test_a_ready_letter_comes_before_its_check_and_a_held_letter_after_its_reason).
+        source = self.source
+        source.receipts.append(dict(source.receipts[-1], uid=12, sha256="e" * 64))  # a message not yet sorted
+        source.sync["messages"] += 1
+        source.sync["folders"][1]["messages"] += 1
+        source.save()
+        self._refresh()
+        page = self.get("/review?id=" + self.pending_id)
+        self.assertEqual(page.split('<p role="status">', 1)[1].split("</p>", 1)[0], "Not ready to approve yet.")
+        self.assertEqual(page.count("<h2>Why not yet</h2>"), 1)
+        for phrase in ("Draft on hold", "The reason is just below", "Waiting for you."):
+            self.assertNotIn(phrase, page)
+        box = page.split("<h2>Why not yet</h2>", 1)[1].split("</section>", 1)[0]
+        self.assertTrue(re.findall(r'<p class="diag">([^<]*)</p>', box))  # the reasons are still said
+        self.assertLess(page.index("<h2>Why not yet</h2>"), page.index("<h2>Draft letter</h2>"))
+        self.assertIn("<h2>Draft on hold</h2>", assessment(ledger.model(self.live), self.row(self.pending_id)))
         self.assertEqual(self.lines(), [])
 
     def test_arrival_between_review_and_apply_never_approves(self):

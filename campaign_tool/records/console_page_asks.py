@@ -326,13 +326,18 @@ def _held_words(held):
     return "pages from %d files we already have" % len(files)
 
 
-def assessment(data, row):
+def assessment(data, row, why=False):
+    """The letter check box. why: the status line above already says "Not ready to approve yet.", so a hold is headed
+    "Why not yet" rather than "Draft on hold" (said once). Other headings ("Changes needed", "Waiting for a check")
+    add news and stay."""
     result = ask_gate.result(data, row)
     heading, gaps = CHECK.get(result["verdict"], "Draft on hold"), result["gaps"]
     if result["verdict"] == "HOLD" and "agency" not in result:
         # ask_gate.result's general fallback (no review read): say which case it is instead.
         heading, reason = hold_reason(data, row)
         gaps = [reason]
+    if why and heading == CHECK["HOLD"]:
+        heading = "Why not yet"
     if replaced(data, row) and result["verdict"] == "HOLD":
         # A replaced draft: the status line above says it once (console_review); this box only names the case. Its
         # other reasons and items do not apply to a letter that will not go out; they stay in the closed details box.
