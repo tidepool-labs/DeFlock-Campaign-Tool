@@ -268,31 +268,57 @@ def _rule(r):
     return RULES.get(r["field"]) if r["field"] in WRITTEN and r["expected"] == WRITTEN[r["field"]] else None
 
 
-def _row(r):
-    """One check, folded: its name and standing first; the rule, the reason and the law inside; raw data last."""
+def _row(r, why=True):
+    """One check, folded: its name and standing first; the rule, the reason and the law inside; raw data last.
+
+    why=False leaves out the Why line (_unknown_why() said it once above). A not-known check concludes nothing, so it
+    has no attorney-review line: the page's purpose and About this data say a lawyer checks every row."""
     evidence = "<br>".join("<code>%s</code> %s" % (esc(e["source_id"]), esc(e["locator"])) for e in r["evidence"]) or "not supplied"
-    why = REASONS.get(r["reason"]) or "No plain description yet (see Technical details)."
+    reason = REASONS.get(r["reason"]) or "No plain description yet (see Technical details)."
     plain = _rule(r)
     return ('<details class="cmp-row"><summary>%s: <strong class="st-%s">%s</strong></summary>'
-            "<p><strong>The rule:</strong> %s</p><p><strong>Why:</strong> %s</p><p><strong>Law:</strong> %s</p>"
-            '<p class="review">This %s.</p><details class="tech"><summary>Technical details</summary>%s'
+            "<p><strong>The rule:</strong> %s</p>%s<p><strong>Law:</strong> %s</p>"
+            '%s<details class="tech"><summary>Technical details</summary>%s'
             "<p>What the records show:<br>%s</p><p>Sources:<br>%s</p><p>Standing %s; reason %s</p>%s</details></details>" % (
-                esc(_label(r)), esc(r["status"]), esc(STATUS_WORDS[r["status"]]), esc(plain or r["expected"]), esc(why),
-                _citation(r["citation"]), REVIEW, "<p>The rule as written: %s</p>" % esc(r["expected"]) if plain else "",
+                esc(_label(r)), esc(r["status"]), esc(STATUS_WORDS[r["status"]]), esc(plain or r["expected"]),
+                "<p><strong>Why:</strong> %s</p>" % esc(reason) if why else "", _citation(r["citation"]),
+                "" if r["status"] == "unknown" else '<p class="review">This %s.</p>' % REVIEW,
+                "<p>The rule as written: %s</p>" % esc(r["expected"]) if plain else "",
                 _observed(r.get("observed")), evidence, esc(r["status"]),
                 esc(reason_text(r["reason"])),
                 "<p>Request reference %s</p>" % esc(r["request_id"]) if r.get("request_id") else ""))
 
 
+# The one Why line over several not-known checks with the same reason (_unknown_why()), in words for "these".
+REASONS_EACH = {"missing_or_unqualified_evidence": "We have no checked record for any of these yet."}
+
+
+def _unknown_why(unknown):
+    """One Why line for not-known checks that share one reason, or "" (each check then keeps its own line).
+
+    AGE-3184 census 12-16: with nothing checked yet, /comparison said "Why: We have no checked record for this yet." and
+    "This needs attorney review; not a legal conclusion." 212 times each, once in every check, under a box that already
+    says none could be made. A reason with no plain words, or a single check, keeps its own line."""
+    reasons = {r["reason"] for r in unknown}
+    if len(unknown) < 2 or len(reasons) != 1 or next(iter(reasons)) not in REASONS:
+        return ""
+    reason = next(iter(reasons))
+    return '<p class="cmp-why"><strong>Why:</strong> %s</p>' % esc(
+        REASONS_EACH.get(reason) or "The same for each check here: " + REASONS[reason])
+
+
 def _rows(rows, status):
     """An agency's checks. In the All view the not-known ones sit under one closed line: the live census of 12-15 listed
-    212 "Not known" rows open when nothing could be checked yet (AGE-3184). Picking "Not known" shows them open."""
-    unknown = [r for r in rows if r["status"] == "unknown"] if status is None else []
-    if not unknown:
-        return "".join(map(_row, rows))
-    return "".join(_row(r) for r in rows if r["status"] != "unknown") + (
-        '<details class="cmp-unknown"><summary>%d check%s not known yet</summary>%s</details>' % (
-            len(unknown), "" if len(unknown) == 1 else "s", "".join(map(_row, unknown))))
+    212 "Not known" rows open when nothing could be checked yet (AGE-3184). Picking "Not known" shows them open.
+    Either way a reason they all share is said once, before them (_unknown_why())."""
+    unknown = [r for r in rows if r["status"] == "unknown"]
+    once = _unknown_why(unknown)
+    known = "".join(_row(r) for r in rows if r["status"] != "unknown")
+    listed = "".join(_row(r, why=not once) for r in unknown)
+    if status is not None or not unknown:
+        return known + once + listed
+    return known + '<details class="cmp-unknown"><summary>%d check%s not known yet</summary>%s%s</details>' % (
+        len(unknown), "" if len(unknown) == 1 else "s", once, listed)
 
 
 def _href(agency=None, status=None):
