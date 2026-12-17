@@ -772,13 +772,20 @@ def _agency_next(model, views):
     return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(label), esc(action), link)
 
 
-def _request_summary(view, number):
+def _request_summary(view, number, today=None):
     stage = view["stage"]
     due = _day(view["clocks"].get("due"))
+    passed = [m for m in view["overdue_marks"] if m.get("kind") and m["kind"] != "unknown"]
     if view["closed"]:
         status = "Closed"
-    elif any(m.get("kind") and m["kind"] != "unknown" for m in view["overdue_marks"]):
-        status = '<strong class="overdue">Past due on our records</strong>'
+    elif passed:
+        # AGE-3184 census 12-16: the Agencies list and Home said "129 days past due" for the Highway Patrol; its own
+        # page said "Past due on our records". The days are counted as there (_late_days, from the earliest passed
+        # day); with no readable day, or no today, just "Past due". The page's legal note stays where it is.
+        since = min((d for d in (_day(m.get("date")) for m in passed) if d and today and d <= today), default=None)
+        days = _late_days({"overdue": True, "late_since": since}, today)
+        status = '<strong class="overdue">%s</strong>' % (
+            "%d day%s past due" % (days, "" if days == 1 else "s") if days else "Past due")
     elif view["clocks"].get("state") == "determined":
         status = "They answered"
     elif view["overdue_marks"] or due is None or view["clocks"].get("state") == "unknown":
@@ -930,9 +937,10 @@ def _tech(summary, body):
     return '<details class="tech"><summary>%s</summary>%s</details>' % (esc(summary), body)
 
 
-def render_agency(model, agency, request=None):
+def render_agency(model, agency, request=None, today=None):
     """``request`` (its tracker or ledger reference, from Home's links) opens that one request; each request's
-    block has the id ``request-<number>`` in the order shown here."""
+    block has the id ``request-<number>`` in the order shown here. ``today`` counts days past due as the Agencies
+    list does; without it a request past due says just "Past due"."""
     views = agency_view(model, agency)
     name = agency_title(next((r["agency"] for r in _requests(model)
                               if r.get("agency_key") == agency and r.get("agency")), None), agency)
@@ -963,7 +971,7 @@ def render_agency(model, agency, request=None):
         c = v["clocks"]
         reference = v["request_id"] or v.get("ledger_request_id")
         chosen = request is not None and request in (v["request_id"], v.get("ledger_request_id"))
-        out.append('<details id="request-%d"%s>' % (number, " open" if chosen else "") + _request_summary(v, number))
+        out.append('<details id="request-%d"%s>' % (number, " open" if chosen else "") + _request_summary(v, number, today))
         # AGE-3184 live census 12-15: an open request read "Request 1 · Sent, date not known", then "Sent date not
         # known.", then "Where it stands: Sent, date not known". The title already says where it stands, so the box
         # repeats neither; a known sent day ("Sent Aug 24, 2026.") stays, and a stage the title cannot name keeps
@@ -1315,5 +1323,5 @@ def serve(handler):
     if request is not None and not (0 < len(request) <= 256 and request.isprintable()):
         request = None  # an odd value opens nothing; the page still shows every request
     handler._send(200, render_board(model, today, which) if parts.path == "/board"
-                  else render_agency(model, agency, request))
+                  else render_agency(model, agency, request, today))
     return True
