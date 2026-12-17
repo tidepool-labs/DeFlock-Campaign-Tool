@@ -81,8 +81,14 @@ def rows(model):
     out = []
     numbers = _request_numbers(model)
     doc = (model.get("timeline") or {}).get("doc") or {}
+    # AGE-3184 census 12-16: a history row named State Parks by its mail office ("California State Parks") while
+    # every other row on the page, and the Agencies list, named the same office "California Department of Parks and
+    # Recreation (State Parks)". An office that is on the Agencies list goes by that list's name; any other keeps
+    # its office name.
+    listed = {r.get("agency_key"): r.get("agency") for r in cb._requests(model) if r.get("agency_key") and r.get("agency")}
     for mail in doc.get("agency_mail", {}).get("history", []):
-        out.append({"day": _day(mail["date"]), "agency_key": mail["agency_id"], "agency": mail["agency"],
+        out.append({"day": _day(mail["date"]), "agency_key": mail["agency_id"],
+                    "agency": listed.get(mail["agency_id"]) or mail["agency"],
                     "request": "", "request_words": "", "summary": "", "kind": "received", "superseded": False,
                     "history": True, "notice": False, "basis": "DATED", "what": "Agency correspondence in the office history"
                     + (". Check the approved link to a different office." if mail.get("conflict") else "")})
@@ -137,8 +143,10 @@ def _controls(model, filters):
         return '<label>%s <select name="%s"><option value="">%s</option>%s</select></label>' % (
             esc(label), name, esc(everything), "".join('<option value="%s"%s>%s</option>' % (
                 esc(v), " selected" if v == filters[name] else "", esc(t)) for v, t in options))
-    names = {r.get("agency_key"): r.get("agency") or r.get("agency_key") for r in cb._requests(model)}
+    names = {r.get("agency_key"): r.get("agency_key") for r in cb._requests(model)}
     names.update({m["agency_id"]: m["agency"] for m in _history(model)})
+    # The Agencies list's name wins here too, as on the history rows (AGE-3184).
+    names.update({r.get("agency_key"): r.get("agency") for r in cb._requests(model) if r.get("agency")})
     keys = sorted(k for k in names if isinstance(k, str))
     used = any(filters[k] for k in PARAMS[:3])
     return ('<details class="filters"%s><summary>Pick an agency, type or month</summary>'
