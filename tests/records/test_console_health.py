@@ -304,6 +304,32 @@ class HealthPage(Panel):
         self.assertIn("<p>2 things stopped: records updates and storage space. The team fixes them. 1 thing also needs "
                       "a look: alerts to the team.</p>", page._task_box(two))
 
+    # Owner: the Agency mail row says the mail facts in the words the rest of the console uses (AGE-3184 live 12-17:
+    # it read "Mail filed in the last day took at least an hour to reach intake.", "exported inbox check", "off the
+    # timeline"). Fails if any agency mail reason shows the engine's words, or a reason has no plain sentence.
+    def test_agency_mail_row_says_what_happened_not_intake_or_timeline(self):
+        from campaign_tool.records import console_page_health as page
+        codes = sorted(k for k in page.REASONS if k.startswith("agency_mail_"))
+        self.assertEqual(len(codes), 6)
+        self.start_health()
+        for code in codes:
+            with self.subTest(code):
+                state = "ok" if code == "agency_mail_filed" else "unknown" if code.endswith("unavailable") else "warn"
+                checks = [dict(check="agency_mail", state=state, reason_code=code, since=None),
+                          dict(check="notify", state="ok", reason_code="notify_ok", since=None)]
+                with mock.patch.object(ph, "assess", return_value=dict(state=state, checks=checks, waiting=0)):
+                    html = self.get("/health")
+                shown = visible_text(html)
+                self.assertIn(page.SAYS[code], shown)
+                self.assertNotEqual(page.SAYS[code], page.REASONS[code])
+                for engine in ("intake", "timeline", "exported", "inbox"):
+                    self.assertNotIn(engine, page.SAYS[code].lower())
+                self.assertNotIn(page.REASONS[code], shown)
+                self.assertEqual(banned_words(html), [])
+        late = page.SAYS["agency_mail_late_intake"]
+        self.assertEqual(late, "In the last day, at least one email reached What happened more than an hour after it "
+                               "came in.")
+
     # Owner: the box counts every row under "What is wrong" (live readback 12-13: "2 things need a look" sat above
     # three problems, and a check that is not set up read "Could not be read. ... is not set up here"). Fails if a
     # less serious problem is left out of the box, or if a counted check that is not set up says it could not be read.
