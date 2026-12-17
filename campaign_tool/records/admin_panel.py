@@ -1616,12 +1616,16 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
             raise PanelError("phone_enrol_dir_invalid") from None
     access_cfg = _access_cfg(public_origin, access_config, access_keys)
     _check_access_keys(access_keys, access_cfg)
+    try:  # journal mode keeps one form token across restarts (G card 54); otherwise a new one each start
+        csrf_token = console_journal.form_token(decisions_dir) if decisions_dir is not None else secrets.token_urlsafe(32)
+    except (console_journal.JournalError, OSError):
+        raise PanelError("form_token_unusable") from None
     server = http.server.HTTPServer(("127.0.0.1", port), _Handler)
     server.public_pair = public_pair
     server.access_cfg = access_cfg
     server.access_keys = access_keys
     server.access_clock = access_clock or time.time
-    server.csrf_token = secrets.token_urlsafe(32)
+    server.csrf_token = csrf_token
     server.manual_event_key = secrets.token_urlsafe(32)
     server.actor = actor
     server.manual_events_dir = manual_events_dir

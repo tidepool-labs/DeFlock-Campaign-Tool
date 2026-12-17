@@ -466,5 +466,83 @@ class StartRefusals(Journal):
             self.assertIn(code, err.getvalue())
 
 
+class FormTokenAcrossRestarts(Journal):
+    """G card 54 (AGE-3184): a page opened before a console restart still saves after it."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_export()
+
+    def start(self, **kw):
+        server = ap.build_server(run_id="auto", actor="operator", system=False, export_root=str(self.root), **kw)
+        server.server_close()
+        return server.csrf_token
+
+    def test_a_form_from_before_a_restart_saves_after_it(self):
+        old = self.start(decisions_dir=str(self.j))  # the console before the restart; G's page carries this token
+        self.up()  # the restarted console
+        status, _, _ = self.decide("/approvals/edit", id=self.pending_id, body="typed before the restart",
+                                   expected_revision="0", csrf_token=old)
+        self.assertEqual(status, 303)
+        self.assertEqual([e["action"] for e in self.lines()], ["edit"])
+        self.assertEqual(self.server.csrf_token, old)
+        path = self.j / console_journal.FORM_TOKEN
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(path.read_text(), old)
+        self.assertFalse((self.j / console_journal.FORM_TOKEN_TMP).exists())
+
+    def test_without_a_journal_each_start_has_its_own_token_and_writes_no_file(self):
+        before = sorted(os.listdir(self.j))
+        self.assertNotEqual(self.start(), self.start())
+        self.assertEqual(sorted(os.listdir(self.j)), before)
+
+    def test_two_starts_at_once_share_one_token(self):
+        import threading
+        for round_ in range(5):
+            journal = self.tmp / ("race%d" % round_)
+            journal.mkdir(mode=0o700)
+            tokens, gate = [], threading.Barrier(2)
+
+            def start():
+                gate.wait()
+                tokens.append(self.start(decisions_dir=str(journal)))
+            threads = [threading.Thread(target=start) for _ in range(2)]
+            [t.start() for t in threads]
+            [t.join() for t in threads]
+            self.assertEqual(len(tokens), 2)
+            self.assertEqual(tokens[0], tokens[1])
+            self.assertEqual((journal / console_journal.FORM_TOKEN).read_text(), tokens[0])
+
+    def test_a_temp_file_left_by_a_crash_is_reused(self):
+        (self.j / console_journal.FORM_TOKEN_TMP).write_text("half a tok")
+        token = self.start(decisions_dir=str(self.j))
+        self.assertEqual((self.j / console_journal.FORM_TOKEN).read_text(), token)
+        self.assertFalse((self.j / console_journal.FORM_TOKEN_TMP).exists())
+
+    def test_an_unusable_token_file_refuses_the_start_and_is_left_alone(self):
+        path = self.j / console_journal.FORM_TOKEN
+        good = "A" * 43
+        other = self.tmp / "elsewhere"
+        other.write_text(good)
+        os.chmod(other, 0o600)
+        for name, make in (("loose mode", lambda: (path.write_text(good), os.chmod(path, 0o644))),
+                           ("empty", lambda: (path.write_text(""), os.chmod(path, 0o600))),
+                           ("newline", lambda: (path.write_text(good + "\n"), os.chmod(path, 0o600))),
+                           ("too short", lambda: (path.write_text(good[:-1]), os.chmod(path, 0o600))),
+                           ("not token text", lambda: (path.write_text("!" * 43), os.chmod(path, 0o600))),
+                           ("symlink", lambda: path.symlink_to(other)),
+                           ("directory", lambda: path.mkdir(mode=0o700))):
+            with self.subTest(name=name):
+                make()
+                before = os.lstat(path), path.read_bytes() if path.is_file() and not path.is_symlink() else None
+                with self.assertRaises(ap.PanelError) as caught:
+                    self.start(decisions_dir=str(self.j))
+                self.assertEqual(caught.exception.code, "form_token_unusable")
+                after = os.lstat(path), path.read_bytes() if path.is_file() and not path.is_symlink() else None
+                self.assertEqual((before[0].st_ino, before[0].st_mode, before[1]), (after[0].st_ino, after[0].st_mode, after[1]))
+                path.rmdir() if path.is_dir() and not path.is_symlink() else path.unlink()
+        self.assertEqual(other.read_text(), good)
+
+
 if __name__ == "__main__":
     unittest.main()

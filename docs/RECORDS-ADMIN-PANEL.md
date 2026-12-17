@@ -388,7 +388,8 @@ fingerprint, typed-confirmation and outbox-signature check still applies.
 ## Local-only model
 
 Bound only to literal `127.0.0.1` (no host option). Every request must carry `Host: 127.0.0.1:PORT`; POSTs also need
-`Origin: http://127.0.0.1:PORT` and the per-start CSRF token (in hidden form fields only, never URL or logs).
+`Origin: http://127.0.0.1:PORT` and the CSRF form token (in hidden form fields only, never URL or logs; new each start,
+or kept across restarts with `--decisions-dir`, see the decision journal below).
 To reach it from another tailnet device use an SSH/`tailscale` port forward to the **same port** so the Host header
 matches; the panel never listens on another address. The token stops cross-origin browser requests; it does not stop
 another process of the same account that can already read these files (trusted local account). Only `GET /` and the
@@ -576,6 +577,12 @@ any handler or writer runs (with `--decisions-dir` they are journaled instead, b
 organizer decision instead of writing it. `--decisions-dir` without `--export-root` is refused (`journal_needs_export`, exit 2); `J` must
 be absolute, owner-only 0700, its own `realpath` and disjoint from `DIR` (else `decisions_dir_invalid`). Without `--decisions-dir` the
 export stays read-only (every POST is 503 `read_only_export`).
+
+**Form token across restarts (G card 54).** With `--decisions-dir` the CSRF form token is kept in `J/form-token`: made once
+(owner-only 0600, under the `J/decisions.lock` flock, written to `J/.form-token.tmp` then renamed) and read back at every later
+start, so a page opened before a console restart still saves after it. A token file that is not a regular 0600 file of this
+account holding one token refuses the start (`form_token_unusable`, exit 2); it is never replaced or repaired. Without
+`--decisions-dir` the token is new on each start. Origin, Host and Access checks are unchanged.
 
 **What runs.** Approve, reject and edit (`/approvals/*`), packet approve and reject (`/packets/*`) and oversight Undo, OFF and kill
 (`/public-updates/*`) keep their parsing, CSRF and field checks. The decision is then checked against the **pinned snapshot** with the
