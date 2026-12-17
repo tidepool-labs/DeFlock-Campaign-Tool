@@ -43,6 +43,14 @@ def _state(state):
     return STATE_WORDS.get(state) or console_layout.words(state) or "State not known"
 
 
+REPLACED_WORDS = "Replaced by a later letter"  # the replaced letter's own page heads its box the same way
+
+
+def _said(row):
+    """A row's state in words: a letter a later letter replaced says so (Home: "Nothing to do"), never "Not decided"."""
+    return REPLACED_WORDS if row.get("replaced") else _state(row["state"])
+
+
 def _this_year():
     """The current year in Pacific time; a date in it reads without the year."""
     return datetime.now(ZoneInfo(mail_send.TZ)).year
@@ -76,6 +84,13 @@ def _project(queue, year=None):
     # letter waiting for G is on hold, as Home's held_note counts it. Any other kind (a social post, a site update,
     # a message to match) gets no wait: it is not a letter (#2568 review: a pending social post was counted ready).
     ready = queue.get("ready_mail") or ()
+    # A letter on hold whose reason is Home's "A later letter replaced this draft. Nothing to do." (the same held_mail
+    # entry Home lists) reads as replaced, not "Not decided": AGE-3184 census of main 12-17 (throwaway copy, GET
+    # only) listed two such Santa Maria letters as "Not decided" here while Home said "Nothing to do". It still counts
+    # as on hold in the box above, as Home's On hold list counts it.
+    from .console_page_asks import REPLACED
+    held = queue.get("held_mail")
+    held = held if isinstance(held, dict) else {}
     if not isinstance(rows, list):
         raise TypeError("queue rows")
     out = []
@@ -93,7 +108,8 @@ def _project(queue, year=None):
                     "created": made, "changed": changed, "changed_at": changed_at,
                     "wait": ("ready" if row["id"] in ready else "held") if _awaiting(row) else
                             "saved" if row["status"] == "pending" and row["kind"] in MAIL_KINDS and not _awaiting(row)
-                            else None})
+                            else None,
+                    "replaced": _awaiting(row) and row["id"] not in ready and held.get(row["id"]) == REPLACED})
     return sorted(out, key=lambda r: (r["changed_at"] is None, -(r["changed_at"] or 0), r["id"]))
 
 
@@ -283,7 +299,7 @@ def _same(shown):
     "alpha_pd"; a not-yet-matched message and an office named "Agency not known yet")."""
     groups, last = [], None
     for r in shown:
-        key = _decided_together(r) or ((r["state"], r["what"], r["agency"], r["name"], _when(r))
+        key = _decided_together(r) or ((r["state"], r.get("replaced"), r["what"], r["agency"], r["name"], _when(r))
                                        if r["created"] != "not known" else None)
         if key is not None and key == last:
             groups[-1].append(r)
@@ -312,8 +328,8 @@ def _item(group):
     lead, rest = first["name"], first["what"]
     # AGE-3184 census 12-16: 19 of the 20 open rows read "Letter · <state>" on a page that says every row is a
     # letter. A plain letter's line is its state alone; every other kind keeps its name ("Reply to an extension").
-    said = esc(_state(first["state"])) if first["kind"] == approval_queue.CORRESPONDENCE else "%s · %s" % (
-        esc(rest), esc(_state(first["state"])))
+    said = esc(_said(first)) if first["kind"] == approval_queue.CORRESPONDENCE else "%s · %s" % (
+        esc(rest), esc(_said(first)))
     href = [esc("/review?id=" + urllib.parse.quote(r["id"], safe="")) for r in group]
     if len(group) == 1:
         head = '<a href="%s">%s</a>' % (href[0], esc(lead))
