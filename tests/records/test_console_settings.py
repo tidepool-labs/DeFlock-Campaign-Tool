@@ -55,7 +55,8 @@ class SettingsTests(Base):
         fragment = '<p role="status" id="approval-anchor">Approval anchor state: unknown (no pinned export).</p>'
         self.assertLess(html.index('<details class="run-details">'), html.index(fragment))
         self.assertIn('<h2>Your approvals</h2><p>%s</p>' % cs._UNPINNED, html)
-        self.assertEqual(self.sending(html), {'Emergency stop': 'Off'})
+        # AGE-3184 census 12-16: "Emergency stop: Off" read as if sending were off; the row says whether it is in use.
+        self.assertEqual(self.sending(html), {'Emergency stop': 'Not in use'})
         self.assertNotIn('approvals verify', html)
         self.assertNotIn('take effect', html)
 
@@ -80,7 +81,7 @@ class SettingsTests(Base):
         self.assertEqual(self.sending(html), dict((  # label/value pairs, not key: value, so the secret scan stays quiet
             ('Turned on', 'No'), ('Can send now', 'No'), ('Daily limit', '5'), ('Sent today', '0'),
             ('Sending mode', 'Test only'), ('Test address', 'owner@example.invalid'), ('Email password', 'Saved'),
-            ('Emergency stop', 'On'))))
+            ('Emergency stop', 'In use: nothing can be sent'))))
         for text in ('Stop files present: approvals/SEND-STOP, modes/RECORDS-SEND-STOP, &lt;stop&gt;.',
                      'Sending is off. Nothing can be sent now.', '<p>%s</p>' % UNREAD_DRAFTS):
             self.assertIn(text, html)
