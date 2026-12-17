@@ -513,11 +513,36 @@ class FormTokenAcrossRestarts(Journal):
             self.assertEqual(tokens[0], tokens[1])
             self.assertEqual((journal / console_journal.FORM_TOKEN).read_text(), tokens[0])
 
-    def test_a_temp_file_left_by_a_crash_is_reused(self):
+    def test_a_temp_file_left_by_a_crash_does_not_stop_the_start(self):
         (self.j / console_journal.FORM_TOKEN_TMP).write_text("half a tok")
         token = self.start(decisions_dir=str(self.j))
         self.assertEqual((self.j / console_journal.FORM_TOKEN).read_text(), token)
-        self.assertFalse((self.j / console_journal.FORM_TOKEN_TMP).exists())
+        self.assertEqual(sorted(p.name for p in self.j.glob(console_journal.FORM_TOKEN_TMP + ".*")), [])
+
+    def test_a_start_comes_up_while_the_installer_holds_the_journal_lock(self):
+        # The engine installer holds J/decisions.lock across the console restart it verifies (upgrade.py exclusion);
+        # the 7e24540 switch failed because the new console waited for that lock and never came up.
+        import fcntl
+        import threading
+        for name, made in (("token not made yet", False), ("token already made", True)):
+            with self.subTest(name=name):
+                journal = self.tmp / ("held-" + name.replace(" ", "-"))
+                journal.mkdir(mode=0o700)
+                first = self.start(decisions_dir=str(journal)) if made else None
+                lock = os.open(journal / console_journal.LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    tokens = []
+                    thread = threading.Thread(target=lambda: tokens.append(self.start(decisions_dir=str(journal))),
+                                              daemon=True)
+                    thread.start()
+                    thread.join(timeout=10)
+                    self.assertFalse(thread.is_alive(), "the start waited for the held journal lock")
+                finally:
+                    os.close(lock)
+                self.assertEqual(tokens, [(journal / console_journal.FORM_TOKEN).read_text()])
+                if made:
+                    self.assertEqual(tokens, [first])
 
     def test_an_unusable_token_file_refuses_the_start_and_is_left_alone(self):
         path = self.j / console_journal.FORM_TOKEN

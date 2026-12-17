@@ -55,29 +55,27 @@ _FORM_TOKEN_TEXT = re.compile(r"[A-Za-z0-9_-]{43}")
 def form_token(journal):
     """The console's form token, kept in J/form-token so a page opened before a console restart still saves after it.
 
-    G card 54 (AGE-3184): the file is made once under the journal lock (owner-only 0600, written whole, then renamed into
-    place) and read back on every later start. A token file that is not a regular 0600 file of this account holding
-    one well-formed token raises JournalError("form_token_unusable"); it is never replaced or repaired here.
+    G card 54 (AGE-3184): the file is made once (owner-only 0600, written whole to a private temp file, then hard-linked
+    into place, so two starts at once still share one token) and read back on every later start. A token file that is
+    not a regular 0600 file of this account holding one well-formed token raises JournalError("form_token_unusable");
+    it is never replaced or repaired here. No lock is taken: the engine installer holds J/decisions.lock across the
+    console restart it verifies, so a start that waited for that lock never came up (7e24540 switch, AGE-893).
     """
     flags = os.O_NOFOLLOW | os.O_CLOEXEC
     directory = os.open(journal, os.O_RDONLY | os.O_DIRECTORY | flags)
     try:
-        lock = os.open(LOCK, os.O_RDWR | os.O_CREAT | flags, 0o600, dir_fd=directory)
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                fd = os.open(FORM_TOKEN, os.O_RDONLY | os.O_NONBLOCK | flags, dir_fd=directory)  # a FIFO cannot block the start
-            except FileNotFoundError:
-                return _new_form_token(directory, flags)
-            except OSError:  # a symlink (ELOOP) or anything else unreadable
-                raise JournalError("form_token_unusable") from None
-            try:
-                info = os.fstat(fd)
-                raw = os.read(fd, 64) if stat.S_ISREG(info.st_mode) else b""
-            finally:
-                os.close(fd)
+            fd = os.open(FORM_TOKEN, os.O_RDONLY | os.O_NONBLOCK | flags, dir_fd=directory)  # a FIFO cannot block the start
+        except FileNotFoundError:
+            _new_form_token(directory, flags)
+            fd = os.open(FORM_TOKEN, os.O_RDONLY | os.O_NONBLOCK | flags, dir_fd=directory)
+        except OSError:  # a symlink (ELOOP) or anything else unreadable
+            raise JournalError("form_token_unusable") from None
+        try:
+            info = os.fstat(fd)
+            raw = os.read(fd, 64) if stat.S_ISREG(info.st_mode) else b""
         finally:
-            os.close(lock)
+            os.close(fd)
     finally:
         os.close(directory)
     token = raw.decode("ascii", "replace")
@@ -88,19 +86,26 @@ def form_token(journal):
 
 
 def _new_form_token(directory, flags):
+    """Make J/form-token unless another start made it first; the caller reads back whichever token is in place."""
     token = secrets.token_urlsafe(32)
-    fd = os.open(FORM_TOKEN_TMP, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | flags, 0o600, dir_fd=directory)
+    temp = "%s.%s" % (FORM_TOKEN_TMP, secrets.token_hex(8))  # private to this start: no other start writes it
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags, 0o600, dir_fd=directory)
     try:
-        os.fchmod(fd, 0o600)  # exact mode whatever the umask; a leftover temp file from a crash is truncated and reused
-        view = memoryview(token.encode("ascii"))
-        while view:
-            view = view[os.write(fd, view):]
-        os.fsync(fd)
+        try:
+            os.fchmod(fd, 0o600)  # exact mode whatever the umask
+            view = memoryview(token.encode("ascii"))
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            os.link(temp, FORM_TOKEN, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+        except FileExistsError:  # another start linked its token first; both read that one back
+            pass
     finally:
-        os.close(fd)
-    os.rename(FORM_TOKEN_TMP, FORM_TOKEN, src_dir_fd=directory, dst_dir_fd=directory)
+        os.unlink(temp, dir_fd=directory)
     os.fsync(directory)
-    return token
 
 
 def _canon(entry):
