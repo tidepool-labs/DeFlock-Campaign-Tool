@@ -105,6 +105,40 @@ class RefusedReviewFormTests(ServerCase):
         self.assertIn('name="expected_revision" value="1"', page)
         self.assertEqual((journal(self.project), self.row()), (log, winner))
 
+    def test_stale_token_page_keeps_the_checked_revision_when_another_writer_saves_mid_request(self):
+        # Terra RETURN c31abe73: the stale-form check and the page it renders must be the same queue read. Here the
+        # other writer saves right after the check's read; the page must still carry the checked revision, so G's
+        # next press (Save or Approve) is refused as stale instead of overwriting the other writer.
+        from campaign_tool.records import console_snapshot
+        real, project, ident = console_snapshot.LiveSource.queue_rows, self.project, self.draft_row["id"]
+        for seen, (action, extra) in enumerate((("edit", {}), ("approve", {"signature": "G"}))):
+            with self.subTest(action=action):
+                reads, other = [], "Other writer text %d" % seen
+
+                def queue_rows(source, reads=reads, other=other, seen=seen):
+                    rows = real(source)
+                    reads.append(rows)
+                    if len(reads) == 1:
+                        aq.edit(project, ident, "operator-2", other, expected_revision=seen)
+                    return rows
+                log = journal(self.project)
+                with mock.patch.object(console_snapshot.LiveSource, "queue_rows", queue_rows):
+                    status, _, page = self.post(action, csrf_token="from-before-the-restart", body=TYPED,
+                                                expected_revision=str(seen), **extra)
+                self.assertEqual((self.row()["revision"], self.row()["body"]), (seen + 1, other))  # the write happened
+                self.assertEqual(status, 400)
+                self.assertIn("&lt;b&gt;typed&lt;/b&gt;", page)
+                self.assertIn('name="expected_revision" value="%d"' % seen, page)
+                self.assertNotIn('name="expected_revision" value="%d"' % (seen + 1), page)
+                after = journal(self.project)  # only the other writer's one save was recorded
+                self.assertTrue(after.startswith(log))
+                self.assertEqual(after[len(log):].count(b"\n"), 1)
+                self.assertIn(b'"actor":"operator-2"', after[len(log):])
+                status, _, page = self.post(action, body=TYPED, expected_revision=str(seen), **extra)  # G presses it
+                self.assertEqual(status, 409)
+                self.assertEqual((self.row()["revision"], self.row()["body"], self.row()["status"]),
+                                 (seen + 1, other, "pending"))
+
     def test_stale_token_outside_the_review_page_is_still_refused_plainly(self):
         tree, log = self.tree(), journal(self.project)
         status, _, page = self.http.post("/approvals/reject", {"csrf_token": "from-before-the-restart",

@@ -1061,18 +1061,21 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _stale_form(self, ident, fields, typed, choice=None):
         """A review-page form whose token predates a console restart: the page again with the typed text, unless the
         draft moved past the revision that page showed (then 409 with the text to copy; never re-based on the newer
-        revision). Nothing is recorded either way."""
+        revision). Nothing is recorded either way. The page is rendered from the same rows read that was checked, so a
+        save by another writer between the check and the page cannot pair the typed text with a newer revision."""
+        rows = None
         if "expected_revision" in fields:
             try:
-                row = next((r for r in self.options["source"].queue_rows() if r["id"] == ident), None)
+                rows = {r["id"]: r for r in self.options["source"].queue_rows()}
             except (OSError, ValueError, KeyError, TypeError, approval_queue.ApprovalQueueError):
                 return self._fail(503, "journal_unavailable")
+            row = rows.get(ident)
             if row is None:
                 return self._fail(404)
             if not REVISION.fullmatch(fields["expected_revision"]) or row["revision"] != int(fields["expected_revision"]) \
                     or row["status"] != "pending":
                 return self._stale(ident, typed[1] if typed else None)
-        return console_review.refuse(self, ident, STALE_FORM, typed, choice)
+        return console_review.refuse(self, ident, STALE_FORM, typed, choice, rows=rows)
 
     def _approve_refused(self, code):
         return self._fail(409, code, detail=("Your last edit is still being applied. " if code == "approve_edit_pending"

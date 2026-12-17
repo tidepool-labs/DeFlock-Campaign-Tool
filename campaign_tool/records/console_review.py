@@ -1080,11 +1080,12 @@ def serve(handler):
     return _show(handler, ids[0], 200, None, choices[0] if choices else None)
 
 
-def refuse(handler, ident, message, typed, choice=None):
-    """A refused review form: the review page again (400) with the reason; typed = (field, text) is echoed escaped."""
+def refuse(handler, ident, message, typed, choice=None, *, rows=None):
+    """A refused review form: the review page again (400) with the reason; typed = (field, text) is echoed escaped.
+    rows, when given, is the queue read the caller already checked; the page renders that read, not a newer one."""
     if typed is None:
-        return _show(handler, ident, 400, (message, None, None), choice)
-    return _show(handler, ident, 400, (message,) + typed, choice)
+        return _show(handler, ident, 400, (message, None, None), choice, rows=rows)
+    return _show(handler, ident, 400, (message,) + typed, choice, rows=rows)
 
 
 def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, rows=None):
