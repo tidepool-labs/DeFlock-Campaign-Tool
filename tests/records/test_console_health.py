@@ -252,6 +252,28 @@ class HealthPage(Panel):
         self.assertIn("Current: the export matches that run.", html)
         self.assertIn("It is the newest update.", html)
 
+    # Owner: one list keeps the check's own result (AGE-3184 #2595 RETURN: a copy still within its grace window read
+    # only "... A newer update has finished since." or "could not compare"). Fails if the pending sentence is dropped,
+    # or if "shows the newest update" is dropped when the comparison cannot confirm it.
+    def test_data_line_keeps_a_pending_copy_and_an_unconfirmed_current_result(self):
+        def date_export(dest):
+            path = dest / "EXPORT.json"
+            path.write_text(json.dumps(dict(json.loads(path.read_text()), exported_at="2026-11-11T23:00:00Z")))
+
+        self.make_export(mutate=date_export)
+        self.start_health(export=True)
+        Path(self.report_path).write_text(json.dumps(dict(report_for(NOW + timedelta(days=7)), run_id=RUN)))
+        pending = dict(check="console_export", state="ok", reason_code="console_export_pending", since=None)
+        current = dict(pending, reason_code="console_export_current")
+        for check, first in ((pending, "The newest update is still being copied to this console. "),
+                             (current, "This console shows the newest update. ")):
+            with self.subTest(check["reason_code"]), \
+                    mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=[check], waiting=0)):
+                shown = visible_text(self.get("/health"))
+                self.assertIn("This console's data " + first + "This console shows data copied", shown)
+                self.assertIn("We could not compare it with the newest update.", shown)
+                self.assertEqual(shown.split("Technical details")[0].count("This console's data"), 1)
+
     # Owner: the data-age line in the page's own words (AGE-3184 census 12-16: "(0 hours ago)" under a header that
     # said "(less than an hour ago)"). Fails if a fresh copy reads as 0 hours, or the line and header disagree.
     def test_data_age_line_uses_the_header_words(self):

@@ -440,12 +440,15 @@ def _plain_checks(checks, more=()):
 
 
 def _with(check, extra):
-    """A check's sentence, then the same-named extra line (taken out of ``extra``). A working This console's data line
-    says the newest-update fact in full, so it replaces the short sentence instead of repeating it."""
+    """A check's sentence, then the same-named extra line (taken out of ``extra``). Only when the check found this
+    console on the newest update and the extra line says that same fact does the extra line replace the short
+    sentence; any other result (still being copied, could not compare) keeps the check's own sentence first."""
     words = extra.pop(_name(check), None)
     if words is None:
         return _says(check)
-    return words if _name(check) == "This console's data" and _state(check) == "ok" else "%s %s" % (_says(check), words)
+    if check.get("reason_code") == "console_export_current" and (words == LIVE or words.endswith(NEWEST)):
+        return words
+    return "%s %s" % (_says(check), words)
 
 
 def _backup_checks(directory):
@@ -479,9 +482,13 @@ def _plain_space(system, places):
     return " ".join(parts)
 
 
+LIVE = "This console shows live data."
+NEWEST = " It is the newest update."
+
+
 def _plain_data(pin, path, now):
     if pin is None:
-        return "This console shows live data."
+        return LIVE
     exported = _time(pin.exported_at)
     if exported is None or exported > now:
         return "We could not tell when this console's data was copied."
@@ -497,7 +504,7 @@ def _plain_data(pin, path, now):
     start = next((_time(r["started_at"]) for r in reports if r["run_id"] == pin.run_id), None)
     start = start or console_data_age._run_start(pin.run_id) or exported
     if reports[0]["run_id"] == pin.run_id:
-        return text + " It is the newest update."
+        return text + NEWEST
     if datetime.fromisoformat(reports[0]["started_at"]) > start:
         return text + " A newer update has finished since."
     return text + " We could not compare it with the newest update."
