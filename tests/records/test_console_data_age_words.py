@@ -114,6 +114,23 @@ class Served(snapshots.Panel):
         self.assertEqual(page.count('<footer class="muted">'), 1)
         self.assertEqual(page.count(marker), 1)
 
+    def test_what_needs_attention_has_one_technical_details_fold(self):
+        # AGE-3184 census 12-16: What needs attention showed "Technical details", the legal note, then a second
+        # "Technical details" for the run and export. Contract: the note comes first and the footer joins the page's
+        # own fold, so the page has one, with the readback line in it once. Nearest allowed: the note stays on the
+        # page, in plain view.
+        name = self.make_export()
+        self.stamp("2026-11-10T20:00:00Z")
+        self.up(as_of=self.now.date().isoformat())
+        page = self.get("/oversight")
+        self.assertEqual(page.count(TECH), 1)
+        fold = page[page.index(TECH):]
+        marker = "<p>Run %s, export %s, exported 2026-11-10T20:00:00Z.</p>" % (snapshots.RUN, name)
+        self.assertIn('<footer class="muted">' + marker + "</footer></details>", fold)
+        self.assertEqual(page.count(marker), 1)
+        note = "Past due and stuck are counted from our own records, not a legal finding."
+        self.assertIn(note, page[:page.index(TECH)])
+
     def test_unreadable_time_never_claims_a_time(self):
         self.make_export()
         self.up(as_of=self.now.date().isoformat())
