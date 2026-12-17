@@ -55,15 +55,15 @@ UNKNOWN = {"golive_not_configured": "We cannot tell which steps are not working 
 
 
 def render(state):
+    if state.get("state") == "ok" and not state.get("rows"):
+        # AGE-3184 live 12-17: "Not working yet" over "Everything runs for real." said the opposite of its one line.
+        return '<section id="not-working"><h2>Everything runs for real</h2></section>'
     out = ['<section id="not-working"><h2>Not working yet</h2>']
     if state.get("state") != "ok":
         out.append('<p role="status">%s</p>' % esc(
             UNKNOWN.get(state.get("code"), UNKNOWN["golive_unreadable"])))
         return "".join(out + ['</section>'])
     rows = state["rows"]
-    if not rows:
-        out.append('<p>Everything runs for real.</p>')
-        return "".join(out + ['</section>'])
     # A plain list of what does not work yet, not a progress count (G 11-29: no build progress on Home). Only a stopped
     # step or one that waits for G stays open (G 12-12: details collapsed); the rest fold into one line.
     top = [row for row in rows if row.get("stopped") or row["who"] == "you"]

@@ -65,8 +65,19 @@ class NotWorking(unittest.TestCase):
         self.assertEqual(html.count("<li>"), 2)
         self.assertEqual(banned_words(html), [])
 
+    def test_all_live_says_so_once_without_the_not_working_heading(self):
+        # AGE-3184 live 12-17 (engine c944bd44): Home read "Not working yet" over "Everything runs for real.", a heading
+        # that said the opposite of its only line. When every step runs, the section is that one plain fact.
+        html = nw.render(self.load([row("1", "LIVE", None), row("A4", "REHEARSED", "gate", pipeline=False)]))
+        self.assertEqual(html, '<section id="not-working"><h2>Everything runs for real</h2></section>')
+        self.assertEqual(banned_words(html), [])
+        # One step left keeps the heading and the list.
+        html = nw.render(self.load([row("1", "LIVE", None), row("4", "REHEARSED", "gate")]))
+        self.assertIn("<h2>Not working yet</h2>", html)
+        self.assertNotIn("Everything runs for real", html)
+
     def test_all_live_and_unknown_states(self):
-        self.assertIn("<p>Everything runs for real.</p>", nw.render(self.load([row("1", "LIVE", None)])))
+        self.assertIn("<h2>Everything runs for real</h2>", nw.render(self.load([row("1", "LIVE", None)])))
         self.assertEqual(nw.load(None), {"state": "unavailable", "code": "golive_not_configured"})
         self.assertEqual(nw.load("/runtime/target/other.json")["state"], "unavailable")
         # AGE-3184: one plain sentence under the heading; the heading is not repeated as a "Not working yet: unknown." label.

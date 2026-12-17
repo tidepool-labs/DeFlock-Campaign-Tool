@@ -80,7 +80,8 @@ class HomeGoLiveTests(Base):
         for stage in golive_catalog.STAGES:
             self.write_live(stage)
         page = self.get("22 of 22 pipeline stages live; 2 pipeline stages machine-proven · No planned actions.")
-        self.assertIn('<p>Everything runs for real.</p>', page)
+        self.assertIn('<section id="not-working"><h2>Everything runs for real</h2></section>', page)
+        self.assertNotIn('Not working yet', page)
 
     def test_c2_missing_or_invalid_inputs(self):
         """C2: Missing or invalid archives change only the Not working yet section, with no error detail."""
