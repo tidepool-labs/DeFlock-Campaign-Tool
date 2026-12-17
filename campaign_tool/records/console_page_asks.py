@@ -10,6 +10,9 @@ PATHS = ("/asks",)
 NAV = ("Past requests", 31)
 STATUS = {"produced": "Records provided", "answered": "Answered", "denied": "Denied",
           "no-records": "No records found", "closed": "Closed", "pending": "Waiting for a reply"}
+# AGE-3184 census 12-17: a question with no answer on record, or with answers that disagree or are not checked against
+# a page, read "Outcome unknown". Plain words; the reference stays in the item's Technical details box.
+NO_CLEAR_ANSWER = "No clear answer on record"
 CHECK = {"SEND": "Ready for your review", "FIX": "Changes needed", "HOLD": "Draft on hold"}
 SECONDARY = {"quoted": "Quoted by the agency", "restated": "Restated by the agency"}
 STYLE = """
@@ -198,7 +201,7 @@ def panel(data, key, jump=True, said="", name=None):
         source = sources.get(ask["cite"])
         # The request and filing references are codes; they sit in a closed box for checking (AGE-3184).
         items.append('<details><summary><strong>Item %s</strong> · %s<br><small>%s</small></summary>%s<p>%s</p>%s'
-                     '</details>' % (esc(ask["number"]), esc(STATUS.get(ask["status"], "Outcome unknown")),
+                     '</details>' % (esc(ask["number"]), esc(STATUS.get(ask["status"], NO_CLEAR_ANSWER)),
                                      esc(_day(ask["date"])), "<p>%s.</p>" % esc(source) if source else "", esc(ask["text"]),
                                      _refs("Request %s · %s" % (ask["request"], refs))))
     out.append(_newest(items, "questions"))
