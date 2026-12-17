@@ -1540,10 +1540,21 @@ class CurrentSource(Apply):
         self.make_export(run)
 
     def test_held_drafts_are_findable_without_an_approval_handoff(self):
-        self.assertIn("1 of 1", self.get("/approve"))
+        ready = self.get("/approve")
+        self.assertIn("1 of 1", ready)
+        self.assertNotIn("Nothing to approve", ready)  # nearest allowed: a letter to approve is shown, no such line
         self.source.make_receipt("FIX")
         self.source.file()
         self._refresh()
+        # AGE-3184 live 12-17: with every letter on hold Approve read "Approve" then "N drafts are on hold:". It says
+        # first that there is nothing to approve, with the held list (the same as Home's) right under it in one box.
+        page = self.get("/approve")
+        self.assertIn('<section class="task"><h2>Nothing to approve</h2>', page)
+        box = page.split('<section class="task">', 1)[1]
+        self.assertTrue(box.startswith('<h2>Nothing to approve</h2><section class="held-letters" role="status"><p>1 '
+                                       'draft is on hold:</p><ul><li><a href="/review?id=%s">City</a>' % self.pending_id),
+                        box[:300])
+        self.assertEqual(banned_words(box.split("</section></section>", 1)[0]), [])
         for path in ("/approve", "/"):
             page = self.get(path)
             self.assertNotIn("All caught up", page)
