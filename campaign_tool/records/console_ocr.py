@@ -452,10 +452,15 @@ def render_list(doc, items, form_ok, error=None, cites=None, names=None):
             out.append("<p>We could not tell which pages our research uses, so the most important pages may not "
                        "come first.</p>")
         out.append('<ul class="pages">%s</ul>' % _rows(rows[:SHOWN], items, cites, names))
+        # The rest stay one tap away, folded, so the page opens on the next few pages only. Pages still to check and
+        # pages already checked fold apart (AGE-3184 census 12-17: "957 pages to check" sat over one "Show the other
+        # 1035 pages" that mixed in the 88 confirmed), so the fold's count never disagrees with the heading's.
         rest = rows[SHOWN:]
-        if rest:  # the rest stay one tap away, folded, so the page opens on the next few pages only
-            out.append('<details class="rest"><summary>Show the other %d page%s</summary><ul class="pages">%s</ul></details>' % (
-                len(rest), "" if len(rest) == 1 else "s", _rows(rest, items, cites, names)))
+        for part, words in (([r for r in rest if _open(r)], "Show %d more page%s to check"),
+                            ([r for r in rest if not _open(r)], "Show %d page%s already checked")):
+            if part:
+                out.append('<details class="rest"><summary>%s</summary><ul class="pages">%s</ul></details>' % (
+                    words % (len(part), "" if len(part) == 1 else "s"), _rows(part, items, cites, names)))
         out.append('<details class="tech"><summary>Technical details</summary><ul>%s</ul></details>' % "".join(
             "<li>%s: %s, page %d</li>" % (esc(_name(row, items, names)), esc(_label(row, items)), row["page_no"])
             for row in rows))
