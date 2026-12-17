@@ -105,10 +105,15 @@ def _load_health(project, target_dir, now):
         return _unavailable("health_unreadable")
 
 
-def _load_queue(project, source):
+def _load_queue(project, source, run_id=None):
+    """``run_id``: each letter's office is then named as that run's Agencies list names it (display only)."""
     try:
         rows = source.queue_rows()
-        return {"state": "ok", "rows": rows, **ask_ledger.mail_context(source, rows)}
+        context = ask_ledger.mail_context(source, rows)
+        if run_id and context["mail_offices"]:
+            from .console_page_facts import letter_offices, list_names
+            context["mail_offices"] = letter_offices(context["mail_offices"], list_names(project, run_id))
+        return {"state": "ok", "rows": rows, **context}
     except approval_queue.ApprovalQueueError as error:
         return _unavailable(error.code if error.code.startswith("console_model_") else "queue_invalid")
     except OSError:
@@ -157,7 +162,7 @@ def load(project, run_id, run_report_path=None, now=None, *, source=None):
     target = _target(run_report_path)
     return {"run_id": run_id, "now": now, "timeline": board["timeline"], "links": board["links"], "tiers": board["tiers"],
             "runs": _load_runs(target, now), "health": _load_health(project, target, now),
-            "queue": _load_queue(project, source), "public": _load_public(project, source), "project": project,
+            "queue": _load_queue(project, source, run_id), "public": _load_public(project, source), "project": project,
             "source": source}
 
 

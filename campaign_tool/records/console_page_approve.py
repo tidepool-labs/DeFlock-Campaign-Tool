@@ -170,6 +170,8 @@ def serve(handler):
         model = (console_board.load(options['project'], options['run_id']) if options['run_id'] else
                  {'timeline': {}, 'received': {}})
         model.update(ask_ledger.mail_context(source, rows.values()))
+        from .console_page_facts import letter_offices, list_names
+        model['mail_offices'] = letter_offices(model['mail_offices'], list_names(options['project'], options['run_id']))
         note = ''
         if field == 'done':
             _, office = model['mail_offices'].get(ident, (None, None))

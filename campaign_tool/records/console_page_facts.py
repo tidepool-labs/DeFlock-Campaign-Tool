@@ -169,6 +169,26 @@ def agency_name(key, names):
     return (names or {}).get(key) or console_layout.words(key) or key
 
 
+def list_names(project, run_id):
+    """agency_names() for a page that may have no run. {} when there is none or the names cannot be read, so callers
+    keep their old wording: a name never makes a page or a draft unavailable."""
+    try:
+        return agency_names(project, run_id) if run_id else {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def letter_offices(offices, names):
+    """{draft id: (office key, name)} with each office named as the Agencies list names it (display only).
+
+    AGE-3184 census 12-16: Drafts, Home and a letter's page named a letter's office by the mail history's short name
+    ("County Sheriff", "Grover Beach", "Cal Poly") while the Agencies list said "San Luis Obispo County Sheriff-Coroner",
+    "City of Grover Beach / Grover Beach Police Department", ...; "County Sheriff" sat next to "Kern County Sheriff".
+    The key and every check that reads the mail history's own name stay as they were; an office the list does not
+    name keeps its old name."""
+    return {ident: (key, (names or {}).get(key) or name) for ident, (key, name) in offices.items()}
+
+
 def _tech(rows):
     """Collapsed debugging box: the raw keys, document short ids and codes G does not need to act."""
     return '<details class="tech"><summary>Technical details</summary>%s</details>' % "".join(rows)

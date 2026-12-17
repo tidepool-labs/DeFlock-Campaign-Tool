@@ -163,14 +163,15 @@ def _newest(items, many):
         len(items) - SHOWN, many, "".join(items[SHOWN:]))
 
 
-def panel(data, key, jump=True, said=""):
+def panel(data, key, jump=True, said="", name=None):
     """The office's history. ``jump`` adds the link down to its messages; the letter's page has that link on the
     letter itself, so it passes False and the link is offered once (AGE-3184 live census 12-15). ``said`` is the
-    draft check shown on the same page: a history problem it already shows word for word is not shown again."""
+    draft check shown on the same page: a history problem it already shows word for word is not shown again.
+    ``name``: the office as the Agencies list names it (AGE-3184), else the mail history's own name."""
     agency = data["agencies"][key]
     asks, messages = agency["asks"], agency["messages"]
     out = ['<section class="asks" id="office-history" aria-label="Prior correspondence" tabindex="0">',
-           '<a href="/asks">All agencies</a><h2>%s</h2>' % esc(agency["name"]),
+           '<a href="/asks">All agencies</a><h2>%s</h2>' % esc(name or agency["name"]),
            '<small>%s</small>' % esc(_checked(data["synced"]))]
     for gap in ledger.gaps(data, key):
         line = '<p class="diag">%s</p>' % esc(gap)
@@ -397,13 +398,14 @@ def assessment(data, row):
     return "".join(out) + "</details></section>"
 
 
-def beside(row, data, edit="", check="", said=None, act=""):
+def beside(row, data, edit="", check="", said=None, act="", name=None):
     """The letter beside the office's history. ``edit`` (the page's Edit draft link, when it can be edited) sits on
     the letter itself, so G reads it and taps Edit in one place (AGE-3184). ``check`` (the draft check of a letter
     ready to approve) follows the letter in the same column, so on a phone it comes before the office's history.
     ``said`` is the draft check when the page shows it elsewhere (a held letter shows it first); default ``check``.
     ``act`` (who it goes to and the Approve button) follows the check in the same column, so G approves right after
-    reading, not after the office's history; it is used only when the history is shown beside the letter."""
+    reading, not after the office's history; it is used only when the history is shown beside the letter.
+    ``name``: the office's heading in the history (see panel())."""
     said = check if said is None else said
     if data:
         try:
@@ -426,7 +428,7 @@ def beside(row, data, edit="", check="", said=None, act=""):
                             "ask-link" if jump[0] == "#past-messages" else "ask-jump", jump[0], esc(jump[1]))
                         if jump else "",
                         esc(row["body"]), "<p>%s</p>" % edit if edit else "", check, act,
-                        panel(data, key, jump=False, said=said)))
+                        panel(data, key, jump=False, said=said, name=name)))
     return '<p class="diag">Agency history is missing. <a href="/asks">Check past requests</a>.</p>' + check
 
 
@@ -436,6 +438,8 @@ def serve(handler):
         handler._fail(400)
         return True
     data = handler.options["source"].ask_history()
+    from .console_page_facts import list_names  # AGE-3184: each office as the Agencies list names it (display only)
+    names = list_names(handler.options.get("project"), handler.options.get("run_id")) if data else {}
     out = ["<h1>Review past requests</h1>"]
     if not data:
         out.append('<p class="diag">History is unavailable. Check for missing messages or files before drafting.</p>')
@@ -444,7 +448,7 @@ def serve(handler):
         if key not in data["agencies"]:
             handler._fail(404)
             return True
-        out.append(panel(data, key))
+        out.append(panel(data, key, name=names.get(key)))
     else:
         out.append('<p>Choose an agency to see what we asked and how it replied.</p>')
         # AGE-3184 live census 12-15 14:15: 17 of 21 lines then ended " · Not fully checked yet". The offices with
@@ -453,7 +457,8 @@ def serve(handler):
         if data["healthy"] is not True or not ledger.fresh(data["synced"]):
             out.append('<p class="diag">The last mail check did not finish or is too old, so any office below may be '
                        'missing messages.</p>')
-        offices = sorted(data["agencies"].items(), key=lambda item: item[1]["name"])
+        offices = sorted(((k, dict(a, name=names.get(k) or a["name"])) for k, a in data["agencies"].items()),
+                         key=lambda item: item[1]["name"])
         unchecked = [(k, a) for k, a in offices if a["gaps"]]
         others = [(k, a) for k, a in offices if not a["gaps"]]
         # AGE-3184 census 12-16: "Not fully checked yet: 17" did not say 17 of what. The count comes first, with its
