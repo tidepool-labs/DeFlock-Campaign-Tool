@@ -25,7 +25,7 @@ SNAPSHOTS = {
 }
 
 
-PLAIN = {"ok": "Your approvals can be checked and take effect.",
+PLAIN = {"ok": "Working. Each one is checked before it is used.",
          "unavailable": "Your approvals are saved, but they wait until the approval check works again.",
          # an old export without the field is not proof the check is broken
          "unknown": "Not known. This saved copy does not show whether the approval check works."}

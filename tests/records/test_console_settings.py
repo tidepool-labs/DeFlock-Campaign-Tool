@@ -60,6 +60,21 @@ class SettingsTests(Base):
         self.assertNotIn('approvals verify', html)
         self.assertNotIn('take effect', html)
 
+    def test_working_approvals_say_approval_once_on_settings_and_home(self):
+        # AGE-3184 live 12-17: Settings read "Your approvals" over "Your approvals can be checked and take effect.",
+        # and Home's System line "Approvals: Your approvals can be checked and take effect." Say it once, plainly.
+        from campaign_tool.records import approval_anchor_status as anchor, console_home as home
+        working = home.approval_words({'approval_anchor': anchor.OK, 'approval_anchor_pinned': True})
+        self.assertEqual(working, 'Working. Each one is checked before it is used.')
+        line = home.render_system({'queue': {'state': 'unavailable'}, 'approval_anchor': anchor.OK,
+                                   'approval_anchor_pinned': True})
+        self.assertIn('<li id="approval-anchor">Approvals: Working. Each one is checked before it is used.</li>', line)
+        for state in (anchor.OK, anchor.UNAVAILABLE, anchor.UNKNOWN):  # the other two keep their words
+            words = home.approval_words({'approval_anchor': state, 'approval_anchor_pinned': True})
+            self.assertEqual(words.lower().count('your approvals'), 0 if state != anchor.UNAVAILABLE else 1, state)
+        self.assertEqual(home.approval_words({'approval_anchor': anchor.OK, 'approval_anchor_pinned': False}),
+                         cs._UNPINNED)  # a live source still cannot tell
+
     def test_missing_and_invalid_send_config(self):
         html = self.render()
         for text in ('not given to the console', '<dt>Public updates</dt><dd>Off</dd>',
