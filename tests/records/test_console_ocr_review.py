@@ -767,10 +767,40 @@ class ShortList(unittest.TestCase):
         opened = page.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0]
         self.assertEqual(opened.count("<li>"), console_ocr.SHOWN)
         folded = page.split('<details class="rest">', 1)[1].split("</details>", 1)[0]
-        self.assertIn("<summary>Show the other 3 pages</summary>", folded)
+        self.assertIn("<summary>Show 3 more pages to check</summary>", folded)
         self.assertEqual(sorted(re.findall(r'/ocr-review\?id=([0-9a-f]{64}-1)"', opened + folded)),
                          sorted(r["id"] for r in rows))  # every page is still one tap away, each once
         self.assertNotIn('<details class="rest">', self.listing(self.rows(console_ocr.SHOWN), cites={}))
+
+    def test_pages_to_check_and_pages_already_checked_fold_apart(self):
+        # AGE-3184 census 12-17 (throwaway copy, GET only): "957 pages to check" sat over one "Show the other 1035
+        # pages" that also held the 88 confirmed. Contract: the pages still to check fold under their own count, which
+        # with the open list adds up to the heading's; checked pages (and saved choices) fold apart, after. Fails if
+        # the two mix, a page is dropped or listed twice, or a fold shows with nothing in it.
+        todo = self.rows(console_ocr.SHOWN + 3)
+        done = [{**r, "id": "%064x-2" % i, "page_no": 2, "state": "confirmed"} for i, r in enumerate(self.rows(2))]
+        saved = self.rows(1, pending_apply="pending apply: ocr_confirm 2026-12-15")
+        saved[0]["id"], saved[0]["original_sha256"] = "%064x-1" % 99, "%064x" % 99
+        counts = {"pending": len(todo) + 1, "confirmed": 2, "rejected": 0}
+        for cites, rows in (({}, done + saved + todo), (None, done + saved + todo), ({}, todo + saved + done),
+                            (None, todo[::-1] + done + saved)):
+            with self.subTest(cites=cites, first=rows[0]["state"]):
+                page = console_ocr.render_list({"rows": rows, "counts": counts, "truncated": False}, {}, True,
+                                               cites=cites)
+                self.assertIn("<h2>%d pages to check</h2>" % len(todo), page)
+                folds = re.findall(r'<details class="rest"><summary>(.*?)</summary>(.*?)</details>', page)
+                self.assertEqual([s for s, _ in folds], ["Show 3 more pages to check", "Show 3 pages already checked"])
+                self.assertNotIn("Show the other", page)
+                ids = [re.findall(r'/ocr-review\?id=([0-9a-f]{64}-\d)"', body) for _, body in folds]
+                self.assertEqual(len(ids[0]), 3)
+                self.assertEqual(sorted(ids[1]), sorted(r["id"] for r in done + saved))
+                opened = page.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0]
+                every = re.findall(r'/ocr-review\?id=([0-9a-f]{64}-\d)"', opened) + ids[0] + ids[1]
+                self.assertEqual(sorted(every), sorted(r["id"] for r in rows))  # each page once, none dropped
+                self.assertEqual(banned_words(page), [])
+        only_todo = self.listing(self.rows(console_ocr.SHOWN + 1), cites={})
+        self.assertIn("<summary>Show 1 more page to check</summary>", only_todo)
+        self.assertNotIn("already checked</summary>", only_todo)
 
     def test_a_listed_page_says_only_what_helps_pick_it(self):
         # Fails on the old row: a repeated "Awaiting confirmation", two decimals of confidence and "cited by 0".
@@ -830,7 +860,7 @@ class ShortList(unittest.TestCase):
         opened = listed.split('<ul class="pages">', 1)[1].split("</ul>", 1)[0]
         self.assertIn("<strong>A document, %d pages</strong>" % console_ocr.SHOWN, opened)
         folded = listed.split('<details class="rest">', 1)[1].split("</details>", 1)[0]
-        self.assertIn("<summary>Show the other 4 pages</summary>", folded)
+        self.assertIn("<summary>Show 4 more pages to check</summary>", folded)
         self.assertIn("<strong>A document, 4 pages</strong>", folded)
         self.assertNotIn("A document, 1 pages", listed)
         # Ranked by confidence, a group's links still read in page order (96.4% page 9 ranks before 96.9% page 6)
