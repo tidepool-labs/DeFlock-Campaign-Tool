@@ -115,6 +115,24 @@ class Calendar(unittest.TestCase):
         self.assertIn("Answer due · request 1 · worked out from the law", week)  # Home in plain words (AGE-3184)
         self.assertNotIn(digest, page)  # the law package's name stays on the calendar's own details
 
+    def test_a_month_day_says_each_kind_once_with_a_count(self):
+        # AGE-3184 census of main 12-17 (throwaway copy, GET only): the month grid's Dec 28 read "Answer due Answer
+        # due" for two offices' answer dates. Contract: a day names each kind once, with how many when there are
+        # several; a day with one date keeps its plain kind; the list of dates above still has one row per date; every
+        # kind has a counted form. Fails if a kind repeats in one day, a lone date gains a count, or a kind is missing.
+        rows = [row("alpha-pd", "R-1"), row("beta-so", "R-2"), row("gamma-pd", "R-3", clock(due="2026-11-12",
+                                                                                         base_due="2026-11-12"))]
+        html = cc.render(self.model(rows), TODAY, date(2026, 11, 1))
+        month = html.split('<section id="calendar-month"', 1)[1]
+        self.assertIn("<td>9<span>2 answers due</span></td>", month)
+        self.assertIn("<td>23<span>3 latest dates if they take more time</span></td>", month)
+        self.assertIn("<td>12<span>Answer due</span></td>", month)
+        self.assertNotIn("Answer due</span><span>Answer due", month)
+        agenda = html.split('<section id="calendar-month"', 1)[0]
+        self.assertEqual(agenda.count('<span class="when">Nov 9</span>'), 2)
+        self.assertEqual(set(cc.PLURAL_KINDS), set(cc.PLAIN_KINDS))
+        self.assertEqual(banned_words(html), [])
+
     def test_mismatch_missing_package_and_stale_timeline_are_unverified(self):
         from campaign_tool import law
         for failure in ("package", "missing", "stale"):
