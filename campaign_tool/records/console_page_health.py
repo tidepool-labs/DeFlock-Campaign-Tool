@@ -310,7 +310,7 @@ SAYS.update({
     "agency_mail_old_snapshot": "Mail was last checked an hour or more ago, so newer emails may not show yet.",
     "agency_mail_overdue": "At least one email from an agency came in over an hour ago and is not on What happened yet.",
     "agency_mail_waiting": "At least one new email from an agency is not on What happened yet.",
-    "agency_mail_filed": "Every email we know of from an agency is on What happened.",
+    "agency_mail_filed": "Every email from an agency is on What happened.",  # = mail_coverage.words(), same page
     "agency_mail_unavailable": "We could not check whether every email from an agency is on What happened.",
 })
 # Backup warnings are read apart from the engine's checks but count in the summary and the list of problems, so the

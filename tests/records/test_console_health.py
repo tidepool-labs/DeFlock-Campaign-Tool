@@ -329,6 +329,10 @@ class HealthPage(Panel):
         late = page.SAYS["agency_mail_late_intake"]
         self.assertEqual(late, "In the last day, at least one email reached What happened more than an hour after it "
                                "came in.")
+        # the row says what the mail line at the top of the same page says, word for word, where they share a fact
+        from campaign_tool.records import mail_coverage
+        self.assertEqual(page.SAYS["agency_mail_filed"], mail_coverage.words({"unhandled": 0}))
+        self.assertEqual(page.SAYS["agency_mail_unavailable"], mail_coverage.words({}))
 
     # Owner: the box counts every row under "What is wrong" (live readback 12-13: "2 things need a look" sat above
     # three problems, and a check that is not set up read "Could not be read. ... is not set up here"). Fails if a
