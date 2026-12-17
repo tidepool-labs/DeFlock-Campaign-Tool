@@ -378,6 +378,9 @@ class PinnedSettingsTests(Panel):
         self.assertEqual(tree_state(self.root), before)
         reminders = html.split('<h2>Reminders</h2>', 1)[1].split('<h2>', 1)[0]
         self.assertIn(cs.NO_SAVED_REMINDERS, reminders)
+        # AGE-3184 live 12-17: the plain fact, not the internal copy ("This saved copy of the records ...").
+        self.assertEqual(reminders.split('</section>', 1)[0], '<p>This page cannot show the reminder settings.</p>')
+        self.assertNotIn('saved copy', html.split('<details class="run-details">', 1)[0])
         self.assertNotIn('<ul', reminders)
         self.assertNotIn('followup-settings.json', reminders)
         self.assertNotIn('could not be read', reminders)
