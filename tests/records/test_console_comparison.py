@@ -76,7 +76,8 @@ class Comparison(Panel):
         self.assertIn("Answer to a records request on time (no request recorded)", html)
         self.assertIn("What they do matches what their own policy requires.", html)
         self.assertIn("(their own policy): <strong", html)
-        self.assertEqual(html.count(page.REVIEW), 31)
+        self.assertEqual(html.count('<details class="cmp-row">'), 31)
+        self.assertEqual(html.count(page.REVIEW), 16)  # each gap or match; a not-known check concludes nothing
         self.assertEqual(len(re.findall(r'href="https?://', html)), 31)
         self.assertEqual(len(re.findall(r'<a href="https://leginfo[^"]*" rel="noreferrer">', html)), 31)
         self.assertEqual(banned_words(html), [])
@@ -106,7 +107,7 @@ class Comparison(Panel):
         self.assertEqual(inside.count("Not known"), 15)
         self.assertNotIn('<details class="cmp-unknown">', harbor)  # all matching: nothing to fold
         self.assertEqual(harbor.count('<details class="cmp-row">'), 15)
-        self.assertEqual(html.count(page.REVIEW), 31)  # every check is still on the page
+        self.assertEqual(html.count('<details class="cmp-row">'), 31)  # every check is still on the page
         self.assertEqual(banned_words(html), [])
         listed = flat(self.live_get("/comparison?status=unknown"))
         self.assertNotIn('<details class="cmp-unknown">', listed)  # asked for: listed open
@@ -129,7 +130,7 @@ class Comparison(Panel):
         self.assertNotIn('class="task-list"', before)
         self.assertEqual(re.findall(r'<section class="task-list" aria-label="([^"]*)">', fold),
                          ["Synthetic harbor pd", "Synthetic mesa pd"])
-        self.assertEqual(fold.count(page.REVIEW), 31)  # every check is still there
+        self.assertEqual(fold.count('<details class="cmp-row">'), 31)  # every check is still there
         self.assertEqual(banned_words(html), [])
         harbor_only = dict(nothing, rows=[r for r in nothing["rows"] if r["agency_id"] == HARBOR])
         for view in (page.render({"state": "ok", "report": nothing}, MESA),
@@ -140,6 +141,55 @@ class Comparison(Panel):
         # One fact changes: one check is known. Each agency is shown open again, with its tally line.
         known = dict(nothing, rows=[dict(nothing["rows"][0], status="meets")] + nothing["rows"][1:])
         self.assertNotIn('class="cmp-all"', page.render({"state": "ok", "report": known}))
+
+    # AGE-3184 census 12-16 (throwaway copy, GET only): nothing checked yet, and /comparison said "Why: We have no
+    # checked record for this yet." and "This needs attorney review; not a legal conclusion." 212 times each, once in
+    # every check. Now a reason all of an agency's not-known checks share is said once above them, and a not-known
+    # check has no attorney line (it concludes nothing). Fails if the shared line is lost or said per check, if checks
+    # with different reasons get one line (a wrong reason for some), if a single check loses its own Why, if a gap or
+    # match loses its Why or attorney line, or if the reason code leaves Technical details.
+    def test_a_reason_every_not_known_check_shares_is_said_once(self):
+        nothing = dict(doc(), rows=[dict(r, status="unknown", reason="missing_or_unqualified_evidence")
+                                    for r in doc()["rows"]])
+        once = '<p class="cmp-why"><strong>Why:</strong> We have no checked record for any of these yet.</p>'
+        for view in ({}, {"status": "unknown"}, {"agency": MESA}):
+            with self.subTest(view=view):
+                html = flat(page.render({"state": "ok", "report": nothing}, view.get("agency"), view.get("status")))
+                agencies = 1 if view.get("agency") else 2
+                self.assertEqual(html.count(once), agencies)
+                self.assertNotIn("<strong>Why:</strong> We have no checked record for this yet.", html)
+                self.assertNotIn(page.REVIEW, html)
+                self.assertEqual(html.count("; reason %s</p>" % page.reason_text("missing_or_unqualified_evidence")),
+                                 html.count('<details class="cmp-row">'))  # each check's reason stays in Technical details
+                self.assertEqual(banned_words(html), [])
+        mesa = html[html.index("<h2>Synthetic mesa pd</h2>"):]
+        self.assertLess(mesa.index(once), mesa.index('<details class="cmp-row">'))  # said before the checks
+        # Two reasons in one agency, the odd one first or last: no shared line, each check keeps its own Why
+        mesa_rows = [i for i, r in enumerate(nothing["rows"]) if r["agency_id"] == MESA]
+        for odd_one in (mesa_rows[0], mesa_rows[-1]):
+            rows = [dict(r, reason="missing_redacted_or_unresolved_fact") if i == odd_one else r
+                    for i, r in enumerate(nothing["rows"])]
+            mixed = flat(page.render({"state": "ok", "report": dict(nothing, rows=rows)}, MESA))
+            self.assertNotIn('class="cmp-why"', mixed)
+            self.assertEqual(mixed.count("<strong>Why:</strong> We have no checked record for this yet."), 15)
+            self.assertEqual(mixed.count("<strong>Why:</strong> %s" % page.REASONS["missing_redacted_or_unresolved_fact"]), 1)
+        # One not-known check keeps its own Why
+        self.assertIn("<strong>Why:</strong> We have no checked record for this yet.", page._rows(nothing["rows"][:1], None))
+        self.assertNotIn('class="cmp-why"', page._rows(nothing["rows"][:1], None))
+        # A reason with no plain words is never said once (each check says "No plain description yet")
+        odd = [dict(r, reason="not_a_known_reason") for r in nothing["rows"][:3]]
+        self.assertNotIn('class="cmp-why"', page._rows(odd, None))
+        # Another shared reason with plain words is said once, in its own words
+        other = [dict(r, reason="missing_redacted_or_unresolved_fact") for r in nothing["rows"][:3]]
+        self.assertIn('<p class="cmp-why"><strong>Why:</strong> The same for each check here: %s</p>'
+                      % page.REASONS["missing_redacted_or_unresolved_fact"], page._rows(other, None))
+        # Gaps and matches are untouched: each keeps its Why and its attorney line. The fixture's own not-known checks
+        # have three reasons, so each keeps its own Why there.
+        real = flat(page.render({"state": "ok", "report": doc()}))
+        known = sum(1 for r in doc()["rows"] if r["status"] != "unknown")
+        self.assertEqual(real.count(page.REVIEW), known)
+        self.assertNotIn('class="cmp-why"', real)
+        self.assertEqual(real.count("<p><strong>Why:</strong>"), known + 15)
 
     def test_a_gap_against_their_own_policy_is_never_called_the_law(self):
         # AGE-3184 self-review: a row measured against the agency's own written policy (supplied_policy_*) counts in
