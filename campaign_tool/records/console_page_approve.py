@@ -61,6 +61,12 @@ def held_note(rows, approvals, held=None, offices=None, *, titled=False):
     for r in waiting:
         name = (offices or {}).get(r['id'], (None, None))[1] or console_layout.words(r['agency_id'])
         groups.setdefault((name, held[r['id']]), []).append(r['id'])
+    # AGE-3184 census of main 12-17: drafts that later letters replaced (two offices, three drafts) stood between the
+    # two that need something, each saying "Nothing to do." From two or more offices they are one last line.
+    from .console_page_asks import REPLACED
+    gone = [(name, ids) for (name, reason), ids in groups.items() if reason == REPLACED]
+    if len(gone) > 1:
+        groups = {key: ids for key, ids in groups.items() if key[1] != REPLACED}
     items = []
     for (name, reason), ids in groups.items():
         if len(ids) == 1:
@@ -69,6 +75,13 @@ def held_note(rows, approvals, held=None, offices=None, *, titled=False):
         links = ' · '.join('<a href="/review?id=%s">Draft %d</a>' % (esc(i), n) for n, i in enumerate(ids, 1))
         items.append('<li>%s, %d drafts. For each: %s <span class="each">%s</span></li>' % (
             esc(name), len(ids), esc(reason), links))
+    if len(gone) > 1:
+        names = [('<a href="/review?id=%s">%s</a>' % (esc(ids[0]), esc(name))) if len(ids) == 1 else
+                 '%s <span class="each">%s</span>' % (esc(name), ' · '.join(
+                     '<a href="/review?id=%s">Draft %d</a>' % (esc(i), n) for n, i in enumerate(ids, 1)))
+                 for name, ids in gone]
+        items.append('<li>Later letters replaced %d drafts, so there is nothing to do: %s.</li>' % (
+            sum(len(ids) for _, ids in gone), ', '.join(names)))
     return '<section class="held-letters" role="status"><p>%s</p><ul>%s</ul></section>' % (head, ''.join(items))
 
 
