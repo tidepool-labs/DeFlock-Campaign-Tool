@@ -127,10 +127,12 @@ class SettingsTests(Base):
         # AGE-3184 live 12-17 (GET only): with no drafts setting given to the console this box said "Not set up.
         # Approved letters are not put in your email Drafts." while Home and three letter pages said a copy went to
         # G's Drafts folder: the records update put them there. Contract: with no console setting, the box reads the
-        # same copy log those pages read; a copy placed or found there says letters go to Drafts at the next records
-        # update and the last day one went (Pacific, latest placed copy, any order; a failed copy is not one); none
-        # keeps the old line; an unreadable log claims neither; a console setting keeps its own line. Fails if the
-        # box says "Not set up" while the log shows copies in Drafts, or claims a copy the log does not show.
+        # same copy log those pages read; a copy placed or found there says records updates have put letters there
+        # and the last day one went (Pacific, latest placed copy, any order); a failed try after that copy is said
+        # with its day (#2581 review: an old copy never promises the next update will place one); none keeps the old
+        # line; an unreadable log claims neither; a console setting keeps its own line. Fails if the box says "Not
+        # set up" while the log shows copies in Drafts, claims a copy the log does not show, or promises the next
+        # records update puts letters there.
         class Placed(console_snapshot.LiveSource):
             def __init__(self, project, rows=(), error=None):
                 super().__init__(project)
@@ -144,7 +146,8 @@ class SettingsTests(Base):
         def copy(state='placed', at='2026-11-04T20:00:00Z', **extra):
             return {'queue_id': 'q', 'revision': 1, 'state': state, 'at': at, **extra}
 
-        goes = 'Approved letters go to your email Drafts at the next records update, not right after you approve.'
+        goes = ('Approved letters are not put in your email Drafts right after you approve. '
+                'Records updates have put them there.')
         old = 'Not set up. Approved letters are not put in your email Drafts.'
         cases = (  # copy log rows, the box's line
             ([], old),
@@ -152,10 +155,20 @@ class SettingsTests(Base):
             ([copy()], goes + ' The last one went there on Nov 4.'),
             ([copy('found_existing', at='2026-11-05T03:00:00Z')], goes + ' The last one went there on Nov 4.'),  # 7 PM PST
             ([copy(at='2026-11-02T20:00:00Z'), copy('found_existing', at='2026-11-06T20:00:00Z'),
-              copy('failed', at='2026-11-09T20:00:00Z')], goes + ' The last one went there on Nov 6.'),
+              copy('failed', at='2026-11-09T20:00:00Z', code='mailbox_unavailable')],
+             goes + ' The last one went there on Nov 6. A later try on Nov 9 did not work.'),
+            # An older success and a newer config failure: the failure is said, nothing is promised.
+            ([copy(at='2026-11-02T20:00:00Z'), copy('failed', at='2026-11-03T20:00:00Z', code='config_unavailable'),
+              copy('failed', at='2026-11-08T20:00:00Z', code='config_unavailable')],
+             goes + ' The last one went there on Nov 2. A later try on Nov 8 did not work.'),
+            # A failure before the last copy, or with no readable time, is not called later.
+            ([copy('failed', at='2026-11-01T20:00:00Z'), copy(at='2026-11-04T20:00:00Z'), copy('failed', at='bad')],
+             goes + ' The last one went there on Nov 4.'),
+            ([copy('superseded', at='2026-11-08T20:00:00Z'), copy()], goes + ' The last one went there on Nov 4.'),
             ([copy(sent_from_mail={'at': '2026-11-05T20:00:00Z'})], goes + ' The last one went there on Nov 4.'),
             ([copy(at='2025-12-16T20:00:00Z')], goes + ' The last one went there on Dec 16, 2025.'),
             ([copy(at='not a time')], goes),
+            ([copy(at='not a time'), copy('failed', at='2026-11-08T20:00:00Z')], goes),
         )
         with mock.patch.object(cs, 'datetime', wraps=datetime, create=True) as clock:
             clock.now.return_value = datetime(2026, 11, 10, 20, tzinfo=timezone.utc)
@@ -166,6 +179,8 @@ class SettingsTests(Base):
                         self.assertIn('<p>%s</p>' % line, box)
                         self.assertIn('Drafts settings file: not given.', box)
                         self.assertNotIn('Set up.', box)
+                        self.assertNotIn('next records update', box)
+                        self.assertNotIn('go to your email Drafts', box)
             box = self.drafts_box(self.render(source=Placed(self.project, error=cs.mail_drafts.MailDraftError('x'))))
             self.assertIn('<p>Approved letters are not put in your email Drafts right after you approve. We could not '
                           'read whether a records update put any there.</p>', box)

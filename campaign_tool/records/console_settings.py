@@ -167,21 +167,41 @@ def _drafts_text(drafts, source):
     update's own copy log (the one those pages read) says which it is; an unreadable log claims neither."""
     if drafts is not None:
         return _DRAFTS[drafts]
+    # It says what the log shows, never what the next records update will do (#2581 review): the mailbox or the
+    # settings can fail after a copy went there, so a later failed try is said too.
     try:
         rows = source.mail_drafts()
         placed = [row["at"] for row in rows if row.get("state") in ("placed", "found_existing")]
+        failed = [row.get("at") for row in rows if row.get("state") == "failed"]
     except (mail_drafts.MailDraftError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return ("Approved letters are not put in your email Drafts right after you approve. We could not read "
                 "whether a records update put any there.")
     if not placed:
         return _DRAFTS[None]
-    text = "Approved letters go to your email Drafts at the next records update, not right after you approve."
+    text = ("Approved letters are not put in your email Drafts right after you approve. "
+            "Records updates have put them there.")
+
+    def when(at):
+        return datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(
+            ZoneInfo(mail_send.TZ))
+
     try:
-        last = max(datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) for at in placed)
-        local, now = last.astimezone(ZoneInfo(mail_send.TZ)), datetime.now(ZoneInfo(mail_send.TZ))
+        last, now = max(when(at) for at in placed), datetime.now(ZoneInfo(mail_send.TZ))
     except (TypeError, ValueError, OverflowError):
-        return text  # a copy with no readable time: its day is not guessed
-    return "%s The last one went there on %s." % (text, console_layout.day(local, year=local.year != now.year))
+        return text  # a copy with no readable time: its day is not guessed, nor which try came after it
+    text = "%s The last one went there on %s." % (text, console_layout.day(last, year=last.year != now.year))
+    later = []
+    for at in failed:
+        try:
+            moment = when(at)
+        except (TypeError, ValueError, OverflowError):
+            continue  # a failed try with no readable time cannot be put after the last copy
+        if moment > last:
+            later.append(moment)
+    if not later:
+        return text
+    tried = max(later)
+    return "%s A later try on %s did not work." % (text, console_layout.day(tried, year=tried.year != now.year))
 
 
 def render(project, send_config=None, drafts_config=None, source=None):
