@@ -211,9 +211,11 @@ def words(result):
         from zoneinfo import ZoneInfo
         from .console_layout import day
         local = _stamp(result["synced_at"]).astimezone(ZoneInfo("America/Los_Angeles"))
-        text += " Mail checked %s at %d:%02d %s%s." % (
-            day(local), local.hour % 12 or 12, local.minute, "AM" if local.hour < 12 else "PM",
-            ", over an hour ago" if result.get("stale") else "")
+        when = "%s at %d:%02d %s" % (day(local), local.hour % 12 or 12, local.minute, "AM" if local.hour < 12 else "PM")
+        # RETURN #2590: an old time is the age of the copy read here (a pinned export can hold an hour-old mail check
+        # after a newer one succeeded), so it is not said as when mail was last checked.
+        text += (" The copy of the mail check shown here is from %s, over an hour old." if result.get("stale") else
+                 " Mail checked %s.") % when
     return text
 
 

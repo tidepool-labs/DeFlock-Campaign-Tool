@@ -307,7 +307,8 @@ NAMES.update(backup="Backups", system_checks="System checks", agency_mail="Agenc
 SAYS.update({
     "agency_mail_late_intake": "In the last day, at least one email reached What happened more than an hour after it "
                                "came in.",
-    "agency_mail_old_snapshot": "Mail was last checked an hour or more ago, so newer emails may not show yet.",
+    "agency_mail_old_snapshot": "The copy of the mail check shown here is over an hour old, so newer emails may not "
+                                "show yet.",  # RETURN #2590: the copy's age, not when the mailbox was last checked
     "agency_mail_overdue": "At least one email from an agency came in over an hour ago and is not on What happened yet.",
     "agency_mail_waiting": "At least one new email from an agency is not on What happened yet.",
     "agency_mail_filed": "Every email from an agency is on What happened.",  # = mail_coverage.words(), same page
