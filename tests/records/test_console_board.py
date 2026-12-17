@@ -799,6 +799,30 @@ class Boards(unittest.TestCase):
         self.assertLess(page.index("2026-09-20"), page.index("2026-10-01"))  # oldest first
         self.assertLess(page.index("Sep 20, 2026"), page.index("Oct 1, 2026"))
 
+    def test_an_agency_with_one_request_does_not_number_it(self):
+        # AGE-3184 census of main 12-17: the Highway Patrol's page read "Requests / Open a request to check the dates
+        # and sources. / Request 1 · Sent, date not known" for its only request, while the Agencies list names no
+        # number for an office with one request. Contract: one request reads "The request", its title is where it
+        # stands; two or more keep "Requests" and "Request N · ...". Its anchor (request-1) and box are unchanged.
+        m = self.model()
+        m["timeline"]["doc"]["requests"] = [r for r in m["timeline"]["doc"]["requests"]
+                                            if (r.get("agency_key"), r.get("request_id")) != ("alpha-pd", "R-2")]
+        one = cb.render_agency(m, "alpha-pd", today=TODAY)
+        self.assertIn('<h2>The request</h2><p class="muted">Open it to check the dates and sources.</p>', one)
+        self.assertIn('<details id="request-1"><summary>They took more time<span>', one)
+        self.assertIn('<section aria-label="Request 1">', one)
+        for phrase in ("<h2>Requests</h2>", "Open a request", "<summary>Request 1", "Request 2"):
+            self.assertNotIn(phrase, one)
+        # A request whose stage has no plain words is called "The request", never left without a title.
+        m["timeline"]["doc"]["requests"][0] = dict(m["timeline"]["doc"]["requests"][0], stage="not-a-stage")
+        self.assertIn('<details id="request-1"><summary>The request<span>', cb.render_agency(m, "alpha-pd"))
+        # Nearest allowed: two requests keep their numbers.
+        two = cb.render_agency(self.model(), "alpha-pd", today=TODAY)
+        self.assertIn('<h2>Requests</h2><p class="muted">Open a request to check the dates and sources.</p>', two)
+        self.assertIn("<summary>Request 1 · They took more time<span>", two)
+        self.assertIn('<details id="request-2"><summary>Request 2', two)
+        self.assertNotIn("<h2>The request</h2>", two)
+
     def test_escaping_and_no_action_forms(self):
         page = cb.render_agency(self.model(), "tracker:beta sheriff / coroner")
         self.assertIn("&lt;b&gt;called&lt;/b&gt;", page)

@@ -789,7 +789,10 @@ def _agency_next(model, views):
     return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(label), esc(action), link)
 
 
-def _request_summary(view, number, today=None):
+def _request_summary(view, number, today=None, only=False):
+    """A request's one-line title. only: the agency has this one request, so the title is where it stands without
+    "Request 1" (AGE-3184 census of main 12-17: the Highway Patrol's page listed "Requests / Open a request ... /
+    Request 1 · Sent, date not known" for its only request; the Agencies list and Documents name no number then)."""
     stage = view["stage"]
     due = _day(view["clocks"].get("due"))
     passed = [m for m in view["overdue_marks"] if m.get("kind") and m["kind"] != "unknown"]
@@ -811,7 +814,9 @@ def _request_summary(view, number, today=None):
         status = "Estimated due date " + esc(console_layout.day(due))
     title = "Request %d" % number
     if stage in STAGE_WORDS:
-        title += " · " + _stage_words(view)
+        title = _stage_words(view) if only else title + " · " + _stage_words(view)
+    elif only:
+        title = "The request"
     return '<summary>%s<span>%s</span></summary>' % (esc(title), status)
 
 
@@ -985,14 +990,17 @@ def render_agency(model, agency, request=None, today=None):
     out.append('<nav class="agency-links" aria-label="Related pages"><a href="%s">%s</a>'
                '<a href="/next-steps">Next steps</a></nav>' % (
                    esc(docs_href), "All documents" if docs_href == "/documents" else "Documents"))
+    only = len(views) == 1
     if views:
-        out.append('<section class="task-list requests"><h2>Requests</h2>'
-                   '<p class="muted">Open a request to check the dates and sources.</p>')
+        out.append('<section class="task-list requests"><h2>%s</h2><p class="muted">%s</p>' % (
+            ("The request", "Open it to check the dates and sources.") if only
+            else ("Requests", "Open a request to check the dates and sources.")))
     for number, v in enumerate(views, 1):
         c = v["clocks"]
         reference = v["request_id"] or v.get("ledger_request_id")
         chosen = request is not None and request in (v["request_id"], v.get("ledger_request_id"))
-        out.append('<details id="request-%d"%s>' % (number, " open" if chosen else "") + _request_summary(v, number, today))
+        out.append('<details id="request-%d"%s>' % (number, " open" if chosen else "")
+                   + _request_summary(v, number, today, only))
         # AGE-3184 live census 12-15: an open request read "Request 1 · Sent, date not known", then "Sent date not
         # known.", then "Where it stands: Sent, date not known". The title already says where it stands, so the box
         # repeats neither; a known sent day ("Sent Aug 24, 2026.") stays, and a stage the title cannot name keeps
