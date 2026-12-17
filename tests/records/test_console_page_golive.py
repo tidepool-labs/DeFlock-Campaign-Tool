@@ -224,6 +224,16 @@ class GoLivePageTests(Base):
         self.assertIn("<h2>Nothing needs you</h2><p>1 of 2 records steps run for real. The team and the system handle "
                       "the rest.</p></section>", team)
         self.assertNotIn('class="task-primary"', team)
+        # AGE-3184 census 12-17: with agency email not checked, the box said "check the inbox and timeline" and
+        # "Check the timeline". Same box, plain words, same link.
+        for state in ("warn", "stop"):
+            mail = console_page_golive._plain(rows, mail=dict(check="agency_mail", state=state))
+            self.assertIn("<h2>Check incoming mail</h2><p>1 of 2 records steps run for real. The team needs to check "
+                          'that agency email reaches What happened.</p><a class="task-primary" href="/timeline">Open '
+                          "What happened</a>", mail)
+            self.assertNotIn("timeline<", mail)
+            self.assertNotIn("inbox", mail)
+        self.assertIn("Nothing needs you", console_page_golive._plain(rows, mail=dict(check="agency_mail", state="ok")))
 
     def test_c5_live_step_with_open_check_still_needs_you(self):
         """C5 (AGE-3184 review): the ledger lets live proof stand ahead of a missing or failed practice run or check,

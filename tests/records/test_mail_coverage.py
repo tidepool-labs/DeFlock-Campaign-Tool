@@ -41,7 +41,8 @@ class Check(TestCase):
                 self.assertEqual(got["escalate_at"], NOW.isoformat())
                 self.assertEqual(got["overdue"], int(seconds >= 3600))
                 self.assertEqual('role="alert" class="diag overdue"' in mc.banner(got), seconds >= 3600)
-                self.assertIn("Unhandled agency mail 1", mc.banner(got))
+                self.assertIn("1 email from an agency is not on What happened yet"
+                              + ("; it came in over an hour ago." if seconds >= 3600 else "."), mc.banner(got))
                 explanation = page._problem(got)
                 self.assertIn("Oldest unfiled message arrived " + page._when(START), explanation)
                 self.assertIn("The red alert starts " + page._when(NOW), explanation)
@@ -83,7 +84,8 @@ class Check(TestCase):
         self.assertEqual(fresh["state"], "ok")
         stale = mc.check(inv, received, events, NOW)
         self.assertEqual(stale["reason_code"], "agency_mail_old_snapshot")
-        self.assertIn("Inbox through", mc.banner(stale))
+        self.assertIn("Mail checked Nov 4, 2026 at 1:30 PM, over an hour ago.", mc.banner(stale))
+        self.assertIn("Mail checked Nov 4, 2026 at 1:30 PM.", mc.banner(fresh))
         self.assertIn("hour old", mc.status(stale))
         inv["synced_at"] = NOW.isoformat()
         inbound = received["mail_filing"]["inbound"][0]
@@ -107,6 +109,33 @@ class Check(TestCase):
         self.assertEqual(mc.check(inv, received, dict(events, run_id="other"), NOW), mc.unavailable())
         self.assertEqual(mc.check(inv, dict(received, mail_filing={"error": "unavailable"}), events, NOW),
                          mc.unavailable())
+
+    def test_banner_says_the_counts_in_plain_sentences(self):
+        # AGE-3184 census 12-17: "Unhandled agency mail 0 · inbox snapshot at least one hour old · Inbox through
+        # Dec 16, 08:30 PM PST · Check the timeline". The owner's health line (status) keeps its short form.
+        base = dict(check="agency_mail", state="stop", late_intake=0, stale=False, synced_at=None)
+        for fields, said in (
+                (dict(unhandled=0, overdue=0, state="ok"), "Every email from an agency is on What happened."),
+                (dict(unhandled=1, overdue=0, state="warn"), "1 email from an agency is not on What happened yet."),
+                (dict(unhandled=3, overdue=3), "3 emails from agencies are not on What happened yet; all came in "
+                                               "over an hour ago."),
+                (dict(unhandled=3, overdue=2), "3 emails from agencies are not on What happened yet; 2 came in "
+                                               "over an hour ago."),
+                (dict(unhandled=0, overdue=0, late_intake=2, state="warn"),
+                 "Every email from an agency is on What happened. In the last day, 2 emails reached What happened "
+                 "more than an hour after they came in."),
+                (dict(unhandled=0, overdue=0, stale=True, synced_at=START.isoformat(), state="warn"),
+                 "Every email from an agency is on What happened. Mail checked Nov 4, 2026 at 1:30 PM, "
+                 "over an hour ago."),
+                (dict(mc.unavailable()), "We could not check whether every email from an agency is on What happened.")):
+            result = dict(base, **fields)
+            with self.subTest(said=said):
+                shown = mc.banner(result)
+                self.assertIn("<strong>%s</strong>" % said, shown)
+                self.assertIn('<a href="/timeline">Open What happened</a>', shown)
+                for word in ("nhandled", "snapshot", "intake", "Inbox through", "PST", "PDT", "timeline<", " · "):
+                    self.assertNotIn(word, shown)
+        self.assertEqual(mc.status(dict(base, unhandled=3, overdue=2)), "unhandled agency mail 3 (2 overdue)")
 
 
 class Owner(health.Base):
@@ -243,9 +272,11 @@ class Sealed(panel.Panel):
             clock.now.return_value = NOW
             for path in ("/changes", "/golive", "/health", "/"):
                 body = self.get(path)
-                self.assertTrue("Unhandled agency mail 1" in body, path)
+                self.assertTrue("1 email from an agency is not on What happened yet; it came in over an hour ago."
+                                in body, path)
                 self.assertTrue('role="alert" class="diag overdue"' in body, path)
                 self.assertNotIn("Nothing needs you", body)
+                self.assertNotIn("Check the timeline", body)
         self.assertNotIn(KEY, mc.banner(got))
 
     def test_rehashes_each_input_even_on_a_warm_verified_export(self):

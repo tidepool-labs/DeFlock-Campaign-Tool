@@ -184,8 +184,8 @@ def _plain(rows, *, reply_id=None, mail=None):
         box = _box("Needs you", count + " A reply to an agency is ready for your decision.",
                    '<a class="task-primary" href="/approve?id=%s">Review the reply</a>' % esc(reply_id))
     elif mail and mail["state"] != "ok":
-        box = _box("Check incoming mail", count + " The records team needs to check the inbox and timeline.",
-                   '<a class="task-primary" href="/timeline">Check the timeline</a>')
+        box = _box("Check incoming mail", count + " The team needs to check that agency email reaches What happened.",
+                   '<a class="task-primary" href="/timeline">Open What happened</a>')
     elif left:
         box = _box("Nothing needs you", count + " The team and the system handle the rest.")
     else:
