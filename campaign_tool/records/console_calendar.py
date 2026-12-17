@@ -532,6 +532,9 @@ def _request_numbers(model):
 # command-line listing (main) prints all three.
 WHY_PASSED = {"statutory_date_passed": "The date the law sets for their answer has passed.",
               "promised_date_passed": "The date they gave us has passed."}
+# AGE-3184 census of main 12-16: one request with both dates passed was two "Past due" rows that read the same
+# ("Oct 16 Sheriff-Coroner · request 2", then "Oct 30 Sheriff-Coroner · request 2"); the row now names which date it is.
+PASSED_WHICH = {"statutory_date_passed": "Answer date set by law", "promised_date_passed": "Date they gave us"}
 WHY_START = {"from recorded receipt": "Counted from the day they got our request.",
              "from send date; receipt not recorded": "We have no record of the day they got our request.",
              "receipt/send date not recorded": "We have no record of the day we sent our request or they got it."}
@@ -571,11 +574,13 @@ def _why(e):
     return [line for line in out if line]
 
 
-def _agenda_item(e, numbers, heading_says_kind=False):
+def _agenda_item(e, numbers, heading_says_kind=False, say_which=False):
     """One date. ``heading_says_kind``: the list's heading already names this kind ("Past due"), so the row does not
-    say it again (AGE-3184 live census 12-15: every row under "Past due" read "... · Past due · request 1")."""
+    say it again (AGE-3184 live census 12-15: every row under "Past due" read "... · Past due · request 1").
+    ``say_which``: the same request has another passed date in this list, so the row says which date this is."""
     number = numbers.get((e["agency_key"], e["request"])) if e["request"] else None
-    parts = [_who(e)] + ([] if heading_says_kind else [PLAIN_KINDS[e["kind"]]]) + (
+    which = PASSED_WHICH.get((e["label"] or "").split(":", 1)[0]) if say_which and e["kind"] == "overdue" else None
+    parts = [_who(e)] + ([] if heading_says_kind else [PLAIN_KINDS[e["kind"]]]) + ([which] if which else []) + (
         ["request %d" % number] if number else [])
     status = _status(e)
     if e["kind"] == "meeting" and "(stale source)" in (e["label"] or ""):
@@ -669,10 +674,14 @@ def render(model, today, first):
            '<section id="calendar-agenda" class="task-list agenda" aria-label="Calendar agenda" tabindex="-1">',
            '<h2>Dates</h2><p><a href="#calendar-month">Month view</a></p>']
     numbers = _request_numbers(model)
+    seen = Counter((e["agency_key"], e["request"]) for e in groups[0] if e["request"])
+    twice = {key for key, n in seen.items() if n > 1}
     for title, rows in zip(("Past due", "Today", "Coming up", "Earlier"), groups):
         if rows:
             out.append("<h3>%s</h3><ul>%s</ul>" % (title, "".join(
-                _agenda_item(e, numbers, heading_says_kind=title == "Past due") for e in rows)))
+                _agenda_item(e, numbers, heading_says_kind=title == "Past due",
+                             say_which=title == "Past due" and (e["agency_key"], e["request"]) in twice)
+                for e in rows)))
     if not ordered:
         out.append("<p>Nothing dated in this window.</p>")
     out += ['</section>',

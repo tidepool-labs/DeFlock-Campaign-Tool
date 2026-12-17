@@ -288,6 +288,32 @@ class Calendar(unittest.TestCase):
         self.assertNotIn("<details", bare)
         self.assertNotIn("veto", bare)
 
+    def test_one_request_with_two_passed_dates_says_which_is_which(self):
+        """AGE-3184 census of main 12-16: one request whose law date and promised date had both passed was two "Past
+        due" rows that read the same ("Oct 16 Sheriff-Coroner · request 2", "Oct 30 Sheriff-Coroner · request 2").
+        Contract: those rows each say which date it is; a request with one passed date keeps its short row; a mark
+        this page does not know adds nothing. Both mark orders."""
+        law = {"kind": "statutory_date_passed", "label": "past the statutory date on our records", "date": "2026-10-16",
+               "basis": "inferred"}
+        promised = {"kind": "promised_date_passed", "label": "past the statutory date on our records",
+                    "date": "2026-10-30", "basis": "recorded"}
+        odd = {"kind": "new_mark_kind", "label": "something new", "date": "2026-10-31", "basis": "recorded"}
+        for marks in ([law, promised, odd], [odd, promised, law]):
+            with self.subTest(order=[m["kind"] for m in marks]):
+                model = self.model([row("alpha-pd", "R-1"), row("alpha-pd", "R-2"), row("beta-so", "R-9")])
+                for r in model["timeline"]["doc"]["requests"]:
+                    r["overdue_marks"] = {"R-1": marks, "R-2": [], "R-9": [dict(law, date="2026-10-20")]}[r["request_id"]]
+                numbers = cc._request_numbers(model)
+                html = cc.render(model, TODAY, TODAY.replace(day=1))
+                past = visible_text(html.split("<h3>Past due</h3>", 1)[1].split("</ul>", 1)[0])
+                one = numbers[("alpha-pd", "R-1")]
+                self.assertIn("Oct 16 ALPHA-PD · Answer date set by law · request %d" % one, past)
+                self.assertIn("Oct 30 ALPHA-PD · Date they gave us · request %d" % one, past)
+                self.assertIn("Oct 31 ALPHA-PD · request %d" % one, past)  # unknown mark: no guess, no code
+                self.assertIn("Oct 20 BETA-SO Oct 30", past)  # its only passed date: nothing to tell apart
+                self.assertNotIn("new_mark", html.split('class="run-details"', 1)[0])
+                self.assertEqual(banned_words(html), [])
+
     def assert_calendar_jumps(self, html):
         # C1: a phone user can reach the month grid and get back to the dates without scrolling,
         # even if an empty list would otherwise omit its destination. The list of dates now comes first.
