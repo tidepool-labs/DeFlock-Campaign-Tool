@@ -208,7 +208,9 @@ class Ledger(unittest.TestCase):
         summaries = [s for s in summaries if s != "Technical details"]
         self.assertEqual(len(summaries), 6)
         self.assertIn("Records provided", summaries[2])
-        self.assertIn("Outcome unknown", summaries[0])
+        # AGE-3184: a question with no clear answer says so in plain words, not "Outcome unknown".
+        self.assertIn("No clear answer on record", summaries[0])
+        self.assertNotIn("Outcome", page)
         self.assertIn("Received", summaries[3])
         for ref in ("Sent:5#4", "R1 · F1 p.1", "INBOX:8"):
             self.assertIn(ref, page)
