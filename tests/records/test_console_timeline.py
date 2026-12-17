@@ -287,6 +287,25 @@ class TimelinePage(Base):
                 self.assertIn('<option value="delta-pd">Delta Mail Office</option>', controls)
                 self.assertNotIn("Alpha Mail Office", controls)
 
+    def test_an_office_history_row_says_what_it_is_in_plain_words(self):
+        # AGE-3184 census 12-17: What happened read "Agency correspondence in the office history" for an email from
+        # an office that is kept in its message history but not tied to one request, and added "Check the approved
+        # link to a different office." when the records file it under another office. Contract: plain words for
+        # both; the row still links to the office's message history (/asks), not to a request.
+        from campaign_tool.records import console_page_timeline as page
+        history = [{"date": "2026-10-05", "agency_id": ALPHA, "agency": "Alpha Mail Office"},
+                   {"date": "2026-10-06", "agency_id": ALPHA, "agency": "Alpha Mail Office", "conflict": True}]
+        doc = {"requests": [request(ALPHA, "R-1", [event("sent", "2026-10-01")], name="Alpha Police Department")],
+               "agency_mail": {"history": history}}
+        rows = [r for r in page.rows({"timeline": {"state": "ok", "doc": doc}}) if r.get("history")]
+        self.assertEqual([r["what"] for r in rows],
+                         ["A message from them that our records file under a different office. Check which is right.",
+                          "A message from them, not about one request"])
+        shown = "".join(page._event(r) for r in rows)
+        self.assertIn('href="/asks?agency=%s"' % ALPHA, shown)
+        for old in ("correspondence", "office history", "approved link"):
+            self.assertNotIn(old, shown)
+
     def test_timeline_refuses_unknown_duplicate_and_extra_filters(self):
         write(self.project, mixed())
         get = self.live()
