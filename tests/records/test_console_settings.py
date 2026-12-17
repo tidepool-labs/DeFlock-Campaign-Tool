@@ -123,6 +123,74 @@ class SettingsTests(Base):
                 if path is not good:
                     self.assertNotIn('Set up.', box)
 
+    def test_drafts_folder_says_what_the_records_update_put_there(self):
+        # AGE-3184 live 12-17 (GET only): with no drafts setting given to the console this box said "Not set up.
+        # Approved letters are not put in your email Drafts." while Home and three letter pages said a copy went to
+        # G's Drafts folder: the records update put them there. Contract: with no console setting, the box reads the
+        # same copy log those pages read; a copy placed or found there says records updates have put letters there
+        # and the last day one went (Pacific, latest placed copy, any order); a failed try after that copy is said
+        # with its day (#2581 review: an old copy never promises the next update will place one); none keeps the old
+        # line; an unreadable log claims neither; a console setting keeps its own line. Fails if the box says "Not
+        # set up" while the log shows copies in Drafts, claims a copy the log does not show, or promises the next
+        # records update puts letters there.
+        class Placed(console_snapshot.LiveSource):
+            def __init__(self, project, rows=(), error=None):
+                super().__init__(project)
+                self.rows, self.error = list(rows), error
+
+            def mail_drafts(self):
+                if self.error:
+                    raise self.error
+                return self.rows
+
+        def copy(state='placed', at='2026-11-04T20:00:00Z', **extra):
+            return {'queue_id': 'q', 'revision': 1, 'state': state, 'at': at, **extra}
+
+        goes = ('Approved letters are not put in your email Drafts right after you approve. '
+                'Records updates have put them there.')
+        old = 'Not set up. Approved letters are not put in your email Drafts.'
+        cases = (  # copy log rows, the box's line
+            ([], old),
+            ([copy('failed', code='mailbox_unavailable')], old),
+            ([copy()], goes + ' The last one went there on Nov 4.'),
+            ([copy('found_existing', at='2026-11-05T03:00:00Z')], goes + ' The last one went there on Nov 4.'),  # 7 PM PST
+            ([copy(at='2026-11-02T20:00:00Z'), copy('found_existing', at='2026-11-06T20:00:00Z'),
+              copy('failed', at='2026-11-09T20:00:00Z', code='mailbox_unavailable')],
+             goes + ' The last one went there on Nov 6. A later try on Nov 9 did not work.'),
+            # An older success and a newer config failure: the failure is said, nothing is promised.
+            ([copy(at='2026-11-02T20:00:00Z'), copy('failed', at='2026-11-03T20:00:00Z', code='config_unavailable'),
+              copy('failed', at='2026-11-08T20:00:00Z', code='config_unavailable')],
+             goes + ' The last one went there on Nov 2. A later try on Nov 8 did not work.'),
+            # A failure before the last copy, or with no readable time, is not called later.
+            ([copy('failed', at='2026-11-01T20:00:00Z'), copy(at='2026-11-04T20:00:00Z'), copy('failed', at='bad')],
+             goes + ' The last one went there on Nov 4.'),
+            ([copy('superseded', at='2026-11-08T20:00:00Z'), copy()], goes + ' The last one went there on Nov 4.'),
+            ([copy(sent_from_mail={'at': '2026-11-05T20:00:00Z'})], goes + ' The last one went there on Nov 4.'),
+            ([copy(at='2025-12-16T20:00:00Z')], goes + ' The last one went there on Dec 16, 2025.'),
+            ([copy(at='not a time')], goes),
+            ([copy(at='not a time'), copy('failed', at='2026-11-08T20:00:00Z')], goes),
+        )
+        with mock.patch.object(cs, 'datetime', wraps=datetime, create=True) as clock:
+            clock.now.return_value = datetime(2026, 11, 10, 20, tzinfo=timezone.utc)
+            for rows, line in cases:
+                for order in (1, -1):
+                    with self.subTest(rows=rows, order=order):
+                        box = self.drafts_box(self.render(source=Placed(self.project, rows[::order])))
+                        self.assertIn('<p>%s</p>' % line, box)
+                        self.assertIn('Drafts settings file: not given.', box)
+                        self.assertNotIn('Set up.', box)
+                        self.assertNotIn('next records update', box)
+                        self.assertNotIn('go to your email Drafts', box)
+            box = self.drafts_box(self.render(source=Placed(self.project, error=cs.mail_drafts.MailDraftError('x'))))
+            self.assertIn('<p>Approved letters are not put in your email Drafts right after you approve. We could not '
+                          'read whether a records update put any there.</p>', box)
+            self.assertNotIn(old, box)
+            self.assertNotIn(goes, box)
+            # A console setting keeps its own line whatever the log shows.
+            box = self.drafts_box(self.render(drafts=self.project / 'missing.json', source=Placed(self.project, [copy()])))
+            self.assertIn('<p>%s</p>' % UNREAD_DRAFTS, box)
+            self.assertNotIn(goes, box)
+
     def test_cap_today_count_and_unavailable_outbox(self):
         config = self.config(enabled=True, live=True, daily_cap=1)
         with closing(sqlite3.connect(self.project / 'outbox.sqlite')) as con:
