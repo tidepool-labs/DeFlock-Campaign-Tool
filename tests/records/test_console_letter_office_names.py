@@ -9,12 +9,16 @@ Believable bugs: the mail history's own name changed (the draft checks read it);
 moves to another office or its filter breaks; an unreadable name file makes Drafts or Home unavailable; an office
 the list does not name loses its name; "Unconfirmed office" replaced by a guess.
 """
+import json
+import tempfile
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, console_oversight, console_page_asks, console_page_facts as facts
 from campaign_tool.records import console_page_approve, console_page_drafts as drafts, console_snapshot
+from tests.records import test_console_facts as tcf
 from tests.records.test_admin_panel import RUN as RUN_LIVE, ServerCase
 from tests.records.test_console_asks_list import office
 from tests.records.test_console_copy import banned_words
@@ -22,6 +26,7 @@ from tests.records.test_console_drafts import Handler, Source, synthetic, table
 
 LIST = {"slo-sheriff": "San Luis Obispo County Sheriff-Coroner"}
 RUN = "run_20261217T040450Z_c6d44e91"
+OTHER_RUN = "run_20261216T040450Z_c6d44e90"
 
 
 def history(row, custodian=None):
@@ -61,6 +66,22 @@ class Helper(unittest.TestCase):
         self.assertEqual(facts.list_names("unused", None), {})
         with mock.patch.object(facts, "agency_names", side_effect=ValueError("bad")):
             self.assertEqual(facts.list_names("unused", RUN), {})
+
+    def test_drafts_read_the_run_fact_sheet_unmocked(self):
+        # The real reader end to end: the run's fact-sheet file names the office; another run's file does not.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "run-outputs" / RUN
+            out.mkdir(parents=True)
+            sheet = tcf.sheet("slo-sheriff")
+            sheet["agency"] = LIST["slo-sheriff"]
+            (out / "agency-factsheets.json").write_text(json.dumps(tcf.doc(run=RUN, agencies=[sheet])))
+            for run_id, shown in ((RUN, LIST["slo-sheriff"]), (OTHER_RUN, "County Sheriff")):
+                with self.subTest(run=run_id):
+                    handler = Handler("/drafts", source_for(letters()))
+                    handler.options.update(project=tmp, run_id=run_id)
+                    drafts.serve(handler)
+                    self.assertEqual(handler.sent[0], 200)
+                    self.assertEqual({r[2] for r in table(handler.sent[1])}, {shown, "Kern County Sheriff"})
 
 
 class Pages(unittest.TestCase):
