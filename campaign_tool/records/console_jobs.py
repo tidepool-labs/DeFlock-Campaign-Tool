@@ -43,7 +43,8 @@ DEFAULT_WORKFLOWS = ("check", "camera-source-review", "production")
 REPO_SLUG = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 MAX_TOKEN = 4096
 SHOWN = {"ok": "ok", "failed": "FAILED", "skipped": "SKIPPED (not a pass)", "disabled": "DISABLED",
-         "never": "installed, never run", "not_installed": "NOT INSTALLED", "unknown": "UNKNOWN (not a pass)"}
+         "never": "installed, never run", "not_installed": "NOT INSTALLED", "unknown": "UNKNOWN (not a pass)",
+         "running": "RUNNING NOW (not a pass)"}
 # Plain words (AGE-3184), shared with /automation: a plain name per unit, a state in words, a time as G reads it.
 NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update job",
          "records-arrival.path": "New mail trigger", "records-analysis.timer": "Document analysis",
@@ -58,7 +59,7 @@ NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update
          "deflock-console-health.timer": "Online console health check"}
 JOB_STATE = {"ok": "Worked last time", "failed": "Failed last time", "skipped": "Skipped last time",
              "disabled": "Turned off", "never": "Has not run yet", "not_installed": "Not set up",
-             "unknown": "Not confirmed"}
+             "unknown": "Not confirmed", "running": "Running now"}
 SYSTEMD_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})")
 PURPOSE = "Each job that runs on its own, and how it went last time. Nothing here starts or stops a job."
 STYLE = """
@@ -146,6 +147,10 @@ def inspect(unit, runner=system_runner):
         return dict(row, state="skipped", detail="exit 73: a held lock skipped the slot")
     if "failed" in (props.get("ActiveState"), svc.get("ActiveState")) or result not in ("", "success"):
         return dict(row, state="failed", detail="last run failed (result %s, exit %s)" % (result[:40] or "unknown", status[:10] or "unknown"))
+    # AGE-3184 live 12-17 14:24: while an update ran, systemd had cleared its finish time, so the job read "Has not
+    # run yet" (and Automation listed it as a problem). A started one-shot job reads "activating" until it ends.
+    if svc.get("ActiveState") == "activating":
+        return dict(row, state="running", detail="running now; it has not finished yet")
     if "ExecMainExitTimestamp" not in svc:
         return dict(row, detail="no completed-execution evidence reported")
     if _stamp(svc["ExecMainExitTimestamp"]) == "never":

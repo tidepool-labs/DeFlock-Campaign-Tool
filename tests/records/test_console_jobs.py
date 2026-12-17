@@ -95,6 +95,19 @@ class JobsUnit(unittest.TestCase):
         del bare["ExecMainExitTimestamp"]
         self.assertEqual(cj.inspect("a.timer", fake({"a.timer": timer(), "a.service": bare}))["state"], "unknown")
 
+    # AGE-3184 live 12-17 14:24: a job whose run is still going had no finish time, so it read "Has not run yet".
+    # Fails if a running job reads as never run or as passed, or if a failed job hides behind a new start.
+    def test_running_job_reads_running_now(self):
+        row = cj.inspect("a.timer", fake({"a.timer": timer(),
+                                          "a.service": service(ActiveState="activating", ExecMainExitTimestamp="")}))
+        self.assertEqual(row["state"], "running")
+        self.assertIn("Running now", cj.job_line(row))
+        self.assertNotIn("Has not run yet", cj.job_line(row))
+        self.assertNotIn(">ok<", cj.render(["a.timer"], fake({"a.timer": timer(), "a.service": service(
+            ActiveState="activating", ExecMainExitTimestamp="")})))
+        failed = service(ActiveState="activating", Result="exit-code", ExecMainStatus="1")
+        self.assertEqual(cj.inspect("a.timer", fake({"a.timer": timer(), "a.service": failed}))["state"], "failed")
+
     def test_held_arrival_exit_zero_is_not_ok(self):
         # run-records.sh --arrival exits 0 when the lock is held (arrival queued), so a path unit is never ok
         path = {"LoadState": "loaded", "UnitFileState": "enabled", "ActiveState": "active", "Unit": "p.service"}

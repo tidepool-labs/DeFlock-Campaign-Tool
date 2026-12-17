@@ -378,6 +378,32 @@ class Automation(unittest.TestCase):
         for old in ("Daily mail summary", "daily", "deflockslo-daily-mail"):
             self.assertNotIn(old, shown)
 
+    # AGE-3184 live 12-17 14:24 (a by-hand update after an engine switch): while the update ran, systemd had cleared
+    # its finish time, so Automation said "Scheduled update has not run yet." and "Update job · Not running". Fails if
+    # a running update reads as never run, not running or as a problem, or if a job that really never ran stops
+    # saying so.
+    def test_update_running_now_is_not_a_problem(self):
+        (self.root / "alerts").mkdir()
+        self.put()
+        up = service(ActiveState="active")
+
+        def load(update):
+            runner = fake({"records-run.timer": timer(), "records-run.service": update, "records-console.service": up,
+                           "deflock-console-hosted.service": up, "deflock-admin-tunnel.service": up})
+            return ca.load(self.path, units=["records-run.timer"], runner=runner, now=NOW)
+
+        model = load(service(ActiveState="activating", ExecMainExitTimestamp=""))
+        self.assertEqual([r["state"] for r in model["timers"]], ["running"])
+        self.assertEqual(ca.problems(model), [])
+        shown = visible_text(ca.render(model))
+        for now in ("Scheduled update · Running now", "Update job · Running now", "Everything is working"):
+            self.assertIn(now, shown)
+        for old in ("not run yet", "Not run yet", "Update job · Not running"):
+            self.assertNotIn(old, shown)
+        never = load(service(ExecMainExitTimestamp=""))
+        self.assertEqual(ca.problems(never), ["%s has not run yet." % ca.jobs.name("records-run.timer")])
+        self.assertIn("Update job · Waits for the next update", visible_text(ca.render(never)))
+
     # Fails if a failed update's skipped steps are listed one by one, a held lock reads as a pass, or an open alarm or
     # notify marker loses its plain sentence.
     def test_failed_update_alarms_and_skipped_job_in_words(self):
