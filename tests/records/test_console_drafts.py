@@ -646,6 +646,44 @@ class DraftHistoryShort(unittest.TestCase):
         self.assertIn('href="/review?id=%s"' % others[4]["id"], everything.split('<details class="tech">')[0])
         self.assertEqual(len(requests(everything)), len(together + others))
 
+    def test_agencies_that_read_the_same_never_share_a_row(self):
+        # #2558 RETURN e5b12629: rows joined by shown name, so "alpha-pd" and "alpha_pd" (both "Alpha pd"), or a
+        # not-yet-matched message and an office whose key reads "Agency not known yet", became one row under the
+        # first one's agency. Contract: rows join only within one agency; each keeps its own agency line and link.
+        # Fails if two agencies with the same shown name join, for decided messages (different written times, one
+        # decision minute) or for letters written the same minute.
+        link = drafts.draft_templates.MESSAGE_LINK
+        letter = synthetic()[1]
+        decided, early, late = "2026-05-20T10:00:00Z", "2026-05-01T10:00:00Z", "2026-05-08T10:00:00Z"
+
+        def row(k, agency, written, **extra):
+            return dict(letter, kind=link, agency_id=agency, status="approved", id="%064x" % (800 + k),
+                        request_id="req-s%d" % k, created_at=written, updated_at=decided, **extra)
+
+        pairs = {"same shown name": [row(1, "alpha-pd", early), row(2, "alpha_pd", late)],
+                 "unmatched and a look-alike office": [row(3, "unmatched", early),
+                                                       row(4, "agency-not-known-yet", late)]}
+        for label, pair in pairs.items():
+            for order in (pair, pair[::-1]):
+                with self.subTest(label, first=order[0]["agency_id"]):
+                    page = get(Source(order), "/drafts?kind=" + link)[1]
+                    main = page.split('<main')[1].split('<details class="tech">')[0]
+                    items = re.findall(r'<li data-state="[^"]*">(.*?)</li>', main)
+                    self.assertEqual(len(items), 2, items)
+                    self.assertNotIn("messages</strong>", main)
+                    for r in order:
+                        self.assertEqual(main.count('href="/review?id=%s">' % r["id"]), 1)
+        shown = get(Source(pairs["unmatched and a look-alike office"]), "/drafts?kind=" + link)[1]
+        self.assertEqual(shown.split('<details class="tech">')[0].count("Agency not known yet · Approved"), 1)
+        # Letters written the same minute for two agencies that read the same: two rows, not "2 drafts"
+        twins = [dict(letter, agency_id=a, id="%064x" % (810 + k), status="approved", created_at=early,
+                      updated_at=early) for k, a in enumerate(("alpha-pd", "alpha_pd"))]
+        for order in (twins, twins[::-1]):
+            main = get(Source(order))[1].split('<main')[1].split('<details class="tech">')[0]
+            self.assertNotIn("drafts</strong>", main)
+            for r in order:
+                self.assertEqual(main.count('href="/review?id=%s">' % r["id"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

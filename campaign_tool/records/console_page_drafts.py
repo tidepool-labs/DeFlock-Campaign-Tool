@@ -247,11 +247,14 @@ def _same(shown):
 
     Decided messages to match also join when they were decided at the same known time, whenever each was written
     (_decided_together()): AGE-3184 census 12-16 (throwaway copy, GET only) listed 67 "Match a message to its
-    request · Approved · Last changed Dec 9, 12:26 PM" rows, one approval, split only by two written times."""
+    request · Approved · Last changed Dec 9, 12:26 PM" rows, one approval, split only by two written times.
+
+    Both keys hold the agency itself, not only its shown name: two agencies can read the same ("alpha-pd" and
+    "alpha_pd"; a not-yet-matched message and an office named "Agency not known yet")."""
     groups, last = [], None
     for r in shown:
-        key = _decided_together(r) or ((r["state"], r["what"], r["name"], _when(r)) if r["created"] != "not known"
-                                       else None)
+        key = _decided_together(r) or ((r["state"], r["what"], r["agency"], r["name"], _when(r))
+                                       if r["created"] != "not known" else None)
         if key is not None and key == last:
             groups[-1].append(r)
         else:
@@ -265,7 +268,7 @@ def _decided_together(row):
     _same()'s own key). A letter never joins this way: its written time tells G which letter it is."""
     if row["kind"] != draft_templates.MESSAGE_LINK or row["state"] == "pending" or row["changed"] == "not known":
         return None
-    return ("decided message", row["state"], row["what"], row["name"], row["changed"])
+    return ("decided message", row["state"], row["what"], row["agency"], row["name"], row["changed"])
 
 
 def _item(group):
