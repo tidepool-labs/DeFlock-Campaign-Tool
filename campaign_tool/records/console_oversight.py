@@ -177,6 +177,7 @@ def stuck_requests(model):
     """Open requests where the ball is ours and nothing dated has happened for STUCK_HOURS."""
     today = model["now"].date()
     out = []
+    names = cb.office_names(cb._requests(model))  # one name per office, as its agency page heading
     for r in cb._requests(model):
         if r.get("closed") or r["next_action"].get("owner") not in cb.OURS:
             continue
@@ -185,7 +186,8 @@ def stuck_requests(model):
             continue
         idle = model["now"] - datetime.combine(max(days), datetime.min.time(), tzinfo=timezone.utc)
         if idle > timedelta(hours=STUCK_HOURS):
-            out.append({"agency": r.get("agency") or r.get("agency_key"), "agency_key": r.get("agency_key"),
+            out.append({"agency": names.get(r.get("agency_key")) or r.get("agency") or r.get("agency_key"),
+                        "agency_key": r.get("agency_key"),
                         "request_id": r.get("request_id"),
                         "stage": r.get("stage"), "idle_days": idle.days, "owner": r["next_action"]["owner"],
                         "action": r["next_action"].get("action")})
@@ -246,7 +248,9 @@ def approvable_ids(model):
 
 
 def g_decisions(model):
-    return [{"agency": r.get("agency") or r.get("agency_key"), "agency_key": r.get("agency_key"),
+    names = cb.office_names(cb._requests(model))  # one name per office, as its agency page heading
+    return [{"agency": names.get(r.get("agency_key")) or r.get("agency") or r.get("agency_key"),
+             "agency_key": r.get("agency_key"),
              "request_id": r.get("request_id"),
              "action": r["next_action"].get("action")}
             for r in cb._requests(model) if r["next_action"].get("owner") == "G" and not r.get("closed")]

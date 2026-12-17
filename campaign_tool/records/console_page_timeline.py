@@ -88,7 +88,7 @@ def rows(model):
     # every other row on the page, and the Agencies list, named the same office "California Department of Parks and
     # Recreation (State Parks)". An office that is on the Agencies list goes by that list's name; any other keeps
     # its office name.
-    listed = {r.get("agency_key"): r.get("agency") for r in cb._requests(model) if r.get("agency_key") and r.get("agency")}
+    listed = cb.office_names(cb._requests(model))
     for mail in doc.get("agency_mail", {}).get("history", []):
         # AGE-3184 census 12-17: these rows read "Agency correspondence in the office history" (and, for a message
         # matched to another office, "... Check the approved link to a different office."). They are emails from
@@ -102,7 +102,8 @@ def rows(model):
         for event in request["events"]:
             day = _day(event.get("date"))
             out.append({"day": day, "agency_key": request.get("agency_key"),
-                        "agency": request.get("agency") or request.get("agency_key") or "unknown",
+                        "agency": listed.get(request.get("agency_key")) or request.get("agency")
+                        or request.get("agency_key") or "unknown",
                         "request": request.get("request_id") or "", "kind": event["type"],
                         "request_words": _request_words(numbers, request.get("agency_key"), request.get("request_id")),
                         "summary": event.get("summary") or "", "superseded": bool(event.get("superseded")),
@@ -152,7 +153,7 @@ def _controls(model, filters):
     names = {r.get("agency_key"): r.get("agency_key") for r in cb._requests(model)}
     names.update({m["agency_id"]: m["agency"] for m in _history(model)})
     # The Agencies list's name wins here too, as on the history rows (AGE-3184).
-    names.update({r.get("agency_key"): r.get("agency") for r in cb._requests(model) if r.get("agency")})
+    names.update(cb.office_names(cb._requests(model)))
     keys = sorted(k for k in names if isinstance(k, str))
     used = any(filters[k] for k in PARAMS[:3])
     return ('<details class="filters"%s><summary>Pick an agency, type or month</summary>'
