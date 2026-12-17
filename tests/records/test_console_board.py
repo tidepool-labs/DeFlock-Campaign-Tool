@@ -704,8 +704,8 @@ class Boards(unittest.TestCase):
                                          evidence={"why": "Fictional reason"}, source_run_id=RUN)
         real = console_oversight._load_queue
 
-        def reassigned(project, source):
-            state = real(project, source)
+        def reassigned(project, source, run_id=None):
+            state = real(project, source, run_id)
             for row in state["rows"]:
                 row["status"] = "approved"
             return dict(state, mail_offices={draft["id"]: ("alpha-pd", "Alpha Police")})

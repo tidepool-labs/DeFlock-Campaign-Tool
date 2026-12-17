@@ -90,7 +90,7 @@ def _queue(options):
     """(projected rows, None) or (None, unavailable code), through the same reader and codes as Home."""
     from . import console_oversight as co
     try:
-        state = co._load_queue(options["project"], options["source"])
+        state = co._load_queue(options["project"], options["source"], options.get("run_id"))
         if state["state"] != "ok":
             return None, state.get("code")
         return _project(state, _this_year()), None

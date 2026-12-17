@@ -739,6 +739,9 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     source = source or console_snapshot.LiveSource(project)
     prior = source.ask_history() if row["kind"] in MAIL_KINDS else None
     office, name = ask_ledger.display_office(prior, row)
+    if name is not None:  # AGE-3184: the office as the Agencies list names it (display only; `prior` is not changed)
+        from .console_page_facts import list_names
+        name = list_names(project, run_id).get(office) or name
     from .console_home import PLAIN_KINDS
     # AGE-3184 census 12-16: a held reply's page was headed "Reply extension for County Sheriff" (the kind code read as
     # words) while Home and Drafts call it "Reply to an extension". The heading uses the same plain kind name.
@@ -811,7 +814,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         if held:
             out.append(check)
         pair = console_page_asks.beside(row, prior, edit_link, "" if held else check, said=check,
-                                        act="" if held else act)
+                                        act="" if held else act, name=name)
         out.append(pair)
         if 'class="ask-pair"' in pair:
             edit_link = ""  # AGE-3184: Edit sits on the letter itself; the page does not offer it twice

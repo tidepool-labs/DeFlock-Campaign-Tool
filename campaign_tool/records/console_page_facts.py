@@ -140,9 +140,10 @@ def agency_names(project, run_id):
     return names
 
 
-def _request_names(project, run_id):
+def _request_names(project, run_id, seen=None):
     """{agency key: its one display name on the request list}; {} when the list cannot be read. Reads only the run's
-    timeline, with the same checks console_board.load makes before the Agencies list uses it."""
+    timeline, with the same checks console_board.load makes before the Agencies list uses it. ``seen``, when given,
+    is a set that receives every office key the list names, including one it names two ways (list_names())."""
     from . import console_board, console_documents as cd  # imported here: console_board reaches this module
     from .outcomes import timeline as _tl
 
@@ -151,15 +152,18 @@ def _request_names(project, run_id):
         doc = timeline.get("doc")
         if timeline.get("state") != "ok" or doc.get("run_id") != run_id or not console_board._timeline_ok(doc):
             return {}
-        seen = {}
+        found = {}
         for row in doc.get("requests", []):
             key = row.get("agency_key")
             if isinstance(key, str) and isinstance(row.get("agency"), str) and row["agency"].strip():
-                seen.setdefault(key, set()).add(console_board._name(row))
+                found.setdefault(key, set()).add(console_board._name(row))
         # One name only, compared as written (redaction could make two names look the same). A name holding a hash
         # or a file path is not used at all (RETURN #2535): the office keeps its old wording, never "[removed]".
-        return {key: name for key, (name,) in ((k, tuple(f)) for k, f in seen.items() if len(f) == 1)
-                if _clean(name) == name}
+        names = {key: name for key, (name,) in ((k, tuple(f)) for k, f in found.items() if len(f) == 1)
+                 if _clean(name) == name}
+        if seen is not None:
+            seen.update(found)
+        return names
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 
@@ -167,6 +171,38 @@ def _request_names(project, run_id):
 def agency_name(key, names):
     """The agency's name from agency_names(), else its key read as words (the old wording)."""
     return (names or {}).get(key) or console_layout.words(key) or key
+
+
+def list_names(project, run_id):
+    """{agency key: name} as the Agencies list shows it, for a page that may have no run. {} when there is none or the
+    names cannot be read, so callers keep their old wording: a name never makes a page or a draft unavailable.
+
+    The Agencies list names an office by its request-list name, not its fact sheet's (RETURN #2555: a list saying
+    "Alpha Police" beside letters saying "Alpha Police Department" is the two-name confusion this removes). So an office
+    on the request list takes that name, and none at all when the list names it two ways or the name is unusable (old
+    wording, never a guess); only an office the list does not name takes its fact sheet's name (agency_names())."""
+    if not run_id:
+        return {}
+    try:
+        names = agency_names(project, run_id)
+        listed = set()
+        shown = _request_names(project, run_id, listed)
+        names = {key: name for key, name in names.items() if key not in listed}
+        names.update(shown)
+        return names
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def letter_offices(offices, names):
+    """{draft id: (office key, name)} with each office named as the Agencies list names it (display only).
+
+    AGE-3184 census 12-16: Drafts, Home and a letter's page named a letter's office by the mail history's short name
+    ("County Sheriff", "Grover Beach", "Cal Poly") while the Agencies list said "San Luis Obispo County Sheriff-Coroner",
+    "City of Grover Beach / Grover Beach Police Department", ...; "County Sheriff" sat next to "Kern County Sheriff".
+    The key and every check that reads the mail history's own name stay as they were; an office the list does not
+    name keeps its old name."""
+    return {ident: (key, (names or {}).get(key) or name) for ident, (key, name) in offices.items()}
 
 
 def _tech(rows):
