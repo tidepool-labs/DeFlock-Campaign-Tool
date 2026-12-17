@@ -153,9 +153,10 @@ class RequestListNames(unittest.TestCase):
         self.rename({"R-2": "Alpha Police (old desk)"})
         self.assertEqual(self.names(), {"alpha-pd": "Alpha Police Department", beta: "Beta County Sheriff"})
         self.sheets.unlink()
-        self.assertEqual(self.names(), {beta: "Beta County Sheriff"})  # two names on the list: no guess, old words
+        # two names on the list: the first request's, as the agency page heading (AGE-3184 census 12-17)
+        self.assertEqual(self.names(), {"alpha-pd": "Alpha Police", beta: "Beta County Sheriff"})
         self.rename({"R-1": "Alpha Police (old desk)", "R-2": "Alpha Police"})  # the other order
-        self.assertEqual(self.names(), {beta: "Beta County Sheriff"})
+        self.assertEqual(self.names(), {"alpha-pd": "Alpha Police (old desk)", beta: "Beta County Sheriff"})
 
     def test_another_runs_or_an_unreadable_list_gives_no_names(self):
         self.rename({}, run=tcd.RUN + "-2")
@@ -185,10 +186,10 @@ class RequestListNames(unittest.TestCase):
         self.assertNotIn("Alpha pd", visible_text(page))
         self.assertIn("<summary><strong>Beta so</strong> · 1&nbsp;document", page)  # not on the list: old words
         self.assertEqual(banned_words(page), [])
-        self.rename({"R-2": "Alpha Police (old desk)"})
+        self.rename({"R-2": "Alpha Police (old desk)"})  # two names: the first request's (AGE-3184 census 12-17)
         page = self.get("/documents")[1]
-        self.assertIn("<summary><strong>Alpha pd</strong> · 1&nbsp;document", page)
-        self.assertNotIn("Alpha Police", visible_text(page))
+        self.assertIn("<summary><strong>Alpha Police</strong> · 1&nbsp;document", page)
+        self.assertNotIn("old desk", visible_text(page))
 
 
 class Comparison(Panel):

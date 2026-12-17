@@ -25,6 +25,7 @@ def outstanding(model):
     if model["tiers"]["state"] != "ok":
         return []
     requests, places = {}, Counter()
+    names = cb.office_names(cb._requests(model))  # one name per office, as its agency page heading
     for req in cb._requests(model):
         # The agency page numbers an agency's requests in this order and gives each block the id request-<number>.
         places[req.get("agency_key")] += 1
@@ -45,7 +46,7 @@ def outstanding(model):
         for ask in asks:
             if ask["state"] in item_tiers.DONE:
                 continue
-            rows.append({"agency_key": agency, "agency": timeline.get("agency") or agency,
+            rows.append({"agency_key": agency, "agency": names.get(agency) or timeline.get("agency") or agency,
                          "request_id": ident, "ask_id": ask["ask_id"], "tier": ask["tier"],
                          "tier_name": ask["tier_name"], "state": ask["state"], "text": ask["text"],
                          "request_partly_answered": partly, "closed": bool(timeline.get("closed")),

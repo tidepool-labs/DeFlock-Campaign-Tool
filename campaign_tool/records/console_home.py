@@ -670,8 +670,7 @@ def render_home(model, token):
                      and row['id'] not in approval_order)]
     rows.sort(key=lambda row: approval_order.get(row['id'], len(approvals)) if row['source'] == 'queue'
               else len(approvals))
-    agency_names = {req['agency_key']: req['agency'] for req in cb._requests(model)
-                    if req.get('agency_key') and req.get('agency')}
+    agency_names = cb.office_names(cb._requests(model))
     missing = unavailable_sources(model)
     decision_count = str(len(rows)) if not {"queue", "public", "packets", "sends"} & set(missing) else "unknown"
     # AGE-3184 census 12-16: with nothing to decide, Home read "Nothing needs your decision" and then, under the

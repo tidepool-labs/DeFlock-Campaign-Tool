@@ -129,8 +129,8 @@ def agency_names(project, run_id):
 
     An office with no fact sheet takes the name the request list gives it, the name the Agencies list shows
     (AGE-3184 census 12-16: Documents headed "Santa maria pd", "Oceano csd", "Santa barbara so" and "County planning"
-    while Agencies said "Santa Maria Police", "Oceano Community Services District", ...), but only when all of its
-    requests give the same name (one office with two names keeps its old wording, never a guess). {} when neither
+    while Agencies said "Santa Maria Police", "Oceano Community Services District", ...); an office the list names two
+    ways takes its first request's name, as its agency page heading does. {} when neither
     can be read, so callers keep their old wording."""
     names = _request_names(project, run_id)
     loaded = load_facts(project, run_id)
@@ -143,7 +143,7 @@ def agency_names(project, run_id):
 def _request_names(project, run_id, seen=None):
     """{agency key: its one display name on the request list}; {} when the list cannot be read. Reads only the run's
     timeline, with the same checks console_board.load makes before the Agencies list uses it. ``seen``, when given,
-    is a set that receives every office key the list names, including one it names two ways (list_names())."""
+    is a set that receives every office key the list names (list_names())."""
     from . import console_board, console_documents as cd  # imported here: console_board reaches this module
     from .outcomes import timeline as _tl
 
@@ -156,11 +156,13 @@ def _request_names(project, run_id, seen=None):
         for row in doc.get("requests", []):
             key = row.get("agency_key")
             if isinstance(key, str) and isinstance(row.get("agency"), str) and row["agency"].strip():
-                found.setdefault(key, set()).add(console_board._name(row))
-        # One name only, compared as written (redaction could make two names look the same). A name holding a hash
-        # or a file path is not used at all (RETURN #2535): the office keeps its old wording, never "[removed]".
-        names = {key: name for key, (name,) in ((k, tuple(f)) for k, f in found.items() if len(f) == 1)
-                 if _clean(name) == name}
+                found.setdefault(key, console_board._name(row))
+        # One office, one name: an office the list names two ways goes by its first request's name, as its agency page
+        # heading, Home and the Agencies list name it (console_board.office_names; AGE-3184 census 12-17: Drafts and
+        # Questions said "Grover Beach" while Home said "City of Grover Beach / Grover Beach Police Department").
+        # A name holding a hash or a file path is not used at all (RETURN #2535): the office keeps its old wording,
+        # never "[removed]".
+        names = {key: name for key, name in found.items() if _clean(name) == name}
         if seen is not None:
             seen.update(found)
         return names
@@ -179,8 +181,9 @@ def list_names(project, run_id):
 
     The Agencies list names an office by its request-list name, not its fact sheet's (RETURN #2555: a list saying
     "Alpha Police" beside letters saying "Alpha Police Department" is the two-name confusion this removes). So an office
-    on the request list takes that name, and none at all when the list names it two ways or the name is unusable (old
-    wording, never a guess); only an office the list does not name takes its fact sheet's name (agency_names())."""
+    on the request list takes that name (its first request's, when the list names it two ways), and none at all when
+    the name is unusable (old wording); only an office the list does not name takes its fact sheet's name
+    (agency_names())."""
     if not run_id:
         return {}
     try:

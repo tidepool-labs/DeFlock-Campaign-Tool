@@ -250,12 +250,29 @@ def _received(model, row):
                and ref is not None and ref in (row.get("request_id"), row.get("ledger_request_id")))
 
 
+def office_names(requests):
+    """{agency key: the name its first named request on the list gives}, display only.
+
+    AGE-3184 census 12-17: the request list names one office two ways (request 1 "City of Grover Beach / Grover
+    Beach Police Department", request 2 "Grover Beach"), so the Agencies list said "Open City of Grover Beach / ..."
+    and "Open Grover Beach" for the same office, and What happened, Drafts and Questions said "Grover Beach" while
+    Home said the long name. Every page now names an office as its agency page heading (render_agency) and Home
+    already do: by its first named request on the list. Checks that read each request's own name are unchanged."""
+    names = {}
+    for r in requests:
+        if isinstance(r.get("agency_key"), str) and isinstance(r.get("agency"), str) and r["agency"].strip():
+            names.setdefault(r["agency_key"], r["agency"])
+    return names
+
+
 def board_rows(model, today):
     rows = []
+    names = office_names(_requests(model))
     for r in _requests(model):
         owner = r["next_action"].get("owner")
         rows.append({
-            "agency_key": r.get("agency_key"), "agency": r.get("agency") or r.get("agency_key"),
+            "agency_key": r.get("agency_key"),
+            "agency": names.get(r.get("agency_key")) or r.get("agency") or r.get("agency_key"),
             "request_id": r.get("request_id"), "tier1": _tier1(model, r), "stage": r.get("stage"),
             "ledger_request_id": r.get("ledger_request_id"), "received": _received(model, r),
             "last_contact_days": _last_contact(r, today), "due": (r.get("clocks") or {}).get("due"),

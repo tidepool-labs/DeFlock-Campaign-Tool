@@ -284,17 +284,28 @@ class BothNames(unittest.TestCase):
                          {"alpha-pd": "Alpha Police", "gamma-pd": "Gamma Police Department",
                           "tracker:beta sheriff / coroner": "BETA SHERIFF / CORONER"})
 
-    def test_a_list_with_two_names_keeps_the_old_words_never_the_fact_sheet(self):
+    def test_an_office_the_list_names_two_ways_goes_by_its_first_requests_name_everywhere(self):
+        # AGE-3184 census 12-17: the request list named one office two ways (request 1 "City of Grover Beach / Grover
+        # Beach Police Department", request 2 "Grover Beach"). The Agencies list said "Open City of ..." and "Open
+        # Grover Beach" for the same office; What happened, Drafts and the letter said the short name, Home the long
+        # one. Contract: every page names it as its agency page heading does, by its first request on the list, in
+        # both orders; never the fact sheet's name. Was: Drafts and the letter kept the mail name "Alpha".
         from tests.records.test_console_copy import visible_text
-        for names in ({"R-2": "Alpha Police (old desk)"}, {"R-1": "Alpha Police (old desk)", "R-2": "Alpha Police"}):
-            with self.subTest(names=names):
-                self.rename(names)
-                self.assertNotIn("alpha-pd", facts.list_names(str(self.project), self.run_id))
-                pages = self.pages()
-                self.assertEqual([r[2] for r in table(pages["/drafts"])], ["Alpha"])
-                self.assertIn("<h1>Reply to an extension for Alpha</h1>", pages["/review?id=" + self.row["id"]])
-                for path in ("/drafts", "/review?id=" + self.row["id"]):
-                    self.assertNotIn("Alpha Police Department", visible_text(pages[path]), path)
+        for first, second in (("Alpha Police", "Town of Alpha"), ("Town of Alpha", "Alpha Police")):
+            with self.subTest(first=first):
+                self.rename({"R-1": first, "R-2": second})
+                self.assertEqual(facts.list_names(str(self.project), self.run_id)["alpha-pd"], first)
+                pages = self.pages() | {path: self.get(path)[1] for path in (
+                    "/", "/timeline", "/next-steps", "/oversight", "/agency?agency=alpha-pd")}
+                self.assertIn("<summary>%s · request 1<" % first, pages["/board"])
+                self.assertIn("<summary>%s · request 2<" % first, pages["/board"])
+                self.assertEqual([r[2] for r in table(pages["/drafts"])], [first])
+                self.assertIn("<h1>Reply to an extension for %s</h1>" % first, pages["/review?id=" + self.row["id"]])
+                self.assertIn("<h1>%s</h1>" % first, pages["/agency?agency=alpha-pd"])
+                self.assertIn(first, visible_text(pages["/timeline"]))
+                for path, page in pages.items():
+                    self.assertNotIn(second, visible_text(page), path)
+                    self.assertNotIn("Alpha Police Department", visible_text(page), path)
 
 
 if __name__ == "__main__":
