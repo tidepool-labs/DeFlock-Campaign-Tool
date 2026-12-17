@@ -30,7 +30,9 @@ _DRAFTS = {None: "Not set up. Approved letters are not put in your email Drafts.
            True: "Set up. Approved letters go to your email Drafts. The mailbox is only checked when a letter "
                  "is placed, and you are told if that fails.",
            False: "The drafts folder settings could not be read, so approved letters cannot go to your Drafts."}
-NO_SAVED_REMINDERS = "This saved copy of the records does not include the reminder settings."
+# AGE-3184 live 12-17: the live console reads a pinned copy, so G read "This saved copy of the records does not include
+# the reminder settings." on every visit: the internal copy, not the fact he needs.
+NO_SAVED_REMINDERS = "This page cannot show the reminder settings."
 
 
 def _row(label, value):
