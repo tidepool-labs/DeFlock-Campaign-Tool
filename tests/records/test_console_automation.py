@@ -331,6 +331,20 @@ class Automation(unittest.TestCase):
         self.assertIn("The last update could not be read. Checked Nov 4, 2:30 PM. See all updates What needs a look The "
                       "last update's report could not be read, so what it did is not known.", visible_text(page))
 
+    # AGE-5356 (G card 57 FASTER): the mailbox check runs every 10 minutes, not once a day. Fails if the job still reads
+    # as a daily summary, or loses its plain name to the unit name.
+    def test_mailbox_check_is_named_for_what_it_does(self):
+        self.put()
+        up = service(ActiveState="active")
+        runner = fake({"deflockslo-daily-mail.timer": timer(), "records-run.service": service(),
+                       "records-console.service": up, "deflock-console-hosted.service": up,
+                       "deflock-admin-tunnel.service": up})
+        shown = visible_text(ca.render(ca.load(self.path, units=["deflockslo-daily-mail.timer"], runner=runner,
+                                               now=NOW)))
+        self.assertIn("All automatic jobs (1) Mail check · ", shown)
+        for old in ("Daily mail summary", "daily", "deflockslo-daily-mail"):
+            self.assertNotIn(old, shown)
+
     # Fails if a failed update's skipped steps are listed one by one, a held lock reads as a pass, or an open alarm or
     # notify marker loses its plain sentence.
     def test_failed_update_alarms_and_skipped_job_in_words(self):

@@ -53,7 +53,7 @@ NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update
          "deflock-backup.timer": "Daily backup", "deflock-deadlines.timer": "Deadline check",
          "deflock-reconcile.timer": "Matching records to requests", "deflock-run-report-review.timer": "Update review",
          "deflock-site-build.timer": "Website build", "deflock-stale-check.timer": "Old data check",
-         "deflockslo-daily-mail.timer": "Daily mail summary", "flock-daily.timer": "Daily campaign tasks",
+         "deflockslo-daily-mail.timer": "Mail check", "flock-daily.timer": "Daily campaign tasks",
          "inbox-watch.timer": "Inbox watch", "deflock-analysis-cards.timer": "Analysis summaries",
          "deflock-console-health.timer": "Online console health check"}
 JOB_STATE = {"ok": "Worked last time", "failed": "Failed last time", "skipped": "Skipped last time",
