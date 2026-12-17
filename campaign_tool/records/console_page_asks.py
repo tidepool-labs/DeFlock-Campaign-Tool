@@ -169,15 +169,20 @@ UNREAD_NUMBERS = re.compile(r".+ · ambiguous numbering")
 
 def gap_words(gap):
     """A history problem as G reads it. AGE-3184 census 12-17: Home, Approve and the letter page read "Messages still to
-    check for this office · 4" (a label with a count) and a letter with unclear numbering read "<mail code> · ambiguous
-    numbering". Display only: the ledger and the letter check keep their own text."""
+    check for this office · 4" (a label with a count) and a message with unclear numbering read "<mail code> · ambiguous
+    numbering". That message may be one of ours (Sent mail) or the agency's own quoted or restated letter (RETURN
+    #2588), so the sentence does not say whose it is; the code stays in the ledger. Display only: the ledger and the
+    letter check keep their own text."""
     match = STILL_TO_CHECK.fullmatch(gap) if isinstance(gap, str) else None
     if match:
         count = int(match[1])
         return "%d message%s from this office still to check." % (count, "" if count == 1 else "s")
     if isinstance(gap, str) and UNREAD_NUMBERS.fullmatch(gap):
-        return "We could not read how the items are numbered in one of our letters to this office."
+        return UNREAD_NUMBERS_WORDS
     return gap
+
+
+UNREAD_NUMBERS_WORDS = "We could not read how the items are numbered in one message in this office's history."
 
 
 def panel(data, key, jump=True, said="", name=None):

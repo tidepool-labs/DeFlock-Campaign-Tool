@@ -1915,7 +1915,9 @@ class GapWords(unittest.TestCase):
         self.assertEqual(gap_words("Messages still to check for this office · 4"),
                          "4 messages from this office still to check.")
         unread = gap_words("Sent:12 · ambiguous numbering")
-        self.assertEqual(unread, "We could not read how the items are numbered in one of our letters to this office.")
+        self.assertEqual(unread, "We could not read how the items are numbered in one message in this office's history.")
+        self.assertEqual(gap_words("Clerk letter ¶3–6 · ambiguous numbering"), unread)  # whose message: not claimed
+        self.assertNotIn("our", unread.split())
         self.assertEqual(banned_words(unread), [])
         for other in ("Some files still need to be checked.", "Messages still to check for this office · many", None, 4):
             self.assertEqual(gap_words(other), other)

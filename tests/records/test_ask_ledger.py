@@ -188,6 +188,29 @@ class Ledger(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ledger.load(self.project)
 
+    def test_unclear_numbering_is_said_without_claiming_whose_message(self):
+        # AGE-3184 RETURN #2588: an "<cite> · ambiguous numbering" gap comes from our Sent mail or from the agency's own
+        # quoted or restated letter. Contract: the office history says it in one plain sentence that names neither,
+        # never the code; the ledger keeps its gap text. Each source is served through the real ledger and panel.
+        from campaign_tool.records.console_page_asks import panel
+        said = "We could not read how the items are numbered in one message in this office&#x27;s history."
+        restated = dict(agency="city", request="B", date="2026-03-01", restated=True, cite="Clerk letter ¶3–6",
+                        text="Records about the office\n1. Audit workpapers\n3. Notices")
+        sources = {"sent mail": ("Sent:6", lambda: self.catalog["mail"]["b" * 64][0].update(text="1. Log\n3. Map")),
+                   "restated letter": ("Clerk letter ¶3–6", lambda: self.catalog.update(submissions=[restated])),
+                   "quoted letter": ("Clerk letter ¶3–6", lambda: self.catalog.update(
+                       submissions=[dict(restated, restated=False, quoted=True)]))}
+        for name, (cite, change) in sources.items():
+            with self.subTest(name):
+                self.setUp()
+                change()
+                self.save()
+                data = ledger.load(self.project)
+                self.assertIn(cite + " · ambiguous numbering", data["agencies"]["city"]["gaps"])
+                page = panel(data, "city")
+                self.assertNotIn("our letter", page)
+                self.assertEqual(page.count('<p class="diag">%s</p>' % said), 1)
+
     def test_readback_pin_and_private_export(self):
         dest = self.project.parent / "copy"
         dest.mkdir(mode=0o700)
