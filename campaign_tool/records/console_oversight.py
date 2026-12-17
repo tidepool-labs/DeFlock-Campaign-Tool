@@ -541,9 +541,12 @@ def render_oversight(model):
                          "No download links are on a site you may need to sign in to.",
                          noun=("portal with download links (you may need to sign in)",
                                "portals with download links (you may need to sign in)"), extra=_unlinked(logins)))
-    out.append(_oversight_tech(model, runs, health, latest))
+    # AGE-3184 census 12-16: this note stood between the page's Technical details and the footer's, so the page
+    # showed two "Technical details" folds one after the other. The note comes first; the footer's run and export
+    # then join the page's own fold (console_data_age._fold_footer).
     out.append("<p>%s Nothing is fetched, sent or published from this page.</p>" % esc(
         "Past due and stuck are counted from our own records, not a legal finding."))
+    out.append(_oversight_tech(model, runs, health, latest))
     return "\n".join(out + [console_layout.END]) + "\n"
 
 
