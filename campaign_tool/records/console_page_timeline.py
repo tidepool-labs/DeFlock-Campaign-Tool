@@ -26,6 +26,9 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 _MONTH = re.compile(r"\d{4}-\d{2}")
 _PAGE = re.compile(r"[1-9][0-9]{0,5}")
 UNAVAILABLE = "Timeline unavailable: no events can be listed, and this is not an empty timeline."
+OFFICE_MESSAGE = "A message from them, not about one request"
+OFFICE_MESSAGE_MATCHED_ELSEWHERE = ("A message from them that our records file under a different office. "
+                                    "Check which is right.")
 
 
 def _day(value):
@@ -87,11 +90,14 @@ def rows(model):
     # its office name.
     listed = {r.get("agency_key"): r.get("agency") for r in cb._requests(model) if r.get("agency_key") and r.get("agency")}
     for mail in doc.get("agency_mail", {}).get("history", []):
+        # AGE-3184 census 12-17: these rows read "Agency correspondence in the office history" (and, for a message
+        # matched to another office, "... Check the approved link to a different office."). They are emails from
+        # the office kept in its message history, not tied to one request; the row links to that history.
         out.append({"day": _day(mail["date"]), "agency_key": mail["agency_id"],
                     "agency": listed.get(mail["agency_id"]) or mail["agency"],
                     "request": "", "request_words": "", "summary": "", "kind": "received", "superseded": False,
-                    "history": True, "notice": False, "basis": "DATED", "what": "Agency correspondence in the office history"
-                    + (". Check the approved link to a different office." if mail.get("conflict") else "")})
+                    "history": True, "notice": False, "basis": "DATED",
+                    "what": OFFICE_MESSAGE_MATCHED_ELSEWHERE if mail.get("conflict") else OFFICE_MESSAGE})
     for request in cb._requests(model):
         for event in request["events"]:
             day = _day(event.get("date"))
