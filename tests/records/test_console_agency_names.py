@@ -85,6 +85,23 @@ class Documents(unittest.TestCase):
         self.assertIn("<strong>Beta County Sheriff</strong>", one)
         self.assertNotIn("Alpha Police Department", one)  # never another office's name
 
+    def test_offices_are_listed_in_the_order_of_their_names(self):
+        # AGE-3184 census 12-17 (throwaway copy, GET only): offices came in key order, so "City of Arroyo Grande"
+        # (arroyogrande) sat before "Atascadero Police Department" and "City of Grover Beach" after "County Public
+        # Works". Contract: offices in name order (case ignored), whatever the key order. Fails if the page keeps the
+        # key order or an office drops out.
+        for alpha, beta in (("Zeta Police Department", "beta County Sheriff"), ("Alpha Police Department", "Zeta Sheriff")):
+            with self.subTest(alpha=alpha):
+                self.sheets.write_text(json.dumps(tcf.doc(run=tcd.RUN, agencies=[
+                    named("alpha-pd", alpha), named("beta-so", beta)])))
+                status, page = self.get("/documents")
+                self.assertEqual(status, 200)
+                heads = [page.index("<summary><strong>%s</strong>" % name) for name in (alpha, beta)]
+                self.assertEqual(heads[0] < heads[1], alpha.casefold() < beta.casefold())
+        status, page = self.get("/documents")  # the fixture's download link names no office
+        self.assertGreater(page.index("<strong>Not linked to an office</strong>"),
+                           page.index("<strong>Zeta Sheriff</strong>"))  # material linked to no office stays last
+
     def test_without_readable_sheets_the_page_keeps_the_old_words(self):
         timeline = self.project / "run-outputs" / tcd.RUN / "outcomes" / "timeline.json"
         timeline.write_text("{not json")  # no request list either: nothing else names the office

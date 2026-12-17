@@ -667,6 +667,11 @@ def render(model, now, agency=..., *, detail_links=False, request_numbers=None, 
     # Material linked to no office shows only when there is some; one office opens on its own.
     shown = [v for v in views if v["agency_id"] is not None or v["items"] or v["release_links"] or v["findings"]
              or v["dispositions"]]
+    # Offices in the order of the names G reads, as on Review past requests (AGE-3184 census 12-17: sorted by key,
+    # "City of Arroyo Grande" came before "Atascadero" and "City of Grover Beach" after "County Public Works").
+    # Material linked to no office stays last; two offices with one name keep their key order.
+    shown.sort(key=lambda v: (v["agency_id"] is None, _name(v["agency_id"], names).casefold() if v["agency_id"]
+                              is not None else "", v["agency_id"] or ""))
     body = [render_agency(v, proposal_ids=proposal_ids, opened=len(shown) == 1, request_numbers=request_numbers,
                           names=names) for v in shown]
     head = [console_layout.start("Documents and findings", "Documents", task=True, page_style=STYLE),
