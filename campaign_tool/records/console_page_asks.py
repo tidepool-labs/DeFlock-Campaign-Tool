@@ -276,8 +276,24 @@ def hold_reason(data, row):
     return CHECK["HOLD"], "We could not check this letter against past messages, so it cannot be approved yet."
 
 
+REPLACED = "A later letter replaced this draft. Nothing to do."
+
+
+def replaced(data, row):
+    """The campaign notes mark this exact revision replaced (ask_gate's own rule). AGE-3184 census 12-17: such a draft
+    read "A later letter replaced this draft. Keep it in history." on Home, then on its page "Not ready to approve yet"
+    over that line and "An independent reader needs to check this draft and its sources.", as if G should act or wait.
+    It never goes out, so the console says so once and asks nothing. The gate's hold is unchanged."""
+    try:
+        return bool(ask_gate._superseded(data, row))
+    except (KeyError, TypeError, AttributeError):
+        return False  # no notes read: never claimed replaced
+
+
 def why_held(data, row):
     """One plain sentence: why this pending letter is not offered for approval (the first thing the card would say)."""
+    if replaced(data, row):
+        return REPLACED
     try:
         result = ask_gate.result(data, row)
     except ledger.ERRORS:
@@ -317,6 +333,14 @@ def assessment(data, row):
         # ask_gate.result's general fallback (no review read): say which case it is instead.
         heading, reason = hold_reason(data, row)
         gaps = [reason]
+    if replaced(data, row) and result["verdict"] == "HOLD":
+        # A replaced draft: the status line above says it once (console_review); this box only names the case. Its
+        # other reasons and items do not apply to a letter that will not go out; they stay in the closed details box.
+        others = "".join('<p class="diag">%s</p>' % esc(gap) for gap in gaps
+                         if gap not in ask_gate._superseded(data, row))
+        return ('<section class="asks ask-gate"><h2>Replaced by a later letter</h2>'
+                '<details class="ask-report tech"><summary>Review details</summary><p>Draft check · %s</p>%s'
+                '</details></section>' % (esc(result["verdict"]), others))
     out = ['<section class="asks ask-gate"><h2>%s</h2>' % heading]
     # AGE-3184 census 12-16: a ready letter's box also said "Read the letter before you decide.", below the letter G
     # had just read. Its heading says it is ready; a letter that needs changes still says what to do.

@@ -1499,12 +1499,32 @@ class CurrentSource(Apply):
         self.assertNotIn(old["id"][:12], oversight)
         self.assertIn(old["id"], self.get("/drafts?state=pending"))
         page = self.get("/review?id=" + old["id"])
-        for phrase in ("Draft on hold", "Draft check · HOLD", "A later letter replaced this draft", "INBOX:8"):
+        for phrase in ("Draft check · HOLD", "A later letter replaced this draft", "INBOX:8"):
             self.assertIn(phrase, page)
-        # AGE-4824: the status line never says "Waiting for you." over a held letter; it says it cannot be approved yet.
+        # AGE-4824: the status line never says "Waiting for you." over a held letter. AGE-3184 census 12-17: a replaced
+        # draft never goes out, so its status line says so and asks nothing ("Not ready to approve yet" read as "wait",
+        # and "Keep it in history" as a task); the box below only names the case, so the sentence is said once.
         status = page.split('<p role="status">', 1)[1].split("</p>", 1)[0]
-        self.assertTrue(status.startswith("Not ready to approve yet. The reason is just below."), status)
-        self.assertNotIn("Waiting for you.", page)
+        self.assertEqual(status, "A later letter replaced this draft. Nothing to do.")
+        self.assertEqual(page.count("A later letter replaced this draft"), 1)
+        self.assertIn("<h2>Replaced by a later letter</h2>", page)
+        for phrase in ("Waiting for you.", "Not ready to approve yet", "Draft on hold", "Keep it in history"):
+            self.assertNotIn(phrase, page)
+        # Approve and Home name it with the same words (held_mail), never as something to keep or check.
+        for path in ("/approve", "/"):
+            self.assertIn('<a href="/review?id=%s">City</a>: A later letter replaced this draft. Nothing to do.</li>'
+                          % old["id"], self.get(path))
+        # Live 12-17: with no reading for this revision the gate adds "An independent reader needs to check this draft
+        # and its sources." It does not apply to a letter that will not go out: it stays in the closed details only.
+        fixture.write(self.source.root / "draft-reviews.json", {r["id"]: receipt(r) for r in (other, self.source.row)})
+        self._refresh(RUN + "-unread")
+        page = self.get("/review?id=" + old["id"])
+        self.assertEqual(page.split('<p role="status">', 1)[1].split("</p>", 1)[0],
+                         "A later letter replaced this draft. Nothing to do.")
+        box = page.split('<section class="asks ask-gate">', 1)[1].split("</section>", 1)[0]
+        self.assertIn("An independent reader needs to check this draft", box.split("<summary>Review details</summary>")[1])
+        self.assertNotIn("An independent reader", box.split("<details")[0])
+        # Nearest allowed: a letter that is not replaced keeps its own status line (a held one: see the tests below).
         ready = self.get("/review?id=" + other["id"])
         self.assertIn('<p role="status">Waiting for you.', ready)
         self.assertNotIn("Ready for your review", page)
@@ -1513,8 +1533,7 @@ class CurrentSource(Apply):
         self.assertEqual(self.lines(), [])
         self.assertEqual(aq.load_queue(self.live), saved)
 
-    def _refresh(self):
-        run = RUN + "-next"
+    def _refresh(self, run=RUN + "-next"):
         folder = self.live / "run-outputs" / run
         folder.mkdir()
         (folder / "text-state.json").write_text("{}")
