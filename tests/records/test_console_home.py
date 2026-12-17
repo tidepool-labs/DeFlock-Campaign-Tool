@@ -1105,7 +1105,7 @@ class Routes(panel.ServerCase):
         status, headers, _ = self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": self.draft_row["id"], "reason": "not needed"})
         self.assertEqual((status, headers["location"]), (303, "/"))
         self.assertIn("Nothing needs your decision", get("/")[2])
-        self.assertIn('Drafts waiting for a decision</a>: 0</li>', get("/")[2])
+        self.assertIn('Drafts not decided</a>: 0</li>', get("/")[2])
         self.assertNotIn("Follow-ups 0", get("/")[2])
         (self.project / pp.JOURNAL).write_bytes(b"invalid\n")
         self.assertEqual(get("/")[0], 200)
@@ -1394,10 +1394,12 @@ class SystemSection(Panel):
         self.assertGreater(len(pending), 0)
         section = SECTION.search(self.get("/"))[0]
         self.assertIn('/run?id=' + report["run_id"], section)
-        self.assertIn(f'Drafts waiting for a decision</a>: {len(pending)}</li>', section)
+        self.assertIn(f'Drafts not decided</a>: {len(pending)}</li>', section)
+        # AGE-3184 census 12-17: never "waiting for a decision" for drafts Home's top line may say need none
+        self.assertNotIn("waiting for a decision", self.get("/"))
         self.make_export(RUN2, self.drop_queue)
         section = SECTION.search(self.get("/"))[0]
         self.assertIn('/run?id=' + report["run_id"], section)
-        self.assertIn('Drafts waiting for a decision</a>: unknown</li>', section)
+        self.assertIn('Drafts not decided</a>: unknown</li>', section)
         path.unlink()
         self.assertIn('<a href="/runs">Last update</a>: unknown', SECTION.search(self.get("/"))[0])

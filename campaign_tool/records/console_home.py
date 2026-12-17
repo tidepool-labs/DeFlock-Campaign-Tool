@@ -575,8 +575,10 @@ def approval_words(model):
 
 def render_system(model):
     drafts = _pending_drafts(model.get("queue") or {})
+    # AGE-3184 census 12-17: this line read "Drafts waiting for a decision: 65" under "Nothing needs your decision";
+    # the 65 were 5 letters on hold and 60 messages to match, none of them ready for G. Draft history's own words.
     items = (("Last update", model.get("last_run") or (None, "/runs")),
-             ("Drafts waiting for a decision", (drafts, "/drafts?state=pending")))
+             ("Drafts not decided", (drafts, "/drafts?state=pending")))
     lines = ['<li><a href="%s">%s</a>: %s</li>' % (esc(link), esc(label), "unknown" if value is None else value)
              for label, (value, link) in items]
     lines.append('<li id="approval-anchor">Approvals: %s</li>' % esc(approval_words(model)))
