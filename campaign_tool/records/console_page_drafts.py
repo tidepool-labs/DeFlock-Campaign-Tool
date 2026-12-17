@@ -243,16 +243,29 @@ def _same(shown):
     """Runs of rows next to each other that would read exactly the same (what, agency, state and a known time) as
     one group. AGE-3184 live census 12-15: 18 of the 20 open rows were "Match a message to its request · Agency not
     known yet · Not decided", five of them written the same minute. Rows with no known time never join: nothing
-    shows they were written together."""
+    shows they were written together.
+
+    Decided messages to match also join when they were decided at the same known time, whenever each was written
+    (_decided_together()): AGE-3184 census 12-16 (throwaway copy, GET only) listed 67 "Match a message to its
+    request · Approved · Last changed Dec 9, 12:26 PM" rows, one approval, split only by two written times."""
     groups, last = [], None
     for r in shown:
-        key = (r["state"], r["what"], r["name"], _when(r)) if r["created"] != "not known" else None
+        key = _decided_together(r) or ((r["state"], r["what"], r["name"], _when(r)) if r["created"] != "not known"
+                                       else None)
         if key is not None and key == last:
             groups[-1].append(r)
         else:
             groups.append([r])
         last = key
     return groups
+
+
+def _decided_together(row):
+    """The join key of a decided message to match with a known change time, else None (every other row keeps
+    _same()'s own key). A letter never joins this way: its written time tells G which letter it is."""
+    if row["kind"] != draft_templates.MESSAGE_LINK or row["state"] == "pending" or row["changed"] == "not known":
+        return None
+    return ("decided message", row["state"], row["what"], row["name"], row["changed"])
 
 
 def _item(group):
@@ -297,9 +310,13 @@ def _message_item(group):
         links = '<span class="each">%s</span>' % " · ".join(
             '<a href="%s">Message %d</a>' % (h, n) for n, h in enumerate(href, 1))
     known = first["agency"] != "unmatched"
+    # Messages decided together may have been written at different times: the line says when they were decided and
+    # that, never one message's written time as if it were all of theirs.
+    when = _when(first) if len({_when(r) for r in group}) == 1 else "Last changed %s · written at different times" % (
+        first["changed"])
     return ('<li data-state="%s">%s<span>%s%s</span><span>%s</span>%s</li>' % (
         esc(first["state"]), head, esc(first["name"]) + " · " if known else "", esc(_state(first["state"])),
-        esc(_when(first)), links), len(group))
+        esc(when), links), len(group))
 
 
 def _when(row):
