@@ -140,9 +140,10 @@ def agency_names(project, run_id):
     return names
 
 
-def _request_names(project, run_id):
+def _request_names(project, run_id, seen=None):
     """{agency key: its one display name on the request list}; {} when the list cannot be read. Reads only the run's
-    timeline, with the same checks console_board.load makes before the Agencies list uses it."""
+    timeline, with the same checks console_board.load makes before the Agencies list uses it. ``seen``, when given,
+    is a set that receives every office key the list names, including one it names two ways (list_names())."""
     from . import console_board, console_documents as cd  # imported here: console_board reaches this module
     from .outcomes import timeline as _tl
 
@@ -151,15 +152,18 @@ def _request_names(project, run_id):
         doc = timeline.get("doc")
         if timeline.get("state") != "ok" or doc.get("run_id") != run_id or not console_board._timeline_ok(doc):
             return {}
-        seen = {}
+        found = {}
         for row in doc.get("requests", []):
             key = row.get("agency_key")
             if isinstance(key, str) and isinstance(row.get("agency"), str) and row["agency"].strip():
-                seen.setdefault(key, set()).add(console_board._name(row))
+                found.setdefault(key, set()).add(console_board._name(row))
         # One name only, compared as written (redaction could make two names look the same). A name holding a hash
         # or a file path is not used at all (RETURN #2535): the office keeps its old wording, never "[removed]".
-        return {key: name for key, (name,) in ((k, tuple(f)) for k, f in seen.items() if len(f) == 1)
-                if _clean(name) == name}
+        names = {key: name for key, (name,) in ((k, tuple(f)) for k, f in found.items() if len(f) == 1)
+                 if _clean(name) == name}
+        if seen is not None:
+            seen.update(found)
+        return names
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 
@@ -170,10 +174,22 @@ def agency_name(key, names):
 
 
 def list_names(project, run_id):
-    """agency_names() for a page that may have no run. {} when there is none or the names cannot be read, so callers
-    keep their old wording: a name never makes a page or a draft unavailable."""
+    """{agency key: name} as the Agencies list shows it, for a page that may have no run. {} when there is none or the
+    names cannot be read, so callers keep their old wording: a name never makes a page or a draft unavailable.
+
+    The Agencies list names an office by its request-list name, not its fact sheet's (RETURN #2555: a list saying
+    "Alpha Police" beside letters saying "Alpha Police Department" is the two-name confusion this removes). So an office
+    on the request list takes that name, and none at all when the list names it two ways or the name is unusable (old
+    wording, never a guess); only an office the list does not name takes its fact sheet's name (agency_names())."""
+    if not run_id:
+        return {}
     try:
-        return agency_names(project, run_id) if run_id else {}
+        names = agency_names(project, run_id)
+        listed = set()
+        shown = _request_names(project, run_id, listed)
+        names = {key: name for key, name in names.items() if key not in listed}
+        names.update(shown)
+        return names
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 

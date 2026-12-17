@@ -216,5 +216,86 @@ class LetterPage(ServerCase):
                 self.assertEqual(data["agencies"]["alpha-pd"]["name"], "Alpha")
 
 
+class BothNames(unittest.TestCase):
+    """RETURN #2555: the run's request list and its fact sheet both name the same office, differently. The Agencies
+    list shows the request list's name, so every letter page must show that one too (served pages, no name mocks)."""
+
+    def setUp(self):
+        from tests.records import test_console_board as tcb
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.project, self.run_id = Path(tmp.name), tcb.RUN
+        tcb.build(self.project)
+        out = self.project / "run-outputs" / self.run_id
+        self.timeline = out / "outcomes" / "timeline.json"
+        self.rename({"R-1": "Alpha Police", "R-2": "Alpha Police"})
+        sheets = [dict(tcf.sheet(key), agency=name) for key, name in (
+            ("alpha-pd", "Alpha Police Department"), ("gamma-pd", "Gamma Police Department"))]
+        (out / "agency-factsheets.json").write_text(json.dumps(tcf.doc(run=self.run_id, agencies=sheets)))
+        self.row = aq.add_draft(self.project, item_id="%064x" % 92, kind="reply-extension", agency_id="alpha-pd",
+                                request_id="R-1", body="Please extend.\n", evidence={}, source_run_id=self.run_id)
+        self.history = {"healthy": True, "synced": datetime.now(timezone.utc).isoformat(), "custodians": {},
+                        "reviews": {}, "agencies": {"alpha-pd": office("Alpha")}}
+
+    def rename(self, names):
+        doc = json.loads(self.timeline.read_text())
+        for row in doc["requests"]:
+            row["agency"] = names.get(row["request_id"], row["agency"])
+        self.timeline.write_text(json.dumps(doc))
+
+    def get(self, path):
+        import http.client
+        import threading
+        from contextlib import closing
+        from campaign_tool.records import admin_panel as ap
+        server = ap.build_server(self.project, self.run_id, actor="op", system=False)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with mock.patch.object(console_snapshot.LiveSource, "ask_history", return_value=self.history), \
+                    closing(http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)) as conn:
+                conn.request("GET", path)
+                response = conn.getresponse()
+                return response.status, response.read().decode()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def pages(self):
+        out = {}
+        for path in ("/board", "/drafts", "/review?id=" + self.row["id"]):
+            status, out[path] = self.get(path)
+            self.assertEqual(status, 200, path)
+        return out
+
+    def test_letters_use_the_name_the_agencies_list_shows_not_the_fact_sheet(self):
+        from tests.records.test_console_copy import visible_text
+        pages = self.pages()
+        self.assertIn("<summary>Alpha Police · request 1<", pages["/board"])
+        self.assertEqual([r[2] for r in table(pages["/drafts"])], ["Alpha Police"])
+        letter = pages["/review?id=" + self.row["id"]]
+        self.assertIn("<h1>Reply to an extension for Alpha Police</h1>", letter)
+        self.assertIn("<h2>Alpha Police</h2>", letter)
+        for path, page in pages.items():
+            self.assertNotIn("Alpha Police Department", visible_text(page), path)
+        # Documents and the other fact-sheet pages keep their own contract (the sheet's name), unchanged here
+        self.assertEqual(facts.agency_names(str(self.project), self.run_id)["alpha-pd"], "Alpha Police Department")
+        # an office the request list does not name keeps its fact sheet's name
+        self.assertEqual(facts.list_names(str(self.project), self.run_id),
+                         {"alpha-pd": "Alpha Police", "gamma-pd": "Gamma Police Department",
+                          "tracker:beta sheriff / coroner": "BETA SHERIFF / CORONER"})
+
+    def test_a_list_with_two_names_keeps_the_old_words_never_the_fact_sheet(self):
+        from tests.records.test_console_copy import visible_text
+        for names in ({"R-2": "Alpha Police (old desk)"}, {"R-1": "Alpha Police (old desk)", "R-2": "Alpha Police"}):
+            with self.subTest(names=names):
+                self.rename(names)
+                self.assertNotIn("alpha-pd", facts.list_names(str(self.project), self.run_id))
+                pages = self.pages()
+                self.assertEqual([r[2] for r in table(pages["/drafts"])], ["Alpha"])
+                self.assertIn("<h1>Reply to an extension for Alpha</h1>", pages["/review?id=" + self.row["id"]])
+                for path in ("/drafts", "/review?id=" + self.row["id"]):
+                    self.assertNotIn("Alpha Police Department", visible_text(pages[path]), path)
+
+
 if __name__ == "__main__":
     unittest.main()
