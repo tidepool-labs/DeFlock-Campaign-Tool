@@ -265,6 +265,28 @@ class TimelinePage(Base):
             self.assertEqual(code, 200, path)
             self.assertNotIn("Traceback", body)
 
+    def test_an_office_history_row_uses_the_agencies_list_name(self):
+        # AGE-3184 census 12-16: one office was "California State Parks" on its office-history row and "California
+        # Department of Parks and Recreation (State Parks)" on every other row of What happened. Contract: a history
+        # row for an office on the Agencies list goes by that list's name, in both orders of the rows. Nearest
+        # allowed: an office with no request keeps its office name; the row still links to the office history.
+        from campaign_tool.records import console_page_timeline as page
+        history = [{"date": "2026-10-05", "agency_id": ALPHA, "agency": "Alpha Mail Office"},
+                   {"date": "2026-10-06", "agency_id": "delta-pd", "agency": "Delta Mail Office"}]
+        for order in (history, history[::-1]):
+            with self.subTest(first=order[0]["agency_id"]):
+                doc = {"requests": [request(ALPHA, "R-1", [event("sent", "2026-10-01")], name="Alpha Police Department")],
+                       "agency_mail": {"history": order}}
+                rows = [r for r in page.rows({"timeline": {"state": "ok", "doc": doc}}) if r.get("history")]
+                self.assertEqual({r["agency_key"]: r["agency"] for r in rows},
+                                 {ALPHA: "Alpha Police Department", "delta-pd": "Delta Mail Office"})
+                # The Agency filter names the office the same way.
+                controls = page._controls({"timeline": {"state": "ok", "doc": doc}},
+                                          {"agency": "", "month": "", "kind": "", "page": 1})
+                self.assertIn('<option value="%s">Alpha Police Department</option>' % ALPHA, controls)
+                self.assertIn('<option value="delta-pd">Delta Mail Office</option>', controls)
+                self.assertNotIn("Alpha Mail Office", controls)
+
     def test_timeline_refuses_unknown_duplicate_and_extra_filters(self):
         write(self.project, mixed())
         get = self.live()
