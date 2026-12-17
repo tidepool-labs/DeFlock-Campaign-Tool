@@ -1446,7 +1446,7 @@ class PlainWordsOnHome(unittest.TestCase):
         self.assertIn('<li><a href="/redactions">Redactions to sign</a></li><li><a href="/findings/review">'
                       'Findings to review</a></li>', both)
         self.assertNotIn("Not set up", both)
-        self.assertIn("Approvals: Your approvals can be checked and take effect.", both)
+        self.assertIn("Approvals: Working. Each one is checked before it is used.", both)
         one = home.render_system(dict(model, redactions_configured=True))
         self.assertIn("<li>Not set up on this console: findings to review.</li>", one)
         self.assertNotIn('href="/findings/review"', one)

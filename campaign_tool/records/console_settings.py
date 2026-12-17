@@ -19,7 +19,9 @@ STYLE = """
 @media(max-width:420px){.settings dl{grid-template-columns:1fr;gap:0}.settings dd{margin-bottom:.5rem}}
 """
 _SWITCH = {"ON": "On", "OFF": "Off", "KILLED": "Stopped by the emergency stop"}
-_APPROVALS = {approval_anchor_status.OK: "Your approvals can be checked and take effect.",
+# AGE-3184 live 12-17: "Your approvals" (heading, or Home's "Approvals:") over "Your approvals can be checked and take
+# effect." said it twice in stiff words. The wait sentence keeps its subject: Home also shows it alone at the top.
+_APPROVALS = {approval_anchor_status.OK: "Working. Each one is checked before it is used.",
               approval_anchor_status.UNAVAILABLE:
                   "Your approvals are saved, but they wait until the approval check works again.",
               # An older or unreadable saved copy is not proof that the check is broken (AGE-3184 review).
