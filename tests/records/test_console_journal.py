@@ -531,14 +531,15 @@ class FormTokenAcrossRestarts(Journal):
                            ("too short", lambda: (path.write_text(good[:-1]), os.chmod(path, 0o600))),
                            ("not token text", lambda: (path.write_text("!" * 43), os.chmod(path, 0o600))),
                            ("symlink", lambda: path.symlink_to(other)),
+                           ("fifo", lambda: os.mkfifo(path, 0o600)),
                            ("directory", lambda: path.mkdir(mode=0o700))):
             with self.subTest(name=name):
                 make()
-                before = os.lstat(path), path.read_bytes() if path.is_file() and not path.is_symlink() else None
+                before = os.lstat(path), path.read_bytes() if stat.S_ISREG(os.lstat(path).st_mode) else None
                 with self.assertRaises(ap.PanelError) as caught:
                     self.start(decisions_dir=str(self.j))
                 self.assertEqual(caught.exception.code, "form_token_unusable")
-                after = os.lstat(path), path.read_bytes() if path.is_file() and not path.is_symlink() else None
+                after = os.lstat(path), path.read_bytes() if stat.S_ISREG(os.lstat(path).st_mode) else None
                 self.assertEqual((before[0].st_ino, before[0].st_mode, before[1]), (after[0].st_ino, after[0].st_mode, after[1]))
                 path.rmdir() if path.is_dir() and not path.is_symlink() else path.unlink()
         self.assertEqual(other.read_text(), good)

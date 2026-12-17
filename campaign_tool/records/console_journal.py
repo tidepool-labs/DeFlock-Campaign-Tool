@@ -66,13 +66,14 @@ def form_token(journal):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
-                fd = os.open(FORM_TOKEN, os.O_RDONLY | flags, dir_fd=directory)
+                fd = os.open(FORM_TOKEN, os.O_RDONLY | os.O_NONBLOCK | flags, dir_fd=directory)  # a FIFO cannot block the start
             except FileNotFoundError:
                 return _new_form_token(directory, flags)
             except OSError:  # a symlink (ELOOP) or anything else unreadable
                 raise JournalError("form_token_unusable") from None
             try:
-                info, raw = os.fstat(fd), os.read(fd, 64)
+                info = os.fstat(fd)
+                raw = os.read(fd, 64) if stat.S_ISREG(info.st_mode) else b""
             finally:
                 os.close(fd)
         finally:
