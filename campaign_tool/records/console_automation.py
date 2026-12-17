@@ -249,7 +249,11 @@ def problems(model):
         out.append("%s is not set up." % missing[0] if len(missing) == 1 else "Not set up: %s." % _and(missing))
     if data:
         upstream = 0
-        waiting = {(item["stage"], item["code"]) for item in data["needs_g"]}
+        # Only action and blocking notes wait for G, as on the update page (console_page_run); an information note
+        # ("No backup was needed ...") is not a thing to do and does not replace its step's warning line. A note with no
+        # severity (the schema requires one) is kept as waiting, as before.
+        todo = [item for item in data["needs_g"] if item.get("severity", "action") in ("action", "blocking")]
+        waiting = {(item["stage"], item["code"]) for item in todo}
         for stage in data["stages"]:
             if stage["status"] == "warn" and (stage["name"], stage["error_code"]) in waiting:
                 continue  # its "N waiting for you in ..." line below gives the same reason with the count
@@ -269,7 +273,7 @@ def problems(model):
         # records." and the same line again for adding new records. The same count and reason in several steps is
         # one line naming each step, in the order first seen.
         same = {}
-        for item in data["needs_g"]:
+        for item in todo:
             steps = same.setdefault((item["count"], item["code"]), [])
             if runs.step(item["stage"]) not in steps:
                 steps.append(runs.step(item["stage"]))
