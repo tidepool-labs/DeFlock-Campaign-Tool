@@ -753,6 +753,9 @@ def render_home(model, token):
            + ('<p role="status" class="diag">%s, so the 7-day count may be low.</p>' % esc(
                console_calendar.no_due_words(no_clock)) if no_clock else ""),
            render_in_drafts(model, agency_names),
+           # AGE-3184 live 12-18: letters G approved here and no records update has used yet were on no page.
+           console_page_approve.saved_note(queue.get("rows", []), queue.get("held_mail"), model.get("mail_offices"))
+           if queue["state"] == "ok" else "",
            '<section id="decide"><h2>%s</h2>' % ("On hold" if only_held else "Needs you")]
     # AGE-3184 census 12-16: one list read "2 drafts to review" over a "See all 2 approvals" button: one thing, two
     # names, its count twice. The count names the letters as the Approve page does and is never 0 (nothing to approve

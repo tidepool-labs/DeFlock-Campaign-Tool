@@ -119,6 +119,55 @@ class ApproveQueue(ServerCase):
         self.assertIn('/approve?done=%s' % edited['id'], queue_return_link(edited))
         self.assertEqual(queue_return_link(saved_edit), '')
 
+    def test_approved_letters_are_named_on_approve_and_their_own_page(self):
+        # AGE-3184 live 12-18 08:1x: after G approved two letters (the letter check then held both, so no records
+        # update used them), /approve read only "Nothing to approve" over the On hold list and each letter's page read
+        # "Not ready to approve yet. Your choice is saved but not used yet." Contract: with nothing to approve, the
+        # page names each approval no records update has used (office, link, the check's reason when it holds one);
+        # the letter just approved (?done=) is named once, by its receipt; with a letter to approve the page stays on
+        # that letter. The letter's own status line says G approved it and that it is not in Drafts yet; a saved edit
+        # or a turned-down choice keeps its old words. Fails on main: no such box, and the held status line.
+        from campaign_tool.records import ask_ledger, console_page_approve as cpa, console_review as cr
+        from tests.records.test_console_copy import banned_words
+        base = self.draft_row | {'kind': 'reminder-no-response', 'status': 'pending'}
+        held = base | {'id': 'a' * 64}
+        first = base | {'id': 'b' * 64, 'agency_id': 'alpha-pd', 'pending_apply': 'pending apply: edit_click_approve'}
+        second = base | {'id': 'c' * 64, 'agency_id': 'beta-so', 'pending_apply': 'pending apply: approve'}
+        context = {'mail_offices': {}, 'ready_mail': set(),
+                   'held_mail': {held['id']: 'Some files still need to be checked.',
+                                 first['id']: '1 message from this office still to check.'}}
+        with (mock.patch.object(aq, 'load_queue', return_value=[held, first, second]),
+              mock.patch.object(ask_ledger, 'mail_context', return_value=context)):
+            page = self.get('/approve')[2]
+            done = self.get('/approve?done=' + first['id'])[2]
+        self.assertIn('<h2>Nothing to approve</h2>', page)
+        box = page.split('<section class="approved-waiting" role="status">')[1].split('</section>')[0]
+        self.assertEqual(box, '<h2>Approved, not in Drafts yet</h2><p>You approved 2 letters. A records update checks '
+                              'each one before it goes to your Drafts folder.</p><ul class="named">'
+                              '<li><a href="/review?id=%s">Alpha pd</a>: 1 message from this office still to check.</li>'
+                              '<li><a href="/review?id=%s">Beta so</a></li></ul>' % (first['id'], second['id']))
+        self.assertEqual(banned_words(box), [])
+        self.assertLess(page.index('Nothing to approve'), page.index('approved-waiting'))
+        named = done.split('<section class="approved-waiting" role="status">')[1].split('</section>')[0]
+        self.assertNotIn(first['id'], named)
+        self.assertIn('You approved 1 letter.', named)
+        self.assertIn('Open the letter you just approved', done)
+        # A letter to approve: the page stays on it.
+        context['ready_mail'] = {held['id']}
+        with (mock.patch.object(aq, 'load_queue', return_value=[held, first, second]),
+              mock.patch.object(ask_ledger, 'mail_context', return_value=context),
+              mock.patch('campaign_tool.records.console_snapshot.LiveSource.queue_payload', return_value=b'Text')):
+            self.assertNotIn('approved-waiting', self.get('/approve')[2])
+        self.assertEqual(cpa.saved_note([held]), '')
+        # The letter's own status line.
+        self.assertEqual(cr.saved_status(first, 'Not ready to approve yet.'), cr.esc(cr.APPROVED_WAITING))
+        self.assertEqual(cr.saved_status(second, 'Waiting for you.'), cr.esc(cr.APPROVED_WAITING))
+        self.assertEqual(banned_words('<p>%s</p>' % cr.APPROVED_WAITING), [])
+        edit = base | {'pending_apply': 'pending apply: edit'}
+        self.assertEqual(cr.saved_status(edit, 'Waiting for you.'), 'Waiting for you. ' + cr.esc(cr.SAVED_WAITING))
+        unchecked = first | {'approval_unverified': 'untrusted'}
+        self.assertEqual(cr.saved_status(unchecked, 'X.'), 'X. ' + cr.esc(cr.SAVED_WAITING))
+
     def test_held_letters_are_listed_by_office_with_their_reason(self):
         # AGE-4824 (persona runs 12-14): "See the drafts not decided" opened every undecided draft (42 live), not the
         # letters on hold, and nothing said why each waits. With reasons known, each held letter is named with its

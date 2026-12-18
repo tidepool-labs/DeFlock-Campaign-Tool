@@ -471,18 +471,27 @@ def machine_reading(project, row, run_id, source, export):
 # Never promises what the next records update does: apply may defer a choice (an unreadable store, an older
 # revision) and leave it waiting with no reason, or turn it down later (AGE-3184 RETURN at d9e40b6d).
 SAVED_WAITING = "Your choice is saved but not used yet. A later records update may use it or turn it down."
+# AGE-3184 live 12-18 08:1x: after G approved two letters, each page read "Not ready to approve yet. Your choice is
+# saved but not used yet. ..." (the letter check now held them), as if he still had to approve. An approval saved here
+# says so first; it still promises nothing: a not-used note replaces it when a records update turns it down.
+APPROVED_WAITING = ("You approved this letter. It is not in your Drafts folder yet: a records update checks it first "
+                    "and may still turn it down.")
 
 
 def saved_status(row, status):
     """The status line (escaped HTML) with a choice saved on this console but not used yet, in words. The draft's own
     status always stays first: a saved choice can still be deferred or refused (a stale revision), so it is never
     promised to take effect. The saved note itself (\"pending apply: edit\", \"not applied: <reason>\") is kept in
-    Technical details (saved_tech)."""
+    Technical details (saved_tech). A saved approval of a letter is the exception: the letter's own status (\"Not
+    ready to approve yet\", \"Read the letter, then approve it below\") would ask G for a decision he has made."""
     note = str(row.get("pending_apply") or "")
     if not note:
         return status
     if note.startswith("not applied"):
         return status + esc(" " + console_layout.not_used(note))
+    from .console_page_approve import _saved  # lazy: Home builds the nav at import
+    if _saved(row):
+        return esc(APPROVED_WAITING)
     return status + esc(" " + SAVED_WAITING)
 
 

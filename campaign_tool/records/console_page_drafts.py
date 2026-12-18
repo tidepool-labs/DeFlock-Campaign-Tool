@@ -44,11 +44,16 @@ def _state(state):
 
 
 REPLACED_WORDS = "Replaced by a later letter"  # the replaced letter's own page heads its box the same way
+# AGE-3184 live 12-18 08:1x: two letters G approved at 08:10 read "Not decided" here. The Home and Approve box heading.
+SAVED_WORDS = "Approved, not in Drafts yet"
 
 
 def _said(row):
-    """A row's state in words: a letter a later letter replaced says so (Home: "Nothing to do"), never "Not decided"."""
-    return REPLACED_WORDS if row.get("replaced") else _state(row["state"])
+    """A row's state in words: a letter a later letter replaced says so (Home: "Nothing to do"), never "Not decided";
+    so does a letter G approved here that no records update has used yet."""
+    if row.get("replaced"):
+        return REPLACED_WORDS
+    return SAVED_WORDS if row.get("approved_here") else _state(row["state"])
 
 
 def _this_year():
@@ -75,7 +80,7 @@ def _time(value, year=None):
 
 
 def _project(queue, year=None):
-    from .console_page_approve import MAIL_KINDS, _awaiting  # lazy: Home builds the nav at import (see _time)
+    from .console_page_approve import MAIL_KINDS, _awaiting, _saved  # lazy: Home builds the nav at import (see _time)
     rows, offices = queue["rows"], queue.get("mail_offices", {})
     # Pending letters as Home sorts them (console_page_approve.held_note): one waiting for G's decision is on hold
     # when the letter check does not offer it (mail_context's held_mail, Home's "On hold" list), else ready. A letter
@@ -109,7 +114,8 @@ def _project(queue, year=None):
                     "wait": ("ready" if row["id"] in ready else "held") if _awaiting(row) else
                             "saved" if row["status"] == "pending" and row["kind"] in MAIL_KINDS and not _awaiting(row)
                             else None,
-                    "replaced": _awaiting(row) and row["id"] not in ready and held.get(row["id"]) == REPLACED})
+                    "replaced": _awaiting(row) and row["id"] not in ready and held.get(row["id"]) == REPLACED,
+                    "approved_here": _saved(row)})
     return sorted(out, key=lambda r: (r["changed_at"] is None, -(r["changed_at"] or 0), r["id"]))
 
 
@@ -180,8 +186,12 @@ def _task(rows, found):
     if not pending:
         return '<section class="task"><h2>Every draft is decided</h2><p>Nothing here waits for you.</p></section>'
     messages = sum(r["kind"] == draft_templates.MESSAGE_LINK for r in pending)
-    letters = sum(r["wait"] is not None for r in pending)  # letters only: _project gives every pending letter a wait
-    others = len(pending) - messages - letters  # a social post, site update or other draft that is not a letter
+    # AGE-3184 live 12-18 08:1x: "6 letters not decided yet. 4 are on hold." while G had approved the other two at
+    # 08:10 (Home and Approve named neither). A letter G approved here is not undecided: it is said apart.
+    approved = sum(bool(r.get("approved_here")) for r in pending)
+    # letters only: _project gives every pending letter a wait
+    letters = sum(r["wait"] is not None and not r.get("approved_here") for r in pending)
+    others = len(pending) - messages - letters - approved  # a social post, site update or other draft, not a letter
     held = sum(r["wait"] == "held" for r in pending)
     ready = sum(r["wait"] == "ready" for r in pending)
     # AGE-3184 census of main af90c9b8 (12-17, throwaway copy, GET only): "1 is ready for you. 4 are on hold. Open each
@@ -197,7 +207,12 @@ def _task(rows, found):
                      gone, "that one" if gone == 1 else "those"))
     to_match = _count(messages, "message to match to a request", "messages to match to a request")
     line = "Open each one to read it and decide."
-    if not letters:
+    check = ("A records update checks it before it goes to your Drafts folder." if approved == 1 else
+             "A records update checks each one before it goes to your Drafts folder.")
+    if not letters and approved:
+        head = _count(approved, "approved letter", "approved letters") + " not in Drafts yet"
+        line = check
+    elif not letters:
         head = to_match if messages else _count(others, "draft", "drafts") + " not decided yet"
     elif held and not ready:
         head = _count(letters, "letter", "letters") + (" on hold" if held == letters else " not decided yet")
@@ -207,8 +222,10 @@ def _task(rows, found):
         head = _count(letters, "letter", "letters") + " not decided yet"
         if held:
             line = "%s ready for you. %s on hold. %s" % (_are(ready), _are(held), gone_line.strip() if gone else line)
-    also = [to_match] if letters and messages else []
-    if others and (letters or messages):
+    if letters and approved:
+        line += " You approved %d more. %s" % (approved, check)
+    also = [to_match] if (letters or approved) and messages else []
+    if others and (letters or messages or approved):
         also.append(_count(others, "other draft", "other drafts") + " not decided yet")
     also = " Also %s." % " and ".join(also) if also else ""
     button = ("" if found == {"state": "pending"} else
@@ -311,7 +328,8 @@ def _same(shown):
     "alpha_pd"; a not-yet-matched message and an office named "Agency not known yet")."""
     groups, last = [], None
     for r in shown:
-        key = _decided_together(r) or ((r["state"], r.get("replaced"), r["what"], r["agency"], r["name"], _when(r))
+        key = _decided_together(r) or ((r["state"], r.get("replaced"), r.get("approved_here"), r["what"], r["agency"],
+                                        r["name"], _when(r))
                                        if r["created"] != "not known" else None)
         if key is not None and key == last:
             groups[-1].append(r)
