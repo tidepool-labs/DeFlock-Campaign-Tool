@@ -9,7 +9,7 @@ from .outcomes.reading import esc
 REASONS = {
     "blocked": "Stopped: a practice run or check failed.",
     "rehearsal": "Next: a practice run.",
-    "gate": "Next: its check.",
+    "gate": "Next: a check before it goes live.",
     "live": "Next: its first real run.",
     "output": "Next: a real run that produces a result.",
 }

@@ -115,7 +115,10 @@ NAMES = {"1": "Sending requests", "2": "Reading incoming email", "3": "Starting 
          "A3": "New console", "A4": "Console sign-in", "A5": "Applying your decisions", "A6": "Signing on your phone",
          "A7": "Online console"}
 WHO = {"G": "you", "operator": "the team", "pipeline": "the system", "flock-coordinator": "the records coordinator"}
-NEXT = {"rehearsal": "Next: a practice run.", "gate": "Next: its check.", "live": "Next: its first real run."}
+# AGE-3184 live census 12-17: "Console sign-in Next: its check." did not say which check. The gate is the check made
+# before a step goes live (golive_catalog: attended gate), in the words Home's "Not working yet" list uses.
+NEXT = {"rehearsal": "Next: a practice run.", "gate": "Next: a check before it goes live.",
+        "live": "Next: its first real run."}
 
 
 def _box(head, text, button=""):
