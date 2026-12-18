@@ -12,6 +12,7 @@ READ_ONLY = "This copy of the console is read-only. Decide on the main console."
 # AGE-3184: a saved edit not yet in this copy, in the same words as the refusal ("Your edit is still being applied").
 EDIT_WAITING = "Your edit is saved and still being applied."
 HELD_STATUS = "Not ready to approve yet."
+READ_THEN_APPROVE = "Read the letter, then approve it below."  # a pending letter with its Approve button on the page
 # Never promises what the next records update does: apply may defer an edit with no reason or refuse it.
 LATER = "A later records update may use it or turn it down."
 EDIT_STALE = "This page still shows the text from before your edit."
@@ -809,6 +810,11 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         status = esc("An approval is on record, but it cannot be checked now. This is not a new draft.")
     message, field_name, typed = refusal or (None, None, None)
     live = export is None or journal  # a read-only export (no journal) renders no form
+    # AGE-3184 live census 12-18 (390 px): "Waiting for you." stood over the letter; the one button G presses is under
+    # it. When that button is on the page, the status line says what to do.
+    one_tap = simple and decisions and live and click_available and not row.get("edit_pending")
+    if one_tap and status == esc("Waiting for you."):
+        status = esc(READ_THEN_APPROVE)
     revise = row["status"] == "approved" and unsent
     editable = live and unsent and (pending or revise)
     edit_link = ('<a class="draft-editor-link" href="#draft-editor">%s</a>' % (
@@ -827,7 +833,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
             visible_warnings.append('The body contains header lines; check the actual headers shown above.')
         if visible_warnings:
             act += '<p role="alert">%s</p>' % esc('; '.join(visible_warnings))
-        if decisions and live and click_available and not row.get("edit_pending"):
+        if one_tap:
             act += ('<form class="correspondence-editor" method="post" action="/approvals/edit-click-approve">'
                     '<input type="hidden" name="csrf_token" value="%s">'
                     '<input type="hidden" name="id" value="%s">%s'

@@ -24,6 +24,8 @@ class HostedClickTests(home.HostedDecisions):
         page = self.public('GET', '/review?id=' + ident, token)
         self.assertIn('Draft check · HOLD', page[2])
         self.assertNotIn('action="/approvals/edit-click-approve"', page[2])
+        # With no button to press, the status line never points G at one.
+        self.assertNotIn('approve it below', re.search(r'</h1><p role="status">(.*?)</p>', page[2]).group(1))
         self.assertEqual(self.public('POST', '/approvals/edit-click-approve', token, id=ident,
                                      body=self.row(ident)['body'], expected_revision='0')[0], 409)
         self.assertEqual(self.lines(), [])
@@ -43,6 +45,11 @@ class HostedClickTests(home.HostedDecisions):
         page = self.public('GET', '/review?id=' + ident, token)
         self.assertEqual(page[0], 200)
         self.assertIn('<button type="submit">Approve this letter</button>', page[2])
+        # AGE-3184 live census 12-18 (390 px): the letter page's status line read "Waiting for you." over the letter,
+        # and the one button G presses sits under it. With that button on the page the line says what to do.
+        self.assertEqual(re.search(r'</h1><p role="status">(.*?)</p>', page[2]).group(1),
+                         'Read the letter, then approve it below.')
+        self.assertNotIn('Waiting for you.', page[2])
         # AGE-3184 live census 12-15: the draft check box and the button line both said approving does not send.
         # Contract: said once on the open page, under the button G presses; the closed "Review notes and other
         # actions" box keeps its own line for its own controls. Census 12-16: the check box no longer says "Read the
