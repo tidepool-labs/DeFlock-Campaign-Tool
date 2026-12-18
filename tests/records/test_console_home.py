@@ -207,6 +207,36 @@ class Home(unittest.TestCase):
         self.assertIn("<p>%d draft%s on hold:</p>" % (len(letters) - 1, " is" if len(letters) == 2 else "s are"),
                       section)
 
+    def test_only_replaced_drafts_are_headed_older_drafts(self):
+        # AGE-3184 census of main 23a63583 (12-18, throwaway copy, GET only): later letters had replaced every draft
+        # that waited, yet Home counted them "on hold". Contract: with nothing to decide, the section is headed "Older
+        # drafts" over the one line saying there is nothing to do; with a letter to approve it stays "Needs you" and
+        # the line never says "on hold". Fails if "On hold" or a count of drafts on hold comes back.
+        from campaign_tool.records.console_page_asks import REPLACED
+        model = self.model()
+        letters = [r for r in model["queue"]["rows"] if r["kind"] in ("first-request", "reply-extension")]
+        model["queue"]["rows"], model["public"]["lines"], model["packets"]["rows"] = letters, [], []
+        model["ready_mail"] = set()
+        model["queue"]["held_mail"] = {r["id"]: REPLACED for r in letters}
+
+        def decide(page):
+            return page.split('<section id="decide">')[1].split('<section id="home-overview">')[0]
+
+        section = decide(home.render_home(model, "unused"))
+        self.assertTrue(section.startswith("<h2>Older drafts</h2>"), section[:80])
+        self.assertIn("so there is nothing to do: ", section)
+        self.assertNotIn("on hold", section.lower())
+        self.assertNotIn("Needs you", section)
+        for row in letters:
+            self.assertIn('/review?id=%s"' % row["id"], section)
+        # Nearest allowed: one letter ready to approve keeps "Needs you"; the rest are the one line.
+        model["ready_mail"] = {letters[0]["id"]}
+        del model["queue"]["held_mail"][letters[0]["id"]]
+        section = decide(home.render_home(model, "unused"))
+        self.assertTrue(section.startswith("<h2>Needs you</h2>"), section[:80])
+        self.assertIn("so there is nothing to do: ", section)
+        self.assertNotIn("on hold", section.lower())
+
     def test_letters_approved_here_are_named_until_a_records_update_uses_them(self):
         # AGE-3184 live 12-18 08:1x: G approved Santa Maria and Paso Robles at 08:10; the letter check then held both,
         # so no records update used the approvals. Home read "Nothing needs your decision" with only the On hold list,

@@ -274,6 +274,47 @@ class ApproveQueue(ServerCase):
         self.assertIn('<li>Alpha pd, 2 drafts. For each: %s <span class="each">' % REPLACED, one)
         self.assertNotIn('Later letters replaced', one)
 
+    def test_only_replaced_drafts_are_one_line_with_no_count_on_hold(self):
+        # AGE-3184 census of main 23a63583 (12-18, throwaway copy, GET only): under "Needs you" Home read "3 drafts are
+        # on hold:" over one line, "Later letters replaced 3 drafts, so there is nothing to do: ...". Contract: when
+        # later letters replaced every draft that waits, the box is that one line, ending with its links, and never
+        # says "on hold" (with or without the heading's count form). Nearest allowed: a draft that waits on something
+        # else keeps the count "on hold" and its own line. Fails if the count line comes back or a link is lost.
+        from campaign_tool.records import console_page_approve as cpa
+        from campaign_tool.records.console_page_asks import REPLACED
+        from tests.records.test_console_copy import banned_words
+        base = self.draft_row | {'kind': 'reminder-no-response', 'status': 'pending'}
+        a, b = (base | {'id': x * 64, 'agency_id': 'alpha-pd'} for x in 'ab')
+        d = base | {'id': 'd' * 64, 'agency_id': 'gamma-pd'}
+        ready = base | {'id': 'f' * 64}
+        held = {a['id']: REPLACED, b['id']: REPLACED, d['id']: REPLACED}
+        alpha = 'Alpha pd <span class="each"><a href="/review?id=%s">Draft 1</a> · <a href="/review?id=%s">Draft 2</a>' \
+                '</span>' % (a['id'], b['id'])
+        gamma = '<a href="/review?id=%s">Gamma pd</a>' % d['id']
+        cases = (([d], 'A later letter replaced a draft, so there is nothing to do: %s</p>' % gamma),
+                 ([a, b], 'Later letters replaced 2 drafts, so there is nothing to do: %s</p>' % alpha),
+                 ([a, b, d], 'Later letters replaced 3 drafts, so there is nothing to do: %s, %s</p>' % (alpha, gamma)))
+        for drafts, line in cases:
+            for titled in (False, True):
+                with self.subTest(drafts=len(drafts), titled=titled):
+                    note = cpa.held_note(drafts + [ready], [ready], held, titled=titled)
+                    self.assertIn(line, note)
+                    self.assertIn(cpa.REPLACED_ONLY, note)
+                    self.assertNotIn('on hold', note)
+                    self.assertNotIn('<li', note)
+                    self.assertNotIn('drafts:', note)
+                    self.assertEqual(note.lower().count('nothing to do'), 1)
+                    for row in drafts:
+                        self.assertEqual(note.count('/review?id=%s"' % row['id']), 1)
+                    self.assertEqual(banned_words(note), [])
+        # Nearest allowed: one draft that waits on something else keeps the count and its own line.
+        files = 'Some files still need to be checked.'
+        c = base | {'id': 'c' * 64, 'agency_id': 'beta-so'}
+        mixed = cpa.held_note([a, b, c, d, ready], [ready], held | {c['id']: files})
+        self.assertIn('<p>4 drafts are on hold:</p>', mixed)
+        self.assertNotIn(cpa.REPLACED_ONLY, mixed)
+        self.assertIn('<li><a href="/review?id=%s">Beta so</a>: %s</li>' % (c['id'], files), mixed)
+
     def test_empty_unknown_and_receipt_are_distinct(self):
         from campaign_tool.records.console_page_approve import receipt
         row = self.draft_row | {'status': 'approved', 'revision': 3}

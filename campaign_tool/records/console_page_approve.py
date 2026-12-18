@@ -38,6 +38,9 @@ def _awaiting(row):
             and not row.get('approval_unverified') and row.get('pending_apply') not in RECORDED)
 
 
+REPLACED_ONLY = 'held-letters replaced-only'  # held_note's box when later letters replaced every draft that waits
+
+
 def held_note(rows, approvals, held=None, offices=None, *, titled=False):
     """How many letters wait and, when the reasons are known (mail_context's held_mail), each one by office with its
     one plain reason and a link to it (AGE-4824: the old link opened every undecided draft, 42 live, not these).
@@ -65,6 +68,19 @@ def held_note(rows, approvals, held=None, offices=None, *, titled=False):
     # two that need something, each saying "Nothing to do." From two or more offices they are one last line.
     from .console_page_asks import REPLACED
     gone = [(name, ids) for (name, reason), ids in groups.items() if reason == REPLACED]
+
+    def office_links(pairs):
+        return ', '.join(('<a href="/review?id=%s">%s</a>' % (esc(ids[0]), esc(name))) if len(ids) == 1 else
+                         '%s <span class="each">%s</span>' % (esc(name), ' · '.join(
+                             '<a href="/review?id=%s">Draft %d</a>' % (esc(i), n) for n, i in enumerate(ids, 1)))
+                         for name, ids in pairs)
+    # AGE-3184 census of main 23a63583 (12-18, throwaway copy, GET only): under "Needs you" Home read "3 drafts are on
+    # hold:" over one line, "Later letters replaced 3 drafts, so there is nothing to do: ...". When every draft that
+    # waits was replaced, there is nothing on hold to count: the one line is all the box says.
+    if gone and len(gone) == len(groups):
+        lead = ('A later letter replaced a draft' if count == 1 else 'Later letters replaced %d drafts' % count)
+        return '<section class="%s" role="status"><p>%s, so there is nothing to do: %s</p></section>' % (
+            REPLACED_ONLY, lead, office_links(gone))
     if len(gone) > 1:
         groups = {key: ids for key, ids in groups.items() if key[1] != REPLACED}
     items = []
@@ -76,15 +92,11 @@ def held_note(rows, approvals, held=None, offices=None, *, titled=False):
         items.append('<li>%s, %d drafts. For each: %s <span class="each">%s</span></li>' % (
             esc(name), len(ids), esc(reason), links))
     if len(gone) > 1:
-        names = [('<a href="/review?id=%s">%s</a>' % (esc(ids[0]), esc(name))) if len(ids) == 1 else
-                 '%s <span class="each">%s</span>' % (esc(name), ' · '.join(
-                     '<a href="/review?id=%s">Draft %d</a>' % (esc(i), n) for n, i in enumerate(ids, 1)))
-                 for name, ids in gone]
         # AGE-3184 census of main 12-18 (throwaway copy, GET only): at 390 px the full stop after the last office link
         # (a 44 px tap target) wrapped onto a line of its own under it. The line ends with its links, as the
         # one-office line above does.
         items.append('<li>Later letters replaced %d drafts, so there is nothing to do: %s</li>' % (
-            sum(len(ids) for _, ids in gone), ', '.join(names)))
+            sum(len(ids) for _, ids in gone), office_links(gone)))
     # The one-office lines start with the office's name as its link: .named keeps a long name's ":" after it at 390 px.
     return '<section class="held-letters" role="status"><p>%s</p><ul class="named">%s</ul></section>' % (
         head, ''.join(items))

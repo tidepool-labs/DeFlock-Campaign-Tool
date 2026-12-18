@@ -197,15 +197,23 @@ def _task(rows, found):
     ready = sum(r["wait"] == "ready" for r in pending)
     # AGE-3184 census of main af90c9b8 (12-17, throwaway copy, GET only): "1 is ready for you. 4 are on hold. Open each
     # one to read it and decide.", though later letters had replaced 3 of the 4 (their rows read "Replaced by a later
-    # letter"; Home: "Later letters replaced 3 drafts, so there is nothing to do"). They still count as on hold, as on
-    # Home; the box now says how many need nothing and no longer asks G to decide them.
+    # letter"; Home: "Later letters replaced 3 drafts, so there is nothing to do"). Beside other letters on hold they
+    # still count as on hold, as on Home; the box now says how many need nothing and no longer asks G to decide them.
     gone = sum(bool(r.get("replaced")) for r in pending if r["wait"] == "held")
-    gone_line = ("" if not gone else
-                 "Later letters replaced %s, so there is nothing to do. " % (
-                     "it" if held == 1 else "both" if held == 2 else "all %d" % held)
-                 if gone == held else
-                 "Later letters replaced %d of them, so there is nothing to do with %s. " % (
-                     gone, "that one" if gone == 1 else "those"))
+    # AGE-3184 census of main 23a63583 (12-18): when later letters replaced every letter on hold, Home no longer counts
+    # them on hold (console_page_approve.REPLACED_ONLY); this box says the same: only that they need nothing.
+    if not gone:
+        gone_line = ""
+    elif gone != held:
+        gone_line = "Later letters replaced %d of them, so there is nothing to do with %s. " % (
+            gone, "that one" if gone == 1 else "those")
+    elif ready:
+        gone_line = ("A later letter replaced the other one, so there is nothing to do. " if held == 1 else
+                     "Later letters replaced the other %d, so there is nothing to do. " % held)
+    else:
+        gone_line = ("A later letter replaced it, so there is nothing to do. " if held == 1 else
+                     "Later letters replaced %s, so there is nothing to do. " % (
+                         "both" if held == 2 else "all %d" % held))
     to_match = _count(messages, "message to match to a request", "messages to match to a request")
     line = "Open each one to read it and decide."
     from .console_review import approved_check  # lazy, as _project's import (Home builds the nav at import)
@@ -216,12 +224,15 @@ def _task(rows, found):
     elif not letters:
         head = to_match if messages else _count(others, "draft", "drafts") + " not decided yet"
     elif held and not ready:
-        head = _count(letters, "letter", "letters") + (" on hold" if held == letters else " not decided yet")
+        head = (_count(letters, "letter", "letters") + (" on hold" if held == letters else " not decided yet")
+                if gone != held or held != letters else "No letters to decide")
         line = (("" if held == letters else _are(held) + " on hold. ") + gone_line
                 + ("" if gone == held else "None is ready to approve yet. Open one to see why.")).strip()
     else:
         head = _count(letters, "letter", "letters") + " not decided yet"
-        if held:
+        if held and gone == held:
+            line = "%s ready for you. %s" % (_are(ready), gone_line.strip())
+        elif held:
             line = "%s ready for you. %s on hold. %s" % (_are(ready), _are(held), gone_line.strip() if gone else line)
     if letters and approved:
         line += " You approved %d more. %s" % (approved, check)
