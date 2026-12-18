@@ -394,6 +394,32 @@ class Routing(unittest.TestCase):
         self.assertNotIn("letter you sent", alone)
         self.assertEqual(banned_words(mail_views.unmatched_panel({"agency_mail": {"error": "x"}})), [])
 
+    def test_unmatched_emails_that_read_the_same_time_are_numbered_apart(self):
+        """RETURN 188f5891: two emails in the same second, or two with no known time, read the same once the message
+        id is gone. They are numbered in list order (instant, then id), so each row and its choice link read apart.
+        Fails if two rows or two link labels read the same."""
+        import re
+        from tests.records.test_console_copy import banned_words
+        same = dict(item_id="1"*64, received_at="2026-12-18T22:06:10Z", basis="thread", decision="d"*64)
+        twin = dict(same, item_id="2"*64, decision="e"*64)
+        lone = dict(same, item_id="3"*64, received_at="2026-12-18T22:09:00Z", decision=None)
+        blank = dict(same, item_id="4"*64, received_at=None, decision="f"*64)
+        blank2 = dict(blank, item_id="5"*64, decision=None)
+        for rows in ([same, twin, lone, blank, blank2], [blank2, lone, twin, blank, same]):
+            panel = mail_views.unmatched_panel({"agency_mail": {"unmatched": rows}})
+            items = re.findall(r"<li>(.*?)</li>", panel)
+            heads = [re.search(r"<strong>(.*?)</strong>", item)[1] for item in items]
+            self.assertEqual(heads, ["Time not known, email 1 of 2", "Time not known, email 2 of 2",
+                                     "Dec 18, 2026 at 2:06:10 PM, email 1 of 2", "Dec 18, 2026 at 2:06:10 PM, email 2 of 2",
+                                     "Dec 18, 2026 at 2:09 PM"])
+            self.assertIn('href="/review?id=' + "f"*64, items[0])
+            self.assertIn("Find it in your inbox.", items[1])
+            self.assertIn('href="/review?id=' + "d"*64, items[2])  # id order: 1... before 2...
+            self.assertIn('href="/review?id=' + "e"*64, items[3])
+            labels = re.findall(r'aria-label="([^"]*)"', panel)
+            self.assertEqual(len(labels), len(set(labels)), labels)
+            self.assertEqual(banned_words(panel), [])
+
     def test_reminder_keeps_first_clock_and_automatic_dates_do_not_become_promises(self):
         original = {self.case: dict(ledger_id="first", submitted_at="2026-01-13", sources=[])}
         records = copy.deepcopy(original)

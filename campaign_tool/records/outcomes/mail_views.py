@@ -235,7 +235,8 @@ def _plural(count, one, many):
 def unmatched_panel(timeline):
     """Emails G still has to match to a request, in plain words (AGE-3184): no headers, message text, private links
     from an agency, or message ids. Each email is named by when it arrived, so G can find it in the inbox; the
-    second is shown only when two emails arrived in the same minute."""
+    second is shown only when two emails arrived in the same minute, and emails that still read the same are
+    numbered ("..., email 1 of 2")."""
     from ..draft_templates import MESSAGE_LINK
     from .reading import esc
     mail = timeline.get("agency_mail", {})
@@ -267,8 +268,12 @@ def unmatched_panel(timeline):
              "conflicting_evidence": "Its details do not agree with each other. Compare it with your letter."}
     arrivals = sorted(((*_arrival(row), row) for row in rows), key=lambda item: (item[0], item[3]["item_id"]))
     minutes = [minute for _, minute, _, _ in arrivals]
-    for _, minute, second, row in arrivals:
-        when = second if minutes.count(minute) > 1 else minute
+    shown = [second if minutes.count(minute) > 1 else minute for _, minute, second, _ in arrivals]
+    # Emails that still read the same (the same second, or no known time) are numbered in list order, so each row and
+    # its link read apart without showing a message id.
+    labels = ["%s, email %d of %d" % (label, shown[:n].count(label) + 1, shown.count(label))
+              if shown.count(label) > 1 else label for n, label in enumerate(shown)]
+    for when, (_, _, _, row) in zip(labels, arrivals):
         step = steps.get(row["basis"], "Read the email.")
         decision = row.get("decision")
         link = ('<a href="/review?id=%s" aria-label="Choose the request for the email of %s">Choose the request</a>'
