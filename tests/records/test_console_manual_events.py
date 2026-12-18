@@ -110,7 +110,7 @@ class ManualEvents(unittest.TestCase):
 
         # Looking up visible context by request alone could label both forms with the first agency. The second
         # agency is in the register but not yet in the timeline the agency page reads, so it has no number there.
-        first_label = '<p class="for"><strong>Agency one</strong> · Request 1 · Not sent yet</p>'
+        first_label = '<p class="for"><strong>Agency one</strong> · Not sent yet</p>'
         second_label = '<p class="for"><strong>agency-two &lt;North&gt; &amp; West</strong> · One of their requests</p>'
         for agency, expected, opposite in (
             ("agency-one", first_label, second_label), (other, second_label, first_label),
@@ -146,7 +146,7 @@ class ManualEvents(unittest.TestCase):
                 self.assertEqual(status, 200)
                 text = visible_text(page)
                 self.assertEqual(text[text.index("Add a call or note " + cm.PURPOSE):].strip(), (
-                    "Add a call or note " + cm.PURPOSE + " " + shown + " · Request 1 · Not sent yet What happened "
+                    "Add a call or note " + cm.PURPOSE + " " + shown + " · Not sent yet What happened "
                     "Phone call Checked the records portal Other note When What was said or found Save note Cancel"))
                 self.assertEqual(banned_words(page), [])
                 self.assertEqual(page.count('class="task-primary"'), 1)
@@ -195,6 +195,69 @@ class ManualEvents(unittest.TestCase):
             status, page, _ = self.request("GET", "/manual-event?agency=agency-one&request=REF-2")
         self.assertEqual(status, 200)
         self.assertIn('<p class="for"><strong>Agency one</strong> · One of their requests</p>', page)
+        self.assertFalse(self.journal.exists())
+
+    def test_an_only_request_and_an_undated_send_read_as_the_agency_page_titles_them(self):
+        """AGE-3184 census of main 68cbf4f6 (12-18, throwaway copy, GET only): the Highway Patrol's note form said
+        "California Highway Patrol · Request 1 · Sent date not known", while its agency page titles its only request
+        "Request sent" (no number for an only request; dated from the request date on our list). Contract: an office's
+        only request is named without a number, and a send with no known day reads as the agency page's title for it
+        ("Request sent" when the clock starts at the date on our list, "Sent, date not known" when it starts at a
+        recorded receipt), whichever order another office's request is in. Nearest allowed: an unsent request still
+        reads "Not sent yet"; two requests keep their numbers (the test above)."""
+        register = self.project / "run-outputs" / RUN / "CURRENT-REQUEST-REGISTER.json"
+        doc = json.loads(register.read_text())
+        own = doc["requests"][0]
+        late = {"state": "past_due_reminder", "base_due": "2026-10-20", "extended_due": "2026-11-03",
+                "due": "2026-10-20", "recorded_due": None, "determination_at": None, "extension_recorded": False}
+        other = own | {"agency": "agency-two", "agency_key": "agency-two", "request_id": "REF-9",
+                       "ledger_request_id": "REF-9", "deadline": late | {"basis": "submission_proxy"}}
+        for deadline, words in (({}, "Not sent yet"), (late | {"basis": "submission_proxy"}, "Request sent"),
+                                (late | {"basis": "recorded_receipt"}, "Sent, date not known")):
+            for rows in (([own | {"deadline": deadline}, other]), ([other, own | {"deadline": deadline}])):
+                with self.subTest(words=words, first=rows[0]["agency_key"]):
+                    register.write_text(json.dumps(doc | {"requests": rows}))
+                    tl.write_run_timeline(self.project, RUN)
+                    status, agency_page, _ = self.request("GET", "/agency?agency=agency-one")
+                    self.assertEqual(status, 200)
+                    self.assertIn("<summary>%s<span>" % words, agency_page)  # the agency page's own title
+                    status, page, _ = self.request("GET", "/manual-event?agency=agency-one&request=REF-1")
+                    self.assertEqual(status, 200)
+                    self.assertIn('<p class="for"><strong>Agency one</strong> · %s</p>' % words, page)
+                    self.assertNotIn("Request 1", visible_text(page))
+                    self.assertNotIn("Sent date not known", page)
+                    self.assertIn("<p>Agency agency-one; request REF-1.</p>", page)  # the code stays folded
+                    self.assertEqual(banned_words(page), [])
+        self.assertFalse(self.journal.exists())
+
+    def test_an_office_named_two_ways_reads_as_its_agency_page_heading(self):
+        """AGE-3184 census of main 68cbf4f6 (12-18, throwaway copy, GET only): the list names Grover Beach's first
+        request "City of Grover Beach / Grover Beach Police Department" and its second "Grover Beach". The agency page
+        is headed with the first name; the note form for the second request said "Grover Beach". Contract: both
+        forms use the agency page heading, in either register order. Nearest allowed: another office keeps its own
+        name, and a request this office does not have still gets no form."""
+        register = self.project / "run-outputs" / RUN / "CURRENT-REQUEST-REGISTER.json"
+        doc = json.loads(register.read_text())
+        long = doc["requests"][0] | {"agency": "City of One / One Police Department"}
+        short = doc["requests"][0] | {"agency": "One", "request_id": "REF-2", "ledger_request_id": "REF-2"}
+        other = doc["requests"][0] | {"agency": "Office two", "agency_key": "agency-two", "request_id": "REF-9",
+                                      "ledger_request_id": "REF-9"}
+        for rows in ([long, short, other], [other, short, long]):
+            register.write_text(json.dumps(doc | {"requests": rows}))
+            tl.write_run_timeline(self.project, RUN)
+            heading = rows[0 if rows[0] is not other else 1]["agency"]
+            status, agency_page, _ = self.request("GET", "/agency?agency=agency-one")
+            self.assertEqual(status, 200)
+            self.assertIn("<h1>%s</h1>" % heading, agency_page)
+            for request in ("REF-1", "REF-2"):
+                with self.subTest(first=heading, request=request):
+                    status, page, _ = self.request("GET", "/manual-event?agency=agency-one&request=" + request)
+                    self.assertEqual(status, 200)
+                    self.assertIn('<p class="for"><strong>%s</strong> · Request ' % heading, page)
+            status, page, _ = self.request("GET", "/manual-event?agency=agency-two&request=REF-9")
+            self.assertEqual(status, 200)
+            self.assertIn('<p class="for"><strong>Office two</strong> · Not sent yet</p>', page)
+            self.assertEqual(self.request("GET", "/manual-event?agency=agency-two&request=REF-2")[0], 404)
         self.assertFalse(self.journal.exists())
 
     def test_duplicate_retry_is_idempotent_and_changed_retry_conflicts(self):
