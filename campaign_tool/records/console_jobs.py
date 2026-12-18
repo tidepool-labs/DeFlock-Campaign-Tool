@@ -44,7 +44,7 @@ REPO_SLUG = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 MAX_TOKEN = 4096
 SHOWN = {"ok": "ok", "failed": "FAILED", "skipped": "SKIPPED (not a pass)", "disabled": "DISABLED",
          "never": "installed, never run", "not_installed": "NOT INSTALLED", "unknown": "UNKNOWN (not a pass)",
-         "running": "RUNNING NOW (not a pass)"}
+         "found": "ran; found problems (see the saved health alarms)", "running": "RUNNING NOW (not a pass)"}
 # Plain words (AGE-3184), shared with /automation: a plain name per unit, a state in words, a time as G reads it.
 NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update job",
          "records-arrival.path": "New mail trigger", "records-analysis.timer": "Document analysis",
@@ -59,7 +59,8 @@ NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update
          "deflock-console-health.timer": "Online console health check"}
 JOB_STATE = {"ok": "Worked last time", "failed": "Failed last time", "skipped": "Skipped last time",
              "disabled": "Turned off", "never": "Has not run yet", "not_installed": "Not set up",
-             "unknown": "Not confirmed", "running": "Running now"}
+             "unknown": "Not confirmed", "found": "Worked last time and found something to look at",
+             "running": "Running now"}
 SYSTEMD_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})")
 PURPOSE = "Each job that runs on its own, and how it went last time. Nothing here starts or stops a job."
 STYLE = """
@@ -264,13 +265,17 @@ def _check_line(row):
         esc(console_layout.words(row["workflow"])), esc(state), "<br><span>%s</span>" % esc(stamp) if stamp else "")
 
 
-def render(units, runner=system_runner, github=None):
+def render(units, runner=system_runner, github=None, run_report_path=None):
     rows = [inspect(unit, runner) for unit in units]
+    if run_report_path:  # the same health alarms /automation reads (imported here: that module imports this one)
+        from . import console_automation
+        console_automation.settle_health(rows, console_automation.alarms(run_report_path), runner, run_report_path)
     github = github or {"state": "not_configured", "rows": [], "reason": "not configured"}
     # AGE-3184 live census 12-15: six of the eight lines that needed a look read "... · Not set up", one line each.
     # Two or more jobs that are not set up share one line and count as one thing to look at; one keeps its own line.
     # A job running now under an active timer is not a thing to look at (12-17), and it is never shown as passed.
-    settled = ("ok", "running")
+    # A health check that found a problem worked; the problem itself is on Automation.
+    settled = ("ok", "running", "found")
     missing = [row for row in rows if row["state"] == "not_installed"]
     grouped = len(missing) > 1
     problems = sum(row["state"] not in settled for row in rows) - (len(missing) - 1 if grouped else 0) + (
@@ -346,5 +351,5 @@ def serve(handler):
     options = handler.server.options
     runner = hooks.get("runner") or (system_runner if options.get("system", True) else _disabled)
     github = github_runs(hooks.get("environ"), hooks.get("github_fetch", default_fetch))
-    handler._send(200, render(discover(extra=options.get("timers", ())), runner, github))
+    handler._send(200, render(discover(extra=options.get("timers", ())), runner, github, options.get("run_report_path")))
     return True

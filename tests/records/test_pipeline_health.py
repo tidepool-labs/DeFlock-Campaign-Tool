@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -708,6 +709,90 @@ class CliTests(Base):
         data = json.loads(done.stdout)
         self.assertEqual((data["state"], data["alerts_written"]), ("stop", 1))
         self.assertEqual(os.listdir(self.target_dir / "alerts"), ["health-arrival_backlog-arrival_not_consumed.json"])
+
+    # AGE-3184 #2594 RETURN: the console reads "found a warning" only from the run mark a --record-alerts run writes
+    # last. Fails if the mark is missing after a finished run, names another process or exit code, or is written when
+    # the run crashes after saving a warning (the reviewer's case: a TypeError on the next alarm).
+    def test_run_mark_is_written_last_and_only_by_a_finished_run(self):
+        self.seed_history()
+        self.write_stamp(NOW - timedelta(minutes=40))
+        mark = self.target_dir / ph.RUN_MARK
+        done = self.run_cli("--record-alerts")
+        self.assertEqual(done.returncode, 3)
+        self.assertEqual(json.loads(mark.read_text()), {"schema": ph.RUN_MARK_SCHEMA, "runs": [
+            {"pid": os.getpid(), "now": NOW.isoformat(), "exit_code": 3}]})
+        self.assertEqual(stat.S_IMODE(mark.stat().st_mode), 0o600)
+        # The console reads this real mark (producer -> reader): it settles the service run that has this pid and
+        # exit code around this time, and no other run.
+        from campaign_tool.records import console_automation as ca
+
+        def runner(pid, status="3"):
+            props = {"LoadState": "loaded", "Result": "exit-code", "ExecMainStatus": status, "ExecMainPID": str(pid),
+                     "ExecMainStartTimestamp": "Wed 2026-11-04 22:29:59 UTC",
+                     "ExecMainExitTimestamp": "Wed 2026-11-04 22:30:01 UTC"}
+            return lambda argv: (0, "".join("%s=%s\n" % item for item in props.items()))
+
+        report_path = self.target_dir / "run-report.json"
+        alarm = ca.alarms(report_path)
+        self.assertTrue(ca._health_found(alarm, runner(os.getpid()), report_path))
+        self.assertFalse(ca._health_found(alarm, runner(os.getpid() + 1), report_path))  # a by-hand run's mark
+        self.assertFalse(ca._health_found(alarm, runner(os.getpid(), "1"), report_path))  # another exit code
+        mark.unlink()
+        self.assertFalse(ca._health_found(alarm, runner(os.getpid()), report_path))  # no mark: still failed
+        real = ph._write_alerts_locked
+
+        def crash_after_saving(report, alerts_dir):
+            real(report, alerts_dir)  # the warning is saved ...
+            raise TypeError("malformed count on the next alarm")  # ... then the run crashes
+
+        with mock.patch.object(ph, "_write_alerts_locked", crash_after_saving), self.assertRaises(TypeError):
+            self.run_cli("--record-alerts")
+        self.assertTrue(os.listdir(self.target_dir / "alerts"))
+        self.assertFalse(mark.exists())  # no proof the run finished: the console keeps saying it failed
+        self.assertEqual(self.run_cli().returncode, 3)  # without --record-alerts nothing is marked
+        self.assertFalse(mark.exists())
+
+    # RETURN at c378428f: the service and a by-hand check both finish a --record-alerts run; the later writer replaced
+    # the one mark, so the service's "finished with a stop" read as failed. Fails if either finish order (real main(),
+    # one process id each) loses the service run's entry, or if an old one-run mark or the keep limit misbehaves.
+    def test_a_by_hand_check_never_erases_the_service_runs_mark(self):
+        from campaign_tool.records import console_automation as ca
+        self.seed_history()
+        self.write_stamp(NOW - timedelta(minutes=40))
+        mark, report_path = self.target_dir / ph.RUN_MARK, self.target_dir / "run-report.json"
+
+        def finish(pid):
+            with mock.patch.object(ph.os, "getpid", return_value=pid):
+                self.assertEqual(self.run_cli("--record-alerts").returncode, 3)
+
+        def runner(pid):
+            props = {"LoadState": "loaded", "Result": "exit-code", "ExecMainStatus": "3", "ExecMainPID": str(pid),
+                     "ExecMainStartTimestamp": "Wed 2026-11-04 22:29:59 UTC",
+                     "ExecMainExitTimestamp": "Wed 2026-11-04 22:30:01 UTC"}
+            return lambda argv: (0, "".join("%s=%s\n" % item for item in props.items()))
+
+        for order in ((4242, 999), (999, 4242)):  # service first, then by hand; and by hand first
+            mark.unlink(missing_ok=True)
+            for pid in order:
+                finish(pid)
+            alarm = ca.alarms(report_path)
+            self.assertTrue(ca._health_found(alarm, runner(4242), report_path), order)
+            self.assertTrue(ca._health_found(alarm, runner(999), report_path), order)
+            self.assertFalse(ca._health_found(alarm, runner(1000), report_path), order)
+            self.assertEqual([run["pid"] for run in json.loads(mark.read_text())["runs"]], list(order))
+        finish(4242)  # the same process id again keeps one entry, the newest
+        self.assertEqual([run["pid"] for run in json.loads(mark.read_text())["runs"]], [999, 4242])
+        mark.write_text(json.dumps({"schema": "records-health-run-v1", "pid": 4242, "now": NOW.isoformat(),
+                                    "exit_code": 3}))  # an old one-run mark is not read and is replaced
+        mark.chmod(0o600)
+        self.assertFalse(ca._health_found(ca.alarms(report_path), runner(4242), report_path))
+        finish(999)
+        self.assertEqual(json.loads(mark.read_text())["runs"], [{"pid": 999, "now": NOW.isoformat(), "exit_code": 3}])
+        for pid in range(1, ph.RUN_MARK_KEEP + 2):
+            ph.record_run(self.target_dir / "alerts", {"pid": pid, "now": NOW.isoformat(), "exit_code": 3})
+        runs = json.loads(mark.read_text())["runs"]
+        self.assertEqual((len(runs), runs[0]["pid"], runs[-1]["pid"]), (ph.RUN_MARK_KEEP, 2, ph.RUN_MARK_KEEP + 1))
+        self.assertEqual(stat.S_IMODE(mark.stat().st_mode), 0o600)
 
     def test_cli_disk_thresholds_default_and_override(self):
         self.seed_history()

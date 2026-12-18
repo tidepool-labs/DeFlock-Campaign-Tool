@@ -378,6 +378,104 @@ class Automation(unittest.TestCase):
         for old in ("Daily mail summary", "daily", "deflockslo-daily-mail"):
             self.assertNotIn(old, shown)
 
+    # AGE-3184 live 12-17 14:24: "System health check failed last time." beside "A health check about agency mail raised
+    # a warning." The check exits 1 for a warning (3 for a stop) and systemd calls that failed; but a crash exits 1 too.
+    # Fails if a warning the same run saved still reads as a failed check, or if anything else stops reading as failed.
+    def test_health_check_that_found_a_warning_did_not_fail(self):
+        self.put()
+        alerts = self.root / "alerts"
+        alerts.mkdir()
+
+        def page(status="1", seen="2026-11-04T22:00:02.500000+00:00", level="warn", zone="PST", hour="14", mark=(),
+                 others=(), before=False):
+            for old in alerts.iterdir():
+                old.unlink()
+            (self.root / ca.pipeline_health.RUN_MARK).unlink(missing_ok=True)
+            (alerts / ("health-agency_mail-mail_%s.json" % level)).write_text(json.dumps({
+                "schema": ca.pipeline_health.ALERT_SCHEMA, "check": "agency_mail", "reason_code": "mail_" + level,
+                "state": level, "first_seen": seen, "last_seen": seen, "count": 3}))
+            if mark is not None or others:  # the run mark pipeline-health writes last, after its alarms and status line
+                fields = dict(mark or ())
+                schema = fields.pop("schema", ca.pipeline_health.RUN_MARK_SCHEMA)
+                own = [] if mark is None else [dict({"pid": 4242, "now": seen, "exit_code": int(status)}, **fields)]
+                # RETURN c378428f: a by-hand check's entry beside the service run's, finished before or after it
+                runs = list(others) + own if before else own + list(others)
+                (self.root / ca.pipeline_health.RUN_MARK).write_text(json.dumps({"schema": schema, "runs": runs}))
+            runner = fake({"records-health.timer": timer(), "records-health.service": service(
+                Result="exit-code", ExecMainStatus=status, ActiveState="failed", ExecMainPID="4242",
+                ExecMainStartTimestamp="Wed 2026-11-04 %s:00:01 %s" % (hour, zone),
+                ExecMainExitTimestamp="Wed 2026-11-04 %s:00:02 %s" % (hour, zone))})
+            model = ca.load(self.path, units=["records-health.timer"], runner=runner, now=NOW)
+            jobs = visible_text(ca.jobs.render(["records-health.timer"], runner, run_report_path=self.path))
+            return ca.render(model), visible_text(ca.render(model)) + " JOBS " + jobs
+
+        found = "System health check · Worked last time and found something to look at"
+        by_hand = [{"pid": 999, "now": "2026-11-04T22:30:00+00:00", "exit_code": 0}]
+        for args in ({}, {"zone": "UTC", "hour": "22"}, {"status": "3", "level": "stop"},
+                     {"others": by_hand}, {"others": by_hand, "before": True}):
+            html, shown = page(**args)
+            self.assertIn(found, shown, args)
+            jobs = shown.split(" JOBS ", 1)[1]  # /jobs says the same, and counts nothing to look at
+            self.assertIn("Every job worked last time", jobs)
+            self.assertIn(found, jobs)
+            self.assertNotIn("System health check failed last time.", shown)
+            self.assertNotIn("Failed last time", shown)
+            self.assertIn("A health check about agency mail", shown)  # the warning itself is still said, once
+            self.assertIn("ran; found problems (see the saved health alarms)", html)
+            self.assertEqual(banned_words(html), [])
+        # Nearest cases that must still read failed: a crash after an older run's warning, exit 2 (could not tell),
+        # a stop alarm when the run exited for a warning, and a zone the page does not read. RETURN bee5f02b: a crash
+        # after this run saved its warning (no run mark), a mark from another process (a by-hand check), a mark
+        # with another exit code or schema, and a mark from outside the run.
+        for args in ({"seen": "2026-11-04T21:00:02+00:00"}, {"status": "2"}, {"level": "stop"}, {"zone": "EST"},
+                     {"mark": None}, {"mark": {"pid": 999}}, {"mark": {"pid": "4242"}}, {"mark": {"exit_code": 3}},
+                     {"mark": {"schema": "other"}}, {"mark": {"now": "2026-11-04T21:00:02+00:00"}},
+                     {"mark": None, "others": by_hand}):
+            html, shown = page(**args)
+            self.assertIn("System health check failed last time.", shown, args)
+            jobs = shown.split(" JOBS ", 1)[1]
+            self.assertIn("1 thing needs a look", jobs, args)
+            self.assertIn("System health check · Failed last time", jobs, args)
+            self.assertNotIn(found, shown, args)
+        alerts.rename(self.root / "gone")  # saved alarms unreadable: never settled from them
+        runner = fake({"records-health.timer": timer(), "records-health.service": service(
+            Result="exit-code", ExecMainStatus="1", ExecMainStartTimestamp="Wed 2026-11-04 14:00:01 PST",
+            ExecMainExitTimestamp="Wed 2026-11-04 14:00:02 PST")})
+        shown = visible_text(ca.render(ca.load(self.path, units=["records-health.timer"], runner=runner, now=NOW)))
+        self.assertIn("System health check failed last time.", shown)
+
+    # Merge of #2593 and #2594 (both settle a row in Jobs): a health check that found a warning beside an update running
+    # now. Fails if either one counts as a thing to look at, if the running update reads as worked, or if the order of
+    # the job list changes the answer.
+    def test_found_health_check_beside_running_update(self):
+        self.put()
+        alerts = self.root / "alerts"
+        alerts.mkdir()
+        seen = "2026-11-04T22:00:02.500000+00:00"
+        (alerts / "health-agency_mail-mail_warn.json").write_text(json.dumps({
+            "schema": ca.pipeline_health.ALERT_SCHEMA, "check": "agency_mail", "reason_code": "mail_warn",
+            "state": "warn", "first_seen": seen, "last_seen": seen, "count": 3}))
+        (self.root / ca.pipeline_health.RUN_MARK).write_text(json.dumps({
+            "schema": ca.pipeline_health.RUN_MARK_SCHEMA, "runs": [{"pid": 4242, "now": seen, "exit_code": 1}]}))
+        runner = fake({"records-health.timer": timer(), "records-health.service": service(
+            Result="exit-code", ExecMainStatus="1", ActiveState="failed", ExecMainPID="4242",
+            ExecMainStartTimestamp="Wed 2026-11-04 14:00:01 PST", ExecMainExitTimestamp="Wed 2026-11-04 14:00:02 PST"),
+            "records-run.timer": timer(), "records-run.service": service(ActiveState="activating", ExecMainExitTimestamp="")})
+        for units in (["records-health.timer", "records-run.timer"], ["records-run.timer", "records-health.timer"]):
+            model = ca.load(self.path, units=units, runner=runner, now=NOW)
+            self.assertEqual(sorted(r["state"] for r in model["timers"]), ["found", "running"], units)
+            # Only the warning itself is said on Automation; neither job is (console services are not faked here).
+            said = ca.problems(model)
+            self.assertIn("A health check about agency mail raised a warning.", said, units)
+            for job in ("System health check", "Scheduled update", "Update job"):
+                self.assertFalse([p for p in said if job in p], (units, said))
+            jobs = visible_text(ca.jobs.render(units, runner, run_report_path=self.path)).replace("\xa0", " ")
+            self.assertIn("Nothing needs you. One job is running now.", jobs, units)
+            self.assertIn("System health check · Worked last time and found something to look at", jobs, units)
+            self.assertIn("Scheduled update · Running now", jobs, units)
+            for wrong in ("Every job worked last time", "need a look", "needs a look", "Failed last time"):
+                self.assertNotIn(wrong, jobs, units)
+
     # AGE-3184 live 12-17 14:24 (a by-hand update after an engine switch): while the update ran, systemd had cleared
     # its finish time, so Automation said "Scheduled update has not run yet." and "Update job · Not running". Fails if
     # a running update reads as never run, not running or as a problem, or if a job that really never ran stops
