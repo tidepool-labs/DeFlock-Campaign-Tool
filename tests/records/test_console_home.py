@@ -676,6 +676,37 @@ class Home(unittest.TestCase):
         model["sends"] = {"state": "ok", "rows": [], "configured": True}
         self.assertEqual(home.in_drafts_model(model, Source(error=md.MailDraftError("unused"))), {"state": "ok", "rows": []})
 
+    def test_a_decision_comes_before_letters_already_approved(self):
+        # AGE-3184 live 390 px after f268d369: "Check your Drafts folder" and its three office links filled the phone
+        # screen above "Needs you", and the one letter to approve started under the bottom bar. Contract: with a
+        # decision card on Home, "Needs you" comes first and the Drafts-folder box and the box of letters approved
+        # here follow it, before "Agencies past due"; with nothing to decide they stay on top (test above). Fails if
+        # either box is above the decision, is lost, or is said twice.
+        from campaign_tool.records import console_page_approve as cpa
+        model = self.model()
+        ready = next(r for r in model["queue"]["rows"] if r["id"] in model["ready_mail"])
+        saved = dict(ready, id="s" * 64, agency_id="beta-pd", pending_apply=sorted(cpa.RECORDED)[0])
+        model["queue"]["rows"] = [ready, saved]
+        model["in_drafts"] = {"state": "ok", "rows": [dict(ready, id="d" * 64, status="approved")]}
+        page = home.render_home(model, "")
+        decide, overview = page.index('id="decide"'), page.index('id="home-overview"')
+        self.assertIn('class="decision-cards"', page)
+        for box in ('id="to-send"', 'class="approved-waiting"'):
+            with self.subTest(box=box):
+                self.assertEqual(page.count(box), 1)
+                self.assertLess(decide, page.index(box))
+                self.assertLess(page.index(box), overview)
+        self.assertLess(page.index('/approve?id=%s' % ready["id"]), page.index('id="to-send"'))
+        # Nearest allowed: the same boxes with nothing to decide stay above the decide section.
+        model["queue"]["rows"] = [saved]
+        model["public"]["lines"] = model["packets"]["rows"] = []
+        page = home.render_home(model, "")
+        self.assertNotIn('class="decision-cards"', page)
+        for box in ('id="to-send"', 'class="approved-waiting"'):
+            with self.subTest(nothing_to_decide=box):
+                self.assertEqual(page.count(box), 1)
+                self.assertLess(page.index(box), page.index('id="decide"'))
+
     def test_pending_exact_keys_readonly_and_legacy_status(self):
         path = self.project / pp.JOURNAL
         before = path.read_bytes()
