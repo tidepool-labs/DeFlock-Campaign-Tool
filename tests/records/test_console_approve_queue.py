@@ -135,7 +135,7 @@ class ApproveQueue(ServerCase):
             with self.subTest(first=rows[0]['id'][0]):
                 note = cpa.held_note(rows, [ready], held, offices)
                 # AGE-3184 live census 12-15: the list shows each held draft, so its line never says "not shown here".
-                self.assertIn('<p>2 drafts are on hold:</p><ul>', note)
+                self.assertIn('<p>2 drafts are on hold:</p><ul class="named">', note)
                 self.assertNotIn('not shown here', note)
                 self.assertIn('<li><a href="/review?id=%s">Alpha pd</a>: %s</li>' % (first['id'], held[first['id']]), note)
                 self.assertIn('<li><a href="/review?id=%s">Beta Sheriff</a>: %s</li>' % (second['id'], held[second['id']]),
@@ -147,7 +147,7 @@ class ApproveQueue(ServerCase):
         self.assertIn('/drafts?state=pending', partial)
         self.assertNotIn('<li>', partial)
         self.assertIn('2 drafts are on hold, so not shown here.', partial)  # nearest allowed: no list, so it says so
-        self.assertIn('<p>1 draft is on hold:</p><ul><li>', cpa.held_note([first, ready], [ready], held, offices))
+        self.assertIn('<p>1 draft is on hold:</p><ul class="named"><li>', cpa.held_note([first, ready], [ready], held, offices))
 
     def test_held_drafts_with_the_same_office_and_reason_are_one_line(self):
         # AGE-3184 census 12-16: Home's held list read "Santa Maria Police: A later letter replaced this draft. Keep it

@@ -67,6 +67,7 @@ class Comparison(Panel):
                                              cmp.DISCLAIMER[:40], "Fact sheets were supplied", "Missing inventory tables: none",
                                              "As of 2026-04-30")]
         self.assertEqual(positions, sorted(positions))  # the agency with a gap comes first
+        self.assertIn('<ul class="cmp-agencies named">' + mesa_line, html)  # name, then ":" on the name's line (390 px)
         self.assertEqual(html.count('class="task-primary"'), 1)
         self.assertIn('<a class="task-primary" href="/comparison?status=gap">See the gaps</a>', html)
         mesa = html[html.index("<h2>Synthetic mesa pd</h2>"):html.index("<h2>Synthetic harbor pd</h2>")]
@@ -297,7 +298,7 @@ class Comparison(Panel):
         # Nothing known anywhere (AGE-3184 live census 12-15: "0 gaps, 0 matching, 15 not known" for each of 15
         # agencies): no per-agency tally list and no filters, since every filter would show the same; each agency
         # still has its own section. Fails if the list or filters come back, or an agency section is lost.
-        self.assertNotIn('class="cmp-agencies"', html)
+        self.assertNotIn('class="cmp-agencies', html)  # with or without .named
         self.assertNotIn('<nav class="filters"', html)
         self.assertEqual(re.findall(r'<section class="task-list" aria-label="([^"]*)"><h2>', html), ["A one", "A two"])
         # AGE-3184: served through the real handler, both sit under the one closed line (nothing to do there).
@@ -342,7 +343,7 @@ class Comparison(Panel):
                 html = self.live_get("/comparison")
                 self.assertIn("unavailable: " + code, html)
                 self.assertNotIn('class="cmp-row"', html)
-                self.assertNotIn('class="cmp-agencies"', html)
+                self.assertNotIn('class="cmp-agencies', html)  # with or without .named
                 self.assertNotIn(HARBOR, html)
         path.unlink()
         path.symlink_to(elsewhere)
@@ -362,7 +363,7 @@ class Comparison(Panel):
             with self.subTest(query):
                 html = self.live_get("/comparison?" + query, 400)
                 self.assertNotIn('class="cmp-row"', html)
-                self.assertNotIn('class="cmp-agencies"', html)
+                self.assertNotIn('class="cmp-agencies', html)  # with or without .named
                 self.assertNotIn("BOGUS", html)
                 self.assertNotIn("nobody", html)
         self.put("{not json")

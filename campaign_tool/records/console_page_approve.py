@@ -85,7 +85,9 @@ def held_note(rows, approvals, held=None, offices=None, *, titled=False):
         # one-office line above does.
         items.append('<li>Later letters replaced %d drafts, so there is nothing to do: %s</li>' % (
             sum(len(ids) for _, ids in gone), ', '.join(names)))
-    return '<section class="held-letters" role="status"><p>%s</p><ul>%s</ul></section>' % (head, ''.join(items))
+    # The one-office lines start with the office's name as its link: .named keeps a long name's ":" after it at 390 px.
+    return '<section class="held-letters" role="status"><p>%s</p><ul class="named">%s</ul></section>' % (
+        head, ''.join(items))
 
 
 def pending(rows, model, today):

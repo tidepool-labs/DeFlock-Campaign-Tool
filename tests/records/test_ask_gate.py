@@ -1609,7 +1609,7 @@ class CurrentSource(Apply):
         self.assertIn('<section class="task"><h2>Nothing to approve</h2>', page)
         box = page.split('<section class="task">', 1)[1]
         self.assertTrue(box.startswith('<h2>Nothing to approve</h2><section class="held-letters" role="status"><p>1 '
-                                       'draft is on hold:</p><ul><li><a href="/review?id=%s">City</a>' % self.pending_id),
+                                       'draft is on hold:</p><ul class="named"><li><a href="/review?id=%s">City</a>' % self.pending_id),
                         box[:300])
         self.assertEqual(banned_words(box.split("</section></section>", 1)[0]), [])
         for path in ("/approve", "/"):

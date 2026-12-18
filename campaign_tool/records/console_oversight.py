@@ -326,7 +326,7 @@ def _fold(title, count, items, empty, *, opened=False, noun=None, said=False, ex
     sentence with no fold and no 0, and said=True drops the count the task box above already gave (AGE-3184 census
     12-16: "2 letters wait for your approval" over "Letters to approve: 2"). A count that is not known keeps the
     title and says so. extra is shown after the list (or after the empty sentence)."""
-    body = '<ul class="lines">%s</ul>' % "".join("<li>%s</li>" % i for i in items) if items else "<p>%s</p>" % esc(empty)
+    body = '<ul class="lines named">%s</ul>' % "".join("<li>%s</li>" % i for i in items) if items else "<p>%s</p>" % esc(empty)
     if noun is None or not isinstance(count, int):
         heading = "%s: %s" % (title, count)
     elif not count:
@@ -350,7 +350,7 @@ def _step_once(rows, lead=""):
             link, note = members[0]
             items.append("%s: %s%s" % (link, esc(note + " ") if note else "", esc(lead + step)))
         else:
-            items.append('%s<ul class="lines">%s</ul>' % (esc(lead + step), "".join(
+            items.append('%s<ul class="lines named">%s</ul>' % (esc(lead + step), "".join(
                 "<li>%s%s</li>" % (link, esc(": " + note) if note else "") for link, note in members)))
     return items
 

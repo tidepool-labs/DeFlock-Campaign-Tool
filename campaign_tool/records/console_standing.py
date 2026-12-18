@@ -181,7 +181,7 @@ def render_standing(model, today, legal_note=True, steps_said=frozenset()):
         return "\n".join(out + ["<p>%s</p></section>" % ("No agency has a request yet." if partial else "No agencies yet.")])
     counts = [(sum(1 for r in rows if group in _groups(r)), words) for group, words in COUNT_WORDS]
     out.append('<p class="counts">%s</p>' % " · ".join("%d %s" % (n, words) for n, words in counts if n))
-    out.append('<details><summary>See %s %d agenc%s%s</summary><ul>%s</ul></details>' % (
+    out.append('<details><summary>See %s %d agenc%s%s</summary><ul class="named">%s</ul></details>' % (
         "the" if partial else "all", len(rows), "y" if len(rows) == 1 else "ies", " with a request" if partial else "",
         "".join(_line(r, today, r["key"] not in steps_said) for r in rows)))
     if legal_note and any(r["rank"] == "overdue" for r in rows):
