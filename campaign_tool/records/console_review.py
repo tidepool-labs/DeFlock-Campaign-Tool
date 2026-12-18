@@ -834,14 +834,18 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         if visible_warnings:
             act += '<p role="alert">%s</p>' % esc('; '.join(visible_warnings))
         if one_tap:
+            # AGE-3184 census of main 6678b5a6 (12-18, throwaway copy, GET only): on the Approve page itself the line
+            # under the button said "The Approve page then says whether it got there." The click comes back to Approve
+            # (admin_panel.after_approve), so there it says "This page".
+            back = "This page" if queue_header is not None else "The Approve page"
             act += ('<form class="correspondence-editor" method="post" action="/approvals/edit-click-approve">'
                     '<input type="hidden" name="csrf_token" value="%s">'
                     '<input type="hidden" name="id" value="%s">%s'
                     '<input type="hidden" name="body" value="%s">'
                     '<button type="submit">Approve this letter</button>'
-                    '<p>Approving is for your mail Drafts only. Nothing is sent. The Approve page then says '
+                    '<p>Approving is for your mail Drafts only. Nothing is sent. %s then says '
                     'whether it got there.</p></form>' %
-                    (esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"])))
+                    (esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"]), back))
         elif decisions and not click_available:
             act += '<p>Sign in first to approve with one tap.</p>'
     beside_shown = False  # the letter is already on the page, beside the office's history

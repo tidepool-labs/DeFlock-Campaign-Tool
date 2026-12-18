@@ -104,6 +104,15 @@ class HostedClickTests(home.HostedDecisions):
         self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
         self.assertEqual(self.lines(), [])
         fields['body'] = self.row(ident)['body']
+        # AGE-3184 census of main 6678b5a6 (12-18): on Approve itself the line under the button said "The Approve page
+        # then says whether it got there." Fails if Approve names itself as another page; the letter page above keeps
+        # "The Approve page".
+        approve = self.public('GET', '/approve?id=' + ident, token)
+        self.assertEqual(approve[0], 200)
+        self.assertIn('Approve this letter</button>', approve[2])
+        self.assertIn('<p>Approving is for your mail Drafts only. Nothing is sent. This page then says whether it '
+                      'got there.</p></form>', approve[2])
+        self.assertNotIn('The Approve page then says', approve[2])
         # AGE-3184 one journey: the click goes on to Approve with the saved note on top, not back to this letter.
         self.assertEqual(self.public('POST', route, token, **fields)[:2], (303, '/approve?done=' + ident))
         self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
