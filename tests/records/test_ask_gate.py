@@ -1544,9 +1544,11 @@ class CurrentSource(Apply):
             self.assertIn('/review?id=' + first, card)
             self.assertIn('id="approval-payload"', card)
         self.assertNotIn("/approve?id=" + old["id"], page)
-        # AGE-4824: the held letter is named on Approve with its reason and a link to it, never offered.
+        # AGE-4824: the held letter is named on Approve with its reason and a link to it, never offered. AGE-3184
+        # census 12-18: when later letters replaced every held draft, the reason is the one line, without a count.
         self.assertIn('<a href="/review?id=%s">' % old["id"], page)
-        self.assertIn("A later letter replaced this draft", page)
+        self.assertIn("A later letter replaced a draft, so there is nothing to do: ", page)
+        self.assertNotIn("on hold", page.split('id="content"', 1)[1].split("<details", 1)[0])
         self.get("/approve?id=" + old["id"], 404)
         home = self.get("/")
         self.assertIn("/approve?id=" + other["id"], home)
@@ -1567,10 +1569,11 @@ class CurrentSource(Apply):
         self.assertIn("<h2>Replaced by a later letter</h2>", page)
         for phrase in ("Waiting for you.", "Not ready to approve yet", "Draft on hold", "Keep it in history"):
             self.assertNotIn(phrase, page)
-        # Approve and Home name it with the same words (held_mail), never as something to keep or check.
+        # Approve and Home name it (held_mail), never as something to keep or check. AGE-3184 census 12-18: it is the
+        # only held draft, so both say the one replaced line, ending with its link.
         for path in ("/approve", "/"):
-            self.assertIn('<a href="/review?id=%s">City</a>: A later letter replaced this draft. Nothing to do.</li>'
-                          % old["id"], self.get(path))
+            self.assertIn('A later letter replaced a draft, so there is nothing to do: <a href="/review?id=%s">City</a>'
+                          '</p>' % old["id"], self.get(path))
         # Live 12-17: with no reading for this revision the gate adds "An independent reader needs to check this draft
         # and its sources." It does not apply to a letter that will not go out: it stays in the closed details only.
         fixture.write(self.source.root / "draft-reviews.json", {r["id"]: receipt(r) for r in (other, self.source.row)})
