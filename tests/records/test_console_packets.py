@@ -222,6 +222,35 @@ class PacketWords(unittest.TestCase):
         for page in (saved, refused, signed):
             self.assertEqual(banned_words(page.replace(html.escape(self.PAYLOAD.decode()), '')), [])
 
+    def test_a_signed_update_is_said_once(self):
+        # AGE-3184 census of main 6678b5a6 (12-18, throwaway copy, GET only): "You signed 1 update. It is not on the
+        # site yet." in the box, then "You signed this. It is not on the site yet." on the one packet below it. Fails if
+        # a signed packet repeats what the box said. Nearest allowed: beside a saved decision (either order) each
+        # signed packet still says "You signed this."; while a packet waits, or on a copy, it keeps the whole line.
+        def body(page):
+            return page.split('<section class="packet"', 1)[1]
+
+        one = self.page([self.row(status='approved')])
+        self.assertIn('<p>You signed 1 update. It is not on the site yet.</p>', one)
+        self.assertEqual(one.count('not on the site yet'), 1, one)
+        self.assertNotIn('You signed this', one)
+        two = self.page([self.row(status='approved'), self.row(id='p2', status='approved')])
+        self.assertIn('<p>You signed 2 updates. They are not on the site yet.</p>', two)
+        self.assertNotIn('You signed this', two)
+        signed, saved = self.row(status='approved'), self.row(id='p2', pending_apply='pending apply: packet_approve')
+        for rows in ([signed, saved], [saved, signed]):
+            page = self.page(rows)
+            self.assertIn('<p>You signed 1 update. It is not on the site yet.</p>', page)
+            self.assertEqual(body(page).count('<p>You signed this.</p>'), 1, page)
+            self.assertEqual(page.count('not on the site yet'), 1, page)
+        waiting = self.row(id='p2')
+        for rows in ([signed, waiting], [waiting, signed]):
+            page = self.page(rows)
+            self.assertIn('<h2>1 update to sign</h2>', page)
+            self.assertEqual(body(page).count('<p>You signed this. It is not on the site yet.</p>'), 1, page)
+        copy = self.page([signed], token=None)
+        self.assertIn('<p>You signed this. It is not on the site yet.</p>', copy)
+
     def test_the_button_goes_to_the_first_packet_that_still_waits_in_either_order(self):
         saved = self.row(id='p1', title='Saved one', pending_apply='pending apply: packet_reject')
         waiting = self.row(id='p2', title='Waiting one')

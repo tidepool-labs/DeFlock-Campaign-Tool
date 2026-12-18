@@ -117,7 +117,18 @@ def _title(title):
     return "" if text and " " not in text and ("-" in text or "_" in text) else text
 
 
-def _packet(row, number, token, source, names=None):
+def _signed_line(rows, token, pinned):
+    """The line a signed packet carries under its heading. AGE-3184 census of main 6678b5a6 (12-18, throwaway copy, GET
+    only): with nothing to sign the box read "You signed 1 update. It is not on the site yet." and the one packet below
+    it said "You signed this. It is not on the site yet." again. When the box has said it (nothing waits for G), a list
+    of signed packets says nothing more; beside a packet whose decision is saved, each signed one keeps "You signed
+    this." so G can tell them apart. While a packet still waits, the box does not say it, so the row keeps both."""
+    if pinned or token is None or any(_waiting(row) for row in rows):
+        return 'You signed this. It is not on the site yet.'
+    return '' if all(row['status'] == 'approved' for row in rows) else 'You signed this.'
+
+
+def _packet(row, number, token, source, names=None, signed_line='You signed this. It is not on the site yet.'):
     kind = KIND_WORDS.get(row['kind']) or console_layout.words(row['kind']) or 'Update'
     what = kind + (" about " + agency_name(row['agency_key'], names) if row.get('agency_key') else "")
     if row.get('request_id'):
@@ -130,8 +141,8 @@ def _packet(row, number, token, source, names=None):
     line = " ".join(bit for bit in (what + "." if title else "", when) if bit)
     out = ['<section class="packet" id="packet-%d"><h2>%s</h2>%s' % (
         number, esc(title or what), "<p>%s</p>" % esc(line) if line else "")]
-    if row['status'] == 'approved':
-        out.append('<p>You signed this. It is not on the site yet.</p>')
+    if row['status'] == 'approved' and signed_line:
+        out.append('<p>%s</p>' % signed_line)
     if row.get('pending_apply'):
         out.append('<p role="status">%s</p>' % esc(_saved(row['pending_apply'])))
     if row['status'] == 'proposed':
@@ -159,7 +170,8 @@ def render(project, token, source=None, names=None):
     pinned_read_only = token is None and isinstance(source, SnapshotSource)
     out = [console_layout.start("Update packets", "Packets", page_style=STYLE, task=True), '<h1>Update packets</h1>',
            '<p class="purpose">%s</p>' % esc(PURPOSE), _task(rows, token, pinned_read_only)]
-    out += [_packet(row, number, token, source, names) for number, row in enumerate(rows, 1)]
+    signed_line = _signed_line(rows, token, pinned_read_only)
+    out += [_packet(row, number, token, source, names, signed_line) for number, row in enumerate(rows, 1)]
     # AGE-3184 census 12-16: the box read "Packets switch: OFF. Approve records G's signed decision only. Nothing is sent,
     # published or written to site-changes. Writing remains a separate CLI step." G reads it in his own words now; the
     # switch's raw value stays for checking in its own fold after the box (the findings rehearsal's packet-page grammar
