@@ -725,6 +725,8 @@ def render_home(model, token):
     blocked = console_page_approve.held_note(queue.get("rows", []), approvals, queue.get("held_mail"),
                                              model.get("mail_offices"), titled=only_held) if queue["state"] == "ok" else ""
     only_held = only_held and bool(blocked)
+    # Later letters replaced every draft that waits: nothing is on hold and nothing needs G (census 12-18).
+    nothing_held = only_held and console_page_approve.REPLACED_ONLY in blocked
     calendar = model["calendar"]
     week = calendar.get("rows", [])
     known = calendar["state"] == "ok" and "timeline" not in missing  # the calendar is built from the timeline
@@ -756,7 +758,8 @@ def render_home(model, token):
            # AGE-3184 live 12-18: letters G approved here and no records update has used yet were on no page.
            console_page_approve.saved_note(queue.get("rows", []), queue.get("held_mail"), model.get("mail_offices"))
            if queue["state"] == "ok" else "",
-           '<section id="decide"><h2>%s</h2>' % ("On hold" if only_held else "Needs you")]
+           '<section id="decide"><h2>%s</h2>' % ("Older drafts" if nothing_held else
+                                                 "On hold" if only_held else "Needs you")]
     # AGE-3184 census 12-16: one list read "2 drafts to review" over a "See all 2 approvals" button: one thing, two
     # names, its count twice. The count names the letters as the Approve page does and is never 0 (nothing to approve
     # says so below); the button says what tapping does: the Approve page opens the first letter, then the next.
