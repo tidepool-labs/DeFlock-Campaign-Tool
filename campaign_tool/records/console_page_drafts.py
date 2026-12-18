@@ -51,10 +51,51 @@ SAVED_WORDS = "Approved by you"
 
 def _said(row):
     """A row's state in words: a letter a later letter replaced says so (Home: "Nothing to do"), never "Not decided";
-    so does a letter G approved here that no records update has used yet."""
+    so does a letter G approved here that no records update has used yet, and an approved letter already sent."""
+    if row.get("sent"):
+        return row["sent"]
     if row.get("replaced"):
         return REPLACED_WORDS
     return SAVED_WORDS if row.get("approved_here") else _state(row["state"])
+
+
+# AGE-3184 live 12-18 13:2x (after G sent Paso Robles and Santa Maria from his mail at 13:05): their rows here read
+# "Approved" while each letter's own page opened with "Already sent from your mail." An approved row now says what
+# the letter page says, through the same check (console_review.delivery_context) on the same send history.
+SENT_WORDS = {"sent": "Sent", "mail": "Sent from your mail"}
+
+
+def _mark_sent(rows, source):
+    """Set row["sent"] on each approved row whose letter page starts "Already sent" (from here or from G's mail).
+    History this page cannot read, or a source without it, leaves every row's words as they were: an unread history
+    must never read as sent, nor as not sent."""
+    from . import console_review, mail_drafts, mail_send  # lazy, as _project's imports
+    if not (hasattr(source, "send_results") and hasattr(source, "mail_drafts")):
+        return rows
+    try:
+        results, placements = source.send_results(), source.mail_drafts()
+    except (mail_drafts.MailDraftError, mail_send.MailSendError, OSError, ValueError, KeyError, TypeError):
+        return rows
+
+    class Read:  # one read of each history for every row, as console_review.waiting_in_drafts does
+        def send_results(self):
+            return results
+
+        def mail_drafts(self):
+            return placements
+
+    try:
+        said = {row["id"]: console_review.delivery_context(Read(), row)[1]
+                for row in rows if row["state"] == "approved"}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return rows
+    for row in rows:
+        text = said.get(row["id"]) or ""
+        if text.startswith(console_review.SENT_FROM_MAIL):
+            row["sent"] = SENT_WORDS["mail"]
+        elif text.startswith(console_review.SENT_HERE):
+            row["sent"] = SENT_WORDS["sent"]
+    return rows
 
 
 def _this_year():
@@ -127,7 +168,7 @@ def _queue(options):
         state = co._load_queue(options["project"], options["source"], options.get("run_id"))
         if state["state"] != "ok":
             return None, state.get("code")
-        return _project(state, _this_year()), None
+        return _mark_sent(_project(state, _this_year()), options["source"]), None
     except (approval_queue.ApprovalQueueError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return None, "queue_invalid"
 
@@ -340,8 +381,8 @@ def _same(shown):
     "alpha_pd"; a not-yet-matched message and an office named "Agency not known yet")."""
     groups, last = [], None
     for r in shown:
-        key = _decided_together(r) or ((r["state"], r.get("replaced"), r.get("approved_here"), r["what"], r["agency"],
-                                        r["name"], _when(r))
+        key = _decided_together(r) or ((r["state"], r.get("replaced"), r.get("approved_here"), r.get("sent"), r["what"],
+                                        r["agency"], r["name"], _when(r))
                                        if r["created"] != "not known" else None)
         if key is not None and key == last:
             groups[-1].append(r)
