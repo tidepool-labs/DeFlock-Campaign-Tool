@@ -275,8 +275,11 @@ def render(units, runner=system_runner, github=None):
     grouped = len(missing) > 1
     problems = sum(row["state"] not in settled for row in rows) - (len(missing) - 1 if grouped else 0) + (
         sum(row["state"] != "ok" for row in github["rows"]) if github["state"] == "ok" else github["state"] != "not_configured")
+    running = sum(row["state"] == "running" for row in rows)
     if not units:
         title = "The job list could not be found"
+    elif not problems and running:  # RETURN 3acd3f6d: a running job has not finished, so it never reads as worked
+        title = "Nothing needs you. %s running now." % ("One job is" if running == 1 else "%d jobs are" % running)
     elif not problems:
         title = "Every job worked last time"
     else:

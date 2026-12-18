@@ -114,9 +114,22 @@ class JobsUnit(unittest.TestCase):
         going = service(ActiveState="activating", ExecMainExitTimestamp="")
         shown = visible_text(cj.render(["a.timer", "b.timer"], fake({"a.timer": timer(), "a.service": going,
                                                                      "b.timer": timer(), "b.service": service()})))
-        self.assertIn("Every job worked last time A · Running now", shown.replace("\xa0", " "))
+        self.assertIn("Nothing needs you. One job is running now. A · Running now", shown.replace("\xa0", " "))
+        self.assertNotIn("worked", shown)
         self.assertNotIn("need a look", shown)
         self.assertNotIn("needs a look", shown)
+        # RETURN at 3acd3f6d: the only job is running with no finished run on record; it is never said to have worked.
+        only = visible_text(cj.render(["a.timer"], fake({"a.timer": timer(LastTriggerUSec=""), "a.service": service(
+            ActiveState="activating", ExecMainExitTimestamp="", Result="", ExecMainStatus="")})))
+        self.assertEqual(cj.inspect("a.timer", fake({"a.timer": timer(LastTriggerUSec=""), "a.service": service(
+            ActiveState="activating", ExecMainExitTimestamp="", Result="", ExecMainStatus="")}))["state"], "running")
+        self.assertIn("Nothing needs you. One job is running now.", only)
+        self.assertNotIn("worked", only)
+        self.assertNotIn("Passed", only)
+        two = visible_text(cj.render(["a.timer", "b.timer"], fake({"a.timer": timer(), "a.service": going,
+                                                                   "b.timer": timer(), "b.service": going})))
+        self.assertIn("Nothing needs you. 2 jobs are running now.", two)
+        self.assertNotIn("worked", two)
         stopped = cj.inspect("a.timer", fake({"a.timer": timer(ActiveState="inactive"), "a.service": going}))
         self.assertEqual(stopped["state"], "unknown")
         self.assertIn("timer is not active", stopped["detail"])
