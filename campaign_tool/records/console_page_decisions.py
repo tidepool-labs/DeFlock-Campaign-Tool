@@ -85,6 +85,11 @@ OPEN = 20  # decisions listed open; older ones sit under one closed "Show N olde
 SATISFIED_BY = {"edit": ("edit", "edit_click_approve"),
                 "approve": ("approve", "phone_approve", "edit_click_approve"),
                 "phone_approve": ("approve", "phone_approve", "edit_click_approve")}
+# A refused decision on a draft also no longer needs G once the records copy has that draft turned down or replaced:
+# there is nothing left to decide (AGE-3184 live census 12-18). An approved draft does not settle it: the refused
+# decision may have been an edit that never made it in.
+CLOSED = {"rejected": "turned down", "superseded": "replaced by a newer draft"}
+DRAFT_ACTIONS = frozenset(a for a, (_, kind, _) in ACTIONS.items() if kind == "Draft")
 
 
 def _timestamp(value):
@@ -223,13 +228,26 @@ def _grouped(rows):
     return out
 
 
+def _closed_drafts(pin):
+    """{draft id: plain words} for drafts the pinned records copy has turned down or replaced. Read from the copy
+    itself, never the journal overlay: a decision still waiting may yet be refused. Empty when the drafts cannot be
+    read, so every refusal then stays with G."""
+    try:
+        rows = console_snapshot.SnapshotSource(pin).queue_rows()
+        return {row["id"]: CLOSED[row["status"]] for row in rows if isinstance(row, dict)
+                and isinstance(row.get("id"), str) and row.get("status") in CLOSED}
+    except (OSError, ValueError, KeyError, TypeError, aq.ApprovalQueueError, console_snapshot.SnapshotError):
+        return {}
+
+
 def _task(lines, evidence):
     """The one box: refused decisions first (one button to the first one), else what is waiting or not known.
     "All done" only when every decision took effect. A refusal G later made again, and which then took effect
     (line[4] true, see SATISFIED_BY), no longer needs G: the live page called 9 refusals "Needs you" when a later
-    edit and approval of the same draft was already Done (AGE-3184 census 12-15)."""
+    edit and approval of the same draft was already Done (AGE-3184 census 12-15). Nor does one on a draft since turned
+    down or replaced (line[4] is then those words, see CLOSED)."""
     refused = [line for line in lines if line[2].startswith(NOT_USED) and not (len(line) > 4 and line[4])]
-    settled = sum(1 for line in lines if line[2].startswith(NOT_USED) and len(line) > 4 and line[4])
+    settled = [line[4] for line in lines if line[2].startswith(NOT_USED) and len(line) > 4 and line[4]]
     waiting = sum(1 for line in lines if line[2] in (WAITING, REFUSALS["DEFERRED"]))
     unknown = sum(1 for line in lines if line[2] == UNAVAILABLE)
     if refused:
@@ -254,9 +272,18 @@ def _task(lines, evidence):
                 "1 decision" if unknown == 1 else "%d decisions" % unknown))
         return '<section class="task"><h2>Waiting</h2><p>%s</p></section>' % esc(" ".join(text))
     if settled:
-        return ('<section class="task"><h2>All done</h2><p>Nothing needs you. %s not applied, but you made it again '
-                'later and that took effect.</p></section>' % ("1 decision was" if settled == 1 else
-                                                               "%d decisions were" % settled))
+        again = sum(1 for reason in settled if reason is True)
+        closed = [reason for reason in settled if reason is not True]
+        text = ["Nothing needs you."]
+        if again:
+            text.append("%s not applied, but you made it again later and that took effect." % (
+                "1 decision was" if again == 1 else "%d decisions were" % again))
+        if closed:
+            words = " or ".join(w for w in CLOSED.values() if w in closed)
+            text.append("%s not applied, but %s later %s." % (
+                "1 decision was" if len(closed) == 1 else "%d decisions were" % len(closed),
+                "the draft was" if len(closed) == 1 else "those drafts were", words))
+        return '<section class="task"><h2>All done</h2><p>%s</p></section>' % esc(" ".join(text))
     return '<section class="task"><h2>All done</h2><p>Every decision you made here has taken effect.</p></section>'
 
 
@@ -299,6 +326,7 @@ def serve(handler):
     except ValueError:
         cutoff = None
     evidence = _read_outcomes(pin) if cutoff is not None else None
+    closed = _closed_drafts(pin)
     technical = "Outcomes unavailable. This export does not have readable decision results." if evidence is None else ""
     if not records:
         return send(200, _page('<section class="task"><h2>Nothing yet</h2><p>You have not made any decisions here yet.'
@@ -315,7 +343,9 @@ def serve(handler):
         action = entry.get("action") if isinstance(entry.get("action"), str) else ""
         redone = target is not None and any(done.get((target, a), at) > at
                                             for a in SATISFIED_BY.get(action, (action,)))
-        lines.append((what, link, status, kind, status.startswith(NOT_USED) and redone))
+        refused = status.startswith(NOT_USED)
+        settled = (refused and redone) or (refused and action in DRAFT_ACTIONS and closed.get(target)) or False
+        lines.append((what, link, status, kind, settled))
         if status == APPLIED and target is not None:
             done[(target, action)] = max(at, done.get((target, action), at))
         html.append((local, what, item, status, detail, link, kind, target))
