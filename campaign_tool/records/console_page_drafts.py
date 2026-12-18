@@ -314,8 +314,13 @@ def render(rows, code, found):
     # to empty lists (AGE-3184).
     counts = [(s, seen[s]) for s in STATES if seen.get(s)] + sorted((s, n) for s, n in seen.items() if s not in STATES)
     state_filters = {k: found[k] for k in ("agency", "kind") if k in found}
+    # AGE-3184 (after #2627): rows read "Sent from your mail" under a count that only said "Approved 206"; the count
+    # now says how many of those were already sent, from the same per-row words (_mark_sent).
+    sent = sum(1 for r in rows if r["state"] == "approved" and r.get("sent"))
     out.append("<p>All %d: %s</p>" % (len(rows), " · ".join(
-        '<a href="%s">%s %d</a>' % (_link(state=s, **state_filters), esc(_state(s)), n) for s, n in counts)))
+        '<a href="%s">%s %d</a>%s' % (_link(state=s, **state_filters), esc(_state(s)), n,
+                                       " (%d already sent)" % sent if s == "approved" and sent else "")
+        for s, n in counts)))
     kind_filters = {k: found[k] for k in ("agency", "state") if k in found}
     # AGE-3184 census 12-16: "Show one kind of letter" listed all 16 kinds the console knows, so most links opened an
     # empty list. It lists only kinds with a draft under the other chosen filters, and only when there is another

@@ -938,6 +938,8 @@ class DraftSent(unittest.TestCase):
                         ("pending", "Not decided", False)]
                 self.assertEqual(sorted(got), sorted(want))
                 self.assertEqual(banned_words(page), [])
+                # the count line says how many approved letters were already sent, as the rows do
+                self.assertIn(">Approved 5</a> (4 already sent)</p>", page)
                 # the same words as each letter's own page
                 for row in listed:
                     text = console_review.delivery_context(source(listed), row)[1]
@@ -958,6 +960,8 @@ class DraftSent(unittest.TestCase):
                 status, page = get(src)
                 self.assertEqual(status, 200)
                 self.assertEqual([(s, w) for s, _, w in said(page)], plain)
+                self.assertIn(">Approved 5</a></p>", page)
+                self.assertNotIn("already sent", page)
 
 
 if __name__ == "__main__":
