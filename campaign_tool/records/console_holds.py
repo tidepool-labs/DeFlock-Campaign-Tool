@@ -129,7 +129,8 @@ def _table(title, head, rows, *, outcome_links=False):
 
 
 # Plain words (AGE-3184): what each hold means and who does the next step. The codes stay under Technical details.
-PURPOSE = "Documents an office sent that we could not read or save yet. The team fixes these; this page only shows them."
+# Who acts is said once, in the box below (a document can wait for G), never as "this page only shows them".
+PURPOSE = "Documents an office sent that we could not read or save yet."
 WHAT = {ne.AWAITING_OCR: "Scanned pages waiting to be read", ne.CORRUPT: "The file is damaged or would not open",
         ne.INCOMPLETE: "Only part of the text could be read", ne.WORKBOOK_HELD: "A spreadsheet to check before reading",
         ne.PARSER_MISSING: "The reader for this file type is missing", ne.DECODER_NEEDED: "A file type we cannot read yet",
@@ -168,9 +169,11 @@ def _task(items, outcome=None):
     retry = sum(1 for i in items if step(i) == WAIT)
     if yours:
         head = "Needs your decision"
-        line = "%s on hold. %s need%s you to decide whether %s in the records. Tell the team." % (
+        line = "%s on hold. %s need%s you to decide whether %s in the records. Tell the team.%s" % (
             _count(len(items)), _count(len(yours)), "s" if len(yours) == 1 else "",
-            "it belongs" if len(yours) == 1 else "they belong")
+            "it belongs" if len(yours) == 1 else "they belong",
+            " The team handles the other %s." % ("one" if len(items) - len(yours) == 1 else len(items) - len(yours))
+            if len(items) > len(yours) else "")
     else:
         head = "Nothing needs you"
         line = "%s on hold. The team is fixing them%s." % (

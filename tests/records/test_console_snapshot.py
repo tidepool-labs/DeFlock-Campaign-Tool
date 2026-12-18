@@ -420,7 +420,7 @@ class HoldsView(Panel):
         self.seed()
         page = self.live_page()
         self.assertIn('<section class="task"><h2>Needs your decision</h2><p>12 documents on hold. 1 document needs you '
-                      'to decide whether it belongs in the records. Tell the team.</p>'
+                      'to decide whether it belongs in the records. Tell the team. The team handles the other 11.</p>'
                       '<a class="task-primary" href="#needs-you">See which one</a></section>', page)
         self.assertEqual(page.count('class="task-primary"'), 1)  # one button: to the block G must act on, open
         self.assertEqual(page.count('id="needs-you"'), 1)
@@ -480,6 +480,30 @@ class HoldsView(Panel):
             "and 11 It failed 3 times. The team decides whether to try again. Tried 3 times. Document 10").split())
         self.assertIn(">See which ones</a>", console_holds._task([yours, team, yours]))
         self.assertIn(">See which one</a>", console_holds._task([yours, team]))
+
+    def test_the_page_never_says_it_only_shows_documents_that_wait_for_g(self):
+        # AGE-3184 live census 12-18 (engine def35ccd, 390 px): the line under "Documents on hold" said "The team fixes
+        # these; this page only shows them." right above "Needs your decision ... 142 documents need you to decide".
+        # Who acts is now said once, in the box: G's documents, then the team's share when there is one. Fails if the
+        # purpose line claims the team fixes them all, or if the team's share is counted wrong in either order.
+        def doc(route):
+            return {"sha256_prefix": "0" * 12, "code": "PRESERVE_PENDING", "detail_code": "x", "attempts": 0,
+                    "route": route}
+        yours, team = doc("R5"), doc("R1")
+        self.assertEqual(console_holds.PURPOSE, "Documents an office sent that we could not read or save yet.")
+        page = console_holds.render({"state": "ok", "items": [yours, team, yours],
+                                     "counts": {"PRESERVE_PENDING": 3}, "detail_counts": {"PRESERVE_PENDING": {"x": 3}}})
+        shown = visible_text(page)
+        self.assertNotIn("only shows them", shown)
+        self.assertNotIn("The team fixes these", shown)
+        self.assertIn("3 documents on hold. 2 documents need you to decide whether they belong in the records. Tell the "
+                      "team. The team handles the other one.", shown)
+        for items, tail in (([team, yours, team], "Tell the team. The team handles the other 2.</p>"),
+                            ([yours, team, team], "Tell the team. The team handles the other 2.</p>"),
+                            ([yours, yours], "Tell the team.</p>")):  # all G's: no team share named
+            self.assertIn(tail, console_holds._task(items))
+        self.assertIn("<h2>Nothing needs you</h2><p>2 documents on hold. The team is fixing them.</p>",
+                      console_holds._task([team, team]))  # the team's own line is unchanged
 
     def test_a_long_list_of_document_numbers_folds_under_its_count(self):
         # AGE-3184 live census 12-18 (/holds, 371 documents): the open block G acts on began with a run of 115
