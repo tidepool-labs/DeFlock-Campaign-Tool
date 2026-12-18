@@ -662,6 +662,52 @@ class Review(unittest.TestCase):
         self.make_receipt()
         self.assertEqual(self.outcome(), "HOLD")
 
+    def test_a_new_request_asks_a_closed_question_again_only_with_the_operators_mark(self):
+        # AGE-893 (G 12-17 21:07): an office closed a request and said more scope needs a new request. A closed ask
+        # still holds every later letter, unless the page marks the question [NEW REQUEST] with a reason and the
+        # letter is a different request whose NEW item overlaps only closed asks, with the drafter's reason.
+        self.row["body"] = BODY.replace("disposal register", "permit history disposition")
+        self.detail.update(record="permit history", reason="The office closed request A and asked for a new request")
+        self.data["agencies"]["city"]["asks"][1]["status"] = "closed"
+        self.make_receipt()
+        self.assertEqual(self.packet["items"][0]["prior"], ["Sent:5#5"])
+        self.assertEqual(self.outcome(), "HOLD")  # no mark: unchanged
+        marked = STRATEGY.replace("actual removals?", "actual removals? [NEW REQUEST] Request A closed; the office "
+                                  "asked for a new request for more scope.")
+        self.data["strategy"] = gate.strategy(marked)
+        self.assertEqual(self.data["strategy"]["renewals"], {"city": ["timing"]})
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "HOLD")  # same request A: still held
+        self.row["request_id"] = "B"
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "SEND")
+        for change in (dict(reason=""), dict(verdict="FOLLOW-UP", prior="Sent:5#5")):
+            with self.subTest(change=change), mock.patch.dict(self.detail, change):
+                self.make_receipt()
+                self.assertEqual(self.outcome(), "FIX" if change.get("reason") == "" else "HOLD")
+        # The mark needs its reason, and a held question is never renewed.
+        for page in (STRATEGY.replace("actual removals?", "actual removals? [NEW REQUEST] "),
+                     STRATEGY.replace("actual removals?", "actual removals? [NEW REQUEST] [HOLD] Request A closed.")):
+            with self.subTest(page=page[:90]):
+                self.data["strategy"] = gate.strategy(page)
+                self.make_receipt()
+                self.assertEqual(self.outcome(), "HOLD")
+        self.data["strategy"] = gate.strategy(marked)
+        # Mixed letter, both orders: the renewal item is clean, the closed FOLLOW-UP item still holds the letter.
+        item = "The signed permit history disposition."
+        self.row["body"] = BODY.split("\n")[0] + f"\n1. {item}\n2. {item}"
+        follow = dict(self.detail, number="2", verdict="FOLLOW-UP", prior="Sent:5#5")
+        for asks in ([dict(self.detail), follow], [dict(follow, number="1"), dict(self.detail, number="2")]):
+            with self.subTest(order=[a["verdict"] for a in asks]):
+                packet = gate.packet(self.data, self.row)
+                self.assertEqual(gate.screen(self.data, self.row, packet, asks), "HOLD")
+                clean = [i["number"] for i, a in zip(packet["items"], asks) if a["verdict"] == "NEW"]
+                self.assertEqual([i["problems"] for i in packet["items"] if i["number"] in clean], [[]])
+        self.row["body"] = BODY.replace("disposal register", "permit history disposition")
+        self.data["agencies"]["city"]["asks"][1]["status"] = "unknown"  # an open ask is a follow-up, not a renewal
+        self.make_receipt()
+        self.assertEqual(self.outcome(), "FIX")
+
     def test_letter_item_reads_in_plain_words_with_dates_in_words_and_the_earlier_reference_kept_aside(self):
         # AGE-3184: G reads the item's period as dates, the check's notes as sentences, and never the earlier
         # question's filing reference outside the technical box. Clean and failing receipts, both shown.
