@@ -211,8 +211,11 @@ class ApproveQueue(ServerCase):
                     '<a href="/review?id=%s">Draft %d</a>' % (i, n) for n, i in enumerate(order, 1))
                 gamma = '<a href="/review?id=%s">Gamma pd</a>' % d['id']
                 first, second = (alpha, gamma) if rows[0] is a else (gamma, alpha)
-                self.assertIn('<li>Later letters replaced 3 drafts, so there is nothing to do: %s, %s.</li>' % (
+                self.assertIn('<li>Later letters replaced 3 drafts, so there is nothing to do: %s, %s</li>' % (
                     first, second), note)
+                # A line that ends with its links has no stop after them: at 390 px it wrapped alone (12-18).
+                self.assertNotIn('</a>.</li>', note)
+                self.assertNotIn('</span>.</li>', note)
                 for row in (a, b, c, d):
                     self.assertEqual(note.count('/review?id=%s"' % row['id']), 1)
                 self.assertEqual(banned_words(note), [])

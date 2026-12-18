@@ -80,7 +80,10 @@ def held_note(rows, approvals, held=None, offices=None, *, titled=False):
                  '%s <span class="each">%s</span>' % (esc(name), ' · '.join(
                      '<a href="/review?id=%s">Draft %d</a>' % (esc(i), n) for n, i in enumerate(ids, 1)))
                  for name, ids in gone]
-        items.append('<li>Later letters replaced %d drafts, so there is nothing to do: %s.</li>' % (
+        # AGE-3184 census of main 12-18 (throwaway copy, GET only): at 390 px the full stop after the last office link
+        # (a 44 px tap target) wrapped onto a line of its own under it. The line ends with its links, as the
+        # one-office line above does.
+        items.append('<li>Later letters replaced %d drafts, so there is nothing to do: %s</li>' % (
             sum(len(ids) for _, ids in gone), ', '.join(names)))
     return '<section class="held-letters" role="status"><p>%s</p><ul>%s</ul></section>' % (head, ''.join(items))
 
