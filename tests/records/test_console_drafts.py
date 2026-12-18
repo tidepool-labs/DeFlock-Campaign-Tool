@@ -894,5 +894,71 @@ class DraftHistoryShort(unittest.TestCase):
                 self.assertEqual(main.count('href="/review?id=%s">' % r["id"]), 1)
 
 
+class DraftSent(unittest.TestCase):
+    def test_an_approved_letter_already_sent_says_so_as_its_own_page_does(self):
+        # AGE-3184 live 12-18 13:2x: after G sent two approved letters from his mail, their rows here still read
+        # "Approved" while each letter's own page opened "Already sent from your mail." Contract: an approved row reads
+        # "Sent from your mail" / "Sent" exactly when console_review.delivery_context (the letter page's line) starts
+        # "Already sent"; a copy only placed, an older revision's sent copy (same letter: also sent), a pending row and a
+        # source with no or unreadable send history keep their words. Two sent letters written together never join an
+        # approved one. Fails if a sent letter reads "Approved", or an unread history reads as sent.
+        from campaign_tool.records import console_review, mail_drafts, mail_send
+        letter = next(r for r in synthetic() if r["kind"] == "correspondence-draft")
+        same = {"created_at": "2026-03-01T10:00:00Z", "updated_at": "2026-03-01T10:00:00Z"}
+        ids = ["%064x" % n for n in range(950, 956)]  # mail x2, here, older revision mailed, placed only, pending
+        rows = [dict(letter, id=i, revision=2, status="pending" if n == 5 else "approved", **same)
+                for n, i in enumerate(ids)]
+        mailed = {"folder": "Sent", "uid": 7, "at": "2026-03-01T11:00:00Z"}
+
+        def place(i, revision=2, **extra):
+            return {"queue_id": i, "revision": revision, "state": "placed", **extra}
+
+        results = [{"queue_id": ids[2], "revision": 2, "state": "sent"}]
+        placements = [place(ids[0], sent_from_mail=mailed), place(ids[1], sent_from_mail=mailed),
+                      place(ids[3], revision=1, sent_from_mail=mailed), place(ids[4]),
+                      place(ids[5], sent_from_mail=mailed)]
+
+        def source(rows, results=results, placements=placements, error=None):
+            out = Source(rows)
+            out.send_results = lambda: results
+            out.mail_drafts = (lambda: placements) if error is None else mock.Mock(side_effect=error)
+            return out
+
+        def said(page):
+            return re.findall(r'<li data-state="([^"]*)">(?:<a [^>]*>|<strong>)([^<]*)</(?:a|strong)><span>([^<]*)</span>',
+                              page)
+
+        for order in (1, -1):
+            with self.subTest(order=order):
+                listed = rows[::order]
+                page = get(source(listed))[1]
+                got = [(s, w, h.endswith(", 2 drafts")) for s, h, w in said(page)]
+                want = [("approved", "Sent from your mail", True), ("approved", "Sent", False),
+                        ("approved", "Sent from your mail", False), ("approved", "Approved", False),
+                        ("pending", "Not decided", False)]
+                self.assertEqual(sorted(got), sorted(want))
+                self.assertEqual(banned_words(page), [])
+                # the same words as each letter's own page
+                for row in listed:
+                    text = console_review.delivery_context(source(listed), row)[1]
+                    shown = drafts._mark_sent(drafts._project({"rows": [row]}), source(listed))[0].get("sent")
+                    self.assertEqual(bool(shown) and row["status"] == "approved",
+                                     text.startswith("Already sent") and row["status"] == "approved")
+        # the five approved letters read the same and join one row; nothing reads as sent
+        plain = [("approved", "Approved"), ("pending", "Not decided")]
+        sends_unreadable = source(rows)
+        sends_unreadable.send_results = mock.Mock(side_effect=mail_send.MailSendError("sends_invalid"))
+        for label, src in (("no history", Source(rows)),
+                           ("copies unreadable", source(rows, error=mail_drafts.MailDraftError("drafts_invalid"))),
+                           ("copies unreadable on disk", source(rows, error=OSError("x"))),
+                           ("sends unreadable", sends_unreadable),
+                           ("sends not a list", source(rows, results=None)),
+                           ("bad history row", source(rows, results=[{"queue_id": ids[2], "state": "sent"}]))):
+            with self.subTest(label):
+                status, page = get(src)
+                self.assertEqual(status, 200)
+                self.assertEqual([(s, w) for s, _, w in said(page)], plain)
+
+
 if __name__ == "__main__":
     unittest.main()

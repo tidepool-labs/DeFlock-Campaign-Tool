@@ -343,6 +343,11 @@ def recovery_note(marker):
            "with a current key. Approving or turning it down again cannot replace the saved approval.</p>" % esc(text)
 
 
+# The letter page's first words for a letter already sent; Draft history's row says the same (console_page_drafts).
+SENT_HERE = "Already sent."
+SENT_FROM_MAIL = "Already sent from your mail."
+
+
 def delivery_context(source, row):
     """All revisions of this identity; unavailable history must not mean unsent."""
     results = [r for r in source.send_results() if r["queue_id"] == row["id"]]
@@ -358,9 +363,9 @@ def delivery_context(source, row):
         if type(entry.get("revision")) is not int or not isinstance(entry.get("state"), str):
             raise ValueError("delivery_context_invalid")
     if any(r.get("state") == "sent" for r in results):
-        return False, "Already sent. A change now cannot call it back, so it is not sent again from here."
+        return False, SENT_HERE + " A change now cannot call it back, so it is not sent again from here."
     if any(r.get("sent_from_mail") for r in placements):
-        return False, ("Already sent from your mail. A change now cannot call it back, so it is not sent again "
+        return False, (SENT_FROM_MAIL + " A change now cannot call it back, so it is not sent again "
                        "from here.")
     if any(r.get("state") not in ("sent", "failed", "refused") for r in results):
         return False, UNRESOLVED
