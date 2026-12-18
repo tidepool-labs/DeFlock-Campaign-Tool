@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, console_home as home, console_page_approve, mail_send, public_packets as pp
+from campaign_tool.records import approval_queue as aq, console_home as home, console_page_approve, mail_coverage, mail_send, public_packets as pp
 from campaign_tool.records.console_layout import plain, unavailable_note
 from campaign_tool.records import public_updates as pu, site_prs
 from tests.records import test_admin_panel as panel
@@ -279,6 +279,34 @@ class Home(unittest.TestCase):
         self.assertNotIn("approval-wait", page)  # an old saved copy is not proof that approvals wait
         for word in ("anchor", "export", "DEFERRED", "approvals verify"):
             self.assertNotIn(word, visible_text(page))
+
+    def test_mail_note_tops_home_only_while_an_email_is_off_what_happened(self):
+        """AGE-3184 live census 12-17 (390 px): a red "1 email reached What happened more than an hour after it came
+        in" stood above the status line and pushed Needs you off the phone screen, though that email was already
+        filed. An email not filed yet, or a mail check that failed, stays on top; a late email already filed, or an old
+        copy of the mail check, is said once, under the tasks, in the same words."""
+        model = self.model()
+        page_status = '<p role="status">6 need your decision'
+        base = dict(check="agency_mail", total=3, synced_at=None, stale=False, since=None)
+        cases = {"waiting": (dict(base, state="warn", unhandled=1, overdue=0, late_intake=0), True),
+                 "overdue": (dict(base, state="stop", unhandled=2, overdue=2, late_intake=1), True),
+                 "failed": (dict(check="agency_mail", state="stop", unhandled=None, since=None), True),
+                 "late, filed": (dict(base, state="warn", unhandled=0, overdue=0, late_intake=1), False),
+                 "old copy": (dict(base, state="warn", unhandled=0, overdue=0, late_intake=0, stale=True,
+                                   synced_at="2026-11-04T21:30:00+00:00"), False)}
+        for name, (check, on_top) in cases.items():
+            with self.subTest(name):
+                page = home.render_home(dict(model, health={"report": {"checks": [check]}}), "")
+                words = mail_coverage.words(check)
+                self.assertEqual(page.count(words), 1)
+                spot = page.index(words)
+                self.assertEqual(spot < page.index(page_status), on_top)
+                if not on_top:  # under the tasks and Agencies past due, never folded under More detail
+                    self.assertLess(page.index("</section>", page.index('<section id="decide">')), spot)
+                    self.assertLess(spot, page.index('<details id="more">'))
+        clear = home.render_home(dict(model, health={"report": {"checks": [
+            dict(base, state="ok", unhandled=0, overdue=0, late_intake=0)]}}), "")
+        self.assertNotIn("Every email from an agency", clear)
 
     # The campaign detail below the changed Home surfaces is pinned byte-for-byte to the synthetic fixture: AGE-894
     # moved the "More detail" opening tag up; AGE-3184 rewrote these sections in plain words (pinned here).
