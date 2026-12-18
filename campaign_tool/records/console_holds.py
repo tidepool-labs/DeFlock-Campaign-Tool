@@ -149,8 +149,10 @@ NEXT = {"review OCR readiness": "The team checks the scanned-page reader.",
         "route evidence unavailable": "We could not tell how to save it. The team checks."}
 STYLE = """
 .holds{list-style:none;padding:0;margin:.25rem 0}.holds li{padding:.45rem 0;border-bottom:1px solid var(--line)}
-.holds span{display:block;color:var(--muted);font-size:.95rem}.tech{font-size:.9rem;color:var(--muted)}
+.holds span,.holds details{display:block;color:var(--muted);font-size:.95rem}.tech{font-size:.9rem;color:var(--muted)}
 """
+# A list of document numbers longer than this many parts ("1 to 3", "5", ...) folds under its count.
+GLANCE = 4
 
 
 def _count(n):
@@ -184,8 +186,8 @@ def _task(items, outcome=None):
     return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(head), esc(line), button)
 
 
-def _numbers(numbers):
-    """Document numbers in words, runs shortened: [1, 2, 3, 5, 6] -> "Documents 1 to 3, 5 and 6"."""
+def _parts(numbers):
+    """Document numbers with runs shortened: [1, 2, 3, 5, 6] -> ["1 to 3", "5", "6"]."""
     runs = []
     for n in numbers:
         if runs and n == runs[-1][1] + 1:
@@ -195,20 +197,35 @@ def _numbers(numbers):
     parts = []
     for first, last in runs:
         parts += ["%d to %d" % (first, last)] if last - first > 1 else [str(n) for n in range(first, last + 1)]
+    return parts
+
+
+def _numbers(numbers):
+    """Document numbers in words, runs shortened: [1, 2, 3, 5, 6] -> "Documents 1 to 3, 5 and 6"."""
+    parts = _parts(numbers)
     if len(numbers) == 1:
         return "Document " + parts[0]
     return "Documents " + (" and ".join([", ".join(parts[:-1]), parts[-1]]) if len(parts) > 1 else parts[0])
 
 
+def _which(numbers):
+    """Which documents a line applies to: in the line when it reads at a glance, else folded under its count."""
+    if len(_parts(numbers)) <= GLANCE:
+        return "<span>%s</span>" % esc(_numbers(numbers))
+    return "<details><summary>%s</summary>%s</details>" % (esc(_count(len(numbers))), esc(_numbers(numbers)))
+
+
 def _group(code, items, start):
     """One collapsed block per kind of hold: what it means, then its next steps, each said once with the documents it
     applies to. AGE-3184 live census 12-17: one block of 27 documents said "The team checks it by hand. Tried 1 time."
-    27 times; the page had a line for each of 371 documents."""
+    27 times; the page had a line for each of 371 documents. Live census 12-18: G's own step came third in its block,
+    after about 250 document numbers; it now comes first, and each line says what happens before which documents."""
     steps = {}
     for n, i in enumerate(items, start):
         tried = " Tried %d time%s." % (i["attempts"], "" if i["attempts"] == 1 else "s") if i["attempts"] else ""
         steps.setdefault(NEXT.get(step(i), "The team checks it by hand.") + tried, []).append(n)
-    lines = ["<li>%s<span>%s</span></li>" % (_numbers(numbers), esc(words)) for words, numbers in steps.items()]
+    order = sorted(steps.items(), key=lambda kv: not kv[0].startswith(NEXT[SCOPE]))  # stable: the rest keep order
+    lines = ["<li>%s%s</li>" % (esc(words), _which(numbers)) for words, numbers in order]
     yours = any(step(i) == SCOPE for i in items)  # the block G must act on is open and is the task button's target
     return '<details%s><summary>%s\u00a0·\u00a0%d</summary><ul class="holds">%s</ul></details>' % (
         ' id="needs-you" open' if yours else "", esc(WHAT.get(code, "Held for another reason")), len(items), "".join(lines))

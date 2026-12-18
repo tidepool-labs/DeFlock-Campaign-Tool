@@ -426,18 +426,18 @@ class HoldsView(Panel):
         self.assertEqual(page.count('id="needs-you"'), 1)
         self.assertIn('<details id="needs-you" open><summary>Not saved to the archive yet\u00a0·\u00a01</summary>', page)
         shown = visible_text(page)
-        for line in ("Scanned pages waiting to be read · 1 Document 1 The team checks the scanned-page reader. Tried 1 time.",
-                     "Reading took too long · 1 Document 7 It failed 3 times. The team decides whether to try again. "
-                     "Tried 3 times.",
-                     "Something went wrong while reading · 2 Document 9 It failed 3 times. The team decides whether to "
-                     "try again. Tried 3 times. Document 10 It is tried again on the next update. Tried 1 time.",
-                     "Not saved to the archive yet · 1 Document 11 You decide whether it belongs in the records.",
-                     "Left for the next update · 1 Document 12 It is tried again on the next update."):
+        for line in ("Scanned pages waiting to be read · 1 The team checks the scanned-page reader. Tried 1 time. Document 1",
+                     "Reading took too long · 1 It failed 3 times. The team decides whether to try again. "
+                     "Tried 3 times. Document 7",
+                     "Something went wrong while reading · 2 It failed 3 times. The team decides whether to "
+                     "try again. Tried 3 times. Document 9 It is tried again on the next update. Tried 1 time. Document 10",
+                     "Not saved to the archive yet · 1 You decide whether it belongs in the records. Document 11",
+                     "Left for the next update · 1 It is tried again on the next update. Document 12"):
             self.assertIn(line, shown)
         self.assertEqual(banned_words(page), [])
         filtered = self.get("/holds?outcome=EXTRACT_ERROR")
         self.assertIn("Showing only: something went wrong while reading.", visible_text(filtered))
-        self.assertIn("Document 9 It failed 3 times.", visible_text(filtered))  # same numbers as the full page
+        self.assertIn("Tried 3 times. Document 9 ", visible_text(filtered))  # same numbers as the full page
         self.assertNotIn("Document 11", visible_text(filtered))
         self.assertEqual(banned_words(filtered), [])
         # The task button must reach the document G decides on from any filtered view, never a missing anchor.
@@ -451,7 +451,7 @@ class HoldsView(Panel):
                 self.assertEqual(path, "/holds?outcome=PRESERVE_PENDING", target)
             block = re.search(r'<details id="needs-you" open>.*?</details>', landing, re.S)
             self.assertIsNotNone(block, target)
-            self.assertIn("Document 11 You decide whether it belongs in the records.", visible_text(block.group(0)))
+            self.assertIn("You decide whether it belongs in the records. Document 11", visible_text(block.group(0)))
         items = [{"sha256_prefix": p, "code": c, "detail_code": d, "attempts": a, "route": "R1" if r else r}
                  for p, c, d, a, r, _ in ROWS]  # the same documents with no scope decision left for G
         task = console_holds._task(items)
@@ -468,18 +468,39 @@ class HoldsView(Panel):
         yours, team = doc("R5"), doc("R1")
         block = console_holds._group("PRESERVE_PENDING", [yours, yours, yours, team, yours, team, yours], 28)
         self.assertEqual(visible_text(block).split(), (
-            "Not saved to the archive yet · 7 Documents 28 to 30, 32 and 34 You decide whether it belongs in the "
-            "records. Documents 31 and 33 The team checks the copy saved from the email.").split())
-        first = console_holds._group("PRESERVE_PENDING", [team, yours], 1)  # the other order
-        self.assertIn("<li>Document 1<span>The team checks the copy saved from the email.</span></li>"
-                      "<li>Document 2<span>You decide whether it belongs in the records.</span></li>", first)
+            "Not saved to the archive yet · 7 You decide whether it belongs in the records. Documents 28 to 30, 32 "
+            "and 34 The team checks the copy saved from the email. Documents 31 and 33").split())
+        first = console_holds._group("PRESERVE_PENDING", [team, yours], 1)  # the other order: G's step still first
+        self.assertIn("<li>You decide whether it belongs in the records.<span>Document 2</span></li>"
+                      "<li>The team checks the copy saved from the email.<span>Document 1</span></li>", first)
         tries = console_holds._group("EXTRACT_ERROR", [doc(None, 1, "EXTRACT_ERROR"), doc(None, 3, "EXTRACT_ERROR"),
                                                        doc(None, 1, "EXTRACT_ERROR")], 9)
         self.assertEqual(visible_text(tries).split(), (
-            "Something went wrong while reading · 3 Documents 9 and 11 It is tried again on the next update. Tried 1 "
-            "time. Document 10 It failed 3 times. The team decides whether to try again. Tried 3 times.").split())
+            "Something went wrong while reading · 3 It is tried again on the next update. Tried 1 time. Documents 9 "
+            "and 11 It failed 3 times. The team decides whether to try again. Tried 3 times. Document 10").split())
         self.assertIn(">See which ones</a>", console_holds._task([yours, team, yours]))
         self.assertIn(">See which one</a>", console_holds._task([yours, team]))
+
+    def test_a_long_list_of_document_numbers_folds_under_its_count(self):
+        # AGE-3184 live census 12-18 (/holds, 371 documents): the open block G acts on began with a run of 115
+        # scattered document numbers, and G's own line ("You decide ...") came third, after two team lines and about
+        # 250 numbers. G's step now comes first in its block, each line says what happens before which documents, and a
+        # list too long to read at a glance folds under its count. A short list stays in the line.
+        def doc(route):
+            return {"sha256_prefix": "0" * 12, "code": "PRESERVE_PENDING", "detail_code": "x", "attempts": 0, "route": route}
+        items = [doc("R1" if n % 2 else "R5") for n in range(1, 21)]  # alternate, so no run shortens either list
+        block = console_holds._group("PRESERVE_PENDING", items, 1)
+        lines = re.findall(r"<li>.*?</li>", block)
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith("<li>You decide whether it belongs in the records."), lines[0])
+        self.assertIn("<details><summary>10 documents</summary>Documents 2, 4, 6, 8, 10, 12, 14, 16, 18 and 20"
+                      "</details>", lines[0])
+        self.assertIn("<summary>10 documents</summary>Documents 1, 3, 5", lines[1])
+        short = console_holds._group("PRESERVE_PENDING", [doc("R5"), doc("R1"), doc("R5"), doc("R5"), doc("R1"),
+                                                          doc("R5")], 1)
+        self.assertIn("<span>Documents 1, 3, 4 and 6</span>", short)  # 4 parts: still read at a glance
+        self.assertNotIn("<details><summary>", short)
+        self.assertEqual(console_holds._group("PRESERVE_PENDING", [doc("R5")] * 300, 1).count("<details"), 1)  # one run
 
     def test_missing_invalid_or_empty_is_unavailable_never_none(self):
         self.make_export(RUN2)
