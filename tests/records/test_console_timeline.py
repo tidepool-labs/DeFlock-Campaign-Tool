@@ -222,6 +222,27 @@ class TimelinePage(Base):
             self.assertIn("<li>BETA-SHERIFF: The legal deadline passed on Sep 3, 2026.</li>", passed)
             self.assertEqual(banned_words(body), [])
 
+    def test_an_estimated_legal_deadline_says_it_is_an_estimate(self):
+        # AGE-3184 census of main af90c9b8 (12-17): "Which deadlines passed" said "The legal deadline passed on Aug 10,
+        # 2026." for a clock counted from the request date on our list, where Home said "(estimated from the request
+        # date on our list)". Contract: such a mark (basis submission_proxy, as outcomes/timeline writes it) says so in
+        # the same words; a computed date keeps its words, in either order.
+        guessed = [{"kind": "statutory_date_passed", "label": tl.OVERDUE_LABEL, "date": "2026-08-10",
+                    "basis": "submission_proxy"}]
+        dated = [{"kind": "statutory_date_passed", "label": tl.OVERDUE_LABEL, "date": "2026-09-03",
+                  "basis": "recorded_receipt"}]
+        get = self.live()
+        rows = [request(ALPHA, "R-1", [event("sent", "2026-07-20")], guessed),
+                request(BETA, "R-2", [event("sent", "2026-08-01")], dated)]
+        for order in (rows, rows[::-1]):
+            write(self.project, order)
+            body = get("/timeline")[1]
+            passed = body.split("<summary>Which deadlines passed</summary><ul>", 1)[1].split("</ul>", 1)[0]
+            self.assertIn("<li>ALPHA-PD: The legal deadline passed on Aug 10, 2026 (estimated from the request date on "
+                          "our list).</li>", passed)
+            self.assertIn("<li>BETA-SHERIFF: The legal deadline passed on Sep 3, 2026.</li>", passed)
+            self.assertEqual(banned_words(body), [])
+
     def test_an_unknown_answer_date_is_not_listed_as_a_passed_deadline(self):
         # AGE-3184 census 12-16: under "Which deadlines passed", two of nine lines read "<agency>: We do not know when
         # their answer is due." Nothing passed for those. Contract: a request whose only mark is an unknown date is

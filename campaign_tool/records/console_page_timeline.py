@@ -219,7 +219,7 @@ def _dates_passed(model, agency):
             if m.get("kind") == "unknown":
                 text = "We do not know when their answer is due."
             else:
-                text = cb.MARK_WORDS.get(m.get("kind"), "A deadline passed on %s.") % cb._date(m.get("date"))
+                text = cb.mark_words(m)
             if text not in texts:
                 texts.append(text)
         # AGE-3184 live census 12-15: a request with two passed dates had two lines, the name said twice. Now one

@@ -507,6 +507,31 @@ class Boards(unittest.TestCase):
         self.assertIn('<section aria-label="Request 2"><p class="muted">Sent date not known.</p>\n<dl><dt>Where it stands'
                       '</dt><dd>Sent, date not known</dd>', agency)
 
+    def test_an_estimated_legal_deadline_says_it_is_an_estimate_as_home_does(self):
+        # AGE-3184 census of main af90c9b8 (12-17, throwaway copy, GET only): the agency page said "Past due. The legal
+        # deadline passed on Aug 10, 2026." for a request whose clock starts at the request date on our list (no
+        # receipt recorded), while Home and the Agencies list said "(estimated from the request date on our list)".
+        # Contract: the timeline producer's own mark for such a clock (basis submission_proxy) reads as an estimate in
+        # the Agencies list's words; a clock counted from a recorded receipt keeps its words, in either order. Fails if
+        # the estimate is stated as a plain date, or a dated clock is called an estimate.
+        out = self.project / "run-outputs" / RUN
+        register = {"as_of": "2026-11-05", "requests": [
+            row("alpha-pd", "R-1", clock(state="past_due_reminder", due="2026-10-20", basis="submission_proxy")),
+            row("gamma-pd", "R-5", clock(state="past_due_reminder", due="2026-10-16"))]}
+        for order in (1, -1):
+            with self.subTest(order=order):
+                ordered = dict(register, requests=register["requests"][::order])
+                put(out / "outcomes/timeline.json", tl.build_timeline(ordered, {"items": []}, [], [], [], run_id=RUN))
+                model = self.model()
+                guessed = cb.render_agency(model, "alpha-pd")
+                self.assertIn("<strong>Past due.</strong> The legal deadline passed on Oct 20, 2026 (estimated from the "
+                              "request date on our list). This is from our records, not a legal finding.", guessed)
+                self.assertIn(cb.DUE_BASIS["submission_proxy"], guessed)  # the words Home and the Agencies list use
+                dated = cb.render_agency(model, "gamma-pd")
+                self.assertIn("<strong>Past due.</strong> The legal deadline passed on Oct 16, 2026. This is from our "
+                              "records", dated)
+                self.assertNotIn("estimated from", dated.split('<details class="tech">', 1)[0])
+
     def test_two_passed_dates_share_one_past_due_line(self):
         # AGE-3184 (sibling of the "Which deadlines passed" fix): the agency page said "Past due. ... This is from our
         # records, not a legal finding." once per passed date. Fails if a request with two passed dates gets two such
