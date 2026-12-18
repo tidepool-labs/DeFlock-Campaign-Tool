@@ -753,13 +753,18 @@ def render_home(model, token):
     out += ['<p role="status">%s</p>' % esc(_status_line(decision_count, week_count, overdue,
                                                          len(waiting["rows"]) if overdue is not None else 0))
            + ('<p role="status" class="diag">%s, so the 7-day count may be low.</p>' % esc(
-               console_calendar.no_due_words(no_clock)) if no_clock else ""),
-           render_in_drafts(model, agency_names),
-           # AGE-3184 live 12-18: letters G approved here and no records update has used yet were on no page.
-           console_page_approve.saved_note(queue.get("rows", []), queue.get("held_mail"), model.get("mail_offices"))
-           if queue["state"] == "ok" else "",
-           '<section id="decide"><h2>%s</h2>' % ("Older drafts" if nothing_held else
-                                                 "On hold" if only_held else "Needs you")]
+               console_calendar.no_due_words(no_clock)) if no_clock else "")]
+    approved_boxes = [render_in_drafts(model, agency_names),
+                      # AGE-3184 live 12-18: letters G approved here and no records update has used yet were on no page.
+                      console_page_approve.saved_note(queue.get("rows", []), queue.get("held_mail"),
+                                                      model.get("mail_offices")) if queue["state"] == "ok" else ""]
+    # AGE-3184 live 390 px after f268d369: "Check your Drafts folder" and its three office links filled the phone
+    # screen, and the one letter to approve started under the bottom bar. With something to decide, that comes
+    # first and the letters G already approved follow it; with nothing to decide, they stay on top.
+    if not rows:
+        out += approved_boxes
+    out.append('<section id="decide"><h2>%s</h2>' % ("Older drafts" if nothing_held else
+                                                     "On hold" if only_held else "Needs you"))
     # AGE-3184 census 12-16: one list read "2 drafts to review" over a "See all 2 approvals" button: one thing, two
     # names, its count twice. The count names the letters as the Approve page does and is never 0 (nothing to approve
     # says so below); the button says what tapping does: the Approve page opens the first letter, then the next.
@@ -857,7 +862,10 @@ def render_home(model, token):
     # AGE-894: Home shows three sections (Needs you, Agencies past due, Not working yet); the rest sits under More detail.
     # Live 390 px after b130bdda: that filed late email still read red under the tasks; nothing is left to do, so plain.
     late_mail = "" if mail_now else mail_coverage.banner(mail, show_clear=False, calm=True)
-    out.extend(('</section>', render_overview(overdue, waiting, LEGAL_NOTE if dated else None),
+    out.append('</section>')
+    if rows:
+        out += approved_boxes
+    out.extend((render_overview(overdue, waiting, LEGAL_NOTE if dated else None),
                 *([late_mail] if late_mail else []),
                 console_not_working.render(model.get("not_working", {})),
                 '<details id="more"><summary>More detail</summary>', '<section id="week"><h2>Next 7 days</h2>'))
