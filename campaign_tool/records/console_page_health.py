@@ -354,14 +354,15 @@ def _state_words(check):
     return STATE_WORDS[_state(check)]
 
 
-def _problem(check):
+def _problem(check, extra=None):
     since = _when(_time(check.get("since")))
     head = _state_words(check) + (" since " + since if since else "")
     if check.get("check") == "agency_mail" and since:
         head = "Oldest unfiled message arrived " + since
         if threshold := _when(_time(check.get("escalate_at"))):
             head += ". The red alert starts " + threshold
-    return "<li><strong>%s</strong><span>%s. %s</span></li>" % (esc(_name(check)), esc(head), esc(_says(check)))
+    return "<li><strong>%s</strong><span>%s. %s</span></li>" % (
+        esc(_name(check)), esc(head), esc(_says(check) if extra is None else _with(check, extra)))
 
 
 def _task_box(checks):
@@ -412,7 +413,10 @@ def _names(checks, state):
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def _plain_checks(checks):
+def _plain_checks(checks, more=()):
+    """``more``: (name, words) lines the engine's checks do not give. A working check with the same name says its own
+    sentence and then those words once (AGE-3184 live 12-17: "Storage space" and "This console's data" were each
+    listed twice, under Working and again under Other checks); the rest stay under Other checks."""
     order = {"stop": 0, "warn": 1, "unknown": 2}
     # When the box already says the system checks could not be read, the list does not say it again (census 12-16).
     said = UNREAD if _cannot_tell(checks) else None
@@ -420,15 +424,31 @@ def _plain_checks(checks):
                    key=lambda c: order[_state(c)])  # stable: the engine's order within one state
     fine = [c for c in checks if _state(c) == "ok"]
     off = [c for c in checks if c.get("reason_code") in OFF]
+    extra = {name: words for name, words in more if words}
     out = []
     if wrong:
         out.append('<section id="problems"><h2>What is wrong</h2><ul class="checks">%s</ul></section>'
-                   % "".join(_problem(c) for c in wrong))
+                   % "".join(_problem(c, extra) for c in wrong))
     if fine or off:
-        lines = ["<li><strong>%s</strong><span>%s</span></li>" % (esc(_name(c)), esc(_says(c))) for c in fine + off]
+        lines = ["<li><strong>%s</strong><span>%s</span></li>" % (esc(_name(c)), esc(_with(c, extra))) for c in fine + off]
         out.append('<details><summary>Working or not set up\u00a0·\u00a0%d</summary><ul class="checks">%s</ul></details>'
                    % (len(fine) + len(off), "".join(lines)))
+    if extra:
+        out.append("<h2>Other checks</h2><ul class=\"checks\">%s</ul>" % "".join(
+            "<li><strong>%s</strong><span>%s</span></li>" % (esc(k), esc(v)) for k, v in extra.items()))
     return "".join(out)
+
+
+def _with(check, extra):
+    """A check's sentence, then the same-named extra line (taken out of ``extra``). Only when the check found this
+    console on the newest update and the extra line says that same fact does the extra line replace the short
+    sentence; any other result (still being copied, could not compare) keeps the check's own sentence first."""
+    words = extra.pop(_name(check), None)
+    if words is None:
+        return _says(check)
+    if check.get("reason_code") == "console_export_current" and (words == LIVE or words.endswith(NEWEST)):
+        return words
+    return "%s %s" % (_says(check), words)
 
 
 def _backup_checks(directory):
@@ -462,9 +482,13 @@ def _plain_space(system, places):
     return " ".join(parts)
 
 
+LIVE = "This console shows live data."
+NEWEST = " It is the newest update."
+
+
 def _plain_data(pin, path, now):
     if pin is None:
-        return "This console shows live data."
+        return LIVE
     exported = _time(pin.exported_at)
     if exported is None or exported > now:
         return "We could not tell when this console's data was copied."
@@ -480,7 +504,7 @@ def _plain_data(pin, path, now):
     start = next((_time(r["started_at"]) for r in reports if r["run_id"] == pin.run_id), None)
     start = start or console_data_age._run_start(pin.run_id) or exported
     if reports[0]["run_id"] == pin.run_id:
-        return text + " It is the newest update."
+        return text + NEWEST
     if datetime.fromisoformat(reports[0]["started_at"]) > start:
         return text + " A newer update has finished since."
     return text + " We could not compare it with the newest update."
@@ -510,9 +534,7 @@ def serve(handler):
     from . import mail_coverage
     mail = next((c for c in checks if c.get("check") == "agency_mail"), None)
     plain = ["<h1>System health</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE), mail_coverage.banner(mail), _task_box(rolled),
-             _plain_checks(rolled),
-             "<h2>Other checks</h2><ul class=\"checks\">%s</ul>" % "".join(
-                 "<li><strong>%s</strong><span>%s</span></li>" % (esc(k), esc(v)) for k, v in others if v)]
+             _plain_checks(rolled, others)]
     body = [f"<p><strong>Verdict: {verdict(checks)}</strong></p><h2>Pipeline checks</h2>"]
     body.extend(f"<h3>{_label(c.get('check'))}: {_state(c)}</h3><p>{_reason(c.get('reason_code'))}<br>"
                 f"{_details(c, report, roles)}</p>" for c in checks)
