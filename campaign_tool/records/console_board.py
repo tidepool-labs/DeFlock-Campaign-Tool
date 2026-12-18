@@ -746,8 +746,14 @@ def _agency_draft(project, source, model, agency):
         # ambiguous id, even if only one of its entries is for this agency.
         if not DRAFT_ID.fullmatch(row["id"]) or sum(r["id"] == row["id"] for r in queue) != 1:
             return None
-        return {"id": row["id"], "request": row["request_id"],
-                "description": console_home.PLAIN_KINDS.get(row["kind"], "A draft needs your review.")}
+        # AGE-3184 census of main 12-18 (throwaway copy, GET only): the agency box read "Next for you / Letter /
+        # Review draft", a bare kind name over the button. pending() lists only drafts ready for G (held ones are
+        # not in it), so the box says so in a sentence, and the button uses Home's words for the same letter.
+        kind = console_home.PLAIN_KINDS.get(row["kind"])
+        description = ("A letter is ready for you to approve." if row["kind"] == "correspondence-draft" else
+                       "A draft is ready for you to approve: %s." % kind if kind else
+                       "A draft is ready for you to approve.")
+        return {"id": row["id"], "request": row["request_id"], "description": description}
     except console_page_approve.ERRORS:
         return None
 
@@ -762,7 +768,7 @@ def _agency_next(model, views):
         if len(views) > 1 and len(matches) == 1:
             label += " · Request %d" % matches[0]
         action = draft["description"]
-        link = '<a class="task-primary" href="/approve?id=%s">Review draft</a>' % esc(draft["id"])
+        link = '<a class="task-primary" href="/approve?id=%s">Review and approve</a>' % esc(draft["id"])
     elif draft is None:
         label, action = "Draft status unavailable", "We could not check the drafts. Open Approve before you act."
         link = '<a class="task-primary" href="/approve">Open Approve</a>'
