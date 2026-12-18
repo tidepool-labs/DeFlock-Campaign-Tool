@@ -600,10 +600,10 @@ class Boards(unittest.TestCase):
         self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', page), ["/approve?id=" + row["id"]])
         self.assertIn("<h1>ALPHA-PD</h1>", page)
         self.assertIn("Next for you · Request 2", page)
-        self.assertIn("Reply to an extension", page)
+        self.assertIn("A draft is ready for you to approve: Reply to an extension.", page)
         self.assertNotIn("Private body sentinel", page)
         self.assertNotIn("<form", page)
-        self.assertLess(page.index("Review draft"), page.index("<h2>Requests</h2>"))
+        self.assertLess(page.index("Review and approve"), page.index("<h2>Requests</h2>"))
         self.assertEqual(len(re.findall(r"<details id=\"request-\d\"><summary>Request ", page)), 2)
         self.assertNotIn("Request R-2", page.split("<details id=\"request-1\"><summary>Request ", 1)[0])
 
@@ -741,6 +741,49 @@ class Boards(unittest.TestCase):
         self.assertIn("Draft status unavailable", page)
         self.assertNotIn("private error", page)
         self.assertNotIn("/approve?id=", page)
+
+    def test_the_agency_box_says_a_ready_draft_is_ready_in_a_sentence(self):
+        """AGE-3184 census of main 12-18 (throwaway copy, GET only): the agency box read "Next for you / Letter / Review
+        draft" for both letters Home lists to approve: a bare kind name over the button. Contract: a draft ready for G
+        is said in a sentence ("A letter is ready for you to approve."; another kind names itself after a colon) and
+        the button reads "Review and approve", as Home's for the same draft. Nearest allowed: a draft not ready (its
+        check not passed) keeps "Check draft history" and never says ready."""
+        from tests.records.test_console_copy import visible_text  # imported here: that module imports this one
+        source = mock.Mock()
+        source.ask_history.return_value = None
+        model = self.model()
+        row = dict(id="e" * 64, agency_id="alpha-pd", request_id="R-2", status="pending")
+        eligible = self.enterContext(mock.patch("campaign_tool.records.ask_gate.eligible", return_value=True))
+        for kind, words in (("correspondence-draft", "A letter is ready for you to approve."),
+                            ("reply-extension", "A draft is ready for you to approve: Reply to an extension.")):
+            with self.subTest(kind=kind):
+                source.queue_rows.return_value = [row | {"kind": kind}]
+                model["agency_draft"] = cb._agency_draft(self.project, source, model, "alpha-pd")
+                top = cb.render_agency(model, "alpha-pd").split('<section aria-label="Request 1">')[0]
+                self.assertRegex(top, r"<h2>Next for you[^<]*</h2><p>%s</p>" % re.escape(words))
+                self.assertIn('<a class="task-primary" href="/approve?id=%s">Review and approve</a>' % row["id"], top)
+                self.assertNotIn("Review draft", top)
+                self.assertNotIn("<p>Letter</p>", top)
+        eligible.return_value = False
+        source.queue_rows.return_value = [row | {"kind": "correspondence-draft"}]
+        model["agency_draft"] = cb._agency_draft(self.project, source, model, "alpha-pd")
+        held = visible_text(cb.render_agency(model, "alpha-pd"))
+        self.assertIn("Check draft history", held)
+        self.assertNotIn("ready for you to approve", held)
+        self.assertNotIn("Review and approve", held)
+        # Mixed, both orders: a held letter beside a ready reply. Only the ready one is said, with its own kind.
+        other = row | {"id": "f" * 64, "kind": "reply-extension"}
+        eligible.return_value = None
+        eligible.side_effect = lambda data, r: r["id"] == other["id"]
+        for rows in ([row | {"kind": "correspondence-draft"}, other], [other, row | {"kind": "correspondence-draft"}]):
+            with self.subTest(first=rows[0]["kind"]):
+                source.queue_rows.return_value = rows
+                model["agency_draft"] = cb._agency_draft(self.project, source, model, "alpha-pd")
+                top = cb.render_agency(model, "alpha-pd").split('<section aria-label="Request 1">')[0]
+                self.assertIn("A draft is ready for you to approve: Reply to an extension.", top)
+                self.assertNotIn("A letter is ready", top)
+                self.assertIn('href="/approve?id=%s">Review and approve</a>' % other["id"], top)
+                self.assertNotIn("/approve?id=%s" % row["id"], top)
 
     def test_agency_links_only_to_the_office_that_will_receive_the_draft(self):
         # Home and draft history share this projection. A filing label alone
