@@ -31,7 +31,9 @@ SCHEMA = "records-health-v1"
 ALERT_SCHEMA = "records-health-alert-v1"
 # Written last by a --record-alerts run (after its alarms and status line): proof that this process finished and which
 # exit code it returned, so a reader can tell "found a warning" (exit 1) from a crash (also exit 1). AGE-3184.
-RUN_MARK, RUN_MARK_SCHEMA = "health-last-run.json", "records-health-run-v1"
+# One entry per finished run, keyed by its process id, newest last: a by-hand check adds its own entry and never
+# replaces the service run's (RETURN c378428f). Only the newest RUN_MARK_KEEP entries are kept.
+RUN_MARK, RUN_MARK_SCHEMA, RUN_MARK_KEEP = "health-last-run.json", "records-health-runs-v2", 32
 LIMITS = {"arrival_max_minutes": 30, "mail_poll_warn_hours": 6, "mail_poll_stop_hours": 24, "run_max_hours": 26,
           "failure_streak": 3, "report_window": 20, "analysis_max_minutes": 60, "export_grace_minutes": 15,
           "disk_warn_gib": 100, "disk_stop_gib": 30, "outputs_streak": 3}
@@ -820,11 +822,22 @@ def main(argv=None):
     print(json.dumps(report, sort_keys=True) if args.json else status_line(report))
     if args.record_alerts:
         try:
-            _put(alerts.parent, RUN_MARK, {"schema": RUN_MARK_SCHEMA, "pid": os.getpid(), "now": report["now"],
-                                           "exit_code": report["exit_code"]})
-        except OSError:
+            record_run(alerts, {"pid": os.getpid(), "now": report["now"], "exit_code": report["exit_code"]})
+        except (OSError, HealthError):
             pass  # no proof of completion: readers keep treating a non-zero exit as a failure
     return report["exit_code"]
+
+
+def record_run(alerts_dir, entry):
+    """Add this finished run to the run mark beside the alerts directory, under the same lock as the alarms, so two
+    recorders (the service and a by-hand check) each keep their own entry whatever order they finish in."""
+    alerts_dir = Path(alerts_dir)
+    with _alert_lock(alerts_dir):
+        old = _safe_file(alerts_dir.parent / RUN_MARK)
+        runs = old.get("runs") if isinstance(old, dict) and old.get("schema") == RUN_MARK_SCHEMA else None
+        runs = [run for run in runs if isinstance(run, dict) and run.get("pid") != entry["pid"]] if isinstance(
+            runs, list) else []
+        _put(alerts_dir.parent, RUN_MARK, {"schema": RUN_MARK_SCHEMA, "runs": (runs + [entry])[-RUN_MARK_KEEP:]})
 
 
 if __name__ == "__main__":

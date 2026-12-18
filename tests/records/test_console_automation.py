@@ -386,17 +386,21 @@ class Automation(unittest.TestCase):
         alerts = self.root / "alerts"
         alerts.mkdir()
 
-        def page(status="1", seen="2026-11-04T22:00:02.500000+00:00", level="warn", zone="PST", hour="14", mark=()):
+        def page(status="1", seen="2026-11-04T22:00:02.500000+00:00", level="warn", zone="PST", hour="14", mark=(),
+                 others=(), before=False):
             for old in alerts.iterdir():
                 old.unlink()
             (self.root / ca.pipeline_health.RUN_MARK).unlink(missing_ok=True)
             (alerts / ("health-agency_mail-mail_%s.json" % level)).write_text(json.dumps({
                 "schema": ca.pipeline_health.ALERT_SCHEMA, "check": "agency_mail", "reason_code": "mail_" + level,
                 "state": level, "first_seen": seen, "last_seen": seen, "count": 3}))
-            if mark is not None:  # the run mark pipeline-health writes last, after its alarms and status line
-                (self.root / ca.pipeline_health.RUN_MARK).write_text(json.dumps(dict({
-                    "schema": ca.pipeline_health.RUN_MARK_SCHEMA, "pid": 4242, "now": seen,
-                    "exit_code": int(status)}, **dict(mark))))
+            if mark is not None or others:  # the run mark pipeline-health writes last, after its alarms and status line
+                fields = dict(mark or ())
+                schema = fields.pop("schema", ca.pipeline_health.RUN_MARK_SCHEMA)
+                own = [] if mark is None else [dict({"pid": 4242, "now": seen, "exit_code": int(status)}, **fields)]
+                # RETURN c378428f: a by-hand check's entry beside the service run's, finished before or after it
+                runs = list(others) + own if before else own + list(others)
+                (self.root / ca.pipeline_health.RUN_MARK).write_text(json.dumps({"schema": schema, "runs": runs}))
             runner = fake({"records-health.timer": timer(), "records-health.service": service(
                 Result="exit-code", ExecMainStatus=status, ActiveState="failed", ExecMainPID="4242",
                 ExecMainStartTimestamp="Wed 2026-11-04 %s:00:01 %s" % (hour, zone),
@@ -406,7 +410,9 @@ class Automation(unittest.TestCase):
             return ca.render(model), visible_text(ca.render(model)) + " JOBS " + jobs
 
         found = "System health check · Worked last time and found something to look at"
-        for args in ({}, {"zone": "UTC", "hour": "22"}, {"status": "3", "level": "stop"}):
+        by_hand = [{"pid": 999, "now": "2026-11-04T22:30:00+00:00", "exit_code": 0}]
+        for args in ({}, {"zone": "UTC", "hour": "22"}, {"status": "3", "level": "stop"},
+                     {"others": by_hand}, {"others": by_hand, "before": True}):
             html, shown = page(**args)
             self.assertIn(found, shown, args)
             jobs = shown.split(" JOBS ", 1)[1]  # /jobs says the same, and counts nothing to look at
@@ -423,7 +429,8 @@ class Automation(unittest.TestCase):
         # with another exit code or schema, and a mark from outside the run.
         for args in ({"seen": "2026-11-04T21:00:02+00:00"}, {"status": "2"}, {"level": "stop"}, {"zone": "EST"},
                      {"mark": None}, {"mark": {"pid": 999}}, {"mark": {"pid": "4242"}}, {"mark": {"exit_code": 3}},
-                     {"mark": {"schema": "other"}}, {"mark": {"now": "2026-11-04T21:00:02+00:00"}}):
+                     {"mark": {"schema": "other"}}, {"mark": {"now": "2026-11-04T21:00:02+00:00"}},
+                     {"mark": None, "others": by_hand}):
             html, shown = page(**args)
             self.assertIn("System health check failed last time.", shown, args)
             jobs = shown.split(" JOBS ", 1)[1]

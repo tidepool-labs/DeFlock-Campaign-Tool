@@ -161,13 +161,22 @@ def _health_found(alarm, runner, path):
     start, end = _systemd_time(props.get("ExecMainStartTimestamp")), _systemd_time(props.get("ExecMainExitTimestamp"))
     try:
         mark = _read(Path(path).parent / pipeline_health.RUN_MARK)
-        when = datetime.fromisoformat(str(mark.get("now")).replace("Z", "+00:00"))
     except (OSError, ValueError):
         return False
-    return (mark.get("schema") == pipeline_health.RUN_MARK_SCHEMA and type(mark.get("pid")) is int
-            and str(mark["pid"]) == props.get("ExecMainPID") and type(mark.get("exit_code")) is int
-            and str(mark["exit_code"]) == props["ExecMainStatus"] and start is not None and end is not None
-            and when.tzinfo is not None and start <= when < end + timedelta(seconds=1))
+    runs = mark.get("runs") if isinstance(mark, dict) and mark.get("schema") == pipeline_health.RUN_MARK_SCHEMA else None
+    if not isinstance(runs, list) or start is None or end is None:
+        return False
+    for run in runs:  # the service run's own entry; a by-hand check's entry beside it changes nothing (RETURN c378428f)
+        if not (isinstance(run, dict) and type(run.get("pid")) is int and str(run["pid"]) == props.get("ExecMainPID")
+                and type(run.get("exit_code")) is int and str(run["exit_code"]) == props["ExecMainStatus"]):
+            continue
+        try:
+            when = datetime.fromisoformat(str(run.get("now")).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if when.tzinfo is not None and start <= when < end + timedelta(seconds=1):
+            return True
+    return False
 
 
 def _service(unit, runner):
