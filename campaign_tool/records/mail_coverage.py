@@ -219,12 +219,13 @@ def words(result):
     return text
 
 
-def banner(result, *, show_clear=True):
-    """Counts stay visible between consecutive quiet runs, even when the change list is empty."""
+def banner(result, *, show_clear=True, calm=False):
+    """Counts stay visible between consecutive quiet runs, even when the change list is empty. calm: the caller shows
+    this only when every email is filed (Home, under the tasks), so nothing is left to do and it is never red."""
     from .outcomes.reading import esc
     if not result or (result["state"] == "ok" and not show_clear):
         return ""
-    red = result["state"] == "stop" or result.get("late_intake")
+    red = not calm and (result["state"] == "stop" or result.get("late_intake"))
     attrs = 'role="alert" class="diag overdue"' if red else 'role="status"'
     link = '<a href="/timeline">Open What happened</a>'
     return '<p %s><strong>%s</strong> %s</p>' % (attrs, esc(words(result)), link)

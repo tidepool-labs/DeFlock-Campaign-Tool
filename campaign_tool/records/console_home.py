@@ -851,7 +851,8 @@ def render_home(model, token):
     dated = (dated or bool(overdue) or (known and bool(week)) or waiting_dated or latest_dated
              or any('class="overdue"' in part for part in (*out, waiting_html, standing_html)))
     # AGE-894: Home shows three sections (Needs you, Agencies past due, Not working yet); the rest sits under More detail.
-    late_mail = "" if mail_now else mail_coverage.banner(mail, show_clear=False)
+    # Live 390 px after b130bdda: that filed late email still read red under the tasks; nothing is left to do, so plain.
+    late_mail = "" if mail_now else mail_coverage.banner(mail, show_clear=False, calm=True)
     out.extend(('</section>', render_overview(overdue, waiting, LEGAL_NOTE if dated else None),
                 *([late_mail] if late_mail else []),
                 console_not_working.render(model.get("not_working", {})),
