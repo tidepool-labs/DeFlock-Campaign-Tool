@@ -836,6 +836,17 @@ MARK_WORDS = {"statutory_date_passed": "The legal deadline passed on %s.",
               "promised_date_passed": "The date they promised, %s, has passed."}
 
 
+def mark_words(m):
+    """One passed date in words. A legal deadline counted from the request date on our list (no recorded receipt) is
+    an estimate and says so, in the Agencies list's and Home's words (AGE-3184 census of main af90c9b8: the agency page
+    and What happened said "The legal deadline passed on Aug 10, 2026." where Home said "Past due since Aug 10
+    (estimated from the request date on our list)")."""
+    line = MARK_WORDS.get(m.get("kind"), "A deadline passed on %s.") % _date(m.get("date"))
+    if m.get("kind") == "statutory_date_passed" and m.get("basis") == "submission_proxy":
+        line = line[:-1] + " (%s)." % DUE_BASIS["submission_proxy"]
+    return line
+
+
 def _date(value):
     day = _day(value)
     return console_layout.day(day) if day else "date not known"
@@ -945,7 +956,7 @@ def _plain_marks(v):
             if line not in out:
                 out.append(line)
         else:
-            line = MARK_WORDS.get(m["kind"], "A deadline passed on %s.") % _date(m.get("date"))
+            line = mark_words(m)
             if line not in passed:
                 passed.append(line)
     if passed:
