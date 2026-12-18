@@ -184,17 +184,29 @@ def _task(rows, found):
     others = len(pending) - messages - letters  # a social post, site update or other draft that is not a letter
     held = sum(r["wait"] == "held" for r in pending)
     ready = sum(r["wait"] == "ready" for r in pending)
+    # AGE-3184 census of main af90c9b8 (12-17, throwaway copy, GET only): "1 is ready for you. 4 are on hold. Open each
+    # one to read it and decide.", though later letters had replaced 3 of the 4 (their rows read "Replaced by a later
+    # letter"; Home: "Later letters replaced 3 drafts, so there is nothing to do"). They still count as on hold, as on
+    # Home; the box now says how many need nothing and no longer asks G to decide them.
+    gone = sum(bool(r.get("replaced")) for r in pending if r["wait"] == "held")
+    gone_line = ("" if not gone else
+                 "Later letters replaced %s, so there is nothing to do. " % (
+                     "it" if held == 1 else "both" if held == 2 else "all %d" % held)
+                 if gone == held else
+                 "Later letters replaced %d of them, so there is nothing to do with %s. " % (
+                     gone, "that one" if gone == 1 else "those"))
     to_match = _count(messages, "message to match to a request", "messages to match to a request")
     line = "Open each one to read it and decide."
     if not letters:
         head = to_match if messages else _count(others, "draft", "drafts") + " not decided yet"
     elif held and not ready:
         head = _count(letters, "letter", "letters") + (" on hold" if held == letters else " not decided yet")
-        line = ("" if held == letters else _are(held) + " on hold. ") + "None is ready to approve yet. Open one to see why."
+        line = (("" if held == letters else _are(held) + " on hold. ") + gone_line
+                + ("" if gone == held else "None is ready to approve yet. Open one to see why.")).strip()
     else:
         head = _count(letters, "letter", "letters") + " not decided yet"
         if held:
-            line = "%s ready for you. %s on hold. %s" % (_are(ready), _are(held), line)
+            line = "%s ready for you. %s on hold. %s" % (_are(ready), _are(held), gone_line.strip() if gone else line)
     also = [to_match] if letters and messages else []
     if others and (letters or messages):
         also.append(_count(others, "other draft", "other drafts") + " not decided yet")

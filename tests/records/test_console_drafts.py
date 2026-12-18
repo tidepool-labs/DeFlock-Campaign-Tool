@@ -272,6 +272,58 @@ class DraftHistory(unittest.TestCase):
                 note = console_page_approve.held_note(rows, approvals, state["held_mail"])
                 self.assertEqual(re.search(r"(\d+) drafts?\b", note).group(1), str(held))
 
+    def test_the_box_says_which_letters_on_hold_need_nothing_as_home_does(self):
+        # AGE-3184 census of main af90c9b8 (12-17, throwaway copy, GET only): the box read "1 is ready for you. 4 are
+        # on hold. Open each one to read it and decide.", though later letters had replaced 3 of the 4 (their rows
+        # read "Replaced by a later letter"; Home: "Later letters replaced 3 drafts, so there is nothing to do").
+        # Contract: replaced letters still count as on hold, as Home counts them; the box says how many need nothing
+        # and never asks G to decide them; with none replaced the words are unchanged (test above). Fails if the box
+        # asks G to decide a replaced letter, or its on-hold or replaced count differs from Home's held note.
+        from campaign_tool.records import console_page_asks
+        letter = next(r for r in synthetic() if r["kind"] == "correspondence-draft")
+
+        def make(n, base=900, **extra):
+            return [dict(letter, id="%064x" % (base + k), status="pending", **extra) for k in range(n)]
+
+        def ids(*nums):
+            return {"%064x" % n for n in nums}
+
+        saved = make(1, base=970, pending_apply="pending apply: approve")
+        cases = (  # rows, ids the letter check offers, ids a later letter replaced, letters on hold, box
+            (make(5), ids(900), ids(901, 902, 903), 4,
+             "<h2>5 letters not decided yet</h2><p>1 is ready for you. 4 are on hold. Later letters replaced 3 of "
+             "them, so there is nothing to do with those.</p>"),
+            (make(2), ids(900), ids(901), 1,
+             "<h2>2 letters not decided yet</h2><p>1 is ready for you. 1 is on hold. Later letters replaced it, so "
+             "there is nothing to do.</p>"),
+            (make(3), set(), ids(900, 901), 3,
+             "<h2>3 letters on hold</h2><p>Later letters replaced 2 of them, so there is nothing to do with those. "
+             "None is ready to approve yet. Open one to see why.</p>"),
+            (make(2), set(), ids(900, 901), 2,
+             "<h2>2 letters on hold</h2><p>Later letters replaced both, so there is nothing to do.</p>"),
+            (make(3) + saved, set(), ids(902), 3,
+             "<h2>4 letters not decided yet</h2><p>3 are on hold. Later letters replaced 1 of them, so there is "
+             "nothing to do with that one. None is ready to approve yet. Open one to see why.</p>"),
+        )
+        for rows, ready, gone, held, box in cases:
+            for order in (1, -1):
+                listed = rows[::order]
+                with self.subTest(box=box[:60], order=order), \
+                        mock.patch.object(ask_gate, "eligible", side_effect=lambda _d, row, ready=ready: row["id"] in ready), \
+                        mock.patch.object(console_page_asks, "replaced", side_effect=lambda _d, row, gone=gone: row["id"] in gone):
+                    page = get(Source(listed))[1]
+                    self.assertIn('<section class="task">%s<a class="task-primary" href="/drafts?state=pending">' % box,
+                                  page)
+                    self.assertNotIn("read it and decide", page)
+                    self.assertEqual(banned_words(page), [])
+                    # Home's held note reads the same queue state: same on-hold count, same replaced letters.
+                    state = console_oversight._load_queue("unused", Source(listed))
+                    approvals = [r for r in listed if console_page_approve._awaiting(r) and r["id"] in state["ready_mail"]]
+                    note = console_page_approve.held_note(listed, approvals, state["held_mail"])
+                    self.assertEqual(re.search(r"(\d+) drafts?\b", note).group(1), str(held))
+                    self.assertEqual(sorted(i for i, why in state["held_mail"].items()
+                                            if why == console_page_asks.REPLACED), sorted(gone))
+
     def test_a_replaced_letter_reads_as_replaced_as_home_says(self):
         # AGE-3184 census of main 12-17 (throwaway copy, GET only): Home listed two Santa Maria letters under On hold as
         # "A later letter replaced this draft. Nothing to do.", while this list called both "Not decided", as if G
