@@ -179,7 +179,13 @@ class PhoneTap(Apply):
         last = self.get('/approve?done=' + self.other_id)
         self.assertIn('All caught up', last)
         self.assertIn(f'<a href="/review?id={self.other_id}">Open the letter you just approved</a>', last)
-        self.assertNotIn(f'href="/review?id={self.pending_id}"', last)
+        # AGE-3184 live 12-18: the first letter, approved and not used by a records update yet, is named once, in the
+        # "Approved, not in Drafts yet" box, never as the letter just approved.
+        self.assertNotIn(f'href="/review?id={self.pending_id}">Open the letter', last)
+        waiting = last.split('<section class="approved-waiting" role="status">')[1].split('</section>')[0]
+        self.assertEqual(last.count(f'href="/review?id={self.pending_id}"'), 1)
+        self.assertIn(f'href="/review?id={self.pending_id}"', waiting)
+        self.assertNotIn(self.other_id, waiting)
         self.assertEqual(len(self.lines()), 2)
 
     # Bug caught: a good tap not journaled (or journaled twice), the CRLF a browser form sends breaking the envelope,
