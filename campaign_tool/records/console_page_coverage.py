@@ -22,7 +22,7 @@ UNKNOWN = "unknown"
 STUB = "Stub run"
 MARKS = {1: "\u2191 up", -1: "\u2193 down", 0: "= same"}
 PURPOSE = "How many records the system has added, and how many are held back or still waiting."
-WORDS = (("adopted", "Records added in all"), ("adopted_this_run", "Added in this update"),
+WORDS = (("adopted", "Records added so far"), ("adopted_this_run", "Added in this update"),
          ("coded_gap", "Held back with a known problem"), ("awaiting_ocr", "Waiting for text recognition"),
          ("portal_held", "Waiting at records portals"))
 STYLE = """
