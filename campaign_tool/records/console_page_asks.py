@@ -116,14 +116,50 @@ def _refs(text):
 
 # A mailbox reference such as "INBOX:8" or "Sent:5#5" (ask_ledger message cites, ask_gate prior refs).
 MAIL_CODE = r"\b(?:INBOX|Sent):\d+(?:#\d+)?\b"
+# One reference in a sentence, with the article before it and the item it points at: "the INBOX:8", "Sent:5#2",
+# "Sent:5 item 2".
+_MAIL_REF = re.compile(r"(?:\b(?P<article>[Tt]he|[Oo]ur|[Aa]n?)\s+)?\b(?P<cite>(?P<folder>INBOX|Sent):\d+)\b"
+                       r"(?:#(?P<hash>\d+)\b|\s+item\s+(?P<item>\d+)\b)?")
 
 
-def _no_mail_codes(text):
+def _mail_days(messages):
+    """Each message's day in words by its cite ("INBOX:8" -> "Mar 2"), for the office's messages on record."""
+    days = {}
+    for msg in messages if isinstance(messages, list) else ():
+        try:
+            day = date.fromisoformat(msg["date"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if isinstance(msg.get("cite"), str):
+            days[msg["cite"]] = "%s %d" % (day.strftime("%b"), day.day)
+    return days
+
+
+def _no_mail_codes(text, messages=None):
     """A letter item's own words without mailbox references (AGE-3184 census 12-16: an item's "Why we ask" named a
     reply followed by "(INBOX:<number>)"). A reference in brackets is dropped, the sentence already names the
-    message; one left in the sentence reads "a message". The caller keeps the words as written in Technical details."""
+    message. One left in the sentence names the message by its day, from the office's messages on record: "the Dec
+    15 reply" (from the office) or "our Dec 14 letter", and "Sent:5 item 2" or "Sent:5#2" reads "item 2 of our Dec 14
+    letter". AGE-3184 live census 12-17: each read "a message", so G saw "a message repeated the a message portal
+    link". A message not on record is "a reply" or "our letter". The caller keeps the words as written in Technical
+    details."""
     text = re.sub(r"\s*\(\s*%s(?:\s*[,;]\s*%s)*\s*\)" % (MAIL_CODE, MAIL_CODE), "", text)
-    return re.sub(MAIL_CODE, "a message", text)
+    days = _mail_days(messages)
+
+    def name(match):
+        ours = match["folder"] == "Sent"
+        day = days.get(match["cite"])
+        words = (day + " " if day else "") + ("letter" if ours else "reply")
+        article = "our" if ours else "the" if day else "a"
+        if not ours and not day and match["article"] and match["article"].lower() == "the":
+            article = "the"  # "the INBOX:8" of a message not on record: "the reply", not "a reply"
+        item = match["hash"] or match["item"]
+        out = ("item %s of %s %s" % (item, article, words)) if item else "%s %s" % (article, words)
+        start = text[:match.start()].rstrip()
+        capital = (match["article"] or "")[:1].isupper() or not start or start.endswith((".", "!", "?"))
+        return out[0].upper() + out[1:] if capital else out
+
+    return _MAIL_REF.sub(name, text)
 
 
 def _held(agency):
@@ -401,6 +437,9 @@ def assessment(data, row, why=False):
     all_unmarked = len(unmarked) > 1 and all(unmarked)
     if all_unmarked:
         out.append("<p>Every item below still needs review.</p>")
+    agencies = data.get("agencies") if isinstance(data, dict) else None
+    on_record = agencies.get(result.get("agency")) if isinstance(agencies, dict) else None
+    messages = on_record.get("messages") if isinstance(on_record, dict) else None  # names the mail items cite
     for item in result["items"]:
         refs = item["prior"] + item["answers"] + item["held"]
         title = "Whole letter" if item["number"] == "letter" else "Item " + item["number"]
@@ -427,7 +466,7 @@ def assessment(data, row, why=False):
                              ("From", "from"), ("Through", "through"), ("Why we ask", "reason"),
                              ("Leaves out", "exclude")):
             if item.get(field):
-                value = _day(item[field]) if field in ("from", "through") else _no_mail_codes(item[field])
+                value = _day(item[field]) if field in ("from", "through") else _no_mail_codes(item[field], messages)
                 out.append("<p><strong>%s</strong> %s</p>" % (label, esc(value)))
                 if value != item[field] and field not in ("from", "through"):
                     out.append(_refs("%s as written: %s" % (label, item[field])))

@@ -701,14 +701,25 @@ class Review(unittest.TestCase):
 
     def test_letter_item_words_never_show_a_mailbox_reference(self):
         # AGE-3184 census 12-16 (main, throwaway copy, GET only): an item's "Why we ask" named a reply followed by
-        # "(INBOX:<number>)". Contract: a reference in brackets (one or several) is dropped, one inside
-        # the sentence reads "a message", the words as written stay in Technical details, and words with no
-        # reference get no extra box. Fails if a mailbox code shows outside Technical details or text is lost.
+        # "(INBOX:<number>)". Contract: a reference in brackets (one or several) is dropped, one inside the sentence
+        # names the message by its day from the office's messages on record (city: Sent:5 Mar 10, INBOX:8 Mar 12),
+        # or "a reply" / "our letter" when it is not on record, the words as written stay in Technical details, and
+        # words with no reference get no extra box. Fails if a mailbox code shows outside Technical details or text is
+        # lost. AGE-3184 live census 12-17: each reference in the sentence read "a message", so G saw "a message
+        # repeated the a message portal link" and "requested in a message item 2 and a message item 2".
         self.row["body"] = BODY.replace("disposal register", "permit history disposition")
         self.detail.update(record="permit history", verdict="FOLLOW-UP", prior="Sent:5#5")
         cases = (("The March 2 reply (INBOX:8) left out the permit history", "The March 2 reply left out the permit "
                   "history"),
-                 ("Two replies (INBOX:8, INBOX:9) left it out; see Sent:5#5", "Two replies left it out; see a message"),
+                 ("Two replies (INBOX:8, INBOX:9) left it out; see Sent:5#5",
+                  "Two replies left it out; see item 5 of our Mar 10 letter"),
+                 ("INBOX:9 repeated the INBOX:8 portal link and named no item.",
+                  "A reply repeated the Mar 12 reply portal link and named no item."),
+                 ("Neither INBOX:8 nor INBOX:9 located the register requested in Sent:5 item 1 and Sent:7 item 1.",
+                  "Neither the Mar 12 reply nor a reply located the register requested in item 1 of our Mar 10 letter"
+                  " and item 1 of our letter."),
+                 ("The INBOX:8 portal link lacks it. Sent:6 asked again.",
+                  "The Mar 12 reply portal link lacks it. Our Mar 10 letter asked again."),
                  ("The release omitted the permit history", "The release omitted the permit history"))
         for reason, shown in cases:
             with self.subTest(reason=reason), mock.patch.dict(self.detail, {"reason": reason}):
