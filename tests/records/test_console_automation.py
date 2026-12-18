@@ -444,6 +444,38 @@ class Automation(unittest.TestCase):
         shown = visible_text(ca.render(ca.load(self.path, units=["records-health.timer"], runner=runner, now=NOW)))
         self.assertIn("System health check failed last time.", shown)
 
+    # Merge of #2593 and #2594 (both settle a row in Jobs): a health check that found a warning beside an update running
+    # now. Fails if either one counts as a thing to look at, if the running update reads as worked, or if the order of
+    # the job list changes the answer.
+    def test_found_health_check_beside_running_update(self):
+        self.put()
+        alerts = self.root / "alerts"
+        alerts.mkdir()
+        seen = "2026-11-04T22:00:02.500000+00:00"
+        (alerts / "health-agency_mail-mail_warn.json").write_text(json.dumps({
+            "schema": ca.pipeline_health.ALERT_SCHEMA, "check": "agency_mail", "reason_code": "mail_warn",
+            "state": "warn", "first_seen": seen, "last_seen": seen, "count": 3}))
+        (self.root / ca.pipeline_health.RUN_MARK).write_text(json.dumps({
+            "schema": ca.pipeline_health.RUN_MARK_SCHEMA, "runs": [{"pid": 4242, "now": seen, "exit_code": 1}]}))
+        runner = fake({"records-health.timer": timer(), "records-health.service": service(
+            Result="exit-code", ExecMainStatus="1", ActiveState="failed", ExecMainPID="4242",
+            ExecMainStartTimestamp="Wed 2026-11-04 14:00:01 PST", ExecMainExitTimestamp="Wed 2026-11-04 14:00:02 PST"),
+            "records-run.timer": timer(), "records-run.service": service(ActiveState="activating", ExecMainExitTimestamp="")})
+        for units in (["records-health.timer", "records-run.timer"], ["records-run.timer", "records-health.timer"]):
+            model = ca.load(self.path, units=units, runner=runner, now=NOW)
+            self.assertEqual(sorted(r["state"] for r in model["timers"]), ["found", "running"], units)
+            # Only the warning itself is said on Automation; neither job is (console services are not faked here).
+            said = ca.problems(model)
+            self.assertIn("A health check about agency mail raised a warning.", said, units)
+            for job in ("System health check", "Scheduled update", "Update job"):
+                self.assertFalse([p for p in said if job in p], (units, said))
+            jobs = visible_text(ca.jobs.render(units, runner, run_report_path=self.path)).replace("\xa0", " ")
+            self.assertIn("Nothing needs you. One job is running now.", jobs, units)
+            self.assertIn("System health check · Worked last time and found something to look at", jobs, units)
+            self.assertIn("Scheduled update · Running now", jobs, units)
+            for wrong in ("Every job worked last time", "need a look", "needs a look", "Failed last time"):
+                self.assertNotIn(wrong, jobs, units)
+
     # AGE-3184 live 12-17 14:24 (a by-hand update after an engine switch): while the update ran, systemd had cleared
     # its finish time, so Automation said "Scheduled update has not run yet." and "Update job · Not running". Fails if
     # a running update reads as never run, not running or as a problem, or if a job that really never ran stops
