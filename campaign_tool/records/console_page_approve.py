@@ -90,18 +90,22 @@ def held_note(rows, approvals, held=None, offices=None, *, titled=False):
         head, ''.join(items))
 
 
+SAVED_HEAD = 'Approved by you'  # Draft history labels each such letter the same way (console_page_drafts.SAVED_WORDS)
+
+
 def _saved(row):
-    """A letter G approved on this console that no records update has used yet (it is not on Approve any more)."""
+    """A letter G approved on this console that the served copy of the records does not show as used yet (it is not on
+    Approve any more). A records update may already have used it: the copy can be older (console_journal.overlay)."""
     return (row['kind'] in MAIL_KINDS and row['status'] == 'pending' and not row.get('approval_unverified')
             and row.get('pending_apply') in RECORDED)
 
 
 def saved_note(rows, held=None, offices=None, skip=None):
-    """Letters G approved here that are not in his Drafts folder yet, each by office with a link, and the letter
+    """Letters G approved here that the served copy does not show as used, each by office with a link, and the letter
     check's reason when it holds one (mail_context's held_mail). AGE-3184 live 12-18 08:1x: G approved Santa Maria
     and Paso Robles at 08:10; then Home said "Nothing needs your decision", Approve said "Nothing to approve" and no
-    page named the two letters, so it looked as if they had vanished. A records update uses an approval only when the
-    letter check passes, so the words never promise when it gets there. skip: the letter the page already names."""
+    page named the two letters, so it looked as if they had vanished. The words never say whether a letter is in
+    Drafts or when it gets there (console_review.approved_check). skip: the letter the page already names."""
     saved = [r for r in rows if _saved(r) and r['id'] != skip]
     if not saved:
         return ''
@@ -110,11 +114,10 @@ def saved_note(rows, held=None, offices=None, skip=None):
         name = (offices or {}).get(r['id'], (None, None))[1] or console_layout.words(r['agency_id'])
         why = (held or {}).get(r['id'])
         items.append('<li><a href="/review?id=%s">%s</a>%s</li>' % (esc(r['id']), esc(name), esc(': ' + why) if why else ''))
-    head = ('You approved 1 letter. A records update checks it before it goes to your Drafts folder.' if len(saved) == 1
-            else 'You approved %d letters. A records update checks each one before it goes to your Drafts folder.'
-            % len(saved))
-    return ('<section class="approved-waiting" role="status"><h2>Approved, not in Drafts yet</h2><p>%s</p>'
-            '<ul class="named">%s</ul></section>' % (esc(head), ''.join(items)))
+    head = 'You approved %s. %s' % ('1 letter' if len(saved) == 1 else '%d letters' % len(saved),
+                                    console_review.approved_check(len(saved)))
+    return ('<section class="approved-waiting" role="status"><h2>%s</h2><p>%s</p>'
+            '<ul class="named">%s</ul></section>' % (esc(SAVED_HEAD), esc(head), ''.join(items)))
 
 
 def pending(rows, model, today):

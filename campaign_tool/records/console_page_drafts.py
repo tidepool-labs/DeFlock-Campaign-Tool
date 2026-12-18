@@ -44,8 +44,9 @@ def _state(state):
 
 
 REPLACED_WORDS = "Replaced by a later letter"  # the replaced letter's own page heads its box the same way
-# AGE-3184 live 12-18 08:1x: two letters G approved at 08:10 read "Not decided" here. The Home and Approve box heading.
-SAVED_WORDS = "Approved, not in Drafts yet"
+# AGE-3184 live 12-18 08:1x: two letters G approved at 08:10 read "Not decided" here. The Home and Approve box heading
+# (console_page_approve.SAVED_HEAD); never "not in Drafts": the served copy can be older than a records update.
+SAVED_WORDS = "Approved by you"
 
 
 def _said(row):
@@ -207,10 +208,10 @@ def _task(rows, found):
                      gone, "that one" if gone == 1 else "those"))
     to_match = _count(messages, "message to match to a request", "messages to match to a request")
     line = "Open each one to read it and decide."
-    check = ("A records update checks it before it goes to your Drafts folder." if approved == 1 else
-             "A records update checks each one before it goes to your Drafts folder.")
+    from .console_review import approved_check  # lazy, as _project's import (Home builds the nav at import)
+    check = approved_check(approved)
     if not letters and approved:
-        head = _count(approved, "approved letter", "approved letters") + " not in Drafts yet"
+        head = _count(approved, "letter", "letters") + " you approved"
         line = check
     elif not letters:
         head = to_match if messages else _count(others, "draft", "drafts") + " not decided yet"

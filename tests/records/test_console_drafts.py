@@ -100,6 +100,10 @@ def requests(page):
     return [unescape(r) for r in re.findall(r"<li>[^<]*: request ([^<]*), version \d+</li>", page)]
 
 
+ONE = ("A records update checks it before it goes to your Drafts folder. It may be there already, so look in Drafts "
+       "before you make another copy.")
+
+
 class DraftHistory(unittest.TestCase):
     def test_shared_request_keeps_recipient_after_approval_without_rewriting_the_filing(self):
         envelope = {"to": "works@example.test"}
@@ -255,14 +259,13 @@ class DraftHistory(unittest.TestCase):
              "decide.</p>"),
             (make(3, letter["kind"]) + saved, set(), 3,
              "<h2>3 letters on hold</h2><p>None is ready to approve yet. Open one to see why. You approved 1 more. "
-             "A records update checks it before it goes to your Drafts folder.</p>"),
+             "%s</p>" % ONE),
             (make(3, letter["kind"]) + saved, {"%064x" % 900}, 2,
              "<h2>3 letters not decided yet</h2><p>1 is ready for you. 2 are on hold. Open each one to read it and "
-             "decide. You approved 1 more. A records update checks it before it goes to your Drafts folder.</p>"),
+             "decide. You approved 1 more. %s</p>" % ONE),
             # AGE-3184 live 12-18 08:1x: a letter G approved here is not undecided; alone it heads the box.
             (saved + make(2, link, base=950), set(), 0,
-             "<h2>1 approved letter not in Drafts yet</h2><p>A records update checks it before it goes to your Drafts "
-             "folder. Also 2 messages to match to a request.</p>"),
+             "<h2>1 letter you approved</h2><p>%s Also 2 messages to match to a request.</p>" % ONE),
         )
         for rows, ready, held, box in cases:
             with self.subTest(box=box[:40], ready=len(ready)), mock.patch.object(
@@ -313,7 +316,8 @@ class DraftHistory(unittest.TestCase):
             (make(3) + saved, set(), ids(902), 3,
              "<h2>3 letters on hold</h2><p>Later letters replaced 1 of them, so there is nothing to do with that one. "
              "None is ready to approve yet. Open one to see why. You approved 1 more. A records update checks it "
-             "before it goes to your Drafts folder.</p>"),
+             "before it goes to your Drafts folder. It may be there already, so look in Drafts before you make "
+             "another copy.</p>"),
         )
         for rows, ready, gone, held, box in cases:
             for order in (1, -1):

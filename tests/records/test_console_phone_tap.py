@@ -180,7 +180,7 @@ class PhoneTap(Apply):
         self.assertIn('All caught up', last)
         self.assertIn(f'<a href="/review?id={self.other_id}">Open the letter you just approved</a>', last)
         # AGE-3184 live 12-18: the first letter, approved and not used by a records update yet, is named once, in the
-        # "Approved, not in Drafts yet" box, never as the letter just approved.
+        # "Approved by you" box, never as the letter just approved.
         self.assertNotIn(f'href="/review?id={self.pending_id}">Open the letter', last)
         waiting = last.split('<section class="approved-waiting" role="status">')[1].split('</section>')[0]
         self.assertEqual(last.count(f'href="/review?id={self.pending_id}"'), 1)
@@ -212,6 +212,33 @@ class PhoneTap(Apply):
         row = self.row(self.pending_id)
         self.assertEqual((row["status"], row["approved_by"]), ("approved", self.phone.principal))
         self.assertEqual(console_page_decisions.ACTIONS["phone_approve"][0], "Approve draft (phone)")
+
+    def test_an_approval_used_after_the_served_copy_is_never_called_missing_from_drafts(self):
+        # AGE-3184 RETURN at f1a9f9d9: the console serves the pinned copy plus its own saved choices
+        # (console_journal.overlay), so once a records update has used an approval (and may have put the letter in
+        # Drafts) the served copy still shows it as only saved. Contract: Home, Approve, Draft history and the
+        # letter's own page name the letter as approved by G and say it may be in Drafts already; none says it is
+        # not there or not used. Fails at f1a9f9d9: "Approved, not in Drafts yet" and "It is not in your Drafts folder
+        # yet" on the older copy after the apply.
+        from campaign_tool.records import console_review
+        self.make_export()
+        self.up()
+        envelope, _ = self.offered("/review?id=" + self.pending_id)
+        self.assertEqual(self.decide(ROUTE, id=self.pending_id, expected_revision="0", **self.phone.tap(envelope))[0], 303)
+        self.assertEqual(self.apply(), ["APPLIED"])
+        self.assertEqual(self.row(self.pending_id)["status"], "approved")  # used; the served copy is the older one
+        nxt = self.offered("/approve")
+        assert nxt is not None
+        self.assertEqual(self.decide(ROUTE, id=self.other_id, expected_revision="0", **self.phone.tap(nxt[0]))[0], 303)
+        pages = {path: self.get(path) for path in ("/", "/approve", "/drafts", "/review?id=" + self.pending_id)}
+        for path, page in pages.items():
+            with self.subTest(path=path):
+                self.assertIn("may be there already", page)
+                self.assertIn("Approved by you" if path != "/review?id=" + self.pending_id else
+                              html.escape(console_review.APPROVED_WAITING, quote=False), page)
+                for claim in ("not in Drafts", "not in your Drafts", "not used yet", "· Not decided"):
+                    self.assertNotIn(claim, page)
+        self.assertIn('href="/review?id=%s"' % self.pending_id, pages["/approve"].split("approved-waiting")[1])
 
     # AGE-893 (#2371 RETURN): a tap the draft check holds waits; it never outlives its envelope. Inside the window it lands
     # once the check clears; past the expiry it is refused (phone_expired, "Tap again" on the Decisions page), never applied.

@@ -125,7 +125,7 @@ class ApproveQueue(ServerCase):
         # "Not ready to approve yet. Your choice is saved but not used yet." Contract: with nothing to approve, the
         # page names each approval no records update has used (office, link, the check's reason when it holds one);
         # the letter just approved (?done=) is named once, by its receipt; with a letter to approve the page stays on
-        # that letter. The letter's own status line says G approved it and that it is not in Drafts yet; a saved edit
+        # that letter. The letter's own status line says G approved it, never whether it is in Drafts; a saved edit
         # or a turned-down choice keeps its old words. Fails on main: no such box, and the held status line.
         from campaign_tool.records import ask_ledger, console_page_approve as cpa, console_review as cr
         from tests.records.test_console_copy import banned_words
@@ -142,8 +142,9 @@ class ApproveQueue(ServerCase):
             done = self.get('/approve?done=' + first['id'])[2]
         self.assertIn('<h2>Nothing to approve</h2>', page)
         box = page.split('<section class="approved-waiting" role="status">')[1].split('</section>')[0]
-        self.assertEqual(box, '<h2>Approved, not in Drafts yet</h2><p>You approved 2 letters. A records update checks '
-                              'each one before it goes to your Drafts folder.</p><ul class="named">'
+        self.assertEqual(box, '<h2>Approved by you</h2><p>You approved 2 letters. A records update checks '
+                              'each one before it goes to your Drafts folder. Some may be there already, so look in '
+                              'Drafts before you make another copy.</p><ul class="named">'
                               '<li><a href="/review?id=%s">Alpha pd</a>: 1 message from this office still to check.</li>'
                               '<li><a href="/review?id=%s">Beta so</a></li></ul>' % (first['id'], second['id']))
         self.assertEqual(banned_words(box), [])

@@ -212,7 +212,7 @@ class Home(unittest.TestCase):
         # so no records update used the approvals. Home read "Nothing needs your decision" with only the On hold list,
         # Approve "Nothing to approve", and no page named the two letters: it looked as if they had vanished.
         # Contract: each letter G approved here (approve, edit and approve, phone) that no records update has used is
-        # named by office with its link, under "Approved, not in Drafts yet", with the letter check's reason when it
+        # named by office with its link, under "Approved by you", with the letter check's reason when it
         # holds one; never counted as needing a decision or on hold. Nearest allowed results that stay out: a saved
         # edit or turn-down (still G's to decide), an approval that cannot be checked, a decided letter.
         model = self.model()
@@ -232,8 +232,9 @@ class Home(unittest.TestCase):
         page = home.render_home(model, "unused")
         self.assertIn("Nothing needs your decision", page)
         box = page.split('<section class="approved-waiting" role="status">')[1].split("</section>")[0]
-        self.assertTrue(box.startswith("<h2>Approved, not in Drafts yet</h2><p>You approved 2 letters. A records "
-                                       "update checks each one before it goes to your Drafts folder.</p>"), box[:200])
+        self.assertTrue(box.startswith("<h2>Approved by you</h2><p>You approved 2 letters. A records update checks "
+                                       "each one before it goes to your Drafts folder. Some may be there already, so "
+                                       "look in Drafts before you make another copy.</p>"), box[:200])
         self.assertEqual(re.findall(r'<li><a href="/review\?id=([0-9a-f]+)">([^<]*)</a>([^<]*)</li>', box),
                          [("d" * 64, "Alpha pd", ": 1 message from this office still to check."),
                           ("e" * 64, "Beta so", "")])
@@ -245,8 +246,8 @@ class Home(unittest.TestCase):
         # One approval: one letter, said once.
         model["queue"]["rows"] = [held, saved[1]]
         one = home.render_home(model, "unused")
-        self.assertIn("<p>You approved 1 letter. A records update checks it before it goes to your Drafts folder.</p>",
-                      one)
+        self.assertIn("<p>You approved 1 letter. A records update checks it before it goes to your Drafts folder. "
+                      "It may be there already, so look in Drafts before you make another copy.</p>", one)
         model["queue"]["rows"] = [held] + out
         self.assertNotIn("approved-waiting", home.render_home(model, "unused"))
 

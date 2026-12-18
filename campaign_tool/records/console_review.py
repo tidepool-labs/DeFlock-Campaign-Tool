@@ -471,11 +471,24 @@ def machine_reading(project, row, run_id, source, export):
 # Never promises what the next records update does: apply may defer a choice (an unreadable store, an older
 # revision) and leave it waiting with no reason, or turn it down later (AGE-3184 RETURN at d9e40b6d).
 SAVED_WAITING = "Your choice is saved but not used yet. A later records update may use it or turn it down."
+
+
+def approved_check(count):
+    """What happens to letters G approved here, for Home, Approve, Draft history and the letter page alike. Never says
+    whether one is in Drafts: the console serves the last copy of the records plus its own saved choices, so a records
+    update may already have used the approval and put the letter in Drafts (AGE-3184 RETURN at f1a9f9d9; receipt()
+    says the same for the letter just approved). G looks there before he makes another copy."""
+    if count == 1:
+        return ("A records update checks it before it goes to your Drafts folder. It may be there already, so look "
+                "in Drafts before you make another copy.")
+    return ("A records update checks each one before it goes to your Drafts folder. Some may be there already, so "
+            "look in Drafts before you make another copy.")
+
+
 # AGE-3184 live 12-18 08:1x: after G approved two letters, each page read "Not ready to approve yet. Your choice is
 # saved but not used yet. ..." (the letter check now held them), as if he still had to approve. An approval saved here
-# says so first; it still promises nothing: a not-used note replaces it when a records update turns it down.
-APPROVED_WAITING = ("You approved this letter. It is not in your Drafts folder yet: a records update checks it first "
-                    "and may still turn it down.")
+# says so first; it promises nothing either way: a not-used note replaces it when a records update turns it down.
+APPROVED_WAITING = "You approved this letter. " + approved_check(1)
 
 
 def saved_status(row, status):
