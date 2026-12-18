@@ -458,6 +458,29 @@ class HoldsView(Panel):
         self.assertIn("<h2>Nothing needs you</h2><p>12 documents on hold. The team is fixing them; 2 are tried again "
                       "on the next update.</p></section>", task)  # and no button
 
+    def test_each_next_step_is_said_once_with_the_documents_it_applies_to(self):
+        # AGE-3184 live census 12-17: one block of 27 documents said "The team checks it by hand. Tried 1 time." 27
+        # times; the page had a line per document, 371 in all, and its button said "See which one" over 142
+        # documents. Each next step (with its tries) is now said once per block, with the documents it applies to;
+        # a step G takes and one the team takes stay apart in either order, and every number stays the same.
+        def doc(route, attempts=0, code="PRESERVE_PENDING"):
+            return {"sha256_prefix": "0" * 12, "code": code, "detail_code": "x", "attempts": attempts, "route": route}
+        yours, team = doc("R5"), doc("R1")
+        block = console_holds._group("PRESERVE_PENDING", [yours, yours, yours, team, yours, team, yours], 28)
+        self.assertEqual(visible_text(block).split(), (
+            "Not saved to the archive yet · 7 Documents 28 to 30, 32 and 34 You decide whether it belongs in the "
+            "records. Documents 31 and 33 The team checks the copy saved from the email.").split())
+        first = console_holds._group("PRESERVE_PENDING", [team, yours], 1)  # the other order
+        self.assertIn("<li>Document 1<span>The team checks the copy saved from the email.</span></li>"
+                      "<li>Document 2<span>You decide whether it belongs in the records.</span></li>", first)
+        tries = console_holds._group("EXTRACT_ERROR", [doc(None, 1, "EXTRACT_ERROR"), doc(None, 3, "EXTRACT_ERROR"),
+                                                       doc(None, 1, "EXTRACT_ERROR")], 9)
+        self.assertEqual(visible_text(tries).split(), (
+            "Something went wrong while reading · 3 Documents 9 and 11 It is tried again on the next update. Tried 1 "
+            "time. Document 10 It failed 3 times. The team decides whether to try again. Tried 3 times.").split())
+        self.assertIn(">See which ones</a>", console_holds._task([yours, team, yours]))
+        self.assertIn(">See which one</a>", console_holds._task([yours, team]))
+
     def test_missing_invalid_or_empty_is_unavailable_never_none(self):
         self.make_export(RUN2)
         self.up()
