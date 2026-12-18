@@ -532,6 +532,37 @@ class Boards(unittest.TestCase):
                               "records", dated)
                 self.assertNotIn("estimated from", dated.split('<details class="tech">', 1)[0])
 
+    def test_a_request_dated_on_our_list_reads_as_sent(self):
+        # AGE-3184 census of main b39fa6f1 (12-18, throwaway copy, GET only): the Highway Patrol's page titled its
+        # request "Sent, date not known" beside "130 days past due", and the Agencies list said "Where it stands: Sent,
+        # date not known" over "Answer due Aug 10, 2026 (estimated from the request date on our list)". The count is
+        # made from that date, so "date not known" reads as a contradiction. Contract: a request with no send event
+        # whose clock starts at the request date on our list (basis submission_proxy) reads "Request sent", as one
+        # with a send event does; one whose clock starts at a recorded receipt keeps "Sent, date not known", in either
+        # order. Nearest allowed: with no due date and no past-due mark it is still "Not sent yet".
+        out = self.project / "run-outputs" / RUN
+        register = {"as_of": "2026-11-05", "requests": [
+            row("alpha-pd", "R-1", clock(state="past_due_reminder", due="2026-10-20", basis="submission_proxy")),
+            row("gamma-pd", "R-5", clock(state="past_due_reminder", due="2026-10-16"))]}
+        for order in (1, -1):
+            with self.subTest(order=order):
+                ordered = dict(register, requests=register["requests"][::order])
+                put(out / "outcomes/timeline.json", tl.build_timeline(ordered, {"items": []}, [], [], [], run_id=RUN))
+                model = self.model()
+                listed = cb.render_agency(model, "alpha-pd", today=TODAY)
+                self.assertIn('<summary>Request sent<span><strong class="overdue">16 days past due', listed)
+                self.assertNotIn("date not known", listed)
+                received = cb.render_agency(model, "gamma-pd", today=TODAY)
+                self.assertIn('<summary>Sent, date not known<span><strong class="overdue">', received)
+                rows = {r["agency_key"]: r for r in cb.board_rows(model, TODAY)}
+                self.assertIn("<dt>Where it stands</dt><dd>Request sent</dd>", cb._board_item(rows["alpha-pd"]))
+                self.assertIn("<dt>Where it stands</dt><dd>Sent, date not known</dd>",
+                              cb._board_item(rows["gamma-pd"]))
+                board = cb.render_board(model, TODAY)
+                self.assertEqual(board.count("Sent, date not known"), 1)
+        unsent = dict(rows["alpha-pd"], due=None, overdue=[])
+        self.assertIn("<dt>Where it stands</dt><dd>Not sent yet</dd>", cb._board_item(unsent))
+
     def test_two_passed_dates_share_one_past_due_line(self):
         # AGE-3184 (sibling of the "Which deadlines passed" fix): the agency page said "Past due. ... This is from our
         # records, not a legal finding." once per passed date. Fails if a request with two passed dates gets two such
