@@ -15,6 +15,9 @@ QUESTION = re.compile(r"^- \x60([a-z0-9-]+)/([a-z0-9-]+)\x60 ([^\n?]+\?)([^\n]*)
 LESSON = re.compile(r"^- \x60([a-z0-9-]+)@(INBOX:\d+)\x60 (.+)$", re.M)
 SUPERSEDED = re.compile(r"^- \[SUPERSEDED\] `([a-f0-9]{64}@r(?:0|[1-9]\d*))`(?: |$)", re.M)
 EXCEPTION = "[FIRST-CONTACT EXCEPTION] "
+# The operator's dated reason to ask a closed question again in a new request (the office closed the earlier file
+# and said more scope needs a new request). Never inferred from the letter.
+RENEWAL = "[NEW REQUEST] "
 WEEK = re.compile(r"\[FIRST-CONTACT WEEK (\d{4}-\d\d-\d\d)\] (.+)")
 COMMON = set("existing please supply provided provide copy produced responsive electronic dated date dates "
              "city police county department office search original period available maintained sufficient "
@@ -43,7 +46,7 @@ RECORD = re.compile(r"\b(?:records?|information|documents?|materials?|items?|dat
 
 def strategy(text):
     """Read questions, meeting comparisons and reply lessons from one private strategy page."""
-    questions, holds, lessons, exceptions, weeks = {}, {}, {}, {}, {}
+    questions, holds, lessons, exceptions, weeks, renewals = {}, {}, {}, {}, {}, {}
     for key, name, question, note in QUESTION.findall(text):
         active, paused = questions.setdefault(key, {}), holds.setdefault(key, {})
         ledger.require(name not in active and name not in paused)
@@ -54,6 +57,8 @@ def strategy(text):
         # The digest binds the private reason. Only a question ID and any permitted date leave the page.
         if target is active and note.strip().startswith(EXCEPTION) and _meaningful(note.strip()[len(EXCEPTION):]):
             exceptions.setdefault(key, []).append(name)
+        if target is active and note.strip().startswith(RENEWAL) and _meaningful(note.strip()[len(RENEWAL):]):
+            renewals.setdefault(key, []).append(name)
         week = WEEK.fullmatch(note.strip())
         if target is active and week and _meaningful(week[2]):
             weeks.setdefault(key, {})[name] = week[1]
@@ -68,7 +73,7 @@ def strategy(text):
     return {"sha256": ledger.digest(text), "questions": questions, "holds": holds,
             "claims": claims, "searched": searched, "vendors": camera_vendor.index(text),
             "lessons": lessons, "superseded": superseded, "exceptions": exceptions, "weeks": weeks,
-            "office_sha256": _office_digests(text)}
+            "renewals": renewals, "office_sha256": _office_digests(text)}
 
 
 def _office_digests(text):
@@ -316,7 +321,7 @@ def _period(start, end, scope):
     return start <= end and re.search(dates, scope, re.I)
 
 
-def _item(item, detail, agency, questions, text, scope, body):
+def _item(item, detail, agency, questions, text, scope, body, renewal=False):
     problems = []
     question = detail.get("question")
     if not isinstance(question, str) or question not in questions:
@@ -348,7 +353,9 @@ def _item(item, detail, agency, questions, text, scope, body):
         # and a reason. A prior ask still requires a cited follow-up.
         distinct = (excludes and _meaningful(detail.get("reason"))
                     and set(detail.get("answers", [])) == set(item["answers"]))
-        if item["prior"] or (item["answers"] and not distinct) or (item["held"] and not excludes):
+        # A renewal may overlap closed asks of the earlier request, with the drafter's reason for asking again.
+        prior = item["prior"] and not (renewal and _meaningful(detail.get("reason")))
+        if prior or (item["answers"] and not distinct) or (item["held"] and not excludes):
             problems.append("overlaps earlier evidence")
     elif verdict == "FOLLOW-UP":
         earlier = next((a for a in prior_asks(agency) if a["id"] == detail.get("prior")), None)
@@ -379,6 +386,11 @@ def screen(data, row, review, details):
     if not agency["messages"]:
         review["first_contact"] = first_contact(data, key, row, texts, details)
     closed = {a["id"] for a in agency["asks"] if a["status"] == "closed"}
+    # The operator marked these questions for a new request after the office closed the earlier one. Only a NEW
+    # item under a different request id whose every overlap is such a closed ask may ask again.
+    renewed = set(data["strategy"].get("renewals", {}).get(key, ()))
+    reopened = {a["id"] for a in agency["asks"] if a["status"] == "closed" and a["request"] != row["request_id"]}
+    renewals = set()
     body = row["body"]
     first = ledger.NUMBER.search(body)
     common = body[:first.start()] if first else ""
@@ -391,7 +403,11 @@ def screen(data, row, review, details):
         if re.search(r"\b(?:same|that) (?:period|interval|date range)\b", text, re.I):
             scope += "\n" + previous
         previous = text
-        item["problems"] = _item(item, detail, agency, questions, text, scope, body)
+        renewal = (detail.get("question") in renewed and detail.get("verdict") == "NEW"
+                   and bool(item["prior"]) and set(item["prior"]) <= reopened)
+        if renewal:
+            renewals.add(item["number"])
+        item["problems"] = _item(item, detail, agency, questions, text, scope, body, renewal)
         item["purpose"] = questions.get(detail.get("question"))
         if detail.get("question") in holds and detail["question"] not in item["paused"]:
             item["paused"].append(detail["question"])
@@ -402,7 +418,8 @@ def screen(data, row, review, details):
                 ledger.require(isinstance(detail[name], str) and len(detail[name]) <= 1200)
                 item["earlier" if name == "prior" else name] = detail[name]
     review["vendor"] = camera_vendor.problems(data, key, row["body"])
-    if row["status"] != "pending" or any(i["paused"] or closed.intersection(i["prior"]) for i in review["items"]):
+    if row["status"] != "pending" or any(i["paused"] or (closed.intersection(i["prior"]) and i["number"] not in renewals)
+                                         for i in review["items"]):
         return "HOLD"
     if (review.get("first_contact", {}).get("problems") or review["vendor"]
             or any(item["problems"] for item in review["items"])):
