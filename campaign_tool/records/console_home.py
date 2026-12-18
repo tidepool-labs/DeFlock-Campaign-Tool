@@ -511,7 +511,7 @@ def render_progress(model, today):
             expected = " Next: %s, %s." % (_when(row["next"][0], today), row["next"][1]) if row["next"] else ""
             # The office's name is the link to its page: "Full timeline" after every line said the same two words 20
             # times on Home (AGE-3184 census 12-16, a throwaway copy of the live data) and was the smallest thing to tap.
-            out.append('<p><a href="/agency?agency=%s"><strong>%s</strong></a>. %s.%s</p>' % (
+            out.append('<p class="named"><a href="/agency?agency=%s"><strong>%s</strong></a>. %s.%s</p>' % (
                 esc(urllib.parse.quote(row["key"], safe="")), esc(row["agency"]), esc(events), esc(expected)))
         if not rows:
             out.append('<p>No agency events recorded.</p>')

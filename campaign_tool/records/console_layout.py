@@ -55,7 +55,13 @@ button:disabled{background:var(--paper);color:var(--muted);cursor:not-allowed}
 .draft{border:1px solid var(--line);border-radius:.75rem;background:var(--card);padding:.75rem 1rem;margin:.75rem 0}
 :focus-visible{outline:3px solid var(--coral)}
 details>summary{cursor:pointer;font-weight:650}
-"""
+""" + (
+    # AGE-3184 colon-wrap census of main 12-18 (throwaway copy, GET only, 390 px): a line that starts with an office's
+    # name as its link ("<office>: waiting 9 hours.") put a long name in its own box, so the ":" or "." after it began
+    # the next line (Home 18 lines, What needs attention 16). On a .named line the name flows as words, the mark stays
+    # after it, and the padding keeps the name a 44 px tap target with the line's own height around it.
+    '.named>li,li.named,p.named{padding-block:.45rem}'
+    '.named>li>a:first-child,li.named>a:first-child,p.named>a:first-child{display:inline;margin:0;padding-block:.7rem}\n')
 # The console's one shell: every page gets this header and bar (layout.shell included). No fonts, scripts or remote icons.
 TASK_STYLE = """
 body>header{padding:.55rem 1rem}body>header::before{content:none}

@@ -403,7 +403,10 @@ _PACKET_EMPTY_TAG = re.compile(r'<path d="[^"<>]*"/>')  # the one self-closed el
 # Checked by hand: the task-shell and packet styles add no rule on main, section or pre that hides, clips, moves or
 # shrinks text; display:none is still only the tab menu's disclosure marker; the fixed phone tab bar keeps the body
 # padding that scrolls content clear of it, as on every task page.
-_PACKET_HEAD_SHA256 = "14765fd835860203f6a18b0bac8943843162744720ab9d11d64be418b229a49d"  # pragma: allowlist secret -- SHA-256 of the public source template, not a credential
+# AGE-3184 colon-wrap refresh: the shared stylesheet adds one rule for .named lines (a leading link is display:inline
+# with margin 0 and padding-block; the line gets padding-block). Checked by hand: it hides, clips, moves or shrinks no
+# text; display:none is still only the tab menu's disclosure marker; the packets page has no .named element.
+_PACKET_HEAD_SHA256 = "8943f354dd2f43a7fb819d812b1108ae4e2348bbb947b98a9d4e48ba5745a5fb"  # pragma: allowlist secret -- SHA-256 of the public source template, not a credential
 
 
 class _PacketPayload(HTMLParser):

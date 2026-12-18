@@ -26,6 +26,28 @@ class PhoneLayout(unittest.TestCase):
         self.assertIn(".tabs{position:fixed;inset:auto 0 0", css)  # the tabs stay at the bottom on phones
         self.assertIn("overflow-wrap:anywhere", layout.STYLE)  # a long id wraps instead of widening the page
 
+    def test_a_line_led_by_an_office_name_keeps_its_colon_after_the_name(self):
+        """AGE-3184 colon-wrap census of main 12-18 (throwaway copy, GET only, 390 px): every body link is its own
+        inline box, so a long office name filled the line and the ':' or '.' after it began the next line (Home 18
+        lines, What needs attention 16). A .named line lets the name flow as words with the mark after it; padding
+        keeps a 44 px tap target. Fails if the rule leaves the shared style, stops being inline, loses its padding, or a
+        list of office lines loses the class."""
+        from campaign_tool.records import console_oversight as co
+        rule = re.search(r"\.named>li>a:first-child,li\.named>a:first-child,p\.named>a:first-child\{([^}]*)\}",
+                         layout.STYLE)
+        self.assertIsNotNone(rule)
+        self.assertIn("display:inline;", rule.group(1))
+        self.assertIn("padding-block:.7rem", rule.group(1))  # about 45 px tall at the console's type size
+        self.assertIn("margin:0", rule.group(1))  # no phone gap between the name and its ':'
+        self.assertIn(layout.STYLE, layout.start("t"))  # every page has it, phone or desktop
+        line = '<a href="/approve?id=x">Paso Robles Police Department / City Clerk</a>: waiting 9 hours.'
+        self.assertIn('<ul class="lines named"><li>' + line + '</li></ul>',
+                      co._fold("Letters to approve", 1, [line], "None.", noun=("letter", "letters")))
+        grouped = co._step_once([("Review the draft", '<a href="/agency?agency=a">A</a>', "late"),
+                                 ("Review the draft", '<a href="/agency?agency=b">B</a>', "")])
+        self.assertEqual(grouped, ['Review the draft<ul class="lines named"><li><a href="/agency?agency=a">A</a>: late'
+                                   '</li><li><a href="/agency?agency=b">B</a></li></ul>'])
+
     def test_every_source_key_has_a_plain_name_and_every_code_a_sentence(self):
         for key in ("timeline", "queue", "received", "links", "proposals", "response", "textstate", "tiers", "aliases"):
             self.assertIn(key, layout.PLAIN)
