@@ -307,6 +307,9 @@ class Home(unittest.TestCase):
                     self.assertLess(spot, page.index('<details id="more">'))
                     # Live 390 px after b130bdda: the filed late email still read red. Nothing to do: a plain note.
                     self.assertEqual(para, '<p role="status"><strong>')
+                    # Go-live and Health call banner() without calm: the same late email there stays a warning.
+                    self.assertEqual(mail_coverage.banner(check).startswith('<p role="alert"'),
+                                     bool(check["late_intake"]))
                 elif check["state"] == "stop":
                     self.assertEqual(para, '<p role="alert" class="diag overdue"><strong>')
         clear = home.render_home(dict(model, health={"report": {"checks": [
