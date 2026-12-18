@@ -572,8 +572,8 @@ class Home(unittest.TestCase):
         page = home.render_home(model, "")
         section = re.search(r'<section id="to-send">.*?</section>', page, re.S)[0]
         self.assertEqual(visible_text(section).split(), (
-            "Check your Drafts folder We put 2 approved letters in your Drafts folder and have not seen them sent. "
-            "Send each one that is still there from your email. ALPHA-PD Beta pd").split())
+            "Check your Drafts folder 2 approved letters may still be in your Drafts folder. Send any that are "
+            "still there from your email. ALPHA-PD Beta pd").split())
         self.assertEqual(re.findall(r'href="([^"]+)"', section), ["/review?id=approved", "/review?id=second"])
         self.assertLess(page.index('id="to-send"'), page.index('id="decide"'))
         self.assertEqual(banned_words(section), [])
@@ -588,9 +588,11 @@ class Home(unittest.TestCase):
         self.assertNotIn("sent_from_mail", unseen[0])
         model["in_drafts"] = home.in_drafts_model(model, Source([], unseen))
         shown = visible_text(home.render_home(model, ""))
-        self.assertIn("We put 1 approved letter in your Drafts folder and have not seen it sent. If it is still there, "
-                      "send it from your email.", shown)
-        for claim in ("is in your Drafts", "are in your Drafts", "Drafts folder. Send", "Ready to send"):
+        self.assertIn("1 approved letter may still be in your Drafts folder. If it is, send it from your email.", shown)
+        # AGE-3184 live census 12-18 (1366 px and 390 px): the box read 22 words ("We put 1 approved letter in your
+        # Drafts folder and have not seen it sent. If it is still there, ...") above the letters to approve. Same
+        # facts, fewer words; still never a claim that it is in Drafts now.
+        for claim in ("is in your Drafts", "are in your Drafts", "Drafts folder. Send", "Ready to send", "We put"):
             self.assertNotIn(claim, shown)
         # Copies that cannot be read: say so, never "nothing to send".
         model["in_drafts"] = home.in_drafts_model(model, Source(error=md.MailDraftError("mail_drafts_invalid")))

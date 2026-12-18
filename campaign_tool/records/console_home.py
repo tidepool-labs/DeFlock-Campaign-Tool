@@ -693,11 +693,10 @@ def render_in_drafts(model, agency_names):
                                                                    esc(name or "Agency not identified")))
     # #2576 review: a letter G sent from his mail app shows here until the next mail check sees it (or never, if the
     # mail history cannot be read), so the words never say it is still in Drafts. The Drafts folder itself is the
-    # current check: a sent letter is no longer there.
-    head = ("We put 1 approved letter in your Drafts folder and have not seen it sent. If it is still there, send it "
-            "from your email." if len(rows) == 1 else
-            "We put %d approved letters in your Drafts folder and have not seen them sent. Send each one that is still "
-            "there from your email." % len(rows))
+    # current check: a sent letter is no longer there. AGE-3184 live census 12-18: same facts in fewer words.
+    head = ("1 approved letter may still be in your Drafts folder. If it is, send it from your email." if len(rows) == 1
+            else "%d approved letters may still be in your Drafts folder. Send any that are still there from your "
+            "email." % len(rows))
     return '<section id="to-send"><h2>Check your Drafts folder</h2><p>%s</p><ul class="waiting">%s</ul></section>' % (
         esc(head), "".join(items))
 
