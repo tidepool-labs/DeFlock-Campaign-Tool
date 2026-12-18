@@ -123,9 +123,9 @@ class AllFindings(AnalysisRoot):
                      "held for another reason (EVIDENCE_SOURCE_UNKNOWN): 1", "no hold: 1", "N5", "alpha-pd", "topic of N2",
                      "record 020202020202, page 3", "record unknown, page unknown", "unknown"):
             self.assertIn(want, text)
-        self.assertEqual(body.count("review required; not publishable"), 5)  # every row but the approved one
-        self.assertEqual(body.count("review complete; publication is a separate approval"), 1)
-        self.assertEqual(body.count('<a href="/findings/review">review it</a>'), 2)  # only N1 and N6 are what /findings/review lists
+        self.assertEqual(body.count("Cannot be published."), 5)  # every row but the approved one
+        self.assertEqual(body.count("Not published. Publishing it needs a separate OK from you."), 1)
+        self.assertEqual(body.count('<a href="/findings/review">Review it</a>'), 2)  # only N1 and N6 are what /findings/review lists
         # The page's one task: open the review page, counting exactly what that page lists (N1, N6), not every held row.
         self.assertEqual(re.findall(r'<section class="task"><h2>([^<]+)</h2><p>([^<]+)</p><a class="task-primary" href="([^"]+)">',
                                     body), [("Next for you", "2 findings wait for your review.", "/findings/review")])
@@ -201,10 +201,26 @@ class AllFindings(AnalysisRoot):
             body = get_findings(self.root)[1]
         self.assertIn('<section class="task"><h2>Nothing to review</h2><p>No finding waits for your review.</p></section>', body)
         self.assertNotIn('class="task-primary"', body)
-        self.assertNotIn("review it", body)
+        self.assertNotIn("Review it", body)
         self.assertIn("Records cited: record 0a0a0a0a0a0a, page 1 (cited 6 times)</p>", body)
         self.assertIn("Based on 1 page of records.", body)
         self.assertEqual(body.count("record 0a0a0a0a0a0a"), 1)
+
+    def test_each_row_says_what_happens_with_publishing_in_plain_sentences(self):
+        # AGE-3184 live census 12-18: the approved finding ended "review complete; publication is a separate approval",
+        # and rejected/on-hold rows said "review required; not publishable" though they need no review.
+        body = get_findings(self.root)[1]
+        rows = dict((m[1], m[0]) for m in re.finditer(r'<details><summary>.*?<p>Finding (N\d+) · .*?</section></details>', body))
+        self.assertEqual(sorted(rows), ["N1", "N2", "N3", "N4", "N5", "N6"])
+        plain = {fid: html.unescape(re.sub(r"<[^>]+>", " ", text.split('<details class="tech">', 1)[0])) for fid, text in rows.items()}
+        self.assertIn("Not published. Publishing it needs a separate OK from you.", plain["N2"])
+        for fid in ("N1", "N6"):  # what /findings/review lists: one link, a sentence of its own
+            self.assertIn('<p class="muted">Cannot be published. <a href="/findings/review">Review it</a></p>', rows[fid])
+        for fid in ("N3", "N4", "N5"):  # rejected, on hold, held earlier: nothing to review here
+            self.assertIn('<p class="muted">Cannot be published.</p>', rows[fid])
+        for fid, text in plain.items():
+            for old in ("publishable", "publication", "review required", "review complete", " · review it"):
+                self.assertNotIn(old, text, fid)
 
     def test_review_page_opens_one_undecided_finding_and_counts_only_those(self):
         # One decision at a time: the first finding without a saved decision is open; every other one is folded.
@@ -264,8 +280,8 @@ class AllFindings(AnalysisRoot):
                 rows = dict((m[1], m[0]) for m in re.finditer(
                     r'<details><summary>.*?<p>Finding (N\d+) · .*?</section></details>', body))
                 self.assertIn(page.DECIDED, rows[decided])
-                self.assertNotIn("review it", rows[decided])
-                self.assertIn('<a href="/findings/review">review it</a>', rows[waiting])
+                self.assertNotIn("Review it", rows[decided])
+                self.assertIn('<a href="/findings/review">Review it</a>', rows[waiting])
                 self.assertNotIn(page.DECIDED, rows[waiting])
         body = served(frozenset({key("alpha-pd", "N1"), key("beta-sheriff", "N6")}))
         self.assertEqual(re.findall(task, body), [("Nothing to review", "No finding waits for your review.")])
@@ -353,7 +369,7 @@ class RealConsole(FindingConsole):
         body = self.get("/findings")
         text = html.unescape(body)
         for want in (self.slug, "N1", self.frow()["claim"], "4 findings in every review state", "waiting for your review: 4",
-                     "record %s, page 2" % self.o.digest[:12], "review required; not publishable", 'href="/findings/review"'):
+                     "record %s, page 2" % self.o.digest[:12], "Cannot be published.", 'href="/findings/review"'):
             self.assertIn(want, text)
         self.assertEqual(banned_words(body), [])  # agency keys, topics, record ids and codes stay out of plain view
         self.assertIn('href="/findings"', self.get("/"))  # the registered navigation link
@@ -364,7 +380,7 @@ class RealConsole(FindingConsole):
         self.assertNotRegex(body, r"(?i)[0-9a-f]{64}")
         self.assertNotIn(str(self.ar), body)
         self.assertIn("1 finding waiting", review)  # the review page is as before
-        self.assertEqual(body.count('<a href="/findings/review">review it</a>'), 1)  # only N1 is on it; A1, O1, T1 are held earlier
+        self.assertEqual(body.count('<a href="/findings/review">Review it</a>'), 1)  # only N1 is on it; A1, O1, T1 are held earlier
 
     def test_after_a_real_approval_the_findings_page_no_longer_asks_for_it(self):
         # #2273 RETURN, end to end: the real POST journals N1's approval; until the next analysis tick applies it, the
@@ -376,7 +392,7 @@ class RealConsole(FindingConsole):
         body = self.get("/findings")
         self.assertIn('<section class="task"><h2>Nothing to review</h2><p>No finding waits for your review.</p></section>', body)
         self.assertNotIn('class="task-primary"', body)
-        self.assertNotIn('<a href="/findings/review">review it</a>', body)
+        self.assertNotIn('<a href="/findings/review">Review it</a>', body)
         self.assertEqual(body.count(page.DECIDED), 1)
 
 

@@ -4,7 +4,7 @@ Read-only companion of ``/findings/review`` (which lists only findings waiting f
 ``--analysis-root`` through ``console_findings.load_all``: nothing is locked, created, written, approved or rejected, and no
 journal entry is appended. Counts per review state and hold cover all readable findings; an optional state filter narrows
 only the displayed rows. The signing payload, the finding hash, reasons, quotes and any path are never shown. An approved
-finding is a completed human review, never clearance to publish; every other row says it is review required and not publishable.
+finding is a completed human review, never clearance to publish; every other row says it cannot be published.
 """
 import re
 import urllib.parse
@@ -15,9 +15,12 @@ from .outcomes.reading import esc
 PATHS = ("/findings",)
 NAV = ("Findings", 50)
 CLAIM_CHARS, MAX_FACTS = 200, 20
-NOT_PUBLISHABLE = "review required; not publishable"
-APPROVED_NOTICE = "review complete; publication is a separate approval"
-DECIDED = "your decision is saved and shows after the next update"
+# AGE-3184 live census 12-18: rows ended "review required; not publishable" (also under rejected and on-hold findings,
+# which need no review) and "review complete; publication is a separate approval". Plain sentences; the review state
+# itself is already the row's label, so the line says only what happens with publishing.
+NOT_PUBLISHABLE = "Cannot be published."
+APPROVED_NOTICE = "Not published. Publishing it needs a separate OK from you."
+DECIDED = "Your decision is saved and shows after the next update."
 NOT_CONFIGURED = "findings: not configured on this console"
 STATES = {"unreviewed": "waiting for your review", "approved": "approved by you",
           "rejected": "rejected by you", "deferred": "on hold: the review record could not be read"}
@@ -108,9 +111,9 @@ def _row(row, held=frozenset(), names=None):
     state = _state(row)
     notice = APPROVED_NOTICE if state == "approved" else NOT_PUBLISHABLE
     if cf.reviewable(row) and _decided(row, held):
-        notice = "%s · %s" % (esc(notice), esc(DECIDED))
+        notice = "%s %s" % (esc(notice), esc(DECIDED))
     elif cf.reviewable(row):
-        notice = '%s · <a href="/findings/review">review it</a>' % esc(notice)
+        notice = '%s <a href="/findings/review">Review it</a>' % esc(notice)
     else:
         notice = esc(notice)
     code, hold = _hold(row)

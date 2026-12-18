@@ -99,7 +99,7 @@ class FindingPage(FindingConsole):
         self.up_findings()
         row = self.frow()
         listing = self.get("/findings")
-        (review_target,) = re.findall(r'<a href="([^"]+)">review it</a>', listing)
+        (review_target,) = re.findall(r'<a href="([^"]+)">Review it</a>', listing)
         self.assertEqual(review_target, "/findings/review")
         page = self.get(review_target)
         text = html.unescape(page)
