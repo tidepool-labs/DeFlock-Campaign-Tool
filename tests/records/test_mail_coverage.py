@@ -175,7 +175,7 @@ class Owner(health.Base):
                 return report(now, clear and now == first)
 
             def pause_write(directory, name, data):
-                if data.get("cleared_at", data["last_seen"]) == first.isoformat():
+                if name != ph.RUN_MARK and data.get("cleared_at", data["last_seen"]) == first.isoformat():
                     paused.set()  # Hold the old decision after the file snapshot.
                     self.assertTrue(resume.wait(10))
                 put(directory, name, data)

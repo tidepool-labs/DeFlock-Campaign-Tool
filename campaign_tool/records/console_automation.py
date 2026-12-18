@@ -106,11 +106,11 @@ def alarms(path):
     count their markers separately without claiming they are unresolved health alarms.
     Only a complete scan can supply rows or a marker count.
     """
-    result = {"state": "unknown", "rows": [], "notify_markers": 0, "seen": []}
+    result = {"state": "unknown", "rows": [], "notify_markers": 0}
     if not path or Path(path).name != "run-report.json":
         return result
     directory = Path(path).parent / "alerts"
-    rows, notify_markers, seen = [], 0, []
+    rows, notify_markers = [], 0
     try:
         if not stat.S_ISDIR(directory.lstat().st_mode):
             return result
@@ -130,11 +130,9 @@ def alarms(path):
                 if entry.name != "health-%s-%s.json" % (data["check"], data["reason_code"]):
                     raise ValueError("mismatched_alert")
                 rows.append((data["check"], data["reason_code"], data["state"]))
-                if isinstance(data.get("last_seen"), str):
-                    seen.append((data["state"], data["last_seen"]))
     except (OSError, ValueError, TypeError):
         return result
-    return {"state": "read", "rows": sorted(rows), "notify_markers": notify_markers, "seen": seen}
+    return {"state": "read", "rows": sorted(rows), "notify_markers": notify_markers}
 
 
 def _systemd_time(value):
@@ -147,27 +145,29 @@ def _systemd_time(value):
     return datetime.strptime(found.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=zone)
 
 
-def _health_found(alarm, runner):
+def _health_found(alarm, runner, path):
     """Whether the system health check's "failed" last run only means it found problems (AGE-3184 live 12-17: "System
     health check failed last time." beside the warning it had found). pipeline-health exits 1 for a warning and 3 for
-    a stop, and systemd calls that a failure; but a crash also exits 1. So it counts only when that same run saved a
-    health alarm of that level: one whose last_seen falls between the run's start and end."""
-    props = jobs._show(runner, "records-health.service", ("LoadState", "Result", "ExecMainStatus",
+    a stop, and systemd calls that a failure; but a crash also exits 1. So it counts only with proof that this very
+    service run finished: the run mark pipeline-health writes last (after its alarms), naming the service's main
+    process, the same exit code and a time inside the run, and a saved alarm of that level to show."""
+    props = jobs._show(runner, "records-health.service", ("LoadState", "Result", "ExecMainStatus", "ExecMainPID",
                                                          "ExecMainStartTimestamp", "ExecMainExitTimestamp"))
     level = {"1": "warn", "3": "stop"}.get((props or {}).get("ExecMainStatus", ""))
-    if not props or props.get("Result") != "exit-code" or level is None or alarm["state"] != "read":
+    if not props or props.get("Result") != "exit-code" or level is None or alarm["state"] != "read" or not path:
+        return False
+    if not any(state == level for _check, _reason, state in alarm["rows"]):
         return False
     start, end = _systemd_time(props.get("ExecMainStartTimestamp")), _systemd_time(props.get("ExecMainExitTimestamp"))
-    if start is None or end is None:
+    try:
+        mark = _read(Path(path).parent / pipeline_health.RUN_MARK)
+        when = datetime.fromisoformat(str(mark.get("now")).replace("Z", "+00:00"))
+    except (OSError, ValueError):
         return False
-    for state, stamp in alarm["seen"]:
-        try:
-            when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-        except ValueError:
-            continue
-        if state == level and when.tzinfo is not None and start <= when < end + timedelta(seconds=1):
-            return True
-    return False
+    return (mark.get("schema") == pipeline_health.RUN_MARK_SCHEMA and type(mark.get("pid")) is int
+            and str(mark["pid"]) == props.get("ExecMainPID") and type(mark.get("exit_code")) is int
+            and str(mark["exit_code"]) == props["ExecMainStatus"] and start is not None and end is not None
+            and when.tzinfo is not None and start <= when < end + timedelta(seconds=1))
 
 
 def _service(unit, runner):
@@ -206,15 +206,16 @@ def load(path=None, *, units=None, runner=jobs.system_runner, now=None):
             row.update(state="unknown", detail="last service succeeded but the trigger is not active")
     current = report(path, now)
     alarm = alarms(path)
-    settle_health(timers, alarm, runner)
+    settle_health(timers, alarm, runner, path)
     return {"now": now.isoformat(), "report": current, "archived": _archived(path, current["data"], now),
             "alarms": alarm, "timers": timers, "services": [_service(unit, runner) for unit in SERVICES]}
 
 
-def settle_health(timers, alarm, runner):
-    """A "failed" System health check whose own run saved the warning (or stop) it exited for reads "found"."""
+def settle_health(timers, alarm, runner, path):
+    """A "failed" System health check that provably finished and saved the warning (or stop) it exited for reads
+    "found"."""
     for row in timers:
-        if row["unit"] == "records-health.timer" and row["state"] == "failed" and _health_found(alarm, runner):
+        if row["unit"] == "records-health.timer" and row["state"] == "failed" and _health_found(alarm, runner, path):
             row.update(state="found", detail="the check ran; its exit code reports the health alarms it saved")
 
 

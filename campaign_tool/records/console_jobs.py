@@ -262,7 +262,7 @@ def render(units, runner=system_runner, github=None, run_report_path=None):
     rows = [inspect(unit, runner) for unit in units]
     if run_report_path:  # the same health alarms /automation reads (imported here: that module imports this one)
         from . import console_automation
-        console_automation.settle_health(rows, console_automation.alarms(run_report_path), runner)
+        console_automation.settle_health(rows, console_automation.alarms(run_report_path), runner, run_report_path)
     github = github or {"state": "not_configured", "rows": [], "reason": "not configured"}
     # AGE-3184 live census 12-15: six of the eight lines that needed a look read "... · Not set up", one line each.
     # Two or more jobs that are not set up share one line and count as one thing to look at; one keeps its own line.

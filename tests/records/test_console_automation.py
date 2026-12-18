@@ -111,7 +111,7 @@ class Automation(unittest.TestCase):
         before = {p.name: p.read_bytes() for p in alerts.iterdir()}
         model = self.model()
         self.assertEqual(model["alarms"], {"state": "read", "rows": [("last_run", "no_recent_run", "warn")],
-                                           "notify_markers": 1, "seen": []})  # no last_seen saved: none kept
+                                           "notify_markers": 1})
         page = ca.render(model)
         self.assertIn("Saved health alarms: 1.", page)
         self.assertIn("<td>last_run</td><td>no_recent_run (warn)</td>", page)
@@ -137,7 +137,7 @@ class Automation(unittest.TestCase):
         self.assertEqual([label for label in ("last_run", "no_recent_run", "Notify failure markers",
                                               "No update has finished", "summary message could not be sent")
                           if label in page], [], "refused scan rendered partial alarm evidence")
-        self.assertEqual(model["alarms"], {"state": "unknown", "rows": [], "notify_markers": 0, "seen": []})
+        self.assertEqual(model["alarms"], {"state": "unknown", "rows": [], "notify_markers": 0})
 
     def test_alarm_missing_invalid_symlink_and_cap_never_zero(self):
         self.assertEqual(self.model()["alarms"]["state"], "unknown")
@@ -386,14 +386,19 @@ class Automation(unittest.TestCase):
         alerts = self.root / "alerts"
         alerts.mkdir()
 
-        def page(status="1", seen="2026-11-04T22:00:02.500000+00:00", level="warn", zone="PST", hour="14"):
+        def page(status="1", seen="2026-11-04T22:00:02.500000+00:00", level="warn", zone="PST", hour="14", mark=()):
             for old in alerts.iterdir():
                 old.unlink()
+            (self.root / ca.pipeline_health.RUN_MARK).unlink(missing_ok=True)
             (alerts / ("health-agency_mail-mail_%s.json" % level)).write_text(json.dumps({
                 "schema": ca.pipeline_health.ALERT_SCHEMA, "check": "agency_mail", "reason_code": "mail_" + level,
                 "state": level, "first_seen": seen, "last_seen": seen, "count": 3}))
+            if mark is not None:  # the run mark pipeline-health writes last, after its alarms and status line
+                (self.root / ca.pipeline_health.RUN_MARK).write_text(json.dumps(dict({
+                    "schema": ca.pipeline_health.RUN_MARK_SCHEMA, "pid": 4242, "now": seen,
+                    "exit_code": int(status)}, **dict(mark))))
             runner = fake({"records-health.timer": timer(), "records-health.service": service(
-                Result="exit-code", ExecMainStatus=status, ActiveState="failed",
+                Result="exit-code", ExecMainStatus=status, ActiveState="failed", ExecMainPID="4242",
                 ExecMainStartTimestamp="Wed 2026-11-04 %s:00:01 %s" % (hour, zone),
                 ExecMainExitTimestamp="Wed 2026-11-04 %s:00:02 %s" % (hour, zone))})
             model = ca.load(self.path, units=["records-health.timer"], runner=runner, now=NOW)
@@ -413,8 +418,12 @@ class Automation(unittest.TestCase):
             self.assertIn("ran; found problems (see the saved health alarms)", html)
             self.assertEqual(banned_words(html), [])
         # Nearest cases that must still read failed: a crash after an older run's warning, exit 2 (could not tell),
-        # a stop alarm when the run exited for a warning, and a zone the page does not read.
-        for args in ({"seen": "2026-11-04T21:00:02+00:00"}, {"status": "2"}, {"level": "stop"}, {"zone": "EST"}):
+        # a stop alarm when the run exited for a warning, and a zone the page does not read. RETURN bee5f02b: a crash
+        # after this run saved its warning (no run mark), a mark from another process (a by-hand check), a mark
+        # with another exit code or schema, and a mark from outside the run.
+        for args in ({"seen": "2026-11-04T21:00:02+00:00"}, {"status": "2"}, {"level": "stop"}, {"zone": "EST"},
+                     {"mark": None}, {"mark": {"pid": 999}}, {"mark": {"pid": "4242"}}, {"mark": {"exit_code": 3}},
+                     {"mark": {"schema": "other"}}, {"mark": {"now": "2026-11-04T21:00:02+00:00"}}):
             html, shown = page(**args)
             self.assertIn("System health check failed last time.", shown, args)
             jobs = shown.split(" JOBS ", 1)[1]

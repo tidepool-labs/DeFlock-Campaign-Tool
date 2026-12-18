@@ -29,6 +29,9 @@ from . import arrival, run_report, schedule, schedule_snapshot
 
 SCHEMA = "records-health-v1"
 ALERT_SCHEMA = "records-health-alert-v1"
+# Written last by a --record-alerts run (after its alarms and status line): proof that this process finished and which
+# exit code it returned, so a reader can tell "found a warning" (exit 1) from a crash (also exit 1). AGE-3184.
+RUN_MARK, RUN_MARK_SCHEMA = "health-last-run.json", "records-health-run-v1"
 LIMITS = {"arrival_max_minutes": 30, "mail_poll_warn_hours": 6, "mail_poll_stop_hours": 24, "run_max_hours": 26,
           "failure_streak": 3, "report_window": 20, "analysis_max_minutes": 60, "export_grace_minutes": 15,
           "disk_warn_gib": 100, "disk_stop_gib": 30, "outputs_streak": 3}
@@ -815,6 +818,12 @@ def main(argv=None):
               file=sys.stderr)
         return 2
     print(json.dumps(report, sort_keys=True) if args.json else status_line(report))
+    if args.record_alerts:
+        try:
+            _put(alerts.parent, RUN_MARK, {"schema": RUN_MARK_SCHEMA, "pid": os.getpid(), "now": report["now"],
+                                           "exit_code": report["exit_code"]})
+        except OSError:
+            pass  # no proof of completion: readers keep treating a non-zero exit as a failure
     return report["exit_code"]
 
 
