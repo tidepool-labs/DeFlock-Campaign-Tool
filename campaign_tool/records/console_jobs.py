@@ -43,7 +43,8 @@ DEFAULT_WORKFLOWS = ("check", "camera-source-review", "production")
 REPO_SLUG = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 MAX_TOKEN = 4096
 SHOWN = {"ok": "ok", "failed": "FAILED", "skipped": "SKIPPED (not a pass)", "disabled": "DISABLED",
-         "never": "installed, never run", "not_installed": "NOT INSTALLED", "unknown": "UNKNOWN (not a pass)"}
+         "never": "installed, never run", "not_installed": "NOT INSTALLED", "unknown": "UNKNOWN (not a pass)",
+         "running": "RUNNING NOW (not a pass)"}
 # Plain words (AGE-3184), shared with /automation: a plain name per unit, a state in words, a time as G reads it.
 NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update job",
          "records-arrival.path": "New mail trigger", "records-analysis.timer": "Document analysis",
@@ -58,7 +59,7 @@ NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update
          "deflock-console-health.timer": "Online console health check"}
 JOB_STATE = {"ok": "Worked last time", "failed": "Failed last time", "skipped": "Skipped last time",
              "disabled": "Turned off", "never": "Has not run yet", "not_installed": "Not set up",
-             "unknown": "Not confirmed"}
+             "unknown": "Not confirmed", "running": "Running now"}
 SYSTEMD_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})")
 PURPOSE = "Each job that runs on its own, and how it went last time. Nothing here starts or stops a job."
 STYLE = """
@@ -146,6 +147,12 @@ def inspect(unit, runner=system_runner):
         return dict(row, state="skipped", detail="exit 73: a held lock skipped the slot")
     if "failed" in (props.get("ActiveState"), svc.get("ActiveState")) or result not in ("", "success"):
         return dict(row, state="failed", detail="last run failed (result %s, exit %s)" % (result[:40] or "unknown", status[:10] or "unknown"))
+    # AGE-3184 live 12-17 14:24: while an update ran, systemd had cleared its finish time, so the job read "Has not
+    # run yet" (and Automation listed it as a problem). A started one-shot job reads "activating" until it ends.
+    if svc.get("ActiveState") == "activating":
+        if props.get("ActiveState") != "active":  # started by hand while its timer is stopped: not a working schedule
+            return dict(row, detail="running now, but the timer is not active, so it will not start on its own")
+        return dict(row, state="running", detail="running now; it has not finished yet")
     if "ExecMainExitTimestamp" not in svc:
         return dict(row, detail="no completed-execution evidence reported")
     if _stamp(svc["ExecMainExitTimestamp"]) == "never":
@@ -262,24 +269,29 @@ def render(units, runner=system_runner, github=None):
     github = github or {"state": "not_configured", "rows": [], "reason": "not configured"}
     # AGE-3184 live census 12-15: six of the eight lines that needed a look read "... · Not set up", one line each.
     # Two or more jobs that are not set up share one line and count as one thing to look at; one keeps its own line.
+    # A job running now under an active timer is not a thing to look at (12-17), and it is never shown as passed.
+    settled = ("ok", "running")
     missing = [row for row in rows if row["state"] == "not_installed"]
     grouped = len(missing) > 1
-    problems = sum(row["state"] != "ok" for row in rows) - (len(missing) - 1 if grouped else 0) + (
+    problems = sum(row["state"] not in settled for row in rows) - (len(missing) - 1 if grouped else 0) + (
         sum(row["state"] != "ok" for row in github["rows"]) if github["state"] == "ok" else github["state"] != "not_configured")
+    running = sum(row["state"] == "running" for row in rows)
     if not units:
         title = "The job list could not be found"
+    elif not problems and running:  # RETURN 3acd3f6d: a running job has not finished, so it never reads as worked
+        title = "Nothing needs you. %s running now." % ("One job is" if running == 1 else "%d jobs are" % running)
     elif not problems:
         title = "Every job worked last time"
     else:
         title = "%d thing%s need%s a look" % (problems, "" if problems == 1 else "s", "s" if problems == 1 else "")
     body = ["<h1>Jobs</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE),
             '<section class="task"><h2>%s</h2>%s</section>' % (esc(title), "<p>Jobs that need a look are listed first.</p>"
-                                                                if any(row["state"] != "ok" for row in rows) else "")]
+                                                                if any(row["state"] not in settled for row in rows) else "")]
     if units:
-        ordered = sorted(rows, key=lambda row: (row["state"] == "ok", name(row["unit"])))  # problems first
+        ordered = sorted(rows, key=lambda row: (row["state"] in settled, name(row["unit"])))  # problems first
         lines = [job_line(row) for row in ordered if not (grouped and row["state"] == "not_installed")]
         if grouped:  # after the other problems, before the jobs that worked
-            lines.insert(sum(row["state"] not in ("ok", "not_installed") for row in rows),
+            lines.insert(sum(row["state"] not in settled + ("not_installed",) for row in rows),
                          "<li><strong>Not set up</strong> · %s</li>" % esc(listed(sorted(name(r["unit"]) for r in missing))))
         body.append('<ul class="jobs">%s</ul>' % "".join(lines))
     body.append("<h2>Website and code checks</h2>")
