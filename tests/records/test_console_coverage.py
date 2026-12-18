@@ -81,14 +81,14 @@ class CoveragePage(unittest.TestCase):
         self.assertEqual(visible_text(html[html.index("<main"):]).strip(), (
             "Coverage How many records the system has added, and how many are held back or still waiting. "
             "Last update: Nov 1, 5:59 AM Worked, with a warning in adding new records. See what happened "
-            "Records added in all 4 Up 1 since the update before. Added in this update 4 Up 1 since the update before. "
+            "Records added so far 4 Up 1 since the update before. Added in this update 4 Up 1 since the update before. "
             "Held back with a known problem 1 Same as the update before. Waiting for text recognition 2 Up 2 since the "
             "update before. Waiting at records portals 5 Same as the update before."))
         for f in self.reports.glob("run_*"):
             f.unlink()
         shown = visible_text(self.show(cover(3, out=1), cover(4, out=2, kind="fail", stub=True)))
         self.assertIn("This update used a test stand-in, so these counts are not real.", shown)
-        self.assertIn("Records added in all not known Added in this update not known Held back with a known problem not "
+        self.assertIn("Records added so far not known Added in this update not known Held back with a known problem not "
                       "known Waiting for text recognition 0 Waiting at records portals 0", shown)
         self.assertNotIn("the update before", shown)  # no change across a test stand-in
         for f in self.reports.glob("run_*"):
