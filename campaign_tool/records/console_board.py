@@ -518,9 +518,13 @@ def _unsent(row):
 
 
 def _stage_words(row):
-    """Where the request stands, in words. "Not sent yet" only when nothing says it went out (see _unsent)."""
+    """Where the request stands, in words. "Not sent yet" only when nothing says it went out (see _unsent). A sent
+    request whose clock starts at the request date on our list (basis submission_proxy) reads "Request sent": its
+    days past due and answer date are counted from that date (AGE-3184 census of main b39fa6f1: "Sent, date not
+    known" beside "130 days past due"). Reads a board row ("basis") or an agency view ("clocks")."""
     if row.get("stage") == "not_started" and not _unsent(row):
-        return "Sent, date not known"
+        basis = row.get("basis") or (row.get("clocks") or {}).get("basis")
+        return STAGE_WORDS["sent"] if basis == "submission_proxy" else "Sent, date not known"
     return STAGE_WORDS.get(row.get("stage"), "Not known")
 
 
