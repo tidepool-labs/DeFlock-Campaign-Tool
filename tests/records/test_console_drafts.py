@@ -100,6 +100,10 @@ def requests(page):
     return [unescape(r) for r in re.findall(r"<li>[^<]*: request ([^<]*), version \d+</li>", page)]
 
 
+ONE = ("A records update checks it before it goes to your Drafts folder. It may be there already, so look in Drafts "
+       "before you make another copy.")
+
+
 class DraftHistory(unittest.TestCase):
     def test_shared_request_keeps_recipient_after_approval_without_rewriting_the_filing(self):
         envelope = {"to": "works@example.test"}
@@ -254,11 +258,14 @@ class DraftHistory(unittest.TestCase):
              "<h2>2 letters not decided yet</h2><p>1 is ready for you. 1 is on hold. Open each one to read it and "
              "decide.</p>"),
             (make(3, letter["kind"]) + saved, set(), 3,
-             "<h2>4 letters not decided yet</h2><p>3 are on hold. None is ready to approve yet. Open one to see "
-             "why.</p>"),
+             "<h2>3 letters on hold</h2><p>None is ready to approve yet. Open one to see why. You approved 1 more. "
+             "%s</p>" % ONE),
             (make(3, letter["kind"]) + saved, {"%064x" % 900}, 2,
-             "<h2>4 letters not decided yet</h2><p>1 is ready for you. 2 are on hold. Open each one to read it and "
-             "decide.</p>"),
+             "<h2>3 letters not decided yet</h2><p>1 is ready for you. 2 are on hold. Open each one to read it and "
+             "decide. You approved 1 more. %s</p>" % ONE),
+            # AGE-3184 live 12-18 08:1x: a letter G approved here is not undecided; alone it heads the box.
+            (saved + make(2, link, base=950), set(), 0,
+             "<h2>1 letter you approved</h2><p>%s Also 2 messages to match to a request.</p>" % ONE),
         )
         for rows, ready, held, box in cases:
             with self.subTest(box=box[:40], ready=len(ready)), mock.patch.object(
@@ -266,10 +273,15 @@ class DraftHistory(unittest.TestCase):
                 page = get(Source(rows))[1]
                 self.assertIn('<section class="task">%s<a class="task-primary" href="/drafts?state=pending">' % box, page)
                 self.assertEqual(banned_words(page), [])
+                # The approved letter's own line says so, never "Not decided" (live 12-18 08:1x).
+                self.assertEqual(page.count(">%s<" % drafts.SAVED_WORDS), int(saved[0] in rows))
                 # Home's held list reads the same queue state: its count is this box's on-hold count.
                 state = console_oversight._load_queue("unused", Source(rows))
                 approvals = [r for r in rows if console_page_approve._awaiting(r) and r["id"] in state["ready_mail"]]
                 note = console_page_approve.held_note(rows, approvals, state["held_mail"])
+                if not held:
+                    self.assertEqual(note, "")
+                    continue
                 self.assertEqual(re.search(r"(\d+) drafts?\b", note).group(1), str(held))
 
     def test_the_box_says_which_letters_on_hold_need_nothing_as_home_does(self):
@@ -302,8 +314,10 @@ class DraftHistory(unittest.TestCase):
             (make(2), set(), ids(900, 901), 2,
              "<h2>2 letters on hold</h2><p>Later letters replaced both, so there is nothing to do.</p>"),
             (make(3) + saved, set(), ids(902), 3,
-             "<h2>4 letters not decided yet</h2><p>3 are on hold. Later letters replaced 1 of them, so there is "
-             "nothing to do with that one. None is ready to approve yet. Open one to see why.</p>"),
+             "<h2>3 letters on hold</h2><p>Later letters replaced 1 of them, so there is nothing to do with that one. "
+             "None is ready to approve yet. Open one to see why. You approved 1 more. A records update checks it "
+             "before it goes to your Drafts folder. It may be there already, so look in Drafts before you make "
+             "another copy.</p>"),
         )
         for rows, ready, gone, held, box in cases:
             for order in (1, -1):

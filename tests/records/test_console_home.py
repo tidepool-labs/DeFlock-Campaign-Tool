@@ -207,6 +207,50 @@ class Home(unittest.TestCase):
         self.assertIn("<p>%d draft%s on hold:</p>" % (len(letters) - 1, " is" if len(letters) == 2 else "s are"),
                       section)
 
+    def test_letters_approved_here_are_named_until_a_records_update_uses_them(self):
+        # AGE-3184 live 12-18 08:1x: G approved Santa Maria and Paso Robles at 08:10; the letter check then held both,
+        # so no records update used the approvals. Home read "Nothing needs your decision" with only the On hold list,
+        # Approve "Nothing to approve", and no page named the two letters: it looked as if they had vanished.
+        # Contract: each letter G approved here (approve, edit and approve, phone) that no records update has used is
+        # named by office with its link, under "Approved by you", with the letter check's reason when it
+        # holds one; never counted as needing a decision or on hold. Nearest allowed results that stay out: a saved
+        # edit or turn-down (still G's to decide), an approval that cannot be checked, a decided letter.
+        model = self.model()
+        letters = [r for r in model["queue"]["rows"] if r["kind"] in ("first-request", "reply-extension")][:2]
+        held = letters[0]
+        base = dict(held, status="pending")
+        saved = [dict(base, id="d" * 64, agency_id="alpha-pd", pending_apply="pending apply: edit_click_approve"),
+                 dict(base, id="e" * 64, agency_id="beta-so", pending_apply="pending apply: phone_approve")]
+        out = [dict(base, id="f" * 64, pending_apply="pending apply: edit"),
+               dict(base, id="1" * 64, pending_apply="pending apply: approve", approval_unverified="untrusted"),
+               dict(base, id="2" * 64, status="approved", pending_apply="pending apply: approve")]
+        model["queue"]["rows"], model["public"]["lines"], model["packets"]["rows"] = [held] + saved + out, [], []
+        model["ready_mail"] = set()
+        model["queue"]["held_mail"] = {held["id"]: "Some files still need to be checked.",
+                                       out[0]["id"]: "Some files still need to be checked.",
+                                       saved[0]["id"]: "1 message from this office still to check."}
+        page = home.render_home(model, "unused")
+        self.assertIn("Nothing needs your decision", page)
+        box = page.split('<section class="approved-waiting" role="status">')[1].split("</section>")[0]
+        self.assertTrue(box.startswith("<h2>Approved by you</h2><p>You approved 2 letters. A records update checks "
+                                       "each one before it goes to your Drafts folder. Some may be there already, so "
+                                       "look in Drafts before you make another copy.</p>"), box[:200])
+        self.assertEqual(re.findall(r'<li><a href="/review\?id=([0-9a-f]+)">([^<]*)</a>([^<]*)</li>', box),
+                         [("d" * 64, "Alpha pd", ": 1 message from this office still to check."),
+                          ("e" * 64, "Beta so", "")])
+        on_hold = page.split('class="held-letters"')[1].split("</section>")[0]
+        self.assertNotIn("d" * 64, on_hold)
+        self.assertIn("2 drafts", on_hold)  # the held letter and the saved edit, as before
+        self.assertLess(page.index('class="approved-waiting"'), page.index('<section id="decide">'))
+        self.assertEqual(banned_words(box), [])
+        # One approval: one letter, said once.
+        model["queue"]["rows"] = [held, saved[1]]
+        one = home.render_home(model, "unused")
+        self.assertIn("<p>You approved 1 letter. A records update checks it before it goes to your Drafts folder. "
+                      "It may be there already, so look in Drafts before you make another copy.</p>", one)
+        model["queue"]["rows"] = [held] + out
+        self.assertNotIn("approved-waiting", home.render_home(model, "unused"))
+
     def test_routine_matches_stay_out_of_home_without_hiding_human_work(self):
         # Legacy evidence is not a reviewed escalation, even when the match names a request.
         tie = aq.add_draft(self.project, item_id='a' * 64, kind='message_link', agency_id='alpha-pd', request_id='R-1',

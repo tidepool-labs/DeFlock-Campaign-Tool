@@ -473,16 +473,38 @@ def machine_reading(project, row, run_id, source, export):
 SAVED_WAITING = "Your choice is saved but not used yet. A later records update may use it or turn it down."
 
 
+def approved_check(count):
+    """What happens to letters G approved here, for Home, Approve, Draft history and the letter page alike. Never says
+    whether one is in Drafts: the console serves the last copy of the records plus its own saved choices, so a records
+    update may already have used the approval and put the letter in Drafts (AGE-3184 RETURN at f1a9f9d9; receipt()
+    says the same for the letter just approved). G looks there before he makes another copy."""
+    if count == 1:
+        return ("A records update checks it before it goes to your Drafts folder. It may be there already, so look "
+                "in Drafts before you make another copy.")
+    return ("A records update checks each one before it goes to your Drafts folder. Some may be there already, so "
+            "look in Drafts before you make another copy.")
+
+
+# AGE-3184 live 12-18 08:1x: after G approved two letters, each page read "Not ready to approve yet. Your choice is
+# saved but not used yet. ..." (the letter check now held them), as if he still had to approve. An approval saved here
+# says so first; it promises nothing either way: a not-used note replaces it when a records update turns it down.
+APPROVED_WAITING = "You approved this letter. " + approved_check(1)
+
+
 def saved_status(row, status):
     """The status line (escaped HTML) with a choice saved on this console but not used yet, in words. The draft's own
     status always stays first: a saved choice can still be deferred or refused (a stale revision), so it is never
     promised to take effect. The saved note itself (\"pending apply: edit\", \"not applied: <reason>\") is kept in
-    Technical details (saved_tech)."""
+    Technical details (saved_tech). A saved approval of a letter is the exception: the letter's own status (\"Not
+    ready to approve yet\", \"Read the letter, then approve it below\") would ask G for a decision he has made."""
     note = str(row.get("pending_apply") or "")
     if not note:
         return status
     if note.startswith("not applied"):
         return status + esc(" " + console_layout.not_used(note))
+    from .console_page_approve import _saved  # lazy: Home builds the nav at import
+    if _saved(row):
+        return esc(APPROVED_WAITING)
     return status + esc(" " + SAVED_WAITING)
 
 

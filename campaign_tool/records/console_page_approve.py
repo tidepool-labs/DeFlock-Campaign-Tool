@@ -90,6 +90,36 @@ def held_note(rows, approvals, held=None, offices=None, *, titled=False):
         head, ''.join(items))
 
 
+SAVED_HEAD = 'Approved by you'  # Draft history labels each such letter the same way (console_page_drafts.SAVED_WORDS)
+
+
+def _saved(row):
+    """A letter G approved on this console that the served copy of the records does not show as used yet (it is not on
+    Approve any more). A records update may already have used it: the copy can be older (console_journal.overlay)."""
+    return (row['kind'] in MAIL_KINDS and row['status'] == 'pending' and not row.get('approval_unverified')
+            and row.get('pending_apply') in RECORDED)
+
+
+def saved_note(rows, held=None, offices=None, skip=None):
+    """Letters G approved here that the served copy does not show as used, each by office with a link, and the letter
+    check's reason when it holds one (mail_context's held_mail). AGE-3184 live 12-18 08:1x: G approved Santa Maria
+    and Paso Robles at 08:10; then Home said "Nothing needs your decision", Approve said "Nothing to approve" and no
+    page named the two letters, so it looked as if they had vanished. The words never say whether a letter is in
+    Drafts or when it gets there (console_review.approved_check). skip: the letter the page already names."""
+    saved = [r for r in rows if _saved(r) and r['id'] != skip]
+    if not saved:
+        return ''
+    items = []
+    for r in saved:
+        name = (offices or {}).get(r['id'], (None, None))[1] or console_layout.words(r['agency_id'])
+        why = (held or {}).get(r['id'])
+        items.append('<li><a href="/review?id=%s">%s</a>%s</li>' % (esc(r['id']), esc(name), esc(': ' + why) if why else ''))
+    head = 'You approved %s. %s' % ('1 letter' if len(saved) == 1 else '%d letters' % len(saved),
+                                    console_review.approved_check(len(saved)))
+    return ('<section class="approved-waiting" role="status"><h2>%s</h2><p>%s</p>'
+            '<ul class="named">%s</ul></section>' % (esc(SAVED_HEAD), esc(head), ''.join(items)))
+
+
 def pending(rows, model, today):
     """Exact agency/request match; unknown deadlines do not outrank known overdue ones."""
     # Home's oversight module renders navigation at import time. Wait until
@@ -198,6 +228,8 @@ def serve(handler):
                     'approved</a></p>' % (esc(receipt(source, rows[ident], office)), esc(ident)))
         queue = pending(rows.values(), model, datetime.now(ZoneInfo('America/Los_Angeles')).date())
         blocked = held_note(rows.values(), queue, model.get('held_mail'), model.get('mail_offices'))
+        saved = saved_note(rows.values(), model.get('held_mail'), model.get('mail_offices'),
+                           ident if field == 'done' else None)  # only when nothing waits: one letter at a time
         ids = [row['id'] for row in queue]
         if field == 'id' and ident not in ids:
             return handler._fail(404) or True
@@ -206,7 +238,8 @@ def serve(handler):
             # hold:", so G had to work out from the list that there was nothing to approve. The answer comes first.
             body = ('<section class="task"><h2>Nothing to approve</h2>%s</section>' % blocked if blocked else
                     '<p>All caught up. No letters wait for your approval.</p>')
-            handler._send(200, console_layout.shell('Approve', '<h1>Approve</h1>' + note + body, active='Approve'))
+            handler._send(200, console_layout.shell('Approve', '<h1>Approve</h1>' + note + body + saved,
+                                                    active='Approve'))
             return True
         index = ids.index(ident) if field == 'id' else 0
         row = queue[index]
