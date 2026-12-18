@@ -383,8 +383,9 @@ def build_register(data, tracker=(), *, as_of, gaps=(), holiday=("absent", froze
                 if not (_day(row[field]) and _day(row[field]) == _day(value)):
                     row["issues"].append("source_conflict:" + field)
                     if field == "status" and key in reopened:
-                        row[field] = reopened.pop(key)  # tracker rows disagree: the ledger status stands
-            else:
+                        row[field] = reopened[key]  # tracker rows disagree: the ledger status stands
+            elif not (field == "status" and key in reopened):
+                # Once a tracker closure took this status, later rows never set it again (even over "").
                 row[field] = value
         if item.get("status"):
             tracker_status.add(key)

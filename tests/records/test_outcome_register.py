@@ -374,6 +374,12 @@ class RegisterTests(unittest.TestCase):
             self.assertEqual(row["status"], "Awaiting response")
             self.assertIn("source_conflict:status", row["issues"])
         self.assertEqual(self.data["requests"][1]["status"], "Awaiting response")  # input untouched
+        # The disagreement is sticky even when the ledger status is empty: closed, open, closed stays "".
+        self.data["requests"][1]["status"] = ""
+        row = next(r for r in register.build_register(
+            self.data, [fb02, {**fb02, "status": "open"}, fb02], as_of=TODAY)["requests"] if r["request_id"] == "FB-02")
+        self.assertEqual(row["status"], "unknown")  # the empty ledger status, as the register shows it
+        self.assertIn("source_conflict:status", row["issues"])
         # Without a ledger row a tracker closure is just the tracker's own value (unchanged behaviour).
         only = register.build_register(data(), [{**self.rows[3], "status": "closed"}], as_of=TODAY)
         self.assertEqual(only["requests"][-1]["status"], "closed")
