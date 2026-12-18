@@ -173,6 +173,9 @@ _NOTE_SWAPS = (
      "our research notes"),
     (re.compile(r"\bAGE-\d+(?:\s?§\s?\d+)?"), "our task notes"),
     (re.compile(r"\bKB \d+\b"), "our research notes"),
+    # AGE-3184 live census 12-17: a record's place read "741 rows, Nov 15 to Dec 14 2026 UTC" on Home. G's rule
+    # names "UTC" as a code to replace with plain words; the time zone itself is a caveat and stays.
+    (re.compile(r"\bUTC\b"), "(world standard time)"),
 )
 # A code left after the stand-ins: a fingerprint, a saved-mail id, or an underscore name with a digit in it.
 _LEFT_IN = re.compile(r"%s|(?:%s|\brun_\w+)(?:\s+r\d+\b)?|(?<![\w.@/-])[A-Za-z]+_[A-Za-z0-9_]*\d[A-Za-z0-9_]*\b(?![@.]\w|/)"
