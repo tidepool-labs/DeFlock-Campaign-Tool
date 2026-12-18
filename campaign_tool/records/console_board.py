@@ -709,7 +709,21 @@ def agency_title(name, agency):
     return name
 
 
-def _agency_draft(project, source, model, agency):
+def _in_drafts(source, rows, send_config):
+    """This office's approved letters Home names under "Check your Drafts folder": Home's own reader
+    (console_home.in_drafts_model, over this office's rows), so the two pages never disagree. None when the console
+    can send (Home's send cards cover those). Unreadable copies or results give none, so the page keeps its "check
+    first" words and never claims a letter waits."""
+    from . import console_calendar, console_home
+    from .admin_panel import DRAFT_ID
+    state = console_home.in_drafts_model(
+        {"queue": {"state": "ok", "rows": rows}, "sends": console_calendar.sends_model(source, send_config)}, source)
+    if state["state"] != "ok":
+        return []
+    return [r["id"] for r in state["rows"] if DRAFT_ID.fullmatch(r["id"])]
+
+
+def _agency_draft(project, source, model, agency, send_config=None):
     """Return one eligible draft, a history destination, or None for an unreadable queue."""
     from . import console_home, console_oversight, console_page_approve
     from .admin_panel import DRAFT_ID
@@ -739,8 +753,13 @@ def _agency_draft(project, source, model, agency):
             # absent from the queue. Link to the filtered list only when it
             # shows exactly this office's drafts; otherwise show them all.
             if rows and [r["id"] for r in rows] == [r["id"] for r in filed]:
-                return {"history": "/drafts?" + urllib.parse.urlencode({"agency": agency})}
-            return {"history": "/drafts"}
+                found = {"history": "/drafts?" + urllib.parse.urlencode({"agency": agency})}
+            else:
+                found = {"history": "/drafts"}
+            letters = _in_drafts(source, rows, send_config)
+            if letters:
+                found["in_drafts"] = letters
+            return found
         row = pending[0]
         # Approve resolves an id across the whole queue. Never deep-link an
         # ambiguous id, even if only one of its entries is for this agency.
@@ -772,10 +791,26 @@ def _agency_next(model, views):
     elif draft is None:
         label, action = "Draft status unavailable", "We could not check the drafts. Open Approve before you act."
         link = '<a class="task-primary" href="/approve">Open Approve</a>'
+    elif draft.get("in_drafts"):
+        # AGE-3184 census 12-17 and 12-18 (throwaway copy, GET only): Cal Poly's page said "A draft appears in the
+        # timeline. Check its latest status first." while Home said "1 approved letter may still be in your Drafts
+        # folder. If it is, send it from your email." and named Cal Poly. The box uses Home's words.
+        letters = draft["in_drafts"]
+        label = "Next for you"
+        action = ("An approved letter may still be in your Drafts folder. If it is, send it from your email."
+                  if len(letters) == 1 else
+                  "%d approved letters may still be in your Drafts folder. Send any that are still there from your "
+                  "email." % len(letters))
+        link = '<a class="task-primary" href="/review?id=%s">%s</a>' % (
+            esc(letters[0]), "Open the letter" if len(letters) == 1 else "Open the first letter")
     elif any(v["next_action"].get("owner") == "G" for v in views):
         # A timeline may predate a decision, an edit, or a delivery. Never turn
         # an old instruction into a second approval or a prompt to send again.
-        label, action = "Next for you", "A draft appears in the timeline. Check its latest status first."
+        # AGE-3184 census of main 12-18 (throwaway copy, GET only): this read "A draft appears in the timeline. Check
+        # its latest status first." on the Sheriff's page, whose request still said "Review the draft" for a reply
+        # nothing offers to approve. Plain words: what is true now, and what to check before acting.
+        label, action = "Next for you", ("Nothing to approve now. The request below may show an older step, so check "
+                                         "the draft history first.")
         link = '<a class="task-primary" href="%s">Check draft history</a>' % esc(draft.get("history", "/drafts"))
     else:
         active = [v["next_action"] for v in views if not v["closed"]]
@@ -1370,7 +1405,8 @@ def serve(handler):
     today = datetime.now(timezone.utc).date()
     if parts.path == "/agency":
         if model["timeline"]["state"] == "ok":
-            model["agency_draft"] = _agency_draft(options["project"], options["source"], model, agency)
+            model["agency_draft"] = _agency_draft(options["project"], options["source"], model, agency,
+                                                  options.get("send_config"))
         model["message_links"] = tie_links(handler)
         try:  # FLK-REC-8: read-only machine reading from the selected source (pinned export or live), contained on failure
             model["followups"] = options["source"].followup_reading(options["run_id"])

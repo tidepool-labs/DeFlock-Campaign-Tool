@@ -594,6 +594,10 @@ class Boards(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotIn("/approve?id=", held)
         self.assertIn('href="/drafts?agency=alpha-pd">Check draft history', held)
+        # A held draft is nothing to approve: the box says so in plain words, never "appears in the timeline".
+        self.assertIn("<p>Nothing to approve now. The request below may show an older step, so check the draft "
+                      "history first.</p>", held)
+        self.assertNotIn("appears in the timeline", held)
         reviewed_mail(self, self.project)
         status, page = served_agency(self.project, "alpha-pd")
         self.assertEqual(status, 200)
@@ -785,6 +789,80 @@ class Boards(unittest.TestCase):
                 self.assertIn('href="/approve?id=%s">Review and approve</a>' % other["id"], top)
                 self.assertNotIn("/approve?id=%s" % row["id"], top)
 
+    def test_agency_names_an_approved_letter_in_drafts_as_home_does(self):
+        """AGE-3184 census 12-17 and 12-18 (throwaway copy, GET only): Cal Poly's page said "A draft appears in the
+        timeline. Check its latest status first." while Home said "1 approved letter may still be in your Drafts
+        folder. If it is, send it from your email." and named Cal Poly. Contract: the letters Home names under "Check
+        your Drafts folder" (Home's own reader, same rows) are the letters this box names, in Home's words, with a
+        link to the first; a copy seen sent, a failed or unreadable copy, or a console that can send names none; a
+        letter to approve still comes first."""
+        from campaign_tool.records import console_home, mail_drafts
+        from tests.records.test_console_copy import visible_text  # imported here: that module imports this one
+        source = mock.Mock()
+        source.ask_history.return_value = None
+        source.send_results.return_value = []
+        model = self.model()
+        row = dict(id="e" * 64, agency_id="alpha-pd", request_id="R-2", status="approved", kind="reply-extension",
+                   revision=2)
+        other = row | {"id": "f" * 64}
+
+        def placed(ident=row["id"], **extra):
+            return {"queue_id": ident, "revision": 2, "state": "placed", "at": "2026-11-04T20:00:00Z", **extra}
+
+        def page(rows, copies, **kwargs):
+            source.queue_rows.return_value = rows
+            source.mail_drafts.return_value = copies
+            model["agency_draft"] = cb._agency_draft(self.project, source, model, "alpha-pd", **kwargs)
+            return cb.render_agency(model, "alpha-pd")
+
+        def home_ids(rows):  # Home's own reader over the same rows
+            state = console_home.in_drafts_model({"queue": {"state": "ok", "rows": rows}, "sends": {
+                "state": "ok", "rows": [], "configured": False}}, source)
+            return [r["id"] for r in state["rows"]]
+
+        one = page([row], [placed()])
+        self.assertEqual(model["agency_draft"]["in_drafts"], [row["id"]])
+        self.assertEqual(model["agency_draft"]["in_drafts"], home_ids([row]))
+        self.assertIn("<h2>Next for you</h2><p>An approved letter may still be in your Drafts folder. If it is, send "
+                      "it from your email.</p>", one)
+        self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)">Open the letter<', one),
+                         ["/review?id=" + row["id"]])
+        self.assertNotIn("appears in the timeline", one)
+        two = page([row, other], [placed(), placed(other["id"])])
+        self.assertEqual(model["agency_draft"]["in_drafts"], home_ids([row, other]))
+        self.assertIn("2 approved letters may still be in your Drafts folder. Send any that are still there from "
+                      "your email.", visible_text(two))
+        self.assertIn('href="/review?id=%s">Open the first letter<' % row["id"], two)
+        # Mixed, both orders: one letter seen sent from the mailbox, one still in Drafts. Only the second is named.
+        sent = {"at": "2026-11-04T21:00:00Z"}
+        for rows in ([row, other], [other, row]):
+            with self.subTest(first=rows[0]["id"][0]):
+                mixed = page(rows, [placed(sent_from_mail=sent), placed(other["id"])])
+                self.assertEqual(model["agency_draft"]["in_drafts"], [other["id"]])
+                self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', mixed), ["/review?id=" + other["id"]])
+                self.assertIn("An approved letter may still be", mixed)
+        for label, rows, copies, kwargs in (
+                ("seen sent", [row], [placed(sent_from_mail=sent)], {}),
+                ("copy failed", [row], [placed(state="failed")], {}),
+                ("no copy", [row], [], {}),
+                ("pending, not approved", [row | {"status": "pending"}], [placed()], {}),
+                ("another office", [row | {"agency_id": "other"}], [placed()], {}),
+                ("console can send", [row], [placed()], {"send_config": "synthetic"})):
+            with self.subTest(label):
+                shown = page(rows, copies, **kwargs)
+                self.assertNotIn("in_drafts", model["agency_draft"] or {})
+                self.assertNotIn("may still be in your Drafts", shown)
+        source.mail_drafts.side_effect = mail_drafts.MailDraftError("mail_drafts_invalid")
+        self.assertNotIn("may still be in your Drafts", page([row], []))
+        self.assertEqual(model["agency_draft"], {"history": "/drafts?agency=alpha-pd"})
+        source.mail_drafts.side_effect = None
+        # A letter waiting for approval still comes first.
+        self.enterContext(mock.patch("campaign_tool.records.ask_gate.eligible", return_value=True))
+        pending = row | {"id": "a" * 64, "status": "pending"}
+        first = page([pending, row], [placed()])
+        self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', first), ["/approve?id=" + pending["id"]])
+        self.assertNotIn("may still be in your Drafts", first)
+
     def test_agency_links_only_to_the_office_that_will_receive_the_draft(self):
         # Home and draft history share this projection. A filing label alone
         # must never surface another office's draft after a shared request splits.
@@ -794,7 +872,8 @@ class Boards(unittest.TestCase):
         model = self.model()
         with mock.patch.object(console_oversight, "_load_queue", return_value=state):
             def draft(agency):
-                return cb._agency_draft(self.project, None, model, agency)
+                source = mock.Mock(**{"send_results.return_value": [], "mail_drafts.return_value": []})  # no copies
+                return cb._agency_draft(self.project, source, model, agency)
             self.assertEqual(draft("alpha-pd"), {"history": "/drafts"})
             state["ready_mail"] = {row["id"]}
             self.assertEqual(draft("alpha-pd")["id"], row["id"])
@@ -1475,7 +1554,7 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertEqual(self.section(), self.golden("alpha-pd", "could not be loaded", "could not be loaded"))
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "1ff753bda2ed6c3d1c66df94227a69a1f46940141ec295dd7cd024e124bb2cbf", TRACKER: "cc2fa25d8bc52d4a7fb6bfd8c0ca308f914fa2aae8e3a9db02d748870abc5a38"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a hand-added event reads "From a note added by G", not "From added by hand by G"; a draft event reads "Draft not decided at the last update: <kind>"; the bottom box reads "About this data", not "Run details and caveats"; that box says the due-date limit in words and folds the run, code legend and agency reference under Technical details; each request's three checking boxes are one Technical details box after its events, same lines; a past-due request says its days, "16 days past due" with the route's today fixed at TODAY, not "Past due on our records")
+        digests = {"alpha-pd": "f6a2555380dfc86ad2b838358a52cd1a5e62f7a5bf636e1f34d179b3d803bbaa", TRACKER: "cc2fa25d8bc52d4a7fb6bfd8c0ca308f914fa2aae8e3a9db02d748870abc5a38"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a hand-added event reads "From a note added by G", not "From added by hand by G"; a draft event reads "Draft not decided at the last update: <kind>"; the bottom box reads "About this data", not "Run details and caveats"; that box says the due-date limit in words and folds the run, code legend and agency reference under Technical details; each request's three checking boxes are one Technical details box after its events, same lines; a past-due request says its days, "16 days past due" with the route's today fixed at TODAY, not "Past due on our records"; a step on record for G with nothing to approve reads "Nothing to approve now. The request below may show an older step, so check the draft history first.", not "A draft appears in the timeline. Check its latest status first.")
         for agency, digest in digests.items():
             with mock.patch.object(cb, "datetime", _FixedNow):
                 _, body = served_agency(self.project, agency)
