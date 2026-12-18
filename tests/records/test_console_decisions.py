@@ -5,11 +5,11 @@ import io
 import json
 import re
 from contextlib import redirect_stderr
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest import mock
 
 from campaign_tool.records import console_journal as journal, console_page_decisions as decisions_page, console_pages, console_snapshot
-from campaign_tool.records import approval_queue as aq, console_apply, console_layout as layout
+from campaign_tool.records import approval_queue as aq, console_apply, console_export, console_layout as layout
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_journal import Journal, set_manifest
@@ -218,6 +218,72 @@ class DecisionHistory(Journal):
         self.assertEqual(task(self.get("/decisions")), [(
             "All done", "Nothing needs you. 1 decision was not applied, but you made it again later and that took effect.",
             "")])
+
+    def test_a_refusal_on_a_draft_since_turned_down_or_replaced_no_longer_needs_g(self):
+        # AGE-3184 live census 12-18 00:40 (GET only): "Needs you: 2 decisions were not applied ... Decide again if you
+        # still want it. Open the draft" led to two Pismo Beach drafts the Draft history lists as "Turned down": there
+        # was nothing left to decide. A refused decision on a draft that the records copy now has turned down or
+        # replaced settles; on a draft still waiting, or one approved (an edit may have been lost), it stays with G.
+        # Fails if the journal's own pending overlay (not the records copy) decides it, or if a missing queue hides
+        # the refusal.
+        a, b = ("%064x" % n for n in (31, 32))
+        stale = refusal("STALE_REVISION")
+        ids = {"a": self.record("edit_click_approve", 1, a), "b": self.record("edit", 2, b),
+               "c": self.record("approve", 3, self.pending_id)}
+
+        def queue(status_by_id):
+            def mutate(dest):
+                set_manifest(exported_at=CUTOFF, applied_journal_ids=[],
+                             apply_outcomes={ident: stale for ident in ids.values()})(dest)
+                path = dest / "console-model" / "queue.json"
+                doc = json.loads(path.read_text())
+                template = next(r for r in doc["rows"] if r["id"] == self.pending_id)
+                doc["rows"] = [r for r in doc["rows"] if r["id"] != self.pending_id] + [
+                    {**template, "id": ident, "status": status} for ident, status in status_by_id.items()]
+                path.write_text(json.dumps(doc))
+            installed.append(len(installed))  # one records copy per second of a fixed clock: names never collide
+            with mock.patch.object(console_export, "datetime", wraps=datetime) as clock:
+                clock.now.return_value = datetime(2026, 12, 18, 9, 0, len(installed), tzinfo=timezone.utc)
+                self.make_export(mutate=mutate)
+
+        installed = []
+        queue({a: "rejected", b: "superseded", self.pending_id: "pending"})
+        self.up()
+        page = self.get("/decisions")
+        self.assertEqual(task(page), [(
+            "Needs you", "Approve draft: not applied. It changed after you decided. Decide again if you still want it.",
+            '<a class="task-primary" href="/review?id=%s">Open the draft</a>' % self.pending_id)])
+        self.assertEqual(sum("Not used." in r for r in rows(page)), 3)  # the history still shows every refusal
+        queue({a: "rejected", b: "rejected", self.pending_id: "superseded"})
+        self.assertEqual(task(self.get("/decisions")), [(
+            "All done", "Nothing needs you. 3 decisions were not applied, but those drafts were later turned down or "
+                        "replaced by a newer draft.", "")])
+        queue({a: "rejected", b: "rejected", self.pending_id: "rejected"})
+        self.assertEqual(task(self.get("/decisions")), [(
+            "All done", "Nothing needs you. 3 decisions were not applied, but those drafts were later turned down.", "")])
+        queue({a: "approved", b: "rejected", self.pending_id: "rejected"})
+        (heading, text, button), = task(self.get("/decisions"))  # approved, maybe without the lost edit: still G's
+        self.assertEqual((heading, text), ("Needs you", "Edit and approve draft: not applied. It changed after you "
+                                                        "decided. Decide again if you still want it."))
+        self.assertIn('href="/review?id=%s"' % a, button)  # the other order: the one left is the oldest refusal
+        queue({b: "rejected", self.pending_id: "rejected"})  # a's draft is not in the copy
+        self.assertEqual(task(self.get("/decisions"))[0][0], "Needs you")
+        queue({a: "rejected", b: "rejected", self.pending_id: "pending"})
+        self.record("reject", 59)  # a reject of the waiting draft, after the copy: the overlay says turned down
+        (heading, text, _), = task(self.get("/decisions"))
+        self.assertEqual(heading, "Needs you")
+        self.assertTrue(text.startswith("Approve draft: not applied."), text)
+        self.assertEqual(banned_words(self.get("/decisions")), [])
+
+    def test_a_refusal_stays_with_g_when_the_drafts_cannot_be_read(self):
+        # The records copy's draft list is unreadable: no draft counts as settled by it; the page still loads.
+        ident = self.record("approve", 1)
+        self.make_export(mutate=set_manifest(exported_at=CUTOFF, applied_journal_ids=[], apply_outcomes={
+            ident: refusal("STALE_REVISION")}))
+        self.up()
+        with mock.patch.object(console_snapshot.SnapshotSource, "queue_rows", side_effect=aq.ApprovalQueueError("x")):
+            page = self.get("/decisions")
+        self.assertEqual(task(page)[0][0], "Needs you")
 
     def test_only_the_newest_decisions_are_open_and_older_ones_fold(self):
         # AGE-3184 live census 12-15: 158 decisions listed open. Fails if more than OPEN show before the fold, any is
