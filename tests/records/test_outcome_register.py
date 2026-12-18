@@ -350,6 +350,34 @@ class RegisterTests(unittest.TestCase):
         empty = {table: [] for table in register.correspondence.TABLES}
         self.assertEqual(register.build_register(empty, as_of=TODAY)["request_count"], 0)
 
+    def test_tracker_closure_wins_over_unclosed_ledger_status_only(self):
+        # The ledger keeps the status text copied at import; a later tracker closure must close the request.
+        self.data["requests"][1]["status"] = "Awaiting response"
+        fb02 = {**self.rows[1], "status": "Closed"}
+        rows = {(r["agency"], r["request_id"]): r
+                for r in register.build_register(self.data, [self.rows[0], fb02, *self.rows[2:]],
+                                                 as_of=TODAY)["requests"]}
+        closed = rows[("Fable Bay Police", "FB-02")]
+        self.assertEqual(closed["status"], "Closed")
+        self.assertNotIn("source_conflict:status", closed["issues"])
+        self.assertEqual(closed["next_action"], "nothing")
+        # A ledger closure still wins over an open tracker cell, and the conflict stays visible.
+        reopened = {**self.rows[2], "status": "open"}
+        row = next(r for r in register.build_register(self.data, [reopened], as_of=TODAY)["requests"]
+                   if r["agency"] == "Juniper County Sheriff")
+        self.assertEqual(row["status"], "complete")
+        self.assertIn("source_conflict:status", row["issues"])
+        # Tracker rows that disagree cannot close it, in either order; the ledger status stands, conflict visible.
+        for order in ([{**fb02, "status": "Awaiting response"}, fb02], [fb02, {**fb02, "status": "open"}]):
+            row = next(r for r in register.build_register(self.data, order, as_of=TODAY)["requests"]
+                       if r["request_id"] == "FB-02")
+            self.assertEqual(row["status"], "Awaiting response")
+            self.assertIn("source_conflict:status", row["issues"])
+        self.assertEqual(self.data["requests"][1]["status"], "Awaiting response")  # input untouched
+        # Without a ledger row a tracker closure is just the tracker's own value (unchanged behaviour).
+        only = register.build_register(data(), [{**self.rows[3], "status": "closed"}], as_of=TODAY)
+        self.assertEqual(only["requests"][-1]["status"], "closed")
+
     def test_markdown_escapes_untrusted_text_and_keeps_sources(self):
         self.rows[0]["asked"] = "<script>alert(1)</script>|fake\nrow"
         text = register.markdown(self.report())

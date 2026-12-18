@@ -30,6 +30,7 @@ MAX_CSV_BYTES = 8 * 1024 * 1024
 HOLIDAY_FILE = "holidays.csv"  # optional custodian input, never shipped
 MAX_HOLIDAY_BYTES = 64 * 1024
 MAX_HOLIDAYS = 1000
+CLOSED = ("complete", "completed", "closed", "withdrawn", "fulfilled")
 # Explicit aliases, not substring guesses. Unknown columns are reported.
 COLUMNS = {
     "agency": ("agency", "agency name", "agency_id"),
@@ -356,6 +357,7 @@ def build_register(data, tracker=(), *, as_of, gaps=(), holiday=("absent", froze
             raise ValueError("ledger_request_identity_ambiguous")
         records[key] = {**request, "request_id": key[1], "agency": agencies.get(key[0], key[0]),
                         "ledger_id": request["id"], "sources": [{"table": "requests", "id": request["id"]}], "issues": []}
+    tracker_status, reopened = set(), {}
     for number, item in enumerate(tracker):
         agency = _text(item.get("agency"))
         matches = alias.get(agency.casefold(), set())
@@ -370,12 +372,22 @@ def build_register(data, tracker=(), *, as_of, gaps=(), holiday=("absent", froze
         for field, value in item.items():
             if field in ("agency", "request_id", "source") or not value:
                 continue
-            if row.get(field) and row[field] != value:
+            if (field == "status" and row["ledger_id"] and key not in tracker_status
+                    and _text(value).casefold() in CLOSED and _text(row.get(field)).casefold() not in CLOSED):
+                # requests-import copies the tracker's status text into the ledger once and never updates it,
+                # so the tracker's later recorded closure wins over an unclosed ledger status. Nothing else does.
+                reopened[key] = row.get(field)
+                row[field] = value
+            elif row.get(field) and row[field] != value:
                 # Ledger takes precedence; repeated tracker rows do not silently erase conflicts.
                 if not (_day(row[field]) and _day(row[field]) == _day(value)):
                     row["issues"].append("source_conflict:" + field)
+                    if field == "status" and key in reopened:
+                        row[field] = reopened.pop(key)  # tracker rows disagree: the ledger status stands
             else:
                 row[field] = value
+        if item.get("status"):
+            tracker_status.add(key)
     from . import mail_views
     mail_views.add_requests(records, filing)
     join_gaps = []
@@ -427,7 +439,7 @@ def build_register(data, tracker=(), *, as_of, gaps=(), holiday=("absent", froze
         status = _text(row.get("status")).casefold()
         outstanding = any(_text(row.get(f)).casefold() not in ("", "none", "no", "nothing", "0")
                           for f in ("withheld", "missing"))
-        closed = status in ("complete", "completed", "closed", "withdrawn", "fulfilled")
+        closed = status in CLOSED
         if issues or not row.get("asked") or clock["state"] in ("unknown", "not_started"):
             action, reason = "clarify", "Resolve missing/conflicting scope, identity or dates."
         elif status in ("clarification requested", "needs clarification", "clarify"):

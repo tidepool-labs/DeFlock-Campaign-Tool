@@ -46,7 +46,7 @@ class RegisterEvidenceTest(unittest.TestCase):
 
         tracker = {"agency": "Synthetic Agency", "request_id": "SYN-1",
                    "source": {"table": "tracker", "id": "row-1"}}
-        unrelated = producer.build_register(data, [{**tracker, "status": "closed"}], as_of="2030-01-12")
+        unrelated = producer.build_register(data, [{**tracker, "status": "partial"}], as_of="2030-01-12")
         self.assertIn("source_conflict:status", unrelated["requests"][0]["issues"])
         self.assertEqual(adapter.records(unrelated, NOW), expected(unrelated, "pass", []))
 
