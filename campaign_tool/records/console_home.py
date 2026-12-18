@@ -737,8 +737,14 @@ def render_home(model, token):
     out = ["<h1>Home</h1>"]
     from . import mail_coverage
     checks = model.get("health", {}).get("report", {}).get("checks", [])
-    out.append(mail_coverage.banner(next((c for c in checks if c.get("check") == "agency_mail"), None),
-                                     show_clear=False))
+    mail = next((c for c in checks if c.get("check") == "agency_mail"), None)
+    # AGE-3184 live census 12-17 (390 px): "In the last day, 1 email reached What happened more than an hour after it
+    # came in" stood red above the status line and pushed "Needs you" off the phone screen. An email off What happened
+    # now, or a check that failed, stays on top; a late email already filed, or an old copy of the mail check, is
+    # said under the tasks, in the same words.
+    unhandled = (mail or {}).get("unhandled")
+    mail_now = bool(mail) and (mail.get("state") == "stop" or type(unhandled) is not int or unhandled > 0)
+    out.append(mail_coverage.banner(mail, show_clear=False) if mail_now else "")
     if missing:
         out.append(console_layout.sources_banner(console_layout.plain(missing)))
     if model.get("approval_anchor_pinned", True) and model.get("approval_anchor") == approval_anchor_status.UNAVAILABLE:
@@ -845,7 +851,9 @@ def render_home(model, token):
     dated = (dated or bool(overdue) or (known and bool(week)) or waiting_dated or latest_dated
              or any('class="overdue"' in part for part in (*out, waiting_html, standing_html)))
     # AGE-894: Home shows three sections (Needs you, Agencies past due, Not working yet); the rest sits under More detail.
+    late_mail = "" if mail_now else mail_coverage.banner(mail, show_clear=False)
     out.extend(('</section>', render_overview(overdue, waiting, LEGAL_NOTE if dated else None),
+                *([late_mail] if late_mail else []),
                 console_not_working.render(model.get("not_working", {})),
                 '<details id="more"><summary>More detail</summary>', '<section id="week"><h2>Next 7 days</h2>'))
     if calendar["state"] != "ok":
