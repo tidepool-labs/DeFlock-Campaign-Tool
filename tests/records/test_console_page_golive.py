@@ -269,3 +269,24 @@ class GoLivePageTests(Base):
         self.assertIn("<h2>Nothing needs you</h2><p>1 of 1 records steps run for real.", team)
         self.assertIn("<strong>Reading incoming email</strong><span>Runs for real, but its practice run is still to do. "
                       "Who: the system.</span>", team)
+
+    def test_step_waiting_for_its_check_says_which_check(self):
+        """AGE-3184 live census 12-17: /golive listed "Console sign-in Next: its check. Who: you." without saying
+        which check. Fails if a step whose next part is its check reads "its check" again, or if /golive and Home's
+        "Not working yet" list word that next part differently. A step that runs for real keeps its own words."""
+        from campaign_tool.records import console_not_working
+
+        rows = [dict(stage="A4", label="Access", pipeline=False, state="REHEARSED", next="gate",
+                     rehearsed=dict(status="pass"), gate=dict(status="missing")),
+                dict(stage="2", label="Mail", pipeline=True, state="LIVE", next="gate",
+                     rehearsed=dict(status="pass"), gate=dict(status="missing"))]
+        for order in (rows, rows[::-1]):
+            html = console_page_golive._plain(order)
+            self.assertIn("<strong>Console sign-in</strong><span>Next: a check before it goes live. Who: you.</span>",
+                          html)
+            self.assertIn("<strong>Reading incoming email</strong><span>Runs for real, but its check is still to do.",
+                          html)
+            self.assertNotIn("Next: its check", html)
+        self.assertEqual(console_page_golive.NEXT["gate"], console_not_working.REASONS["gate"])
+        self.assertEqual(console_not_working.reason(dict(state="REHEARSED", next="gate", live={})),
+                         "Next: a check before it goes live.")

@@ -37,7 +37,8 @@ class NotWorking(unittest.TestCase):
                       '<span class="muted">Who: the team.</span></li></ul>'
                       # The steps that neither stopped nor wait for G fold into one line (G 12-12: details collapsed).
                       '<details><summary>Other steps not running yet\u00a0·\u00a03</summary><ul class="stage-list" '
-                      'role="list"><li><strong>Downloading from agency portals</strong><span>Next: its check.</span>',
+                      'role="list"><li><strong>Downloading from agency portals</strong><span>Next: a check before it '
+                      'goes live.</span>',
                       html)
         self.assertNotIn("Nothing here needs you", html)
         self.assertIn("<strong>Reply drafts for your approval</strong><span>Next: a real run that produces a result."
