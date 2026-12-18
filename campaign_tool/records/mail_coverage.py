@@ -219,9 +219,16 @@ def words(result):
     return text
 
 
+def needs_you(result):
+    """An email is not on What happened yet, or the check failed: the reader has something to look at. A late email
+    already filed, or an old copy of the check, leaves nothing to do (AGE-3184)."""
+    unhandled = (result or {}).get("unhandled")
+    return bool(result) and (result.get("state") == "stop" or type(unhandled) is not int or unhandled > 0)
+
+
 def banner(result, *, show_clear=True, calm=False):
     """Counts stay visible between consecutive quiet runs, even when the change list is empty. calm: the caller shows
-    this only when every email is filed (Home, under the tasks), so nothing is left to do and it is never red."""
+    this only when every email is filed (Home under the tasks, What changed), so nothing is left to do and it is never red."""
     from .outcomes.reading import esc
     if not result or (result["state"] == "ok" and not show_clear):
         return ""
@@ -236,7 +243,3 @@ def for_page(options):
         return None
     from . import admin_panel
     return assess(options["project"], options.get("run_id"), admin_panel.parse_as_of(options.get("as_of"))[0])
-
-
-def page(options):
-    return banner(for_page(options))

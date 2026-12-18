@@ -742,8 +742,7 @@ def render_home(model, token):
     # came in" stood red above the status line and pushed "Needs you" off the phone screen. An email off What happened
     # now, or a check that failed, stays on top; a late email already filed, or an old copy of the mail check, is
     # said under the tasks, in the same words.
-    unhandled = (mail or {}).get("unhandled")
-    mail_now = bool(mail) and (mail.get("state") == "stop" or type(unhandled) is not int or unhandled > 0)
+    mail_now = mail_coverage.needs_you(mail)
     out.append(mail_coverage.banner(mail, show_clear=False) if mail_now else "")
     if missing:
         out.append(console_layout.sources_banner(console_layout.plain(missing)))

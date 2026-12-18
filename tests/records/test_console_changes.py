@@ -307,6 +307,32 @@ class Registered(unittest.TestCase):
         self.assertIn(("Changes", "/changes"), console_pages.nav_links())
         self.assertFalse(page.serve(Handler(path="/changes?x=1")))
 
+    def test_a_late_email_already_filed_is_a_plain_line_not_a_red_alert(self):
+        """AGE-3184 census of main af90c9b8 (12-17): What changed opened with a red alert, "Every email from an agency
+        is on What happened. In the last day, 1 email reached What happened more than an hour after it came in.",
+        though that email was filed and nothing was left to do. Home already says it plainly (#2599). An email not
+        filed yet, or a failed check, stays red; a clear check stays a plain line."""
+        from campaign_tool.records import mail_coverage
+        base = dict(check="agency_mail", total=3, synced_at=None, stale=False, since=None)
+        cases = {"late, filed": (dict(base, state="warn", unhandled=0, overdue=0, late_intake=1), False),
+                 "clear": (dict(base, state="ok", unhandled=0, overdue=0, late_intake=0), False),
+                 "old copy": (dict(base, state="warn", unhandled=0, overdue=0, late_intake=0, stale=True,
+                                   synced_at="2026-11-04T21:30:00+00:00"), False),
+                 "overdue": (dict(base, state="stop", unhandled=2, overdue=2, late_intake=1), True),
+                 "failed": (dict(check="agency_mail", state="stop", unhandled=None, since=None), True)}
+        for name, (check, red) in cases.items():
+            with self.subTest(name), mock.patch.object(page, "build", return_value=(200, "<h1>What changed</h1>")), \
+                    mock.patch.object(mail_coverage, "for_page", return_value=check):
+                handler = Handler()
+                self.assertTrue(page.serve(handler))
+                body = handler.sent[0][1]
+                words = mail_coverage.words(check)
+                self.assertEqual(body.count(words), 1)
+                para = body[body.rindex("<p ", 0, body.index(words)):body.index(words)]
+                self.assertEqual(para, '<p role="alert" class="diag overdue"><strong>' if red
+                                 else '<p role="status"><strong>')
+                self.assertLess(body.index(words), body.index("<h1>What changed</h1>"))
+
 
 if __name__ == "__main__":
     unittest.main()

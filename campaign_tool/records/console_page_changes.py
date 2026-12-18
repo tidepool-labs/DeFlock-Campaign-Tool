@@ -356,7 +356,10 @@ def serve(handler):
     status, body = build(handler)
     if status == 200:
         from . import mail_coverage
-        body = mail_coverage.page(handler.options) + body
+        # AGE-3184: a late email already on What happened leaves nothing to do here, so it is a plain line, not a red
+        # alert; an email not filed yet, or a failed check, stays red (Home's rule, mail_coverage.needs_you).
+        mail = mail_coverage.for_page(handler.options)
+        body = mail_coverage.banner(mail, calm=not mail_coverage.needs_you(mail)) + body
     handler._send(status, console_layout.start("What changed", NAV[0], task=True, page_style=STYLE) + body
                   + console_layout.END + "\n")
     return True
