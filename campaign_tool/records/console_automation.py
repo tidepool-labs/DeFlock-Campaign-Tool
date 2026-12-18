@@ -238,8 +238,11 @@ def _table(caption, headers, rows):
 
 
 def _service_line(row):
-    idle = row["unit"] == "records-run.service" and row["state"] == "INACTIVE"  # it only runs during an update
-    state = "Waits for the next update" if idle else SERVICE_STATE.get(row["state"], "Not running")
+    update = row["unit"] == "records-run.service"
+    idle = update and row["state"] == "INACTIVE"  # it only runs during an update
+    # A started update reads "activating" until it ends (one-shot job); it was shown as "Not running" (AGE-3184 12-17).
+    state = ("Waits for the next update" if idle else "Running now" if update and row["state"] == "ACTIVATING"
+             else SERVICE_STATE.get(row["state"], "Not running"))
     return "<li><strong>%s</strong> · %s</li>" % (esc(jobs.name(row["unit"])), esc(state))
 
 
@@ -296,7 +299,8 @@ def problems(model):
         out.append("No update has finished in the last %d hours." % STALE_HOURS)
     missing = [jobs.name(r["unit"]) for r in model["timers"] if r["state"] == "not_installed"]
     missing += [jobs.name(r["unit"]) for r in model["services"] if r["state"] == "NOT INSTALLED"]
-    out += _grouped(model["timers"], lambda r: r["state"] if r["state"] not in ("ok", "not_installed", "found") else None,
+    out += _grouped(model["timers"],
+                    lambda r: r["state"] if r["state"] not in ("ok", "not_installed", "found", "running") else None,
                     lambda r: "%s %s." % (jobs.name(r["unit"]), TIMER_PROBLEM[r["state"]]), TIMER_GROUP)
     out += _grouped(model["services"], _service_kind, _service_problem, SERVICE_GROUP)
     if missing:
