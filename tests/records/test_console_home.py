@@ -301,9 +301,17 @@ class Home(unittest.TestCase):
                 self.assertEqual(page.count(words), 1)
                 spot = page.index(words)
                 self.assertEqual(spot < page.index(page_status), on_top)
+                para = page[page.rindex("<p ", 0, spot):spot]
                 if not on_top:  # under the tasks and Agencies past due, never folded under More detail
                     self.assertLess(page.index("</section>", page.index('<section id="decide">')), spot)
                     self.assertLess(spot, page.index('<details id="more">'))
+                    # Live 390 px after b130bdda: the filed late email still read red. Nothing to do: a plain note.
+                    self.assertEqual(para, '<p role="status"><strong>')
+                    # Go-live and Health call banner() without calm: the same late email there stays a warning.
+                    self.assertEqual(mail_coverage.banner(check).startswith('<p role="alert"'),
+                                     bool(check["late_intake"]))
+                elif check["state"] == "stop":
+                    self.assertEqual(para, '<p role="alert" class="diag overdue"><strong>')
         clear = home.render_home(dict(model, health={"report": {"checks": [
             dict(base, state="ok", unhandled=0, overdue=0, late_intake=0)]}}), "")
         self.assertNotIn("Every email from an agency", clear)
