@@ -256,7 +256,7 @@ class Filing(drafted.Base):
         self.assertIsNone(next(i for i in matches if i["filing"]["basis"] == "thread")["request_id"])
         unfiled, = result["agency_mail"]["unmatched"]
         self.assertEqual(unfiled["item_id"], ri.item_id(self.messages[3]["eml_sha256"]))
-        self.assertIn("Unmatched agency mail (1)", mail_views.unmatched_panel(result))
+        self.assertIn("1 email from an agency to match to a request", mail_views.unmatched_panel(result))
         model = dict(timeline=dict(state="ok", doc=result), received=dict(state="ok", doc=after))
         self.assertTrue(board._timeline_ok(result))
         broken = copy.deepcopy(result)
@@ -317,7 +317,7 @@ class Filing(drafted.Base):
         (self.history / "SYNC-STATUS.json").write_text(json.dumps(self.sync))
         report, result, _ = self.publish_run("bad")
         self.assertIn("mail_filing_unavailable", report["diagnostics"])
-        self.assertIn("Agency mail unavailable", mail_views.unmatched_panel(result))
+        self.assertIn("Agency emails cannot be shown", mail_views.unmatched_panel(result))
         self.assertFalse(any("filing" in i for i in report["items"]))
 
     def test_hold_survives_typed_join_and_attachment_inheritance_on_board(self):
@@ -351,19 +351,48 @@ class Routing(unittest.TestCase):
         unknown = dict(other, item_id="c"*64, received_at=None, basis="From private agency text")
         for rows in ([other, unknown, first], [first, unknown, other]):
             panel = mail_views.unmatched_panel({"agency_mail": {"unmatched": rows}})
-            self.assertIn("Unmatched agency mail (3)", panel)
-            self.assertIn("If the right request is missing", panel)
+            self.assertIn("3 emails from agencies to match to a request", panel)
+            self.assertIn("If no request fits", panel)
             self.assertNotIn("Review this match", panel)
             self.assertNotIn(unknown["basis"], panel)
-            self.assertIn("Time unknown", panel)
-            self.assertEqual(panel.count("Unrecognized number."), 2)
+            self.assertIn("Time not known", panel)
+            self.assertEqual(panel.count("It gives a request number we do not know."), 2)
             self.assertIn("letter in Sent", panel)
             self.assertEqual(panel.count("/review?id="), 1)
-            before = panel.index("May 31, 2026 · 08:00:04 PM PDT")
-            after = panel.index("May 31, 2026 · 08:00:05 PM PDT")
-            self.assertIn("a"*12, panel[before:after])
+            # Two emails in the same minute are told apart by the second; no message id is shown (AGE-3184).
+            before = panel.index("May 31, 2026 at 8:00:04 PM")
+            after = panel.index("May 31, 2026 at 8:00:05 PM")
+            self.assertNotIn("a"*12, panel)
             self.assertIn("/review?id=" + first["decision"], panel[before:after])
-            self.assertIn("b"*12, panel[after:])
+            self.assertNotIn("b"*12, panel)
+            self.assertIn("Find it in your inbox.", panel[after:])
+
+    def test_unmatched_emails_read_in_plain_words_without_message_ids(self):
+        """Live 12-18 (AGE-3184): What happened listed "Message 38dfa46ad8af" and "Unrecognized number." under
+        "Unmatched agency mail (2)". Each email is now named by when it arrived (to the minute unless two share one),
+        with no message id, and the sent-mail note is in sentences."""
+        from tests.records.test_console_copy import banned_words, shouted_words
+        one = dict(item_id="38dfa46ad8af" + "0"*52, received_at="2026-12-18T22:06:10Z",
+                   basis="unregistered_reference", decision="d"*64)
+        two = dict(one, item_id="15a0c60fe387" + "0"*52, received_at="2026-12-18T22:07:15Z", basis="thread",
+                   decision=None)
+        for rows in ([one, two], [two, one]):
+            panel = mail_views.unmatched_panel({"agency_mail": {"unmatched": rows, "unregistered_sent": 1,
+                                                                "inactive_crosswalks": 2}})
+            self.assertEqual((banned_words(panel), shouted_words(panel)), ([], []))
+            self.assertNotIn("Message ", panel)
+            self.assertIn("<h2>2 emails from agencies to match to a request</h2>", panel)
+            self.assertIn("<strong>Dec 18, 2026 at 2:06 PM</strong><br>It gives a request number we do not know. "
+                          '<a href="/review?id=' + "d"*64, panel)
+            self.assertIn("<strong>Dec 18, 2026 at 2:07 PM</strong><br>Read the email. Find it in your inbox.", panel)
+            self.assertLess(panel.index("2:06 PM"), panel.index("2:07 PM"))
+            self.assertIn("<p>1 letter you sent is not linked to a request we know. 2 portal entries are not linked "
+                          "to the email they came from.</p>", panel)
+        alone = mail_views.unmatched_panel({"agency_mail": {"unmatched": [one], "inactive_crosswalks": 1}})
+        self.assertIn("<h2>1 email from an agency to match to a request</h2>", alone)
+        self.assertIn("<p>1 portal entry is not linked to the email it came from.</p>", alone)
+        self.assertNotIn("letter you sent", alone)
+        self.assertEqual(banned_words(mail_views.unmatched_panel({"agency_mail": {"error": "x"}})), [])
 
     def test_reminder_keeps_first_clock_and_automatic_dates_do_not_become_promises(self):
         original = {self.case: dict(ledger_id="first", submitted_at="2026-01-13", sources=[])}

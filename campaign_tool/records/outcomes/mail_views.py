@@ -216,46 +216,64 @@ def inbox(filing, requests, drafts):
 
 
 def _arrival(row):
-    """Compare instants even across a clock change. Keep unknown times visible first."""
+    """Compare instants even across a clock change. Keep unknown times visible first. Returns the instant and the
+    Pacific time in words to the minute and to the second ("Dec 18, 2026 at 2:06 PM", "... at 2:06:10 PM")."""
     from ..ask_ledger import mailbox_time
     try:
         local = mailbox_time(row["received_at"])
-        return local.astimezone(timezone.utc), local.strftime("%b %d, %Y · %I:%M:%S %p %Z")
+        day = "%s %d, %d at %d:%02d" % (local.strftime("%b"), local.day, local.year, local.hour % 12 or 12, local.minute)
+        noon = local.strftime("%p")
+        return local.astimezone(timezone.utc), "%s %s" % (day, noon), "%s:%02d %s" % (day, local.second, noon)
     except (ValueError, TypeError, OverflowError):
-        return datetime.min.replace(tzinfo=timezone.utc), "Time unknown"
+        return datetime.min.replace(tzinfo=timezone.utc), "Time not known", "Time not known"
+
+
+def _plural(count, one, many):
+    return "%d %s" % (count, one if count == 1 else many)
 
 
 def unmatched_panel(timeline):
-    """Queue of outstanding arrivals. No headers, message text or private links from an agency."""
+    """Emails G still has to match to a request, in plain words (AGE-3184): no headers, message text, private links
+    from an agency, or message ids. Each email is named by when it arrived, so G can find it in the inbox; the
+    second is shown only when two emails arrived in the same minute."""
     from ..draft_templates import MESSAGE_LINK
     from .reading import esc
     mail = timeline.get("agency_mail", {})
     if mail.get("error"):
-        return '<section role="alert"><h2>Agency mail unavailable</h2><p>Check the inbox and filing inputs.</p></section>'
+        return ('<section role="alert"><h2>Agency emails cannot be shown</h2><p>The list of emails from agencies '
+                'could not be read just now. Look in your inbox for new ones.</p></section>')
     rows = mail.get("unmatched") or []
     out = []
-    if mail.get("unregistered_sent") or mail.get("inactive_crosswalks"):
-        out.append('<section role="alert"><h2>Check sent mail</h2><p>Sent letters without a confirmed request · %d. '
-                   'Portal links missing source mail · %d.</p></section>'
-                   % (mail.get("unregistered_sent", 0), mail.get("inactive_crosswalks", 0)))
+    sent, portal = mail.get("unregistered_sent", 0), mail.get("inactive_crosswalks", 0)
+    if sent or portal:
+        lines = []
+        if sent:
+            lines.append("%s you sent %s not linked to a request we know." % (
+                _plural(sent, "letter", "letters"), "is" if sent == 1 else "are"))
+        if portal:
+            lines.append("%s %s not linked to the email %s came from." % (
+                _plural(portal, "portal entry", "portal entries"), "is" if portal == 1 else "are",
+                "it" if portal == 1 else "they"))
+        out.append('<section role="alert"><h2>Check your sent mail</h2><p>%s</p></section>' % " ".join(lines))
     if not rows:
         return "".join(out)
-    out += ['<section class="task" id="unmatched"><h2>Unmatched agency mail (%d)</h2>' % len(rows),
-            '<p>Compare the message with the letter in Sent. If the right request is missing, leave the message open '
-            'for the records team.</p><ol>']
-    steps = {"unregistered_reference": "Unrecognized number.",
-             "shared_portal": "Verify the office and portal number.",
-             "held": "Check why the message was held.",
-             "conflicting_evidence": "Compare the conflicting details with the original letter."}
-    arrivals = [(*_arrival(row), row) for row in rows]
-    for _, when, row in sorted(arrivals, key=lambda item: (item[0], item[2]["item_id"])):
-        short = esc(row["item_id"][:12])
-        step = steps.get(row["basis"], "Check the original message.")
+    out += ['<section class="task" id="unmatched"><h2>%s to match to a request</h2>'
+            % _plural(len(rows), "email from an agency", "emails from agencies"),
+            '<p>Choose the request each email answers. Your letter in Sent can help. If no request fits, leave the '
+            'email; the team will look at it.</p><ol>']
+    steps = {"unregistered_reference": "It gives a request number we do not know.",
+             "shared_portal": "Check which office and portal number it is about.",
+             "held": "It was set aside. Check why.",
+             "conflicting_evidence": "Its details do not agree with each other. Compare it with your letter."}
+    arrivals = sorted(((*_arrival(row), row) for row in rows), key=lambda item: (item[0], item[3]["item_id"]))
+    minutes = [minute for _, minute, _, _ in arrivals]
+    for _, minute, second, row in arrivals:
+        when = second if minutes.count(minute) > 1 else minute
+        step = steps.get(row["basis"], "Read the email.")
         decision = row.get("decision")
-        link = ('<a href="/review?id=%s" aria-label="Check choices for message %s">Check choices</a>'
-                % (esc(decision), short)) if decision else "Find it in the inbox."
-        out.append('<li><strong>%s</strong> <small>Message %s</small><br>%s %s</li>'
-                   % (esc(when), short, step, link))
-    out.append('</ol><a href="/drafts?kind=%s&amp;state=pending">All pending message reviews</a></section>'
+        link = ('<a href="/review?id=%s" aria-label="Choose the request for the email of %s">Choose the request</a>'
+                % (esc(decision), esc(when))) if decision else "Find it in your inbox."
+        out.append('<li><strong>%s</strong><br>%s %s</li>' % (esc(when), step, link))
+    out.append('</ol><a href="/drafts?kind=%s&amp;state=pending">All emails waiting for a request</a></section>'
                % MESSAGE_LINK)
     return "".join(out)
