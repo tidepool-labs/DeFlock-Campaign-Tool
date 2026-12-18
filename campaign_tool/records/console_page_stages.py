@@ -104,8 +104,7 @@ MEANS = "Passing means the update reported no problem, not that anyone checked t
 OFF = ("Not set up", "Updates are not recorded on this console.")
 UNREAD = ("We cannot tell", "We could not read the updates. This does not mean that nothing works.")
 UNKNOWN = ("Update not found", "We could not find the update in this link. Open the page without it to see the newest.")
-WHY = {"not proven": "It did not pass its check in the last real update.",
-       "masked": "An earlier problem in the same update hid it.",
+WHY = {"masked": "An earlier problem in the same update hid it.",
        "not reported": "No real update has checked it yet.",
        golive_stages.NO_RECEIPT: "Updates cannot check this step yet.",
        golive_stages.HISTORICAL_OCR: "Updates only show old page counts, so they cannot check this step."}
@@ -135,11 +134,14 @@ def _name(row):
 
 
 def _why(row):
-    text = WHY.get(row.get("state"), "It did not pass its check.")
+    """One sentence under the step's name in the 'Did not pass' list. A step that failed its check in the last real
+    update does not say so again under that heading: it says when it last passed, or that it never has."""
     after = row.get("runs_since_last_proof")
-    if row.get("last_proven_run") and type(after) is int and after > 0:
-        text += " Last passed %d real update%s ago." % (after, "" if after == 1 else "s")
-    return text
+    last = " Last passed %d real update%s ago." % (after, "" if after == 1 else "s") if (
+        row.get("last_proven_run") and type(after) is int and after > 0) else ""
+    if row.get("state") == "not proven":
+        return last.strip() or "It has not passed in any real update yet."
+    return WHY.get(row.get("state"), "It did not pass its check.") + last
 
 
 def _plain(rows, problem, when=None):

@@ -166,9 +166,9 @@ class StagePage(Base):
                                 r"update, on Dec 31 at 11:07 PM, \1 of \2 steps passed their check\. Passing means the "
                                 r"update reported no problem, not that anyone checked the results\. The team looks at "
                                 r"the rest\. See which did not pass Did not pass ")
-        self.assertIn("Reply drafts for your approval It did not pass its check in the last real update. Last passed 1 "
-                      "real update ago. Follow-up drafts when an agency is late An earlier problem in the same update "
-                      "hid it.", shown)
+        self.assertIn("Reply drafts for your approval Last passed 1 real update ago. Follow-up drafts when an agency is "
+                      "late An earlier problem in the same update hid it.", shown)
+        self.assertNotIn("did not pass its check", shown)
         for code in (APPROVAL, "masked", "external", "run_2026", "Stage evidence"):
             self.assertNotIn(code, shown)
         self.assertIn("Checked outside updates", shown)
@@ -176,8 +176,8 @@ class StagePage(Base):
                 dict(stage="14", state="not proven", last_proven_run="r", runs_since_last_proof=2)]
         plain = page._plain(rows, None)
         self.assertIn("<h2>1 of 2 passed</h2>", plain)
-        self.assertIn("<strong>Follow-up drafts when an agency is late</strong><span>It did not pass its check in the "
-                      "last real update. Last passed 2 real updates ago.</span>", plain)
+        self.assertIn("<strong>Follow-up drafts when an agency is late</strong><span>Last passed 2 real updates "
+                      "ago.</span>", plain)
         self.assertIn("<h2>All passed</h2><p>In the last real update, on Jan 2 at 9:05 AM, every step that can be "
                       "checked passed. Passing means the update reported no problem, not that anyone checked the "
                       "results.</p></section>", page._plain(rows[:2], None, "Jan 2 at 9:05 AM"))
@@ -211,3 +211,26 @@ class StagePage(Base):
         shown = visible_text(self.get())
         self.assertIn("No real update yet Only test runs are recorded, so no step has passed its check.", shown)
         self.assertNotIn("passed their check", shown.split("Which records steps", 1)[1].split("it starts nothing", 1)[1])
+
+    def test_did_not_pass_list_does_not_repeat_its_heading(self):
+        # AGE-3184: under the 'Did not pass' heading, a step that failed its check in the last real update says when it
+        # last passed, or that no real update has passed it, not 'It did not pass its check' again. Other reasons
+        # keep their own words and still say when the step last passed. Fails if the heading's words come back, if a
+        # never-passed step reads as passed once, or if one real update reads as plural.
+        from campaign_tool.records import console_page_stages as page
+
+        rows = [dict(stage="2", state="proven"),
+                dict(stage="14", state="not proven"),
+                dict(stage="2", state="not proven", last_proven_run="r", runs_since_last_proof=1),
+                dict(stage="14", state="masked", last_proven_run="r", runs_since_last_proof=3)]
+        listed = page._plain(rows, None).split('<section id="unproven">', 1)[1]
+        self.assertEqual(re.findall(r"<span>(.*?)</span>", listed),
+                         ["It has not passed in any real update yet.", "Last passed 1 real update ago.",
+                          "An earlier problem in the same update hid it. Last passed 3 real updates ago."])
+        self.assertNotIn("did not pass", listed.split("</h2>", 1)[1])
+        # Reversed order: same words per step, the never-passed step does not borrow a neighbour's last pass.
+        flipped = page._plain(rows[::-1], None).split('<section id="unproven">', 1)[1]
+        self.assertEqual(re.findall(r"<span>(.*?)</span>", flipped),
+                         ["An earlier problem in the same update hid it. Last passed 3 real updates ago.",
+                          "Last passed 1 real update ago.", "It has not passed in any real update yet."])
+        self.assertIn("<h2>1 of 4 passed</h2>", page._plain(rows[::-1], None))
