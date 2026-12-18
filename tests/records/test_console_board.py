@@ -932,20 +932,25 @@ class Boards(unittest.TestCase):
         # AGE-3184 live census 12-15: What happened opened with "Draft: Letter, approved" and "Draft: Letter, rejected".
         # Contract: "Draft approved: Letter", "Draft turned down: Letter" (the word a letter's page uses), "Draft" kept
         # so an action kind never reads as the agency's act; no kind reads "Draft approved"; an unknown status says so.
+        # Census of main 6678b5a6 (12-18): a letter names its kind where the noun is ("Draft letter approved"), never
+        # ": Letter" at the end; other kinds keep "Draft <what happened>: <kind>".
         # Fails if "Draft:" or "rejected" comes back, or a kind is lost.
         def words(kind, status):
             return cb.event_words({"type": "draft", "date": "2026-12-11", "draft_kind": kind, "draft_status": status})
 
-        self.assertEqual(words("correspondence-draft", "approved"), "Draft approved: Letter")
-        self.assertEqual(words("correspondence-draft", "rejected"), "Draft turned down: Letter")
+        self.assertEqual(words("correspondence-draft", "approved"), "Draft letter approved")
+        self.assertEqual(words("correspondence-draft", "rejected"), "Draft letter turned down")
+        self.assertEqual(words("correspondence-draft", "sent"), "Draft letter written, then sent")
+        self.assertEqual(words("correspondence-draft", "pending"), "Draft letter not decided at the last update")
         self.assertEqual(words("reply-extension", "sent"), "Draft written, then sent: Reply to an extension")
         self.assertEqual(words("first-request", "pending"), "Draft not decided at the last update: First request")
         self.assertEqual(words(None, "approved"), "Draft approved")
-        self.assertEqual(words("correspondence-draft", "odd"), "Draft status not known: Letter")
+        self.assertEqual(words("correspondence-draft", "odd"), "Draft letter status not known")
         for kind in ("correspondence-draft", None):
             for status in ("approved", "rejected", "sent", "pending", None):
                 self.assertNotIn("Draft:", words(kind, status))
                 self.assertNotIn("rejected", words(kind, status))
+                self.assertNotIn(": Letter", words(kind, status))
 
     def test_a_filed_email_reads_without_the_request_reference(self):
         # AGE-3184 census 12-16: What happened and the agency page read "They acknowledged receipt for 26-325", "We

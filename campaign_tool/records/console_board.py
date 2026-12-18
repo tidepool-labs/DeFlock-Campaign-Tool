@@ -884,6 +884,11 @@ def event_words(e):
         # console's words ("turned down", as on a letter's page), then its kind; "Draft" stays, so an action kind such
         # as "Reply to an extension" never reads as something the agency did.
         what = "Draft %s%s" % (DRAFT_STATES.get(e.get("draft_status"), "status not known"), ": " + kind if kind else "")
+        # AGE-3184 census of main 6678b5a6 (12-18, throwaway copy, GET only): What happened read "Draft written, then
+        # sent: Letter" 9 times on its first two pages. A letter says its kind where the noun is ("Draft letter
+        # written, then sent"); other kinds keep the line above, so an action kind still never reads as the agency's.
+        if kind == "Letter":
+            what = "Draft letter %s" % DRAFT_STATES.get(e.get("draft_status"), "status not known")
     elif source.get("kind") == "manual" and e.get("summary") and e["summary"] != e["type"]:
         what += ": " + e["summary"]
     if _register_notice(e):
