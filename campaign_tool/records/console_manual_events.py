@@ -190,20 +190,25 @@ def _tech(rows):
 
 
 def _agency_name(options, agency, request):
-    """The register's name for this request's agency, never a bare tracker key or digest (AGE-3184)."""
+    """The register's name for this request's agency, never a bare tracker key or digest (AGE-3184). An office the
+    list names two ways goes by its first named request's name, as its agency page heading does (census of main
+    68cbf4f6: Grover Beach's second request's note form said "Grover Beach" while its agency page is headed "City of
+    Grover Beach / Grover Beach Police Department")."""
     from . import console_board, console_layout
     doc, _ = _register(options["project"], options["run_id"])
-    name = next((row["agency"] for row in doc["requests"]
-                 if tl._matches(row, agency, request) and isinstance(row.get("agency"), str) and row["agency"]), None)
-    title = console_board.agency_title(name, agency)
+    rows = doc["requests"]
+    matched = any(tl._matches(row, agency, request) for row in rows)
+    title = console_board.agency_title(console_board.office_names(rows).get(agency) if matched else None, agency)
     if title != "Agency requests":
         return title
     return "This agency" if re.search(r"[0-9a-fA-F]{12,}", agency) else console_layout.words(agency)
 
 
 def _request_words(options, agency, request):
-    """The request as the agency page names it, by its number there and the day it was sent, never by its code
-    (AGE-3184). A request the agency page does not list, or an unreadable history, reads as 'One of their requests'."""
+    """The request as the agency page names it, never by its code (AGE-3184). An office's only request has no number
+    there, so none here; a known sent day is named, and a send with no known day reads as the agency page's title
+    for it (census of main 68cbf4f6: "Request 1 · Sent date not known" here, "Request sent" there). A request the
+    agency page does not list, or an unreadable history, reads as 'One of their requests'."""
     from . import console_board
     try:
         views = console_board.agency_view(console_board.load(options["project"], options["run_id"]), agency)
@@ -212,7 +217,11 @@ def _request_words(options, agency, request):
     number = console_board.request_numbers(views).get(request)
     if not number:
         return "One of their requests"
-    return "Request %d · %s" % (number, console_board._sent_words(views[number - 1]))
+    view = views[number - 1]
+    sent = console_board._sent_words(view)
+    if sent == "Sent date not known" and view.get("stage") in console_board.STAGE_WORDS:
+        sent = console_board._stage_words(view)
+    return sent if len(views) == 1 else "Request %d · %s" % (number, sent)
 
 
 def can_save(server):
