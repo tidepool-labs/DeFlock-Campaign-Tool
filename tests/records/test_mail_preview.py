@@ -257,6 +257,35 @@ class PreviewTests(Base):
         self.assertIn("<dt>Why, as written</dt><dd>Replaces 91409083 r0.", tech)
         self.assertEqual(banned_words(rendered), [])
 
+    def test_a_time_zone_code_in_a_record_place_reads_in_words(self):
+        # AGE-3184 live census 12-17: Home's "Records it relies on" read "741 rows, Nov 15 to Dec 14 2026 UTC". G's
+        # rule bans "UTC" on his pages; the time zone is a caveat, so it reads in words, never dropped. The place as
+        # written stays in Technical details. Believable bugs: the swap eating part of a word or address, or the
+        # time zone vanishing.
+        self.assertEqual(mail_preview.plain_note("741 rows, Nov 15 to Dec 14 2026 UTC; none in Jan 1 to Nov 8"),
+                         ("741 rows, Nov 15 to Dec 14 2026 (world standard time); none in Jan 1 to Nov 8", True))
+        for note in ("See https://agency.example/UTC/log for the form.", "Ask UTCRecords@agency.example.",
+                     "Scutcheon file 3."):
+            with self.subTest(note=note):
+                self.assertEqual(mail_preview.plain_note(note), (note, False))
+        # An address and a bare code in one note, in both orders: only the bare code changes.
+        for note, words in (("See https://agency.example/UTC/log; times in UTC.",
+                              "See https://agency.example/UTC/log; times in (world standard time)."),
+                            ("Times in UTC; see https://agency.example/UTC/log",
+                             "Times in (world standard time); see https://agency.example/UTC/log")):
+            with self.subTest(note=note):
+                self.assertEqual(mail_preview.plain_note(note), (words, True))
+        cite = {"source_type": "public", "source_id": "https://agency.example/portal",
+                "locator": "741 rows, Nov 15 to Dec 14 2026 UTC", "verification": "verified", "as_of": "2026-12-16"}
+        rendered = mail_preview.context_html({"recipient": "custodian@agency.example", "send_ready": True,
+                                              "subject": "Records request", "citations": [cite], "limits": []})
+        visible, tech = rendered.split('<details class="tech">', 1)
+        visible += tech.split("</details>", 1)[1]
+        self.assertIn("<li>741 rows, Nov 15 to Dec 14 2026 (world standard time). Public record. Checked, as of "
+                      "Dec 16, 2026.</li>", visible)
+        self.assertEqual(banned_words(visible), [])
+        self.assertIn("locator: 741 rows, Nov 15 to Dec 14 2026 UTC", tech)
+
     def test_addresses_stay_whole_and_word_only_caveats_keep_their_words(self):
         # AGE-3184 #2369 RETURN: a task-number pattern or file stand-in inside an email or web address rewrote the
         # address, and a caveat like not_verified read as "one of our references", losing the warning.
