@@ -121,6 +121,25 @@ class SentFromMail(unittest.TestCase):
         os.unlink(Path(self.receipts, "sent-64.json"))
         self.assertEqual([r.get("sent_from_mail") for r in md.sent_from_mail(self.project, rows)], [None, None])
 
+    def test_a_second_copy_of_the_older_letter_never_marks_the_unsent_follow_up(self):
+        # Review RETURN on #2630: the older letter went out twice (the later copy keeps its Message-ID) and the
+        # follow-up with the same To and subject was placed but never sent. The second copy is the older letter's.
+        later = "<rec-fedcba9876543210fedcba9876543210@campaign.example>"
+        self.drafts_copy()
+        self.drafts_copy(message_id=later)
+        self.receipt("sent-64", "Sent", 64, internaldate="13-Dec-2026 08:09:28 -0800")
+        self.receipt("sent-76", "Sent", 76, message_id=MID, internaldate="19-Dec-2026 13:02:42 -0800")
+        rows = [row(), row(queue_id="p" * 64, message_id=later, at="2026-12-19T20:53:32Z")]
+
+        def uids(order):
+            return {r["queue_id"][0]: (r.get("sent_from_mail") or {}).get("uid")
+                    for r in md.sent_from_mail(self.project, order)}
+        for order in (rows, rows[::-1]):
+            self.assertEqual(uids(order), {"q": 64, "p": None})
+        # The follow-up's own send after that still marks it.
+        self.receipt("sent-77", "Sent", 77, internaldate="19-Dec-2026 13:10:00 -0800")
+        self.assertEqual(uids(rows), {"q": 64, "p": 77})
+
     def test_without_our_drafts_copy_only_a_kept_message_id_counts(self):
         self.receipt("sent-65", "Sent", 65)
         self.assertNotIn("sent_from_mail", md.sent_from_mail(self.project, [row()])[0])
