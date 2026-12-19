@@ -510,7 +510,8 @@ def sent_from_mail(project, rows, *, queue=None):
     The draft we placed is found in its own folder by Message-ID, or reproduced from its approval and placement
     when it was sent before the first Drafts poll. A Sent-folder copy filed after the placement
     matches it when it keeps that Message-ID, or has exactly the same To, Cc, Bcc and subject (mail programs give a
-    sent message a new Message-ID). A Sent copy that matches more than one draft marks none of them. Missing or
+    sent message a new Message-ID). A Sent copy that matches more than one draft not already matched to an earlier
+    Sent copy marks none of them. Missing or
     unreadable history leaves the rows unchanged."""
     receipts = _receipts(project)
     sent = [(r, _filed(r)) for r in receipts if r["folder"].lower().startswith("sent")]
@@ -551,12 +552,15 @@ def sent_from_mail(project, rows, *, queue=None):
                                     or receipt is recovered
                                     or (len(keys) == 1 and _recipients_and_subject(receipt) in keys)):
                 claims.setdefault((receipt["folder"], str(receipt.get("uid"))), []).append((index, receipt, at))
+    # A draft is sent once. Sent copies are read oldest first, and a draft already matched to an earlier copy
+    # does not compete for a later one: a follow-up letter with the same To and subject as a letter already
+    # sent is not left ambiguous with it (AGE-893, 12-19: three sent follow-ups stayed "Approved").
     found = {}
-    for matches in claims.values():
-        if len(matches) == 1:
-            index, receipt, at = matches[0]
-            if index not in found or at < found[index][1]:
-                found[index] = (receipt, at)
+    for matches in sorted(claims.values(), key=lambda m: (m[0][2], m[0][1]["folder"], str(m[0][1].get("uid")))):
+        open_ = [m for m in matches if m[0] not in found]
+        if len(open_) == 1:
+            index, receipt, at = open_[0]
+            found[index] = (receipt, at)
     return [dict(row, sent_from_mail={"folder": found[i][0]["folder"], "uid": found[i][0].get("uid"),
                                       "at": _stamp(found[i][1])}) if i in found else row
             for i, row in enumerate(rows)]
