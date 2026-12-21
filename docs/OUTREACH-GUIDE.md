@@ -31,7 +31,7 @@ personal data and private/request-status details. It is an editor's attestation,
 
 | `kind` | Other required fields |
 | --- | --- |
-| `stat` | `value` (one formatted aggregate, e.g. `42%`), `context` (what was counted, with geography/period/limits), `source`, `source_date`, `url` |
+| `stat` | `value` (one formatted aggregate, e.g. `42%` or `30 days`), `context` (what was counted, with geography/period/limits), `source`, `source_date`, `url` |
 | `news` | `items`: 1–3 objects, each with `summary` (one neutral sentence), `source`, `source_date`, `url` |
 | `council` | `meeting`, `status` (`scheduled`), `item`, `starts_at`, `how_to_comment`, `comment_deadline`, `source`, `source_date`, `url` (official agenda) |
 
