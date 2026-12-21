@@ -758,7 +758,8 @@ class LargeWorkbookStageTests(ExtractStageCase):
         component, digest = synthetic_workbook_component(self.temp.name)
         from campaign_tool.records import workbook_policy
         with mock.patch.object(workbook_policy, "COMPONENT_SHA256", digest):
-            code, parsed, raw = self.stage("--workbook-policy", str(component))
+            # Two parses take over 100 s on a slow hosted runner; the default 120 s stage alarm would cut acceptance off.
+            code, parsed, raw = self.stage("--workbook-policy", str(component), timeout="600")
         self.assertContract(code, parsed, raw)
         subject = hashlib.sha256(self.payloads["audit.xlsx"]).hexdigest()
         self.assertEqual(self.query("SELECT status FROM stage_state WHERE original_sha256=? AND stage='extract'",

@@ -36,8 +36,8 @@ MAX_ACCEPT_PAGES = 256
 # Fixed bound of the independent installed PDF reparse during acceptance. A 155-page, 44 MiB agency scan took 28 s on
 # the serving host, so 20 s refused it as installed_pdf_reparse_timeout; 120 s covers the 256-page cap with margin.
 PDF_REPARSE_TIMEOUT = 120
-# The same bound for a workbook. The largest one (100,002 rows) is parsed twice, ordinary rows and then row blocks,
-# which outran 60 s on a hosted CI runner; the refusal would hold the file for good.
+# The same bound for a workbook. The largest one is parsed twice, ordinary rows and then row blocks, so it gets more
+# than the 60 s of the other forms; a refusal would hold the file.
 WORKBOOK_REPARSE_TIMEOUT = 240
 TEXT_FORMS = frozenset(("txt", "md", "log", "rst"))
 # csv/tsv: the strict intake reader's row units are accepted only when an independent reparse is complete with no
