@@ -28,6 +28,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import stat
 import sys
@@ -597,14 +598,16 @@ def account(package):
     sheets = []
     for index, sheet in enumerate(book.worksheets, 1):
         sheet.reset_dimensions()
+        part = "xl/worksheets/sheet%d.xml" % index
+        serialized = package.read(part).count(b"<row ")  # a skipped row number is not in the file; the reader fills it in
         rows = cells = formulas = 0
         for row in sheet.iter_rows():
             values = [c for c in row if c.value is not None]
             rows += 1
             cells += len(values)
             formulas += sum(c.data_type == "f" for c in values)
-        sheets.append({"name": sheet.title, "sheet_id": str(index), "part": "xl/worksheets/sheet%d.xml" % index,
-                       "state": sheet.sheet_state, "serialized_rows": rows, "serialized_cells": cells,
+        sheets.append({"name": sheet.title, "sheet_id": str(index), "part": part, "grid_row_extent": rows,
+                       "state": sheet.sheet_state, "serialized_rows": serialized, "serialized_cells": cells,
                        "explicit_blank_cells": 0, "formula_cells": formulas})
     book.close()
     return {"schema": "workbook-native-accounting-v1",
@@ -737,10 +740,18 @@ class LargeWorkbookStageTests(ExtractStageCase):
         from openpyxl import Workbook
         book = Workbook(write_only=True)
         sheet = book.create_sheet("Synthetic audit")
-        for row in range(1, 100_003):
+        for row in range(1, 100_004):
             sheet.append([row, *[f"x{column}" for column in range(2, 16)]])
-        output = io.BytesIO()
-        book.save(output)
+        full, output = io.BytesIO(), io.BytesIO()
+        book.save(full)
+        # The released file has 100,002 rows and skips row 2, so its last row is 100,003.
+        with zipfile.ZipFile(full) as source, zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target:
+            for info in source.infolist():
+                data = source.read(info)
+                if info.filename == "xl/worksheets/sheet1.xml":
+                    data, dropped = re.subn(rb'<row r="2".*?</row>', b"", data, count=1, flags=re.DOTALL)
+                    assert dropped == 1 and data.count(b"<row ") == 100_002
+                target.writestr(info, data)
         return (("audit.xlsx", output.getvalue()),)
 
     def test_all_100002_rows_survive_records_extract_and_accept(self):
@@ -765,10 +776,10 @@ class LargeWorkbookStageTests(ExtractStageCase):
             self.assertEqual(loc["row_start"], row + 1)
             for line in unit["text"].split("\n"):
                 row += 1
-                self.assertEqual(json.loads(line), [[1, "n", row],
+                self.assertEqual(json.loads(line), [] if row == 2 else [[1, "n", row],
                     *[[column, "s", f"x{column}"] for column in range(2, 16)]])
             self.assertEqual(loc["row_end"], row)
-        self.assertEqual(row, 100_002)
+        self.assertEqual(row, 100_003)
 
         from campaign_tool.records import analysis_export as export
         from campaign_tool.records.outcomes import textstate
@@ -786,7 +797,7 @@ class LargeWorkbookStageTests(ExtractStageCase):
                 if line.startswith(b"[[SHEET "):
                     count += 1
                     self.assertEqual(line, f'[[SHEET "Synthetic audit" ROW {count}]]\n'.encode())
-            self.assertEqual(count, 100_002)
+            self.assertEqual(count, 100_003)
             with mock.patch.object(export.ar, "MAX_BYTES", len(body) - 1):
                 self.assertEqual(export._prepare(db, self.processing, subject, states[subject]),
                                  (None, None, None, "EXPORT_TEXT_TOO_LARGE"))
@@ -798,7 +809,7 @@ class OverboundWorkbookStageTests(ExtractStageCase):
     def attachments(self):
         from openpyxl import Workbook
         book = Workbook()
-        book.active["A100003"] = "Synthetic final cell"
+        book.active["A101001"] = "Synthetic final cell"
         output = io.BytesIO()
         book.save(output)
         return (("sparse.xlsx", output.getvalue()),)

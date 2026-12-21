@@ -31,7 +31,7 @@ acceptance limits. Workbooks that fit the previous limits keep their row units.
 Larger workbooks use `workbook_row_block` units, each with a sheet and inclusive
 `row_start`/`row_end`, up to 128 rows and 128 KiB of text. Each text line is one
 row of `[column, original cell type, value]` tuples; column numbers are one-based.
-The compact path counts at most 100,002 rows, including any sparse placeholders.
+The compact path counts at most 101,000 rows, including any sparse placeholders.
 It retains the 64 MiB derived cap and has a workbook-only 64 MiB source receipt
 cap. Nothing past a bound is enrolled as a prefix. Analysis export writes a sheet
 and row citation for each row or emits no text with `EXPORT_TEXT_TOO_LARGE`.

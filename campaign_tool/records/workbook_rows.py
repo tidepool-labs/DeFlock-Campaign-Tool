@@ -3,7 +3,9 @@ import json
 import re
 
 BLOCK = "workbook_row_block"
-MAX_ROWS = 100_002
+# A vendor export stops at 100,000 data rows; title, header and skipped rows come on top (the released file this was
+# built for ends at row 100,003). The byte limits below are what bound the work.
+MAX_ROWS = 101_000
 MAX_BLOCK_ROWS = 128
 MAX_BLOCK_TEXT = 128 * 1024
 MAX_PART = 16 * 1024 * 1024  # above this, only worksheet XML is eligible
