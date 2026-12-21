@@ -1,7 +1,7 @@
 """Read-only export of hash-bound record text per settled run (DFGL-06A, container side).
 
 `records analysis-export` copies, per settled `run_*` run, the DFGL-05 analysis-ready manifest,
-a [[PAGE n]]-marked text copy of each ready record named by its original sha256, TEXTS.csv (with
+a locator-marked text copy of each ready record named by its original sha256, TEXTS.csv (with
 the received item's received_at and source) and a hashed EXPORT.json, as folders or a
 deterministic tar on stdout. It never copies originals, mail or approvals and never writes in the
 project. Text derivatives are review-required; the export is not a review. See
@@ -38,6 +38,12 @@ COLUMNS = ("original_sha256", "agency_id", "request_id", "pages", "text_sha256",
 FLAG = "read_with_flag"
 FLAG_COLUMNS = COLUMNS + ("page_flags",)  # only in a run export that holds at least one flagged record
 PAGE_HEADER = re.compile(r"\[\[PAGE ([1-9][0-9]{0,8})( FLAGGED)?\]\]")
+POSITION = r"[1-9][0-9]{0,8}"
+SHEET_NAME = r'"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-f]{4}))+"'
+ROW_MARKER = rf"\[\[(?:LINE {POSITION}|RECORD {POSITION}|SHEET {SHEET_NAME} ROW {POSITION})\]\]"
+ROW_HEADER = re.compile(ROW_MARKER)
+ROW_PREFIXES = (b"[[LINE ", b"[[RECORD ", b"[[SHEET ")
+ROW_KINDS = {"text_line", "csv_header", "csv_row", "workbook_sheet", "workbook_row"}
 
 
 class Refusal(Exception):
@@ -167,16 +173,62 @@ def _corrected_pages(db, processing, digest):
         return None
 
 
+def _row_blocks(units):
+    """Render one homogeneous extraction in ordinal order; refuse unknown, mixed or ambiguous locators."""
+    def positive(n):
+        return type(n) is int and 0 < n <= 999_999_999
+
+    family, blocks, seen, size = None, [], set(), 0
+    for unit in units:
+        kind, loc, text = unit["kind"], unit["locator"], unit["text"]
+        if unit["page"] is not None:
+            return None
+        if kind == "text_line" and set(loc) == {"line"} and positive(loc["line"]):
+            shape, label = "text", f'LINE {loc["line"]}'
+        elif (kind in {"csv_header", "csv_row"} and set(loc) == {"record", "line_start", "line_end"}
+              and all(positive(n) for n in loc.values()) and loc["line_start"] <= loc["line_end"]
+              and (kind == "csv_header") == (loc["record"] == 1)):
+            shape, label = "csv", f'RECORD {loc["record"]}'
+        elif (kind in {"workbook_sheet", "workbook_row"} and isinstance(loc.get("sheet"), str) and loc["sheet"]):
+            shape, label = "workbook", None
+            if kind == "workbook_row" and set(loc) == {"sheet", "row"} and positive(loc["row"]):
+                label = f'SHEET {json.dumps(loc["sheet"])} ROW {loc["row"]}'
+            elif kind != "workbook_sheet" or set(loc) != {"sheet"} or text:
+                return None
+        else:
+            return None
+        if (family is not None and family != shape) or label in seen:
+            return None
+        family = shape
+        if label is None:  # empty workbook sheet metadata, not a text row
+            continue
+        seen.add(label)
+        # An original can contain a line that looks exactly like a header. Keep it as prose, not a second citation.
+        text = "\n".join(" " + line if ROW_HEADER.fullmatch(line) or PAGE_HEADER.fullmatch(line) else line
+                         for line in text.split("\n"))
+        block = f"[[{label}]]\n{text}\n".encode("utf-8")
+        size += len(block)
+        if size > ar.MAX_BYTES:  # the same member bound used by analysis-sync and export readback
+            return None
+        blocks.append(block)
+    return b"".join(blocks) if blocks else None
+
+
 def _prepare(db, processing, digest, state):
     """-> (bytes, pages, flagged page numbers, None) or (None, None, None, not-ready code). Never partial text. A page with a
     verified model correction is exported as the corrected text, never as its OCR text (AGE-2758)."""
     if state not in READY_STATES:
         return None, None, None, "TEXT_NOT_READY"
     try:
-        units, diagnostics, _ = ri._current_units(db, processing, digest)
+        units, diagnostics, _ = ri._current_units(db, processing, digest, locators=True)
     except (ValueError, OSError):
         return None, None, None, "EXTRACTION_UNAVAILABLE"
-    if diagnostics or not units:
+    if diagnostics == ["page_locator_unavailable"] and state == "text_reviewed":
+        body = _row_blocks(units)
+        if body is not None:
+            return body, None, [], None  # no real page count; the existing public evidence gate must stay closed
+    units = [u for u in units if u["page"] is not None or u["kind"] != "email_headers"]
+    if diagnostics or not units or any(u["page"] is None or u["kind"] in ROW_KINDS for u in units):
         return None, None, None, "EXTRACTION_UNAVAILABLE"
     flagged = _flagged_pages(db, processing, digest, state == "ocr_flagged")
     corrected = _corrected_pages(db, processing, digest) if flagged is not None else None

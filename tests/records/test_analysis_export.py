@@ -6,7 +6,6 @@ import io
 import json
 import os
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -14,6 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from campaign_tool.records import analysis_bridge as ab
 from campaign_tool.records import analysis_export as ae
 from campaign_tool.records import cli
 from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter
@@ -21,6 +21,7 @@ from campaign_tool.records.ledger import store
 from campaign_tool.records.outcomes import analysis_ready as ar
 from campaign_tool.records.outcomes import textstate as ts
 from tests.records import test_outcome_factsheets as _fs
+from tests.records.test_native_extract import ExtractStageCase, synthetic_workbook_component
 from tests.records.test_outcome_textstate import finish_extract, mark_ocr, write_extract_list
 
 R1, R2, R3 = ("run_2026110%dT000000Z_%s" % (n, c * 8) for n, c in ((1, "a"), (2, "b"), (3, "c")))
@@ -184,6 +185,32 @@ class AnalysisExportTests(unittest.TestCase):
                 folder = self.export_dir("--run", run) / run
                 self.assertEqual([r["state"] for r in self.rows(folder)], ["TEXT_NOT_READY"])
                 self.assertFalse((folder / "texts").exists())
+
+    def test_nonpage_refusals_never_export_the_valid_prefix(self):
+        digest, _ = self.document(PAGES, "ag1")
+        first = {"kind": "text_line", "locator": {"line": 1}, "page": None, "text": "first"}
+        second = dict(first, locator={"line": 2}, text="second")
+        cases = (
+            (dict(second, kind="csv_row", locator={"record": 2, "line_start": 2, "line_end": 2}), [], ae.ar.MAX_BYTES),
+            (dict(second, kind="pdf_page", locator={"page": 2}, page=2), [], ae.ar.MAX_BYTES),
+            (dict(second, kind="docx_paragraph", locator={"part": "word/document.xml", "paragraph": 2}), [], ae.ar.MAX_BYTES),
+            (dict(second, kind="workbook_row", locator={"row": 2}), [], ae.ar.MAX_BYTES),
+            (second, ["current_extraction_unavailable"], ae.ar.MAX_BYTES),
+            (second, [], len(b"[[LINE 1]]\nfirst\n")),
+        )
+        for later, extra, bound in cases:
+            for reverse in (False, True):
+                units = [first, later]
+                if later["kind"] == "workbook_row":
+                    units[0] = dict(first, kind="workbook_row", locator={"sheet": "Data", "row": 1})
+                if reverse:
+                    units.reverse()
+                current = (units, ["page_locator_unavailable", *extra], None)
+                with (self.subTest(kind=later["kind"], locator=later["locator"], diagnostic=extra, bound=bound, reverse=reverse),
+                      mock.patch.object(ae.ri, "_current_units", return_value=current), mock.patch.object(ae.ar, "MAX_BYTES", bound)):
+                    # The small member bound models an output that cannot fit both blocks.
+                    self.assertEqual(ae._prepare(None, self.processing, digest, "text_reviewed"),
+                                     (None, None, None, "EXTRACTION_UNAVAILABLE"))
 
     def test_after_selection_settled_paging_and_missing_manifest_marker(self):
         digest, _ = self.document(PAGES, "ag1")
@@ -370,7 +397,76 @@ class AnalysisExportTests(unittest.TestCase):
             self.assertIn("%s/texts/%s.txt" % (R1, digest), tar.getnames())
 
 
-del _fs
+class NativeAnalysisExportTests(ExtractStageCase):
+    @property
+    def attachments(self):
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        sheet = wb.active
+        assert sheet is not None
+        sheet.title = 'Données "nuit"'
+        sheet.append(["first sheet"])
+        sheet.append(["next row"])
+        wb.create_sheet("Second").append(["second sheet"])
+        xlsx = io.BytesIO()
+        wb.save(xlsx)
+        return (("log.xlsx", xlsx.getvalue()), ("log.csv", b'event,note\r\n1,"two\r\nlines"\r\n2,last\r\n'),
+                ("log.txt", b'first\n\n[[LINE 99]]\nlast\n'))
+
+    def test_accepted_native_originals_export_under_their_actual_locators(self):
+        from campaign_tool.records import workbook_policy
+
+        component, pin = synthetic_workbook_component(self.temp.name)
+        with mock.patch.object(workbook_policy, "COMPONENT_SHA256", pin):
+            code, result, raw = self.stage("--workbook-policy", str(component))
+        self.assertContract(code, result, raw)
+        self.assertEqual(self.outcomes(result), {"EXTRACTED": 6})
+        states = {r["sha256"]: r["state"] for r in ts.build(R1, ts.load_list(
+            self.processing / "runs" / "extract-run-t11k.json"), set())["records"]}
+        originals = {name: hashlib.sha256(raw).hexdigest() for name, raw in self.payloads.items()}
+        self.assertTrue(all(states[digest] == "text_reviewed" for digest in originals.values()))
+        items = [{"original_sha256": digest, "kind": "records", "agency_id": "ag1", "request_id": "rq1"}
+                 for digest in originals.values()]
+        outcomes = self.project / "run-outputs" / R1 / "outcomes"
+        outcomes.mkdir(parents=True)
+        (outcomes / "analysis-ready.json").write_text(json.dumps(ar.build(R1, {"items": items}, None, states, {})))
+        dest = Path(self.temp.name) / "export"
+        dest.mkdir()
+        args = ["--project", str(self.project), "--run", R1, "--out", str(dest)]
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(ae.main(args), 0)
+        out = dest / R1
+        with (out / "TEXTS.csv").open(newline="") as handle:
+            rows = {r["original_sha256"]: (r["state"], r["pages"]) for r in csv.DictReader(handle)}
+        self.assertEqual(rows, {d: ("exported", "") for d in originals.values()})
+        workbook, records, lines = [(out / "texts" / (d + ".txt")).read_text() for d in originals.values()]
+        pairs = list(zip(workbook.splitlines()[::2], workbook.splitlines()[1::2]))
+        self.assertEqual([(mark, json.loads(value)[0]["value"]) for mark, value in pairs], [
+            (r'[[SHEET "Donn\u00e9es \"nuit\"" ROW 1]]', "first sheet"),
+            (r'[[SHEET "Donn\u00e9es \"nuit\"" ROW 2]]', "next row"),
+            ('[[SHEET "Second" ROW 1]]', "second sheet"),
+        ])
+        self.assertEqual(records, '[[RECORD 1]]\n["event", "note"]\n[[RECORD 2]]\n["1", "two\\r\\nlines"]\n'
+                                  '[[RECORD 3]]\n["2", "last"]\n')
+        self.assertEqual(lines, '[[LINE 1]]\nfirst\n[[LINE 2]]\n\n[[LINE 3]]\n [[LINE 99]]\n[[LINE 4]]\nlast\n')
+        with mock.patch.object(ae.ri, "MAX_TEXT_BYTES", 1), contextlib.redirect_stderr(io.StringIO()):
+            blocked = dest / "blocked"
+            blocked.mkdir()
+            self.assertEqual(ae.main([*args[:-1], str(blocked)]), 0)
+        with (blocked / R1 / "TEXTS.csv").open(newline="") as handle:
+            self.assertEqual([(r["state"], r["text_sha256"]) for r in csv.DictReader(handle)],
+                             [("EXTRACTION_UNAVAILABLE", "")] * 3)
+        self.assertFalse((blocked / R1 / "texts").exists())
+
+        # Pass the producer's actual export into the receiving CLI, including its hash and flag checks.
+        root = Path(self.temp.name) / "host"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ab.sync_main(["--root", str(root), "--receive", str(dest)]), 0)
+        self.assertEqual((root / ".analysis" / "runs" / R1 / "TEXTS.csv").read_bytes(), (out / "TEXTS.csv").read_bytes())
+
+
+del _fs, ExtractStageCase
 
 
 if __name__ == "__main__":

@@ -126,9 +126,12 @@ def _marked(rows, files):
         if r["state"] != "exported":
             continue
         try:
-            marked = ae.flagged_headers(files["texts/%s.txt" % r["original_sha256"]].decode("utf-8"))
+            text = files["texts/%s.txt" % r["original_sha256"]].decode("utf-8")
         except (KeyError, UnicodeDecodeError):
             return False
+        if ae.ROW_HEADER.fullmatch(text.partition("\n")[0]) and r["pages"] != "":
+            return False  # row/line inputs have no pages, including for the public evidence bounds check
+        marked = ae.flagged_headers(text)
         if marked != set(r["flags"]) or seen.setdefault(r["original_sha256"], r["flags"]) != r["flags"]:
             return False
     return True

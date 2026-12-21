@@ -44,7 +44,7 @@ copy it to `S.json` only when none exists; `--check-only` then gives `CONFIG_PEN
 ## Export (DFGL-06A, container side)
 
 `records analysis-export` is a read-only command that runs inside the records container. It exports, per
-settled run, the DFGL-05 analysis-ready manifest and a page-marked text copy of each ready record, so the
+settled run, the DFGL-05 analysis-ready manifest and a locator-marked text copy of each ready record, so the
 review lane (DFGL-06/06B/07, host side) can work from hash-bound text without touching the project. It never
 copies originals, mail, approvals or credentials, never writes inside the project, and starts nothing. Text
 derivatives are review-required; exporting them is not a review.
@@ -60,13 +60,23 @@ records analysis-export --project P (--run RUN | --after RUN|- [--max-runs N]) (
   settled run (`EXPORT_RUN_UNSETTLED`, exit 3, otherwise).
 - **Folder per run** (`<run_id>/`): `analysis-ready.json` (byte copy); `texts/<original_sha256>.txt` (0600; one
   `[[PAGE n]]` block per page, unit text in ordinal order) only for a record whose text state is `text_reviewed`
-  or `ocr_flagged` (DF2007-07) and whose current extraction units are all paged and hash-bound; `TEXTS.csv`
+  or `ocr_flagged` (DF2007-07) and whose current extraction units are all paged and hash-bound, or the
+  native locators described below; `TEXTS.csv`
   (`original_sha256,agency_id,request_id,pages,text_sha256,state,received_at,received_at_source`, plus a ninth column
   `page_flags` only in a run export that holds at least one flagged record: compact JSON such as
   `{"1":"read_with_flag","3":"read_with_flag"}`, `{}` on the other rows; a run with no flagged record keeps the exact
   eight-column bytes); `EXPORT.json`
   (`records-analysis-export-v1`, `schemas/records-analysis-export-v1.json`; sha256 of every other file; written
   last).
+- **Native locators (private analysis only).** For a `text_reviewed` record, a complete hash-bound extraction
+  with only `page_locator_unavailable` can instead use `[[LINE n]]` for text, `[[RECORD n]]` for CSV (including
+  the header as record 1), or `[[SHEET "sheet name" ROW n]]` for spreadsheets. Sheet names are JSON strings;
+  workbook sheet metadata is not a text row. Units stay in extraction order; a literal source line that
+  matches a header is indented by one space so it stays text. Mixed or unknown locators, any other diagnostic,
+  or reusing a locator for two text units refuses the whole record. Existing extraction bounds and the
+  64 MiB export member bound apply; there is no partial text. In private review, cite the locator shown in
+  the text block, not its cache index. `pages` stays empty in `TEXTS.csv` and `SOURCES.csv` so row/line evidence
+  cannot satisfy the existing public page-citation gate. Retained runs are not rewritten.
 - **Flagged pages (DF2007-07).** Each current review-required OCR page goes through `ocr_review.page_use_allowed` against the
   read-only snapshot and the exact review bindings when the export is built (a manifest string alone cannot bypass a rejection
   or a binding that changed since its decision). An unreviewed page at confidence 80 or more is `read_with_flag`: its header is
