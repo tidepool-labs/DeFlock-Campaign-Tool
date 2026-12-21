@@ -7,9 +7,13 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import time
 
 from .. import approval_queue as aq, ask_ledger, mail_drafts
 from . import mail_routing as routing, mail_signals, received_items, unmatched
+
+
+SYNC_WAIT = 45  # seconds; the mailbox sync runs every ten minutes and takes under fifteen
 
 
 def _check(ok):
@@ -309,14 +313,42 @@ def enrich(project_dir, db, report, signals, decisions):
 ERRORS = ask_ledger.ERRORS + (sqlite3.Error, RecursionError, IndexError, mail_drafts.MailDraftError)
 
 
+def _syncing(project_dir):
+    """The sync replaces its status file atomically and marks it in progress until the inventory is complete."""
+    try:
+        raw = ask_ledger.read(Path(project_dir) / "mail-history" / "SYNC-STATUS.json", private=False)
+        return aq._strict_load(raw, "mail_sync")["in_progress"] is True
+    except ERRORS:
+        return False
+
+
+def after_sync(project_dir, read):
+    """Retry a read only while the mailbox sync is running, for a bounded time. Any other error is final."""
+    deadline = time.monotonic() + SYNC_WAIT
+    while True:
+        # The sync can also finish between a failed read and the second look.
+        running = _syncing(project_dir)
+        try:
+            return read()
+        except ERRORS:
+            if time.monotonic() >= deadline or not (running or _syncing(project_dir)):
+                raise
+        time.sleep(1)
+
+
 def attach(project_dir, db, report, signals, decisions):
     """One coherent projection or a visible error. A corrupt input cannot partially alter later drafting."""
     if not os.path.lexists(Path(project_dir) / "mail-history" / "SYNC-STATUS.json"):
         return
-    candidate = {"items": [dict(item) for item in report["items"]]}
+
+    def read():
+        candidate = {"items": [dict(item) for item in report["items"]]}
+        enrich(project_dir, db, candidate, signals, decisions)
+        return candidate
+
     try:
         _check("message_links_invalid" not in report["diagnostics"])
-        enrich(project_dir, db, candidate, signals, decisions)
+        candidate = after_sync(project_dir, read)
     except ERRORS:
         report["diagnostics"].append("mail_filing_unavailable")
         report["mail_filing"] = {"error": "filing_unavailable"}

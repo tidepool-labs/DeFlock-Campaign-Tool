@@ -19,7 +19,7 @@ def model(project, now=None):
     if not os.path.lexists(Path(project) / "mail-history"):
         return {"monitored": False}
     try:
-        data, stamps = mail_filing.snapshot(project)
+        data, stamps = mail_filing.after_sync(project, lambda: mail_filing.snapshot(project))
         decisions, invalid = mail_filing.unmatched.current_link_rows(project)
         if invalid:
             raise ValueError("links_invalid")
