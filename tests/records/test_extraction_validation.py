@@ -30,7 +30,7 @@ class ExtractionValidationTests(unittest.TestCase):
         patch.dict(self.stages._INSTALLED_PROFILES, {}, clear=True).start()
         self.config = enrollment.sha(b'synthetic trust configuration')
 
-    def actual(self, pdf=False, pad=0):
+    def actual(self, pdf=False, pad=0, form='txt'):
         if pdf:
             from pypdf import PdfWriter
             from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
@@ -65,7 +65,7 @@ class ExtractionValidationTests(unittest.TestCase):
                         (self.subject, stage, 'pending', None, 'fixture', self.store.now(), 'intake', None))
                 con.commit()
         out = self.root / 'actual'; out.mkdir(mode=0o700)
-        result = routes.extract(self.source, self.subject, out, 'pdf' if pdf else 'txt', timeout=20)
+        result = routes.extract(self.source, self.subject, out, 'pdf' if pdf else form, timeout=20)
         self.path = Path(result['run_path']) / 'extraction.json'
         if pdf:
             # Genuine installed distribution metadata only. A module __version__
@@ -164,6 +164,26 @@ class ExtractionValidationTests(unittest.TestCase):
         self.assertEqual(counts['stages']['review']['pending'], 1)
         with self.store.ledger(self.database, readonly=True) as con:
             self.assertTrue(all(row[0] == 1 for row in con.execute('SELECT test_only FROM stage_validation_authority')))
+
+    def test_complete_csv_passes_by_independent_reparse(self):
+        # An agency's released audit-log CSV (AGE-6536): before, legacy-intake:csv was unsupported_complete_parser.
+        self.actual(form='csv'); self.install(); self.runner()
+        self.assertEqual(json.loads(self.path.read_text())['parser'], 'legacy-intake:csv')
+        content, self.original, coverage = self.validator.evidence(self.enrolled['import_id'])
+        self.assertEqual(coverage['denominator'], {'kind': 'items', 'total': 2})
+        self.test_runner.set_content(self.subject, 'extract', content, author_id='fixture', tier='A')
+        claim = self.test_runner.claim(self.subject, 'extract')['claim_id']
+        receipt = self.packet('extract', content, coverage)
+        result = self.test_runner.promote(self.subject, 'extract', validation.encoded(receipt), claim_id=claim)
+        self.assertEqual(result['status'], 'done')
+
+    def test_csv_with_parser_issue_stays_refused(self):
+        # A CSV the strict reader could not take cleanly (encoding fallback) is never accepted.
+        self.actual(form='csv')
+        with patch.object(routes, 'extract', return_value={'status': 'complete', 'issues': [{'code': 'encoding_fallback'}]}):
+            self.install()
+            with self.assertRaisesRegex(enrollment.ExtractionBindingError, 'installed_reparse_incomplete'):
+                self.validator.evidence(self.enrolled['import_id'])
 
     def test_complete_pdf_passes_functional_extract_preserves_visual_hold(self):
         self.prepared(pdf=True)

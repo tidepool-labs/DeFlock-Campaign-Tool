@@ -37,7 +37,9 @@ MAX_ACCEPT_PAGES = 256
 # the serving host, so 20 s refused it as installed_pdf_reparse_timeout; 120 s covers the 256-page cap with margin.
 PDF_REPARSE_TIMEOUT = 120
 TEXT_FORMS = frozenset(("txt", "md", "log", "rst"))
-REPARSE_FORMS = frozenset(("eml", "msg", "docx"))
+# csv/tsv: the strict intake reader's row units are accepted only when an independent reparse is complete with no
+# issues (an encoding fallback stays refused), so an agency's released audit-log CSV reaches analysis (AGE-6536).
+REPARSE_FORMS = frozenset(("eml", "msg", "docx", "csv", "tsv"))
 
 
 def require(ok, reason):
