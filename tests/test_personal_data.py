@@ -1281,7 +1281,7 @@ MODULE_FUNCTIONS = {
     'site': ('_copy', '_csv_text', '_write', 'build_site', 'build_starter',),
     'site_check': ('write_weights',),
     'social': ('_write_drafts', 'build_event_social', 'build_meeting_social', 'build_outcome_social', 'build_social',),
-    'social_instagram': ('build_instagram',),  # AGE-6607: offline review drafts (SVG + caption text + index.html) from an organizer-reviewed public manifest in a new 0700 kit/instagram/<batch>; no store read, nothing posted
+    'social_instagram': ('_png', 'build_instagram',),  # AGE-6605/6607: offline drafts (SVG, optional PNG, caption and alt text, index.html) from an organizer-reviewed public manifest in a new 0700 kit/instagram/<batch>; _png draws in a temporary folder it removes; no store read, nothing posted
     'social_threads': ('build_thread_social',),
     'source_bundle': ('bundle_bytes',),  # DF0022-11: builds the archive in memory; the caller writes it
     'sources_cmd': ('_batch_write', '_rewrite', '_write_atomic', 'add_source',),

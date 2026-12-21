@@ -1,11 +1,16 @@
 import json
+import struct
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
+
+from campaign_tool import social_instagram
 
 
 class InstagramDraftTests(unittest.TestCase):
@@ -42,7 +47,7 @@ class InstagramDraftTests(unittest.TestCase):
         output = self.root / "kit/instagram/test-batch"
         preview = (output / "index.html").read_text(encoding="utf-8")
         self.assertIn("not posted", run.stdout)
-        self.assertEqual(len(list(output.iterdir())), 13)
+        self.assertEqual(len(list(output.iterdir())), 17)
         for row in self.manifest["drafts"]:
             for name, size in (("feed", "1350"), ("story", "1920")):
                 filename = f"{row['id']}-{name}.svg"
@@ -92,3 +97,68 @@ class InstagramDraftTests(unittest.TestCase):
                     self.assertNotIn(str(bad), run.stderr)
                 self.assertFalse((self.root / "kit").exists())
                 row[key] = old
+
+    def fake_browser(self, body):
+        path = self.root / "browser"
+        path.write_text(f"#!{sys.executable}\n" + textwrap.dedent(body), encoding="utf-8")
+        path.chmod(0o700)
+        return mock.patch.object(social_instagram, "BROWSERS", (str(path),))
+
+    def build(self, batch, **options):
+        source = self.root / "drafts.json"
+        source.write_text(json.dumps(self.manifest), encoding="utf-8")
+        return social_instagram.build_instagram(self.root, source, batch, **options)
+
+    #: Writes a PNG header of the requested size followed by the card it was given, so a test can read what was drawn.
+    DRAW = """
+        import struct, sys
+        from pathlib import Path
+        from urllib.parse import unquote, urlsplit
+        flags = dict(arg.split("=", 1) for arg in sys.argv[1:-1] if "=" in arg)
+        width, height = map(int, flags["--window-size"].split(","))
+        card = Path(unquote(urlsplit(sys.argv[-1]).path)).read_bytes()
+        Path(flags["--screenshot"]).write_bytes(b"\\x89PNG\\r\\n\\x1a\\n\\0\\0\\0\\rIHDR" + struct.pack(">II", width, height) + card)
+        """
+
+    def test_png_package_is_sized_unmarked_and_has_alt_text_and_hashtags(self):
+        self.manifest["hashtags"] = ["#ALPR", "#CedarCity"]
+        with self.fake_browser(self.DRAW):
+            self.assertEqual(self.build("ready", png=True), 4)
+        output = self.root / "kit/instagram/ready"
+        self.assertEqual(len(list(output.iterdir())), 25)
+        for row in self.manifest["drafts"]:
+            for name, size in (("feed", 1350), ("story", 1920)):
+                data = (output / f"{row['id']}-{name}.png").read_bytes()
+                self.assertEqual(struct.unpack(">II", data[16:24]), (1080, size))
+                self.assertNotIn(b"DRAFT FOR REVIEW", data)
+                self.assertEqual(b"in caption" in data, name == "feed")  # a Story has no caption to point to
+                self.assertIn("DRAFT FOR REVIEW", (output / f"{row['id']}-{name}.svg").read_text(encoding="utf-8"))
+            self.assertTrue((output / f"{row['id']}.txt").read_text(encoding="utf-8").endswith("\n\n#ALPR #CedarCity\n"))
+        self.assertIn("BY THE NUMBERS: 42%", (output / "traffic-alt.txt").read_text(encoding="utf-8"))
+        self.assertIn("traffic-feed.png", (output / "index.html").read_text(encoding="utf-8"))
+
+    def test_png_failure_leaves_no_batch_and_keeps_the_earlier_one(self):
+        self.build("earlier")
+        kept = {path.name: path.read_bytes() for path in (self.root / "kit/instagram/earlier").iterdir()}
+        wrong_size = self.DRAW.replace("width, height)", "width, height - 1)")
+        self.assertNotEqual(wrong_size, self.DRAW)
+        for body, message in (("raise SystemExit(1)", "did not draw"), ("", "did not draw"), (wrong_size, "expected a 1080x1350")):
+            with self.subTest(message=message, body=body[:20]), self.fake_browser(body):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.build("next", png=True)
+        with mock.patch.object(social_instagram, "BROWSERS", (str(self.root / "absent"),)):
+            with self.assertRaisesRegex(ValueError, "needs an installed browser"):
+                self.build("next", png=True)
+        self.assertEqual([path.name for path in (self.root / "kit/instagram").iterdir()], ["earlier"])
+        self.assertEqual({path.name: path.read_bytes() for path in (self.root / "kit/instagram/earlier").iterdir()}, kept)
+
+    def test_bad_hashtags_and_colliding_file_names_are_refused(self):
+        for tags in ("#ALPR", ["ALPR"], ["#two words"], ["#ALPR"] * 11, ["#ok", 5]):
+            with self.subTest(tags=tags), self.assertRaisesRegex(ValueError, "hashtags"):
+                self.manifest["hashtags"] = tags
+                self.build("next")
+        del self.manifest["hashtags"]
+        self.manifest["drafts"][1]["id"] = "traffic-alt"
+        with self.assertRaisesRegex(ValueError, "share a file name"):
+            self.build("next")
+        self.assertFalse((self.root / "kit").exists())

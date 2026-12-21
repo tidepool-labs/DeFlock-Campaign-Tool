@@ -987,6 +987,8 @@ def main():
     instagram_p = commands.add_parser("social-instagram", help="Render a private Instagram review batch; posts nothing")
     for flag in ("--directory", "--input", "--batch"):
         instagram_p.add_argument(flag, required=True)
+    instagram_p.add_argument("--png", action="store_true",
+                             help="Also draw PNG files for manual posting (needs an installed Chrome or Chromium)")
     press = commands.add_parser("press", help="Draft private press material; sends nothing")
     press_commands = press.add_subparsers(dest="press_command", required=True)
     press_draft = press_commands.add_parser("draft")
@@ -2167,7 +2169,7 @@ def main():
                        args.finding[0] if args.thread else None, args.events)
         elif args.command == "social-instagram":
             from .social_instagram import build_instagram
-            count = build_instagram(root, Path(args.input).expanduser(), args.batch)
+            count = build_instagram(root, Path(args.input).expanduser(), args.batch, png=args.png)
             print(f"{count} Instagram drafts rendered in kit/instagram/{args.batch} (not posted).")
         elif args.command == "press":
             if args.press_command == "check":

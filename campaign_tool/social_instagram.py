@@ -1,5 +1,9 @@
 """Render a private Instagram review batch from organizer-reviewed, public inputs."""
 import re
+import shutil
+import struct
+import subprocess
+import tempfile
 from datetime import date, datetime, timezone
 from html import escape
 from pathlib import Path
@@ -15,6 +19,8 @@ from .privacy_patterns import refusal
 
 SOURCE = ("source", "source_date", "url")
 FORMATS = {"feed": 1350, "story": 1920}
+FOOTERS = {"feed": "Source links in caption", "story": "Sources named above"}  # a Story has no caption
+BROWSERS = ("google-chrome", "chromium", "chromium-browser")
 
 
 def _fields(row, names, label):
@@ -122,17 +128,34 @@ def _draft(row, index, now, today):
     return ident, category, headline, blocks, "\n\n".join(captions) + "\n"
 
 
-def _svg(brand, draft, height):
+def _hashtags(tags):
+    if (not isinstance(tags, list) or len(tags) > 10
+            or not all(isinstance(tag, str) and re.fullmatch(r"#[A-Za-z][A-Za-z0-9]{1,29}", tag) for tag in tags)):
+        raise ValueError("Instagram input.hashtags: expected at most 10 tags such as #ALPR")
+    if problem := next(filter(None, (refusal("Instagram input.hashtags", tag[1:]) for tag in tags)), None):
+        raise ValueError(problem)
+    return " ".join(tags)
+
+
+def _alt(draft):
+    _, category, headline, blocks, _ = draft
+    return "\n".join([f"{category}: {headline}", *(f"{main} ({note})" for main, note in blocks)]) + "\n"
+
+
+def _svg(brand, draft, height, footer="DRAFT FOR REVIEW"):
     _, category, headline, blocks, _ = draft
     # Monospace width is predictable across offline viewers; keep Story text out of the UI overlays.
     top = 88 if height == 1350 else 312
     bottom = height - (88 if height == 1350 else 312)
     title_parts = wrap(headline, 23, break_on_hyphens=False)
     body = [(brand, 34, "#092b2d", top + 45), (category, 34, "#005c55", top + 107)]
-    y = top + 204
+    fixed = len(body)
+    # One aggregate number fills the card width; every other headline keeps the wrapped size.
+    title = min(170, int(880 / (0.61 * len(headline)))) if category == "BY THE NUMBERS" else 62
+    y = top + 142 + title
     for line in title_parts:
-        body.append((line, 62, "#092b2d", y))
-        y += 70
+        body.append((line, title, "#092b2d", y))
+        y += title + 8
     y += 16
     for main, note in blocks:
         for part, size, columns, line_height, color in (
@@ -144,7 +167,9 @@ def _svg(brand, draft, height):
         y += 28
     if y > bottom - 52:
         raise ValueError("card copy does not fit both formats; shorten wording without dropping source details")
-    body.append(("DRAFT FOR REVIEW", 30, "#005c55", bottom))
+    drop = (bottom - 52 - y) // 3  # share spare height instead of leaving it all under the text
+    body[fixed:] = [(text, size, color, at + drop) for text, size, color, at in body[fixed:]]
+    body.append((footer, 30, "#005c55", bottom))
     texts = "\n".join(f'<text x="100" y="{y}" font-size="{size}" fill="{color}">{escape(text)}</text>'
                       for text, size, color, y in body)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="{height}" viewBox="0 0 1080 {height}" '
@@ -154,11 +179,38 @@ def _svg(brand, draft, height):
             f'<g font-family="monospace" font-weight="bold">\n{texts}\n</g>\n</svg>\n')
 
 
-def _preview(drafts):
+def _browser():
+    found = next(filter(None, map(shutil.which, BROWSERS)), None)
+    if found is None:
+        raise ValueError(f"PNG export needs an installed browser ({', '.join(BROWSERS)}); nothing was written")
+    return found
+
+
+def _png(browser, svg, height):
+    """The card as PNG bytes, drawn by a local headless browser with a throwaway profile and no name lookups."""
+    with tempfile.TemporaryDirectory(prefix="instagram-") as temp:
+        card, shot = Path(temp) / "card.svg", Path(temp) / "card.png"
+        _write_text(card, svg)
+        try:
+            subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars",
+                            "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND",
+                            "--force-device-scale-factor=1", f"--user-data-dir={temp}/profile",
+                            f"--window-size=1080,{height}", f"--screenshot={shot}", card.as_uri()],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
+            data = shot.read_bytes()
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError("PNG export: the browser did not draw a card; no batch was written") from None
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[16:24] != struct.pack(">II", 1080, height):
+        raise ValueError(f"PNG export: expected a 1080x{height} PNG; no batch was written")
+    return data
+
+
+def _preview(drafts, suffix):
     sections = []
-    for ident, category, headline, _, caption in drafts:
+    for draft in drafts:
+        ident, category, headline, _, caption = draft
         images = "".join(f'<figure><figcaption>{fmt.title()}</figcaption>'
-                         f'<img src="{ident}-{fmt}.svg" alt="{escape(headline)}"></figure>' for fmt in FORMATS)
+                         f'<img src="{ident}-{fmt}.{suffix}" alt="{escape(_alt(draft))}"></figure>' for fmt in FORMATS)
         sections.append(f'<section><h2>{escape(category)}: {escape(headline)}</h2>{images}'
                         f'<pre>{escape(caption)}</pre></section>')
     return ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -168,14 +220,17 @@ def _preview(drafts):
             '<h1>Instagram drafts — not posted</h1><p>Review wording and sources before any use.</p>' + "\n".join(sections))
 
 
-def build_instagram(root, input_path, batch, *, now=None):
+def build_instagram(root, input_path, batch, *, png=False, now=None):
     if not SLUG.fullmatch(batch) or refusal("batch", batch.upper()):
         raise ValueError("batch: use a lowercase slug")
     try:
         document = _read_bounded_json(Path(input_path))
     except (OSError, ValueError, RecursionError):
         raise ValueError("Instagram input: could not read a bounded, unambiguous JSON file") from None
-    _fields(document, ("brand", "drafts"), "Instagram input")
+    if isinstance(document, dict):
+        document = {"hashtags": [], **document}
+    _fields(document, ("brand", "drafts", "hashtags"), "Instagram input")
+    tags = _hashtags(document["hashtags"])
     brand = _copy(document, "brand", "Instagram input", 34)
     if not isinstance(document["drafts"], list) or not 1 <= len(document["drafts"]) <= 20:
         raise ValueError("Instagram input: expected 1–20 drafts")
@@ -183,10 +238,20 @@ def build_instagram(root, input_path, batch, *, now=None):
     drafts = [_draft(row, i, now, now.date()) for i, row in enumerate(document["drafts"])]
     if len({draft[0] for draft in drafts}) != len(drafts):
         raise ValueError("Instagram input: duplicate draft id")
+    if tags:
+        drafts = [(*draft[:-1], f"{draft[-1]}\n{tags}\n") for draft in drafts]
 
     # Fully validate and render before writing. An existing batch (even a partial one) is never overwritten.
     files = {f"{draft[0]}-{fmt}.svg": _svg(brand, draft, height) for draft in drafts for fmt, height in FORMATS.items()}
     files.update({f"{draft[0]}.txt": draft[-1] for draft in drafts})
+    files.update({f"{draft[0]}-alt.txt": _alt(draft) for draft in drafts})
+    if len(files) != len(drafts) * (len(FORMATS) + 2):
+        raise ValueError("Instagram input: two draft ids would share a file name")
+    images = {}
+    if png:
+        browser = _browser()
+        images = {f"{draft[0]}-{fmt}.png": _png(browser, _svg(brand, draft, height, FOOTERS[fmt]), height)
+                  for draft in drafts for fmt, height in FORMATS.items()}
     parent = Path(root) / "kit" / "instagram"
     _kit_folder(parent.parent, mode=0o700)
     _kit_folder(parent, mode=0o700)
@@ -197,5 +262,7 @@ def build_instagram(root, input_path, batch, *, now=None):
         raise ValueError("Instagram batch already exists; choose a new name to preserve edits") from None
     for name, text in files.items():
         _write_text(output / name, text)
-    _write_text(output / "index.html", _preview(drafts))  # complete batch marker; written last
+    for name, data in images.items():
+        (output / name).write_bytes(data)
+    _write_text(output / "index.html", _preview(drafts, "png" if png else "svg"))  # complete batch marker; written last
     return len(drafts)
