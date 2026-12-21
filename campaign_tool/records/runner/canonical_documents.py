@@ -6,6 +6,7 @@ from .core import js
 from .contracts import IntegrationGap
 from .wp1_bridge import installed_preservation_runner
 from ..intake import document_drop, folder
+from ..ledger.original_resolution import append_document
 
 
 class CanonicalDocumentsBackend(CanonicalMailBackend):
@@ -27,7 +28,11 @@ class CanonicalDocumentsBackend(CanonicalMailBackend):
                 if not run or run["status"] != "running" or run["ended_at"] is not None:
                     raise ValueError("canonical_enrollment_run_not_live")
                 original = self.store.effective_original(con, subject)
-                if original and (original["bytes"], original["storage_path"], original["scope"]) != (size, storage, "in_scope"):
+                # A legacy import row that only declared these bytes (no stored copy) is resolved below, never edited.
+                declared = bool(original) and original["role"] == original["scope"] == "unresolved" \
+                    and original["storage_path"] is None and original["bytes"] == size
+                if original and not declared and \
+                        (original["bytes"], original["storage_path"], original["scope"]) != (size, storage, "in_scope"):
                     raise ValueError("canonical_original_binding_conflict")
                 if not original:
                     mime = {"pdf": "application/pdf", "csv": "text/csv",
@@ -45,6 +50,9 @@ class CanonicalDocumentsBackend(CanonicalMailBackend):
                 if not prior:
                     con.execute("INSERT INTO occurrences VALUES(?,?,?,?,?,?,?,?)",
                                 (oid, subject, "local", source, None, stamp, "verified_local_document_drop", evidence))
+                if declared:
+                    append_document(con, subject=subject, capture_receipt_sha256=receipt_sha,
+                                    capture_occurrence_id=oid, storage_path=storage)
                 con.commit()
             except BaseException:
                 con.rollback()

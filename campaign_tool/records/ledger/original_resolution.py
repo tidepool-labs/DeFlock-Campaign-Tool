@@ -12,7 +12,6 @@ from contextlib import closing
 from pathlib import Path
 from . import store
 from .migrations import original_resolution_v001 as migration
-from .mail_resolution_policy import ApprovedMailResolutionPolicy
 from . import original_resolution_mail as mail
 
 KEY = "extension:" + migration.NAME
@@ -23,6 +22,7 @@ FIELDS = {"schema", "original_sha256", "declaration_sha256", "policy_sha256",
 MAIL_FIELDS = mail.MAIL_FIELDS
 MAIL_SCHEMA = mail.MAIL_SCHEMA
 PORTAL_SCHEMA = "original_resolution_portal_v1"
+DOCUMENT_SCHEMA = "original_resolution_document_drop_v1"
 
 
 def digest(value):
@@ -118,7 +118,7 @@ def effective_original(con, subject, *, output_root=None, mail_policy=None):
         return mail.effective(con, subject, original, row, payload,
                               output_root=output_root, policy=mail_policy)
     require(type(payload) is dict and set(payload) == FIELDS
-            and payload["schema"] in (migration.NAME, PORTAL_SCHEMA) and payload["original_sha256"] == subject,
+            and payload["schema"] in (migration.NAME, PORTAL_SCHEMA, DOCUMENT_SCHEMA) and payload["original_sha256"] == subject,
             "original_resolution_payload_mismatch")
     require(digest(payload) == row["binding_sha256"]
             and payload["declaration_sha256"] == digest(original) == row["declaration_sha256"]
@@ -145,6 +145,17 @@ def effective_original(con, subject, *, output_root=None, mail_policy=None):
         except (ValueError, PortalError):
             raise ValueError("original_resolution_capture_unbound") from None
         receipt_sha256 = receipt["id"]
+    elif payload["schema"] == DOCUMENT_SCHEMA:
+        from ..intake import document_drop
+        require(payload["policy_sha256"] == _document_policy(), "original_resolution_policy_mismatch")
+        require(occurrence is not None and occurrence["original_sha256"] == subject and occurrence["kind"] == "local"
+                and occurrence["acquisition_method"] == "verified_local_document_drop",
+                "original_resolution_capture_unbound")
+        try:
+            receipt_sha256, receipt = document_drop.read_local_receipt(occurrence, storage.parent.parent, subject)
+        except (document_drop.Rejected, OSError, ValueError, KeyError, TypeError, RecursionError):
+            raise ValueError("original_resolution_capture_unbound") from None
+        require(receipt["bytes"] == original["bytes"], "original_resolution_capture_unbound")
     else:
         require(occurrence is not None and occurrence["original_sha256"] == subject
                 and occurrence["acquisition_method"] == "verified_local_capture",
@@ -164,15 +175,30 @@ def _portal_policy():
     return hashlib.sha256(ADAPTER_VERSION.encode()).hexdigest()
 
 
+def _document_policy():
+    return hashlib.sha256(DOCUMENT_SCHEMA.encode()).hexdigest()
+
+
 def append_portal(con, *, subject, capture_receipt_sha256, capture_occurrence_id, storage_path):
     """Append inside the verified portal enrollment transaction, after its occurrence."""
+    return _append_declared(con, PORTAL_SCHEMA, _portal_policy(), subject, capture_receipt_sha256,
+                            capture_occurrence_id, storage_path)
+
+
+def append_document(con, *, subject, capture_receipt_sha256, capture_occurrence_id, storage_path):
+    """Append inside the document-drop enrollment transaction, after its occurrence; the import row stays unchanged."""
+    return _append_declared(con, DOCUMENT_SCHEMA, _document_policy(), subject, capture_receipt_sha256,
+                            capture_occurrence_id, storage_path)
+
+
+def _append_declared(con, schema, policy_sha256, subject, capture_receipt_sha256, capture_occurrence_id, storage_path):
     ensure_schema(con)
     original = dict(con.execute("SELECT * FROM originals WHERE sha256=?", (subject,)).fetchone())
     require(original["role"] == original["scope"] == "unresolved"
             and original["storage_path"] is None, "original_resolution_not_unresolved")
     _require_unaccepted(con, subject)
-    payload = dict(schema=PORTAL_SCHEMA, original_sha256=subject, declaration_sha256=digest(original),
-                   policy_sha256=_portal_policy(), capture_receipt_sha256=capture_receipt_sha256,
+    payload = dict(schema=schema, original_sha256=subject, declaration_sha256=digest(original),
+                   policy_sha256=policy_sha256, capture_receipt_sha256=capture_receipt_sha256,
                    capture_occurrence_id=capture_occurrence_id, byte_length=original["bytes"],
                    role="original", scope="in_scope", storage_path=storage_path)
     identity = digest(payload)

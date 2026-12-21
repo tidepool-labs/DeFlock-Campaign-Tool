@@ -120,6 +120,21 @@ def _timeline_ok(doc):
             and ("agency_mail" not in doc or _agency_mail_ok(doc["agency_mail"])))
 
 
+# The mail steps (outcomes/mail_views.STEPS) that only wait for the agency. The other steps ask our team for work.
+AGENCY_STEPS = ("auto_reply", "submission", "acknowledgement", "sent", "followup")
+
+
+def _agency_moves(requests):
+    """The timeline gives every step a letter sets to the coordinator, "Watch for a reply to the sent letter." too, so
+    a request we wrote to and wait on counted as the team's and "Waiting for them" stayed empty (AGE-6489). Every
+    console page reads requests through ``load``, so each page and count names the same side. A step for G stays."""
+    from .outcomes.mail_views import STEPS
+    waits = {STEPS[key] for key in AGENCY_STEPS}
+    for r in requests:
+        if r["next_action"].get("owner") == "coordinator" and r["next_action"].get("action") in waits:
+            r["next_action"] = dict(r["next_action"], owner="agency")
+
+
 def load(project, run_id):
     """Timeline plus the sources Screen A summarises. Each key is {'state','doc'|'code'}."""
     run_dir = cd._check_run(project, run_id)
@@ -127,6 +142,8 @@ def load(project, run_id):
     doc = timeline.get("doc")
     if doc is not None and (doc.get("run_id") != run_id or not _timeline_ok(doc)):
         timeline = {"state": "unavailable", "code": "run_mismatch" if doc.get("run_id") != run_id else "shape_invalid"}
+    elif doc is not None:
+        _agency_moves(doc["requests"])
     model = cd.load(project, run_id, pages=False)
     return {"run_id": run_id, "timeline": timeline, "links": model["links"], "tiers": model["tiers"],
             "refusals": denial_log.load(project, run_id), "retention": load_retention(project),
@@ -277,6 +294,7 @@ def board_rows(model, today):
             "ledger_request_id": r.get("ledger_request_id"), "received": _received(model, r),
             "last_contact_days": _last_contact(r, today), "due": (r.get("clocks") or {}).get("due"),
             "basis": (r.get("clocks") or {}).get("basis"), "promised": _promised(r),
+            "answered": (r.get("clocks") or {}).get("state") == "determined",  # so its answer date is not ahead
             "overdue": [m["label"] for m in r["overdue_marks"] if m.get("kind") != "unknown"],
             "late_kinds": [m.get("kind") for m in r["overdue_marks"] if m.get("kind") != "unknown"],
             "late_since": min((d for d in (_day(m.get("date")) for m in r["overdue_marks"] if m.get("kind") != "unknown")
@@ -489,6 +507,8 @@ def _status(row, today=None):
         return "Waiting for you"
     if row["owner"] == "coordinator":
         return "Waiting for the team"
+    if row["answered"]:  # they answered once and we wrote again: the old answer date says nothing about this reply
+        return "Waiting for them"
     if row["clock_unknown"]:
         return "Due date not known"
     day = _day(row["due"])

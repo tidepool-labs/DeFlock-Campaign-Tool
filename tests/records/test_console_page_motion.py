@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from campaign_tool.records import console_board as cb, console_page_motion as motion
-from campaign_tool.records.outcomes import timeline as tl
+from campaign_tool.records.outcomes import mail_views, timeline as tl
 from tests.records.test_console_board import RUN, TODAY, clock, put, row
 from tests.records.test_console_copy import banned_words, served, shouted_words, visible_text
 from tests.records.test_console_journal import Journal
@@ -64,9 +64,9 @@ class Page(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.project = Path(tmp.name)
 
-    def write(self, register=None, outbox=OUTBOX, manual=MANUAL, drafts=DRAFTS, change=None):
-        doc = tl.build_timeline({"as_of": TODAY.isoformat(), "requests": register or requests()}, {"items": []}, drafts,
-                                outbox, manual, run_id=RUN)
+    def write(self, register=None, outbox=OUTBOX, manual=MANUAL, drafts=DRAFTS, change=None, items=()):
+        doc = tl.build_timeline({"as_of": TODAY.isoformat(), "requests": register or requests()},
+                                {"items": list(items)}, drafts, outbox, manual, run_id=RUN)
         if change:
             change(doc["requests"])
         put(self.project / "run-outputs" / RUN / "outcomes/timeline.json", doc)
@@ -143,6 +143,87 @@ class SameAsTheAgenciesPage(Page):
                          {k: v for k, v in one.items() if k not in (ash, birch)})
         gave = "\u25c6 Date they gave us: "
         self.assertEqual([dict(self.days(p))["Sat, Nov 14"] for p in (before, after)], [gave + ash, gave + birch])
+
+
+class WhoALetterLeavesItWith(Page):
+    """After a letter the timeline gives every request to the coordinator. A step that only waits is the agency's, on
+    every console page; a step with work in it stays the team's. Requests come from the real mail producer, because a
+    hand-written owner is what hid this: the live list held no request waiting on an agency (12-21)."""
+    # filing kind -> (agency, who it waits on); "followup" is a letter sent after the request's own day
+    LETTERS = {"auto_reply": ("alder", "agency"), "submission": ("aspen", "agency"),
+               "acknowledgement": ("beech", "agency"), "sent": ("cherry", "agency"), "followup": ("hazel", "agency"),
+               "status": ("larch", "team"), "deflection": ("maple", "team"), "records": ("oak", "team"),
+               "reply": ("pine", "team")}
+
+    @staticmethod
+    def letter(agency, kind, day="2026-11-03"):
+        return {"item_id": "m-" + agency, "kind": "other", "received_at": day + "T18:00:00Z", "agency_id": agency,
+                "request_id": "R-" + agency, "filing": {
+                    "kind": "sent" if kind == "followup" else kind, "at": day + "T18:00:00Z", "basis": "thread",
+                    "agency_id": agency, "request_id": "R-" + agency, "draft_id": "x-" + agency, "revision": 1}}
+
+    def mailed(self, clocks=None, **kw):
+        self.write(register=[row(agency, "R-" + agency, (clocks or {}).get(kind),
+                                 submitted_at="2026-10-01" if kind == "followup" else None)
+                             for kind, (agency, _) in self.LETTERS.items()],
+                   items=[self.letter(agency, kind) for kind, (agency, _) in self.LETTERS.items()],
+                   outbox=[], manual=[], **{"drafts": [], **kw})
+
+    def test_each_mail_step_is_on_the_same_side_on_every_page(self):
+        self.assertEqual(set(self.LETTERS), set(mail_views.STEPS))  # a new step must be given a side here
+        self.mailed()
+        pages = {path: text for path, (_, text) in served(self.project, [
+            "/motion", "/board?filter=waiting", "/board?filter=ours", "/agency?agency=hazel", "/"]).items()}
+        chips = self.chips(pages["/motion"])
+        for kind, (agency, who) in self.LETTERS.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(chips[agency.upper()][1:3], (who, "Next: " + mail_views.STEPS[kind]))
+                listed = [f for f in ("waiting", "ours") if ">%s<" % agency.upper() in pages["/board?filter=" + f]]
+                self.assertEqual(listed, ["waiting" if who == "agency" else "ours"])
+        self.assertIn("<h2>Waiting for the agency</h2>", pages["/agency?agency=hazel"])
+        waiting = pages["/"].split('<section id="waiting">')[1].split("</section>")[0]
+        self.assertEqual({a for a, _ in self.LETTERS.values() if ">%s<" % a.upper() in waiting},
+                         {a for a, who in self.LETTERS.values() if who == "agency"})
+
+    def test_a_draft_for_g_and_a_late_reply_keep_their_own_side(self):
+        late = clock(state="past_due_reminder", due="2026-10-20")
+        self.mailed(clocks={"followup": late}, drafts=[{
+            "id": "d1", "agency_id": "cherry", "request_id": "R-cherry", "kind": "reply-extension",
+            "status": "pending", "created_at": "2026-11-04T00:00:00Z"}])
+        chips = self.chips(motion.render(cb.load(self.project, RUN), TODAY, QUEUE))
+        self.assertEqual(chips["CHERRY"][1], "you")
+        hazel = chips["\u26a0\ufe0e HAZEL"]  # still theirs to answer, and marked late
+        self.assertEqual(hazel[1], "agency")
+        self.assertIn("past due since Oct 20", hazel[3])
+
+    def test_one_agency_with_a_waiting_and_a_working_request_keeps_both_sides_in_either_order(self):
+        def two(first, second):
+            items = [dict(self.letter("hazel", kind), item_id="m-" + ref, request_id=ref) for ref, kind in (first, second)]
+            for item in items:
+                item["filing"].update(request_id=item["request_id"], draft_id="x-" + item["request_id"])
+            self.write(register=[row("hazel", ref) for ref, _ in (first, second)], items=items, outbox=[], manual=[],
+                       drafts=[])
+            pages = {p: text for p, (_, text) in served(self.project, ["/motion", "/agency?agency=hazel"]).items()}
+            self.assertIn("<h2>Next for the team</h2>", pages["/agency?agency=hazel"])  # the work is not hidden
+            return [who for _, who, _, _ in sorted(self.chips(pages["/motion"]).values(), key=lambda c: c[2])]
+
+        waits, works = ("R-1", "acknowledgement"), ("R-2", "reply")
+        self.assertEqual(two(waits, works), ["team", "agency"])  # "Check what ..." sorts before "Watch for ..."
+        self.assertEqual(two(works, waits), ["team", "agency"])
+
+    def test_an_answered_request_waiting_on_a_follow_up_has_no_answer_date_ahead_or_missed(self):
+        for due in ("2026-10-20", "2026-11-20"):
+            with self.subTest(due=due):
+                self.mailed(clocks={"followup": clock(state="determined", due=due, determination_at="2026-10-15")})
+                pages = {p: text for p, (_, text) in served(self.project, ["/motion", "/board", "/"]).items()}
+                self.assertEqual(self.chips(pages["/motion"])["HAZEL"][1], "agency")
+                line = visible_text(pages["/board"].split("<summary>HAZEL<span>")[1].split("</span>")[0])
+                self.assertTrue(line.endswith("· Waiting for them"), line)
+                item, = [i for i in pages["/"].split('<section id="waiting">')[1].split("</section>")[0].split("<li>")
+                         if ">HAZEL<" in i]
+                self.assertIn("They answered before; waiting for their next reply", item)
+                self.assertNotIn("due", visible_text(item).casefold())
+                self.assertEqual(banned_words(item), [])
 
 
 class Facts(Page):

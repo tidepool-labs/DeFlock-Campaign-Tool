@@ -67,6 +67,12 @@ no mail message or fabricated parent is registered. The trusted preservation
 adapter verifies every mail, attachment and local occurrence, including
 shared-byte originals acquired through more than one route.
 
+A legacy import may have declared the same bytes without keeping a copy (role and
+scope `unresolved`, no storage path, no accepted stage). A drop of exactly those
+bytes adds one receipt-bound `original_resolutions` row; the imported original
+and its declared occurrences stay unchanged. Any other mismatch in size, scope
+or storage path still refuses with `canonical_original_binding_conflict`.
+
 Per-run intake attempt and time budgets include failures and replays. Durable
 progress is bound to the unchanged manifest, account and exact input root. A
 capped run resumes at the next verified entry rather than charging the first

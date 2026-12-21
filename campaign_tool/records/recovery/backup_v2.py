@@ -360,8 +360,11 @@ def _resolution_refs(con, tables):
         # code-constant adapter hash, so the only file it depends on is the preserved blob.
         portal = payload.get("schema") == resolution.PORTAL_SCHEMA
         require(not portal or policy == resolution._portal_policy(), "resolution_backup_payload_invalid")
+        document = payload.get("schema") == resolution.DOCUMENT_SCHEMA
+        require(not document or policy == resolution._document_policy(), "resolution_backup_payload_invalid")
         require(set(payload) == (resolution.MAIL_FIELDS if mail else resolution.FIELDS) and
-                payload["schema"] in (resolution.MAIL_SCHEMA, "original_resolution_v1", resolution.PORTAL_SCHEMA) and
+                payload["schema"] in (resolution.MAIL_SCHEMA, "original_resolution_v1", resolution.PORTAL_SCHEMA,
+                                      resolution.DOCUMENT_SCHEMA) and
                 raw == resolution.store.canonical(payload) and resolution.digest(payload) == binding and
                 payload["original_sha256"] == subject and payload["declaration_sha256"] == declaration and
                 payload["policy_sha256"] == policy and
@@ -374,6 +377,10 @@ def _resolution_refs(con, tables):
         output = storage.parent.parent
         if portal:
             refs.append(("original_blob", str(storage), subject))
+            continue
+        if document:  # its policy is a code constant too; its receipt is a file beside the blobs
+            refs.extend((("original_blob", str(storage), subject),
+                         ("receipt", str(output / "document-receipts" / receipt), receipt)))
             continue
         refs.extend((("original_blob", str(storage), subject),
                      ("resolution_policy", str(output / "resolution-policies" / policy), policy),

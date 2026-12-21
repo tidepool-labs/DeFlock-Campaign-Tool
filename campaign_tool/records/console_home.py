@@ -336,7 +336,10 @@ def _shows_due(r, today):
     """Whether a waiting row shows its answer due date. AGE-3184 census 12-15: a row read "Past due 29 days, since
     Nov 17 / Answer was due Aug 10, 2026" when only the date the agency gave had passed; the answer due date was not
     what made it late, so beside the past-due line it read as a contradiction. Such a row leaves a passed answer due
-    date out (the agency page keeps every date); a future one stays."""
+    date out (the agency page keeps every date); a future one stays. A request they answered, now waiting on our
+    follow-up, has no answer due (AGE-6489)."""
+    if r.get("answered") and not r["overdue"]:
+        return False
     return bool(r["due_day"]) and not (r["overdue"] and _only_promise(r) and r["due_day"] < today)
 
 
@@ -356,6 +359,8 @@ def _waiting_item(r, today, numbers, notes, how_said=False):
             "Past due %s, since %s%s" % (_days(r["days"]), _when(r["since"], today),
                                          ", the date they promised" if _only_promise(r) else "")
             if r["days"] is not None else "Past due")
+    elif r.get("answered"):
+        status = "They answered before; waiting for their next reply"
     else:
         days = (r["due_day"] - today).days if r["due_day"] else None
         status = esc("Answer due date not known" if days is None else "Answer due today" if days == 0 else
