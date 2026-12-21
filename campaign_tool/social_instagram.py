@@ -57,8 +57,9 @@ def _source(row, label, today):
     _https(url, f"{label}.url")
     parsed = urlsplit(url)
     host = parsed.hostname or ""
-    locator = ESCRIBE_QUERY if host.endswith(".escribemeetings.com") else AGENDA_QUERY
-    if ((parsed.query and not locator.fullmatch(parsed.query))
+    locator = AGENDA_QUERY.fullmatch(parsed.query) or (
+        host.endswith(".escribemeetings.com") and ESCRIBE_QUERY.fullmatch(parsed.query))
+    if ((parsed.query and not locator)
             or parsed.netloc.lower() != host or host.endswith((".local", ".internal", ".localhost"))
             or host.rsplit(".", 1)[-1].isdigit()):
         raise ValueError(f"{label}.url: use a stable public HTTPS link, not a signed or private URL")

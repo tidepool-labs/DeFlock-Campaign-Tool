@@ -80,7 +80,9 @@ class InstagramDraftTests(unittest.TestCase):
     def test_escribe_agenda_links_are_accepted_and_signed_ones_are_not(self):
         page = "https://pub-cedar.escribemeetings.com/Meeting.aspx?Id=45d77448-5972-4db5-873c-f8e45cddf464"
         row, today = {"source": "Cedar City agenda", "source_date": "2026-12-01"}, date(2026, 12, 21)
-        for url in (page, page + "&Agenda=Agenda&lang=English", page + "&Agenda=PostMinutes&lang=English"):
+        base = page.split("?")[0]
+        for url in (page, page + "&Agenda=Agenda&lang=English", page + "&Agenda=PostMinutes&lang=English",
+                    base + "?DocumentId=123", base + "?ItemId=123"):
             self.assertEqual(social_instagram._source({**row, "url": url}, "drafts[0]", today)[1], url)
         for url in (page + "&token=abc", page + "&Agenda=Agenda&sig=abc", page.replace("Id=", "token="),
                     page.replace("pub-cedar.escribemeetings.com", "files.example"),
