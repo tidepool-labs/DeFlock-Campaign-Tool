@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -18,11 +19,14 @@ from campaign_tool.records import analysis_export, approval_queue, console_docum
 from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter
 from campaign_tool.records.intake import document_drop as drop, eml_export
 from campaign_tool.records.ledger import store, stages
+from campaign_tool.records.ledger.occurrence_projection import project_occurrences
 from campaign_tool.records.outcomes import analysis_ready, received_items, textstate, unmatched
+from campaign_tool.records.recovery import backup_v2
 from campaign_tool.records.runner.canonical_documents import CanonicalDocumentsBackend
 from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
 from campaign_tool.records.runner.contracts import Folder
 from tests.records.ocr_fixtures import mixed_pdf
+from tests.records import test_ledger_occurrences
 from tests.records.test_outcome_factsheets import FactSheetsTests as _Facts
 from tests.records.test_outcome_textstate import mark_ocr, write_extract_list
 from tests.records.private_fixture import private_fixture_parent
@@ -163,6 +167,94 @@ class DocumentDropTests(unittest.TestCase):
             self.assertTrue(replay.preserve_document(str(self.input), manifest, manifest["entries"][0]))
         replay.finish_run(identity, "slice_completed", {"documents": 0})
         stages.counts(pipeline.root.ledger)
+
+    def declare(self, sha, size, *, role="unresolved", scope="unresolved", storage=None):
+        """A legacy import row that only declares these bytes, as on the live ledger."""
+        pipeline = run.Pipeline(str(self.root))
+        stamp = "2026-09-22T00:00:00+00:00"
+        with store.ledger(pipeline.root.ledger) as con:
+            con.execute("INSERT INTO runs(run_id,kind,started_at,ended_at,engine_version,status,summary) "
+                        "VALUES('synthetic-legacy','legacy_import',?,?,'synthetic','complete','{}')", (stamp, stamp))
+            con.execute("INSERT INTO originals VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (sha, size, None, stamp, role, scope, storage, "receipt_validation_pending", None, "{}"))
+            for stage in store.STAGES:
+                con.execute("INSERT INTO stage_state VALUES(?,?,'pending',NULL,'synthetic',?,'synthetic-legacy','legacy')",
+                            (sha, stage, stamp))
+            con.commit()
+        return pipeline
+
+    def test_declared_original_without_a_copy_is_resolved_and_attributed(self):
+        self.project, self.root = self.base / "project", self.base / "project" / "processing-v1"
+        self.project.mkdir(mode=0o700)
+        text = "Item,Count\nExample,3\n"
+        document = self.add("sample.csv", text.encode())
+        self.add(drop.RELEASE_FILE, drop.encoded({document.name: {
+            "agency_id": "example-police", "source_url": "https://records.example.org/42", "released_on": "2026-10-13"}}))
+        manifest = self.manifest()
+        sha = manifest["entries"][0]["sha256"]
+        # The live case: a real legacy import whose projected occurrences only declare these bytes.
+        legacy = test_ledger_occurrences.OccurrenceProjectionTests()
+        legacy.setUp()
+        self.addCleanup(legacy.doCleanups)
+        self.assertEqual(legacy.add_doc(text), sha)
+        legacy.add_occurrence("first", sha)
+        legacy.add_occurrence("second", sha)
+        project_occurrences(legacy.database, legacy.capture())
+        pipeline = run.Pipeline(str(self.root))
+        with contextlib.closing(sqlite3.connect(legacy.database)) as source, \
+                contextlib.closing(sqlite3.connect(pipeline.root.ledger)) as target:
+            source.backup(target)
+
+        def row(table):
+            with store.ledger(pipeline.root.ledger, readonly=True) as con:
+                return [tuple(r) for r in con.execute(f"SELECT * FROM {table}")]
+
+        before, declared = row("originals"), row("occurrences")
+        with self.readonly():
+            self.assertEqual(document_import.run_import(str(self.root), str(self.input), manifest["sha256"])["status"], "completed")
+        self.assertEqual(row("originals"), before)  # the import row is evidence and stays as it was
+        self.assertEqual([r for r in row("occurrences") if r[6].startswith("captured_legacy_")], declared)
+        self.assertEqual(len(row("occurrences")), len(declared) + 1)
+        resolved, = row("original_resolutions")
+        with store.ledger(pipeline.root.ledger, readonly=True) as con:
+            original = store.effective_original(con, sha)
+            self.assertEqual((original["role"], original["scope"], original["storage_path"]),
+                             ("original", "in_scope", str(pipeline.root.intake / "blobs" / sha)))
+            self.assertEqual(con.execute("SELECT status FROM stage_state WHERE stage='preserve' AND original_sha256=?",
+                                         (sha,)).fetchone()[0], "done")
+            refs = backup_v2._resolution_refs(con, {"original_resolutions"})
+        receipt, = (pipeline.root.intake / "document-receipts").iterdir()
+        self.assertEqual(refs, [("original_blob", original["storage_path"], sha), ("receipt", str(receipt), receipt.name)])
+        with self.readonly():
+            replay = document_import.run_import(str(self.root), str(self.input), manifest["sha256"])
+        self.assertEqual(replay["replayed"], [{"original_sha256": sha}])
+        self.assertEqual(row("original_resolutions"), [resolved])
+        (self.project / "run-outputs/after").mkdir(mode=0o700, parents=True)
+        item, = [i for i in received_items.write_run_received_items(self.project, "after")["items"]
+                 if i["original_sha256"] == sha]
+        self.assertEqual((item["agency_id"], item["request_id"], item["public_release"]), ("example-police", None, True))
+        receipt.write_bytes(b"{}")
+        with store.ledger(pipeline.root.ledger, readonly=True) as con, \
+                self.assertRaisesRegex(ValueError, "original_resolution_capture_unbound"):
+            store.effective_original(con, sha)
+
+    def test_other_declarations_still_conflict_and_write_nothing(self):
+        self.add()
+        manifest = self.manifest()
+        entry = manifest["entries"][0]
+        cases = ((entry["bytes"] + 1, "unresolved", "unresolved", None),
+                 (entry["bytes"], "unresolved", "unresolved", "/elsewhere/blobs/x"),
+                 (entry["bytes"], "original", "out_of_scope", None),
+                 (entry["bytes"], "original", "in_scope", "/elsewhere/blobs/x"))
+        for number, (size, role, scope, storage) in enumerate(cases):
+            with self.subTest(size=size, role=role, scope=scope, storage=storage):
+                self.root = self.base / f"records-{number}"
+                self.declare(entry["sha256"], size, role=role, scope=scope, storage=storage)
+                pipeline, backend, _ = self.backend(f"conflict-{number}")
+                with self.readonly(), self.assertRaisesRegex(ValueError, "canonical_original_binding_conflict"):
+                    backend.preserve_document(str(self.input), manifest, entry)
+                with store.ledger(pipeline.root.ledger, readonly=True) as con:
+                    self.assertEqual(con.execute("SELECT count(*) FROM occurrences").fetchone()[0], 0)
 
     def test_receipt_tamper_fails_closed(self):
         self.add()
