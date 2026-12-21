@@ -440,13 +440,14 @@ def collect(db, received, *, run_id, processing=None):
     document that has no mail, no portal receipt and no other candidate is also searched for request references in
     its current extracted text (read-only; only the matching request ids are reported). An item with no evidence at all
     (see `_rank`) and no typed agency also carries ``any_request``: every ledger request as an open choice for the
-    organizer, kept out of ``candidates`` so no-response reminders are not held for it. A verified public release to
-    another requester (``public_release``) answers none of our requests, so it is never listed."""
+    organizer, kept out of ``candidates`` so no-response reminders are not held for it. An original held only as a
+    verified public release to another requester (``public_release`` with ``release_acquired``) answers none of our
+    requests, so it is never listed; one whose bytes also arrived by mail is listed as before."""
     entries = []
     seen = set()
     any_request = None
     for item in received["items"]:
-        if item.get("request_id") is not None or item.get("public_release"):
+        if item.get("request_id") is not None or (item.get("public_release") and item.get("release_acquired")):
             continue
         sha = item["original_sha256"]
         attachments = db.execute(
@@ -567,10 +568,13 @@ def write_run_unmatched(project, run_id, include_created=False):
           "unmatched_received_items")
     with snapshot_ro(project / "processing-v1" / "ledger.sqlite") as db:
         report = collect(db, received, run_id=run_id, processing=project / "processing-v1")
-    # A still-pending tie queued before the item's public-release declaration was read is retired, never offered.
-    retire = {item["original_sha256"] for item in received["items"]
-              if item.get("public_release") and item.get("request_id") is None}
-    outcome = queue_message_links(project, run_id, [_draft(e) for e in report["messages"]], retire=retire)
+    # Read again under the journal lock: a run whose snapshot predates a public-release declaration (a stale run or a
+    # retry) can neither create nor keep a tie the current ledger retires.
+    def released_only():
+        from .received_items import public_release_only
+        with snapshot_ro(project / "processing-v1" / "ledger.sqlite") as db:
+            return public_release_only(db, project / "processing-v1")
+    outcome = queue_message_links(project, run_id, [_draft(e) for e in report["messages"]], released_only=released_only)
     created, recandidated = outcome["created"], outcome.get("recandidated", 0)
     for entry in report["messages"]:
         del entry["agency_id"]

@@ -335,6 +335,113 @@ class DocumentDropTests(unittest.TestCase):
         self.assertEqual(outputs("replay")[1:], (0, [retired]))  # a replay appends nothing
         self.assertFalse(unmatched.links_path(self.project).exists())  # no tie and no no-tie line is written
 
+    def _tie_fixture(self, raw):
+        self.project, self.root, self.serial = self.base / "project", self.base / "project" / "processing-v1", 0
+        self.project.mkdir(mode=0o700)
+        document = self.add("sample.pdf", raw)
+        self.pipeline = run.Pipeline(str(self.root))
+        self.adapter = ExtractionLedgerAdapter(database=self.pipeline.root.ledger,
+                                               evidence_root=self.root / "artifacts/evidence")
+        with store.ledger(self.pipeline.root.ledger) as db:
+            db.execute("INSERT INTO agencies VALUES(?,?,NULL,NULL)", ("example-police", "example-police"))
+            db.execute("INSERT INTO requests(id,agency_id,status) VALUES(?,?,'fixture')", ("ours", "example-police"))
+            db.commit()
+        return document, hashlib.sha256(raw).hexdigest()
+
+    def _import(self):
+        with self.readonly():
+            self.assertEqual(document_import.run_import(str(self.root), str(self.input), self.manifest()["sha256"])["status"],
+                             "completed")
+
+    def _declare(self, document):
+        self.add(drop.RELEASE_FILE, drop.encoded({document.name: {
+            "agency_id": "example-police", "source_url": "https://records.example.org/42", "released_on": "2026-10-13"}}))
+        self._import()
+
+    def _mail(self, raw):
+        # The same bytes arrive independently as a real mail attachment (one mail run per test).
+        message = EmailMessage()
+        message["Subject"] = "Synthetic attachment"
+        message.set_content("Synthetic")
+        message.add_attachment(raw, maintype="application", subtype="pdf", filename="sample.pdf")
+        receipt = eml_export.export_message(message.as_bytes(), mail_root=self.pipeline.root.sub("mail"),
+                                            account="local", mailbox="inbox", uidvalidity=1, uid=1)
+        mail = CanonicalMailBackend(self.pipeline.root.sub("mail"), self.pipeline.root.intake, self.pipeline.root.ledger)
+        identity = self.pipeline._identity()
+        identity["run_id"] = "mail-" + self.pipeline.run_id
+        mail.start_run(identity)
+        mail.preserve(receipt, "local", Folder("inbox", 1), 1)
+
+    def _ties(self, run_id, sha, unmatched_too=True):
+        (self.project / "run-outputs" / run_id).mkdir(mode=0o700, parents=True)
+        item, = [i for i in received_items.write_run_received_items(self.project, run_id)["items"]
+                 if i["original_sha256"] == sha]
+        listed = None
+        if unmatched_too:
+            report = unmatched.write_run_unmatched(self.project, run_id)
+            listed = sha in [m["message_sha256"] for m in report["messages"]]
+        rows = [r for r in approval_queue.load_queue(self.project) if r["kind"] == "message_link" and r["item_id"] == sha]
+        return item, listed, rows
+
+    def _events(self, ident):
+        lines = (self.project / "approvals" / "queue.jsonl").read_text().splitlines()
+        return [e for e in map(json.loads, lines) if e["id"] == ident]
+
+    def test_public_release_keeps_the_tie_of_bytes_that_first_arrived_by_mail(self):
+        # #2635 RETURN 1, mail first: a declaration must not retire the tie of a genuine attachment.
+        raw = mixed_pdf()
+        document, sha = self._tie_fixture(raw)
+        self._mail(raw)
+        self.enroll(self.pipeline.root.intake / "blobs" / sha, ["Example document body"])
+        _, listed, (row,) = self._ties("mail", sha)
+        self.assertEqual((listed, row["status"]), (True, "pending"))
+        self._declare(document)
+        item, listed, (kept,) = self._ties("declared", sha)
+        self.assertEqual((item["public_release"], item["release_acquired"], item["request_id"]), (True, False, None))
+        self.assertEqual((listed, kept["status"], kept["actor"]), (True, "pending", approval_queue.PIPELINE_ACTOR))
+        self.assertNotIn("reject", [e["event"] for e in self._events(kept["id"])])
+
+    def test_retired_public_release_tie_reopens_when_the_bytes_then_arrive_by_mail(self):
+        # #2635 RETURN 1, drop first with an existing pending tie: retired as a release, reopened by the mail.
+        raw = mixed_pdf()
+        document, sha = self._tie_fixture(raw)
+        self._import()
+        self.enroll(self.pipeline.root.intake / "blobs" / sha, ["Example document body"])
+        _, listed, (row,) = self._ties("plain", sha)
+        self.assertEqual((listed, row["status"]), (True, "pending"))
+        self._declare(document)
+        _, listed, (retired,) = self._ties("declared", sha)
+        self.assertEqual((listed, retired["status"], retired["reason"]),
+                         (False, "rejected", approval_queue.PUBLIC_RELEASE_RETIRED))
+        self._mail(raw)
+        item, listed, (restored,) = self._ties("mailed", sha)
+        self.assertEqual((item["public_release"], item["release_acquired"]), (True, False))
+        self.assertEqual((listed, restored["status"], restored.get("reason"), restored["actor"], restored["revision"]),
+                         (True, "pending", None, approval_queue.PIPELINE_ACTOR, 2))
+        self.assertEqual([e["event"] for e in self._events(restored["id"])], ["draft", "reject", "restore"])
+        self.assertIn(["ours", "example-police"], [[c["request_id"], c["agency_id"]] for c in
+                                                   restored["evidence"].get("candidates", []) +
+                                                   restored["evidence"].get("any_request", [])])
+        history = approval_queue.history(self.project, restored["id"])
+        self.assertEqual((history["status"], history["revision"]), ("pending", 2))
+        self.assertEqual(self._ties("replay", sha)[2], [restored])  # a replay appends nothing
+
+    def test_stale_run_cannot_create_a_tie_after_the_declaration(self):
+        # #2635 RETURN 2: an older run whose received-items snapshot predates the declaration writes after a newer run
+        # that found no row; the eligibility read under the journal lock refuses the stale tie.
+        raw = mixed_pdf()
+        document, sha = self._tie_fixture(raw)
+        self._import()
+        self.enroll(self.pipeline.root.intake / "blobs" / sha, ["Example document body"])
+        stale, _, rows = self._ties("old", sha, unmatched_too=False)
+        self.assertEqual((stale.get("public_release"), rows), (None, []))
+        self._declare(document)
+        self.assertEqual(self._ties("new", sha)[1:], (False, []))
+        report = unmatched.write_run_unmatched(self.project, "old")  # the stale draft still lists it ...
+        self.assertIn(sha, [m["message_sha256"] for m in report["messages"]])
+        self.assertEqual([r for r in approval_queue.load_queue(self.project) if r["kind"] == "message_link"], [])
+        self.assertFalse(unmatched.links_path(self.project).exists())
+
     def test_public_release_of_bytes_also_received_by_mail_reaches_analysis_ready(self):
         # AGE-6573 RETURN: the same original first arrived as a real mail attachment (release_acquired false), then
         # in a declared public-release drop. The verified declaration admits it; an undeclared drop does not.
