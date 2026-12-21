@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from campaign_tool.records import analysis_export, console_documents, document_import, run, unattended
+from campaign_tool.records import analysis_export, approval_queue, console_documents, document_import, run, unattended
 from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter
 from campaign_tool.records.intake import document_drop as drop, eml_export
 from campaign_tool.records.ledger import store, stages
@@ -293,6 +293,47 @@ class DocumentDropTests(unittest.TestCase):
             self.assertIsNone(refused["agency_id"])
             self.assertNotIn("public_release", refused)
             self.assertIn("public_release_receipt_unavailable", refused["diagnostics"])
+
+    def test_public_release_retires_its_pending_tie_and_is_never_offered_again(self):
+        # Live 12-21: originals dropped before their declaration were queued as "Which request is this message a
+        # response to?" with our own requests as choices. A pick would tie another requester's release to our request.
+        self.project, self.root, self.serial = self.base / "project", self.base / "project" / "processing-v1", 0
+        self.project.mkdir(mode=0o700)
+        document = self.add("sample.pdf", b"%PDF-synthetic")
+        pipeline = run.Pipeline(str(self.root))
+        self.adapter = ExtractionLedgerAdapter(database=pipeline.root.ledger, evidence_root=self.root / "artifacts/evidence")
+        sha = self.manifest()["entries"][0]["sha256"]
+        with self.readonly():
+            self.assertEqual(document_import.run_import(str(self.root), str(self.input), self.manifest()["sha256"])["status"],
+                             "completed")
+        with store.ledger(pipeline.root.ledger) as db:
+            db.execute("INSERT INTO agencies VALUES(?,?,NULL,NULL)", ("example-police", "example-police"))
+            db.execute("INSERT INTO requests(id,agency_id,status) VALUES(?,?,'fixture')", ("ours", "example-police"))
+            db.commit()
+        self.enroll(pipeline.root.intake / "blobs" / sha, ["Example document body"])
+
+        def outputs(run_id):
+            (self.project / "run-outputs" / run_id).mkdir(mode=0o700, parents=True)
+            received_items.write_run_received_items(self.project, run_id)
+            report, created, _ = unmatched.write_run_unmatched(self.project, run_id, include_created=True)
+            return report["messages"], created, [r for r in approval_queue.load_queue(self.project)
+                                                  if r["kind"] == "message_link"]
+
+        messages, created, (row,) = outputs("plain")
+        self.assertEqual(([m["message_sha256"] for m in messages], created, row["status"], row["item_id"]),
+                         ([sha], 1, "pending", sha))
+        details = {"agency_id": "example-police", "source_url": "https://records.example.org/42",
+                   "released_on": "2026-10-13"}
+        self.add(drop.RELEASE_FILE, drop.encoded({document.name: details}))
+        with self.readonly():
+            self.assertEqual(document_import.run_import(str(self.root), str(self.input), self.manifest()["sha256"])["status"],
+                             "completed")
+        messages, created, (retired,) = outputs("declared")
+        self.assertEqual((messages, created), ([], 0))
+        self.assertEqual((retired["id"], retired["status"], retired["actor"], retired["reason"], retired["revision"]),
+                         (row["id"], "rejected", approval_queue.PIPELINE_ACTOR, approval_queue.PUBLIC_RELEASE_RETIRED, 1))
+        self.assertEqual(outputs("replay")[1:], (0, [retired]))  # a replay appends nothing
+        self.assertFalse(unmatched.links_path(self.project).exists())  # no tie and no no-tie line is written
 
     def test_public_release_of_bytes_also_received_by_mail_reaches_analysis_ready(self):
         # AGE-6573 RETURN: the same original first arrived as a real mail attachment (release_acquired false), then

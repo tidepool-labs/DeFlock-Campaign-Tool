@@ -33,6 +33,7 @@ MAX_JOURNAL = 64 * 1024 * 1024
 MAX_SOURCE = 64 * 1024 * 1024
 LOCK_SECONDS = 5.0
 PIPELINE_ACTOR = "records-pipeline"
+PUBLIC_RELEASE_RETIRED = "Public release to another requester; it answers none of our requests (retired by the pipeline)"
 PHONE_FIELD = "phone_envelope"  # an approve proof made by a phone tap (A6) keeps the exact envelope the phone signed
 DELEGATION = "delegation"  # AGE-2432: an approve proof for a first message tie made on G's batch approval (no signature)
 TIE_BATCH = "delegated_tie_batch"  # the journal action: one entry carries the whole approved batch
@@ -1041,12 +1042,14 @@ def _read_source(path):
     return _read_input(path, MAX_SOURCE)
 
 
-def queue_message_links(root, run_id, drafts):
+def queue_message_links(root, run_id, drafts, retire=()):
     """One pending ``message_link`` decision per untied message (DFGL-04). Metadata only; an existing row
     (pending, approved or rejected) is never reopened. F26: a still-PENDING ordinary tie whose freshly derived
     candidate set differs from its stored one gets a ``recandidate`` event (revision+1, pipeline actor, new body +
     candidates) so a later ledger seed makes it selectable; approved, rejected and re-tie rows are left alone.
-    -> {created, existing, recandidated}."""
+    ``retire``: item ids that are verified public releases to another requester; a still-PENDING ordinary tie for one
+    of them (not in ``drafts``, no recorded approval) gets a pipeline ``reject`` so no one ties it to our request.
+    -> {created, existing, recandidated, retired}."""
     wanted = {}
     for d in drafts:
         draft = {"item_id": d["item_id"], "kind": draft_templates.MESSAGE_LINK, "agency_id": d["agency_id"],
@@ -1073,9 +1076,14 @@ def queue_message_links(root, run_id, drafts):
             extra = {"any_request": fresh_open} if fresh_open else {}
             refreshed.append(_event("recandidate", ident, row["revision"] + 1, PIPELINE_ACTOR, body=draft["body"],
                                     candidates=fresh, source_run_id=run_id, **extra))
-        if new or refreshed:
-            store.append(new + refreshed)
-    return {"created": len(new), "existing": len(wanted) - len(new), "recandidated": len(refreshed)}
+        retired = [_event("reject", ident, row["revision"] + 1, PIPELINE_ACTOR, reason=PUBLIC_RELEASE_RETIRED)
+                   for ident, row in sorted(rows.items())
+                   if ident not in wanted and row["kind"] == draft_templates.MESSAGE_LINK and row.get("item_id") in retire
+                   and row["status"] == "pending" and not row.get("approval_recorded") and link_supersedes(row) is None]
+        if new or refreshed or retired:
+            store.append(new + refreshed + retired)
+    return {"created": len(new), "existing": len(wanted) - len(new), "recandidated": len(refreshed),
+            "retired": len(retired)}
 
 
 def queue_message_relink(root, run_id, draft):
