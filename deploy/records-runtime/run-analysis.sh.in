@@ -137,9 +137,13 @@ fi
 # 3 tick every review DAG.
 set --
 # FINDING-DECISIONS-BEGIN (rendered only when DECISIONS_DIR is given)
-# The tick first applies the finding decisions recorded on the console. No journal yet is normal.
+# The tick first applies the finding decisions recorded on the console. No journal yet is normal, but only in a
+# directory this cycle can search; any other path goes to the tick, which refuses what it cannot read (exit 22).
 DECISIONS_DIR=@DECISIONS_DIR@
-[ ! -f "$DECISIONS_DIR/decisions.jsonl" ] || set -- --from-journal "$DECISIONS_DIR/decisions.jsonl"
+JOURNAL="$DECISIONS_DIR/decisions.jsonl"
+if [ ! -d "$DECISIONS_DIR" ] || [ ! -x "$DECISIONS_DIR" ] || [ -e "$JOURNAL" ] || [ -L "$JOURNAL" ]; then
+  set -- --from-journal "$JOURNAL"
+fi
 # FINDING-DECISIONS-END
 if host "$TICK_TIMEOUT" analysis-tick --root "$ANALYSIS_ROOT" "$@" >>"$CYCLE_LOG" 2>&1; then
   S_TICK=0

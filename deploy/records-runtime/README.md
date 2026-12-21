@@ -1025,7 +1025,7 @@ never takes the records run lock, so a records arrival is never stranded. With t
 2. replays every pending run x agency pair from `.analysis/runs/` (a repaired profile or config is picked up here);
 3. ticks every review DAG (`analysis-tick`), which also resumes after a model card's `flock_review mark`; with
    `DECISIONS_DIR` in the values it first applies the console's finding decisions (`--from-journal`), and a journal
-   it cannot use stops the tick (exit 22);
+   or journal directory it cannot use stops the tick (exit 22); only a journal that does not exist yet is skipped;
 4. imports `.analysis/packet-outbox/*.json` as pending packets (`analysis-packets-import --from-tar -`) and moves them to `sent/`.
 
 For a findings-only rollout, add `--analysis-findings-only` when rendering the analysis kit.
