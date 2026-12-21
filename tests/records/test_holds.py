@@ -511,6 +511,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
                          (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
 
+    def test_an_unsupported_complete_parser_refusal_is_recheckable(self):
+        # A CSV held before acceptance had a complete parser for it (#2633 added csv/tsv) stays held on every run
+        # until released, also under the engine that now accepts it.
+        parser = "extract:{}:extraction_check_refused:unsupported_complete_parser"
+        project = self.root / "parser-added"
+        make_project(project, [(1, True, parser, 1), (2, True, REFUSED, 1)], initialized=True)
+        dry = holds.release(project, "EXTRACT_NOT_ACCEPTED")
+        self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
+                         (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
+
     def test_a_refusal_with_no_reason_on_record_is_recheckable(self):
         # A legacy refusal written before refusals carried a code, or one whose reason was not a fixed code, has
         # no reason on record (unlisted): a fresh parse by the current engine either accepts it or holds it again
