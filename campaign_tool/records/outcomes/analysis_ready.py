@@ -84,12 +84,15 @@ def _law_package():
 
 def _analysis_input(item):
     """A records item, or (AGE-743) an unclassified `other` item that arrived as an agency release (portal download or
-    verified document drop, never mail) and either has a request or is a public release. Letters keep their own kinds."""
+    verified document drop, never mail only) and is filed under a named request, or (AGE-6573) an `other` item with a
+    verified public-release declaration, even when the same bytes also arrived by mail: the verified declaration is
+    the release provenance, and release_acquired stays the plain occurrence fact. Letters keep their own kinds."""
     if item.get("kind") == "records":
         return True
-    return (item.get("kind") == "other" and item.get("release_acquired") is True
-            and (item.get("public_release") is True
-                 or (isinstance(item.get("request_id"), str) and bool(item["request_id"]))))
+    if item.get("kind") != "other":
+        return False
+    return item.get("public_release") is True or (
+        item.get("release_acquired") is True and isinstance(item.get("request_id"), str) and bool(item["request_id"]))
 
 
 def build(run_id, received, proposals, states, inputs):

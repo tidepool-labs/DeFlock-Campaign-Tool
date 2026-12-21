@@ -294,6 +294,61 @@ class DocumentDropTests(unittest.TestCase):
             self.assertNotIn("public_release", refused)
             self.assertIn("public_release_receipt_unavailable", refused["diagnostics"])
 
+    def test_public_release_of_bytes_also_received_by_mail_reaches_analysis_ready(self):
+        # AGE-6573 RETURN: the same original first arrived as a real mail attachment (release_acquired false), then
+        # in a declared public-release drop. The verified declaration admits it; an undeclared drop does not.
+        self.project, self.root, self.serial = self.base / "project", self.base / "project" / "processing-v1", 0
+        self.project.mkdir(mode=0o700)
+        raw = mixed_pdf()
+        document = self.add("sample.pdf", raw)
+        sha = hashlib.sha256(raw).hexdigest()
+        pipeline = run.Pipeline(str(self.root))
+        self.adapter = ExtractionLedgerAdapter(database=pipeline.root.ledger, evidence_root=self.root / "artifacts/evidence")
+        message = EmailMessage()
+        message["Subject"] = "Synthetic attachment"
+        message.set_content("Synthetic")
+        message.add_attachment(raw, maintype="application", subtype="pdf", filename="sample.pdf")
+        receipt = eml_export.export_message(message.as_bytes(), mail_root=pipeline.root.sub("mail"),
+                                            account="local", mailbox="inbox", uidvalidity=1, uid=1)
+        mail = CanonicalMailBackend(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
+        identity = pipeline._identity()
+        identity["run_id"] = "mail-" + pipeline.run_id
+        mail.start_run(identity)
+        mail.preserve(receipt, "local", Folder("inbox", 1), 1)
+        with self.readonly():
+            self.assertEqual(document_import.run_import(str(self.root), str(self.input), self.manifest()["sha256"])["status"],
+                             "completed")
+        self.enroll(pipeline.root.intake / "blobs" / sha, ["Example document body"])
+        self.assertEqual(mark_ocr(self.project, sha, "confirmed"), 0)
+
+        def projected(run_id):
+            write_extract_list(self.project, run_id, [sha])
+            textstate.write_run_textstate(self.project, run_id)
+            item, = [i for i in received_items.write_run_received_items(self.project, run_id)["items"]
+                     if i["original_sha256"] == sha]
+            return item, analysis_ready.write_run_analysis_ready(self.project, run_id)["agencies"]
+
+        item, agencies = projected("run_20261201T000000Z_aaaaaaaa")
+        self.assertEqual((item["kind"], item["release_acquired"], item["agency_id"]), ("other", False, None))
+        self.assertNotIn("public_release", item)
+        self.assertEqual(agencies, [])  # mail plus an undeclared drop stays out, as before
+
+        details = {"agency_id": "example-police", "source_url": "https://records.example.org/42",
+                   "released_on": "2026-10-13"}
+        self.add(drop.RELEASE_FILE, drop.encoded({document.name: details}))
+        with self.readonly():
+            self.assertEqual(document_import.run_import(str(self.root), str(self.input), self.manifest()["sha256"])["status"],
+                             "completed")
+        with store.ledger(pipeline.root.ledger, readonly=True) as con:
+            kinds = {row[0] for row in con.execute("SELECT kind FROM occurrences WHERE original_sha256=?", (sha,))}
+        self.assertEqual(kinds, {"local", "attachment"})
+        item, agencies = projected("run_20261201T000000Z_bbbbbbbb")
+        self.assertEqual((item["kind"], item["release_acquired"], item["public_release"], item["agency_id"],
+                          item["request_id"]), ("other", False, True, "example-police", None))
+        entry, = agencies
+        self.assertEqual((entry["agency_id"], entry["request_id"], entry["records"]),
+                         ("example-police", None, [{"sha256": sha, "text_state": "text_reviewed"}]))
+
     def test_bad_format_retained_but_not_enrolled(self):
         path = self.add("broken.xlsx", b"not a workbook")
         manifest = self.manifest()
