@@ -51,6 +51,24 @@ class RunReportSchemaTests(unittest.TestCase):
                 report["draft_queue_counts"] = block
                 self.assertInvalid(report, "$.draft_queue_counts")
 
+    def test_mail_seen_is_optional_adoption_only_numbers(self):
+        report = copy.deepcopy(self.report)
+        adoption = report["stages"][2]
+        self.assertNotIn("mail_seen", adoption)  # a report written by main still validates
+        good = {"list_id": "0123abcd", "uidvalidity": 900, "flagged": [41, 43], "unconfirmed": [44]}
+        adoption["mail_seen"] = good
+        run_report.validate_run_report(report, self.schema)
+        many = list(range(1, run_report.MAX_MAIL_SEEN + 2))
+        for bad in (dict(good, subject="x"), dict(good, list_id="mail-seen-x.json"), dict(good, flagged=["a@example.invalid"]),
+                    dict(good, flagged=[0]), dict(good, flagged=[True]), dict(good, flagged=[41, 44]), dict(good, flagged=many),
+                    {k: v for k, v in good.items() if k != "unconfirmed"}, [], None):
+            with self.subTest(bad=str(bad)[:60]):
+                adoption["mail_seen"] = bad
+                self.assertInvalid(report, "mail_seen")
+        del adoption["mail_seen"]
+        report["stages"][1]["mail_seen"] = good
+        self.assertInvalid(report, "only the adoption stage")
+
     def test_example_is_metadata_only(self):
         text = EXAMPLE.read_text(encoding="utf-8")
         for pattern in (r"https?://", r"@", r"[\\/]", r"\.(pdf|docx?|xlsx?|msg|eml|png|jpe?g)\b"):

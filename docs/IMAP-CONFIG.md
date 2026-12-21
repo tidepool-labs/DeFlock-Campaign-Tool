@@ -145,13 +145,17 @@ receipt, or saved but not in the ledger, stays unread and is counted
 `--apply` first writes a 0600 list, `P/processing-v1/runs/mail-seen-<run>-<id>.json`, holding message
 numbers only. `mail-seen undo --project P --config C --list FILE` shows what it would clear, and with
 `--apply` clears `\Seen` on exactly that list's messages. Each message is handled once: after an undo,
-or when a person marks it unread again, later runs leave it alone.
+or when a person marks it unread again, later runs leave it alone. Only one `--apply` (`mark` or `undo`)
+runs at a time per project; a second one is refused with `mail_seen_busy` and changes nothing.
 
 `C` is the config described above (`account_id` must equal the receipts' account; `password_source`
 can name the JSON file the mail sync already uses). For every run, add `--mark-seen-config C` to the
 `adoption` stage of the live plan. It is off by default, does nothing until the first
 `mark --apply` has finished, opens no connection when there is no new mail, and reports
 `MAIL_MARKED_READ` or `MAIL_SEEN_FAILED` as information only: it never changes the run's result.
+The run report's adoption stage lists the message numbers in `mail_seen`: `flagged` (confirmed read),
+`unconfirmed` (tried, not confirmed) and `list_id`, the last part of the list file's name for `undo`.
+One run handles at most 1000 messages; the rest wait for the next run.
 A project with the sandbox marker is refused.
 
 ## Poll step: `records mail-poll`

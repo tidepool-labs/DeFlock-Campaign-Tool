@@ -6,9 +6,11 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
+from unittest import mock
 
-from campaign_tool.records import mail_adoption, mail_seen, run_stages
+from campaign_tool.records import mail_adoption, mail_seen, run_orchestrator, run_report, run_stages
 from campaign_tool.records.run import Pipeline
 from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
 from tests.records.test_export_bridge import legacy_export
@@ -24,7 +26,7 @@ class FakeIMAP:
         self.unread = {"INBOX": set(unread), "Sent": {1}, "Drafts": {1}}
         self.validity, self.selected, self.readonly = validity, None, None
         self.log, self.refuse_store, self.drop_store, self.ignored = [], False, False, set()
-        self.before_write_select = None
+        self.before_write_select = self.during_store = None
 
     def select(self, quoted, readonly=False):
         self.selected, self.readonly = quoted.strip('"'), readonly
@@ -46,6 +48,9 @@ class FakeIMAP:
         uids, change, flags = args
         assert flags == "(\\Seen)"
         self.log.append(("STORE", self.selected, uids, change))
+        if self.during_store:
+            hook, self.during_store = self.during_store, None
+            hook()
         if self.drop_store:
             raise OSError("connection dropped " + SECRET)
         if self.refuse_store:
@@ -164,6 +169,33 @@ class MailSeenTests(unittest.TestCase):
         server.unread["INBOX"].add(41)  # a person marks an old message unread as a reminder
         self.assertEqual(self.run_cli(server, "mark", "--apply")[1]["flagged"], [])
 
+    def test_overlapping_callers_are_refused_until_the_first_has_finished(self):
+        # Believable bug: a manual backfill and the run step both read the same lists and unread set, and both claim 41.
+        # The second caller always runs inside the first one's flag write.
+        busy = []
+
+        def during(server, *command):
+            server.during_store = lambda: busy.append(self.run_cli(server, *command))
+        server = FakeIMAP({41, 42})
+        during(server, "mark", "--apply")
+        self.assertEqual(self.run_cli(server, "mark", "--apply")[1]["flagged"], [41, 42])
+        self.assertEqual((busy.pop(), len(server.stores()), len(self.lists())),
+                         ((1, {"schema": mail_seen.SCHEMA, "command": "mark", "refused": "mail_seen_busy"}), 1, 1))
+        first = str(self.lists()[0])
+        server.unread["INBOX"].add(41)  # a person marks it unread; the late second caller must not undo that
+        self.assertEqual(self.run_cli(server, "mark", "--apply")[1]["flagged"], [])
+        self.receipt(43)
+        self.adopt()
+        server.unread["INBOX"].add(43)
+        during(server, "undo", "--list", first, "--apply")
+        self.assertEqual(self.run_cli(server, "mark", "--apply")[1]["flagged"], [43])
+        self.assertEqual((busy.pop()[1]["refused"], server.unread["INBOX"]), ("mail_seen_busy", {41}))
+        for command in (("mark", "--apply"), ("undo", "--list", first, "--apply")):
+            during(server, *command)
+            self.assertEqual(self.run_cli(server, "undo", "--list", first, "--apply")[1]["cleared"], [41, 42])
+            self.assertEqual((busy.pop()[1]["refused"], server.unread["INBOX"]), ("mail_seen_busy", {41, 42}))
+        self.assertEqual(self.run_cli(server)[0], 0)  # the lock is released, and a dry run never needs it
+
     def test_failed_write_is_a_code_can_be_undone_and_is_retried(self):
         for fault, code_name in (("refuse_store", "imap_store_failed"), ("drop_store", "imap_failed")):
             server = FakeIMAP({41, 42})
@@ -204,6 +236,88 @@ class MailSeenTests(unittest.TestCase):
         self.assertEqual(codes(), ["MAIL_SEEN_FAILED"])  # no backfill yet
         self.run_cli(FakeIMAP({41, 42}), "mark", "--apply")
         self.assertEqual(codes(), [])  # nothing new, so no connection
+        with mail_seen._exclusive(self.project):  # a manual backfill in another process is still writing
+            self.assertEqual(codes(), ["MAIL_SEEN_FAILED"])
+
+    def run_report(self, server, run_id):
+        """The report file of one run: real adoption stage and mail-seen command, real result parser and report writer.
+
+        Only the child's process boundary is replaced, so the command can be given the fake server.
+        """
+        real_child = run_stages.run_child
+
+        def child(argv, timeout):
+            if "mail-seen" not in argv:
+                return real_child(argv, timeout)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = mail_seen.main(argv[argv.index("mail-seen") + 1:], factory=lambda config: server)
+            return code, out.getvalue().encode()
+
+        def stage(argv, timeout, schema, work_dir, env):
+            out = io.StringIO()
+            if argv[argv.index("--stage") + 1] != "adoption":
+                out.write(json.dumps(run_stages.result("ok", {})))
+            else:
+                with contextlib.redirect_stdout(out), mock.patch.object(run_stages, "run_child", child):
+                    run_stages.main(["adoption", "--project", str(self.project), "--timeout", "120", "--run-id", run_id,
+                                     "--config", str(self.adoption), "--mark-seen-config", str(self.config)])
+            parsed = run_orchestrator.parse_stage_result(out.getvalue().encode(), schema)
+            self.assertIsNotNone(parsed)
+            return parsed["status"], dict(parsed["counts"]), parsed.get("error_code"), parsed, 1.0
+        plan = [{"name": name, "argv": ["/usr/bin/python3", "-m", "campaign_tool.records.run_orchestrator", "stub-stage", "--stage",
+                                        name, "--fixture", "/unused"], "timeout_seconds": 200, "on_fail": "stop"}
+                for name in run_orchestrator.WORK_STAGES]
+        config = run_orchestrator.validate_target_config(
+            {"target_config_version": 1, "target": "TEST", "mode": "test", "stages": plan})
+        path = self.base / f"{run_id}.json"
+        with mock.patch.object(run_orchestrator, "run_stage", stage):
+            self.assertEqual(run_orchestrator.execute(config, run_id, "test", run_orchestrator.utc_now(), time.time() + 600,
+                                                      path, self.base), 0)
+        text = path.read_text()
+        for private in (str(self.base), ACCOUNT, SECRET, "Synthetic", "mail-seen-"):
+            self.assertNotIn(private, text)
+        report = run_report.validate_run_report(json.loads(text))
+        self.assertFalse([s["name"] for s in report["stages"] if "mail_seen" in s and s["name"] != "adoption"])
+        return report["stages"][2]
+
+    def test_the_run_report_lists_the_flagged_ids_and_names_their_undo_list(self):
+        self.run_cli(FakeIMAP({41, 42}), "mark", "--apply")  # the backfill
+        self.assertNotIn("mail_seen", self.run_report(FakeIMAP(set()), "run_20261221T200000Z_00000001"))
+        for uid in (43, 44):
+            self.receipt(uid)
+        server = FakeIMAP({43, 44, 77})
+        server.ignored = {44}  # the server says OK but 44 is still unread
+        run_id = "run_20261221T210000Z_00000002"
+        block = self.run_report(server, run_id)["mail_seen"]
+        self.assertEqual((block["uidvalidity"], block["flagged"], block["unconfirmed"]), (900, [43], [44]))
+        named = self.processing / "runs" / f"mail-seen-{run_id}-{block['list_id']}.json"
+        self.assertEqual(self.run_cli(server, "undo", "--list", str(named), "--apply")[1]["cleared"], [43])
+        # The connection drops inside the write: the report still says which messages may have changed.
+        server = FakeIMAP({44, 77})
+        server.drop_store = True
+        stage = self.run_report(server, "run_20261221T220000Z_00000003")
+        self.assertEqual((stage["status"], stage["mail_seen"]["flagged"], stage["mail_seen"]["unconfirmed"]), ("ok", [], [44]))
+
+    def test_undo_of_an_interrupted_list_is_final(self):
+        # Believable bug: the list never finished, so the next run marks the same messages read again after an undo.
+        server = FakeIMAP({41, 42})
+        server.drop_store = True
+        self.run_cli(server, "mark", "--apply")
+        listed, server.drop_store, server.unread["INBOX"] = str(self.lists()[0]), False, set()
+        self.assertEqual(self.run_cli(server, "undo", "--list", listed, "--apply")[1]["cleared"], [41, 42])
+        self.assertEqual(self.run_cli(server, "mark", "--apply")[1]["flagged"], [])
+        self.assertEqual(server.unread["INBOX"], {41, 42})
+
+    def test_one_run_is_bounded_and_the_rest_waits(self):
+        self.run_cli(FakeIMAP(set()), "mark", "--apply")
+        for uid in (43, 44):
+            self.receipt(uid)
+        self.adopt()
+        server = FakeIMAP({43, 44})
+        with mock.patch.object(mail_seen, "RUN_LIMIT", 1):
+            for uid in (43, 44):
+                self.assertEqual(self.run_cli(server, "mark", "--apply", "--after-backfill")[1]["flagged"], [uid])
 
     def test_refuses_a_sandbox_another_account_and_a_foreign_list(self):
         server = FakeIMAP({41})
@@ -214,6 +328,11 @@ class MailSeenTests(unittest.TestCase):
             bad = self.base / "bad.json"
             write_private(bad, json.dumps({**entry, **change}).encode())
             self.assertEqual(self.run_cli(server, "undo", "--list", str(bad), "--apply")[1]["refused"], code)
+        write_private(self.base / "copy.json", json.dumps(entry).encode())
+        self.assertEqual(self.run_cli(server, "undo", "--list", str(self.base / "copy.json"), "--apply")[1]["refused"],
+                         "list_not_in_project")
+        list_id = self.lists()[0].stem[-8:]
+        self.assertEqual(self.run_cli(server, "mark", "--apply", "--list-id", list_id)[1]["refused"], "list_exists")
         self.assertEqual(len(server.stores()), 1)
         (self.project / mail_seen.SANDBOX_MARKER).touch()
         self.assertEqual(self.run_cli(server)[1]["refused"], "sandbox_project")

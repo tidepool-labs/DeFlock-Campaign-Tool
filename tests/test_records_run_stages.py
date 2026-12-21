@@ -29,7 +29,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import native_extract, run_orchestrator, run_report, run_stages
+from campaign_tool.records import mail_seen, native_extract, run_orchestrator, run_report, run_stages
 from campaign_tool.records import run as records_run
 from campaign_tool.records.ledger import store
 from campaign_tool.records.portal.policy import PortalError, parse_approval
@@ -260,16 +260,24 @@ class AdoptionStageTests(StageTestCase):
             plain = self.stage("adoption", "--config", "/cfg.json")[1]
         self.assertEqual(len(calls), 2)
 
-        def run(outcome):
+        (self.processing / "runs").mkdir(mode=0o700)
+
+        def run(outcome, listed=None):
+            """One stage run; ``listed`` is what the mail-seen child left in the list it was told to write."""
             seen = []
 
             def child(argv, timeout):
                 if "mail-seen" not in argv:
                     return adopt(argv, timeout)
                 seen.append((argv, timeout))
+                if listed is not None:
+                    list_id = argv[argv.index("--list-id") + 1]
+                    entry = {"schema": mail_seen.SCHEMA, "folder": "INBOX", "account": "a", "uidvalidity": 900,
+                             "already_read": [], "failed": [], **listed}
+                    (self.processing / "runs" / f"mail-seen-run-1-{list_id}.json").write_text(json.dumps(entry))
                 if isinstance(outcome, Exception):
                     raise outcome
-                return outcome
+                return outcome, b"noise"
             with mock.patch.object(run_stages, "run_child", child):
                 code, parsed, raw = self.stage("adoption", "--config", "/cfg.json", "--mark-seen-config", "/mail.json")
             self.assertContract(code, parsed, raw)
@@ -277,14 +285,23 @@ class AdoptionStageTests(StageTestCase):
             self.assertIn("--after-backfill", seen[0][0])
             self.assertLessEqual(seen[0][1], 45)  # inside the 60 s stage alarm
             added = [item for item in parsed.pop("needs_g") if item not in plain["needs_g"]]
+            block = parsed.pop("mail_seen", None)
             self.assertEqual(parsed, {key: value for key, value in plain.items() if key != "needs_g"})
-            return {item["code"]: (item["severity"], item["count"]) for item in added}
+            if block:
+                self.assertEqual((block["list_id"], block["uidvalidity"]), (seen[0][0][seen[0][0].index("--list-id") + 1], 900))
+            return ({item["code"]: (item["severity"], item["count"]) for item in added},
+                    block and (block["flagged"], block["unconfirmed"]))
         failed = {"MAIL_SEEN_FAILED": ("info", 1)}
-        self.assertEqual(run((0, b'{"flagged": [41, 42]}')), {"MAIL_MARKED_READ": ("info", 2)})
-        self.assertEqual(run((0, b'{"flagged": []}')), {})
-        self.assertEqual(run((1, b'{"flagged": [41], "failed": [42]}')), {"MAIL_MARKED_READ": ("info", 1), **failed})
-        for outcome in ((1, b""), run_stages.StageTimeout(), OSError("/private/x")):
-            self.assertEqual(run(outcome), failed)
+        self.assertEqual(run(0, {"state": "done", "flagged": [41, 42]}), ({"MAIL_MARKED_READ": ("info", 2)}, ([41, 42], [])))
+        self.assertEqual(run(0), ({}, None))
+        self.assertEqual(run(1, {"state": "done", "flagged": [41], "failed": [42]}),
+                         ({"MAIL_MARKED_READ": ("info", 1), **failed}, ([41], [42])))
+        for outcome in (1, run_stages.StageTimeout(), OSError("/private/x")):
+            self.assertEqual(run(outcome), (failed, None))
+            # Killed or refused half way: what was tried is still listed, and never as confirmed.
+            self.assertEqual(run(outcome, {"state": "started", "flagged": [41]}), (failed, ([], [41])))
+        for flagged in ([41, 41], list(range(1, 1002)), ["41"]):  # never a stage line the orchestrator would refuse
+            self.assertEqual(run(0, {"state": "done", "flagged": flagged}), (failed, None))
         self.assertEqual(self.stage("sync", "--mark-seen-config", "/mail.json")[1]["error_code"], "STAGE_CONFIG_INVALID")
 
     def test_adoption_blocked_fails(self):
