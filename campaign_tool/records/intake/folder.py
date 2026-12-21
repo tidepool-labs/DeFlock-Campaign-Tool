@@ -8,6 +8,7 @@ from email.parser import BytesParser
 if __package__ in {None, ""}:
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))
 from campaign_tool.records.config import load_config, validate_config
+from campaign_tool.records import workbook_rows
 
 VERSION = "flock-intake-3.2"
 ENGINE_REVISION = "portable-intake-3"
@@ -579,6 +580,10 @@ class OutputLimitError(Exception):
     """Stop parsing, including inside a recoverable page or archive member."""
 
 
+class WorkbookBound(ValueError):
+    """The native workbook exceeded a whole-document bound."""
+
+
 def output_limit(limits):
     value = limits.get("output_bytes", MAX_OUTPUT_BYTES)
     if type(value) is not int or not 0 < value <= MAX_OUTPUT_BYTES:
@@ -599,7 +604,7 @@ def parser_receipt(form, version):
     return None
 
 
-def worker(src, sha, form, dest, out, limits, depth, config=None):
+def worker(src, sha, form, dest, out, limits, depth, config=None, *, native_xlsx=False, compact_xlsx=False):
     config = config if config is not None else load_config()
     import resource
 
@@ -636,6 +641,8 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
         issues.append(item)
 
     def emit(kind, loc, text="", data=None):
+        if native_xlsx and stats["units"] >= workbook_rows.MAX_UNITS:
+            raise OutputLimitError
         unit = js(dict(kind=kind, locator=loc, text=text, data=data or {})) + "\n"
         plain = js(loc) + "\n" + text + "\n"
         # js is ASCII. Charge both projections before writing either one.
@@ -644,6 +651,30 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
         tf.write(plain)
         stats["units"] += 1
         stats[kind] += 1
+
+    def emit_workbook_rows(sheet, compact):
+        sheet.reset_dimensions()
+        lines, size, start = [], 0, 1
+        for n, row in enumerate(sheet.iter_rows(), 1):
+            values = [c for c in row if c.value is not None]
+            stats["formulas"] += sum(c.data_type == "f" for c in values)
+            if not compact:
+                cells = [dict(cell=c.coordinate, value=c.value, type=c.data_type) for c in values]
+                emit("workbook_row", dict(sheet=sheet.title, row=n), js(cells), dict(cells=cells))
+                continue
+            stats["workbook_rows"] += 1
+            if stats["workbook_rows"] > workbook_rows.MAX_ROWS:
+                raise WorkbookBound(workbook_rows.ROW_BOUND)
+            line = workbook_rows.encode_row(values)
+            if len(line) > workbook_rows.MAX_BLOCK_TEXT:
+                raise WorkbookBound(workbook_rows.OUTPUT_BOUND)
+            if lines and (len(lines) == workbook_rows.MAX_BLOCK_ROWS or size + 1 + len(line) > workbook_rows.MAX_BLOCK_TEXT):
+                emit(workbook_rows.BLOCK, dict(sheet=sheet.title, row_start=start, row_end=n - 1), "\n".join(lines))
+                lines, size, start = [], 0, n
+            size += bool(lines) + len(line)
+            lines.append(line)
+        if lines:
+            emit(workbook_rows.BLOCK, dict(sheet=sheet.title, row_start=start, row_end=start + len(lines) - 1), "\n".join(lines))
 
     def child(name, data, loc, relation):
         if depth >= limits["depth"]:
@@ -877,6 +908,13 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
             parser = parser_receipt(form, getattr(openpyxl, "__version__", None))
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
                 infos = z.infolist()
+                if native_xlsx:
+                    expanded = sum(x.file_size for x in infos)
+                    if (len(infos) > workbook_rows.MAX_SHEETS + 32 or expanded > workbook_rows.MAX_PACKAGE
+                            or any(x.file_size > workbook_rows.part_limit(x.filename) for x in infos)):
+                        raise WorkbookBound(workbook_rows.PACKAGE_BOUND)
+                    compact_xlsx = compact_xlsx or expanded > 64 * 1024**2 or any(
+                        x.file_size > workbook_rows.MAX_PART for x in infos)
                 if (
                     len(infos) > limits["members"]
                     or sum(x.file_size for x in infos) > limits["expanded_bytes"]
@@ -939,11 +977,7 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
                             declared_columns=sheet.max_column,
                         ),
                     )
-                    sheet.reset_dimensions()
-                    for n, row in enumerate(sheet.iter_rows(), 1):
-                        cells = [dict(cell=c.coordinate, value=c.value, type=c.data_type) for c in row if c.value is not None]
-                        stats["formulas"] += sum(c["type"] == "f" for c in cells)
-                        emit("workbook_row", dict(sheet=sheet.title, row=n), js(cells), dict(cells=cells))
+                    emit_workbook_rows(sheet, compact_xlsx)
             finally:
                 wb.close()
             issue(
@@ -998,8 +1032,18 @@ def worker(src, sha, form, dest, out, limits, depth, config=None):
         else:
             stage = "unsupported"
             issue("unsupported_format", detail=form)
-    except OutputLimitError:
-        raise
+    except (WorkbookBound, OutputLimitError) as e:
+        if not isinstance(e, WorkbookBound) and not (native_xlsx and compact_xlsx):
+            raise
+        # These are scratch derivatives only. A held workbook exposes no row prefix.
+        for stream in (uf, tf):
+            stream.seek(0)
+            stream.truncate()
+        stats.clear()
+        issues.clear()
+        remaining = output_limit(limits)
+        stage = "failed"
+        issue(str(e) if isinstance(e, WorkbookBound) else workbook_rows.OUTPUT_BOUND)
     except Exception as e:
         stage = "failed"
         issue("extraction_error", detail=repr(e))

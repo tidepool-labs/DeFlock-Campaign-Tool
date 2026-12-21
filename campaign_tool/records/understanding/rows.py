@@ -12,6 +12,7 @@ import json
 import re
 
 from . import evidence
+from .. import workbook_rows
 from ..detectors.core import MAX_INPUT_BYTES, MAX_UNITS, canonical, digest, moment, reference
 from ..detectors.persistence import _preflight
 from ..detectors.pipeline import KNOWN_TYPES, NORMALIZED_SCHEMA, _sources
@@ -259,6 +260,18 @@ def _normalize(*, run_id, receipts, source_bindings, mappings):
         receipt_refs.append({"artifact_sha256": subject, "derived_receipt_sha256": expected})
     require(set(by_original) <= seen, "mapping_source_missing")
     require({u["unit_id"] for u in units} == set(sources), "source_inventory_coverage_mismatch")
+    # Keep the receipt-bound source unit ID. Only the semantic row view is expanded;
+    # the exact original sheet and row travel with each mapping result.
+    projected = []
+    for unit in units:
+        if unit["kind"] == workbook_rows.BLOCK:
+            for row in workbook_rows.row_views(unit):
+                require(len(projected) < MAX_UNITS, "unit_bound")
+                projected.append(row)
+        else:
+            require(len(projected) < MAX_UNITS, "unit_bound")
+            projected.append(unit)
+    units = projected
     normalized, diagnostics, grouped = [], [], {}
     headers, workbook_headers, workbook_sheets = {}, {}, {}
     for unit in units:

@@ -20,6 +20,7 @@ import time
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from campaign_tool.records.intake import folder
+from campaign_tool.records import workbook_rows
 from campaign_tool.records.extract import ocr as page_ocr
 from campaign_tool.records.extract import vision as page_vision
 
@@ -74,8 +75,12 @@ def _capture(source, expected):
     if hashlib.sha256(raw).hexdigest()!=expected:raise ValueError('source_hash_mismatch')
     return raw
 
+def _receipt_bytes(value):
+    return (json.dumps(value,sort_keys=True,ensure_ascii=True)+'\n').encode()
+
+
 def _write(path, value):
-    data=(json.dumps(value,sort_keys=True,ensure_ascii=True)+'\n').encode()
+    data=_receipt_bytes(value)
     fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     with os.fdopen(fd,'wb') as stream:stream.write(data)
     return hashlib.sha256(data).hexdigest()
@@ -255,7 +260,7 @@ def vision_entries(results):
              'engine':r['summary']['vision']['engine'],'base_receipt_id':r['summary']['receipt_id']}
             for page,r in sorted(results.items()) if r['summary'].get('vision') is not None]
 
-def _child(source,sha,form,dest,root,wrap_image=False,*,limits=None):
+def _child(source,sha,form,dest,root,wrap_image=False,*,limits=None,compact_xlsx=False):
     if form in IMAGES or form=='msg':
         raw=_capture(source,sha)
         if form in IMAGES:
@@ -292,7 +297,8 @@ def _child(source,sha,form,dest,root,wrap_image=False,*,limits=None):
                                    'extract-msg':version,'olefile':_version('olefile')})
         _write(dest/'digest.json',metadata)
     else:
-        folder.worker(Path(source),sha,form,dest,root,limits if limits is not None else dict(folder.LIMITS),0)
+        options = {"native_xlsx": True, "compact_xlsx": compact_xlsx} if form == "xlsx" else {}
+        folder.worker(Path(source),sha,form,dest,root,limits if limits is not None else dict(folder.LIMITS),0,**options)
         metadata=json.loads((dest/'digest.json').read_text())
         dependency={'pdf':'pypdf','xlsx':'openpyxl'}.get(form)
         metadata['parser_components']={'intake':folder.VERSION+'/'+folder.ENGINE_REVISION}
@@ -553,12 +559,22 @@ def extract(source,expected_sha,output_root,form=None,timeout=180,ocr_output_roo
         if form in IMAGES and ocr_config is not None:args.append('wrap-image')
         try:
             child=run_bounded(args, timeout, workdir=dest)
+            output = _read_output(dest, expected_sha, form) if not child.returncode else None
+            if form == "xlsx" and _workbook_retry_compact(child.returncode, output, result):
+                # Do not extend the original parse deadline for the alternate representation.
+                remaining = timeout - (clock() - started)
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(args, timeout)
+                child = run_bounded(args + ["--compact-xlsx"], remaining, workdir=dest)
+                output = _read_output(dest, expected_sha, form) if not child.returncode else None
             if child.returncode:
                 result['issues']=[{'code':'decoder_unavailable_or_failed','owner':'runtime','exit_code':child.returncode}]
                 if form in IMAGES and (dest/'failure.json').is_file():
                     result['issues']=[{'code':'image_resource_limit','owner':'runtime'}]
-            else:
-                metadata, units, pages = _read_output(dest, expected_sha, form)
+                if form == "xlsx" and child.returncode == folder.OUTPUT_LIMIT_EXIT:
+                    result['issues']=[{'code':workbook_rows.OUTPUT_BOUND,'owner':'runtime'}]
+            elif output is not None:
+                metadata, units, pages = output
                 needs_wrapper = form in IMAGES and ocr_config is not None and len(units) == 1
                 if needs_wrapper != ("derived" in metadata):
                     raise ValueError("image_wrapper_inventory_mismatch")
@@ -580,8 +596,27 @@ def extract(source,expected_sha,output_root,form=None,timeout=180,ocr_output_roo
             result['status']='blocked';result['issues'].append({'code':'extraction_timeout','owner':'runtime'})
         except (ValueError,OSError,json.JSONDecodeError):
             result['status']='blocked';result['issues'].append({'code':'invalid_or_bounded_parser_output','owner':'runtime'})
+    if form == "xlsx" and result['units'] and len(_receipt_bytes(result)) > workbook_rows.MAX_RECEIPT_BYTES:
+        result.update(status='blocked', units=[], issues=[{'code':workbook_rows.OUTPUT_BOUND,'owner':'runtime'}])
     result['receipt_sha256']=_write(run/'extraction.json',result)
     return result
+
+
+def _workbook_retry_compact(exit_code, output, result):
+    if exit_code == folder.OUTPUT_LIMIT_EXIT:
+        return True
+    if not output:
+        return False
+    metadata, units, pages = output
+    if not units or any(u['kind'] == workbook_rows.BLOCK for u in units):
+        return False
+    # Preserve every legacy representation that could pass enrollment, including on the exact byte boundary.
+    from campaign_tool.records.extraction_ledger import MAX_UNIT
+    legacy = dict(result, status=metadata['stage'], units=units, pages=pages, issues=metadata['issues'],
+                  parser=metadata['parser'], parser_version=metadata['parser_version'],
+                  parser_components=metadata['parser_components'], children=metadata['children'])
+    return (any(len(folder.js(u)) + 1 > MAX_UNIT for u in units)
+            or len(_receipt_bytes(legacy)) > workbook_rows.LEGACY_RECEIPT_BYTES)
 
 def _run_image_ocr(result,run,metadata,pdf,config,attempt_id,timeout,page_timeout,vision_timeout,budget,started,clock,runner):
     from campaign_tool.records.extraction_ledger import store_blob,private_dir
@@ -654,6 +689,7 @@ def _worker(source, sha, form, dest, root, *options):
     parser = argparse.ArgumentParser()
     parser.add_argument("--timeout", type=int, default=folder.LIMITS["seconds"])
     parser.add_argument("--library", action="append", default=[])
+    parser.add_argument("--compact-xlsx", action="store_true")
     parser.add_argument("wrapper", nargs="?", choices=("wrap-image",))
     args = parser.parse_args(options)
     if not 1 <= args.timeout <= 600:
@@ -670,7 +706,19 @@ def _worker(source, sha, form, dest, root, *options):
     limits = folder.parser_process_limits(
         form, dict(folder.LIMITS, seconds=args.timeout, memory_bytes=memory), apply=True,
     )
-    _child(source, sha, form, Path(dest), Path(root), args.wrapper == "wrap-image", limits=limits)
+    try:
+        # Keep the existing limit on each file; allow both verified projections to fit the total.
+        _child(source, sha, form, Path(dest), Path(root), args.wrapper == "wrap-image", limits=limits,
+               compact_xlsx=args.compact_xlsx)
+    except folder.OutputLimitError:
+        if form != "xlsx":
+            raise
+        raise SystemExit(folder.OUTPUT_LIMIT_EXIT) from None
+    except OSError as error:
+        import errno
+        if form != "xlsx" or error.errno != errno.EFBIG:
+            raise
+        raise SystemExit(folder.OUTPUT_LIMIT_EXIT) from None
 
 
 def main():

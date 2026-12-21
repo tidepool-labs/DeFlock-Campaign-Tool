@@ -20,6 +20,8 @@ import json
 import math
 import re
 
+from .. import workbook_rows
+
 VERSION = "deterministic-document-kind-v1"
 SCHEMA = "records-understanding-kind-v1"
 MAX_RECEIPT_BYTES = 8 * 1024 * 1024
@@ -206,13 +208,24 @@ def classify(*, run_id, artifact_sha256, derived_receipt_sha256,
             lines = [line.strip() for line in unit["text"].splitlines() if line.strip()]
             if lines:
                 title(lines[0], "first_page", unit)
-        if unit["kind"] in ("workbook_sheet", "workbook_row"):
+        if unit["kind"] in ("workbook_sheet", "workbook_row", workbook_rows.BLOCK):
             sheet = locator.get("sheet")
             require(type(sheet) is str and 0 < len(sheet) <= 1024, "sheet_locator_invalid")
             title(sheet, "sheet", unit)
         header = None
-        if unit["kind"] == "workbook_row" and type(locator.get("row")) is int and locator["row"] == 1:
-            cells = decode(unit["text"])
+        workbook_cells = None
+        legacy_header = unit["kind"] == "workbook_row" and type(locator.get("row")) is int and locator["row"] == 1
+        if legacy_header:
+            workbook_cells = decode(unit["text"])
+        elif unit["kind"] == workbook_rows.BLOCK:
+            try:
+                number, line = next(workbook_rows.block_lines(locator, unit["text"]))
+                if number == 1:
+                    workbook_cells = workbook_rows.cells_at(number, line)
+            except ValueError as error:
+                raise KindError(workbook_rows.ROW_MISMATCH) from error
+        if workbook_cells is not None or legacy_header:
+            cells = workbook_cells
             require(type(cells) is list and all(
                 type(c) is dict and set(c) == {"cell", "value", "type"}
                 and type(c["cell"]) is str and type(c["type"]) is str
@@ -220,7 +233,7 @@ def classify(*, run_id, artifact_sha256, derived_receipt_sha256,
                 for c in cells), "header_shape")
             # Ordinary data, blanks, formulas and mixed rows are not headers.
             # Do not salvage a partial signature by dropping non-string cells.
-            if all(type(c["value"]) is str and c["type"] in ("s", "inlineStr") for c in cells):
+            if isinstance(cells, list) and all(type(c["value"]) is str and c["type"] in ("s", "inlineStr") for c in cells):
                 header = [c["value"] for c in cells]
         if unit["kind"] == "csv_header" and type(locator.get("record")) is int and locator["record"] == 1:
             header = decode(unit["text"])

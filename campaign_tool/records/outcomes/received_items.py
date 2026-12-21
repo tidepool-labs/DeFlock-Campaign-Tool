@@ -19,6 +19,7 @@ import stat
 from datetime import date, datetime, timezone
 
 from ..container_host import Rejected
+from .. import workbook_rows
 from ..intake import document_drop
 from ..ledger import store
 from ..ledger_catalog import scope_excluded
@@ -375,6 +376,9 @@ def _current_units(db, processing, subject, paged=True, *, page_rows=False, mail
               "received_items_unit_binding")
         locator = payload["locator"]
         text = payload["text"]
+        if payload["kind"] == workbook_rows.BLOCK:
+            _need(payload["data"] == {}, workbook_rows.ROW_MISMATCH)
+            workbook_rows.block_lines(locator, text)  # validate the exact range before it can be cited
         pages = [locator[k] for k in ("page", "page_no") if k in locator]
         info = {"kind": payload["kind"], "locator": locator} if locators else {}
         if not pages or any(type(p) is not int or p < 1 for p in pages) or len(set(pages)) != 1:

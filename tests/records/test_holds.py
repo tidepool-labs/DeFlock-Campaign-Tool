@@ -613,6 +613,15 @@ class ReleaseTests(unittest.TestCase):
         ne._hold(pipeline, digest(1), ne.WORKBOOK_REFUSED_CODE)  # ... and a policy refusal holds it again
         self.assertEqual(ne.held_outcome(pipeline, digest(1)), ne.WORKBOOK_HELD)
 
+    def test_workbook_size_recheck_selects_only_the_exact_hold(self):
+        bound = "workbook_row_bound"
+        project = self.root / "workbook-bound"
+        make_project(project, [(1, True, bound, 1), (2, True, "workbook_policy_refused", 1),
+                               (3, True, bound + ",workbook_policy_refused", 1)], initialized=True)
+        dry = holds.release(project, bound)
+        self.assertEqual((dry["eligible"], dry["released"], dry["items"]),
+                         (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
+
 
 if __name__ == "__main__":
     unittest.main()

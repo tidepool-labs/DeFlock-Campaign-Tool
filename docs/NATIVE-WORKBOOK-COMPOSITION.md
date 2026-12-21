@@ -25,9 +25,16 @@ The caller preflights every ZIP member and XML byte budget before invoking the
 helper through an open read-only ZipFile. Both the legacy v3 qualifier and native
 accounting must have empty gaps. Scope labels and counts alone are insufficient.
 Formula/order/package qualification holds remain even when accounting has no
-gaps. Limits remain 16 MiB per part, 64 MiB expanded package, 1024 sheets, and the
-existing 64 MiB source / 10000-unit acceptance limits; this does not qualify a
-large campaign workbook from a reported row count.
+gaps. Limits are 80 MiB per worksheet XML part, 16 MiB for other parts, 96 MiB
+expanded package, 1024 sheets, and the existing 64 MiB source / 10000-unit
+acceptance limits. Workbooks that fit the previous limits keep their row units.
+Larger workbooks use `workbook_row_block` units, each with a sheet and inclusive
+`row_start`/`row_end`, up to 128 rows and 128 KiB of text. Each text line is one
+row of `[column, original cell type, value]` tuples; column numbers are one-based.
+The compact path counts at most 100,002 rows, including any sparse placeholders.
+It retains the 64 MiB derived cap and has a workbook-only 64 MiB source receipt
+cap. Nothing past a bound is enrolled as a prefix. Analysis export writes a sheet
+and row citation for each row or emits no text with `EXPORT_TEXT_TOO_LARGE`.
 
 The adapter independently reruns the installed openpyxl reader on original CAS
 bytes and checks exact units, component versions and source-bound totals.

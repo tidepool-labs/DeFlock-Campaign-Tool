@@ -18,7 +18,7 @@ import sys
 from . import extraction_ledger as enrollment
 from . import extraction_routes as routes
 from .intake import folder
-from . import ocr_closure, workbook_policy
+from . import ocr_closure, workbook_policy, workbook_rows
 from .extract import ocr as page_ocr
 from .extract import vision as page_vision
 
@@ -198,7 +198,7 @@ def code_identity():
             for name, module in (("enrollment", enrollment), ("routes", routes),
                                  ("ocr_verifier", page_ocr), ("ocr_closure", ocr_closure),
                                  ("ocr_vision", page_vision),
-                                 ("workbook_policy", workbook_policy),
+                                 ("workbook_policy", workbook_policy), ("workbook_rows", workbook_rows),
                                  ("intake", folder), ("mail_wire", mail_wire), ("native_msg", native_msg),
                                  ("native_receipt", native_receipt), ("rfc822_inventory", rfc822_inventory),
                                  ("wire_rfc822", wire_rfc822))} | {

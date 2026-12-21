@@ -730,6 +730,92 @@ class WorkbookPolicyStageTests(ExtractStageCase):
                          [(0,)], "nothing ran")
 
 
+@unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
+class LargeWorkbookStageTests(ExtractStageCase):
+    @property
+    def attachments(self):
+        from openpyxl import Workbook
+        book = Workbook(write_only=True)
+        sheet = book.create_sheet("Synthetic audit")
+        for row in range(1, 100_003):
+            sheet.append([row, *[f"x{column}" for column in range(2, 16)]])
+        output = io.BytesIO()
+        book.save(output)
+        return (("audit.xlsx", output.getvalue()),)
+
+    def test_all_100002_rows_survive_records_extract_and_accept(self):
+        component, digest = synthetic_workbook_component(self.temp.name)
+        from campaign_tool.records import workbook_policy
+        with mock.patch.object(workbook_policy, "COMPONENT_SHA256", digest):
+            code, parsed, raw = self.stage("--workbook-policy", str(component))
+        self.assertContract(code, parsed, raw)
+        subject = hashlib.sha256(self.payloads["audit.xlsx"]).hexdigest()
+        self.assertEqual(self.query("SELECT status FROM stage_state WHERE original_sha256=? AND stage='extract'",
+                                    (subject,)), [("done",)], self.outcomes(parsed))
+        paths = self.query("SELECT derived_path FROM units WHERE original_sha256=? ORDER BY legacy_ordinal",
+                           (subject,))
+        row = 0
+        for (path,) in paths:
+            unit = json.loads(Path(path).read_bytes())
+            loc = unit["locator"]
+            self.assertEqual(loc["sheet"], "Synthetic audit")
+            if unit["kind"] == "workbook_sheet":
+                continue
+            self.assertEqual(unit["kind"], "workbook_row_block")
+            self.assertEqual(loc["row_start"], row + 1)
+            for line in unit["text"].split("\n"):
+                row += 1
+                self.assertEqual(json.loads(line), [[1, "n", row],
+                    *[[column, "s", f"x{column}"] for column in range(2, 16)]])
+            self.assertEqual(loc["row_end"], row)
+        self.assertEqual(row, 100_002)
+
+        from campaign_tool.records import analysis_export as export
+        from campaign_tool.records.outcomes import textstate
+        textstate.write_run_textstate(self.project, "run-t11k")
+        path = self.project / "run-outputs" / "run-t11k" / "text-state.json"
+        states = {r["sha256"]: r["state"] for r in json.loads(path.read_bytes())["records"]}
+        self.assertEqual(states[subject], "text_reviewed")
+        with sqlite3.connect(self.processing / "ledger.sqlite") as db:
+            db.row_factory = sqlite3.Row
+            body, pages, flags, refusal = export._prepare(db, self.processing, subject, states[subject])
+            self.assertEqual((pages, flags, refusal), (None, [], None))
+            assert body is not None
+            count = 0
+            for line in io.BytesIO(body):
+                if line.startswith(b"[[SHEET "):
+                    count += 1
+                    self.assertEqual(line, f'[[SHEET "Synthetic audit" ROW {count}]]\n'.encode())
+            self.assertEqual(count, 100_002)
+            with mock.patch.object(export.ar, "MAX_BYTES", len(body) - 1):
+                self.assertEqual(export._prepare(db, self.processing, subject, states[subject]),
+                                 (None, None, None, "EXPORT_TEXT_TOO_LARGE"))
+
+
+@unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
+class OverboundWorkbookStageTests(ExtractStageCase):
+    @property
+    def attachments(self):
+        from openpyxl import Workbook
+        book = Workbook()
+        book.active["A100003"] = "Synthetic final cell"
+        output = io.BytesIO()
+        book.save(output)
+        return (("sparse.xlsx", output.getvalue()),)
+
+    def test_overbound_workbook_has_no_enrolled_prefix_and_can_be_selected_for_recheck(self):
+        from campaign_tool.records import holds, workbook_policy
+        component, digest = synthetic_workbook_component(self.temp.name)
+        with mock.patch.object(workbook_policy, "COMPONENT_SHA256", digest):
+            code, parsed, raw = self.stage("--workbook-policy", str(component))
+        self.assertContract(code, parsed, raw)
+        self.assertEqual(self.outcomes(parsed), {"EXTRACTED": 1, "WORKBOOK_POLICY_REQUIRED": 1})
+        subject = hashlib.sha256(self.payloads["sparse.xlsx"]).hexdigest()
+        self.assertEqual(self.query("SELECT COUNT(*) FROM units WHERE original_sha256=?", (subject,)), [(0,)])
+        dry = holds.release(self.project, "workbook_row_bound")
+        self.assertEqual((dry["released"], dry["items"]), (0, [{"sha256_prefix": subject[:12], "attempts": 1}]))
+
+
 class ImageWithoutPillowStageTests(ExtractStageCase):
     """REPIN-5: with OCR on and no Pillow, an image is a counted PARSER_MISSING, never a stage crash."""
 
