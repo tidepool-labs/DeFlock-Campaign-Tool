@@ -33,6 +33,7 @@ _PAGES = (
 # Headings of navigation pages not in _PAGES, keyed by route. A nav label can differ from the page's <h1>
 # (/changes shows "What changed"), so a registered page needs an entry here, pinned by a test against the wire.
 _NAV_HEADINGS = {
+    "/motion": "Oversight",
     "/coverage": "Coverage",
     "/facts": "Agency fact sheets",
     "/asks": "Review past requests",

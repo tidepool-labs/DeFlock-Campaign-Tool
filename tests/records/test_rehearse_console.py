@@ -28,7 +28,7 @@ PAGES = {
     "/golive": b"Go-live",
     "/comparison": b"Policy comparison",
     # Navigation pages (DFS1123-2312-15): the <h1> differs from the nav label for /changes.
-    "/coverage": b"Coverage", "/facts": b"Agency fact sheets", "/asks": b"Review past requests", "/changes": b"What changed",
+    "/motion": b"Oversight", "/coverage": b"Coverage", "/facts": b"Agency fact sheets", "/asks": b"Review past requests", "/changes": b"What changed",
 }
 GOLIVE_NOTICE = b"Go-live evidence is not configured on this console."
 COMPARISON_NOTICE = b"Policy comparison: unavailable: missing. The comparison has not been written for this run yet."
