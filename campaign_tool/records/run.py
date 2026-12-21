@@ -87,6 +87,25 @@ def sniff_unnamed(head):
 
 
 _LOCKED_ROOTS = ContextVar("records_locked_roots", default=())
+# Created with the first proposal. The backup profile (recovery/records_profile.py) reviews the same statements.
+REVISIONS_SQL = (
+    "CREATE TABLE IF NOT EXISTS proposal_revisions("
+    "revision_id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL REFERENCES proposals(id),"
+    "public_content_sha256 TEXT NOT NULL, manifest_sha256 TEXT NOT NULL,"
+    "privacy_receipt_sha256 TEXT, independent_receipt_sha256 TEXT,"
+    "public_content BLOB NOT NULL, manifest_content BLOB NOT NULL,"
+    "state TEXT NOT NULL CHECK(state IN ('pending','complete','superseded')))",
+    "CREATE TRIGGER IF NOT EXISTS proposal_revision_immutable BEFORE UPDATE OF "
+    "revision_id,proposal_id,public_content_sha256,manifest_sha256,privacy_receipt_sha256,"
+    "independent_receipt_sha256,public_content,manifest_content ON proposal_revisions "
+    "BEGIN SELECT RAISE(ABORT,'proposal revision is immutable'); END",
+    "CREATE TRIGGER IF NOT EXISTS proposal_revision_no_delete BEFORE DELETE ON proposal_revisions "
+    "BEGIN SELECT RAISE(ABORT,'proposal revision is immutable'); END",
+    "CREATE TRIGGER IF NOT EXISTS proposal_revision_no_replace BEFORE INSERT ON proposal_revisions "
+    "WHEN EXISTS(SELECT 1 FROM proposal_revisions WHERE revision_id=NEW.revision_id) "
+    "BEGIN SELECT RAISE(ABORT,'proposal revision is immutable'); END",
+)
+
 
 def require_root_lock(root):
     if str(Path(root).resolve()) not in _LOCKED_ROOTS.get():
@@ -914,21 +933,8 @@ class Pipeline:
                     raise RunError("proposal_file_not_regular")
             with store.ledger(self.root.ledger) as con:
                 con.execute("BEGIN IMMEDIATE")
-                con.execute("CREATE TABLE IF NOT EXISTS proposal_revisions("
-                            "revision_id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL REFERENCES proposals(id),"
-                            "public_content_sha256 TEXT NOT NULL, manifest_sha256 TEXT NOT NULL,"
-                            "privacy_receipt_sha256 TEXT, independent_receipt_sha256 TEXT,"
-                            "public_content BLOB NOT NULL, manifest_content BLOB NOT NULL,"
-                            "state TEXT NOT NULL CHECK(state IN ('pending','complete','superseded')))")
-                con.execute("CREATE TRIGGER IF NOT EXISTS proposal_revision_immutable BEFORE UPDATE OF "
-                            "revision_id,proposal_id,public_content_sha256,manifest_sha256,privacy_receipt_sha256,"
-                            "independent_receipt_sha256,public_content,manifest_content ON proposal_revisions "
-                            "BEGIN SELECT RAISE(ABORT,'proposal revision is immutable'); END")
-                con.execute("CREATE TRIGGER IF NOT EXISTS proposal_revision_no_delete BEFORE DELETE ON proposal_revisions "
-                            "BEGIN SELECT RAISE(ABORT,'proposal revision is immutable'); END")
-                con.execute("CREATE TRIGGER IF NOT EXISTS proposal_revision_no_replace BEFORE INSERT ON proposal_revisions "
-                            "WHEN EXISTS(SELECT 1 FROM proposal_revisions WHERE revision_id=NEW.revision_id) "
-                            "BEGIN SELECT RAISE(ABORT,'proposal revision is immutable'); END")
+                for statement in REVISIONS_SQL:
+                    con.execute(statement)
                 existing = con.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()
                 if existing is None:
                     con.execute("INSERT INTO proposals(id,tier,agency_id,public_content_sha256,manifest_sha256,"

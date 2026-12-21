@@ -26,7 +26,7 @@ from pathlib import Path
 
 from . import backup_v2 as v2
 from .backup import MAX_ENTRIES, MAX_FILE, MAX_TOTAL
-from .. import extraction_ledger
+from .. import extraction_ledger, publish, run
 from ..intake import folder, imap_intake
 from ..ledger.migrations import (occurrence_projection_v001, original_resolution_v001, stages_authority_v001,
                                  stages_v001, unit_projection_guards_v001, unit_projection_v001, v001)
@@ -37,18 +37,23 @@ LEDGER, INTAKE, PORTAL = ("processing-v1/ledger.sqlite", "processing-v1/intake/i
                           "portal-queue-v1/portal.sqlite")
 # console_apply receipts every final decision outcome in approvals/decisions-applied.jsonl (append-only); it is the
 # apply journal paired with the approval queue, so a restore without it would forget which decisions were applied.
-JOURNALS = ("approvals/queue.jsonl", "approvals/decisions-applied.jsonl", "public-packets.jsonl")
+# The others hold decisions or receipts nothing else can rebuild: message ties, placed mail drafts, page reviews and the
+# model corrections bound to them, and the analysis packets already imported.
+JOURNALS = ("approvals/queue.jsonl", "approvals/decisions-applied.jsonl", "public-packets.jsonl",
+            "approvals/message-links.jsonl", "approvals/mail-drafts.jsonl", "ocr-review-v1/reviews.jsonl",
+            "ocr-review-v1/corrections.jsonl", "analysis-packets-imported.jsonl")
 TABLES = {LEDGER: ("originals", "receipts", "occurrences", "mail_messages", "stage_state", "stage_artifacts",
                    "extraction_adapter_imports", "ledger_meta", "schema_migrations"),
           INTAKE: ("docs", "occurrences", "preservations", "meta"),
           PORTAL: ("portal_items", "portal_versions", "portal_meta")}
 DB_ROLES = {LEDGER: ("canonical_ledger",), INTAKE: ("intake_ledger",), PORTAL: ("queue_store",)}
 PROCESS = {".lock", "run.lock", "writer.lock", ".page.lock", "public-packets.lock", "public-packets.KILL",
-           ".t12-sandbox-v1"}
+           "mail-drafts.lock", ".t12-sandbox-v1"}
 SCAN_LIMIT = MAX_ENTRIES * 4
 LEGACY_LIMIT = 2000000  # out-of-scope entries counted (lstat only) before the count stops
 PIPELINE = frozenset(("processing-v1", "portal-queue-v1", "run-outputs", "approvals", "site-changes",
                       "public-packets.json", "public-packets.jsonl", "public-packets.lock", "public-packets.KILL",
+                      "ocr-review-v1", "analysis-packets-imported.jsonl",
                       "run-report.json", "run.lock", ".t12-sandbox-v1", ".adoption-config-live-v1.json"))
 # Prior per-run copies of the two included databases (run_stages.backup_adoption_dbs: backups/<run>/ holds
 # ledger.sqlite, intake.sqlite, their SQLite sidecars and a manifest; rotated to the newest BACKUP_KEEP runs).
@@ -80,7 +85,10 @@ SCHEMAS = {LEDGER: (("base", True, (v001.SQL,)), ("stages", True, (stages_v001.S
                     ("original_resolution", False, (original_resolution_v001.SQL,)),
                     ("unit_projection", False, (unit_projection_v001.SQL, unit_projection_guards_v001.SQL)),
                     ("extraction_adapter", True, (extraction_ledger.SCHEMA,)),
-                    ("mail_checkpoints", False, (imap_intake.CHECKPOINTS_SQL,))),
+                    ("mail_checkpoints", False, (imap_intake.CHECKPOINTS_SQL,)),
+                    ("owner_decisions", False, (publish.DECISIONS_SQL,)),
+                    ("staging_journal", False, (publish.JOURNAL_SQL,)),
+                    ("proposal_revisions", False, (";\n".join(run.REVISIONS_SQL) + ";",))),
            INTAKE: (("intake", True, (folder.SCHEMA,)),),
            PORTAL: (("portal_queue", True, (portal_store.SCHEMA,)),
                     ("export_inventory", False, (portal_collections.SCHEMA,)))}
@@ -124,6 +132,7 @@ def _rule(rel):
                          ("processing-v1/ocr/", "derived_resume"), ("processing-v1/artifacts/evidence/", "derived_resume"),
                          ("processing-v1/context-v1/", "derived_resume"),
                          ("processing-v1/outbox/", "queue_store"), ("processing-v1/proposals/", "publication_store"),
+                         ("processing-v1/site-staging/", "publication_store"),
                          ("site-changes/", "publication_store")):
         if rel.startswith(prefix):
             return True, (role,), ""
