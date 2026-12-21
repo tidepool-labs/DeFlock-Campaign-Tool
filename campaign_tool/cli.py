@@ -1,7 +1,6 @@
 """Offline-only campaign setup, evidence intake, and public starter generation."""
 import argparse
 import hashlib
-import html
 import json
 import os
 import re
@@ -696,7 +695,7 @@ def backup_diff_cmd(args, root):
 
 def meetings_cmd(args, root):
     from datetime import date
-    from .meetings import CivicClerkClient, LegistarClient, compare_meetings, default_opener, fixture_opener, relevant_events, resolve_zone, write_meetings
+    from .meetings import compare_meetings, default_opener, fixture_opener, relevant_events, resolve_zone, write_meetings
     from .meetings import MeetingsError, feed_opener, make_client
     if args.matters and args.platform != "legistar":
         print("Stopped: --matters is Legistar only", file=sys.stderr)
@@ -985,6 +984,11 @@ def main():
     social_p.add_argument("--within-days", type=int, default=None, metavar="N",
                           help="With --meetings: meetings starting within N days; with --events: campaign events starting within N days; with --outcomes: outcomes recorded in the last N "
                                "calendar days, today included; 1 to 60 (default 14)")
+    instagram_p = commands.add_parser("social-instagram", help="Render a private Instagram review batch; posts nothing")
+    for flag in ("--directory", "--input", "--batch"):
+        instagram_p.add_argument(flag, required=True)
+    instagram_p.add_argument("--png", action="store_true",
+                             help="Also draw PNG files for manual posting (needs an installed Chrome or Chromium)")
     press = commands.add_parser("press", help="Draft private press material; sends nothing")
     press_commands = press.add_subparsers(dest="press_command", required=True)
     press_draft = press_commands.add_parser("draft")
@@ -2163,6 +2167,10 @@ def main():
         elif args.command == "social":
             social_cmd(root, args.platform, args.meetings, 14 if args.within_days is None else args.within_days, args.outcomes,
                        args.finding[0] if args.thread else None, args.events)
+        elif args.command == "social-instagram":
+            from .social_instagram import build_instagram
+            count = build_instagram(root, Path(args.input).expanduser(), args.batch, png=args.png)
+            print(f"{count} Instagram drafts rendered in kit/instagram/{args.batch} (not posted).")
         elif args.command == "press":
             if args.press_command == "check":
                 from .press_check import check_press, format_text

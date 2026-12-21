@@ -44,6 +44,9 @@ Read-only, in plain words: one line on whether anything can be sent, then sendin
 ### Old overview page (`/dashboard`, not in the menu)
 Retired. One box says there is nothing to do here, with one button: Go to Home. The old six-part view (mail, documents, stage status, findings, deadlines and drafts) is folded under Technical details, kept only to help find problems; its Reject, Save edit and Approve forms still work there with decisions on.
 
+### [Oversight](/motion)
+Every open request on one page (AGE-6489). Six counts first: open requests, past due, waiting on agencies, on the team and on you, and the next answer due. Then the requests as chips in six stage columns (Not sent, Asked, Acknowledged, Followed up, Answered, Records in), coloured by who each one waits on, with a warning mark when past due; a stage the page does not know gets its own "Stage not known" list. Below: the next 14 days (answer dates and dates agencies gave us), who the requests wait on, the latest events and the to-dos. The counts use the Agencies page's own rules, so both pages agree for one records update. A request with no date on record says "no dates on record yet"; a to-do for a draft already decided, or on hold, says so. On a phone it is one column. Source: export timeline and queue. Buttons: none.
+
 ### [What needs attention](/oversight)
 What needs attention, in plain words: one task box with one main button (Approve letters, else See past-due requests, else See requests waiting on you), then folded lists with their counts first: letters to approve, requests waiting on you, past due, stuck on our side for 3 days or more, download links that expire soon, how the system is doing and portals. A list whose source cannot be read says "not known", never 0. Run ids and codes sit under Technical details. Source: run report and export. Buttons: none.
 
@@ -97,7 +100,7 @@ Every finding in every review state, never marked publishable. The top box count
 | --- | --- |
 | `--export-root` | all hosted pages (the pinned export) |
 | `--decisions-dir` | every decision button (not the manual-event form); Decisions |
-| `--run-report` | Run history, System health, Automation, Oversight, Home System line |
+| `--run-report` | Run history, System health, Automation, What needs attention, Home System line |
 | `--analysis-root` | Findings, Review findings, Documents citing findings, Home line |
 | `--public-origin`, `--access-config`, `--access-keys` | hosted decisions behind Access |
 | `--meetings-dir`, `--kit-root` | Calendar meetings, Dashboard deadlines |

@@ -345,6 +345,19 @@ class Drivers:
         self.edit(root, "finding.title", value)
         social.build_social(root)
 
+    def drive_instagram(self, entry, value, probe):
+        from campaign_tool.social_instagram import build_instagram
+        root = self.campaign()
+        source = root / "instagram.json"
+        source.write_text(json.dumps({"brand": "Cedar Campaign", "drafts": [
+            {"id": "stats", "kind": "stat", "public_reviewed": True, "value": "42%", "context": "Sample: " + value,
+             "url": "https://audit.example/summary", "source": "Cedar Audit", "source_date": "2024-01-01"},
+        ]}), encoding="utf-8")
+        try:
+            build_instagram(root, source, "lint-test")
+        finally:
+            self.case.assertFalse((root / "kit/instagram").exists(), "a refused draft must write nothing")
+
     def drive_publish(self, entry, value, probe):
         mod = tool("flock_publish")
         finding = {"finding_id": "N1", "topic": "retention", "claim_class": next(iter(mod.compare.CLASSES)), "rating": "strong",

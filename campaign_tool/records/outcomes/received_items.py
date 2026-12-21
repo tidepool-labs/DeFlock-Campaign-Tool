@@ -330,13 +330,14 @@ def deadlines(units, received_at, parts=None):
     return unique
 
 
-def _current_units(db, processing, subject, paged=True, *, page_rows=False, mail_parts=False):
+def _current_units(db, processing, subject, paged=True, *, page_rows=False, mail_parts=False, locators=False):
     """Current extraction units, hash-bound like factsheets.collect.
 
     -> (units, diagnostics, review_status). A missing extraction is a diagnostic;
     a corrupt binding raises ValueError (stable refusal). `page_rows` (DF2307-07) adds the already-checked
     manifest row of the unit's page as `page_row`; the default result is unchanged. `mail_parts` (REC-MAIL-CITE-1)
     keeps an unpaginated mail body or MIME part (`_mail_part`) with page None and its `part`; the default is unchanged.
+    `locators` gives analysis-export the bound kind and locator, including unpaged units, without suppressing diagnostics.
     """
     current = db.execute("SELECT i.id,i.manifest_json,i.manifest_sha256 FROM extraction_adapter_current c "
                          "JOIN extraction_adapter_imports i ON i.id=c.import_id AND i.original_sha256=c.original_sha256 "
@@ -375,6 +376,7 @@ def _current_units(db, processing, subject, paged=True, *, page_rows=False, mail
         locator = payload["locator"]
         text = payload["text"]
         pages = [locator[k] for k in ("page", "page_no") if k in locator]
+        info = {"kind": payload["kind"], "locator": locator} if locators else {}
         if not pages or any(type(p) is not int or p < 1 for p in pages) or len(set(pages)) != 1:
             part = _mail_part(payload) if mail_parts else None
             if part is not None:  # REC-MAIL-CITE-1: an unpaginated mail text part is cited by its MIME part, never a page
@@ -387,11 +389,14 @@ def _current_units(db, processing, subject, paged=True, *, page_rows=False, mail
                 continue
             if "page_locator_unavailable" not in diagnostics and payload["kind"] != "email_headers":
                 diagnostics.append("page_locator_unavailable")
+            if locators:
+                units.append({"page": None, "text": text, **info})
             continue
         row = next((p for p in manifest.get("pages", []) if isinstance(p, dict) and p.get("page_no") == pages[0]), None)
         _need(row is not None, "received_items_page_not_in_manifest")
         units.append({"page": pages[0], "ordinal": ordinal, "unit_id": unit["id"], "text": payload["text"],
                       "text_sha256": unit["text_sha256"], "payload_sha256": digest,
+                      **info,
                       **({"page_row": row} if page_rows else {})})
     review = manifest.get("review_status") if isinstance(manifest.get("review_status"), str) else "not_reviewed"
     return units, diagnostics, review

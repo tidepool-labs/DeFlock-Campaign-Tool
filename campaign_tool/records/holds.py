@@ -258,7 +258,8 @@ RELEASABLE = (ne.ERROR, ne.TIMEOUT)  # native_extract.RETRYABLE: the only holds 
 # or a reason that was not a fixed code): the fresh parse either accepts it or holds it again under the current
 # engine's code. Every other refusal still needs review.
 RECHECKABLE = frozenset({"ocr_receipt_unverified", "source_acceptance_limit", "invalid_evidence_size",
-                         "installed_pdf_reparse_timeout", "unsupported_complete_parser", ne.UNLISTED_CODE})
+                         "installed_pdf_reparse_timeout", "unsupported_complete_parser",
+                         "aggregate_evidence_bound", ne.UNLISTED_CODE})
 # A workbook held for want of a qualifying native workbook policy also holds whatever its count. Once the operator
 # stage plan loads the policy (--workbook-policy), resolving its alert lets the next run parse it under the policy.
 RESOLVABLE = (ne.NOT_ACCEPTED, ne.WORKBOOK_HELD)
@@ -482,14 +483,15 @@ def release_main(argv):
         "Reset the attempt counter of held EXTRACT_ERROR or EXTRACT_TIMEOUT documents so the next run retries "
         "them, or resolve the alert of an EXTRACT_NOT_ACCEPTED document refused only as ocr_receipt_unverified, "
         "source_acceptance_limit, invalid_evidence_size, installed_pdf_reparse_timeout, "
-        "unsupported_complete_parser or unlisted (no reason on record), or of a "
+        "unsupported_complete_parser, aggregate_evidence_bound or unlisted (no reason on record), or of a "
         "WORKBOOK_POLICY_REQUIRED workbook once the stage plan loads --workbook-policy. "
         "Dry run unless --apply. Never deletes, moves or re-extracts."))
     parser.add_argument("--project", required=True, help="records project (processing-v1/ledger.sqlite)")
     parser.add_argument("--code", required=True,
                         help="EXTRACT_ERROR, EXTRACT_TIMEOUT, WORKBOOK_POLICY_REQUIRED or EXTRACT_NOT_ACCEPTED "
                              "(ocr_receipt_unverified, source_acceptance_limit, invalid_evidence_size, "
-                             "installed_pdf_reparse_timeout, unsupported_complete_parser or unlisted only)")
+                             "installed_pdf_reparse_timeout, unsupported_complete_parser, "
+                             "aggregate_evidence_bound or unlisted only)")
     parser.add_argument("--apply", action="store_true",
                         help="write; needs --max, --receipt, --report and one runtime source")
     parser.add_argument("--max", type=int, help=f"release at most N documents (1..{MAX_PER_CALL})")

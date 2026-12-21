@@ -273,7 +273,7 @@ def render(doc, outcome=None):
             out.append('<p role="status">No documents on hold of this kind.</p>')
         if items:
             out.append(_tech(doc, outcome))
-    out.append('<p><a href="/documents">Documents</a> <a href="/oversight">Oversight</a></p>')
+    out.append('<p><a href="/documents">Documents</a> <a href="/oversight">What needs attention</a></p>')
     return (console_layout.start("Documents on hold", page_style=STYLE, task=True) + "\n".join(out) + "\n" +
             console_layout.run_details(caveat) + console_layout.END + "\n")
 

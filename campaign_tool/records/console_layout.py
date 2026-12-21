@@ -9,7 +9,7 @@ NOTICE = "Private. Do not share or publish anything on this page."
 LINKS = (("Home", "/"), ("Requests", "/board"), ("Approve", "/approve"), ("Messages", "/timeline"))
 TASK_LINKS = (("Home", "/"), ("Agencies", "/board"), ("Approve", "/approve"), ("Findings", "/findings"))
 MORE = (("Settings", "/settings"), ("Calendar", "/calendar"), ("Library", "/documents"),
-        ("Oversight", "/oversight"),
+        ("What needs attention", "/oversight"),
         ("Public updates", "/public-updates"), ("Packets", "/packets"), ("OCR pages", "/ocr-review"), ("Finding review", "/findings/review"), ("Automation", "/automation"), ("Jobs", "/jobs"),
         ("Drafts and next steps", "/next-steps"))
 # The System menu names each page by the heading G lands on, so the tap and the page agree.
@@ -282,7 +282,7 @@ def _task_menu(link):
     remaining = {url: label for label, url in more_links() if url != "/findings"}
     remaining["/timeline"] = "Timeline"
     groups = [
-        ("Requests and drafts", ("/drafts", "/next-steps", "/timeline", "/calendar", "/asks", "/changes", "/decisions")),
+        ("Requests and drafts", ("/motion", "/drafts", "/next-steps", "/timeline", "/calendar", "/asks", "/changes", "/decisions")),
         ("Research and updates", ("/documents", "/ocr-review", "/facts", "/comparison", "/findings/review",
                                   "/packets", "/public-updates", "/site-prs")),
         ("System", tuple(remaining)),
