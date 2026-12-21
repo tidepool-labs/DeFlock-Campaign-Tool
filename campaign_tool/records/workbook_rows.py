@@ -69,12 +69,3 @@ def cells_at(row, line):
         previous = cell[0]
         cells.append({"cell": f"{_column(previous)}{row}", "type": cell[1], "value": cell[2]})
     return cells
-
-
-def row_views(unit):
-    """Semantic row views keep the source block's binding and exact row locators."""
-    loc = unit["locator"]
-    for number, line in block_lines(loc, unit["text"]):
-        cells = cells_at(number, line)
-        yield dict(unit, kind="workbook_row", locator={"sheet": loc["sheet"], "row": number},
-                   data={"cells": cells}, text=json.dumps(cells, ensure_ascii=True, sort_keys=True))

@@ -4,7 +4,6 @@ The pinned private accounting implementation remains on AgentOrange. Trusted
 startup may load that exact read-only source there; records never choose code,
 policy or paths. The loader verifies bytes, not owner authorization.
 """
-import hashlib
 import io
 import re
 import stat

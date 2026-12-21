@@ -260,18 +260,6 @@ def _normalize(*, run_id, receipts, source_bindings, mappings):
         receipt_refs.append({"artifact_sha256": subject, "derived_receipt_sha256": expected})
     require(set(by_original) <= seen, "mapping_source_missing")
     require({u["unit_id"] for u in units} == set(sources), "source_inventory_coverage_mismatch")
-    # Keep the receipt-bound source unit ID. Only the semantic row view is expanded;
-    # the exact original sheet and row travel with each mapping result.
-    projected = []
-    for unit in units:
-        if unit["kind"] == workbook_rows.BLOCK:
-            for row in workbook_rows.row_views(unit):
-                require(len(projected) < MAX_UNITS, "unit_bound")
-                projected.append(row)
-        else:
-            require(len(projected) < MAX_UNITS, "unit_bound")
-            projected.append(unit)
-    units = projected
     normalized, diagnostics, grouped = [], [], {}
     headers, workbook_headers, workbook_sheets = {}, {}, {}
     for unit in units:
@@ -299,7 +287,11 @@ def _normalize(*, run_id, receipts, source_bindings, mappings):
                   "record_type": "unknown", "event_id": None, "event_at": None, "fields": {}}
         reasons, cell_states = [], {}
         agency = mapping["agency_id"] if mapping else None
-        if mapping is None:
+        if unit["kind"] == workbook_rows.BLOCK:
+            # Detectors bind one record to one source unit. A block holds many rows, so it stays
+            # whole and unresolved here; its rows are read through the cited text export.
+            reasons.append("workbook_row_block_unsupported")
+        elif mapping is None:
             reasons.append("mapping_unresolved")
         elif workbook and unit["kind"] == "workbook_sheet":
             record["record_type"], record["event_id"] = "other", uid

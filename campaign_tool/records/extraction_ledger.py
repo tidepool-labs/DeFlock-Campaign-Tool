@@ -15,7 +15,6 @@ from contextlib import closing
 from datetime import datetime,timezone
 from pathlib import Path
 from . import extraction_routes as routes
-from .extract import ocr as page_ocr
 from . import ocr_closure, workbook_rows
 
 VERSION="extraction-ledger-v2"

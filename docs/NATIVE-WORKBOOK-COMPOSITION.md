@@ -35,6 +35,8 @@ The compact path counts at most 100,002 rows, including any sparse placeholders.
 It retains the 64 MiB derived cap and has a workbook-only 64 MiB source receipt
 cap. Nothing past a bound is enrolled as a prefix. Analysis export writes a sheet
 and row citation for each row or emits no text with `EXPORT_TEXT_TOO_LARGE`.
+Structured detectors do not read row blocks: each block stays unresolved there
+with `workbook_row_block_unsupported`, so normalization is never called complete.
 
 The adapter independently reruns the installed openpyxl reader on original CAS
 bytes and checks exact units, component versions and source-bound totals.
