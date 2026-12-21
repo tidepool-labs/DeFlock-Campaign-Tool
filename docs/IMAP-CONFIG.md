@@ -142,11 +142,18 @@ UIDVALIDITY and UID. INBOX is fixed in the code, so Sent and Drafts cannot be re
 receipt, or saved but not in the ledger, stays unread and is counted
 (`unread_without_receipt`, `unread_saved_not_in_ledger`). A changed UIDVALIDITY flags nothing.
 
-`--apply` first writes a 0600 list, `P/processing-v1/runs/mail-seen-<run>-<id>.json`, holding message
-numbers only. `mail-seen undo --project P --config C --list FILE` shows what it would clear, and with
-`--apply` clears `\Seen` on exactly that list's messages. Each message is handled once: after an undo,
-or when a person marks it unread again, later runs leave it alone. Only one `--apply` (`mark` or `undo`)
-runs at a time per project; a second one is refused with `mail_seen_busy` and changes nothing.
+`--apply` keeps a 0600 list, `P/processing-v1/runs/mail-seen-<run>-<id>.json`, holding message numbers
+only; each batch is added just before it is sent. `mail-seen undo --project P --config C --list FILE`
+shows what it would clear, and with `--apply` clears `\Seen` on exactly that list's messages. Each
+message is handled once: after an undo, or when a person marks it unread again, later runs leave it
+alone. Only one `--apply` (`mark` or `undo`) runs at a time per project; a second one is refused with
+`mail_seen_busy` and changes nothing.
+
+If the connection drops or the command is killed during a write, the messages already sent stay with
+that list and no later run marks them: one that is unread may be a person's choice. The next `mark`
+(also a dry run) names the list in `interrupted`. To try them again, run `undo --apply --release` on it,
+which makes them unread and gives them up, then `mark --apply`. Messages not yet sent, or refused by the
+server, are tried again by the next run.
 
 `C` is the config described above (`account_id` must equal the receipts' account; `password_source`
 can name the JSON file the mail sync already uses). For every run, add `--mark-seen-config C` to the

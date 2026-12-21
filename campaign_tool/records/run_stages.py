@@ -632,7 +632,7 @@ def mark_seen(args):
             code, _ = run_child([sys.executable, "-B", "-m", "campaign_tool.records", "mail-seen", "mark", "--apply",
                                  "--after-backfill", "--project", str(args.project), "--config", args.mark_seen_config,
                                  "--run-id", args.run_id, "--list-id", list_id], budget)
-    except Exception:  # noqa: BLE001 - includes the child's own StageTimeout; the next run tries again
+    except Exception:  # noqa: BLE001 - includes the child's own StageTimeout
         pass
     try:  # from the list this run named, so a command that failed or was killed half way is listed too
         block = mail_seen.run_summary(args.project, args.run_id, list_id)

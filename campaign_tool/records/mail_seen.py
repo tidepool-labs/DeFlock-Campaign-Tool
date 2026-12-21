@@ -2,10 +2,10 @@
 
 Only the ``\\Seen`` flag changes, only in INBOX, and only on a message (UIDVALIDITY and UID) whose export receipt is
 complete and whose message and attachments are all preserved in the canonical ledger. Everything else stays unread and
-is counted. Nothing is fetched, moved, deleted, appended or sent. ``--apply`` writes a private list of message numbers
-before the first flag write; ``undo`` reads that list. Each message is handled once, so one a person marks unread again
-stays unread. Only one ``--apply`` runs at a time. Output is codes, counts and message numbers, never addresses, headers
-or text.
+is counted. Nothing is fetched, moved, deleted, appended or sent. ``--apply`` adds message numbers to a private list
+just before it sends them; ``undo`` reads that list. A message belongs to one list and is handled once, so one a person
+marks unread again stays unread. That holds for an interrupted write too, until ``undo --release`` gives its messages
+back. Only one ``--apply`` runs at a time. Output is codes, counts and message numbers, never addresses, headers or text.
 """
 import argparse
 import contextlib
@@ -106,31 +106,30 @@ def read_list(path, account=None):
     except (OSError, ValueError):
         raise Refused("list_unreadable") from None
     _need(isinstance(value, dict) and value.get("schema") == SCHEMA and value.get("folder") == FOLDER
-          and value.get("state") in ("started", "done", "undone") and type(value.get("uidvalidity")) is int
-          and all(_uids(value.get(key)) for key in ("flagged", "already_read", "failed")), "list_invalid")
+          and value.get("state") in ("marked", "undone") and type(value.get("confirmed")) is bool
+          and type(value.get("uidvalidity")) is int
+          and all(_uids(value.get(key)) for key in ("flagged", "already_read", "failed", "released")), "list_invalid")
     _need(account in (None, value.get("account")), "list_other_account")
     return value
 
 
-def _finished_lists(project, account):
-    # A "started" list never finished: its messages are looked at again. Undo accepts it and closes it as "undone".
-    lists = [read_list(path, account) for path in sorted(_runs(project).glob("mail-seen-*.json"))]
-    return [value for value in lists if value["state"] != "started"]
+def _lists(project, account):
+    return {path.name: read_list(path, account) for path in sorted(_runs(project).glob("mail-seen-*.json"))}
 
 
 def run_summary(project, run_id, list_id):
     """What one run's own list says, for the run report; None when that run wrote no list. Numbers only.
 
     Read from the list and not from the command's output, so a killed or failed command is reported too:
-    ``unconfirmed`` messages were tried, but the mailbox did not confirm them as read.
+    ``unconfirmed`` messages were tried, but the mailbox did not confirm them as read. An undo since then changes neither.
     """
     path = _list_path(project, run_id, list_id)
     if not os.path.lexists(path):
         return None
     value = read_list(path)
-    finished = value["state"] != "started"
-    return {"list_id": list_id, "uidvalidity": value["uidvalidity"], "flagged": value["flagged"] if finished else [],
-            "unconfirmed": value["failed"] if finished else value["flagged"]}
+    sent = sorted(value["flagged"] + value["released"])
+    return {"list_id": list_id, "uidvalidity": value["uidvalidity"], "flagged": sent if value["confirmed"] else [],
+            "unconfirmed": value["failed"] if value["confirmed"] else sent}
 
 
 # --- the mailbox --------------------------------------------------------------------------
@@ -152,10 +151,12 @@ def _unread(client):
     return {int(uid) for uid in ((data or [b""])[0] or b"").split()}
 
 
-def _store(client, uids, change):
-    for start in range(0, len(uids), BATCH):
-        batch = ",".join(str(uid) for uid in uids[start:start + BATCH])
-        _ok(client.uid("STORE", batch, change, "(\\Seen)")[0], "imap_store_failed")
+def _batches(uids):
+    return [uids[start:start + BATCH] for start in range(0, len(uids), BATCH)]
+
+
+def _store(client, batch, change):
+    return client.uid("STORE", ",".join(str(uid) for uid in batch), change, "(\\Seen)")[0] == "OK"
 
 
 @contextlib.contextmanager
@@ -191,13 +192,16 @@ def _mark(project, config, apply, *, run_id="backfill", list_id=None, after_back
     _need(re.fullmatch(r"[0-9a-f]{8}", list_id), "list_id_invalid")
     path = _list_path(project, run_id, list_id)
     _need(not os.path.lexists(path), "list_exists")  # never replace a list that undo may need
-    lists = _finished_lists(project, account)
-    _need(lists or not after_backfill, "backfill_first")
-    handled = {(value["uidvalidity"], uid) for value in lists for uid in value["flagged"] + value["already_read"]}
+    lists = _lists(project, account)
+    _need(not after_backfill or any(value["confirmed"] for value in lists.values()), "backfill_first")
+    # An interrupted list keeps its messages as well. If one is unread now, the write never arrived or a person marked it
+    # unread since, and the mailbox cannot say which. Only ``undo --release`` gives them back.
+    handled = {(value["uidvalidity"], uid) for value in lists.values() for uid in value["flagged"] + value["already_read"]}
     saved = saved_messages(project, account)
     todo = {key for key, in_ledger in saved.items() if in_ledger and key not in handled}
     report = {"schema": SCHEMA, "command": "mark", "applied": apply, "folder": FOLDER, "saved": len(saved),
-              "in_ledger": sum(saved.values()), "handled_before": len(handled & set(saved)), "flagged": []}
+              "in_ledger": sum(saved.values()), "handled_before": len(handled & set(saved)), "flagged": [],
+              "interrupted": [name for name, value in lists.items() if value["state"] == "marked" and not value["confirmed"]]}
     if after_backfill and not todo:
         return report  # an ordinary run with no new mail opens no connection
     with _mailbox(config, factory) as client:
@@ -216,41 +220,50 @@ def _mark(project, config, apply, *, run_id="backfill", list_id=None, after_back
         if not apply:
             report["to_flag"] = targets
             return report
-        entry = {"schema": SCHEMA, "state": "started", "account": account, "folder": FOLDER, "uidvalidity": validity,
-                 "run_id": run_id, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                 "flagged": targets, "already_read": [uid for uid in mine if uid not in unread], "failed": []}
-        folder.atomic(path, entry)  # first, so an interrupted write can still be undone
-        report["list"] = path.name
+        entry = {"schema": SCHEMA, "state": "marked", "confirmed": False, "account": account, "folder": FOLDER,
+                 "uidvalidity": validity, "run_id": run_id, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                 "flagged": [], "already_read": [uid for uid in mine if uid not in unread], "failed": [], "released": []}
         if targets:
             _need(_select(client, readonly=False) == validity, "uidvalidity_changed")
-            _store(client, targets, "+FLAGS.SILENT")
+            for batch in _batches(targets):
+                entry["flagged"] += batch
+                folder.atomic(path, entry)  # before it is sent, so a write that is cut off is known and can be undone
+                if not _store(client, batch, "+FLAGS.SILENT"):
+                    break  # refused, not cut off: what is still unread below was not marked and may be tried again
             unread = _unread(client)
-        entry.update(state="done", flagged=[uid for uid in targets if uid not in unread],
+        entry.update(confirmed=True, flagged=[uid for uid in entry["flagged"] if uid not in unread],
                      failed=[uid for uid in targets if uid in unread])
         folder.atomic(path, entry)
-        report.update(flagged=entry["flagged"], failed=entry["failed"], unread_after=len(unread))
+        report.update(list=path.name, flagged=entry["flagged"], failed=entry["failed"], unread_after=len(unread))
     return report
 
 
-def undo(project, config, path, *, apply=False, factory=imap_intake.default_client_factory):
-    """Clear ``\\Seen`` on exactly the messages one list says were flagged. The list is kept, so they stay unread."""
+def undo(project, config, path, *, apply=False, release=False, factory=imap_intake.default_client_factory):
+    """Clear ``\\Seen`` on exactly the messages one list says were flagged. The list keeps them, so they stay unread.
+
+    With ``release`` the list gives up each message now seen to be unread, so a later mark may take it.
+    """
     with _exclusive(project) if apply else contextlib.nullcontext():
-        return _undo(project, config, path, apply, factory)
+        return _undo(project, config, path, apply, release, factory)
 
 
-def _undo(project, config, path, apply, factory):
+def _undo(project, config, path, apply, release, factory):
     entry = read_list(path, config["account_id"])
-    # A copy elsewhere would leave the project's own list open, and the next run would mark the messages again.
+    # A released message must leave the project's own list, not a copy of it, or two lists would name it.
     _need(Path(os.path.abspath(path)).parent == Path(os.path.abspath(_runs(project))), "list_not_in_project")
     report = {"schema": SCHEMA, "command": "undo", "applied": apply, "folder": FOLDER, "to_clear": entry["flagged"]}
     with _mailbox(config, factory) as client:
         _need(_select(client, readonly=not apply) == entry["uidvalidity"], "uidvalidity_changed")
         report["unread_before"] = len(_unread(client))
         if apply:
-            folder.atomic(path, {**entry, "state": "undone"})  # first, so no later run marks them again
-            _store(client, entry["flagged"], "-FLAGS.SILENT")
+            for batch in _batches(entry["flagged"]):
+                _need(_store(client, batch, "-FLAGS.SILENT"), "imap_store_failed")
             unread = _unread(client)
-            report.update(cleared=[uid for uid in entry["flagged"] if uid in unread], unread_after=len(unread))
+            cleared = [uid for uid in entry["flagged"] if uid in unread]
+            released = cleared if release else []
+            folder.atomic(path, {**entry, "state": "undone", "released": entry["released"] + released,
+                                 "flagged": [uid for uid in entry["flagged"] if uid not in released]})
+            report.update(cleared=cleared, unread_after=len(unread))
     return report
 
 
@@ -261,6 +274,7 @@ def main(argv=None, *, factory=imap_intake.default_client_factory):
     parser.add_argument("--config", required=True, help="owner-only IMAP config (docs/IMAP-CONFIG.md)")
     parser.add_argument("--apply", action="store_true", help="change the flags (default: dry run, read-only)")
     parser.add_argument("--list", help="undo: the list file that mark --apply wrote")
+    parser.add_argument("--release", action="store_true", help="undo: let a later mark take these messages again")
     parser.add_argument("--run-id", default="backfill", help="mark: name used in the list file")
     parser.add_argument("--list-id", help="mark: 8 hex characters that end the list file's name (default: random)")
     parser.add_argument("--after-backfill", action="store_true",
@@ -268,12 +282,14 @@ def main(argv=None, *, factory=imap_intake.default_client_factory):
     args = parser.parse_args(argv)
     if (args.command == "undo") != bool(args.list):
         parser.error("--list is required with, and only with, undo")
+    if args.release and args.command != "undo":
+        parser.error("--release is only for undo")
     project = os.path.abspath(args.project)
     try:
         _need(not os.path.lexists(os.path.join(project, SANDBOX_MARKER)), "sandbox_project")
         config = imap_intake.load_config(args.config)
         if args.command == "undo":
-            report = undo(project, config, args.list, apply=args.apply, factory=factory)
+            report = undo(project, config, args.list, apply=args.apply, release=args.release, factory=factory)
         else:
             report = mark(project, config, apply=args.apply, run_id=args.run_id, list_id=args.list_id,
                           after_backfill=args.after_backfill, factory=factory)

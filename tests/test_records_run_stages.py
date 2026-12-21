@@ -272,8 +272,8 @@ class AdoptionStageTests(StageTestCase):
                 seen.append((argv, timeout))
                 if listed is not None:
                     list_id = argv[argv.index("--list-id") + 1]
-                    entry = {"schema": mail_seen.SCHEMA, "folder": "INBOX", "account": "a", "uidvalidity": 900,
-                             "already_read": [], "failed": [], **listed}
+                    entry = {"schema": mail_seen.SCHEMA, "folder": "INBOX", "account": "a", "uidvalidity": 900, "state": "marked",
+                             "confirmed": True, "already_read": [], "failed": [], "released": [], **listed}
                     (self.processing / "runs" / f"mail-seen-run-1-{list_id}.json").write_text(json.dumps(entry))
                 if isinstance(outcome, Exception):
                     raise outcome
@@ -292,16 +292,16 @@ class AdoptionStageTests(StageTestCase):
             return ({item["code"]: (item["severity"], item["count"]) for item in added},
                     block and (block["flagged"], block["unconfirmed"]))
         failed = {"MAIL_SEEN_FAILED": ("info", 1)}
-        self.assertEqual(run(0, {"state": "done", "flagged": [41, 42]}), ({"MAIL_MARKED_READ": ("info", 2)}, ([41, 42], [])))
+        self.assertEqual(run(0, {"flagged": [41, 42]}), ({"MAIL_MARKED_READ": ("info", 2)}, ([41, 42], [])))
         self.assertEqual(run(0), ({}, None))
-        self.assertEqual(run(1, {"state": "done", "flagged": [41], "failed": [42]}),
+        self.assertEqual(run(1, {"flagged": [41], "failed": [42]}),
                          ({"MAIL_MARKED_READ": ("info", 1), **failed}, ([41], [42])))
         for outcome in (1, run_stages.StageTimeout(), OSError("/private/x")):
             self.assertEqual(run(outcome), (failed, None))
             # Killed or refused half way: what was tried is still listed, and never as confirmed.
-            self.assertEqual(run(outcome, {"state": "started", "flagged": [41]}), (failed, ([], [41])))
+            self.assertEqual(run(outcome, {"confirmed": False, "flagged": [41]}), (failed, ([], [41])))
         for flagged in ([41, 41], list(range(1, 1002)), ["41"]):  # never a stage line the orchestrator would refuse
-            self.assertEqual(run(0, {"state": "done", "flagged": flagged}), (failed, None))
+            self.assertEqual(run(0, {"flagged": flagged}), (failed, None))
         self.assertEqual(self.stage("sync", "--mark-seen-config", "/mail.json")[1]["error_code"], "STAGE_CONFIG_INVALID")
 
     def test_adoption_blocked_fails(self):

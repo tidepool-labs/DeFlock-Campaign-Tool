@@ -25,7 +25,7 @@ class FakeIMAP:
     def __init__(self, unread, validity=900):
         self.unread = {"INBOX": set(unread), "Sent": {1}, "Drafts": {1}}
         self.validity, self.selected, self.readonly = validity, None, None
-        self.log, self.refuse_store, self.drop_store, self.ignored = [], False, False, set()
+        self.log, self.refuse_store, self.drop_store, self.lose_answer, self.ignored = [], False, False, False, set()
         self.before_write_select = self.during_store = None
 
     def select(self, quoted, readonly=False):
@@ -61,6 +61,8 @@ class FakeIMAP:
         else:
             assert change == "-FLAGS.SILENT"
             box |= numbers
+        if self.lose_answer:
+            raise OSError("connection dropped " + SECRET)
         return "OK", [None]
 
     def logout(self):
@@ -196,21 +198,63 @@ class MailSeenTests(unittest.TestCase):
             self.assertEqual((busy.pop()[1]["refused"], server.unread["INBOX"]), ("mail_seen_busy", {41, 42}))
         self.assertEqual(self.run_cli(server)[0], 0)  # the lock is released, and a dry run never needs it
 
-    def test_failed_write_is_a_code_can_be_undone_and_is_retried(self):
-        for fault, code_name in (("refuse_store", "imap_store_failed"), ("drop_store", "imap_failed")):
-            server = FakeIMAP({41, 42})
-            setattr(server, fault, True)
-            code, report = self.run_cli(server, "mark", "--apply")
-            self.assertEqual((code, report["refused"]), (1, code_name))
-            entry = json.loads(self.lists()[-1].read_text())
-            self.assertEqual((entry["state"], entry["flagged"]), ("started", [41, 42]))
-        self.assertEqual(self.run_cli(server, "mark", "--apply", "--after-backfill")[1]["refused"], "backfill_first")
+    def test_a_write_the_server_refuses_or_ignores_is_a_code_and_is_retried(self):
         server = FakeIMAP({41, 42})
-        server.ignored = {42}  # the server says OK but 42 is still unread
+        server.refuse_store = True
+        code, report = self.run_cli(server, "mark", "--apply")
+        self.assertEqual((code, report["flagged"], report["failed"]), (1, [], [41, 42]))
+        server.refuse_store, server.ignored = False, {42}  # the server says OK but 42 is still unread
         code, report = self.run_cli(server, "mark", "--apply")
         self.assertEqual((code, report["flagged"], report["failed"]), (1, [41], [42]))
         server.ignored = set()
         self.assertEqual(self.run_cli(server, "mark", "--apply")[1]["flagged"], [42])
+
+    def test_an_interrupted_write_keeps_its_messages_until_undo_releases_them(self):
+        # Believable bug: the retry takes over messages the first list still names, so undoing the first list clears
+        # the retry's work.
+        server = FakeIMAP({41, 42})
+        server.drop_store = True  # the write never arrives
+        code, report = self.run_cli(server, "mark", "--apply")
+        self.assertEqual((code, report["refused"]), (1, "imap_failed"))
+        first, server.drop_store = self.lists()[0], False
+        self.assertEqual(self.run_cli(server, "mark", "--apply", "--after-backfill")[1]["refused"], "backfill_first")
+        report = self.run_cli(server, "mark", "--apply")[1]
+        self.assertEqual((report["flagged"], report["interrupted"], len(server.stores())), ([], [first.name], 1))
+        server.unread["INBOX"].remove(42)  # read by a person meanwhile; undo --release makes both unread and gives them up
+        self.assertEqual(self.run_cli(server, "undo", "--list", str(first), "--apply", "--release")[1]["cleared"], [41, 42])
+        report = self.run_cli(server, "mark", "--apply")[1]
+        self.assertEqual((report["flagged"], report["interrupted"]), ([41, 42], []))
+        self.assertEqual(self.run_cli(server, "undo", "--list", str(first), "--apply")[1]["cleared"], [])
+        self.assertEqual(server.unread["INBOX"], set())  # the first list no longer reaches the retry's messages
+
+    def test_a_message_marked_unread_after_a_lost_answer_stays_unread(self):
+        server = FakeIMAP({41, 42})
+        server.lose_answer = True  # the write arrives, its answer does not
+        self.assertEqual(self.run_cli(server, "mark", "--apply")[1]["refused"], "imap_failed")
+        self.assertEqual(server.unread["INBOX"], set())
+        first, server.lose_answer = str(self.lists()[0]), False
+        server.unread["INBOX"].add(41)  # a person marks it unread before the retry
+        self.assertEqual(self.run_cli(server, "mark", "--apply")[1]["flagged"], [])
+        self.assertEqual((server.unread["INBOX"], len(server.stores())), ({41}, 1))
+        self.assertEqual(self.run_cli(server, "undo", "--list", first, "--apply")[1]["cleared"], [41, 42])
+
+    def test_only_messages_already_sent_are_kept_by_an_interrupted_write(self):
+        self.receipt(43)
+        self.adopt()
+        server = FakeIMAP({41, 42, 43})
+        with mock.patch.object(mail_seen, "BATCH", 1):  # the first write arrives, the second is cut off, 43 is never sent
+            server.during_store = lambda: setattr(server, "during_store", lambda: setattr(server, "drop_store", True))
+            self.assertEqual(self.run_cli(server, "mark", "--apply")[1]["refused"], "imap_failed")
+        self.assertEqual(json.loads(self.lists()[0].read_text())["flagged"], [41, 42])
+        server.drop_store = False
+        self.assertEqual(self.run_cli(server, "mark", "--apply")[1]["flagged"], [43])
+        # Closed again by a changed mailbox before anything was sent: no list, nothing kept.
+        self.receipt(44)
+        self.adopt()
+        server = FakeIMAP({44})
+        server.before_write_select = lambda: setattr(server, "validity", 902)
+        self.assertEqual(self.run_cli(server, "mark", "--apply")[1]["refused"], "uidvalidity_changed")
+        self.assertEqual(self.run_cli(FakeIMAP({44}), "mark", "--apply")[1]["flagged"], [44])
 
     def test_run_step_waits_for_the_backfill_then_connects_only_for_new_mail(self):
         def closed(config):
@@ -239,10 +283,11 @@ class MailSeenTests(unittest.TestCase):
         with mail_seen._exclusive(self.project):  # a manual backfill in another process is still writing
             self.assertEqual(codes(), ["MAIL_SEEN_FAILED"])
 
-    def run_report(self, server, run_id):
+    def run_report(self, server, run_id, after=None):
         """The report file of one run: real adoption stage and mail-seen command, real result parser and report writer.
 
-        Only the child's process boundary is replaced, so the command can be given the fake server.
+        Only the child's process boundary is replaced, so the command can be given the fake server. ``after`` runs once
+        the command has ended and before the stage reads its list.
         """
         real_child = run_stages.run_child
 
@@ -252,6 +297,8 @@ class MailSeenTests(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = mail_seen.main(argv[argv.index("mail-seen") + 1:], factory=lambda config: server)
+            if after:
+                after()
             return code, out.getvalue().encode()
 
         def stage(argv, timeout, schema, work_dir, env):
@@ -298,6 +345,21 @@ class MailSeenTests(unittest.TestCase):
         server.drop_store = True
         stage = self.run_report(server, "run_20261221T220000Z_00000003")
         self.assertEqual((stage["status"], stage["mail_seen"]["flagged"], stage["mail_seen"]["unconfirmed"]), ("ok", [], [44]))
+
+    def test_undo_before_the_report_is_read_does_not_confirm_an_interrupted_write(self):
+        self.run_cli(FakeIMAP({41, 42}), "mark", "--apply")  # the backfill
+        for uid, release in ((43, ()), (44, ("--release",))):
+            self.receipt(uid)
+            run_id = f"run_20261221T230000Z_000000{uid}"
+            server = FakeIMAP({uid})
+            server.drop_store = True
+
+            def undo():
+                server.drop_store = False
+                listed = next(path for path in self.lists() if run_id in path.name)
+                self.assertEqual(self.run_cli(server, "undo", "--list", str(listed), "--apply", *release)[1]["cleared"], [uid])
+            block = self.run_report(server, run_id, after=undo)["mail_seen"]
+            self.assertEqual((block["flagged"], block["unconfirmed"]), ([], [uid]))
 
     def test_undo_of_an_interrupted_list_is_final(self):
         # Believable bug: the list never finished, so the next run marks the same messages read again after an undo.

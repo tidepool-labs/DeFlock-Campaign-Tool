@@ -52,8 +52,7 @@ CODES = {
                                "Someone still needs to accept that reason or fix the email.",
     "ADOPTION_RECEIPT_GAPS": "Some notes about received mail are incomplete.",
     "MAIL_MARKED_READ": "Saved emails were marked as read in the inbox.",
-    "MAIL_SEEN_FAILED": "Saved emails could not be marked as read this time. The emails are safe and the next update "
-                        "tries again.",
+    "MAIL_SEEN_FAILED": "Some saved emails could not be marked as read this time. The emails are safe.",
     # portal
     "PORTAL_ALLOWLIST_MISSING": "The list of approved records websites is missing, so none was visited.",
     "PORTAL_ALLOWLIST_EXPIRED": "The list of approved records websites has expired, so none was visited.",
