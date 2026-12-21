@@ -14,7 +14,8 @@
     # Re-pin after DF-1618: run_stages takes the opt-in worker-side writer lease before any stage work.
     # Re-pin after AGE-1709: run_stages reports PORTAL_PRESERVE_PENDING from the portal preserve step.
     # Re-pin after AGE-744: digest_gates does not count G-signed packet proposals (prop_pkt_).
-    '0000000000000000000000000000000000000000000000000000000000000007': '2d01c32a7822ae5eebe3ec16fef15e7784e4821635a7745b7fae715f7ae78efb',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
+    # Re-pin after AGE-6488: run_stages adoption takes the opt-in --mark-seen-config step, default off.
+    '0000000000000000000000000000000000000000000000000000000000000007': 'b9b7402b7c70e025a7e106989bed05039fd60da89bf7e899aa7cd5183da2d183',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000008': '4dbba442fd931c7f589a1dafe8c3dd6c440a2cd58a39fadfbb2a0ac0ce3f71e6',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000009': '593e07418bb7c85c3cd806d5d795872da1e6cc4cf07eaf169908ef6ed94299af',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '000000000000000000000000000000000000000000000000000000000000000a': '5ed0b87eece77d6792f057e7bb006c3ef139b4cf11970ffceee9772759479f39',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
