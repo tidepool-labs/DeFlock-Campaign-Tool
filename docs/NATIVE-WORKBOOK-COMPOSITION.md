@@ -61,6 +61,14 @@ The pinned helper (`COMPONENT_SHA256`) also accepts, in `xl/workbook.xml` and
 only wrap other tags from that list. Any other foreign tag, or SpreadsheetML
 inside one, still holds as `workbook_native_part_namespace_unqualified`.
 
+It also accepts the metadata parts a SharePoint library adds beside the sheets
+(`customXml/item<N>.xml`, `customXml/itemProps<N>.xml`, their `.rels`, and
+`docProps/custom.xml`) and `[trash]/<4 digits>.dat`, the leftover of a deleted
+part. None of these holds sheet rows. SpreadsheetML inside one holds as
+`workbook_metadata_part_unqualified`, and a relationship to a leftover holds as
+`workbook_deleted_part_referenced`. Its size limits match the reader's: 80 MiB
+for worksheet XML, 16 MiB for any other part, 96 MiB in total.
+
 Hidden/veryHidden states and the complete structural accounting remain in the
 content envelope. Boolean false review flags mean no approval granted. Native
 qualification never grants semantic, visual, legal or independent approval.
