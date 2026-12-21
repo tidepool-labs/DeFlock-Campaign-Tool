@@ -128,7 +128,8 @@ mapping; see [private IMAP configuration](docs/IMAP-CONFIG.md). The global
 `max_messages_per_run` defaults to 200 and accepts integers from 1 through 200;
 failed fetches and replays consume the same budget across all folders, with
 deferred counts reported and deferred UIDs left checkpoint-safe. Messages are fetched with
-`BODY.PEEK[]`, so read flags are never touched or used as state. A per-folder
+`BODY.PEEK[]`, so fetching never touches read flags or uses them as state (marking saved mail read is the
+separate, opt-in [`mail-seen`](docs/IMAP-CONFIG.md) command). A per-folder
 `(uidvalidity, highest_uid)` checkpoint in the ledger advances only past fully preserved
 messages; a UIDVALIDITY change re-enumerates the folder and byte identity keeps the replay
 free of duplicate originals. Folders the account exposes but the config omits, and configured

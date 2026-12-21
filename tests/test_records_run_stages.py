@@ -252,6 +252,41 @@ class AdoptionStageTests(StageTestCase):
         self.assertNotIn("new_data", parsed)
         self.assertIn({"code": "ADOPT_BACKUP_SKIPPED", "severity": "info", "count": 1}, parsed["needs_g"])
 
+    def test_mark_seen_is_off_by_default_and_never_changes_the_adoption_result(self):
+        dry = {**ADOPT_DRY_REPORT, "pending_messages": 0}
+        apply = {**ADOPT_REPORT, "coded_gap_messages": 0}
+        adopt, calls = self.adopt_child(dry, apply)
+        with mock.patch.object(run_stages, "run_child", adopt):
+            plain = self.stage("adoption", "--config", "/cfg.json")[1]
+        self.assertEqual(len(calls), 2)
+
+        def run(outcome):
+            seen = []
+
+            def child(argv, timeout):
+                if "mail-seen" not in argv:
+                    return adopt(argv, timeout)
+                seen.append((argv, timeout))
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+            with mock.patch.object(run_stages, "run_child", child):
+                code, parsed, raw = self.stage("adoption", "--config", "/cfg.json", "--mark-seen-config", "/mail.json")
+            self.assertContract(code, parsed, raw)
+            self.assertEqual(len(seen), 1)
+            self.assertIn("--after-backfill", seen[0][0])
+            self.assertLessEqual(seen[0][1], 45)  # inside the 60 s stage alarm
+            added = [item for item in parsed.pop("needs_g") if item not in plain["needs_g"]]
+            self.assertEqual(parsed, {key: value for key, value in plain.items() if key != "needs_g"})
+            return {item["code"]: (item["severity"], item["count"]) for item in added}
+        failed = {"MAIL_SEEN_FAILED": ("info", 1)}
+        self.assertEqual(run((0, b'{"flagged": [41, 42]}')), {"MAIL_MARKED_READ": ("info", 2)})
+        self.assertEqual(run((0, b'{"flagged": []}')), {})
+        self.assertEqual(run((1, b'{"flagged": [41], "failed": [42]}')), {"MAIL_MARKED_READ": ("info", 1), **failed})
+        for outcome in ((1, b""), run_stages.StageTimeout(), OSError("/private/x")):
+            self.assertEqual(run(outcome), failed)
+        self.assertEqual(self.stage("sync", "--mark-seen-config", "/mail.json")[1]["error_code"], "STAGE_CONFIG_INVALID")
+
     def test_adoption_blocked_fails(self):
         report = {**ADOPT_REPORT, "unaccepted_coded_gaps": {"other_code": 2},
                   "coded_gaps": {"original_scope_unresolved": 113, "other_code": 2}}

@@ -24,6 +24,9 @@ the run report.
   pending / unfinalized / incomplete) skips the backup as
   ``ADOPT_BACKUP_SKIPPED``; an indeterminate dry-run takes the backup
   (fail closed). The backup is taken under the records-root writer lock.
+  With ``--mark-seen-config`` (operator stage plan only, default off) saved
+  inbox mail is then marked read (``mail_seen``); a failure there is an info
+  code and never changes this stage's status.
 * ``portal``: builds mail-delta notices from preserved messages in memory,
   runs T8 allowlist-gated intake into ``portal-queue-v1`` and then a fetch
   *dry run* by default. Only explicit plan.portal.fetch.apply enables the
@@ -611,6 +614,28 @@ def _adoption_needs_backup(dry_report):
                 or dry_report.get("incomplete_messages"))
 
 
+MARK_SEEN_SECONDS = 60
+
+
+def mark_seen(args):
+    """Info items from marking saved inbox mail read. Never raises: the flag is a courtesy, not part of the run."""
+    if not args.mark_seen_config:
+        return []
+    failed = needs(("MAIL_SEEN_FAILED", "info", 1))
+    try:
+        # End well before the stage alarm, so a slow mailbox cannot turn a good adoption into a timeout.
+        budget = min(MARK_SEEN_SECONDS, int(signal.getitimer(signal.ITIMER_REAL)[0]) - 15)
+        if budget < 5:
+            return failed
+        code, out = run_child([sys.executable, "-B", "-m", "campaign_tool.records", "mail-seen", "mark", "--apply",
+                               "--after-backfill", "--project", str(args.project), "--config", args.mark_seen_config,
+                               "--run-id", args.run_id], budget)
+        report = last_json(out) or {}
+        return needs(("MAIL_MARKED_READ", "info", len(report.get("flagged") or []))) + (failed if code else [])
+    except Exception:  # noqa: BLE001 - includes the child's own StageTimeout; the next run tries again
+        return failed
+
+
 def stage_adoption(args):
     if not args.config:
         return result("skipped", {}, "ADOPTION_NOT_CONFIGURED",
@@ -644,7 +669,7 @@ def stage_adoption(args):
         new_data["documents"] = adopted
     if backup_bytes:
         new_data["backup_bytes"] = backup_bytes
-    items += skip_items
+    items += skip_items + mark_seen(args)
     new_data = new_data or None
     if code == 3:
         return _gap_partition(result("fail", counts, "ADOPTION_BLOCKED", new_data=new_data, needs_g=items), report), 1
@@ -1302,6 +1327,8 @@ def parser():
     p.add_argument("--run-id", default="run")
     p.add_argument("--sync-script", help="sync: existing mail sync script to run first (live only)")
     p.add_argument("--config", help="adoption: owner-only mail-history-adoption-v1 config")
+    p.add_argument("--mark-seen-config",
+                   help="adoption: owner-only IMAP config; marks saved inbox mail read (operator stage plan only)")
     p.add_argument("--approval-file", help="portal: root-owned allowlist (read only)")
     p.add_argument('--portal-download',action='store_true',help='portal: explicit byte retrieval, no stage promotions')
     p.add_argument('--portal-egress-file',help='portal: independent root-owned egress policy, read only')
@@ -1363,6 +1390,8 @@ def config_invalid(args):
     if not 1 <= args.timeout <= 2700 or not 1 <= args.max_documents <= 5000:
         return True
     if args.catalog_new_adoptions and args.stage != "extract":
+        return True
+    if args.mark_seen_config and args.stage != "adoption":
         return True
     if args.document_timeout is not None and (
             not 10 <= args.document_timeout <= ne.MAX_DOCUMENT_TIMEOUT
