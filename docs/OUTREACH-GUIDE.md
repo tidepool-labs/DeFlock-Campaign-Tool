@@ -41,7 +41,13 @@ Use ISO timestamps with explicit offsets for meetings and comment deadlines. Do 
 leave out the alert until a source confirms it. The card dates the source but does not certify
 freshness: before any use, recheck that news is recent, the agenda is current, and statistics describe
 the period and population in the source rather than implying misconduct or a current count.
-Keep the review batch private. These SVGs are review images, not a Meta upload package.
+Keep the review batch private. The SVGs are marked as drafts and are review images only.
+
+Add `--png` to also draw each card as a 1080 × 1350 feed PNG and a 1080 × 1920 Story PNG, without the draft
+mark, for a person to post by hand after approving that exact card and caption. It needs Google Chrome or
+Chromium installed locally; if a card cannot be drawn at the right size, no batch is written. Each draft also
+has `ID.txt` (caption with source links) and `ID-alt.txt` (alt text). An optional top-level `hashtags` list
+(up to 10, such as `#ALPR`) is added to every caption. The command still posts nothing.
 
 ## What you may say
 

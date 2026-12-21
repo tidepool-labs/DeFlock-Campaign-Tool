@@ -113,6 +113,7 @@ EMISSION_SITES = (
     ("newsletter-draft", "campaign_tool/newsletter/draft.py", "write_draft"),
     ("social-drafts", "campaign_tool/social.py", "_write_drafts"),
     ("instagram-drafts", "campaign_tool/social_instagram.py", "build_instagram"),
+    ("instagram-drafts", "campaign_tool/social_instagram.py", "_png"),
     ("agency-brief", "campaign_tool/agency_brief.py", "_write_file"),
     ("meeting-comment-publish", "campaign_tool/meeting_comment_publish.py", "publish"),
     ("readiness-snapshot", "campaign_tool/cli.py", "readiness"),
