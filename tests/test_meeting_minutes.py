@@ -188,7 +188,9 @@ class MinutesCliTests(MinutesBase):
         for page in (list_page, meeting_page):
             self.assertIn(PENDING, page)
             self.assertNotIn("Confirmed in the minutes", page)
-        found = [item for item in today.todo(self.root, TODAY + timedelta(days=60)) if item["kind"] == "minutes_pending"]
+        # The CLI stamps verified_at with the real date; a fixed as_of before it reads the meeting as unreadable.
+        as_of = max(TODAY + timedelta(days=60), date.today())
+        found = [item for item in today.todo(self.root, as_of) if item["kind"] == "minutes_pending"]
         self.assertEqual(len(found), 1)  # eligible for the reminder again until re-confirmed
 
 
