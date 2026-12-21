@@ -110,7 +110,8 @@ by another user, mode 0750; the four declared roots are the caller's, 0700.
 | `processing-v1/.adoption-disabled-v1.json`, `.adoption-config-live-v1.json` | configuration (mail adoption controls) |
 | `processing-v1/backups/<run>/{ledger,intake}.sqlite[-wal,-shm,-journal]`, `manifest.json` | excluded: prior_backup (older per-run copies of the two included databases, written by `run_stages.backup_adoption_dbs`) |
 | `processing-v1/extract/extract-<tmp>/**` | excluded: rebuildable (a fresh work dir per extract call; nothing opens it afterwards: enrollment already copied an accepted extraction's receipt and derivatives into `artifacts/evidence`, and a blocked one is redone by the next extract stage from the original blob and the OCR page receipts) |
-| `run-outputs/**`, `run-report.json`, `processing-v1/runs/**` | excluded: rebuildable |
+| `processing-v1/runs/mail-seen-*.json` | derived_resume (the only record of which mail was marked read; its undo needs it) |
+| `run-outputs/**`, `run-report.json`, everything else in `processing-v1/runs/**` | excluded: rebuildable |
 | `*.lock`, `.page.lock`, `public-packets.KILL`, sandbox marker | excluded: process_state |
 | `*.sqlite-wal`, `-shm`, `-journal` of a declared database | excluded: sqlite_sidecar |
 | `.runtime`, `.env*`, keys, tokens | excluded: credential |

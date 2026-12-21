@@ -189,7 +189,9 @@ class RecordsBackupCli(unittest.TestCase):
         journals = ("approvals/message-links.jsonl", "approvals/mail-drafts.jsonl", "ocr-review-v1/reviews.jsonl",
                     "ocr-review-v1/corrections.jsonl", "analysis-packets-imported.jsonl")
         staged = ("current.json", "content/prop_pkt_1_r0.md", "releases/v-1/manifest.json", "releases/v-1/prop_pkt_1_r0.md")
-        for rel in (*journals, "approvals/mail-drafts.lock", *("processing-v1/site-staging/" + s for s in staged)):
+        seen = "processing-v1/runs/mail-seen-backfill-0123abcd.json"  # AGE-6488: the undo list; its neighbours are rebuildable
+        for rel in (*journals, "approvals/mail-drafts.lock", *("processing-v1/site-staging/" + s for s in staged),
+                    seen, seen + ".tmp", "processing-v1/runs/extract-run_1.json"):
             path = self.project / rel
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             path.write_bytes(b"" if rel.endswith(".lock") else rel.encode() + b"\n")
@@ -209,6 +211,7 @@ class RecordsBackupCli(unittest.TestCase):
             self.assertEqual((row["roles"], row["sha256"]), (["review_bundle"], hashlib.sha256(rel.encode() + b"\n").hexdigest()), rel)
         for rel in staged:
             self.assertEqual(rows[str(self.project / "processing-v1/site-staging" / rel)]["roles"], ["publication_store"], rel)
+        self.assertEqual([Path(s).name for s in rows if Path(s).parent.name == "runs"], [Path(seen).name])
         with closing(sqlite3.connect(self.project / LEDGER)) as con:  # still exact: a reviewed table missing its guard is refused
             con.execute("DROP TRIGGER staging_journal_no_delete")
             con.commit()
