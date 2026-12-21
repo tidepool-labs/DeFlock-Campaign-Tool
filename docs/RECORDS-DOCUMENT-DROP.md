@@ -24,6 +24,20 @@ Generate the bounded hash manifest with:
 python3 -m campaign_tool.records.container_host document-manifest --documents /private/drop
 ~~~
 
+To attribute a release to another requester, put an optional `public-releases.json`
+in the drop **before** generating the manifest. Use mode 0600 and map exact
+document filenames to their verified public release details, for example:
+
+```json
+{"sample.pdf":{"agency_id":"example-police","source_url":"https://records.example.org/releases/42","released_on":"2026-10-13"}}
+```
+
+Use the campaign's agency ID, a stable public source URL (not a signed download
+link), and the release date as `YYYY-MM-DD`. Each declaration is hashed as part
+of its document's manifest entry and retained in private acquisition evidence.
+The tool neither fetches nor publishes the URL. It never infers a request from
+the declaration; typed joins and approved message links retain their attribution.
+
 The host profile uses exactly one input selector. Legacy mailbox profiles stay
 unchanged. Document profiles replace mail_config with input_mode "documents",
 documents (the exact container path), and document_manifest_sha256. They require

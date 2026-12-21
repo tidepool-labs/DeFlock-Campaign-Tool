@@ -273,6 +273,8 @@ def view(model, agency, now, *, detail_links=False):
                       "ocr_review_status": item.get("ocr_review_status"),
                       "answers_asks": sorted(set(answers.get(item.get("item_id"), []))),
                       "findings": len(item.get("findings") or [])})
+        if item.get("public_release") is True:
+            items[-1]["public_release"] = True
         if detail_links and isinstance(digest, str) and _ri.is_hash(digest):
             items[-1]["document_prefix"] = digest[:12]
     links = []
@@ -464,6 +466,8 @@ def _document_words(i, numbers=None):
     number = (numbers or {}).get(i["request_id"])
     if number:
         bits.append("for request %d" % number)
+    if i.get("public_release") is True:
+        bits.append("released to another requester")
     if i["pages"]:
         bits.append(_count(i["pages"], "page"))
     if i["text_state"] in TEXT_WORDS:
@@ -674,8 +678,10 @@ def render(model, now, agency=..., *, detail_links=False, request_numbers=None, 
                               is not None else "", v["agency_id"] or ""))
     body = [render_agency(v, proposal_ids=proposal_ids, opened=len(shown) == 1, request_numbers=request_numbers,
                           names=names) for v in shown]
+    purpose = ("Documents from each office, including releases to other requesters. Nothing here is public."
+               if any(i.get("public_release") for v in shown for i in v["items"]) else PURPOSE)
     head = [console_layout.start("Documents and findings", "Documents", task=True, page_style=STYLE),
-            "<h1>Documents and findings</h1>", '<p class="purpose">%s</p>' % esc(PURPOSE),
+            "<h1>Documents and findings</h1>", '<p class="purpose">%s</p>' % esc(purpose),
             _task(views, received_ok=model["received"]["state"] == "ok")]
     # AGE-3184 census 12-16: the box read "Run run_.... Review required, not publishable until G approves a public
     # version. Nothing is fetched, sent or published." In G's words now; the run stays for checking.

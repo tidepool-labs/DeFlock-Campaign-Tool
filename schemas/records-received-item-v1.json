@@ -31,6 +31,7 @@
         "occurrence_ids": {"type": "array", "items": {"type": "string"}},
         "agency_id": {"type": ["string", "null"]},
         "request_id": {"type": ["string", "null"]},
+        "public_release": {"const": true},
         "received_at": {"type": ["string", "null"]},
         "received_at_source": {"type": ["string", "null"]},
         "kind": {"enum": ["response", "extension", "denial", "fee", "records", "other"]},
