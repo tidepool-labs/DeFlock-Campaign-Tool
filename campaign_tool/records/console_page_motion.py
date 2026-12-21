@@ -133,11 +133,9 @@ def rows(model, today):
     for request in cb._requests(model):
         alone = dict(model, timeline=dict(timeline, doc=dict(timeline["doc"], requests=[request])))
         row, = cb.board_rows(alone, today)
-        clocks = request.get("clocks") or {}
-        answered = clocks.get("state") == "determined"
         row.update(agency=names.get(row["agency_key"]) or row["agency"], column=_column(row, request),
-                   who=WHO.get(row["owner"], "none"), gave=_gave(request), answered=answered, news=_news(request, today),
-                   due_day=None if answered else cb._day(row["due"]))
+                   who=WHO.get(row["owner"], "none"), gave=_gave(request), news=_news(request, today),
+                   due_day=None if row["answered"] else cb._day(row["due"]))
         out.append(row)
     return out
 
