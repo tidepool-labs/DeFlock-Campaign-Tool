@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import approval_queue, cli, e2e_proof, public_packets, records_backup
+from campaign_tool.records import approval_queue, cli, e2e_proof, public_packets, publish, records_backup, run
 from campaign_tool.records.intake import imap_intake
 from campaign_tool.records.recovery import backup_v2 as v2
 from campaign_tool.records.recovery.records_profile import INTAKE, LEDGER, PORTAL
@@ -175,6 +175,45 @@ class RecordsBackupCli(unittest.TestCase):
         self.assertEqual((row["roles"], row["sha256"]), (["review_bundle"], hashlib.sha256(raw).hexdigest()))
         (entry,) = [json.loads(l) for l in (sets / "backup-digests.jsonl").read_text().splitlines()]
         self.assertEqual(v2.verify_v2(str(target), manifest_sha256=entry["manifest_sha256"])["files"], line["files"])
+
+    def test_live_journals_staging_and_ledger_tables_are_backed_up(self):
+        """The live project of 12-21: four file families without a rule, three journals never counted as in scope, and two
+        ledger tables (owner_decisions, staging_journal) outside the reviewed schema. Each one refused or thinned the set."""
+        saved = self.work / "saved"  # the ledger names its files by absolute path, so the project itself is changed and put back
+        shutil.copytree(self.project, saved, symlinks=True)
+
+        def restore():
+            shutil.rmtree(self.project)
+            saved.rename(self.project)
+        self.addCleanup(restore)
+        journals = ("approvals/message-links.jsonl", "approvals/mail-drafts.jsonl", "ocr-review-v1/reviews.jsonl",
+                    "ocr-review-v1/corrections.jsonl", "analysis-packets-imported.jsonl")
+        staged = ("current.json", "content/prop_pkt_1_r0.md", "releases/v-1/manifest.json", "releases/v-1/prop_pkt_1_r0.md")
+        for rel in (*journals, "approvals/mail-drafts.lock", *("processing-v1/site-staging/" + s for s in staged)):
+            path = self.project / rel
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path.write_bytes(b"" if rel.endswith(".lock") else rel.encode() + b"\n")
+        with closing(sqlite3.connect(self.project / LEDGER)) as con:
+            con.executescript(publish.DECISIONS_SQL + publish.JOURNAL_SQL)
+            for statement in run.REVISIONS_SQL:
+                con.execute(statement)
+            con.commit()
+        code, line = self.run_cli("backup", "--check-profile", "--project", str(self.project), "--explain")
+        self.assertEqual((code, line["code"], line["unclassified"]), (0, "OK", 0), self.lines)
+        code, line = self.backup()
+        self.assertEqual((code, line["code"]), (0, "OK"))
+        (target,) = [p for p in (self.work / "sets").iterdir() if p.name.startswith("set-")]
+        rows = {r["source"]: r for r in json.loads((target / "manifest.json").read_text())["files"]}
+        for rel in journals:
+            row = rows[str(self.project / rel)]
+            self.assertEqual((row["roles"], row["sha256"]), (["review_bundle"], hashlib.sha256(rel.encode() + b"\n").hexdigest()), rel)
+        for rel in staged:
+            self.assertEqual(rows[str(self.project / "processing-v1/site-staging" / rel)]["roles"], ["publication_store"], rel)
+        with closing(sqlite3.connect(self.project / LEDGER)) as con:  # still exact: a reviewed table missing its guard is refused
+            con.execute("DROP TRIGGER staging_journal_no_delete")
+            con.commit()
+        code, line = self.run_cli("backup", "--check-profile", "--project", str(self.project))
+        self.assertEqual((code, line["code"], line.get("reason")), (1, "PROFILE_INCOMPLETE", "schema_drift"))
 
     def test_entry_limit_reported(self):
         from campaign_tool.records import records_backup

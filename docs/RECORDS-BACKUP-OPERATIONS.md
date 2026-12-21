@@ -102,8 +102,8 @@ by another user, mode 0750; the four declared roots are the caller's, 0700.
 | `processing-v1/intake/blobs/<sha>`, `portal-queue-v1/objects/<sha>` | original_blob (name = content sha) |
 | `processing-v1/intake/verification-receipts/<sha>`, `.../local-capture-receipts/<sha>`, `.../document-receipts/<sha>`, `processing-v1/mail/<sha>/receipt.json` | receipt |
 | `processing-v1/intake/resolution-policies/<sha>` | resolution_policy |
-| `approvals/queue.jsonl`, `public-packets.jsonl` | review_bundle |
-| `public-packets.json`, `site-changes/**`, `processing-v1/proposals/**` | publication_store |
+| `approvals/{queue,decisions-applied,message-links,mail-drafts}.jsonl`, `public-packets.jsonl`, `ocr-review-v1/{reviews,corrections}.jsonl`, `analysis-packets-imported.jsonl` | review_bundle |
+| `public-packets.json`, `site-changes/**`, `processing-v1/proposals/**`, `processing-v1/site-staging/**` | publication_store |
 | `processing-v1/awaiting-ocr.jsonl`, `processing-v1/outbox/**` | queue_store |
 | `processing-v1/mail/**`, `ocr/**` (page receipts, `current.json`, `indexes/`), `artifacts/evidence/*`, `context-v1/**`, `captured-inputs/<sha>.sqlite`, catalog cards `artifacts/<sha>-card.json` and `artifacts/catalog-card-artifacts/<sha>.json` | derived_resume |
 | `processing-v1/.activation-intent-v1.json`, `.bound-trial-v1.json`, `portal-queue-v1/.canonical-binding-v1.json` | derived_resume (no writer in this package; kept by the include-unless-provably-not-needed rule) |
@@ -122,7 +122,7 @@ declared through `Profile.outside`; nothing declared may sit under one.
 Closure queries: ledger `originals.storage_path` and each extraction import's receipt (the path of its manifest's
 `source_receipt` artifact, bound to `receipt_sha256`; in P that is `artifacts/evidence/<sha>`), the
 intake `preservations`, portal `portal_versions`, and `original_resolutions` through the library's fixed reader. The
-two journals have no database row, so the profile binds each with a constant closure row holding its digest at profile
+journals have no database row, so the profile binds each with a constant closure row holding its digest at profile
 build time. Supported schemas are pinned from the reviewed migration modules (ledger, intake and portal), never taken
 from the source database: a missing, changed or extra table, trigger or index is refused as `schema_drift`, and optional
 migration groups are accepted only exactly or absent. The schema hash handed to the library is computed over the
