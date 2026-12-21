@@ -20,8 +20,8 @@ OUTPUT_BOUND = "workbook_output_bound"
 ROW_MISMATCH = "workbook_row_block_mismatch"
 
 
-def part_limit(name):
-    return MAX_SHEET_PART if re.fullmatch(r"xl/worksheets/[^/]+\.xml", name) else MAX_PART
+def part_limit(name, ordinary=MAX_PART):
+    return MAX_SHEET_PART if re.fullmatch(r"xl/worksheets/[^/]+\.xml", name) else ordinary
 
 
 def encode_row(cells):

@@ -54,7 +54,8 @@ class NativeWorkbookPolicy:
                 require(sum(x.file_size for x in infos) <= MAX_TOTAL, workbook_rows.PACKAGE_BOUND)
                 for info in infos:
                     path = Path(info.filename)
-                    require(0 <= info.file_size <= workbook_rows.part_limit(info.filename), workbook_rows.PACKAGE_BOUND)
+                    require(0 <= info.file_size <= workbook_rows.part_limit(info.filename, MAX_PART),
+                            workbook_rows.PACKAGE_BOUND)
                     require(not path.is_absolute() and '..' not in path.parts and '\\' not in info.filename
                             and not info.flag_bits & 1 and not stat.S_ISLNK(info.external_attr >> 16)
                             and not info.is_dir(),
