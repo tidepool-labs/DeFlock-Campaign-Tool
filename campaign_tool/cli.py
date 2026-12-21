@@ -1,7 +1,6 @@
 """Offline-only campaign setup, evidence intake, and public starter generation."""
 import argparse
 import hashlib
-import html
 import json
 import os
 import re
@@ -696,7 +695,7 @@ def backup_diff_cmd(args, root):
 
 def meetings_cmd(args, root):
     from datetime import date
-    from .meetings import CivicClerkClient, LegistarClient, compare_meetings, default_opener, fixture_opener, relevant_events, resolve_zone, write_meetings
+    from .meetings import compare_meetings, default_opener, fixture_opener, relevant_events, resolve_zone, write_meetings
     from .meetings import MeetingsError, feed_opener, make_client
     if args.matters and args.platform != "legistar":
         print("Stopped: --matters is Legistar only", file=sys.stderr)
