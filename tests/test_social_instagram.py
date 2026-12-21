@@ -6,7 +6,7 @@ import tempfile
 import textwrap
 import unittest
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -60,9 +60,33 @@ class InstagramDraftTests(unittest.TestCase):
                 self.assertIn(source["url"], caption)
                 self.assertIn(source["source_date"], caption)
         self.assertIn("policy &amp; contract", preview)
-        for part in ("Cedar City Council", "Item 4", "How to comment:", "Deadline:", "UTC-0800"):
+        for part in ("Cedar City Council", "Item 4", "How to comment:", "Deadline:"):
             self.assertIn(part, preview)
         self.assertFalse((self.root / "public").exists())
+
+    def test_council_times_read_as_pacific_time_in_either_season(self):
+        council = self.manifest["drafts"][-1]
+        now = datetime(2027, 1, 4, tzinfo=timezone.utc)
+        for starts, deadline, shown in (
+                # 01:30 UTC is still the evening before in California, and the same evening may be typed either way.
+                ("2027-01-13T01:30:00Z", "2027-01-12T12:00:00-08:00", ("Tue, Jan 12, 2027, 5:30 PM PST", "Tue, Jan 12, 2027, 12:00 PM PST")),
+                ("2027-07-13T17:30:00-07:00", "2027-07-13T00:05:00-07:00", ("Tue, Jul 13, 2027, 5:30 PM PDT", "Tue, Jul 13, 2027, 12:05 AM PDT"))):
+            council.update(starts_at=starts, comment_deadline=deadline)
+            caption = social_instagram._draft(council, 0, now, now.date())[-1]
+            self.assertIn(f"Meeting: {shown[0]}\n", caption)
+            self.assertIn(f"Deadline: {shown[1]}\n", caption)
+            self.assertNotIn("UTC", caption)
+
+    def test_escribe_agenda_links_are_accepted_and_signed_ones_are_not(self):
+        page = "https://pub-cedar.escribemeetings.com/Meeting.aspx?Id=45d77448-5972-4db5-873c-f8e45cddf464"
+        row, today = {"source": "Cedar City agenda", "source_date": "2026-12-01"}, date(2026, 12, 21)
+        for url in (page, page + "&Agenda=Agenda&lang=English", page + "&Agenda=PostMinutes&lang=English"):
+            self.assertEqual(social_instagram._source({**row, "url": url}, "drafts[0]", today)[1], url)
+        for url in (page + "&token=abc", page + "&Agenda=Agenda&sig=abc", page.replace("Id=", "token="),
+                    page.replace("pub-cedar.escribemeetings.com", "files.example"),
+                    page.replace("escribemeetings.com", "escribemeetings.com.example")):
+            with self.assertRaisesRegex(ValueError, "stable public HTTPS link"):
+                social_instagram._source({**row, "url": url}, "drafts[0]", today)
 
     def test_missing_deadline_leaves_edited_and_new_batches_untouched(self):
         self.assertEqual(self.run_cli().returncode, 0)

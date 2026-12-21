@@ -9,6 +9,7 @@ from html import escape
 from pathlib import Path
 from textwrap import wrap
 from urllib.parse import unquote, urlsplit
+from zoneinfo import ZoneInfo
 
 from .content import SLUG, _https
 from .content_events import _line, _read_bounded_json, parse_moment
@@ -21,6 +22,10 @@ SOURCE = ("source", "source_date", "url")
 FORMATS = {"feed": 1350, "story": 1920}
 FOOTERS = {"feed": "Source links in caption", "story": "Sources named above"}  # a Story has no caption
 BROWSERS = ("google-chrome", "chromium", "chromium-browser")
+PACIFIC = ZoneInfo("America/Los_Angeles")
+# Civic agenda pages use a public document locator, not an expiring signed query.
+AGENDA_QUERY = re.compile(r"(?:documentid|itemid)=[0-9]{1,9}", re.I)
+ESCRIBE_QUERY = re.compile(r"Id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:&Agenda=[A-Za-z]{1,20})?(?:&lang=English)?", re.I)
 
 
 def _fields(row, names, label):
@@ -52,8 +57,8 @@ def _source(row, label, today):
     _https(url, f"{label}.url")
     parsed = urlsplit(url)
     host = parsed.hostname or ""
-    # Civic agenda packages commonly use a public numeric document locator, not an expiring signed query.
-    if ((parsed.query and not re.fullmatch(r"(?:documentid|itemid)=[0-9]{1,9}", parsed.query, re.I))
+    locator = ESCRIBE_QUERY if host.endswith(".escribemeetings.com") else AGENDA_QUERY
+    if ((parsed.query and not locator.fullmatch(parsed.query))
             or parsed.netloc.lower() != host or host.endswith((".local", ".internal", ".localhost"))
             or host.rsplit(".", 1)[-1].isdigit()):
         raise ValueError(f"{label}.url: use a stable public HTTPS link, not a signed or private URL")
@@ -66,7 +71,8 @@ def _moment(row, key, label, now):
     when = parse_moment(row[key])
     if when is None or when <= now:
         raise ValueError(f"{label}.{key}: expected a future time with an explicit UTC offset")
-    return when.strftime("%b %d, %Y %I:%M %p UTC%z")
+    local = when.astimezone(PACIFIC)
+    return f"{local:%a, %b} {local.day}, {local.year}, {local.hour % 12 or 12}:{local:%M %p %Z}"
 
 
 def _draft(row, index, now, today):
