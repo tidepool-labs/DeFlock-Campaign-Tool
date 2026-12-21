@@ -42,7 +42,7 @@ class AnalysisCycleTests(unittest.TestCase):
         self.runtime.mkdir()
         self.render()
 
-    def render(self, project=None, *, findings_only=False):
+    def render(self, project=None, *, findings_only=False, decisions=None):
         docker = self.tmp / "docker"
         docker.write_text(STUB.format(log=self.log))
         docker.chmod(0o700)
@@ -61,6 +61,8 @@ class AnalysisCycleTests(unittest.TestCase):
             "STUB_FIXTURE": "/srv/fixture.json", "MIN_FREE_BYTES": "2147483648", "RECORDS_ROOT": "/srv/records-root",
             "ANALYSIS_ROOT": str(self.root), "CONTAINER_USER": "records", "CONTAINER_ENGINE_DIR": str(REPO),
             "CONTAINER_PYTHON": sys.executable, "CONTAINER_PROJECT_DIR": str(project or self.project)}
+        if decisions is not None:
+            values.update(DECISIONS_DIR=str(decisions), CONSOLE_EXPORT_DIR=str(self.tmp / "console-export"))
         self.renders = getattr(self, "renders", 0) + 1
         out = self.tmp / ("rendered%d" % self.renders)
         render.render(values, [("TEST", str(RUNTIME / "targets" / "stub.json.in"))], out,

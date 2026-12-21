@@ -6,6 +6,7 @@ Synthetic only; the approver is a throwaway SSH key trusted in-process.
 import json
 import os
 import stat
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -14,7 +15,7 @@ from unittest import mock
 from campaign_tool import approval
 from campaign_tool.records import console_apply, console_journal as cj, finding_review as fr, finding_review_apply as fa
 from tests.approval_signing import Signer
-from tests.records import test_console_findings as cf
+from tests.records import test_analysis_runtime as cycle, test_console_findings as cf
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_model import RUN
 
@@ -63,6 +64,34 @@ class FindingApply(cf.FindingConsole):
         self.assertEqual((code, self.lines_of(out)), (0, ["finding_approve ALREADY"]))
         self.assertIn("PACKET_UNCHANGED", self.packet_line(out))
         self.assertEqual((len(self.review_events()), len(self.receipts()), self.o.outbox()), (1, 1, [path]))
+
+    def rendered_cycle(self, decisions):
+        """The real rendered run-analysis.sh over this analysis root -> its exit code and stdout."""
+        c, b = cycle.AnalysisCycleTests("test_lane_off_is_a_no_op_without_docker_and_the_records_lock_is_never_made"), self.o.t.b
+        c.root, c.project, c.tmp = self.ar, b.project, Path(tempfile.mkdtemp(dir=b.tmp))
+        c.log, c.runtime = c.tmp / "docker.log", c.tmp / "runtime"
+        os.chmod(self.ar, 0o700)
+        c.runtime.mkdir()
+        c.render(decisions=decisions)
+        return c.cycle()
+
+    def test_the_rendered_analysis_cycle_applies_a_console_decision(self):
+        self.start()
+        self.assertFalse(self.journal.exists())
+        code, out = self.rendered_cycle(self.j)  # no decision recorded yet: an ordinary cycle
+        self.assertEqual((code, self.receipts()), (0, []), out)
+        self.post("reject", reason="Overstates what the log shows.")
+        (entry,) = self.lines()
+        code, out = self.rendered_cycle(None)  # a kit rendered without the journal leaves the decision waiting
+        self.assertEqual((code, self.receipts()), (0, []), out)
+        for _ in range(2):  # the second cycle changes nothing
+            code, out = self.rendered_cycle(self.j)
+            self.assertEqual(code, 0, out)
+            self.assertEqual([(r["entry_id"], r["outcome"]) for r in self.receipts()], [(entry["entry_id"], "APPLIED")])
+        self.assertEqual(self.frow()["review_state"], "rejected")
+        self.assertEqual(self.o.outbox(), [])
+        self.journal.write_text("not json\n")  # an unusable journal is reported, never skipped
+        self.assertEqual(self.rendered_cycle(self.j)[0], 22)
 
     def test_reject_applies_private_reason_and_never_stages(self):
         self.start()
