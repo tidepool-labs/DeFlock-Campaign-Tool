@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import unittest
+from unittest import mock
 
 from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import console_board as board, console_page_timeline as page
@@ -98,6 +99,59 @@ class Filing(drafted.Base):
         self.assertIn("mail_filing_unavailable", report["diagnostics"])
         self.assertEqual(report["mail_filing"], {"error": "filing_unavailable"})
         self.assertFalse(any("filing" in i for i in report["items"]))
+
+    def write_sync(self, **change):
+        (self.history / "SYNC-STATUS.json").write_text(json.dumps({**self.sync, **change}))
+
+    def test_run_during_a_mailbox_sync_waits_for_the_finished_inventory(self):
+        from campaign_tool.records import mail_coverage
+        self.receipts("<other@campaign.example>")
+        settled = self.project_run()
+        self.assertEqual(len(settled["mail_filing"]["inbound"]), 2)
+        for read, expected in ((self.project_run, settled),
+                               (lambda: mail_coverage.model(self.project), mail_coverage.model(self.project))):
+            self.write_sync(in_progress=True, success=False)
+            waits = []
+
+            def tick(seconds):
+                waits.append(seconds)
+                if len(waits) == 3:
+                    self.write_sync()
+
+            with mock.patch("time.sleep", tick):
+                self.assertEqual(read(), expected)
+            self.assertEqual(len(waits), 3)
+
+    def test_sync_that_ends_right_after_the_failed_read_is_read_again(self):
+        self.receipts("<other@campaign.example>")
+        settled = self.project_run()
+        self.write_sync(in_progress=True, success=False)
+        real = mail_filing.snapshot
+
+        def snapshot(project):
+            try:
+                return real(project)
+            finally:
+                self.write_sync()
+
+        with mock.patch.object(mail_filing, "snapshot", snapshot), mock.patch("time.sleep"):
+            self.assertEqual(self.project_run(), settled)
+
+    def test_stuck_or_failed_sync_still_reports_unavailable(self):
+        self.receipts("<other@campaign.example>")
+        for change, waited in ((dict(in_progress=True, success=False), True), (dict(success=False), False),
+                               (dict(failures=["incomplete"]), False)):
+            self.write_sync(**change)
+            clock = [0.0]
+
+            def tick(seconds):
+                clock[0] += seconds
+
+            with mock.patch("time.sleep", tick), mock.patch("time.monotonic", lambda: clock[0]):
+                report = self.project_run()
+            self.assertEqual(report["mail_filing"], {"error": "filing_unavailable"})
+            self.assertFalse(any("filing" in i for i in report["items"]))
+            self.assertEqual(clock[0], mail_filing.SYNC_WAIT if waited else 0)
 
     def test_latest_hold_beats_typed_and_earlier_link_in_both_orders(self):
         self.receipts("<other@campaign.example>")
