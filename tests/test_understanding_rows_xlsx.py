@@ -76,6 +76,21 @@ class WorkbookRowsTests(unittest.TestCase):
                 with self.assertRaisesRegex(preparation.PreparationError, "normalization_incomplete"):
                     preparation._prepare(snapshot, supplied, args["source_bindings"], [], [], [])
 
+    def test_a_target_sized_15_column_receipt_is_refused_whole_by_name(self):
+        """The structured reader's 8 MiB input bound is unchanged; such a workbook is read through the text export."""
+        receipt, mapping = fixture(issues=False)
+        receipt["units"] = receipt["units"][:1]
+        size = workbook_rows.MAX_BLOCK_ROWS
+        for start in range(1, 100_003, size):
+            end = min(start + size - 1, 100_002)
+            lines = [json.dumps([[c, "s", f"x{c}"] for c in range(1, 16)], separators=(",", ":"))] * (end - start + 1)
+            receipt["units"].append({"kind": workbook_rows.BLOCK, "text": "\n".join(lines), "data": {},
+                                     "locator": {"sheet": "Log", "row_start": start, "row_end": end}})
+        args = args_for(receipt, mapping)
+        self.assertGreater(len(args["receipts"][0]["derived_receipt"]), rows.MAX_INPUT_BYTES)
+        with self.assertRaisesRegex(rows.RowsError, "receipt_byte_bound"):
+            rows.normalize(**args)
+
     def test_cited_typed_rows_and_preserved_receipt_hold(self):
         for held in (True, False):
             with self.subTest(held=held):
