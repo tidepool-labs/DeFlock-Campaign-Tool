@@ -6,7 +6,6 @@ colour, stage or dates (the swap test); a request with no dates gets a guessed o
 not know drops out of the count; an old "Review the draft" step asks G again after he decided; an unreadable request
 list reads as zero requests.
 """
-import json
 import re
 import tempfile
 import unittest
