@@ -1041,14 +1041,18 @@ def _read_source(path):
     return _read_input(path, MAX_SOURCE)
 
 
-def queue_message_links(root, run_id, drafts):
+def queue_message_links(root, run_id, drafts, released_only=frozenset()):
     """One pending ``message_link`` decision per untied message (DFGL-04). Metadata only; an existing row
     (pending, approved or rejected) is never reopened. F26: a still-PENDING ordinary tie whose freshly derived
     candidate set differs from its stored one gets a ``recandidate`` event (revision+1, pipeline actor, new body +
     candidates) so a later ledger seed makes it selectable; approved, rejected and re-tie rows are left alone.
+    ``released_only``: item ids the current ledger holds only as a verified public release to another requester; a
+    draft for one is dropped (no new row, no recandidate), so a stale run cannot add it. Existing rows are untouched.
     -> {created, existing, recandidated}."""
     wanted = {}
     for d in drafts:
+        if d["item_id"] in released_only:
+            continue
         draft = {"item_id": d["item_id"], "kind": draft_templates.MESSAGE_LINK, "agency_id": d["agency_id"],
                  "request_id": d["request_id"], "body": d["body"], "evidence": d["evidence"], "source_run_id": run_id}
         _check_draft(**draft)

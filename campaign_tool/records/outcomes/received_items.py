@@ -464,6 +464,41 @@ def release_acquired(occurrences):
     return released and not kinds & MAIL_OCCURRENCE_KINDS
 
 
+def public_release_only(db, processing):
+    """Originals the CURRENT ledger holds only as a verified public release to another requester: a document-drop
+    receipt declares ``public_release`` and there is no mail or attachment occurrence (release_acquired). Such an
+    original answers none of our requests; one whose bytes also arrived by mail keeps its ordinary review path."""
+    db.row_factory = sqlite3.Row
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='occurrences'").fetchone():
+        return set()  # a ledger without occurrences holds no declared release (collect reports it unavailable)
+    occurrences = {}
+    for row in _rows(db, "SELECT id,original_sha256,parent_occurrence_id,kind,acquisition_method, "
+                         "CASE WHEN kind='local' AND acquisition_method='verified_local_document_drop' "
+                         "AND instr(evidence, '\"public_release\"') > 0 THEN evidence END AS evidence, "
+                         "CASE WHEN kind='local' AND acquisition_method='verified_local_document_drop' "
+                         "AND instr(evidence, '\"public_release\"') > 0 THEN source_ref END AS source_ref "
+                         "FROM occurrences WHERE original_sha256 IN (SELECT original_sha256 FROM occurrences "
+                         "WHERE kind='local' AND acquisition_method='verified_local_document_drop' "
+                         "AND instr(evidence, '\"public_release\"') > 0) ORDER BY id"):
+        occurrences.setdefault(row["original_sha256"], []).append(row)
+    intake = Path(processing) / "intake"
+    found = set()
+    for subject, rows in occurrences.items():
+        if not release_acquired(rows):
+            continue
+        for row in rows:
+            if row["evidence"] is None:
+                continue
+            try:
+                _, receipt = document_drop.read_local_receipt(row, intake, subject)
+            except (Rejected, OSError, ValueError, KeyError, TypeError, RecursionError):
+                continue
+            if "public_release" in receipt:
+                found.add(subject)
+                break
+    return found
+
+
 def _apply_links(db, report, links):
     if not links:
         return
