@@ -59,7 +59,8 @@ class ClosedOCRTests(unittest.TestCase):
         # Scanned PDFs carry about 1.3-1.7 MiB of OCR assets per page: live, a 75-page scan enrolled 123 MiB of artifacts.
         # The aggregate budget is enrollment's (what enrolled can be accepted), not the 64 MiB single-file bound.
         self.assertEqual(validation.MAX_ACCEPT_ARTIFACTS, enrollment.MAX_TOTAL)
-        self.assertGreater(validation.MAX_ACCEPT_ARTIFACTS, 123 * 1024 * 1024)
+        # Live: an 86-page OCR set of a signed contract totals 139.4 MiB (page images and page PDFs).
+        self.assertGreater(validation.MAX_ACCEPT_ARTIFACTS, 140 * 1024 * 1024)
         total = sum(len(raw) for raw in self.artifacts.values())
         with patch.object(validation, 'MAX_ACCEPT_ARTIFACTS', total):
             content, original, coverage = self.h.validator.evidence(self.h.enrolled['import_id'])
