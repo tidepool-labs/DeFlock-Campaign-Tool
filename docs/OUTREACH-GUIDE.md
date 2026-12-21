@@ -36,8 +36,8 @@ personal data and private/request-status details. It is an editor's attestation,
 | `council` | `meeting`, `status` (`scheduled`), `item`, `starts_at`, `how_to_comment`, `comment_deadline`, `source`, `source_date`, `url` (official agenda) |
 
 Use source names, ISO dates (`YYYY-MM-DD`), and stable public HTTPS links. Only a numeric `DocumentId`
-or `ItemId` query is accepted; do not use signed, private or expiring links.
-Use ISO timestamps with explicit offsets for meetings and comment deadlines. Do not guess a deadline;
+or `ItemId` query, or an eScribe `Meeting.aspx?Id=…` agenda link, is accepted; do not use signed, private or expiring links.
+Use ISO timestamps with explicit offsets for meetings and comment deadlines; cards show them in Pacific time. Do not guess a deadline;
 leave out the alert until a source confirms it. The card dates the source but does not certify
 freshness: before any use, recheck that news is recent, the agenda is current, and statistics describe
 the period and population in the source rather than implying misconduct or a current count.
