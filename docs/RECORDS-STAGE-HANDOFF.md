@@ -158,8 +158,8 @@ identity; changed bytes, artifacts, parser components or context require a new
 qualified binding, not a patch to old receipts.
 
 Enrollment and acceptance have different bounds. At the reference source,
-enrollment limits units to 10,000 and aggregate evidence to 128 MiB; acceptance
-limits source bytes to 64 MiB, aggregate evidence to 128 MiB and PDF pages to 256. Route limits
+enrollment limits units to 10,000 and aggregate evidence to 256 MiB; acceptance
+limits source bytes to 64 MiB, aggregate evidence to 256 MiB and PDF pages to 256. Route limits
 can be larger. Check all installed bounds before dispatch; a workbook's large row
 count is not an acceptance waiver or semantic review. OCR evidence must bind page,
 tool/version, derivative and text bytes; unreviewed OCR/visual queues retain holds.

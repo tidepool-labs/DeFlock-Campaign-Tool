@@ -521,6 +521,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
                          (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
 
+    def test_an_aggregate_evidence_bound_refusal_is_recheckable(self):
+        # A long scan whose OCR artifacts exceeded the old 128 MiB enrollment total (now 256 MiB) stays held until
+        # released; a scan still over the total is refused and held again.
+        total = "extract:{}:extraction_check_refused:aggregate_evidence_bound"
+        project = self.root / "evidence-total"
+        make_project(project, [(1, True, REFUSED, 1), (2, True, total, 1)], initialized=True)
+        dry = holds.release(project, "EXTRACT_NOT_ACCEPTED")
+        self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
+                         (1, 0, [{"sha256_prefix": digest(2)[:12], "attempts": 1}]))
+
     def test_a_refusal_with_no_reason_on_record_is_recheckable(self):
         # A legacy refusal written before refusals carried a code, or one whose reason was not a fixed code, has
         # no reason on record (unlisted): a fresh parse by the current engine either accepts it or holds it again
