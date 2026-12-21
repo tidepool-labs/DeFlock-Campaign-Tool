@@ -9,6 +9,7 @@ which `received_items` reads on the next run. Nothing is sent, matched by a mode
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -551,6 +552,44 @@ def queue_relink(project, run_id, message_sha256, supersedes):
     return ident, queue_message_relink(project, run_id, _relink_draft(current, supersedes, entry))[1]
 
 
+WRITER_LOCK_SECONDS = 5.0
+
+
+@contextlib.contextmanager
+def _ledger_writer_lock(processing):
+    """The ledger writer lock (``<processing>/run.lock``, the flock records.run.root_lock takes), waiting up to
+    WRITER_LOCK_SECONDS for a short writer (an import) to finish; still busy -> RunError("root_locked") and nothing is
+    queued (the outputs stage warns). A caller that already holds it in this context is not blocked by itself. The
+    file is never created here (the outputs stage leaves the records root unchanged): it is missing only on a root no
+    Pipeline ever initialised, which therefore has no writer."""
+    from ..run import RunError, require_root_lock
+    try:
+        require_root_lock(processing)
+    except RunError:
+        pass
+    else:
+        yield
+        return
+    try:
+        fd = os.open(processing / "run.lock", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)  # flock needs no write
+    except FileNotFoundError:
+        yield
+        return
+    try:
+        deadline = time.monotonic() + WRITER_LOCK_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise RunError("root_locked") from None
+                time.sleep(0.1)
+        yield
+    finally:
+        os.close(fd)
+
+
 def write_run_unmatched(project, run_id, include_created=False):
     """Outputs-stage hook, called after write_run_received_items. Writes unmatched-messages.json (0600) and queues
     one `message_link` decision per untied message. Returns the report, or (report, newly queued count) with include_created; raises on any failure (caller warns)."""
@@ -566,15 +605,17 @@ def write_run_unmatched(project, run_id, include_created=False):
     received = json.loads(source.read_bytes())
     _need(isinstance(received, dict) and received.get("run_id") == run_id and isinstance(received.get("items"), list),
           "unmatched_received_items")
-    with snapshot_ro(project / "processing-v1" / "ledger.sqlite") as db:
-        report = collect(db, received, run_id=run_id, processing=project / "processing-v1")
-    # Read again under the journal lock: a run whose snapshot predates a public-release declaration (a stale run or a
-    # retry) can neither create nor keep a tie the current ledger retires.
-    def released_only():
+    processing = project / "processing-v1"
+    # The ledger writer lock (the one document-import holds while it commits a public-release declaration) is held
+    # from the ledger read to the queue append, so no declaration can land between the decision and the write. The
+    # release set is read from the CURRENT ledger: a run whose received-items predate a declaration (a stale run or a
+    # retry) cannot add a tie for it.
+    with _ledger_writer_lock(processing):
         from .received_items import public_release_only
-        with snapshot_ro(project / "processing-v1" / "ledger.sqlite") as db:
-            return public_release_only(db, project / "processing-v1")
-    outcome = queue_message_links(project, run_id, [_draft(e) for e in report["messages"]], released_only=released_only)
+        with snapshot_ro(processing / "ledger.sqlite") as db:
+            report = collect(db, received, run_id=run_id, processing=processing)
+            released = frozenset(public_release_only(db, processing))
+        outcome = queue_message_links(project, run_id, [_draft(e) for e in report["messages"]], released_only=released)
     created, recandidated = outcome["created"], outcome.get("recandidated", 0)
     for entry in report["messages"]:
         del entry["agency_id"]

@@ -469,6 +469,8 @@ def public_release_only(db, processing):
     receipt declares ``public_release`` and there is no mail or attachment occurrence (release_acquired). Such an
     original answers none of our requests; one whose bytes also arrived by mail keeps its ordinary review path."""
     db.row_factory = sqlite3.Row
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='occurrences'").fetchone():
+        return set()  # a ledger without occurrences holds no declared release (collect reports it unavailable)
     occurrences = {}
     for row in _rows(db, "SELECT id,original_sha256,parent_occurrence_id,kind,acquisition_method, "
                          "CASE WHEN kind='local' AND acquisition_method='verified_local_document_drop' "

@@ -3,6 +3,7 @@ import contextlib
 import csv
 from datetime import datetime, timezone
 from email.message import EmailMessage
+import fcntl
 import hashlib
 import io
 import json
@@ -294,9 +295,10 @@ class DocumentDropTests(unittest.TestCase):
             self.assertNotIn("public_release", refused)
             self.assertIn("public_release_receipt_unavailable", refused["diagnostics"])
 
-    def test_public_release_retires_its_pending_tie_and_is_never_offered_again(self):
+    def test_public_release_is_never_offered_after_its_declaration(self):
         # Live 12-21: originals dropped before their declaration were queued as "Which request is this message a
         # response to?" with our own requests as choices. A pick would tie another requester's release to our request.
+        # After the declaration no run lists, creates or recandidates the tie; the journal gets no new event (H7).
         self.project, self.root, self.serial = self.base / "project", self.base / "project" / "processing-v1", 0
         self.project.mkdir(mode=0o700)
         document = self.add("sample.pdf", b"%PDF-synthetic")
@@ -322,17 +324,16 @@ class DocumentDropTests(unittest.TestCase):
         messages, created, (row,) = outputs("plain")
         self.assertEqual(([m["message_sha256"] for m in messages], created, row["status"], row["item_id"]),
                          ([sha], 1, "pending", sha))
+        journal = (self.project / "approvals" / "queue.jsonl").read_bytes()
         details = {"agency_id": "example-police", "source_url": "https://records.example.org/42",
                    "released_on": "2026-10-13"}
         self.add(drop.RELEASE_FILE, drop.encoded({document.name: details}))
         with self.readonly():
             self.assertEqual(document_import.run_import(str(self.root), str(self.input), self.manifest()["sha256"])["status"],
                              "completed")
-        messages, created, (retired,) = outputs("declared")
-        self.assertEqual((messages, created), ([], 0))
-        self.assertEqual((retired["id"], retired["status"], retired["actor"], retired["reason"], retired["revision"]),
-                         (row["id"], "rejected", approval_queue.PIPELINE_ACTOR, approval_queue.PUBLIC_RELEASE_RETIRED, 1))
-        self.assertEqual(outputs("replay")[1:], (0, [retired]))  # a replay appends nothing
+        self.assertEqual(outputs("declared"), ([], 0, [row]))
+        self.assertEqual(outputs("replay"), ([], 0, [row]))
+        self.assertEqual((self.project / "approvals" / "queue.jsonl").read_bytes(), journal)  # no journal write
         self.assertFalse(unmatched.links_path(self.project).exists())  # no tie and no no-tie line is written
 
     def _tie_fixture(self, raw):
@@ -401,34 +402,66 @@ class DocumentDropTests(unittest.TestCase):
         self.assertEqual((listed, kept["status"], kept["actor"]), (True, "pending", approval_queue.PIPELINE_ACTOR))
         self.assertNotIn("reject", [e["event"] for e in self._events(kept["id"])])
 
-    def test_retired_public_release_tie_reopens_when_the_bytes_then_arrive_by_mail(self):
-        # #2635 RETURN 1, drop first with an existing pending tie: retired as a release, reopened by the mail.
+    def test_declared_release_gets_its_tie_once_the_bytes_also_arrive_by_mail(self):
+        # Drop first: no tie while the bytes are only another requester's release; the same bytes then arrive as a
+        # real mail attachment and get the ordinary tie, with our request among the choices.
+        raw = mixed_pdf()
+        document, sha = self._tie_fixture(raw)
+        self._declare(document)
+        self.enroll(self.pipeline.root.intake / "blobs" / sha, ["Example document body"])
+        self.assertEqual(self._ties("declared", sha)[1:], (False, []))
+        self._mail(raw)
+        item, listed, (row,) = self._ties("mailed", sha)
+        self.assertEqual((item["public_release"], item["release_acquired"]), (True, False))
+        self.assertEqual((listed, row["status"], row["actor"]), (True, "pending", approval_queue.PIPELINE_ACTOR))
+        self.assertIn(["ours", "example-police"], [[c["request_id"], c["agency_id"]] for c in
+                                                   row["evidence"].get("candidates", []) +
+                                                   row["evidence"].get("any_request", [])])
+
+    def test_no_declaration_can_land_between_the_tie_decision_and_its_write(self):
+        # #2636 RETURN 1: the outputs stage holds the ledger writer lock from its ledger read to the queue append.
         raw = mixed_pdf()
         document, sha = self._tie_fixture(raw)
         self._import()
         self.enroll(self.pipeline.root.intake / "blobs" / sha, ["Example document body"])
-        _, listed, (row,) = self._ties("plain", sha)
-        self.assertEqual((listed, row["status"]), (True, "pending"))
-        self._declare(document)
-        _, listed, (retired,) = self._ties("declared", sha)
-        self.assertEqual((listed, retired["status"], retired["reason"]),
-                         (False, "rejected", approval_queue.PUBLIC_RELEASE_RETIRED))
-        self._mail(raw)
-        item, listed, (restored,) = self._ties("mailed", sha)
-        self.assertEqual((item["public_release"], item["release_acquired"]), (True, False))
-        self.assertEqual((listed, restored["status"], restored.get("reason"), restored["actor"], restored["revision"]),
-                         (True, "pending", None, approval_queue.PIPELINE_ACTOR, 2))
-        self.assertEqual([e["event"] for e in self._events(restored["id"])], ["draft", "reject", "restore"])
-        self.assertIn(["ours", "example-police"], [[c["request_id"], c["agency_id"]] for c in
-                                                   restored["evidence"].get("candidates", []) +
-                                                   restored["evidence"].get("any_request", [])])
-        history = approval_queue.history(self.project, restored["id"])
-        self.assertEqual((history["status"], history["revision"]), ("pending", 2))
-        self.assertEqual(self._ties("replay", sha)[2], [restored])  # a replay appends nothing
+        stale, _, _ = self._ties("old", sha, unmatched_too=False)
+        self.assertIsNone(stale.get("public_release"))
+        self.add(drop.RELEASE_FILE, drop.encoded({document.name: {
+            "agency_id": "example-police", "source_url": "https://records.example.org/42", "released_on": "2026-10-13"}}))
+        # (a) The import tries to commit the declaration after the decision, before the append: it is refused.
+        refused, real = [], approval_queue.queue_message_links
+
+        def interleave(*args, **kwargs):
+            with self.readonly(), self.assertRaises(run.RunError) as caught:
+                document_import.run_import(str(self.root), str(self.input), self.manifest()["sha256"])
+            refused.append(caught.exception.args)
+            return real(*args, **kwargs)
+        with patch.object(approval_queue, "queue_message_links", interleave):
+            unmatched.write_run_unmatched(self.project, "old")
+        self.assertEqual(refused, [("root_locked",)])
+        (row,) = [r for r in approval_queue.load_queue(self.project) if r["kind"] == "message_link"]
+        self.assertEqual((row["item_id"], row["status"]), (sha, "pending"))  # decided with no declaration: correct
+        # (b) An import holding the lock: the outputs stage waits, then appends nothing.
+        journal = (self.project / "approvals" / "queue.jsonl").read_bytes()
+        (self.project / "run-outputs" / "old2").mkdir(mode=0o700)
+        (self.project / "run-outputs" / "old2" / "outcomes").mkdir(mode=0o700)
+        (self.project / "run-outputs" / "old2" / "outcomes" / "received-items.json").write_text(json.dumps(
+            dict(json.loads((self.project / "run-outputs" / "old" / "outcomes" / "received-items.json").read_text()),
+                 run_id="old2")))
+        fd = os.open(self.root / "run.lock", os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with patch.object(unmatched, "WRITER_LOCK_SECONDS", 0.3), self.assertRaises(run.RunError) as busy:
+                unmatched.write_run_unmatched(self.project, "old2")
+        finally:
+            os.close(fd)
+        self.assertEqual(busy.exception.args, ("root_locked",))
+        self.assertEqual((self.project / "approvals" / "queue.jsonl").read_bytes(), journal)
+        self.assertFalse((self.project / "run-outputs" / "old2" / "outcomes" / "unmatched-messages.json").exists())
 
     def test_stale_run_cannot_create_a_tie_after_the_declaration(self):
         # #2635 RETURN 2: an older run whose received-items snapshot predates the declaration writes after a newer run
-        # that found no row; the eligibility read under the journal lock refuses the stale tie.
+        # that found no row; the release set read from the current ledger refuses the stale tie.
         raw = mixed_pdf()
         document, sha = self._tie_fixture(raw)
         self._import()
