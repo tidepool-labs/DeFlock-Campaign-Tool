@@ -200,15 +200,18 @@ class AnalysisExportTests(unittest.TestCase):
             (second, [], len(b"[[LINE 1]]\nfirst\n")),
         )
         for later, extra, bound in cases:
-            with self.subTest(kind=later["kind"], locator=later["locator"], diagnostic=extra, bound=bound):
+            for reverse in (False, True):
                 units = [first, later]
                 if later["kind"] == "workbook_row":
                     units[0] = dict(first, kind="workbook_row", locator={"sheet": "Data", "row": 1})
-                with mock.patch.object(ae.ri, "_current_units", return_value=(units, ["page_locator_unavailable", *extra], None)), \
-                        mock.patch.object(ae.ar, "MAX_BYTES", bound):
-                    # The small patched member bound models a second rendered block exceeding the output limit.
-                    data, pages, marks, code = ae._prepare(None, self.processing, digest, "text_reviewed")
-                self.assertEqual((data, pages, marks, code), (None, None, None, "EXTRACTION_UNAVAILABLE"))
+                if reverse:
+                    units.reverse()
+                current = (units, ["page_locator_unavailable", *extra], None)
+                with (self.subTest(kind=later["kind"], locator=later["locator"], diagnostic=extra, bound=bound, reverse=reverse),
+                      mock.patch.object(ae.ri, "_current_units", return_value=current), mock.patch.object(ae.ar, "MAX_BYTES", bound)):
+                    # The small member bound models an output that cannot fit both blocks.
+                    self.assertEqual(ae._prepare(None, self.processing, digest, "text_reviewed"),
+                                     (None, None, None, "EXTRACTION_UNAVAILABLE"))
 
     def test_after_selection_settled_paging_and_missing_manifest_marker(self):
         digest, _ = self.document(PAGES, "ag1")
