@@ -12,7 +12,6 @@ from contextlib import closing
 from pathlib import Path
 from . import store
 from .migrations import original_resolution_v001 as migration
-from .mail_resolution_policy import ApprovedMailResolutionPolicy
 from . import original_resolution_mail as mail
 
 KEY = "extension:" + migration.NAME
