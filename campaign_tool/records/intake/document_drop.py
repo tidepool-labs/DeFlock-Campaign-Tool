@@ -2,43 +2,80 @@
 from contextlib import suppress
 import csv
 import ctypes
+from datetime import date
 import errno
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
+from urllib.parse import urlsplit
 import zipfile
 from . import folder
-from ..container_host import PrivateDir, _fingerprint, require, digest, encoded
+from ..container_host import PrivateDir, Rejected, _fingerprint, require, digest, encoded, decoded
 
 CSV_LIMIT = 2 * 1024 * 1024
+RELEASE_FILE = "public-releases.json"
+
+
+def _validate_public_release(value):
+    require(type(value) is dict and set(value) == {"agency_id", "source_url", "released_on"})
+    agency, url, day = (value[k] for k in ("agency_id", "source_url", "released_on"))
+    require(isinstance(agency, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", agency))
+    if not isinstance(url, str) or not isinstance(day, str):
+        raise Rejected()
+    require(0 < len(url) <= 2048 and url.isascii()
+            and not any(ord(c) <= 32 or ord(c) == 127 or c == "\\" for c in url))
+    require(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day))
+    try:
+        date.fromisoformat(day)
+        parsed = urlsplit(url)
+        require(parsed.scheme in ("http", "https") and parsed.hostname and parsed.username is None
+                and (parsed.port is None or parsed.port > 0))
+    except ValueError:
+        raise Rejected() from None
 
 
 def snapshot(path, *, expected=None, readonly=False, prior=None):
     """Bounded flat owner-only document snapshot; no format parsing or callbacks."""
-    entries, signatures, total = [], [], 0
+    entries, signatures, total, metadata_size = [], [], 0, 0
+    releases = {}
     with PrivateDir(path) as directory:
         before = _fingerprint(os.fstat(directory.fd))
         if readonly:
             require(bool(os.fstatvfs(directory.fd).f_flag & os.ST_RDONLY))
         names = sorted(os.listdir(directory.fd))
-        require(len(names) <= 200)
+        require(len(names) - (RELEASE_FILE in names) <= 200)
         for name in names:
             suffix = Path(name).suffix.lower()
-            require(suffix in {".pdf", ".xlsx", ".csv"} and len(name) <= 255
-                    and not any(ord(c) < 32 for c in name))
+            metadata = name == RELEASE_FILE
+            require(metadata or (suffix in {".pdf", ".xlsx", ".csv"} and len(name) <= 255
+                                 and not any(ord(c) < 32 for c in name)))
             fd = directory.open_file(name)
             try:
                 value = os.fstat(fd)
-                require(0 < value.st_size <= (CSV_LIMIT if suffix == ".csv" else 64 * 1024 * 1024))
-                total += value.st_size
-                require(total <= 256 * 1024 * 1024)
+                require(0 < value.st_size <= (CSV_LIMIT if metadata or suffix == ".csv" else 64 * 1024 * 1024))
+                if metadata:
+                    metadata_size = value.st_size
+                else:
+                    total += value.st_size
+                require(total + metadata_size <= 256 * 1024 * 1024)
                 if readonly:
                     require(bool(os.fstatvfs(fd).f_flag & os.ST_RDONLY))
                 signatures.append((name, _fingerprint(value)))
-                if prior is None:
+                if prior is None and metadata:
+                    raw = os.read(fd, value.st_size + 1)
+                    require(len(raw) == value.st_size)
+                    try:
+                        releases = decoded(raw, CSV_LIMIT)
+                    except (ValueError, RecursionError):
+                        raise Rejected() from None
+                    require(type(releases) is dict and set(releases) <= set(names) - {RELEASE_FILE})
+                    for release in releases.values():
+                        _validate_public_release(release)
+                elif prior is None:
                     hasher, consumed = hashlib.sha256(), 0
                     while True:
                         chunk = os.read(fd, min(1024 * 1024, value.st_size - consumed + 1))
@@ -59,6 +96,9 @@ def snapshot(path, *, expected=None, readonly=False, prior=None):
         require(signature == prior["signature"])
         result = prior
     else:
+        for entry in entries:
+            if entry["name"] in releases:
+                entry["public_release"] = releases[entry["name"]]
         result = {"sha256": digest(encoded(entries)), "documents": len(entries), "entries": entries,
                   "bytes": total, "signature": signature}
     require(expected is None or result["sha256"] == expected)
@@ -70,11 +110,15 @@ def read_entry(path, manifest, entry):
     require(entry in manifest["entries"])
     with PrivateDir(path) as directory:
         require(_fingerprint(os.fstat(directory.fd)) == manifest["signature"][0])
+        signatures = dict(manifest["signature"][1])
+        if RELEASE_FILE in signatures:
+            require(_fingerprint(os.stat(RELEASE_FILE, dir_fd=directory.fd, follow_symlinks=False))
+                    == signatures[RELEASE_FILE])
         fd = directory.open_file(entry["name"])
         try:
             before = os.fstat(fd)
             require(bool(os.fstatvfs(fd).f_flag & os.ST_RDONLY))
-            expected = dict(manifest["signature"][1])[entry["name"]]
+            expected = signatures[entry["name"]]
             require(_fingerprint(before) == expected)
             chunks, consumed = [], 0
             while True:
@@ -88,6 +132,9 @@ def read_entry(path, manifest, entry):
             require(consumed == entry["bytes"] and digest(raw) == entry["sha256"])
             require(_fingerprint(os.fstat(fd)) == expected)
             require(_fingerprint(os.stat(entry["name"], dir_fd=directory.fd, follow_symlinks=False)) == expected)
+            if RELEASE_FILE in signatures:
+                require(_fingerprint(os.stat(RELEASE_FILE, dir_fd=directory.fd, follow_symlinks=False))
+                        == signatures[RELEASE_FILE])
             directory.check()
             require(_fingerprint(os.fstat(directory.fd)) == manifest["signature"][0])
             return raw
@@ -141,6 +188,8 @@ def inspect_format(name, raw):
 
 
 def capture(output, path, manifest, entry):
+    if "public_release" in entry:
+        _validate_public_release(entry["public_release"])
     raw = read_entry(path, manifest, entry)
     output = Path(output)
     fd, temporary = tempfile.mkstemp(prefix=".document-", dir=output)
@@ -159,6 +208,8 @@ def capture(output, path, manifest, entry):
     receipt = {"schema": "document-drop-receipt-v1", "source": source,
                "sha256": entry["sha256"], "bytes": entry["bytes"], "form": form,
                "source_stat": dict(manifest["signature"][1])[entry["name"]]}
+    if "public_release" in entry:
+        receipt["public_release"] = entry["public_release"]
     body = encoded(receipt)
     receipt_sha = digest(body)
     directory = output / "document-receipts"
@@ -198,9 +249,18 @@ def capture(output, path, manifest, entry):
     return receipt, receipt_sha, str(directory / receipt_sha)
 
 
-def verify_local_occurrence(row, output, subject):
-    source = json.loads(row["source_ref"])
-    evidence = json.loads(row["evidence"])
+def occurrence_evidence(receipt, receipt_sha, receipt_path):
+    evidence = {"receipt_sha256": receipt_sha, "cas_sha256": receipt["sha256"],
+                "bytes": receipt["bytes"], "verification_receipt_path": receipt_path}
+    if "public_release" in receipt:
+        evidence["public_release"] = receipt["public_release"]
+    return evidence
+
+
+def read_local_receipt(row, output, subject):
+    """Verify the occurrence's receipt binding without opening the original."""
+    source = decoded(row["source_ref"], 16384)
+    evidence = decoded(row["evidence"], 16384)
     digest_ = evidence["receipt_sha256"]
     require(isinstance(digest_, str) and len(digest_) == 64
             and all(c in "0123456789abcdef" for c in digest_))
@@ -209,19 +269,25 @@ def verify_local_occurrence(row, output, subject):
     with PrivateDir(str(directory)) as target:
         body, _ = target.read(digest_, 16384)
     require(digest(body) == digest_)
-    receipt = json.loads(body)
-    require(set(receipt) == {"schema", "source", "sha256", "bytes", "form", "source_stat"}
+    receipt = decoded(body, 16384)
+    if "public_release" in receipt:
+        _validate_public_release(receipt["public_release"])
+    require(set(receipt) - {"public_release"} == {"schema", "source", "sha256", "bytes", "form", "source_stat"}
             and receipt["schema"] == "document-drop-receipt-v1"
             and receipt["source"] == source and source["schema"] == "document-drop-source-v1"
             and set(source) == {"schema", "root", "name", "manifest_sha256"}
             and receipt["sha256"] == subject and row["parent_occurrence_id"] is None
             and row["id"] == folder.hid(folder.js(["document-drop-v1", source, subject]))
-            and evidence == {"receipt_sha256": digest_, "cas_sha256": subject,
-                             "bytes": receipt["bytes"], "verification_receipt_path": str(directory / digest_)})
+            and evidence == occurrence_evidence(receipt, digest_, str(directory / digest_)))
+    return digest_, receipt
+
+
+def verify_local_occurrence(row, output, subject):
+    digest_, receipt = read_local_receipt(row, output, subject)
     with folder.secure_open(Path(output) / "blobs" / subject) as stream:
         raw = stream.read(64 * 1024 * 1024 + 1)
     require(len(raw) == receipt["bytes"] and digest(raw) == subject
-            and inspect_format(source["name"], raw) == receipt["form"])
+            and inspect_format(receipt["source"]["name"], raw) == receipt["form"])
     return digest_, receipt["form"]
 
 

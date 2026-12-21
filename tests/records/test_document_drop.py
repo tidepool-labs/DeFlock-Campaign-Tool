@@ -1,5 +1,7 @@
 """Synthetic genuine document acquisition, canonical receipts and extraction tests."""
 import contextlib
+import csv
+from datetime import datetime, timezone
 from email.message import EmailMessage
 import hashlib
 import io
@@ -11,13 +13,17 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from campaign_tool.records import run, unattended
+from campaign_tool.records import analysis_export, console_documents, document_import, run, unattended
+from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter
 from campaign_tool.records.intake import document_drop as drop, eml_export
 from campaign_tool.records.ledger import store, stages
+from campaign_tool.records.outcomes import analysis_ready, received_items, textstate, unmatched
 from campaign_tool.records.runner.canonical_documents import CanonicalDocumentsBackend
 from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
 from campaign_tool.records.runner.contracts import Folder
 from tests.records.ocr_fixtures import mixed_pdf
+from tests.records.test_outcome_factsheets import FactSheetsTests as _Facts
+from tests.records.test_outcome_textstate import mark_ocr, write_extract_list
 from tests.records.private_fixture import private_fixture_parent
 
 
@@ -41,6 +47,8 @@ def fixture_parent():
 
 
 class DocumentDropTests(unittest.TestCase):
+    private, enroll = _Facts.private, _Facts.enroll
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="records-document-drop-", dir=fixture_parent())
         self.addCleanup(self.temporary.cleanup)
@@ -167,6 +175,179 @@ class DocumentDropTests(unittest.TestCase):
             path.write_bytes(b"{}")
             with self.assertRaises(Exception):
                 drop.verify_local_occurrence(row, pipeline.root.intake, manifest["entries"][0]["sha256"])
+
+    def test_malformed_public_release_refused_before_capture(self):
+        document = self.add("sample.pdf", b"%PDF-synthetic")
+        manifest = self.manifest()
+        entry = manifest["entries"][0]
+        valid = {"agency_id": "example-police", "source_url": "https://records.example.org/42",
+                 "released_on": "2026-10-13"}
+        for bad in (None, {}, {"agency_id": "example-police"}, dict(valid, agency_id=" "),
+                    dict(valid, source_url="file:///example.pdf"), dict(valid, released_on="2026-02-30"),
+                    dict(valid, request_id="rq1")):
+            with self.subTest(bad=bad):
+                self.add(drop.RELEASE_FILE, drop.encoded({document.name: bad}))
+                with self.assertRaises(drop.Rejected):
+                    self.manifest()
+                with self.assertRaises(drop.Rejected):
+                    drop.capture(self.root, str(self.input), manifest, dict(entry, public_release=bad))
+        self.assertFalse(self.root.exists())
+
+    def test_public_release_on_older_original_reaches_export_and_preserves_our_links(self):
+        # Exercise the real import caller twice: existing CAS and its old receipt must survive the new declaration.
+        self.project, self.root, self.serial = self.base / "project", self.base / "project" / "processing-v1", 0
+        self.project.mkdir(mode=0o700)
+        document = self.add("sample.pdf", mixed_pdf())
+        pipeline = run.Pipeline(str(self.root))
+        self.adapter = ExtractionLedgerAdapter(database=pipeline.root.ledger, evidence_root=self.root / "artifacts/evidence")
+        manifest = self.manifest()
+        sha = manifest["entries"][0]["sha256"]
+        with self.readonly():
+            self.assertEqual(document_import.run_import(str(self.root), str(self.input), manifest["sha256"])["status"], "completed")
+        receipts = pipeline.root.intake / "document-receipts"
+        old_receipt, = receipts.iterdir()
+        old_body = old_receipt.read_bytes()
+        self.assertEqual(old_body, drop.encoded({
+            "schema": "document-drop-receipt-v1", "form": "pdf", "sha256": sha,
+            "bytes": document.stat().st_size, "source_stat": dict(manifest["signature"][1])[document.name],
+            "source": {"schema": "document-drop-source-v1", "root": str(self.input),
+                       "name": document.name, "manifest_sha256": manifest["sha256"]}}))
+        (self.project / "run-outputs/legacy").mkdir(mode=0o700, parents=True)
+        legacy = received_items.write_run_received_items(self.project, "legacy")
+        legacy_path = self.project / "run-outputs/legacy/outcomes/received-items.json"
+        legacy_body = legacy_path.read_bytes()
+        self.assertNotIn("public_release", legacy["items"][0])
+        self.assertEqual((legacy["items"][0]["agency_id"], legacy["items"][0]["request_id"]), (None, None))
+        received_items.write_run_received_items(self.project, "legacy")
+        self.assertEqual(legacy_path.read_bytes(), legacy_body)
+        self.assertEqual(analysis_ready.write_run_analysis_ready(self.project, "legacy")["agencies"], [])
+
+        details = {"agency_id": "example-police", "source_url": "https://records.example.org/42",
+                   "released_on": "2026-10-13"}
+        sidecar = self.add(drop.RELEASE_FILE, drop.encoded({document.name: details}))
+        declared = self.manifest()
+        self.assertEqual((declared["documents"], declared["entries"][0]["public_release"]), (1, details))
+        self.assertNotEqual(declared["sha256"], manifest["sha256"])
+        with self.readonly():
+            self.assertEqual(document_import.run_import(str(self.root), str(self.input), declared["sha256"])["status"], "completed")
+            replay = document_import.run_import(str(self.root), str(self.input), declared["sha256"])
+        self.assertEqual(replay["replayed"], [{"original_sha256": sha}])
+        new_receipt, = set(receipts.iterdir()) - {old_receipt}
+        self.assertEqual(json.loads(new_receipt.read_bytes())["public_release"], details)
+        self.assertEqual((old_receipt.read_bytes(), legacy_path.read_bytes()), (old_body, legacy_body))
+
+        self.enroll(pipeline.root.intake / "blobs" / sha, ["Example document body"])
+        self.assertEqual(mark_ocr(self.project, sha, "confirmed"), 0)
+        run_id = "run_20261201T000000Z_aaaaaaaa"
+        write_extract_list(self.project, run_id, [sha])
+        textstate.write_run_textstate(self.project, run_id)
+        report = received_items.write_run_received_items(self.project, run_id)
+        item, = report["items"]
+        self.assertEqual((item["agency_id"], item["request_id"], item["release_acquired"], item["public_release"], item["kind"]),
+                         ("example-police", None, True, True, "other"))
+        entry, = analysis_ready.write_run_analysis_ready(self.project, run_id)["agencies"]
+        self.assertEqual((entry["agency_id"], entry["request_id"], entry["records"]),
+                         ("example-police", None, [{"sha256": sha, "text_state": "text_reviewed"}]))
+        export = self.base / "export"
+        export.mkdir(mode=0o700)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(analysis_export.main(["--project", str(self.project), "--run", run_id, "--out", str(export)]), 0)
+        target = export / run_id
+        self.assertEqual((target / "texts" / (sha + ".txt")).read_text(), "[[PAGE 1]]\nExample document body\n")
+        with (target / "TEXTS.csv").open(newline="") as rows:
+            row, = csv.DictReader(rows)
+        self.assertEqual((row["agency_id"], row["request_id"], row["state"]), ("example-police", "", "exported"))
+        page = console_documents.render(console_documents.load(self.project, run_id), datetime.now(timezone.utc))
+        self.assertIn("released to another requester", page)
+        self.assertNotIn(details["source_url"], page)
+
+        with store.ledger(pipeline.root.ledger) as db:
+            for agency, request in (("example-police", "ours"), ("another-office", "other-request")):
+                db.execute("INSERT INTO agencies VALUES(?,?,NULL,NULL)", (agency, agency))
+                db.execute("INSERT INTO requests(id,agency_id,status) VALUES(?,?,'fixture')", (request, agency))
+            db.execute("INSERT INTO joins VALUES(?,?,?,?,?,?,?,?)", ("join", sha, "example-police", "ours", "fixture", "{}", "typed", None))
+            db.commit()
+            dual, = received_items.collect(db, self.root, None, run_id="dual")["items"]
+            self.assertEqual((dual["agency_id"], dual["request_id"], dual["public_release"]), ("example-police", "ours", True))
+            self.assertNotIn("public_release_agency_conflict", dual["diagnostics"])
+            db.execute("UPDATE joins SET agency_id='another-office', request_id='other-request'")
+            db.commit()
+            # Test the typed join, then the approved-link projection independently of any join.
+            for links in (None, {sha: ("another-office", "other-request")}):
+                if links:
+                    db.execute("DELETE FROM joins")
+                    db.commit()
+                conflict, = received_items.collect(db, self.root, None, run_id="conflict", links=links)["items"]
+                self.assertEqual((conflict["agency_id"], conflict["request_id"], conflict["public_release"]),
+                                 ("another-office", "other-request", True))
+                self.assertIn("public_release_agency_conflict", conflict["diagnostics"])
+            with patch.object(unmatched, "current_link_rows", return_value=({sha: {"request_id": "not_a_response"}}, False)):
+                held, = received_items.collect(db, self.root, None, run_id="held", mail_project=self.project)["items"]
+            self.assertEqual((held["agency_id"], held["request_id"], held["message_link_held"]), (None, None, True))
+            with self.readonly():
+                sidecar.write_bytes(drop.encoded({document.name: dict(details, agency_id="another-office")}))
+                with self.assertRaises(drop.Rejected):
+                    drop.read_entry(str(self.input), declared, declared["entries"][0])
+            new_receipt.write_bytes(b"{}")
+            refused, = received_items.collect(db, self.root, None, run_id="bad-receipt")["items"]
+            self.assertIsNone(refused["agency_id"])
+            self.assertNotIn("public_release", refused)
+            self.assertIn("public_release_receipt_unavailable", refused["diagnostics"])
+
+    def test_public_release_of_bytes_also_received_by_mail_reaches_analysis_ready(self):
+        # AGE-6573 RETURN: the same original first arrived as a real mail attachment (release_acquired false), then
+        # in a declared public-release drop. The verified declaration admits it; an undeclared drop does not.
+        self.project, self.root, self.serial = self.base / "project", self.base / "project" / "processing-v1", 0
+        self.project.mkdir(mode=0o700)
+        raw = mixed_pdf()
+        document = self.add("sample.pdf", raw)
+        sha = hashlib.sha256(raw).hexdigest()
+        pipeline = run.Pipeline(str(self.root))
+        self.adapter = ExtractionLedgerAdapter(database=pipeline.root.ledger, evidence_root=self.root / "artifacts/evidence")
+        message = EmailMessage()
+        message["Subject"] = "Synthetic attachment"
+        message.set_content("Synthetic")
+        message.add_attachment(raw, maintype="application", subtype="pdf", filename="sample.pdf")
+        receipt = eml_export.export_message(message.as_bytes(), mail_root=pipeline.root.sub("mail"),
+                                            account="local", mailbox="inbox", uidvalidity=1, uid=1)
+        mail = CanonicalMailBackend(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
+        identity = pipeline._identity()
+        identity["run_id"] = "mail-" + pipeline.run_id
+        mail.start_run(identity)
+        mail.preserve(receipt, "local", Folder("inbox", 1), 1)
+        with self.readonly():
+            self.assertEqual(document_import.run_import(str(self.root), str(self.input), self.manifest()["sha256"])["status"],
+                             "completed")
+        self.enroll(pipeline.root.intake / "blobs" / sha, ["Example document body"])
+        self.assertEqual(mark_ocr(self.project, sha, "confirmed"), 0)
+
+        def projected(run_id):
+            write_extract_list(self.project, run_id, [sha])
+            textstate.write_run_textstate(self.project, run_id)
+            item, = [i for i in received_items.write_run_received_items(self.project, run_id)["items"]
+                     if i["original_sha256"] == sha]
+            return item, analysis_ready.write_run_analysis_ready(self.project, run_id)["agencies"]
+
+        item, agencies = projected("run_20261201T000000Z_aaaaaaaa")
+        self.assertEqual((item["kind"], item["release_acquired"], item["agency_id"]), ("other", False, None))
+        self.assertNotIn("public_release", item)
+        self.assertEqual(agencies, [])  # mail plus an undeclared drop stays out, as before
+
+        details = {"agency_id": "example-police", "source_url": "https://records.example.org/42",
+                   "released_on": "2026-10-13"}
+        self.add(drop.RELEASE_FILE, drop.encoded({document.name: details}))
+        with self.readonly():
+            self.assertEqual(document_import.run_import(str(self.root), str(self.input), self.manifest()["sha256"])["status"],
+                             "completed")
+        with store.ledger(pipeline.root.ledger, readonly=True) as con:
+            kinds = {row[0] for row in con.execute("SELECT kind FROM occurrences WHERE original_sha256=?", (sha,))}
+        self.assertEqual(kinds, {"local", "attachment"})
+        item, agencies = projected("run_20261201T000000Z_bbbbbbbb")
+        self.assertEqual((item["kind"], item["release_acquired"], item["public_release"], item["agency_id"],
+                          item["request_id"]), ("other", False, True, "example-police", None))
+        entry, = agencies
+        self.assertEqual((entry["agency_id"], entry["request_id"], entry["records"]),
+                         ("example-police", None, [{"sha256": sha, "text_state": "text_reviewed"}]))
 
     def test_bad_format_retained_but_not_enrolled(self):
         path = self.add("broken.xlsx", b"not a workbook")

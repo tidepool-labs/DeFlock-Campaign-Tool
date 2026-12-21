@@ -3,7 +3,7 @@
 Reads only this run's outcome files (received-items.json, gap-proposals.json,
 text-state.json) and writes run-outputs/<run>/outcomes/analysis-ready.json: per
 agency and request with at least one received item of kind "records" (or, AGE-743, an unclassified item released
-through a portal or verified document drop and filed under a named request), the record
+through a portal or verified document drop and filed under a named request or attributed as a public release), the record
 sha256s, text state, comparison finding ids and ratings, gap-proposal ids and the
 law package id/status. Ids, hashes and fixed words only: no text, quotes or names.
 Nothing reads it unattended yet; it starts nothing. Review-required.
@@ -84,11 +84,15 @@ def _law_package():
 
 def _analysis_input(item):
     """A records item, or (AGE-743) an unclassified `other` item that arrived as an agency release (portal download or
-    verified document drop, never mail) and is filed under a named request. Letters keep their own kinds and stay out."""
+    verified document drop, never mail only) and is filed under a named request, or (AGE-6573) an `other` item with a
+    verified public-release declaration, even when the same bytes also arrived by mail: the verified declaration is
+    the release provenance, and release_acquired stays the plain occurrence fact. Letters keep their own kinds."""
     if item.get("kind") == "records":
         return True
-    return (item.get("kind") == "other" and item.get("release_acquired") is True
-            and isinstance(item.get("request_id"), str) and bool(item["request_id"]))
+    if item.get("kind") != "other":
+        return False
+    return item.get("public_release") is True or (
+        item.get("release_acquired") is True and isinstance(item.get("request_id"), str) and bool(item["request_id"]))
 
 
 def build(run_id, received, proposals, states, inputs):

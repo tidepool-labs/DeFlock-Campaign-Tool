@@ -18,6 +18,8 @@ import sqlite3
 import stat
 from datetime import date, datetime, timezone
 
+from ..container_host import Rejected
+from ..intake import document_drop
 from ..ledger import store
 from ..ledger_catalog import scope_excluded
 from ..understanding.evidence import decode, is_hash, read_pinned, sha
@@ -477,6 +479,32 @@ def _apply_links(db, report, links):
             report["diagnostics"].append("message_link_request_missing")
 
 
+def _apply_public_releases(report, processing, occurrences, joins):
+    intake = Path(processing) / "intake"
+    for item in report["items"]:
+        subject = item["original_sha256"]
+        declared, diagnostics = set(), set()
+        for row in occurrences.get(subject, []):
+            if row["evidence"] is None:
+                continue
+            try:
+                _, receipt = document_drop.read_local_receipt(row, intake, subject)
+                declared.add(receipt["public_release"]["agency_id"])
+            except (Rejected, OSError, ValueError, KeyError, TypeError, RecursionError):
+                diagnostics.add("public_release_receipt_unavailable")
+        if declared:
+            item["public_release"] = True
+            typed = {j["agency_id"] for j in joins.get(subject, []) if j["agency_id"] is not None}
+            agency = item["agency_id"]
+            if len(declared) > 1 or typed - declared or (agency is not None and agency not in declared):
+                diagnostics.add("public_release_agency_conflict")
+            elif (agency is None and not typed and not item.get("message_link_held") and not diagnostics
+                  and "typed_join_request_mismatch" not in item["diagnostics"]):
+                item["agency_id"] = next(iter(declared))  # never adds a request or resolves an ambiguous join
+        if diagnostics:
+            item["diagnostics"] = sorted(set(item["diagnostics"]) | diagnostics)
+
+
 def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None, links=None, mail_project=None):
     """Pure read-only inventory + projection. `comparison_report` is the parsed
     same-run comparison.json (or None when it is unavailable). `links` maps a message sha256 to the
@@ -494,7 +522,11 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
     mail_times = mail_received_times(db, processing)
     signals = {}
     occurrences = {}
-    for row in _rows(db, "SELECT id,original_sha256,parent_occurrence_id,acquired_at,kind,acquisition_method "
+    for row in _rows(db, "SELECT id,original_sha256,parent_occurrence_id,acquired_at,kind,acquisition_method, "
+                         "CASE WHEN kind='local' AND acquisition_method='verified_local_document_drop' "
+                         "AND instr(evidence, '\"public_release\"') > 0 THEN evidence END AS evidence, "
+                         "CASE WHEN kind='local' AND acquisition_method='verified_local_document_drop' "
+                         "AND instr(evidence, '\"public_release\"') > 0 THEN source_ref END AS source_ref "
                          "FROM occurrences ORDER BY id"):
         occurrences.setdefault(row["original_sha256"], []).append(row)
     owner = {r["id"]: r["original_sha256"] for rows in occurrences.values() for r in rows}
@@ -587,6 +619,7 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
         links = {sha: (d["agency_id"], d["request_id"]) for sha, d in decisions.items() if unmatched.is_tie(d)}
         mail_filing.respect_holds(report["items"], decisions)
     _apply_links(db, report, links)
+    _apply_public_releases(report, processing, occurrences, joins)
     _project(report, comparison_report, by_original)
     if mail_project:
         parents = {owner.get(o["parent_occurrence_id"]) for sha, rows in occurrences.items() if sha in by_original

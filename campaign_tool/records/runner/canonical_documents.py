@@ -16,8 +16,7 @@ class CanonicalDocumentsBackend(CanonicalMailBackend):
         subject, size = receipt["sha256"], receipt["bytes"]
         source = js(receipt["source"])
         oid = folder.hid(folder.js(["document-drop-v1", receipt["source"], subject]))
-        evidence = js({"receipt_sha256": receipt_sha, "cas_sha256": subject, "bytes": size,
-                       "verification_receipt_path": receipt_path})
+        evidence = js(document_drop.occurrence_evidence(receipt, receipt_sha, receipt_path))
         stamp = datetime.now(timezone.utc).isoformat()
         rid = self.run_identity["run_id"]
         storage = str(self.output / "blobs" / subject)
