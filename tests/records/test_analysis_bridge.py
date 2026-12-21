@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -309,6 +310,38 @@ class AnalysisBridgeTests(unittest.TestCase):
         self.assertEqual(len(self.csv_rows(records / "MANIFEST.csv")), 1)
         self.assertEqual([(r["run_id"], r["received_at"]) for r in self.csv_rows(self.inputs(AGY) / "SOURCES.csv")],
                          [(R1, "2026-11-02T18:00:00Z"), (R2, "2026-11-05T09:00:00Z")])
+
+    def test_sync_preserves_native_citations_but_never_accepts_a_native_page_count(self):
+        digest = self.record(R1, AGY)
+        self.profile(AGY)
+        folders = self.tmp / "folders"
+        with tarfile.open(fileobj=io.BytesIO(self.export_tar())) as source:
+            source.extractall(folders, filter="data")
+        name = "texts/" + digest + ".txt"
+        text = '[[SHEET "One" ROW 1]]\nfirst\n[[SHEET "Two" ROW 1]]\nsecond\n'
+        (folders / R1 / name).write_text(text)
+        table, export = folders / R1 / "TEXTS.csv", folders / R1 / "EXPORT.json"
+        meta = json.loads(export.read_text())
+        old_sha = meta["files"][name]
+        meta["files"][name] = hashlib.sha256(text.encode()).hexdigest()
+        rows = table.read_text().replace(old_sha, meta["files"][name])
+        for stated_pages, code, outcome in (("2", 1, "EXPORT_INVALID"), ("", 0, "RECEIVED")):
+            table.write_text(rows.replace(",2,", "," + stated_pages + ","))
+            meta["files"]["TEXTS.csv"] = hashlib.sha256(table.read_bytes()).hexdigest()
+            export.write_text(json.dumps(meta))
+            rc, out, err = self.sync("--receive", str(folders))
+            self.assertEqual((rc, out.split()), (code, ["RECEIVE", R1, outcome]), err)
+            if code:
+                self.assertEqual(self.sync("--last-received")[1].strip(), "-")
+                self.assertFalse(self.inputs(AGY).exists())
+        self.assertEqual(self.sync()[0], 0)
+        self.assertEqual((self.inputs(AGY) / "records" / (digest + ".txt")).read_text(), text)
+        self.assertEqual(self.csv_rows(self.inputs(AGY) / "SOURCES.csv")[0]["pages"], "")
+        cfg = json.loads((self.root / "agencies" / SLUG[AGY] / "review-config.json").read_text())
+        (record,) = cfg["facts_intake"]["extra_sources"]
+        # The facts inventory discards the captures and keeps the bodies. Both true locators must survive that split.
+        self.assertEqual(re.split(record["page_marker_regex"], text, flags=re.M)[2::2], [
+            '[[SHEET "One" ROW 1]]\nfirst\n', '[[SHEET "Two" ROW 1]]\nsecond\n'])
 
     def test_dry_run_writes_nothing_and_the_run_store_is_never_modified(self):
         self.record(R1, AGY)

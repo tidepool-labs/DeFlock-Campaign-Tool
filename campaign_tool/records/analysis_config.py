@@ -10,10 +10,14 @@ import stat
 import tempfile
 from pathlib import Path
 
+from .analysis_export import ROW_MARKER, ROW_PREFIXES
+
 REPO = Path(__file__).resolve().parents[2]
 SCHEMA = "records-review-profile-v1"
 # Matches every page header the analysis export writes, including "[[PAGE n FLAGGED]]" (a read_with_flag page).
 PAGE_RE = r"^\[\[PAGE (\d+)(?: FLAGGED)?\]\]\s*$"
+# Inventory keeps the split bodies, not the captures. A lookahead leaves the real locator in each body.
+ROW_RE = rf"^(?=({ROW_MARKER})$)"
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 # block -> (required keys, optional keys); an unknown key anywhere is PROFILE_INVALID
 SHAPE = {
@@ -281,14 +285,28 @@ def _unlink_owned(pfd, name, owned):
         pass
 
 
+def _marker(path):
+    """Read only the prefix of a regular input; row markers inside legacy paged prose are not boundaries."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if stat.S_ISREG(os.fstat(fd).st_mode) and os.read(fd, 9).startswith(ROW_PREFIXES):
+                return ROW_RE
+        finally:
+            os.close(fd)
+    except OSError:
+        pass  # leave the existing input checks to flock_review
+    return PAGE_RE
+
+
 def build_config(root, profile, *, created_date):
-    """Pure (reads only the inputs listing): the complete flock_review CONFIG dict for a validated profile."""
+    """Read-only: the complete flock_review CONFIG dict for a validated profile."""
     slug, rv, rules = profile["slug"], profile["review"], profile["rules_intake"]
     out = Path(root) / "agencies" / slug / "review"
     FO, RO, CO = out / "facts", out / "rules", out / "compare"
     records = out / "inputs" / "records"
     sources = [{"id": "REC-" + p.stem[:12], "title": "record " + p.stem[:12], "path": str(p), "kind": "record_text",
-                "page_marker_regex": PAGE_RE} for p in sorted(records.glob("*.txt")) if p.is_file()]
+                "page_marker_regex": _marker(p)} for p in sorted(records.glob("*.txt")) if p.is_file()]
     return {
         "not_posted_analysis_only_ids": profile.get("not_posted_analysis_only_ids", []),
         "review": {"schema": 1, "slug": slug, "method_dir": rv["method_dir"], "method_python": rv["method_python"], "out": str(out),
