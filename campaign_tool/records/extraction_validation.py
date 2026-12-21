@@ -36,6 +36,9 @@ MAX_ACCEPT_PAGES = 256
 # Fixed bound of the independent installed PDF reparse during acceptance. A 155-page, 44 MiB agency scan took 28 s on
 # the serving host, so 20 s refused it as installed_pdf_reparse_timeout; 120 s covers the 256-page cap with margin.
 PDF_REPARSE_TIMEOUT = 120
+# The same bound for a workbook. The largest one (100,002 rows) is parsed twice, ordinary rows and then row blocks,
+# which outran 60 s on a hosted CI runner; the refusal would hold the file for good.
+WORKBOOK_REPARSE_TIMEOUT = 240
 TEXT_FORMS = frozenset(("txt", "md", "log", "rst"))
 # csv/tsv: the strict intake reader's row units are accepted only when an independent reparse is complete with no
 # issues (an encoding fallback stays refused), so an agency's released audit-log CSV reaches analysis (AGE-6536).
@@ -630,7 +633,7 @@ class _InstalledExtractionValidator:
                     "installed_workbook_parser_mismatch")
             workbook = self.native_workbook_policy.qualify(raw_original, units)
             with tempfile.TemporaryDirectory(prefix="extract-validate-", dir=self.evidence_root) as scratch:
-                checked = routes.extract(original_path, subject, Path(scratch), form="xlsx", timeout=60)
+                checked = routes.extract(original_path, subject, Path(scratch), form="xlsx", timeout=WORKBOOK_REPARSE_TIMEOUT)
             _require_no_reparse_timeout(checked, "installed_workbook_reparse_timeout")
             require(checked.get("status") == "partial" and checked.get("parser") == parser
                     and checked.get("parser_version") == version and checked.get("parser_components", {}) == receipt.get("parser_components", {})

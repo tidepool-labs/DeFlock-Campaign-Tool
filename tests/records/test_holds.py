@@ -502,14 +502,17 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
                          (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
 
-    def test_an_installed_pdf_reparse_timeout_refusal_is_recheckable(self):
-        # A long scan whose acceptance reparse outran the old 20 s bound (now 120 s) can be accepted on a fresh parse.
-        slow = "extract:{}:extraction_check_refused:installed_pdf_reparse_timeout"
-        project = self.root / "reparse-timeout"
-        make_project(project, [(1, True, slow, 1), (2, True, REFUSED, 1)], initialized=True)
-        dry = holds.release(project, "EXTRACT_NOT_ACCEPTED")
-        self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
-                         (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
+    def test_an_installed_reparse_timeout_refusal_is_recheckable(self):
+        # A long scan (old bound 20 s, now 120 s) or a large workbook (60 s, now 240 s) whose acceptance reparse
+        # outran its bound can be accepted on a fresh parse.
+        for form in ("pdf", "workbook"):
+            with self.subTest(form=form):
+                slow = "extract:{}:extraction_check_refused:installed_" + form + "_reparse_timeout"
+                project = self.root / f"reparse-timeout-{form}"
+                make_project(project, [(1, True, slow, 1), (2, True, REFUSED, 1)], initialized=True)
+                dry = holds.release(project, "EXTRACT_NOT_ACCEPTED")
+                self.assertEqual((dry["eligible"], dry["held_by_other_code"], dry["items"]),
+                                 (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
 
     def test_an_unsupported_complete_parser_refusal_is_recheckable(self):
         # A CSV held before acceptance had a complete parser for it (#2633 added csv/tsv) stays held on every run

@@ -252,13 +252,14 @@ def render(doc, now=None):
 RELEASE_SCHEMA = "records-holds-release-v1"
 RELEASABLE = (ne.ERROR, ne.TIMEOUT)  # native_extract.RETRYABLE: the only holds a later attempt can clear
 # EXTRACT_NOT_ACCEPTED holds whatever its count, so a reset frees nothing. Only these refusal details, which an
-# engine fix to the OCR receipt/page check, the acceptance source bound, evidence total, PDF reparse bound or list of
+# engine fix to the OCR receipt/page check, the acceptance source bound, evidence total, reparse bound or list of
 # accepted parsers can clear on a fresh parse, are released, by resolving the alert; a repeat refusal reopens it with
 # count + 1. So is a refusal with no reason on record (``unlisted``: a legacy key from before refusals carried a code,
 # or a reason that was not a fixed code): the fresh parse either accepts it or holds it again under the current
 # engine's code. Every other refusal still needs review.
 RECHECKABLE = frozenset({"ocr_receipt_unverified", "source_acceptance_limit", "invalid_evidence_size",
-                         "installed_pdf_reparse_timeout", "unsupported_complete_parser",
+                         "installed_pdf_reparse_timeout", "installed_workbook_reparse_timeout",
+                         "unsupported_complete_parser",
                          "aggregate_evidence_bound", ne.UNLISTED_CODE})
 # A workbook held for want of a qualifying native workbook policy also holds whatever its count. Once the operator
 # stage plan loads the policy (--workbook-policy), resolving its alert lets the next run parse it under the policy.
@@ -486,14 +487,15 @@ def release_main(argv):
         "Reset the attempt counter of held EXTRACT_ERROR or EXTRACT_TIMEOUT documents so the next run retries "
         "them, or resolve the alert of an EXTRACT_NOT_ACCEPTED document refused only as ocr_receipt_unverified, "
         "source_acceptance_limit, invalid_evidence_size, installed_pdf_reparse_timeout, "
-        "unsupported_complete_parser, aggregate_evidence_bound or unlisted (no reason on record), or of a "
+        "installed_workbook_reparse_timeout, unsupported_complete_parser, aggregate_evidence_bound or unlisted (no reason on record), or of a "
         "WORKBOOK_POLICY_REQUIRED workbook once the stage plan loads --workbook-policy. "
         "Dry run unless --apply. Never deletes, moves or re-extracts."))
     parser.add_argument("--project", required=True, help="records project (processing-v1/ledger.sqlite)")
     parser.add_argument("--code", required=True,
                         help="EXTRACT_ERROR, EXTRACT_TIMEOUT, WORKBOOK_POLICY_REQUIRED or EXTRACT_NOT_ACCEPTED "
                              "(ocr_receipt_unverified, source_acceptance_limit, invalid_evidence_size, "
-                             "installed_pdf_reparse_timeout, unsupported_complete_parser, "
+                             "installed_pdf_reparse_timeout, installed_workbook_reparse_timeout, "
+                             "unsupported_complete_parser, "
                              "aggregate_evidence_bound or unlisted only); workbook_package_bound, "
                              "workbook_row_bound or workbook_output_bound after a workbook limit changes")
     parser.add_argument("--apply", action="store_true",
