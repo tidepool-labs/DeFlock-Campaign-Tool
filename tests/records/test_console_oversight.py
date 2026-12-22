@@ -11,11 +11,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import console_oversight as co
 from campaign_tool.records import public_updates as pu
 from tests.records import test_console_board as tcb
 from tests.records import test_pipeline_health as tph
+from tests.records.export_console import console_for
 from tests.records.test_console_copy import banned_words, visible_text
 
 NOW = datetime(2026, 11, 5, 12, 0, tzinfo=timezone.utc)
@@ -576,9 +576,11 @@ class ScreenF(Base):
 
 
 class Server(Base):
+    on_project = ("test_undo", "test_no_route", "test_controls")
+
     def setUp(self):
         super().setUp()
-        self.server = ap.build_server(self.project, tcb.RUN, actor="tester", run_report_path=self.report, system=False)
+        self.server = console_for(self)(self.project, tcb.RUN, actor="tester", run_report_path=self.report, system=False)
         self.port = self.server.server_address[1]
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()

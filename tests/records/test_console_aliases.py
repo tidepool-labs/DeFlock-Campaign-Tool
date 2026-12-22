@@ -9,7 +9,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool.records import admin_panel as ap, console_documents as cd
+from campaign_tool.records import console_documents as cd
+from tests.records.export_console import serve_export
 from tests.records.test_console_documents import build, put, RUN, NOW
 
 HEADER = "agency_key\talias\n"
@@ -108,7 +109,7 @@ class Aliases(unittest.TestCase):
 
     def test_panel_route_shows_joined_item(self):
         self.path.write_text(VALID)
-        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        server = serve_export(self.project, RUN, actor="op", system=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

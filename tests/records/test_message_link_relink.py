@@ -40,6 +40,8 @@ class Relink(unittest.TestCase):
     outcomes, run_outputs, server, row = (_u.UnmatchedTests.outcomes, _u.UnmatchedTests.run_outputs,
                                           _u.UnmatchedTests.server, _u.UnmatchedTests.row)
 
+    on_project = "test_direct"
+
     def setUp(self):
         _u.UnmatchedTests.setUp(self)
         with store.ledger(self.database) as con:
@@ -590,8 +592,8 @@ class Timeline(unittest.TestCase):
 
     def test_the_live_agency_page_lists_current_ties_and_names_an_unreadable_file(self):
         import http.client
-        from campaign_tool.records import admin_panel as ap
-        server = ap.build_server(self.project, tb.RUN, actor="op", system=False)
+        from tests.records.export_console import serve_export
+        server = serve_export(self.project, tb.RUN, actor="op", system=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

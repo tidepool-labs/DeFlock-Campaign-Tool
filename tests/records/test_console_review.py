@@ -10,12 +10,16 @@ from campaign_tool.records import console_review as review
 from campaign_tool import approval
 from tests.approval_signing import Signer
 
-from campaign_tool.records import admin_panel as ap, approval_queue as aq, console_snapshot, mail_preview, mail_send as ms, mail_drafts as md, draft_templates
+from campaign_tool.records import admin_panel as ap, approval_queue as aq, console_journal, console_snapshot, mail_preview, mail_send as ms, mail_drafts as md, draft_templates
 from tests.records.test_admin_panel import ServerCase, RUN, journal, tree_state
 from tests.records.test_console_copy import banned_words, visible_text
 
 
 class ReviewTests(ServerCase):
+    on_project = ("test_full", "test_approved", "test_current", "test_editor", "test_next", "test_real", "test_recipient",
+                  "test_redirect", "test_reject", "test_review_get", "test_save", "test_send", "test_sent", "test_the_reason",
+                  "test_unavailable", "test_untrusted")
+
     def draft(self, n=1, body="\nTo: inside\nSubject: body only\n[EDIT ME] <b>&\n</textarea><script>x</script>"):
         return aq.add_draft(self.project, item_id=f"{n:064x}", kind="reply-extension", agency_id="alpha-pd",
                             request_id="req-1", body=body, evidence={"why": "<why>&", "limits": ["<limit>"]},
@@ -185,7 +189,7 @@ class ReviewTests(ServerCase):
                                ("/review?id=" + "f" * 64, 404),
                                ("/review?id=" + self.draft_row["id"] + "&id=" + self.draft_row["id"], 400)):
             self.assertEqual(self.get(path)[0], expected)
-        with mock.patch.object(aq, "load_queue", side_effect=aq.ApprovalQueueError("queue_io")):
+        with mock.patch.object(console_journal.JournalSource, "queue_rows", side_effect=aq.ApprovalQueueError("queue_io")):
             self.assertEqual(self.get()[0], 503)
         self.assertEqual(journal(self.project), before)
 
@@ -614,7 +618,7 @@ class ReviewTests(ServerCase):
                 self.assertNotIn("<bad>", page)
                 self.assertEqual(banned_words(page), [])
             self.assertEqual(clock.now.call_count, len(cases))
-        self.assertNotIn("records as of", self.get()[2])
+        self.assertIn("This page shows the records as of ", self.get()[2])
 
     def test_sent_or_unresolved_any_revision_withholds_revise_and_resend(self):
         self.approve_review()
@@ -711,6 +715,8 @@ class RefusalReview(ServerCase):
 
 
 class SameBodyRevision(ServerCase):
+    on_project = "test"
+
     def test_same_body_intentional_revision_still_clears_approval(self):
         ident = self.draft_row["id"]
         signature = self.signer.sign(aq.approval_payload(self.project, ident))

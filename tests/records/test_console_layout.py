@@ -2,8 +2,9 @@
 import threading
 from html.parser import HTMLParser
 
-from campaign_tool.records import admin_panel as ap, console_layout as layout
+from campaign_tool.records import console_layout as layout
 from campaign_tool.records.outcomes.reading import BANNER
+from tests.records.export_console import serve_export
 from tests.records.test_admin_panel import Base, Http, RUN, AS_OF, tree_state
 
 # Pages already in the approved task shell (AGE-3184): grouped System menu, icon tabs. Each redesign adds its path.
@@ -61,11 +62,12 @@ class LayoutTests(Base):
 
     def test_every_page_and_nav_destination_is_read_only(self):
         # Missing/stale optional inputs must still render the shared shell.
+        self.outputs.mkdir(parents=True)
         for populated in (False, True):
             if populated:
                 self.full()
-            server = ap.build_server(self.project, RUN, actor='operator-1', as_of=AS_OF,
-                                     system=False, run_report_path=self.project / 'report.json')
+            server = serve_export(self.project, RUN, actor='operator-1', as_of=AS_OF,
+                                  system=False, run_report_path=self.project / 'report.json')
             thread = threading.Thread(target=server.serve_forever,
                                       kwargs={'poll_interval': 0.01}, daemon=True)
             thread.start()

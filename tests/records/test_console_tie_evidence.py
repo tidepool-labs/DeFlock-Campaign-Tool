@@ -52,8 +52,8 @@ class Live(unittest.TestCase):
             con.commit()
         expected = {r["decision_id"]: r for r in link_evidence.load(self.project)["messages"]}[ident]
         self.assertEqual((expected["verdict"], expected["sender_kind"]), ("SEVERAL", "agency_portal"))
-        before = self.tree()
         _server, http = self.server()
+        before = self.tree()  # after the export: SQLite leaves two files beside a ledger it reads
         for path in ("/review?id=" + ident, "/review?id=%s&choice=req-a" % ident):
             page = http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})[2]
             shown = section(page)
@@ -70,8 +70,8 @@ class Live(unittest.TestCase):
 
     def test_unreadable_evidence_says_unavailable_and_the_choice_still_works(self):
         ident = self.tie()
-        _server, http = self.server()
         with mock.patch.object(link_evidence, "load", side_effect=ValueError("link_evidence_ledger_busy")):
+            _server, http = self.server()
             code, _headers, page = http.send("GET", "/review?id=" + ident, headers={"Content-Length": None, "Content-Type": None})
         self.assertEqual(code, 200)
         self.assertIn("We cannot show what we know about this message yet", section(page))

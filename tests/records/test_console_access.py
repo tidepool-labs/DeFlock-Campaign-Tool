@@ -11,6 +11,7 @@ from unittest import mock
 from urllib.parse import urlencode
 
 from campaign_tool.records import admin_panel as ap
+from tests.records.export_console import serve_export
 from tests.records.test_admin_panel import ServerCase, RUN, journal
 
 PUBLIC = "https://admin.example.test"
@@ -70,6 +71,8 @@ def signed_fixture(directory):
 
 
 class AccessTests(ServerCase):
+    on_project = ("test_good_and", "test_each", "test_identity", "test_gate")
+
     def setUp(self):
         super().setUp()
         tmp = tempfile.TemporaryDirectory()
@@ -167,7 +170,7 @@ class StartupTests(ServerCase):
             build.assert_not_called()
             with mock.patch.object(ap.http.server, "HTTPServer") as listener:
                 with self.assertRaises(ap.PanelError) as caught:
-                    ap.build_server(self.project, RUN, actor="op", public_origin=PUBLIC, access_config=config)
+                    serve_export(self.project, RUN, actor="op", public_origin=PUBLIC, access_config=config)
                 self.assertEqual(caught.exception.code, "access_keys_required")
                 listener.assert_not_called()
 
@@ -208,6 +211,6 @@ class StartupTests(ServerCase):
         self.assertEqual(self.run_main("http://x.example.test", good)[:2], (2, "public_origin_invalid\n"))
         with mock.patch.object(ap.http.server, "HTTPServer") as listener:
             with self.assertRaises(ap.PanelError) as caught:
-                ap.build_server(self.project, RUN, actor="op", public_origin=PUBLIC)
+                serve_export(self.project, RUN, actor="op", public_origin=PUBLIC)
             self.assertEqual(caught.exception.code, "access_config_required")
             listener.assert_not_called()

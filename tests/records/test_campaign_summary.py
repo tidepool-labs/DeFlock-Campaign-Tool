@@ -1,6 +1,5 @@
 """FLK-CMP-5: the export-time count projection and the counts-only reader (synthetic fictional data only)."""
 import hashlib
-import io
 import json
 import os
 import shutil
@@ -13,6 +12,7 @@ from unittest import mock
 
 from campaign_tool.records import campaign_summary as cs, console_export as ce, console_home as home
 from campaign_tool.records import console_snapshot as snap, public_updates as pu
+from tests.records.export_console import install_export
 from tests.records.test_console_board import RUN
 from tests.records.test_console_home import NOW, fixture
 
@@ -50,14 +50,10 @@ def real_export(base, now=NOW):
     pu.init(str(live))  # a readable (OFF) switch: otherwise the public source is honestly unavailable in the export
     dest = Path(base) / "dest"
     dest.mkdir(mode=0o700)
-    with mock.patch.object(ce.time, "time", return_value=now.timestamp()):
-        ce.build(str(live), RUN, str(dest))
     out = Path(base) / "export-root"
     out.mkdir(mode=0o700)
-    buffer = io.BytesIO()
-    ce.write_tar(str(dest), buffer)
-    buffer.seek(0)
-    ce.install(str(out), buffer)
+    with mock.patch.object(ce.time, "time", return_value=now.timestamp()):
+        install_export(live, RUN, dest, out)
     return out, snap.Pinner(str(out)).pin()
 
 

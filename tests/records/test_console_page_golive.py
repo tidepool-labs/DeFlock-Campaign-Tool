@@ -4,14 +4,17 @@ from pathlib import Path
 from unittest import mock
 from xml.etree import ElementTree
 
-from campaign_tool.records import admin_panel, console_page_golive, console_runs_model
+from campaign_tool.records import console_page_golive, console_runs_model
 from campaign_tool.records import golive_catalog, golive_evidence, golive_ledger, golive_stages
+from tests.records.export_console import console_for
 from tests.records.test_admin_panel import AS_OF, RUN, Base, Http
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_golive_ledger import LATER, NOW, STAMP, record, report, set_stage
 
 
 class GoLivePageTests(Base):
+    on_project = "test_c3"
+
     def setUp(self):
         super().setUp()
         self.target = Path(self.tmp.name).resolve() / "synthetic-target"
@@ -19,14 +22,15 @@ class GoLivePageTests(Base):
         self.evidence = self.target / "golive-evidence"
         self.reports.mkdir(parents=True)
         self.evidence.mkdir()
+        self.outputs.mkdir(parents=True)
         self.http = self.start(self.target / "run-report.json")
         clock = mock.patch.object(console_page_golive, "datetime", now=mock.Mock(return_value=NOW))
         clock.start()
         self.addCleanup(clock.stop)
 
     def start(self, report_path):
-        server = admin_panel.build_server(self.project, RUN, actor="operator", as_of=AS_OF, system=False,
-                                          run_report_path=report_path)
+        server = console_for(self)(self.project, RUN, actor="operator", as_of=AS_OF, system=False,
+                                   run_report_path=report_path)
         self.addCleanup(server.server_close)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()

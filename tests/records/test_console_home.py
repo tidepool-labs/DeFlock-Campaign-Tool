@@ -1317,6 +1317,8 @@ class Waiting(unittest.TestCase):
 
 
 class Routes(panel.ServerCase):
+    on_project = "test"
+
     def test_home_dashboard_and_reject_return(self):
         get = lambda path: self.http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})
         status, _, page = get("/")

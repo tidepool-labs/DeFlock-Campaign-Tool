@@ -1,6 +1,5 @@
 """GET /timeline: one filtered, paged timeline across agencies, on a synthetic timeline (three invented agencies)."""
 import http.client
-import io
 import json
 import re
 import tempfile
@@ -12,10 +11,10 @@ from html import unescape
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool.records import admin_panel as ap, console_board as cb, console_export, console_layout as layout
+from campaign_tool.records import console_board as cb, console_layout as layout
 from campaign_tool.records.outcomes import timeline as tl
+from tests.records.export_console import console_for, serve_export
 from tests.records.test_console_copy import banned_words
-from tests.records.test_console_export import unlock
 
 RUN = "run_1"
 ALPHA, BETA, GAMMA = "alpha-pd", "beta-sheriff", "tracker:gamma / coroner"
@@ -87,7 +86,8 @@ class Base(unittest.TestCase):
         return get
 
     def live(self):
-        return self.serve(ap.build_server(self.project, RUN, actor="op", system=False))
+        (self.project / "run-outputs" / RUN).mkdir(parents=True, exist_ok=True)
+        return self.serve(console_for(self)(self.project, RUN, actor="op", system=False))
 
     def rows(self, get, path, status=200):
         code, body = get(path)
@@ -96,6 +96,8 @@ class Base(unittest.TestCase):
 
 
 class TimelinePage(Base):
+    on_project = "test_timeline_preserves"  # compares the project with its export
+
     def test_timeline_combines_agencies_filters_then_pages(self):
         # Contract: one newest-first list over all agencies; each filter narrows it; unknown input is 400; the
         # filter applies before paging at 25 (PAGE_SIZE). Fails if filters run after paging, or a UTC day shifts a Pacific one.
@@ -406,18 +408,7 @@ class TimelinePage(Base):
         for raw in ("<script>", "<img", "<i>Alpha", "<b>"):
             self.assertNotIn(raw, live_body)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; &quot;q&quot; &amp; &lt;img src=x onerror=1&gt;", live_body)
-        root = Path(self.tmp.name) / "root"
-        root.mkdir(mode=0o700)
-        self.addCleanup(unlock, root)
-        dest = Path(self.tmp.name) / "dest"
-        dest.mkdir(mode=0o700)
-        console_export.build(str(self.project), RUN, str(dest))
-        buf = io.BytesIO()
-        console_export.write_tar(str(dest), buf)
-        buf.seek(0)
-        console_export.install(str(root), buf)
-        export_rows, export_body = self.rows(self.serve(ap.build_server(export_root=str(root), run_id="auto", actor="op", system=False)),
-                                             "/timeline")
+        export_rows, export_body = self.rows(self.serve(serve_export(self.project, RUN, actor="op", system=False)), "/timeline")
         self.assertEqual(export_rows, live_rows)
         self.assertEqual(len(live_rows), 3)
         self.assertIn("export ", export_body)

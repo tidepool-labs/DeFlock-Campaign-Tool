@@ -130,6 +130,8 @@ class CopyImportTests(Base):
 
 
 class CopyReviewTests(ServerCase):
+    on_project = "test"
+
     def draft(self, n=1, body=None):
         doc = document_copy(0)
         path = self.project.parent / "copy.json"

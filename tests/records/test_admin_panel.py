@@ -22,6 +22,7 @@ from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import mail_drafts as md
 from campaign_tool.records.ledger import store
 from tests.approval_signing import Signer
+from tests.records.export_console import console_for, serve_export
 from tests.records.test_console_copy import visible_text
 
 REPO = Path(__file__).resolve().parents[2]
@@ -347,8 +348,8 @@ class ServerCase(Base):
         self.server = self.start()
 
     def start(self, **kw):
-        server = ap.build_server(self.project, RUN, actor="operator-1", as_of=AS_OF, system=False,
-                                 run_report_path=self.project / "report.json", **kw)
+        server = console_for(self)(self.project, RUN, actor="operator-1", as_of=AS_OF, system=False,
+                                   run_report_path=self.project / "report.json", **kw)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
 
@@ -382,6 +383,8 @@ class ServerCase(Base):
 
 
 class LiveFormTests(ServerCase):
+    on_project = ("test_get_page", "test_app", "test_local", "test_other", "test_strict")
+
     def test_get_page_has_token_forms_and_security_headers(self):
         status, headers, body = self.http.send("GET", "/dashboard?action=approve&id=x", headers={"Content-Length": None,
                                                                                    "Content-Type": None})
@@ -556,6 +559,7 @@ class LiveFormTests(ServerCase):
 
 
 class NextStepsPageTests(ServerCase):
+    on_project = ("test_page_has", "test_approve", "test_refusals")
     KINDS = (("next-social-post", "social"), ("next-site-update", "site"), ("next-followup-probe", "followup"))
 
     def setUp(self):
@@ -751,6 +755,7 @@ class NextStepsPageTests(ServerCase):
 
 class MailboxPanelTests(ServerCase):
     """The Mailbox cell and the optional post-approve placement hook (fake IMAP, nothing is sent)."""
+    on_project = "test"
 
     def setUp(self):
         super().setUp()
@@ -947,19 +952,20 @@ class StaticAndCliTests(Base):
             self.assertFalse(out.exists())
 
     def test_build_server_is_loopback_only(self):
+        self.outputs.mkdir(parents=True)
         for kw in ({"port": -1}, {"port": 70000}, {"port": "80"}, {"actor": " "}, {"actor": "a\nb"}):
             args = {"actor": "me", "port": 0, **kw}
             with self.assertRaises(ap.PanelError):
-                ap.build_server(self.project, RUN, **args)
-        server = ap.build_server(self.project, RUN, actor="me")
+                serve_export(self.project, RUN, **args)
+        server = serve_export(self.project, RUN, actor="me")
         self.addCleanup(server.server_close)
         self.assertEqual(server.server_address[0], "127.0.0.1")
         with self.assertRaises(TypeError):
-            ap.build_server(self.project, RUN, actor="me", host="0.0.0.0")
+            serve_export(self.project, RUN, actor="me", host="0.0.0.0")
         with mock.patch.object(ap.http.server, "HTTPServer") as bind:
             for value in (0, 169, 2.5, "13", True):
                 with self.assertRaisesRegex(ap.PanelError, "stale_hours_invalid"):
-                    ap.build_server(self.project, RUN, actor="me", stale_hours=value)
+                    serve_export(self.project, RUN, actor="me", stale_hours=value)
             bind.assert_not_called()
 
 

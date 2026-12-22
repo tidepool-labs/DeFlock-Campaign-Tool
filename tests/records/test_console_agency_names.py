@@ -14,9 +14,10 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from campaign_tool.records import admin_panel as ap, console_page_facts as facts
+from campaign_tool.records import console_page_facts as facts
 from tests.records import test_console_board as tcb, test_console_comparison as tcc, test_console_documents as tcd
 from tests.records import test_console_facts as tcf
+from tests.records.export_console import console_for, serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_runs import fetch
 from tests.records.test_console_snapshot import RUN, Panel
@@ -60,7 +61,7 @@ class Documents(unittest.TestCase):
         self.sheets = self.project / "run-outputs" / tcd.RUN / "agency-factsheets.json"
 
     def get(self, path):
-        server = ap.build_server(self.project, tcd.RUN, actor="op", system=False)
+        server = serve_export(self.project, tcd.RUN, actor="op", system=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             with closing(http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)) as conn:
@@ -193,6 +194,8 @@ class RequestListNames(unittest.TestCase):
 
 
 class Comparison(Panel):
+    on_project = "test_each"  # compares the project with its export
+
     def put(self, name, data):
         path = self.live / "run-outputs" / RUN / name
         path.unlink(missing_ok=True)
@@ -200,7 +203,7 @@ class Comparison(Panel):
 
     def live_get(self, path):
         if not hasattr(self, "live_server"):
-            self.live_server = ap.build_server(str(self.live), RUN, actor="operator", system=False)
+            self.live_server = console_for(self)(str(self.live), RUN, actor="operator", system=False)
             thread = threading.Thread(target=self.live_server.serve_forever, daemon=True)
             thread.start()
             self.addCleanup(lambda: (self.live_server.shutdown(), self.live_server.server_close(), thread.join()))

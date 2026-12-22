@@ -10,6 +10,8 @@ FIELD = 'name="expected_revision"'
 
 
 class EditConflictTests(ServerCase):
+    on_project = ("test_both", "test_an_unsynced", "test_edit", "test_old", "test_revis", "test_two")
+
     def save(self, revision, body, ident=None, review=True, **extra):
         fields = {"csrf_token": self.tok, "id": ident or self.draft_row["id"], "body": body,
                   "expected_revision": revision, **extra}
@@ -215,6 +217,8 @@ class EditConflictTests(ServerCase):
 
 
 class ApprovalConflictTests(ServerCase):
+    on_project = "test"
+
     save = EditConflictTests.save
     review = EditConflictTests.review
     def approve_visible(self, revision, body, signature):

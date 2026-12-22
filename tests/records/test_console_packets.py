@@ -8,14 +8,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from campaign_tool.records import admin_panel as ap, console_packets, public_packets as pp
+from campaign_tool.records import console_journal, console_packets, public_packets as pp
 from tests.records import test_console_manual_events as http_fixture
 from tests.records import test_console_snapshot as snapshot_fixture
+from tests.records.export_console import console_for
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_public_packets import Base, doc
 
 
 class Packets(Base):
+    on_project = ('test_page_approval', 'test_refused', 'test_reject', 'test_guards')
     request = http_fixture.ManualEvents.request
     close_server = http_fixture.ManualEvents.close_server
 
@@ -24,7 +26,8 @@ class Packets(Base):
         self.now = time.time()
         self.ident = pp.propose(self.project, doc(agency_key='alpha-pd'), now=self.now)['id']
         self.journal = Path(self.project) / pp.JOURNAL
-        self.server = ap.build_server(self.project, 'run_1', actor='Operator (one)', system=False)
+        (Path(self.project) / 'run-outputs' / 'run_1').mkdir(parents=True)
+        self.server = console_for(self)(self.project, 'run_1', actor='Operator (one)', system=False)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.addCleanup(self.close_server)
@@ -62,7 +65,7 @@ class Packets(Base):
         # A generic 503 hides why the queue is unavailable. A late payload
         # failure must also discard earlier rows, payloads and decision forms.
         later = pp.propose(self.project, doc(source='doc-2', title='Second policy'), now=self.now)['id']
-        source = self.server.options['source']
+        source = console_journal.JournalSource
         exact_payload = pp.payload(self.project, self.ident)
         project = Path(self.project)
 
