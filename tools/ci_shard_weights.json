@@ -1470,7 +1470,7 @@
   "tests.test_registry_records": 1,
   "tests.test_registry_staging": 1,
   "tests.test_registry_status_confinement": 1,
-  "tests.test_release": 66,
+  "tests.test_release": 57,
   "tests.test_requests_guide": 9,
   "tests.test_resolve_alerts": 1,
   "tests.test_review_guide_doc": 5,

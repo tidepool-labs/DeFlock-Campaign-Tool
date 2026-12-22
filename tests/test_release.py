@@ -526,6 +526,14 @@ class Kept(Case):
         self.says('LOCK_MISSING:writer lease')
         self.assertEqual((lease.exists(), self.entries(), self.whole()), (False, [], 'old'))
 
+    def test_a_later_busy_lock_still_wakes_the_arrival_that_lost_the_lease(self):
+        arrival.mark_pending(self.w.runtime)
+        with (self.w.runtime / 'decisions/decisions.lock').open('rb') as held:
+            fcntl.flock(held, fcntl.LOCK_SH)
+            self.assertEqual(self.run_tool('go', ID['plain']), 75)
+        self.says('BUSY:decisions lock')
+        self.assertEqual((self.w.state()['wakes'], self.whole()), (1, 'old'))
+
     def test_each_partial_replace_recovers_exact_bytes_and_modes_with_lease_held(self):
         digest = self.plan('files')['digest']
         steps = [Path(n).name for n in COMMITS['files'][1]] + ['engine-current', 'current']
@@ -662,8 +670,8 @@ class Kept(Case):
 
 
 class Kills(Case):
-    """kill -9 before every durable step; then nothing new, a journal line, an export or only a start mark; then `undo`."""
-    EVENTS = (None, 'journal', 'export', 'start mark')
+    """kill -9 before every durable step; then nothing new or a start mark; then `undo`. The other new history: test_late_undo_*."""
+    EVENTS = (None, 'start mark')
     FLUSH = False                                           # what a killed process wrote stays without it: a third of the time
 
     def series(self, prepare, args, **state):
@@ -724,6 +732,7 @@ class Kills(Case):
                     self.run_tool('undo')
                 self.assertEqual((self.whole(), self.run_tool('plan', ID['plain'])), ('unit' if what else 'old', 0), (what, n))
         COUNTS['recovery'] = total
+        self.assertEqual(total, 11)                             # 7, and 4 with new history
 
     def test_signals_restore_by_themselves(self):
         for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):

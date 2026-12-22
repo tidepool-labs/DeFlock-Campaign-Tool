@@ -277,6 +277,8 @@ def quiet_locks(h):
         except Stop as exc:
             for fd in reversed(held):
                 os.close(fd)
+            if held:                                        # the lease was ours for a moment
+                wake(h)
             if exc.exit != 75 or time.monotonic() >= end:
                 raise
             if exc.code != said:

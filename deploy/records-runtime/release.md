@@ -25,7 +25,7 @@ python3 -I -B $T undo                             # the last switch, until a run
 | 3 | review needed | `go` with `--approved` |
 | 4 | not where you asked, but in one whole, verified state, which the output names | read the cause |
 | 5 | not verified | clear what the output names, then `undo` |
-| 75 | still busy after 20 minutes, nothing changed | run again later |
+| 75 | still busy after 20 minutes, or busy again at the last look; nothing changed | run again later |
 
 * What a failed command said is in `host/last-error.txt`. It can hold private values; do not copy it into a ticket.
 * `RUN_UNDO_FIRST`: a switch was cut off. `undo` ends it in one whole state. If a run already used the new engine, `undo` keeps that engine and names the older commit.
