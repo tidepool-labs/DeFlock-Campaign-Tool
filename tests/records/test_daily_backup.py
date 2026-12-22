@@ -743,12 +743,22 @@ class DailyBackup(unittest.TestCase):
         self.assertFalse((self.log.parent / daily.OUTSIDE).exists())
         (good / "payload/f0000").write_bytes(raw)
         row = self.call(import_backup_v2.main, "--into", self.into, "--set", good, "--floor", 1)
-        self.assertEqual((row["code"], row["gaps"]), ("BACKUP_IMPORTED", 1))  # its ledger names an original it never held
+        self.assertEqual((row["code"], row["gaps"]), ("BACKUP_GAPS", 1))  # its ledger names an original it never held
         self.assertEqual(self.verify(row), "VERIFY_GAPS")
+        self.assertEqual(bring(self.old_set("set-20261208T061000123456Z", (), {daily.LEDGER: b"no database"})), "BACKUP_GAPS")
         (good / "manifest.json").write_bytes(b"{}")
         self.assertEqual(bring(good), "BACKUP_FAILED:list_changed")
         good.rename(self.into / "set-20261210T061000123456Z")
         self.assertEqual(bring(self.into / "set-20261210T061000123456Z"), "BACKUP_FAILED:digest_not_trusted")
+
+    def test_an_old_set_inside_its_project_is_refused_before_anything_is_written(self):
+        self.into = self.project / "backup"
+        old = self.old_set("set-20261209T061000123456Z", (), {"approvals/queue.jsonl": b"{}\n"})
+        self.write("backup/stage/not-ours", b"x")
+        tree = lambda: {str(p): p.is_file() and p.read_bytes() for p in self.project.rglob("*")}  # noqa: E731
+        before = tree()
+        row = self.call(import_backup_v2.main, "--into", self.into, "--set", old, "--floor", 1)
+        self.assertEqual((row["code"], tree()), ("BACKUP_FAILED:folders_overlap", before))
 
 
 if __name__ == "__main__":

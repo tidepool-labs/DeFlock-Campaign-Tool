@@ -4,7 +4,8 @@
   import_backup_v2.py --into DIR --set DIR/set-<utc> --floor BYTES
 
 The old folder is only read. Its manifest must have the digest in DIR/backup-digests.jsonl, every file the hash in the
-manifest. Appends one row BACKUP_IMPORTED. Writes DIR-alerts/outside.txt, the legacy folders, only when there is none.
+manifest. Appends one row: BACKUP_IMPORTED, or BACKUP_GAPS when the old set was not whole. Writes DIR-alerts/outside.txt,
+the legacy folders, only when there is none.
 """
 import argparse
 import hashlib
@@ -21,11 +22,14 @@ from campaign_tool.records.recovery.records_profile import PIPELINE  # noqa: E40
 RECORDS = {"outbox", "mail-history", "agency-asks", "agency-events", "followup-coverage"}
 
 
-def bring(old, into, floor, state):
+def listed(old, into):
     raw = (old / "manifest.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != daily.trusted_digest(into / daily.DIGESTS, str(old)):
         raise daily.BackupError("list_changed")
-    manifest = json.loads(raw)
+    return json.loads(raw)
+
+
+def bring(old, into, floor, manifest, state):
     project, store, files = manifest["roots"][0], daily.Store(into, floor), {}
     for row in manifest["files"]:
         if not store.path(row["sha256"]).exists():
@@ -45,7 +49,8 @@ def bring(old, into, floor, state):
     name = old.name + ".json"
     trusted = store.commit(name, project=project, at=old.name[4:], outside=outside, gaps=gaps, files=files, new_kinds=[],
                            skipped={key: (why, 1) for key, why in left.items()})
-    return {**daily.row_of(store, name, trusted), "code": "BACKUP_IMPORTED"}
+    row = daily.row_of(store, name, trusted)
+    return {**row, "code": "BACKUP_IMPORTED"} if row["code"] == "BACKUP_OK" else row
 
 
 def main(argv=None):
@@ -54,7 +59,13 @@ def main(argv=None):
         parser.add_argument(name, required=True, type=kind)
     args = parser.parse_args(argv)
     into, old = Path(os.path.abspath(args.into)), Path(os.path.abspath(args.set))
-    return int(daily.logged(into, lambda state: bring(old, into, args.floor, state))["code"] != "BACKUP_IMPORTED")
+    try:
+        manifest = listed(old, into)
+    except (daily.BackupError, OSError) as error:  # no row in the log, which could lie in the project
+        print(json.dumps({"code": "BACKUP_FAILED:" + daily.code_of(error)}))
+        return 1
+    row = daily.logged(into, lambda state: bring(old, into, args.floor, manifest, state), manifest["roots"][0])
+    return int(row["code"] != "BACKUP_IMPORTED")
 
 
 if __name__ == "__main__":
