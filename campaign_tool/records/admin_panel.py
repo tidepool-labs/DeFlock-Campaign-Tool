@@ -765,7 +765,7 @@ def _step_card(d, number, approved_word, token):
         esc("%s: %s" % (who, state.rstrip(".").lower())), card)
 
 
-def _mailbox_cell(model, d):
+def _mailbox_cell(model, d, logged=False):
     """Mailbox state of one draft from the placement journal. Nothing here sends or contacts a server."""
     mb = model.get("mail_drafts")
     if mb is None:
@@ -782,7 +782,7 @@ def _mailbox_cell(model, d):
             return ""
         lines = ["Earlier revision %s is in Drafts; the edited text is not placed until it is approved."
                  % esc(max(r["revision"] for r in earlier))] if earlier else []
-        lines += sent_lines or ["Draft only. Nothing has been sent."]
+        lines += sent_lines or ([] if logged else ["Draft only. Nothing has been sent."])
         return "<dt>Mailbox</dt><dd>%s</dd>" % "<br>".join(lines)
     lines = []
     if now is None:
@@ -802,7 +802,7 @@ def _mailbox_cell(model, d):
     for r in sorted(mine.values(), key=lambda r: r["revision"]):
         if r["state"] == "superseded":
             lines.append("Revision %s superseded by revision %s" % (esc(r["revision"]), esc(r.get("superseded_by"))))
-    lines += sent_lines or ["Draft only. Nothing has been sent."]
+    lines += sent_lines or ([] if logged else ["Draft only. Nothing has been sent."])
     return "<dt>Mailbox</dt><dd>%s</dd>" % "<br>".join(lines)
 
 
@@ -850,7 +850,8 @@ def _drafts_section(model, token):
             out.append("<dt>Approved by</dt><dd>%s</dd>" % esc(d["approved_by"]))
         from . import mail_preview
         out.append("</dl>" + mail_preview.context_html(d.get("review_context")) + "<dl>")
-        out.append(_mailbox_cell(model, d))
+        sends = model["sends"]  # a log that names any version of the letter, or that we cannot read: never say nothing was sent
+        out.append(_mailbox_cell(model, d, sends["state"] != "ok" or any(r["queue_id"] == d["id"] for r in sends["rows"])))
         out.append(_send_cell(model, d))
         out.append("<dt>Text</dt><dd><pre>%s</pre></dd></dl>" % esc(d["body"]))
         if live and d["status"] == "pending":

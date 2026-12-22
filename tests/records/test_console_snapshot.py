@@ -671,8 +671,8 @@ class SentLetters(Panel):
         aq.approve(self.live, self.ident, {"kind": "ssh", "signature": self.signer.sign(aq.approval_payload(self.live, self.ident))})
         self.revision = next(r["revision"] for r in aq.load_queue(self.live) if r["id"] == self.ident)
 
-    def log(self, *states):
-        return "".join(json.dumps({"schema": mail_send.SCHEMA, "queue_id": self.ident, "revision": self.revision, "state": state,
+    def log(self, *states, version=0):
+        return "".join(json.dumps({"schema": mail_send.SCHEMA, "queue_id": self.ident, "revision": self.revision + version, "state": state,
                                    "code": "kill_switch" if state == "refused" else None,
                                    "at": "2026-11-10T15:00:00Z"}) + "\n" for state in states).encode()
 
@@ -705,6 +705,7 @@ class SentLetters(Panel):
                 ("attempt", self.log("attempt"), [unresolved], self.WARNING, console_review.UNRESOLVED),
                 ("unknown", self.log("attempt", "unknown"), [unresolved], self.WARNING, console_review.UNRESOLVED),
                 ("refused", self.log("refused"), [plain], self.PLAIN, "Send refused: kill_switch"),
+                ("other-version", self.log("sent", version=1), [plain], self.PLAIN, None),
                 ("no-log", None, [plain], self.PLAIN, None)):
             self.send_journal().unlink(missing_ok=True)
             if data is not None:
@@ -720,6 +721,7 @@ class SentLetters(Panel):
                     self.assertEqual(console_home.UNCLEAR_SEND in home, sentence == self.WARNING)
                     self.assertEqual("<dt>Send</dt><dd>%s" % dashboard in old, dashboard is not None)
                     self.assertEqual("<dt>Send</dt>" in old, dashboard is not None)
+                    self.assertEqual(old.count("Nothing has been sent."), 1 + (data is None))  # 1: the project's other letter
 
     def test_a_log_that_cannot_be_read_lists_nothing_to_send_and_says_so(self):
         sent = self.log("sent")
@@ -736,6 +738,7 @@ class SentLetters(Panel):
                     self.assertRegex(calendar, "We could not load the [^.]*sent emails")
                     self.assertIn("the record of sent letters: unavailable. " + console_layout.reason(code), home)
                     self.assertIn("Record of sent letters unavailable: " + code, old)
+                    self.assertNotIn("Nothing has been sent.", old)
                     for text in (self.PLAIN, self.WARNING):
                         self.assertNotIn(text, calendar + home)
 

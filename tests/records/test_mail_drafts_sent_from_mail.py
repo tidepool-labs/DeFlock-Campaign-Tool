@@ -96,6 +96,7 @@ class SentFromMail(unittest.TestCase):
         cell = admin_panel._mailbox_cell(unsent, edited)
         self.assertIn("Earlier revision 2 is in Drafts", cell)
         self.assertIn("Nothing has been sent", cell)
+        self.assertEqual(admin_panel._mailbox_cell(unsent, edited, logged=True), cell.replace("<br>Draft only. Nothing has been sent.", ""))
 
     def test_sent_copy_matching_two_drafts_marks_neither(self):
         other = "<rec-fedcba9876543210fedcba9876543210@campaign.example>"
