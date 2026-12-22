@@ -188,7 +188,7 @@ def _apply_ocr_correct(project, entry):
             and value["corrected_sha256"] == hashlib.sha256(value["corrected_text"].encode()).hexdigest()):
         raise ValueError("ocr_entry_invalid")
     corrector, _, scope = actor[len("model:"):].rpartition("/")
-    if (sha, page) not in ocr_review.MODEL_CHECK_SCOPES.get(scope, frozenset()):
+    if (sha, page) not in ocr_review.correction_pages(scope):
         raise ValueError("ocr_model_unauthorized")
     reviews = Path(project) / "ocr-review-v1" / "reviews.jsonl"
     try:
