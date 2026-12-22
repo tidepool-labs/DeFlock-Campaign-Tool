@@ -741,9 +741,9 @@ def render_home(model, token):
     calendar = model["calendar"]
     week = calendar.get("rows", [])
     known = calendar["state"] == "ok" and "timeline" not in missing  # the calendar is built from the timeline
-    week_count = str(len(week)) if known else "unknown"
     no_clock = calendar.get("no_clock", 0) if known else 0
     left_out = "We do not know the %s here" % ", ".join(calendar["missing"]) if known and calendar.get("missing") else ""
+    week_count = str(len(week)) if known and (week or not left_out) else "unknown"  # an empty week with a gap is no all-clear
     waiting = model["waiting"]
     overdue = (sum(bool(r["overdue"]) for r in waiting["rows"])
                if waiting["state"] == "ok" and "received" not in missing else None)
@@ -895,8 +895,6 @@ def render_home(model, token):
             out.append('<li><a href="/calendar?month=%s">%s</a></li>' % (
                 entry["date"].strftime("%Y-%m"), esc(_week_line(entry, numbers))))
         out.append('</ul>')
-    if left_out:
-        out.append('<p>%s, so this list may be short.</p>' % esc(left_out))
     out.append('</section>')
     out.append(waiting_html)
     out.append(render_progress(model, today))

@@ -20,7 +20,7 @@ from tests.records.test_console_snapshot import Panel, RUN2
 
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
 SECTION = re.compile(r'<section id="system">.*?</section>\n', re.S)
-HOME_REST_SHA256 = "89933b5cf8bca358a5df50b3b5c388ce9818c96adacbe5869179f8c9d80ef9be"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply"; Next steps say "Review the draft: Ask for missing records." not the followup-missing-records code; "since Oct 6" not "Oct 06"; waiting rows drop "Sent date not known" and say "Reminder status not known" once; the legal note is said once, under Agencies past due, not in Next 7 days, Waiting on agencies or Where each agency stands; Where each agency stands leaves out a step Next steps already says; Latest from each agency links each office's name, no "Full timeline" per line; Latest from each agency and Where each agency stands lines are class="named", nothing else)
+HOME_REST_SHA256 = "f3a16bd5724fe2dbc2b1675d5686d2e8940f2159b6197ac885ab85eca5a0f764"  # pragma: allowlist secret (synthetic Home detail; AGE-3184 plain words in every More detail section; "Not found in their reply"; Next steps say "Review the draft: Ask for missing records." not the followup-missing-records code; "since Oct 6" not "Oct 06"; waiting rows drop "Sent date not known" and say "Reminder status not known" once; the legal note is said once, under Agencies past due, not in Next 7 days, Waiting on agencies or Where each agency stands; Where each agency stands leaves out a step Next steps already says; Latest from each agency links each office's name, no "Full timeline" per line; Latest from each agency and Where each agency stands lines are class="named", nothing else)
 
 
 def put_received(project):
@@ -1128,7 +1128,7 @@ class Waiting(unittest.TestCase):
             self.assertTrue(line.endswith(ending), (line, ending))
             self.assertNotRegex(line, r'\b0 |unknown')
         model = self.page([self.request('a')])[0]
-        model['calendar'] = dict(model['calendar'], rows=[], no_clock=0)
+        model['calendar'] = dict(model['calendar'], rows=[], no_clock=0, missing=[])
         line = first_line(home.render_home(model, ''))
         self.assertIn(' · nothing due in the next 7 days · ', line)
         self.assertNotRegex(line, r'\b0 ')

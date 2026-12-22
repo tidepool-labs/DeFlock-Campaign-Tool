@@ -340,7 +340,7 @@ class TrueStatuses(CopyReads):
         self.assertIn("A reply arrived. Record it first.", visible_text(self.get("/")))
 
     def test_home_does_not_call_a_week_without_the_reminders_complete(self):
-        """The project knows of a reminder due in the week, the copy cannot. Home says so at the count and at the list."""
+        """The project knows of a reminder due in the week, the copy cannot. Home says so once, at the count."""
         self.make_export()
         now = datetime(2026, 11, 5, 12, tzinfo=timezone.utc)
         copy = console_snapshot.SnapshotSource(console_snapshot.Pinner(str(self.root)).pin())
@@ -355,8 +355,8 @@ class TrueStatuses(CopyReads):
             copied["calendar"]["rows"] = rows
             page = visible_text(console_home.render_home(copied, ""))
             self.assertIn(words + "the 7-day count may be low.", page)
-            self.assertIn(words + "this list may be short.", page)
-            self.assertNotIn("Nothing due in the next 7 days.", page)
+            self.assertEqual(page.count(words), 1)
+            self.assertNotIn("nothing due in the next 7 days", page.lower())  # neither the first line nor the list
 
     def test_settings_does_not_say_whether_the_emergency_stop_is_in_use(self):
         self.make_export()  # the project has both stop files; the copy never holds one
