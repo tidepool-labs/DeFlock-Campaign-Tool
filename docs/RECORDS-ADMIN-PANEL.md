@@ -108,7 +108,7 @@ handling is unchanged: identical imports do not duplicate or reopen rejection;
 changed body/evidence under the same identity refuses for operator resolution.
 
 **Approve copy (draft-copy decision only; nothing is posted, sent or published)**
-records only the copy decision, even when sending is enabled. Both kinds are
+records only the copy decision. Both kinds are
 explicitly non-mail before admission: they cannot be placed or sent, and cannot be
 converted by `public_packets.from_queue` or automatically become `next-site-update`.
 Copy approval never makes an eligible public packet or supplies human/legal/source
@@ -154,7 +154,7 @@ not rewritten/recalled here. Review-copy and next-step revision changes only the
 copy decision; it does not undo prior mail/site use or authorize publication.
 Message ties, rejected rows and packet pages gain no Revise action. Packet key
 recovery stays **cancel → re-propose → new signature**, not queue-style pending
-recovery. Exact-revision placement/send checks remain unchanged.
+recovery. Exact-revision placement checks remain unchanged.
 
 ## Proposed-only promotion of approved review copy (CONDRAFT-06)
 
@@ -267,7 +267,7 @@ plain text; no document-supplied link is clickable. The panel reads no raw `.eml
 
 Use **Edit** to remove draft banners, `# Draft (` headings, `[EDIT ME]` placeholders,
 reviewer notes, `BEFORE SENDING` instructions and template footers before approving.
-Placement and sending refuse remaining residue with `body_has_draft_residue`;
+Placement refuses remaining residue with `body_has_draft_residue`;
 approval alone does not make a working draft ready to send.
 
 - **Approve** follows the approval queue: the form shows the exact `approval_payload` bytes; sign them elsewhere
