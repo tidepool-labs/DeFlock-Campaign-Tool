@@ -10,7 +10,7 @@ from unittest import mock
 
 from campaign_tool.records import e2e_proof, native_extract, run as records_run
 from tests.records.test_e2e_proof import HAVE_PARSERS, pdf_email, png_scan
-from tests.records.test_run_slice import synthetic_email
+from tests.records.mail_fixture import synthetic_email
 
 SENTINEL = "SENTINEL-private-subject-and-filename"
 # Stand-in OCR tool map (absolute paths, never executed): the test must not depend on tesseract/poppler being installed.

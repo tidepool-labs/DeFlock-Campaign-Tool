@@ -62,14 +62,14 @@ class PublicationFixture(unittest.TestCase):
 
 
 class AuthorityRegressionTests(PublicationFixture):
-    def test_reopen_cannot_interleave_after_authority_check(self):
+    def test_no_authority_change_can_interleave_after_the_check(self):
         self.approve()
         original = publish._privacy_current
         attempts = []
         def interleave(con, root, proposal):
             result = original(con, root, proposal)
             try:
-                # Deterministic authority-clear interleave uses reopen's root-lock contract.
+                # Every writer of approvals takes the root lock first.
                 with root_lock(root.path), store.ledger(root.ledger) as other:
                     other.execute("UPDATE proposals SET owner_approval='none',approved_content_sha256=NULL WHERE id=?", (proposal["id"],))
                     other.commit()
@@ -205,8 +205,7 @@ class AuthorityRegressionTests(PublicationFixture):
         self.approve()
         self.stage()
         with root_lock(self.root.path):
-            for operation in (self.approve, self.stage, self.rollback,
-                              lambda: publish.reopen(self.root.path, self.proposal, reason="synthetic")):
+            for operation in (self.approve, self.stage, self.rollback):
                 with self.subTest(operation=operation), self.assertRaisesRegex(RunError, "root_locked"):
                     operation()
 

@@ -21,7 +21,7 @@ from campaign_tool.records import e2e_proof, native_extract, run as records_run
 from campaign_tool.records.mail_adoption import DISABLE_MARKER
 from tests.records.test_e2e_proof import FIXTURE, HAVE_PARSERS, pdf_email, png_scan, text_pdf
 from tests.records.test_e2e_proof_unread import TOOLS
-from tests.records.test_run_slice import synthetic_email
+from tests.records.mail_fixture import synthetic_email
 
 NOW = datetime(2026, 11, 15, 12, 0, 0, tzinfo=timezone.utc)
 SECOND_RUN = "run_20261115T120001Z_00000002"

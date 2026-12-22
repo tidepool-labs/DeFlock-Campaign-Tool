@@ -28,7 +28,7 @@ from campaign_tool.records.ledger import store as ledger_store
 from campaign_tool.records.portal.store import Queue
 from campaign_tool.records.recovery import records_profile as old_rules
 from tests.records.private_fixture import private_fixture_parent
-from tests.records.test_run_slice import synthetic_email
+from tests.records.mail_fixture import synthetic_email
 from tools import import_backup_v2
 
 FLOOR = "1"

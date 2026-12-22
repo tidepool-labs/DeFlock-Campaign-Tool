@@ -41,7 +41,7 @@ import zlib
 
 from campaign_tool.records import native_extract, run_orchestrator, run_report, run_stages
 from campaign_tool.records.run import Pipeline, root_lock
-from tests.records.test_run_slice import synthetic_email
+from tests.records.mail_fixture import synthetic_email
 from tests.runner.helpers import tiny_pdf
 
 REPO = Path(__file__).resolve().parents[2]

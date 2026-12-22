@@ -1,7 +1,7 @@
 """Synthetic saved mail for tests: one message and the export files and receipt that `records adopt-mail` reads.
 
-Imports only what stays when the old mail writer (`records/runner/`) and `export_bridge.py` go, so that a test of kept
-behaviour does not need them just to load. No live mailbox, private record or network.
+Imports nothing of the old mail writer (`records/runner/`), so that a test of kept behaviour does not need it just to
+load. No live mailbox, private record or network.
 """
 from email.message import EmailMessage
 from email.policy import SMTP
@@ -14,6 +14,44 @@ from campaign_tool.records.intake import eml_export, mail_delta
 
 PDFS = {letter: ("%PDF-1.4\nSynthetic document " + letter + "\n%%EOF\n").encode()
         for letter in "ABCDEFGHI"}
+
+
+PLATE, OFFICER, PHONE = "7ABC123", "Deputy Marcus Quill", "805-555-0147"
+POLICY = f"""FICTIONAL TRAINING MATERIAL - NOT A REAL AGENCY POLICY
+
+Automated License Plate Reader Usage and Privacy Policy, version demo-2
+Effective March 1, 2025.
+
+1. Purpose. ALPR data may be used only for authorized purposes: locating stolen
+vehicles and vehicles associated with an active investigation.
+
+2. Authorized users. Access is limited to sworn personnel who have completed
+training, for example {OFFICER}, reachable at {PHONE}.
+
+3. Retention. ALPR detections that are not connected to an investigation are
+retained for 90 days and then purged automatically. Example detection {PLATE}.
+
+4. Sharing. Detections may be shared with other law enforcement agencies in
+California. Out-of-state agencies and federal agencies may request a search
+through the vendor's nationwide network; the requesting agency records the reason.
+
+5. Audit. The system keeps an audit log of each query, including the user,
+date, time and stated purpose. Supervisors review the audit log quarterly.
+"""
+
+
+def synthetic_email(body="Attached is the ALPR usage and privacy policy responsive to your request.\n",
+                    attachment=POLICY.encode(), filename="alpr-policy.txt", message_id="<r42@agency.example.invalid>"):
+    message = EmailMessage()
+    message["From"] = "records@agency.example.invalid"
+    message["To"] = "requests@campaign.example.invalid"
+    message["Subject"] = "Response to records request 2026-0042"
+    message["Date"] = "Tue, 15 Sep 2026 10:00:00 -0700"
+    message["Message-ID"] = message_id
+    message.set_content(body)
+    if attachment is not None:
+        message.add_attachment(attachment, maintype="text", subtype="plain", filename=filename)
+    return message.as_bytes(policy=SMTP)
 
 
 def synthetic_message(body=None, html=None):

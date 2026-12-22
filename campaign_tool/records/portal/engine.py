@@ -13,14 +13,13 @@ import time
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from enum import Enum
 from typing import Protocol
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from .notice import DOCUMENT_LINK
 from .policy import PortalError, url_parts
-from .store import check_hash, digest_bytes, identifier
+from .store import digest_bytes
 
-COLLECTION_REQUEST = "collection-page-v1"
+COLLECTION_REQUEST = "collection-page-v1"  # rows of an older engine; never fetched as documents
 DELIVERY_DRAIN = 100  # ledger deliveries attempted per fetch run at minimum (Queue.deliver's own default)
 
 
@@ -36,21 +35,6 @@ def _checked_clock(clock):
             # Do not persist a clock's exception narrative in item receipts.
             raise ClockError("clock_failure") from None
     return read
-
-
-class PayloadKind(Enum):
-    DOCUMENT = "document"
-    COLLECTION_PAGE = "collection_page"
-
-
-@dataclass(frozen=True)
-class PageBinding:
-    profile_id: str
-    parser_sha256: str
-
-    def __post_init__(self):
-        identifier(self.profile_id)
-        check_hash(self.parser_sha256)
 
 
 class Transport(Protocol):
@@ -135,24 +119,15 @@ def document_download_url(url):
     return url
 
 
-def _download(queue, item, approval, egress, transport, limits, evidence, wall, mono,
-              *, kind=PayloadKind.DOCUMENT, budget=None, approval_loader=None):
-    if type(kind) is not PayloadKind or kind is PayloadKind.COLLECTION_PAGE and item["request_id"] != COLLECTION_REQUEST:
-        raise PortalError("payload_kind_mismatch")
-    url = item["last_url_private"]
-    if kind is PayloadKind.DOCUMENT:
-        url = document_download_url(url)
+def _download(queue, item, approval_loader, egress, transport, limits, evidence, wall, mono, budget):
+    url = document_download_url(item["last_url_private"])
     if hasattr(transport,"for_origin"):
         transport=transport.for_origin(item["host"])
     # fetch_queue already sampled the item start for the shared run budget.
     # Reuse it, rather than spending another injected-clock tick here.
-    deadline = min(budget['item_started'] + limits.timeout, budget['deadline']) if budget else mono() + limits.timeout
+    deadline = min(budget['item_started'] + limits.timeout, budget['deadline'])
     for hop in range(limits.max_redirects + 1):
-        if kind is PayloadKind.COLLECTION_PAGE and re.search(
-                r"/(?:cookiecheck|login|signin|challenge|auth)(?:\.aspx)?(?:/|$)", url_parts(url).path, re.I):
-            raise PortalError("authorization_required")
-        if approval_loader:
-            approval = approval_loader()
+        approval = approval_loader()
         host = approval.authorize(url, item["host"], datetime.fromtimestamp(wall(), timezone.utc))
         entry = {"host":host,"path_sha256":digest_bytes(urlsplit(url).path.encode()),
                  "http_status":None,"content_type":None,"bytes":0}
@@ -162,7 +137,7 @@ def _download(queue, item, approval, egress, transport, limits, evidence, wall, 
         remaining = deadline - mono()
         if remaining <= 0:
             raise PortalError("timeout")
-        permitted = min(limits.max_bytes, budget['remaining']) if budget else limits.max_bytes
+        permitted = min(limits.max_bytes, budget['remaining'])
         if permitted <= 0:
             raise PortalError('total_size_limit')
         bounded = transport.for_budget(permitted) if hasattr(transport,'for_budget') else transport
@@ -200,10 +175,8 @@ def _download(queue, item, approval, egress, transport, limits, evidence, wall, 
                 raise PortalError("transient_http")
             if response.status != 200:
                 raise PortalError("http_failure")
-            if kind is PayloadKind.DOCUMENT and content_type in ("text/html","application/xhtml+xml"):
+            if content_type in ("text/html","application/xhtml+xml"):
                 raise PortalError("login_page")
-            if kind is PayloadKind.COLLECTION_PAGE and content_type not in ("text/html", "application/xhtml+xml"):
-                raise PortalError("unsupported_collection_media")
             encoding = headers.get("content-encoding", "identity").lower()
             if encoding not in ("", "identity"):
                 raise PortalError("encoded_body_unsupported")
@@ -227,12 +200,10 @@ def _download(queue, item, approval, egress, transport, limits, evidence, wall, 
                         if not isinstance(chunk,bytes) or len(chunk)>65536:
                             raise PortalError("transport_chunk_contract")
                         previous = entry['bytes']
-                        admitted = min(len(chunk), limits.max_bytes - previous,
-                                       budget['remaining'] if budget is not None else len(chunk))
+                        admitted = min(len(chunk), limits.max_bytes - previous, budget['remaining'])
                         entry["bytes"] += admitted
-                        if budget is not None:
-                            budget['remaining'] -= admitted
-                            budget['received'] += admitted
+                        budget['remaining'] -= admitted
+                        budget['received'] += admitted
                         if previous + len(chunk)>limits.max_bytes:
                             raise PortalError("size_limit")
                         if admitted < len(chunk):
@@ -241,7 +212,7 @@ def _download(queue, item, approval, egress, transport, limits, evidence, wall, 
                         # PDF (XFA/JavaScript) and ZIP bodies may legitimately contain
                         # markup bytes; only sniff bodies without a binary signature.
                         # Any regex match needs >=5 bytes, so the prefix is decided by then.
-                        if kind is PayloadKind.DOCUMENT and not prefix.startswith((b"%PDF-", b"PK\x03\x04")):
+                        if not prefix.startswith((b"%PDF-", b"PK\x03\x04")):
                             sniff = (sniff_tail+chunk).lower().replace(b"\x00",b"")
                             if re.search(br"<(?:!doctype\s+html|html\b|form\b|input\b|script\b)",sniff):
                                 raise PortalError("login_page")
@@ -258,7 +229,7 @@ def _download(queue, item, approval, egress, transport, limits, evidence, wall, 
                         raise PortalError("signature_mismatch")
                     stream.flush()
                     os.fsync(stream.fileno())
-                if kind is PayloadKind.DOCUMENT and (prefix.startswith(b"PK") or content_type in ("application/zip","application/x-zip-compressed")):
+                if prefix.startswith(b"PK") or content_type in ("application/zip","application/x-zip-compressed"):
                     archive_check(path,limits)
                 if mono()>deadline:
                     raise PortalError("timeout")
@@ -273,17 +244,16 @@ def _download(queue, item, approval, egress, transport, limits, evidence, wall, 
 
 
 def _attempt_item(queue, item, *, approval_loader, egress, transport, limits,
-                  wall, mono, fault, outcome, kind=PayloadKind.DOCUMENT, binding=None, budget=None):
-    """Shared attempt/stream/CAS/version/backoff state machine for both kinds."""
+                  wall, mono, fault, outcome, budget):
+    """One attempt: stream, content-addressed store, version and backoff."""
     evidence=[]
     with queue.db:
         attempt=queue.db.execute("INSERT INTO portal_attempts(item,generation,started,result,evidence_json) VALUES(?,?,?,'running','[]')",(item["id"],item["generation"],wall())).lastrowid
         queue.db.execute("UPDATE portal_items SET state='fetching',tries=tries+1 WHERE id=?",(item["id"],))
     outcome["attempted"] += 1
     try:
-        approval=approval_loader()
-        digest,size=_download(queue,item,approval,egress,transport,limits,evidence,wall,mono,
-                              kind=kind,budget=budget,approval_loader=approval_loader)
+        approval_loader()  # and again before every hop
+        digest,size=_download(queue,item,approval_loader,egress,transport,limits,evidence,wall,mono,budget)
         if fault:
             fault("after_object")
         with queue.db:
@@ -297,12 +267,7 @@ def _attempt_item(queue, item, *, approval_loader, egress, transport, limits,
                     source_path_sha256=digest_bytes(urlsplit(item['last_url_private']).path.encode()),
                     fetched_at=datetime.fromtimestamp(wall(),timezone.utc).isoformat(),
                     mail_message_sha256s=provenance['source_sha256s'])
-                ledger_state = "pending"
-                if kind is PayloadKind.COLLECTION_PAGE:
-                    ledger_state = "collection_page"
-                    provenance.update(payload_kind=kind.value, profile_id=binding.profile_id,
-                                      parser_sha256=binding.parser_sha256)
-                queue.db.execute("INSERT INTO portal_versions(id,item,sha256,byte_count,previous_sha256,attempt,provenance_json,ledger_state) VALUES(?,?,?,?,?,?,?,?)",(receipt_id,item["id"],digest,size,item["current_sha256"],attempt,json.dumps(provenance,sort_keys=True),ledger_state))
+                queue.db.execute("INSERT INTO portal_versions(id,item,sha256,byte_count,previous_sha256,attempt,provenance_json,ledger_state) VALUES(?,?,?,?,?,?,?,?)",(receipt_id,item["id"],digest,size,item["current_sha256"],attempt,json.dumps(provenance,sort_keys=True),"pending"))
             queue.db.execute("UPDATE portal_items SET state='received',reason=NULL,current_sha256=? WHERE id=?",(digest,item["id"]))
             queue.db.execute("UPDATE portal_attempts SET result='received',finished=?,evidence_json=? WHERE id=?",(wall(),json.dumps(evidence),attempt))
         outcome["received"]+=1
@@ -337,67 +302,6 @@ def _attempt_item(queue, item, *, approval_loader, egress, transport, limits,
             'sha256':None,'host':item['host'],'bytes':sum(e['bytes'] for e in evidence),
             'status':'deferred_by_run_cap' if deferred else state,'reason':reason,
             'http_status':next((e['http_status'] for e in reversed(evidence) if e.get('http_status') is not None),None)})
-
-
-def fetch_collection_page(queue, item_id, *, binding, apply=False, approval_loader=None,
-                          egress=None, transport=None, limits=None, wall=time.time,
-                          mono=time.monotonic):
-    """Acquire one explicitly enrolled typed page through the shared engine.
-
-    Page versions stay outside the canonical document outbox. This function does
-    not parse, select a provider, enroll document members or grant network access.
-    """
-    if type(apply) is not bool or type(binding) is not PageBinding:
-        raise PortalError("typed_page_binding_required")
-    check_hash(item_id)
-    if not apply:
-        return {"mode": "inventory_only", "attempted": 0}
-    if approval_loader is None or egress is None or transport is None:
-        raise PortalError("collection_transport_unconfigured")
-    approval_loader()
-    limits = limits or Limits()
-    if limits.max_bytes > 25 * 1024 * 1024 or limits.max_attempts > 3 or limits.max_redirects > 3 or limits.timeout > 25:
-        raise PortalError("collection_limit_exceeded")
-    wall, mono = _checked_clock(wall), _checked_clock(mono)
-    outcome = {"attempted": 0, "received": 0, "blocked": 0, "retry": 0}
-    with queue.lock():
-        item = queue.db.execute("SELECT * FROM portal_items WHERE id=?", (item_id,)).fetchone()
-        if item is None or item["request_id"] != COLLECTION_REQUEST:
-            raise PortalError("payload_kind_mismatch")
-        if item["state"] == "fetching":
-            with queue.db:
-                queue.db.execute("UPDATE portal_attempts SET result='interrupted',finished=? WHERE item=? AND result='running'", (wall(), item_id))
-                queue.db.execute("UPDATE portal_items SET state='retry',reason='interrupted' WHERE id=?", (item_id,))
-            item = queue.db.execute("SELECT * FROM portal_items WHERE id=?", (item_id,)).fetchone()
-        if item["state"] in {"pending", "retry"}:
-            if item["tries"] >= limits.max_attempts:
-                with queue.db:
-                    queue.db.execute("UPDATE portal_items SET state='blocked',reason='retry_exhausted' WHERE id=?", (item_id,))
-            elif item["next_attempt"] <= wall():
-                _attempt_item(queue, item, approval_loader=approval_loader, egress=egress,
-                    transport=transport, limits=limits, wall=wall, mono=mono, fault=None,
-                    outcome=outcome, kind=PayloadKind.COLLECTION_PAGE, binding=binding)
-        item = queue.db.execute("SELECT * FROM portal_items WHERE id=?", (item_id,)).fetchone()
-        outcome.update(state=item["state"], reason=item["reason"])
-        last_attempt = queue.db.execute("SELECT evidence_json FROM portal_attempts WHERE item=? ORDER BY id DESC LIMIT 1", (item_id,)).fetchone()
-        if last_attempt:
-            evidence = json.loads(last_attempt[0])
-            outcome["http_status"] = next((row["http_status"] for row in reversed(evidence)
-                                            if type(row.get("http_status")) is int), None)
-        if item["state"] == "received":
-            version = queue.db.execute("SELECT * FROM portal_versions WHERE item=? AND sha256=? ORDER BY attempt DESC LIMIT 1",
-                                       (item_id, item["current_sha256"])).fetchone()
-            if version is None:
-                raise PortalError("collection_version_missing")
-            provenance = json.loads(version["provenance_json"])
-            if (provenance.get("payload_kind"), provenance.get("profile_id"), provenance.get("parser_sha256"), provenance.get("generation")) != (
-                    PayloadKind.COLLECTION_PAGE.value, binding.profile_id, binding.parser_sha256, item["generation"]):
-                raise PortalError("collection_parser_binding_conflict")
-            if version["ledger_state"] != "collection_page":
-                raise PortalError("collection_version_state_conflict")
-            queue.verify_object(version["sha256"], version["byte_count"])
-            outcome.update(version=version["id"], sha256=version["sha256"], bytes=version["byte_count"])
-    return outcome
 
 
 def fetch_queue(queue, *, apply=False, approval_loader=None, egress=None, transport=None,

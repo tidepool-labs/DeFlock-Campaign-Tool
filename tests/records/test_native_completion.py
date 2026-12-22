@@ -142,19 +142,21 @@ class NativeCallerBudgetTests(unittest.TestCase):
     @unittest.skipUnless(native.available(),"optional native MSG parser unavailable")
     def test_native_embedded_item_reaches_pipeline_catalog_without_original_inflation(self):
         from campaign_tool.records.run import Pipeline
+        from tests.records.daily_steps import process
         with tempfile.TemporaryDirectory() as temporary:
             base=Path(temporary);base.chmod(0o700)
             inbox=base/"inbox";inbox.mkdir(mode=0o700)
             raw=native.message(embedded=True)
             (inbox/"synthetic.msg").write_bytes(raw)
-            report=Pipeline(base/"records").run(inbox)
-            self.assertEqual(report["intake"]["failures"],[])
-            self.assertEqual(report["originals"],1)
-            self.assertEqual(report["end_to_end_complete"],0)
-            self.assertEqual(report["counts"]["review"]["blocked"],1)
-            again=Pipeline(base/"records").run(inbox)
-            self.assertEqual(again["originals"],1)
-            self.assertEqual(again["end_to_end_complete"],0)
+            pipeline=Pipeline(base/"records")
+            self.assertEqual(pipeline.ingest_inbox(inbox)["failures"],[])
+            pipeline=Pipeline(base/"records")
+            subject,=process(pipeline)
+            self.assertEqual(subject,hashlib.sha256(raw).hexdigest())
+            self.assertEqual({stage:pipeline._states(subject)[stage]["status"] for stage in ("extract","catalog","review")},
+                             {"extract":"done","catalog":"done","review":"pending"})
+            process(Pipeline(base/"records"),inbox)
+            self.assertEqual(len(pipeline._query("SELECT * FROM originals")),1)
 
 class NativeAcceptanceEvidenceTests(unittest.TestCase):
     @unittest.skipUnless(native.available(),"optional native MSG parser unavailable")

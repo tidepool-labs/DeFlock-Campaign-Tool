@@ -1,16 +1,10 @@
 """Owner-approved failure observability repair; synthetic messages only."""
-from contextlib import contextmanager
 from email.message import EmailMessage
 from pathlib import Path
-import sqlite3
 import tempfile
-from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
 
-from campaign_tool.records.intake import imap_intake as imap, mail_delta
-from campaign_tool.records.ledger import store
-from tests.records.test_imap_config_sources import TrackingIMAP
+from campaign_tool.records.intake import eml_export, imap_intake as imap, mail_delta
 
 
 REVIEWED_MIME_FAILURE_CODES = (
@@ -78,54 +72,18 @@ class ExporterObservabilityTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         self.base.chmod(0o700)
-        self.con = sqlite3.connect(":memory:")
-        self.addCleanup(self.con.close)
-        self.marker = "synthetic-private-marker"
 
-    def run_message(self, raw, *, backend_error=None, fetch_error=None, expected_success=False):
-        folders = {"INBOX": {"uidvalidity": 1, "messages": {1: raw}},
-                   "Deferred": {"uidvalidity": 1, "messages": {2: raw}}}
-        server = TrackingIMAP(folders)
-        if fetch_error is not None:
-            original_uid = server.uid
-            def uid(command, *args):
-                if command == "FETCH":
-                    server.fetches.append((server.selected, int(args[0])))
-                    raise fetch_error
-                return original_uid(command, *args)
-            server.uid = uid
-        backend = SimpleNamespace(preserve=Mock(side_effect=backend_error))
-        config = {"host": "imap.example.invalid", "port": 993, "ssl": True,
-                  "username": "synthetic-user", "account_id": "synthetic-account",
-                  "password": self.marker,  # pragma: allowlist secret - synthetic non-disclosure probe
-                  "folders": ["INBOX", "Deferred"], "timeout": 1, "max_messages_per_run": 1}
-        alerts = []
-        @contextmanager
-        def ledger(path):
-            yield self.con
-        intake = imap.IMAPIntake(config, ledger=self.base / "unused.sqlite", mail_root=self.base / "mail",
-                                 backend=backend, alert=lambda key, **kw: alerts.append(key),
-                                 client_factory=lambda cfg: server)
-        with patch.object(store, "ledger", ledger):
-            report = intake.run()
-        self.assertTrue(server.logged_out)
-        self.assertEqual(server.fetches, [("INBOX", 1)])
-        self.assertEqual(report["attempted"], 1)
-        self.assertEqual(report["deferred"], 1)
-        self.assertTrue(report["limit_reached"])
-        self.assertEqual(report["failures"], 0 if expected_success else 1)
-        checkpoints = self.con.execute("SELECT folder,highest_uid FROM mail_checkpoints ORDER BY folder").fetchall()
-        self.assertEqual(checkpoints, [("Deferred", 0), ("INBOX", 1 if expected_success else 0)])
-        self.assertEqual(alerts, [] if expected_success else ["mail:preserve_failed:INBOX:1"])
-        self.assertNotIn(self.marker, repr(report))
-        if expected_success:
-            backend.preserve.assert_called_once()
-            self.assertEqual(report["preserved"], 1)
-            self.assertIsNone(report["folders"][0]["failed"])
-            return report
-        return report["folders"][0]["failed"]
+    def export(self, raw):
+        return eml_export.export_message(raw, mail_root=self.base / "mail", account="synthetic-account",
+                                         mailbox="INBOX", uidvalidity=1, uid=1)
 
-    def test_scalar_crlf_attachment_keeps_legacy_bytes_and_advances_checkpoint(self):
+    def refusal(self, raw):
+        """The fixed code that mail-poll records for this message."""
+        with self.assertRaises(Exception) as caught:
+            self.export(raw)
+        return imap._failure_code(caught.exception)
+
+    def test_scalar_crlf_attachment_keeps_legacy_bytes(self):
         import hashlib
         import json
         from tests.records.test_rfc822_integration import eml, multi
@@ -135,7 +93,7 @@ class ExporterObservabilityTests(unittest.TestCase):
             b"Content-Disposition: attachment; filename=synthetic.txt\r\n"
             b"Content-Transfer-Encoding: 7bit\r\n\r\n" + payload)
         raw = multi([eml(), attachment])
-        self.run_message(raw, expected_success=True)
+        self.export(raw)
         root = self.base / "mail"
         receipt = json.loads((root / hashlib.sha256(raw).hexdigest() / "receipt.json").read_text())
         item, = receipt["attachments"]
@@ -152,7 +110,7 @@ class ExporterObservabilityTests(unittest.TestCase):
         outer.set_content("synthetic outer body")
         outer.make_mixed()
         outer.attach(message)
-        self.assertEqual(self.run_message(outer.as_bytes()), "uid 1: ambiguous_inline_body_part")
+        self.assertEqual(self.refusal(outer.as_bytes()), "ambiguous_inline_body_part")
 
     def test_actual_exporter_valid_related_body_succeeds_with_exact_locators(self):
         import hashlib
@@ -162,7 +120,7 @@ class ExporterObservabilityTests(unittest.TestCase):
         message.add_related(b"synthetic-image", maintype="image", subtype="png",
                             cid="<synthetic-inline>", filename="inline.png", disposition="inline")
         raw = message.as_bytes()
-        self.run_message(raw, expected_success=True)
+        self.export(raw)
         wire = self.base / "synthetic-related.eml"
         wire.write_bytes(raw)
         wire.chmod(0o600)
@@ -174,20 +132,13 @@ class ExporterObservabilityTests(unittest.TestCase):
         self.assertEqual(candidates[1]["size"], len(b"synthetic-image"))
         self.assertEqual(candidates[1]["sha"], hashlib.sha256(b"synthetic-image").hexdigest())
 
-    def test_backend_reviewed_mime_codes_survive_without_advancing_checkpoint(self):
-        for code in REVIEWED_MIME_FAILURE_CODES:
-            with self.subTest(code=code):
-                self.assertEqual(self.run_message(b"Subject: synthetic\r\n\r\nbody",
-                                                 backend_error=mail_delta.Rejected(code)),
-                                 "uid 1: " + code)
-
     def test_actual_exporter_duplicate_leaf_disposition_code_survives(self):
         raw = (b'Content-Type: multipart/related; boundary="synthetic-related"\r\n'
                b'\r\n--synthetic-related\r\nContent-Type: text/html\r\n'
                b'Content-Disposition: inline\r\n'
                b'Content-Disposition: attachment; filename="synthetic-record.html"\r\n'
                b'\r\n<p>synthetic body</p>\r\n--synthetic-related--\r\n')
-        self.assertEqual(self.run_message(raw), "uid 1: invalid_leaf_disposition")
+        self.assertEqual(self.refusal(raw), "invalid_leaf_disposition")
 
     def test_actual_exporter_invalid_encapsulated_headers_code_survives(self):
         message = EmailMessage()
@@ -195,32 +146,7 @@ class ExporterObservabilityTests(unittest.TestCase):
         nested = EmailMessage()
         nested.set_content("synthetic nested")
         message.add_attachment(nested)
-        self.assertEqual(self.run_message(message.as_bytes()), "uid 1: rfc822_wire_rejected")
-
-    def test_backend_scope_rejection_code_survives(self):
-        self.assertEqual(self.run_message(b"Subject: synthetic\r\n\r\nbody",
-                                         backend_error=mail_delta.Rejected("export_scope_mismatch")),
-                         "uid 1: export_scope_mismatch")
-
-    def test_backend_resource_rejection_code_survives(self):
-        self.assertEqual(self.run_message(b"Subject: synthetic\r\n\r\nbody",
-                                         backend_error=mail_delta.Rejected("receipt_size_limit")),
-                         "uid 1: receipt_size_limit")
-
-    def test_unknown_project_code_is_redacted(self):
-        self.assertEqual(self.run_message(b"Subject: synthetic\r\n\r\nbody",
-                                         backend_error=mail_delta.Rejected(self.marker)),
-                         "uid 1: fetch_or_preserve_failed")
-
-    def test_untrusted_fetch_exception_is_redacted(self):
-        self.assertEqual(self.run_message(b"Subject: synthetic\r\n\r\nbody",
-                                         fetch_error=RuntimeError(self.marker)),
-                         "uid 1: fetch_or_preserve_failed")
-
-    def test_lookalike_backend_exception_does_not_gain_trust(self):
-        self.assertEqual(self.run_message(b"Subject: synthetic\r\n\r\nbody",
-                                         backend_error=ValueError("export_scope_mismatch")),
-                         "uid 1: fetch_or_preserve_failed")
+        self.assertEqual(self.refusal(message.as_bytes()), "rfc822_wire_rejected")
 
 
 if __name__ == "__main__":

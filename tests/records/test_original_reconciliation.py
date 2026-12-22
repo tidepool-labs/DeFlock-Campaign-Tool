@@ -17,6 +17,7 @@ from campaign_tool.records.intake import local_capture
 from campaign_tool.records.ledger import store, stages, original_resolution
 from campaign_tool.records.ledger.occurrence_projection import project_occurrences
 from campaign_tool.records.run import Pipeline, root_lock
+from tests.records.daily_steps import process
 from campaign_tool.records.runner.canonical_reconciliation import CanonicalOriginalReconciler
 from tests.records import test_ledger_occurrences as projection_fixtures
 from contextlib import closing
@@ -342,7 +343,7 @@ class OriginalReconciliationTests(unittest.TestCase):
         enrolled = self.enroll()
         self.backend.accept(self.sha)
         self.backend.finish_run(self.identity, "slice_completed", {"functional_preservation": 1})
-        report = self.pipeline.run()
+        report = process(self.pipeline)
         self.assertEqual(self.rows("SELECT status FROM stage_state WHERE stage='extract'"), [("done",)], report)
         with store.ledger(self.database, readonly=True) as con:
             manifest = json.loads(con.execute("SELECT manifest_json FROM extraction_adapter_imports").fetchone()[0])

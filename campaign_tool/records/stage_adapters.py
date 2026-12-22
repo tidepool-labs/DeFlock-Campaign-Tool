@@ -1,23 +1,17 @@
-"""Installed WP1 validators and promotion helpers for the detect, review, compare
-and privacy stages.
+"""Installed WP1 validators for the detect, review, compare and privacy stages.
 
 Each stage's *content* is a JSON document registered through
 ``stages.set_content``; the validator installed here checks that the content
 is the right schema for the stage, is bound to the subject, and that its
-inner evidence (locators, rule ids, hashes) is consistent. The receipt that
-promotes the stage is built by :func:`promote` from a passing challenge
-record so that review, compare and privacy can only be promoted with an
-independent ``reviews[]`` entry, exactly as ``ledger.stages`` demands.
+inner evidence (locators, rule ids, hashes) is consistent.
 """
-from datetime import datetime, timezone
 import hashlib
 import json
 
 from campaign_tool.digest.schema import validate_digest
-from .challenge import CLASSIFICATIONS, review_entry
+from .challenge import CLASSIFICATIONS
 from .ledger import stages
 
-VERSION = "records-stage-content-v1"
 SCHEMAS = {
     "detect": "records-detect-manifest-v1",
     "review": "records-review-digest-v1",
@@ -163,57 +157,3 @@ def current_states(database, subject):
     with store.ledger(database, readonly=True) as con:
         return {row["stage"]: dict(row) for row in
                 con.execute("SELECT * FROM stage_state WHERE original_sha256=?", (subject,))}
-
-
-def promote(runner, subject, stage, content, *, author_id, coverage, locators, challenges=(),
-            tier="A", reason=None):
-    """Register content, claim the stage and promote it with a built receipt.
-
-    ``challenges`` is a list of ``(role, challenge_record)`` pairs. Every record
-    must have passed; a failed challenge makes this call promote the stage as
-    ``blocked`` with the disputes recorded, never as ``done``.
-    """
-    require(stage in SCHEMAS, "unsupported_stage")
-    from .context_runtime import ledger_binding
-    content = {**content, **ledger_binding(runner.database, subject, stage)}
-    content_bytes = encoded(content)
-    states = current_states(runner.database, subject)
-    if states[stage]["status"] == "done" and states[stage]["receipt_sha256"]:
-        from .ledger import store
-        with store.ledger(runner.database, readonly=True) as con:
-            prior = con.execute("SELECT payload FROM stage_artifacts WHERE sha256=?",
-                                (states[stage]["receipt_sha256"],)).fetchone()
-            head = con.execute("SELECT content_sha256 FROM stage_content WHERE subject_sha256=? AND stage=? "
-                               "ORDER BY revision DESC LIMIT 1", (subject, stage)).fetchone()
-        if prior is not None and head is not None and head[0] == sha(content_bytes):
-            return runner.promote(subject, stage, bytes(prior[0]))  # exact replay
-    registered = runner.set_content(subject, stage, content_bytes, author_id=author_id, tier=tier)
-    states = current_states(runner.database, subject)
-    supersedes = states[stage]["receipt_sha256"]
-    claim = runner.claim(subject, stage, supersedes=supersedes)
-    failed = [(role, record) for role, record in challenges if record["verdict"] != "pass"]
-    reviews = [] if failed else [review_entry(record, role, registered["content_sha256"], subject, locators)
-                                 for role, record in challenges]
-    inputs = {"original": subject}
-    for prerequisite in stages.PREREQUISITES[stage]:
-        inputs[prerequisite] = states[prerequisite]["receipt_sha256"]
-    receipt = {
-        "schema": "ledger-stage-receipt-v1", "subject_sha256": subject, "stage": stage,
-        "content_sha256": registered["content_sha256"], "author_id": author_id, "tier": tier,
-        "reviewer_id": (reviews[0]["reviewer_id"] if reviews else runner.owner),
-        "role": stages.ROLES[stage], "verdict": "challenge" if failed else "pass",
-        "coverage": coverage, "locators": list(locators),
-        "rationale": reason or ("Stage content validated by installed " + ADAPTER_PREFIX[stage] +
-                                ("; independent challenge passed" if reviews else "")),
-        "model_or_tool": VERSION, "created_at_tz": datetime.now(timezone.utc).isoformat(),
-        "input_hashes": inputs, "reviews": reviews,
-    }
-    if supersedes:
-        receipt["supersedes"] = supersedes
-    if failed:
-        receipt["reason"] = "challenge_disputed:" + ";".join(
-            f"{role}:{d.get('field')}[{d.get('index')}]:{d.get('reason')}" for role, record in failed
-            for d in record["disputes"][:8])[:1000]
-        receipt["challenges"] = [{"role": role, "disputes": record["disputes"]} for role, record in failed]
-    result = runner.promote(subject, stage, encoded(receipt), claim_id=claim["claim_id"])
-    return {**result, "content_sha256": registered["content_sha256"], "disputed": bool(failed)}

@@ -28,10 +28,9 @@ OWNERS = {
     'records-runner': 'mail_delta runner export_proof runner_wp1_overlay runner_reliability',
     'records-extraction': 'extraction_routes extraction_ledger extraction_validation ocr_closed_cas workbook_policy extraction_inherited_budget reconciliation_crash_composition',
     'records-detectors': 'detectors detector_persistence',
-    'records-imap': 'imap_intake imap_config_sources imap_failure_codes',
+    'records-imap': 'imap_config_sources imap_failure_codes',
     'records-native-msg': 'mail_wire_intake native_completion rfc822_consumer',
-    'records-controller-kernel-faults': 'controller_kernel_faults',
-    'records-run': 'runtime run_slice publish run_pdf_ocr review_retirement publish_authority proposal_provenance context_revision context_runtime unattended_context unattended_resume run_safety native_extract t12_harness_strictness t13_receipt_tooling runtime_disk_preflight',
+    'records-run': 'runtime publish publish_authority proposal_provenance context_revision context_runtime native_extract t12_harness_strictness t13_receipt_tooling runtime_disk_preflight',
     'records-portal': 'portal_intake portal_legacy_approval',
 }
 PERMANENT = {'records-wp5', 'records-recovery', 'runner', 'campaign-install', 'workers'}
@@ -330,11 +329,7 @@ class ModuleSuite(unittest.TestSuite):
 # (run 41399248333, shard 0: tearDownModule A6).
 # tests.records.test_host_check: NoMutation.test_real_host_class_runs_only_fixed_readonly_commands snapshots the whole
 # repo and saw a sibling chunk's build/outcome-comparison/ writes (PR #1035, 'affected (4)', head 25b3b925).
-# tests.records.test_fa97: its whole-repo copy lost a sibling chunk's scratch directory in the middle of the copy
-# (run 49179822137, 'full (3.12, 3)'; run 48690400519, 'full (3.12, 0)' and 'full (3.11, 0)': shutil.Error,
-# No such file or directory: <checkout>/tmp????????).
-SERIAL = frozenset({'tests.test_fa21_report_finite', 'tests.test_fa24_notice_href', 'tests.records.test_host_check',
-                    'tests.records.test_fa97'})
+SERIAL = frozenset({'tests.test_fa21_report_finite', 'tests.test_fa24_notice_href', 'tests.records.test_host_check'})
 RESULT = 'CI_CHUNK_RESULT '
 
 

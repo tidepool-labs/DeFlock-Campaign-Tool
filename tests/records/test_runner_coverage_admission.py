@@ -13,8 +13,9 @@ from unittest.mock import patch
 from campaign_tool.records import extraction_ledger as el, runner_coverage as rc
 from campaign_tool.records.run import Pipeline
 from tests.records import test_runner_coverage as coverage_fixture
+from tests.records.daily_steps import process
 from tests.records.test_runner_coverage import sha
-from tests.records.test_run_slice import synthetic_email
+from tests.records.mail_fixture import synthetic_email
 
 GAP = "canonical_unit_unreadable_or_unbound"
 
@@ -41,19 +42,10 @@ def fifo_probe():
 
 class AdmissionTests(unittest.TestCase):
     def assert_denied(self, p, subject, rows, limit=3):
-        units, inventory, bound = rc.unit_view(p, subject, limit)
+        units, inventory, _ = rc.unit_view(p, subject, limit)
         self.assertEqual([u["unit_id"] for u in units], [r["id"] for r in rows[1:limit]])
         self.assertEqual([i["unit_id"] for i in inventory], [r["id"] for r in rows])
         self.assertEqual(inventory[0]["blocked_reason"], GAP)
-        progress = rc.processing_coverage(p, subject, units, inventory, bound, stage="review")
-        summary = progress["summary"]
-        self.assertEqual(summary["inventory_total"], len(rows))
-        self.assertEqual((summary["accepted_units"], summary["accepted_chars"]), (0, 0))
-        self.assertTrue(progress["review_required"])
-        self.assertFalse(progress["semantic_review_established"])
-        gap = next(g for g in summary["gaps"] if g["unit_id"] == rows[0]["id"])
-        self.assertIn("source_unit_blocked", gap["reasons"])
-        return progress
 
     def real_substitution(self, kind):
         with tempfile.TemporaryDirectory(prefix="coverage-real-") as directory:
@@ -62,7 +54,7 @@ class AdmissionTests(unittest.TestCase):
             inbox.mkdir(mode=0o700)
             (inbox / "synthetic.eml").write_bytes(synthetic_email(attachment=None))
             p = Pipeline(base / "root")
-            p.run(inbox)
+            process(p, inbox)
             row = p._query("SELECT * FROM units", ())[0]
             subject = row["original_sha256"]
             units, inventory, bound = p._unit_view(subject)
@@ -98,12 +90,6 @@ class AdmissionTests(unittest.TestCase):
             item = next(u for u in after_inventory if u["unit_id"] == row["id"])
             self.assertEqual(item["blocked_reason"], GAP)
             self.assertEqual(after_bound, bound)
-            progress = rc.processing_coverage(p, subject, units, after_inventory, bound, stage="review")
-            self.assertEqual(progress["summary"]["inventory_total"], len(inventory))
-            self.assertEqual(progress["summary"]["accepted_units"], 0)
-            self.assertEqual(progress["summary"]["accepted_chars"], 0)
-            self.assertTrue(progress["review_required"])
-            self.assertFalse(progress["semantic_review_established"])
             self.assertEqual(snapshot(), before)
 
     def test_real_current_cas_symlink_becomes_gap_without_writes(self):
@@ -256,11 +242,9 @@ class AdmissionTests(unittest.TestCase):
                 self.assertEqual(inventory[0]["blocked_reason"], GAP)
                 self.assertEqual(sorted(closed), sorted(opened))
 
-    def test_capped_unsafe_unit_is_not_opened_and_checkpoint_remains_denied(self):
+    def test_capped_unsafe_unit_is_not_opened(self):
         with tempfile.TemporaryDirectory() as directory:
             p, subject, rows, _, _ = fixture(directory)
-            units, inventory, bound = rc.unit_view(p, subject, 2)
-            prior = rc.processing_coverage(p, subject, units, inventory, bound, stage="review")
             Path(rows[0]["derived_path"]).chmod(0o644)
             capped = Path(rows[2]["derived_path"])
             capped.unlink()
@@ -271,14 +255,8 @@ class AdmissionTests(unittest.TestCase):
                 opened.append(str(path))
                 return read(path, limit)
             with patch.object(el, "read_file", side_effect=tracked):
-                progress = self.assert_denied(p, subject, rows, limit=2)
+                self.assert_denied(p, subject, rows, limit=2)
             self.assertEqual(opened, [r["derived_path"] for r in rows[:2]])
-            self.assertEqual(progress["summary"]["selected_units"], 1)
-            units, inventory, bound = rc.unit_view(p, subject, 2)
-            rejected = rc.processing_coverage(p, subject, units, inventory, bound,
-                                               stage="review", checkpoint=prior["checkpoint"])
-            self.assertEqual(rejected["resume"], {"status": "rejected", "reason": "checkpoint_binding"})
-            self.assertEqual(rejected["checkpoint"]["attempts"], [])
 
 
 if __name__ == "__main__":

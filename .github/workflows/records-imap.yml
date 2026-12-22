@@ -1,4 +1,4 @@
-name: Records no-install suites (IMAP, controller kernel faults)
+name: Records no-install suites (IMAP)
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -35,21 +35,9 @@ jobs:
           python -B - <<'PY'
           import unittest
           suite = unittest.defaultTestLoader.loadTestsFromNames([
-              "tests.records.test_imap_intake",
               "tests.records.test_imap_config_sources",
               "tests.records.test_imap_failure_codes",
           ])
-          result = unittest.TextTestRunner(verbosity=2).run(suite)
-          if result.skipped or not result.wasSuccessful():
-              raise SystemExit(1)
-          PY
-      - name: Actual subprocess and flock fault acceptance, zero skips
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -m 700 "$RUNNER_TEMP/controller-private"
-          env -i HOME="$HOME" PATH="$PATH" TMPDIR="$RUNNER_TEMP/controller-private" PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 python -B - <<'PY'
-          import unittest
-          suite = unittest.defaultTestLoader.loadTestsFromName('tests.records.test_controller_kernel_faults')
           result = unittest.TextTestRunner(verbosity=2).run(suite)
           if result.skipped or not result.wasSuccessful():
               raise SystemExit(1)

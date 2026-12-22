@@ -91,7 +91,7 @@ def adopted_this_run(processing, run_id):
 
 
 def _catalog_one(pipeline, stage, subject):
-    """Advance only ``catalog`` for one subject, exactly as ``Pipeline.advance_all`` does for that stage."""
+    """Advance only ``catalog`` for one subject; one outcome code, never an exception."""
     states = pipeline._states(subject)
     if states.get("extract", {}).get("status") != "done":
         return "EXTRACT_NOT_DONE"
@@ -102,8 +102,7 @@ def _catalog_one(pipeline, stage, subject):
         return "CATALOG_BLOCKED"
     from .context_runtime import reconcile
     try:
-        current, _ = reconcile(pipeline, subject, stage["runner"])
-        pipeline._contexts[subject] = current
+        reconcile(pipeline, subject, stage["runner"])
     except Exception:  # noqa: BLE001 - one record never stops the run
         return "CONTEXT_UNRESOLVED"
     try:
