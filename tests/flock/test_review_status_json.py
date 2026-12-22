@@ -144,6 +144,9 @@ class ReviewStatusJsonTest(unittest.TestCase):
         self.assertFalse(p["out"].joinpath("REVIEW-STATE.json").exists())
         self.assertEqual(self.refused(self.tmp / "absent.json", 1),
                          (["config: CONFIG cannot be read (FileNotFoundError)"], "config: CONFIG cannot be read (FileNotFoundError)\n"))
+        (self.tmp / "cut.json").write_text('{"review": ')
+        self.assertEqual(self.refused(self.tmp / "cut.json", 1),
+                         (["config: CONFIG cannot be read (JSONDecodeError)"], "config: CONFIG cannot be read (JSONDecodeError)\n"))
         state = self.p["out"] / "REVIEW-STATE.json"
         state.write_text('{"schema": 1, "slug": "another-agency", "stages": {}}\n')
         why = "state: %s is unreadable or for another agency" % state

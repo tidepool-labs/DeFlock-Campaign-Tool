@@ -35,9 +35,9 @@ class FlockReviewVerifyTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
 
-    def reach_verify(self, stubs=None):
+    def reach_verify(self, stubs=None, ids=("99999999",)):
         stubs = {"compare_build": compare_build(), "rules_build": RULES, **(stubs or {})}
-        config, p = make_review(self.tmp, stubs=stubs, review__verify_sample=3, not_posted_analysis_only_ids=["99999999"])
+        config, p = make_review(self.tmp, stubs=stubs, review__verify_sample=3, not_posted_analysis_only_ids=ids)
         for stage, _, key, rel in WAITS:
             self.assertEqual(tool("run", config, full=True)[0], 3)
             if key:
@@ -151,7 +151,7 @@ class FlockReviewVerifyTest(unittest.TestCase):
         self.assertIn("28 report run failed", tool("status", config)[1])
 
     def test_report_fail_closed_and_recovers(self):
-        config, p, _, out = self.reach_verify({"inventory": 'ONLY = "yes"'})  # the cited record is analysis-only
+        config, p, _, out = self.reach_verify({"inventory": 'ONLY = "yes"'}, ids=None)  # the cited record is analysis-only; the config lists none
         self.write_verify(p)
         self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
         self.assertEqual(tool("run", config, full=True)[0], 3)
