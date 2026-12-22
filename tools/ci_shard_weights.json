@@ -369,6 +369,8 @@
   "tests.records.test_correspondence": 1,
   "tests.records.test_correspondence_delegated": 1,
   "tests.records.test_coverage_propose": 1,
+  "tests.records.test_daily_backup": 38,
+  "tests.records.test_daily_backup_parity": 11,
   "tests.records.test_deadline_calc": 2,
   "tests.records.test_denial_log": 1,
   "tests.records.test_denial_reply_check": 1,
