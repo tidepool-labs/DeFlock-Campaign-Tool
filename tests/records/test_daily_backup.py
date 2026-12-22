@@ -763,7 +763,7 @@ class DailyBackup(unittest.TestCase):
     def test_a_damaged_old_list_or_log_ends_in_a_code_and_writes_nothing(self):
         old = self.old_set("set-20261209T061000123456Z", (), {})
         tree = lambda: {str(p): p.is_file() and p.read_bytes() for p in self.base.rglob("*")}  # noqa: E731
-        lists = ((b"{", "JSONDecodeError"), (b"{}", "KeyError"), (b'{"roots": []}', "IndexError"), (b'{"roots": [null]}', "TypeError"))
+        lists = ((b"{", "JSONDecodeError"), (b"{}", "KeyError"), (b'{"roots": ["\\u0000"]}', "ValueError"), (b'{"roots": [null]}', "TypeError"))
         for raw, code in (*lists, (None, "AttributeError")):  # None: a line of the log that is JSON, but no row
             with self.subTest(code), (self.into / daily.DIGESTS).open("a") as log:
                 log.write("null\n" if raw is None else json.dumps({"set": str(old), "manifest_sha256": sha(raw)}) + "\n")

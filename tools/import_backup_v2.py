@@ -61,7 +61,7 @@ def main(argv=None):
     into, old = Path(os.path.abspath(args.into)), Path(os.path.abspath(args.set))
     try:
         manifest = listed(old, into)
-        project = str(Path(manifest["roots"][0]))
+        project = os.path.realpath(manifest["roots"][0])
     except Exception as error:  # noqa: BLE001 - codes only, as in daily.logged; no row in the log, which could lie in the project
         print(json.dumps({"code": "BACKUP_FAILED:" + daily.code_of(error)}))
         return 1
