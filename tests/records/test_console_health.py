@@ -439,7 +439,7 @@ class HealthPage(Panel):
             ("older", self.backup_log(self.row(at="2026-11-10T11:59:59+00:00")), "stop", "backup_stale",
              "Stopped. The last backup is more than 36 hours old. It ended on Nov 10 at 3:59 AM Pacific time (36 hours ago)."),
             ("gaps", self.backup_log(ok, gaps), "stop", "backup_gaps",
-             "Stopped. The last backup has gaps: something in our records is missing or damaged." + ended),
+             "Stopped. The last backup has gaps: at least one file is missing from it or damaged." + ended),
             ("failed", self.backup_log(ok, self.row("BACKUP_FAILED:object_damaged:0123456789ab")), "stop", "backup_failed",
              "Stopped. The last backup failed." + ended),
             ("no log", self.backup_log(), "stop", "backup_none", never),

@@ -37,7 +37,7 @@ Empty folders are not kept.
 | Code | Meaning, and what to do |
 | --- | --- |
 | `BACKUP_OK` | whole and checked |
-| `BACKUP_GAPS` | the set exists, something is missing or damaged in the project. The paths are under `gaps` in the list |
+| `BACKUP_GAPS` | the set exists, but a file is missing from it or damaged; a decision file that did not arrive whole counts too. The paths are under `gaps` in the list |
 | `BACKUP_IMPORTED` | an old set, brought over whole by `tools/import_backup_v2.py`. If it had gaps, the answer is `BACKUP_GAPS` |
 | `BACKUP_FAILED:already_running` | another run holds the log. No row |
 | `BACKUP_FAILED:disk_low` | too little space above BYTES. Nothing new is stored, older sets are whole |
@@ -78,7 +78,7 @@ Run this from a checkout of the engine, as a user who can read the backup folder
    python3 -B -m campaign_tool.records backup-restore --into "$BACKUP" --set "$SET" --digests "$LOG" --to "$NEW" --floor "$FLOOR"
    ```
 
-4. **Real recovery only. For a drill stop here** and use the container line below with `$NEW/project` as HOST_PROJECT. Stop the
+4. **Real recovery only. For a drill stop here** and go on with "Drill" at the end of this page. In a real recovery stop the
    writer units first. The damaged project is renamed, never deleted. Then move what you miss from `$NEW/outside` to its place.
 
    ```sh

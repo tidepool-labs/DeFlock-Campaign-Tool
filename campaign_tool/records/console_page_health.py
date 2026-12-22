@@ -272,7 +272,7 @@ SAYS = {
     "backup_ok": "The last backup is whole and was checked.",
     "backup_none": "No daily backup has been made yet.",
     "backup_failed": "The last backup failed.",
-    "backup_gaps": "The last backup has gaps: something in our records is missing or damaged.",
+    "backup_gaps": "The last backup has gaps: at least one file is missing from it or damaged.",
     "backup_stale": "The last backup is more than 36 hours old.",
     "backup_log_unreadable": "We could not read how the last backup went.",
     "backup_alerts_not_configured": "So we cannot tell whether our records are backed up.",
