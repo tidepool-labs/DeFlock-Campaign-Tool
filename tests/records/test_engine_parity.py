@@ -196,12 +196,11 @@ def result():
 
 
 class EngineParityTests(unittest.TestCase):
-    maxDiff = None
-
     def test_two_runs_give_the_stored_result(self):
         stored, now = STORED.read_text(encoding="utf-8").splitlines(), result().splitlines()
-        difference = [line[:400] for line in difflib.unified_diff(stored, now, "stored", "now", lineterm="", n=0)]
-        self.assertEqual(difference, [], "the run gives another result than the stored one (see the module text)")
+        difference = [line for line in difflib.unified_diff(stored, now, "stored", "now", lineterm="", n=0) if not line.startswith("@@")]
+        if difference:
+            self.fail("the run gives another result than the stored one (see the module text)\n" + "\n".join(difference))
 
 
 if __name__ == "__main__":
