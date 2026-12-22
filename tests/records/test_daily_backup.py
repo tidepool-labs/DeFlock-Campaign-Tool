@@ -7,7 +7,6 @@ import json
 import multiprocessing
 import os
 import random
-import signal
 import sqlite3
 import subprocess
 import sys
