@@ -198,3 +198,9 @@ Message-ID and bytes counts `already`; same id, different bytes is a `conflict` 
 a portal `/documents/` link is a notice, not a received file. A message with an attachment
 name containing `/`, `\` or NUL is held whole in quarantine with those parts refused
 (`skipped`). `--dry-run` counts and writes nothing. No timer is installed here.
+
+The next step saves what was downloaded into the project, and can be repeated:
+`python3 -m campaign_tool.records adopt-mail --root PROJECT/processing-v1 --mail-history S/mail-poll/mail --config A --apply`
+(`A` opens it: docs/RECORDS-MAIL-ADOPTION.md). Mail held in quarantine is not handed over;
+until the first mail is, the step ends with `receipts_directory_missing`.
+The daily run reads `PROJECT/mail-history` only, so whoever uses `mail-poll` starts this step too.
