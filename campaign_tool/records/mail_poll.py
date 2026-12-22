@@ -291,6 +291,7 @@ def poll(config, store, *, dry_run=False, factory=default_connect, crash_after_f
                                                      mailbox=config["folder"], uidvalidity=validity, uid=uid)
                 except Exception as error:
                     raise Refused("intake:" + imap_intake._failure_code(error)) from None
+                _write_once(mail_root / "receipts" / (pid + ".json"), Path(path).read_bytes())  # adopt-mail reads this folder
                 receipt.update(intake_receipt=str(Path(path).relative_to(mail_root)),
                                received_files=0 if notice else attachments)
             _poll_receipt(receipts, receipt)
