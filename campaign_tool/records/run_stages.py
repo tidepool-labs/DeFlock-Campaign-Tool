@@ -1159,7 +1159,7 @@ def stage_outputs(args):
         raise
     except Exception:  # noqa: BLE001 - content-free additive warning; never expose private exception text
         warnings.append("OUTPUTS_MODEL_ADVICE_UNAVAILABLE")
-    # The additive register must never suppress the counts snapshot or the digest.
+    # The additive register must never suppress the counts snapshot.
     try:
         from .outcomes.register import write_for_run
         write_for_run(args.project, args.run_id)
@@ -1208,7 +1208,7 @@ def stage_outputs(args):
         raise
     except Exception:  # noqa: BLE001 - isolate next-step errors; never expose private exception text
         warnings.append("OUTPUTS_NEXT_STEPS_UNAVAILABLE")
-    # Additive per-record text state (DOC-2): its own code; never suppresses the snapshot, register or digest.
+    # Additive per-record text state (DOC-2): its own code; never suppresses the snapshot or register.
     try:
         from .outcomes.textstate import write_run_textstate
         write_run_textstate(args.project, args.run_id)
