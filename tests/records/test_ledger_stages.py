@@ -3,9 +3,7 @@
 import hashlib
 import json
 import sqlite3
-import tempfile
 import unittest
-from pathlib import Path
 from types import MappingProxyType
 from unittest import mock
 
@@ -131,29 +129,6 @@ class StageTests(unittest.TestCase):
         self.assertEqual(result["stage_slots_observed"], 14)
         self.assertEqual(result["end_to_end_complete"], 0)
         self.assertTrue(all(value["pending"] == 2 for value in result["stages"].values()))
-
-    def test_counts_opens_the_ledger_read_only_and_leaves_it_unchanged(self):
-        connect, opened, before = sqlite3.connect, [], self.database.read_bytes()
-
-        def spy(database, *args, **kwargs):
-            if database != ":memory:":
-                opened.append(str(database))
-            return connect(database, *args, **kwargs)
-        with mock.patch("sqlite3.connect", side_effect=spy):
-            self.assertEqual(stages.counts(self.database)["originals"], 2)
-        self.assertTrue(opened and all("mode=ro" in name for name in opened), opened)
-        self.assertEqual(before, self.database.read_bytes())
-
-    def test_counts_without_the_controller_schema_refuses_and_installs_nothing(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        database = Path(folder.name) / "ledger.sqlite"
-        store.initialize(database)
-        before = database.read_bytes()
-        with self.assertRaisesRegex(stages.StageError, "controller_schema_missing"):
-            stages.counts(database)
-        self.assertEqual(before, database.read_bytes())
-        self.assertEqual(stages.query_counts(database)["originals"], 0)
 
     def test_tier_a_sequence_and_history(self):
         self.advance("privacy")

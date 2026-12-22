@@ -19,6 +19,7 @@ store (outside the repo). No model step: the tool validates, it does not read do
   becomes an `UNREADABLE` row with page and sha256, for the extraction owner.
 - Verify the store: `python3 tools/flock_facts.py --check STORE`; exit 0 only. It also names a `policy` fact not citing its agency's POLICY.csv `doc_sha256` and a `law` fact not citing a LAW.csv `text_sha256`.
 - Treat a clean check as machine-valid and review-required, not accepted.
+- Whole-store check, read-only: `python3 tools/flock_store_check.py STORE [--backups DIR --max-backup-age-days N] [--json | --json-out NEWFILE]`; exit 0 only; `--json-out` (new 0600 file outside store, backups, repo) is its only write (docs/FLOCK-FACTS.md "Store check").
 
 ## Import
 - Import: `python3 tools/flock_facts.py import SRC.csv --store STORE --added-by NAME`.
@@ -36,6 +37,9 @@ store (outside the repo). No model step: the tool validates, it does not read do
 
 ## Stale
 - Stale facts: `python3 tools/flock_facts.py stale --store STORE --date YYYY-MM-DD [--agency SLUG] [--findings FINDINGS.csv]`; expired, superseded, disputed or not-yet fact ids and the findings citing them; exit 3 when a finding cites one.
+
+## Back up
+- Back up the store locally: `python3 tools/flock_backup.py create STORE --out FILE.tar`, then `verify` (docs/BACKUP.md "Flock store").
 
 ## Review
 - A second person reviews; use review, not hand edits: `python3 tools/flock_facts.py review --store STORE --agency SLUG --ids ID[,ID...] --set checked|disputed --reviewer NAME [--date YYYY-MM-DD] [--note TEXT]`; refused when NAME is the fact's `added_by`; each change goes to FACT-REVIEWS.csv; ids/counts only.
