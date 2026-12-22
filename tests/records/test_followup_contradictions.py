@@ -5,6 +5,7 @@ and the analysis fixture of the finding-review tests. Nothing is sent, approved 
 """
 import contextlib
 import csv
+import hashlib
 import io
 import json
 import os
@@ -12,7 +13,7 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, ask_gate, followup_engine as fe, followup_findings as ff
+from campaign_tool.records import analysis_bridge, approval_queue as aq, ask_gate, followup_engine as fe, followup_findings as ff
 from campaign_tool.records import followup_route as fr, finding_review
 from campaign_tool.records.outcomes import received_items, timeline
 from tests.approval_signing import Signer
@@ -137,6 +138,25 @@ class ContradictionTests(tmd.Base):
         self.assertEqual((again["queued"], again["duplicate"], len(self.queued())), (0, 1, 1))
         aq.reject(self.project, queued["id"], "operator", "no")
         self.assertEqual(fe.run(self.project, "r1", apply=True, analysis_root=self.analysis)["queued"], 0)
+
+    def test_a_row_record_contradiction_is_drafted_by_sheet_and_row_never_page(self):
+        out = Path(json.loads(self.o.t.config().read_text())["review"]["out"]) / "inputs"
+        data = b'[[SHEET "Log" ROW 1]]\nhead\n[[SHEET "Log" ROW 2]]\nrow\n'
+        (out / "records" / (self.o.digest + ".txt")).write_bytes(data)
+        with open(out / "SOURCES.csv", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        with open(out / "SOURCES.csv", "w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]), lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(dict(r, pages="", text_sha256=hashlib.sha256(data).hexdigest()) for r in rows)
+        with mock.patch.object(analysis_bridge, "_current_flags", lambda *a: {}):  # retained runs hold the paged fixture text
+            self.sign_off()
+            self.project_fixture()
+            self.assertEqual(fe.run(self.project, "r1", apply=True, analysis_root=self.analysis)["queued"], 1)
+        (queued,) = self.queued()
+        letter = queued["body"].split("\n---\n")[0]
+        self.assertIn('sheet "Log" row 2', letter)
+        self.assertNotIn("page 2", letter)
 
     def test_unreviewed_finding_never_routes(self):
         self.contradiction()

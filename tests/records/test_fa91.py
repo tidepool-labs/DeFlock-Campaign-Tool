@@ -49,9 +49,6 @@ INVALID_VARIANTS = (
     ("unknown_field", {"url": "https://records.example.test/documents/fa91-item-a"}, "unknown_field"),
 )
 
-# Evidence of the last GateControl run, read by tools/accept_fa91.py.
-CONTROL_EVIDENCE = {}
-
 
 def h(char):
     """Low-entropy synthetic 64-hex placeholder (never a real URL hash)."""
@@ -437,9 +434,6 @@ class GateControl(unittest.TestCase):
         finally:
             MODULE = production
         restored = run_behavior(names)
-        CONTROL_EVIDENCE.clear()
-        CONTROL_EVIDENCE.update({"broken": broken, "restored": restored,
-                                 "expected_red": list(CONTROL_RED), "required_green": list(CONTROL_GREEN)})
         # The defect is detected: exactly the mixed-duplicate regressions fail,
         # as assertion failures (not errors), and the positives stay green.
         self.assertEqual(broken["tests_run"], len(names))

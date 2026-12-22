@@ -15,6 +15,7 @@ from unittest import mock
 
 from campaign_tool.records import analysis_bridge as ab
 from campaign_tool.records import analysis_export as ae
+from campaign_tool.records import analysis_packets
 from campaign_tool.records import cli
 from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter
 from campaign_tool.records.ledger import store
@@ -450,6 +451,10 @@ class NativeAnalysisExportTests(ExtractStageCase):
         self.assertEqual(records, '[[RECORD 1]]\n["event", "note"]\n[[RECORD 2]]\n["1", "two\\r\\nlines"]\n'
                                   '[[RECORD 3]]\n["2", "last"]\n')
         self.assertEqual(lines, '[[LINE 1]]\nfirst\n[[LINE 2]]\n\n[[LINE 3]]\n [[LINE 99]]\n[[LINE 4]]\nlast\n')
+        for digest in originals.values():  # the packet import derives the same locators from the live extraction
+            exported = ae.row_places((out / "texts" / (digest + ".txt")).read_bytes())
+            self.assertEqual(analysis_packets._places(str(self.project), digest, {}), frozenset(exported))
+            self.assertTrue(exported)
         with mock.patch.object(ae.ri, "MAX_TEXT_BYTES", 1), contextlib.redirect_stderr(io.StringIO()):
             blocked = dest / "blocked"
             blocked.mkdir()

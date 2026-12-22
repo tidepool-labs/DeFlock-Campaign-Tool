@@ -219,6 +219,27 @@ def _row_blocks(units):
     return b"".join(blocks) if blocks else None
 
 
+def row_places(data):
+    """-> the citation words of every locator of one row/line text in text order (`sheet "x" row 5`, `record 2`, `line 9`);
+    [] when the bytes are not such a text. A fact's page n is the n-th of them: the facts inventory splits at these headers.
+    It reads with universal newlines, so a text where a bare CR makes one more header for it than for us is [] too."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return []
+    lines = text.split("\n")
+    seen = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if not ROW_HEADER.fullmatch(lines[0]) or sum(map(bool, map(ROW_HEADER.fullmatch, seen))) != sum(map(bool, map(ROW_HEADER.fullmatch, lines))):
+        return []
+    places = []
+    for line in lines:
+        if ROW_HEADER.fullmatch(line):
+            kind, rest = line[2:-2].split(" ", 1)
+            places.append("sheet %s row %s" % tuple(rest.rsplit(" ROW ", 1)) if kind == "SHEET"
+                          else "%s %s" % (kind.lower(), rest))
+    return places
+
+
 def _compact_rows(units):
     sheet, seen, next_row, total = None, set(), 1, 0
     for unit in units:

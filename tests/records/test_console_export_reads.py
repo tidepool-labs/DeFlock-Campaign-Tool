@@ -98,7 +98,7 @@ class PageText:
 def false_statements(copy, full):
     """[(what the copy says, what the page says with the text at hand)] where the two differ and the copy does not say
     "not known here" or "not available here". Leaving words out is fine when the copy says so elsewhere on the page."""
-    once = re.compile(r"(?:issued|expires|nonce): \S+").fullmatch  # new on every look: what a phone signs
+    once = re.compile(r"(?:(?:issued|expires|nonce): |DTSTAMP:)\S+").fullmatch  # new on every look: a phone's proof, a calendar's stamp
     full, copy = ([t for t in (" ".join(html.unescape(t).split()) for t in re.split(r"<[^>]*>|\n", page)) if t and not once(t)]
                   for page in (full, copy))
     open_about = re.compile(r"\bnot (?:known|available) here\b", re.I).search
@@ -244,15 +244,19 @@ class Guard(CopyReads):
             return os.path.join("", *rest).replace("run-outputs/" + copy[17:], "run-outputs/RUN") or "."
         return None
 
-    def test_no_page_looks_for_a_file_the_copy_never_holds(self):
-        self.assertLessEqual(set(console_pages._ROUTES), set(GET_PATHS))  # a new page joins the list above
-        self.make_export(RUN, self.fill)
-        healthy = self.root / "exports" / self.make_export(RUN2, self.fill)
+    def held(self, healthy):
+        """The names a page may look for: what this healthy copy lists or could list, and the folders of that."""
         held = {console_export.MANIFEST, *console_export.FILES}
         held.update(self.looked_for(healthy / rel) for rel in json.loads((healthy / console_export.MANIFEST).read_text())["files"])
         # SQLite keeps one database in up to four files; a reader looks for the other three before it opens the first.
         held.update(console_export.LEDGER + suffix for suffix in ("-wal", "-shm", "-journal"))
         held.update(str(folder) for name in list(held) for folder in Path(name).parents)
+        return held
+
+    def test_no_page_looks_for_a_file_the_copy_never_holds(self):
+        self.assertLessEqual(set(console_pages._ROUTES), set(GET_PATHS))  # a new page joins the list above
+        self.make_export(RUN, self.fill)
+        held = self.held(self.root / "exports" / self.make_export(RUN2, self.fill))
         self.up()
         problems = {}
         for state, run, change in (("healthy", RUN2, None), ("absent", RUN3, lambda path: path.unlink()),

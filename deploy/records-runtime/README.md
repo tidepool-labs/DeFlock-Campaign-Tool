@@ -841,7 +841,12 @@ users retain the existing 6/24-hour defaults unless they supply overrides.
 CLI overrides must be positive integer hours with warning below stop.
 Failed polls emit
 `MAIL_POLL_FAILED` and **do not refresh** the last-success timestamp: health
-can still detect a stalled downloader. Invalid input also leaves state alone.
+can still detect a stalled downloader. Invalid input also leaves `state.json` alone.
+Every invocation, including a failed or unreadable one, first rewrites
+`RUNTIME_DIR/mail-poll/quiet.json` (`since`, `through`). The health command uses
+it to keep a sealed export's inbox check current only while polls since that
+check's mailbox sync found no new mail; a poll more than 18 minutes after the
+last one starts the record again, so this needs a ten-minute mail job.
 State/stamp failures emit `MAIL_STATE_UNWRITABLE` / `MAIL_STAMP_FAILED`
 (respectively), independently; the stamp child has a 15-second timeout.
 The shell hook always exits 0, so it cannot fail the mail job.

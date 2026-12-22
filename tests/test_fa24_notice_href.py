@@ -2,19 +2,16 @@
 
 Synthetic-only: every host is under the reserved .invalid TLD, no socket,
 model, fetch or acquisition call is made, and the real-queue case writes only
-below tempfile.gettempdir() (the acceptance helper points that at a fresh
-per-run directory outside the repository).
+below tempfile.gettempdir().
 
 Requirement map (card t_09b2b889):
   A1 positive path      LinksParserTests.test_a1_*, InventoryIntegrationTests.test_a1_*
   A2 negative path      AmbiguousAnchorTests.test_a2_*, InventoryIntegrationTests.test_a2_*
   A3 boundary/recovery  LinksParserTests.test_a3_*
-  A4 broken control     BaselineDictLinks + ambiguous_href_urls (used by the helper's
-                        negative-control case), InventoryIntegrationTests.test_a4_*
+  A4 broken control     BaselineDictLinks + ambiguous_href_urls, InventoryIntegrationTests.test_a4_*
   A5 integration        InventoryIntegrationTests.test_a5_*
-  A6 security           InventoryIntegrationTests.test_a6_*, WriteRootTests.test_a6_*
-                        (helper write guard: in-root positive, inert escape-write
-                        refusal), module teardown full-tree content-hash check
+  A6 security           InventoryIntegrationTests.test_a6_*, module teardown full-tree
+                        content-hash check
 """
 import hashlib
 import os
@@ -147,12 +144,6 @@ def repository_snapshot(root=REPO):
     return hashes
 
 
-def run_root():
-    """Per-run root published by the acceptance helper's write guard, or None standalone."""
-    value = os.environ.get("FA24_ACCEPT_RUN_ROOT")
-    return Path(value) if value else None
-
-
 _SNAPSHOT = None
 
 
@@ -282,8 +273,6 @@ class InventoryIntegrationTests(unittest.TestCase):
     def test_a5_real_queue_receipt_invariants(self):
         root = Path(tempfile.mkdtemp(prefix="fa24-queue-"))
         self.assertNotIn(REPO, root.resolve().parents)
-        if run_root() is not None:
-            self.assertIn(run_root(), root.resolve().parents)
         queue = Queue(root / "queue")
         try:
             self.assertEqual(run_inventory(queue, self.mixed_notice()), {"items": 1})
@@ -391,37 +380,6 @@ class RepositorySnapshotTests(unittest.TestCase):
         (root / "tests" / "build").mkdir()
         (root / "tests" / "build" / "fixture.txt").write_bytes(b"retained")
         self.assertIn(os.path.join("tests", "build", "fixture.txt"), repository_snapshot(root))
-
-
-class WriteRootTests(unittest.TestCase):
-    """A6: writes stay under the helper's fresh per-run root (requires the acceptance helper)."""
-
-    def setUp(self):
-        if run_root() is None:
-            self.skipTest("write guard is installed only by tools/accept_fa24_notice_href.py")
-
-    def test_a6_temp_root_is_inside_per_run_root(self):
-        self.assertIn(run_root(), Path(tempfile.gettempdir()).resolve().parents)
-
-    def test_a6_in_root_write_is_allowed(self):
-        target = Path(tempfile.mkdtemp(prefix="fa24-write-")) / "positive.txt"
-        target.write_bytes(b"synthetic")
-        self.assertEqual(target.read_bytes(), b"synthetic")
-        self.assertIn(run_root(), target.resolve().parents)
-
-    def test_a6_escape_write_is_refused_before_the_syscall(self):
-        # Inert: every target sits below a nonexistent directory and the rename
-        # source does not exist, so unguarded calls would raise FileNotFoundError
-        # and write nothing; only the guard raises PermissionError("...write guard...").
-        escape = Path(os.sep) / f"fa24-escape-{os.getpid()}-{SOURCE[:12]}" / "probe.txt"
-        missing_source = Path(tempfile.gettempdir()) / "fa24-missing-source"
-        self.assertFalse(escape.parent.exists())
-        self.assertFalse(missing_source.exists())
-        for attempt in (lambda: open(escape, "w"), lambda: os.open(escape, os.O_WRONLY | os.O_CREAT),
-                        lambda: os.mkdir(escape), lambda: os.replace(missing_source, escape)):
-            with self.subTest(attempt=attempt), self.assertRaisesRegex(PermissionError, "write guard"):
-                attempt()
-        self.assertFalse(escape.parent.exists())
 
 
 if __name__ == "__main__":

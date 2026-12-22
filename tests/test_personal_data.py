@@ -958,7 +958,7 @@ _MODULES = {
         records.analysis_export records.outcomes.analysis_ready records.outcomes.comparison records.outcomes.received_items records.outcomes.release_links records.outcomes.response_items records.outcomes.factsheets records.outcomes.gap_proposals records.outcomes.reading records.outcomes.register records.outcomes.timeline
         records.outcomes.textstate records.outcomes.unmatched records.pipeline_health records.project_init records.portal.download records.portal.engine records.portal.ledger_adapter
         records.portal.store records.console_apply records.console_journal records.console_manual_events records.console_phone records.public_packets records.packet_changes records.packet_staging records.public_updates records.publish records.recovery.backup
-        records.recovery.backup_v2 records.recovery.publication records.quiescence_audit records.records_backup records.rehearsal_receipt records.review_bundle records.review_retirement
+        records.recovery.backup_v2 records.recovery.publication records.quiescence_audit records.records_backup records.daily_backup records.rehearsal_receipt records.review_bundle records.review_retirement
         records.holds records.campaign_readiness
         records.run records.run_orchestrator records.run_stages records.runner.canonical_mail records.runner.core
         records.runner.export_proof records.runtime records.schedule records.systemd_control records.unattended
@@ -1140,7 +1140,7 @@ MODULE_FUNCTIONS = {
     'records.approval_queue': ('_append_atomic', '_open_file', 'main',),  # approvals/queue.jsonl drafts and mail-drafts.jsonl placements (records.mail_drafts writes only through it): temp file + rename, whole or nothing; sends nothing
     'records.model_advice': ('_write', 'main', 'write_run_model_advice',),  # private shadow advice files; no item text
     'records.intake.repair_intake': ('run',),
-    'records.intake.scope_quarantine': ('quarantine',),
+    'records.intake.scope_quarantine': ('first_lock', 'quarantine',),  # first_lock: an empty run.lock, as a run makes it
     'records.ledger.reconcile': ('main',),
     'records.ledger.store': ('capture_database', 'initialize',),
     'records.ledger_catalog': ('_write_new', 'export',),
@@ -1156,11 +1156,12 @@ MODULE_FUNCTIONS = {
     'records.ledger_catalog_acceptance': ('_connect', '_locked',),
     'records.legacy_adoption': ('apply_batch', 'build_manifest', 'legacy_main', 'manifest_main', 'write_manifest', 'write_proposal',),  # build_manifest only serialises in memory, manifest_main calls write_manifest, legacy_main is the old main; write_manifest creates only the one explicit private 0600 inventory file (exclusive; never overwrites)
     'records.mail_adoption': ('_snapshot_db', 'main',),  # main --write-resolution-policy-proposal writes one new 0600 file via mail_resolution_proposal
-    'records.mail_arrival': ('main', 'write_state',),  # metadata-only arrival stamps and atomic 0600 mail-poll health state under the private runtime; no mail or project writes
+    'records.mail_arrival': ('_replace', 'main',),  # metadata-only arrival stamps and atomic 0600 mail-poll health state under the private runtime; no mail or project writes
     'records.mail_send': ('_Dir.append', 'init',),  # approvals/mail-send.jsonl attempt log + send.json/SEND-STOP at setup; 0600, owner-only
     'records.mail_poll': ('_poll_receipt', '_write_once', 'poll',),
     'records.mail_seen': ('_mark', '_undo',),  # AGE-6488: 0600 runs/mail-seen-*.json lists of message numbers only; no address, header or text
     'records.records_backup': ('backup_main', 'check_main',),  # backup_main appends DIR/backup-digests.jsonl (0600) after a verified local backup set; check_main is read-only on the backup dir and writes only the pipeline-health alert files in the separate <into>-alerts dir; never off-box
+    'records.daily_backup': ('Store.__init__', 'Store.commit', 'Store.copy', 'Store.seal', 'digest', 'fold', 'logged', 'restore'),  # AGE-6674: 0400 copies and private lists under the backup folder, one 0600 row of codes and counts in <into>-alerts, a restore into a new 0700 folder; the project is only read; never off-box
     'records.quiescence_audit': ('main',),  # writes only the 0600 evidence file --out, outside the project
     'records.writer_lease': ('wake',),  # one empty 0600 dot-file created and removed in RUNTIME/arrival; nothing persists
     'records.holds': ('_commit', '_write_receipt',),  # HOLD-RELEASE-1: one new 0600 receipt (sha256 prefixes and codes) in an owner-only dir outside the project; the ledger write is attempt counters only

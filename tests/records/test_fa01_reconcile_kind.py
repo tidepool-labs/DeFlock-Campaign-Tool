@@ -18,8 +18,6 @@ UNSUPPORTED_KINDS = (None, True, False, 0, 1, 2.5, [], ['mail'], ['attachment'],
                      'unsupported-kind', '', 'MAIL', 'Mail', 'mail ', 'Attachment', 'message', 'portal',
                      'digests')
 GATE = 'FA01-KIND-GATE'
-# Raw outcomes of the synthetic control, read back by tools/accept_fa01.py.
-CONTROL_OUTCOMES = []
 
 
 def message(**changes):
@@ -219,8 +217,6 @@ class GateControl(unittest.TestCase):
                     check_invalid_kind_rejected(self, kind_bypass, bad)
                 message_text = str(caught.exception)
                 self.assertIn(GATE + ' source kind=' + repr(bad), message_text)
-                CONTROL_OUTCOMES.append({'case': 'bypass', 'kind': repr(bad), 'outcome': 'assertion_failed',
-                                         'detail': message_text.splitlines()[0][:300]})
         # The bypass itself is not broken for legitimate input: only the gate differs.
         check_valid_match(self, kind_bypass)
 
@@ -229,8 +225,6 @@ class GateControl(unittest.TestCase):
         for bad in ('unsupported-kind', None, 1, []):
             with self.subTest(kind=bad):
                 check_invalid_kind_rejected(self, reconcile, bad)
-                CONTROL_OUTCOMES.append({'case': 'restored', 'kind': repr(bad), 'outcome': 'passed'})
-        CONTROL_OUTCOMES.append({'case': 'restored', 'kind': 'valid-match', 'outcome': 'passed'})
 
 
 if __name__ == '__main__':
