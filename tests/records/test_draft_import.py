@@ -13,10 +13,9 @@ from email import policy
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, draft_import as di, draft_templates
-from campaign_tool.records import mail_preview, mail_send as ms
+from campaign_tool.records import mail_preview
 from campaign_tool.records.outcomes import received_items
 from tests.records.test_mail_drafts import Base, DOC, EML, AGENCY_MID, REPO
-from tests.records.test_mail_send import SendBase
 
 
 def document():
@@ -354,9 +353,6 @@ class ImportTests(Base):
         row = self.imported()
         self.assertEqual(self.place()["placed"], 0)
         self.assertEqual(self.fake.messages, [])
-        with self.assertRaises(ms.MailSendError) as error:
-            ms._context(self.project, {}, row["id"], page_fingerprint=None, form_to=None, imap_factory=None)
-        self.assertEqual(error.exception.code, "not_approved")
         signature = self.signer.sign(aq.approval_payload(self.project, row["id"]))
         aq.edit(self.project, row["id"], "operator", "Edited body", expected_revision=0)
         with self.assertRaises(aq.ApprovalQueueError):
@@ -383,33 +379,3 @@ class ImportTests(Base):
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(json.loads(result.stdout)["action"], "would_queue")
         self.assertEqual(tree(self.project), before)
-
-
-class CorrespondenceSendTests(SendBase):
-    def draft(self, item=None, body=None, approve=True):
-        doc = document()
-        doc["envelope"]["to"] = "records-desk@agency.example"
-        doc["envelope"]["subject"] = "Re: Your request 4471"
-        doc["envelope"]["thread_item_id"] = received_items.item_id(DOC)
-        doc["envelope"]["recipient_basis"] = {"source_type": "source-header",
-            "source_id": received_items.item_id(DOC), "locator": "Reply-To", "checked": True}
-        path = self.root / "draft.json"
-        path.write_text(json.dumps(doc))
-        result = di.import_draft(self.project, path, apply=True)
-        row = aq.load_queue(self.project)[0]
-        return self.approve(result["id"]) if approve else row
-
-    def test_queue_approval_never_substitutes_for_recipient_text_outbox_signature(self):
-        self.on()
-        info = self.prepared()
-        self.assertEqual(info["draft"].to, "records-desk@agency.example")
-        self.assertEqual(info["draft"].body, document()["body"])
-        queue_sig = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
-        result = self.click(signature=queue_sig, fingerprint=info["fingerprint"])
-        self.assertEqual(result["code"], "approval_refused")
-        self.assertEqual(self.smtp.connections, 0)
-        self.assertEqual([r["state"] for r in self.outbox_rows()], ["proposed"])
-        self.assertIn("records-desk@agency.example", info["payload"])
-        self.assertIn("TAIL-Ω", info["payload"])
-        self.assertEqual(self.click()["state"], "sent")  # stub only, separately signed exact outbox payload
-        self.assertEqual(self.smtp.connections, 1)

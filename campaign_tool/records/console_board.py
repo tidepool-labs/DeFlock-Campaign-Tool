@@ -745,21 +745,19 @@ def agency_title(name, agency):
     return name
 
 
-def _in_drafts(source, rows, send_config):
+def _in_drafts(source, rows):
     """This office's approved letters Home names under "Check your Drafts folder": Home's own reader
-    (console_home.in_drafts_model, over this office's rows), so the two pages never disagree. None when the console
-    can send (Home's send cards cover those). Unreadable copies or results give none, so the page keeps its "check
-    first" words and never claims a letter waits."""
-    from . import console_calendar, console_home
+    (console_home.in_drafts_model, over this office's rows), so the two pages never disagree. Unreadable copies or
+    results give none, so the page keeps its "check first" words and never claims a letter waits."""
+    from . import console_home
     from .admin_panel import DRAFT_ID
-    state = console_home.in_drafts_model(
-        {"queue": {"state": "ok", "rows": rows}, "sends": console_calendar.sends_model(source, send_config)}, source)
+    state = console_home.in_drafts_model({"queue": {"state": "ok", "rows": rows}}, source)
     if state["state"] != "ok":
         return []
     return [r["id"] for r in state["rows"] if DRAFT_ID.fullmatch(r["id"])]
 
 
-def _agency_draft(project, source, model, agency, send_config=None):
+def _agency_draft(project, source, model, agency):
     """Return one eligible draft, a history destination, or None for an unreadable queue."""
     from . import console_home, console_oversight, console_page_approve
     from .admin_panel import DRAFT_ID
@@ -792,7 +790,7 @@ def _agency_draft(project, source, model, agency, send_config=None):
                 found = {"history": "/drafts?" + urllib.parse.urlencode({"agency": agency})}
             else:
                 found = {"history": "/drafts"}
-            letters = _in_drafts(source, rows, send_config)
+            letters = _in_drafts(source, rows)
             if letters:
                 found["in_drafts"] = letters
             return found
@@ -1442,8 +1440,7 @@ def serve(handler):
     today = datetime.now(timezone.utc).date()
     if parts.path == "/agency":
         if model["timeline"]["state"] == "ok":
-            model["agency_draft"] = _agency_draft(options["project"], options["source"], model, agency,
-                                                  options.get("send_config"))
+            model["agency_draft"] = _agency_draft(options["project"], options["source"], model, agency)
         model["message_links"] = tie_links(handler)
         try:  # FLK-REC-8: read-only machine reading from the selected source (pinned export or live), contained on failure
             model["followups"] = options["source"].followup_reading(options["run_id"])

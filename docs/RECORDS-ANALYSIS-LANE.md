@@ -251,6 +251,9 @@ and prints one `<slug> PACKET_*` line (and one `kind: packet` ledger line) holdi
   The latest observation is the newest retained run whose sync outcome for the agency is `SYNCED` or `UNCHANGED`, ordered by run id (never by mail date); failed, pending or conflicting runs clear nothing, and
   evidence that is malformed or whose text differs from the analysis input beyond header annotations holds conservatively. A flag on another page of the same record does not hold the finding. Hold order:
   existing checks, then `EVIDENCE_PAGE_OUT_OF_RANGE` / `EVIDENCE_PAGE_COUNT_UNKNOWN`, then `EVIDENCE_PAGE_UNCONFIRMED`, then `FINDING_UNREVIEWED` / `FINDING_REJECTED` / `FINDING_REVIEW_DEFERRED`.
+- **Links and ids in a finding (AGE-893).** A finding whose title, claim or citation holds a web address or a 32-character (or longer) hex id is refused
+  (`EVIDENCE_REFUSED privacy_lint`), as the old publishing gate refused it. `approve` re-runs the whole packet check on the stored packet, so one proposed
+  under older rules is refused there. Not covered here: the old gate's hold on a record with an unfinished redaction.
 - **Outbox.** `.analysis/packet-outbox/<slug>-<key[:12]>.json` (0600, atomic, schema `records-analysis-packet-v2`: `agency_id`, `slug`, `key`,
   `inputs` hashes, `packets[]` of `{packet, provenance}`, `held[]` of `{finding_id, code, ids}`), written only when `packets` is non-empty and
   the key is new. Outcomes: `PACKET_STAGED <file> n=<packets> held=<held> <code>=<n>…`, `PACKET_UNCHANGED`, `PACKET_NOTHING_OK`, `PACKET_ALL_HELD`.

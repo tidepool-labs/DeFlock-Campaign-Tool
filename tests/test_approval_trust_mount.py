@@ -236,6 +236,30 @@ class WrapperEnginePinTests(RenderedWrapperMixin, unittest.TestCase):
         self.refuses(text.replace(f"RELEASE_COMMIT={RELEASE}\n", f"RELEASE_COMMIT={RELEASE}\nRELEASE_COMMIT={'b' * 40}\n"),
                      "no single 40-hex RELEASE_COMMIT")
 
+    def test_the_link_form_is_resolved_in_the_container_to_one_engine(self):
+        link, engine = WORK + "/engine-current", "engine-" + RELEASE
+        with_commit = self.wrapper(engine=link)
+        text = with_commit.replace(f"RELEASE_COMMIT={RELEASE}\n", "")
+        asked = []
+        self.assertEqual(swap.wrapper_engine(text, lambda path: asked.append(path) or engine), f"{WORK}/{engine}")
+        self.assertEqual(asked, [link])
+        for bad in ("", "engine-" + RELEASE[:8], "../" + engine, engine + "/", "engine-current", engine + "\n"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "does not name one engine-"):
+                swap.wrapper_engine(text, lambda _: bad)
+        for other, reason in ((with_commit, "is not a /workspace/"),
+                              (text.replace(link, ENGINE, 1), "no single 40-hex RELEASE_COMMIT"),
+                              (text.replace(link, "/srv/engine-current"), "no single 40-hex RELEASE_COMMIT")):
+            with self.assertRaisesRegex(ValueError, reason):
+                swap.wrapper_engine(other, lambda _: engine)
+        self.refuses(text, "no single 40-hex RELEASE_COMMIT")  # nothing to resolve it with
+        driver = object.__new__(swap.Swap)
+        driver.state, calls = {"container": "synthetic"}, []
+        driver.sh = lambda argv, check: calls.append(argv) or (0, engine + "\n", "")
+        self.assertEqual(driver.container_link(link), engine)
+        self.assertEqual(calls, [["docker", "exec", "-u", "coder", "synthetic", "readlink", link]])
+        driver.sh = lambda argv, check: (1, engine, "no such container")
+        self.assertEqual(driver.container_link(link), "")
+
     def test_no_container_engine_refuses(self):
         text = self.wrapper(console=False, decisions=False)  # no docker exec post-step: host PYTHONPATH only
         self.assertIn('PYTHONPATH="$ENGINE_DIR"', text)

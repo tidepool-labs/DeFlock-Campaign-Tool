@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -65,6 +66,23 @@ class ProposeTests(Base):
                    "citations": [{"ref": "Policy 462.3, page 4", "verified": True}]}
         for p in (summary, finding):
             self.assertEqual(pp.propose(self.project, p, now=T0)["result"], "proposed")
+        # AGE-893: a finding's words carry no web address and no long hex id; other kinds may still link a page
+        for text in ("See https://records.example.test/log", "See www.example.test", "Id 0123456789abcdef0123456789ABCDEF"):
+            with self.subTest(text):
+                self.assertEqual(self.code(pp.propose, self.project, {**finding, "text": text}, now=T0), "privacy_lint")
+        self.assertEqual(pp.clean(doc(text="Read it at https://example.test/page"))["kind"], "document")
+
+    def test_a_finding_proposed_under_older_rules_is_refused_at_approval(self):  # AGE-893
+        base = {**doc(), "kind": "finding", "source": "f-old", "title": "Audit gap", "text": "Claim.",
+                "finding_state": "approved for public", "citations": [{"ref": "Policy 462.3, page 4", "verified": True}]}
+        for field in ({"title": "See www.example.test"}, {"text": "Id " + "0a" * 16},
+                      {"citations": [{"ref": "https://records.example.test/log", "verified": True}]}):
+            with self.subTest(field):
+                with mock.patch.object(pp, "FINDING_REFUSED", re.compile(r"(?!)")):
+                    ident = pp.propose(self.project, {**base, "source": "f-" + next(iter(field)), **field}, now=T0)["id"]
+                signature = self.sign(pp.payload(self.project, ident))
+                self.assertEqual(self.code(pp.approve, self.project, ident, signature, now=T0), "privacy_lint")
+        self.assertEqual({r["status"] for r in pp.status(self.project, T0)["packets"]}, {"proposed"})
 
     def test_refusals(self):
         bad = {
@@ -313,7 +331,6 @@ class ProvenanceTests(Base):
         self.assertEqual(self.code(pp.approve, self.project, ident, signature, now=T0), "approval_required")
 
     def test_closed_provenance_digest_kind_size_and_types(self):
-        import copy
         for key, value in (("extra", True), ("body_sha256", "0" * 64), ("queue_revision", True),
                            ("source_project_id", "bad"), ("correction", {}), ("target", {"website": "only"}),
                            ("citations", []), ("source_section", "x" * 129)):

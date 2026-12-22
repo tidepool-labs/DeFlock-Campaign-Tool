@@ -1,9 +1,7 @@
 """Synthetic Settings acceptance: no live files, transport or decisions."""
 import json
 import re
-import sqlite3
 import threading
-from contextlib import closing
 from datetime import datetime, timezone
 from unittest import mock
 
@@ -22,41 +20,26 @@ class SettingsTests(Base):
         return {str(p.relative_to(self.project)): p.read_bytes()
                 for p in self.project.rglob('*') if p.is_file()}
 
-    def render(self, config=None, drafts=None, source=None):
+    def render(self, drafts=None, source=None):
         before = self.snapshot()
-        html = cs.render(self.project, config, drafts, source=source)
+        html = cs.render(self.project, drafts, source=source)
         self.assertEqual(self.snapshot(), before)
         self.assertNotIn('<form', html)
         self.assertEqual(banned_words(html), [])  # every variant in plain words (AGE-3184); codes only in Technical details
         return html
-
-    def sending(self, html):
-        """The Sending rows as {label: value}."""
-        rows = html.split('<h2>Sending</h2><dl>', 1)[1].split('</dl>', 1)[0]
-        return dict(pair.split('</dt><dd>') for pair in rows.replace('<dt>', '').split('</dd>') if pair)
-
-    def config(self, **changes):
-        secret = self.write(self.project / 'password-canary', 'SYNTHETIC-CANARY-CONTENT')
-        data = dict(enabled=False, live=False, daily_cap=5, test_recipient='owner@example.invalid',
-                    smtp_host='smtp.example.invalid', smtp_user='fixture', smtp_password_file=str(secret),
-                    imap_config=str(self.project / 'not-read'), outbox_path=str(self.project / 'outbox.sqlite'))
-        data.update(changes)
-        return self.write(self.project / 'approvals' / 'send.json', data)
 
     def test_plain_sentence_at_the_top(self):
         html = self.render()
         task = html.split('<section class="task">', 1)[1].split('</section>', 1)[0]
         self.assertIn('Sending is not set up. Nothing can be sent from here.', task)
         self.assertNotIn('class="task-primary"', html)  # a read-only page has no main button
-        self.assertIn('<p role="status">Sending is off. Nothing can be sent now.</p>', self.render(self.config()))
 
     def test_approval_anchor_status_for_a_live_source_sits_in_run_details_and_keeps_sending_markup(self):
         html = self.render()
         fragment = '<p role="status" id="approval-anchor">Approval anchor state: unknown (no pinned export).</p>'
         self.assertLess(html.index('<details class="run-details">'), html.index(fragment))
         self.assertIn('<h2>Your approvals</h2><p>%s</p>' % cs._UNPINNED, html)
-        # AGE-3184 census 12-16: "Emergency stop: Off" read as if sending were off; the row says whether it is in use.
-        self.assertEqual(self.sending(html), {'Emergency stop': 'Not in use'})
+        self.assertIn('<h2>Sending</h2><details class="tech">', html)  # no rows: nothing here can send
         self.assertNotIn('approvals verify', html)
         self.assertNotIn('take effect', html)
 
@@ -75,38 +58,13 @@ class SettingsTests(Base):
         self.assertEqual(home.approval_words({'approval_anchor': anchor.OK, 'approval_anchor_pinned': False}),
                          cs._UNPINNED)  # a live source still cannot tell
 
-    def test_missing_and_invalid_send_config(self):
+    def test_a_project_without_settings_says_off_or_not_given(self):
         html = self.render()
         for text in ('not given to the console', '<dt>Public updates</dt><dd>Off</dd>',
                      '<dt>Update packets</dt><dd>Off</dd>', 'Public status lines switch: OFF',
                      'records public-updates off', 'records public-packets enable', 'followup-settings.json'):
             self.assertIn(text, html)
-        html = self.render(self.project / 'missing.json')
-        self.assertIn('We could not read the send settings, so nothing can be sent.', html)
-        self.assertEqual(self.sending(html), {'Send settings': 'Could not be read', 'Emergency stop': 'Not known'})
-        self.assertIn('the settings file’s own stop file is unknown', html)
         self.assertNotIn(str(self.project), html)
-
-    def test_sending_stops_modes_and_no_password_disclosure(self):
-        custom = self.write(self.project / '<stop>', '')
-        config = self.config(kill_file=str(custom))
-        self.write(self.project / 'approvals' / 'SEND-STOP', '')
-        self.write(self.project / 'modes' / 'RECORDS-SEND-STOP', '')
-        html = self.render(config, self.project / 'not-read-mailbox')
-        self.assertEqual(self.sending(html), dict((  # label/value pairs, not key: value, so the secret scan stays quiet
-            ('Turned on', 'No'), ('Can send now', 'No'), ('Daily limit', '5'), ('Sent today', '0'),
-            ('Sending mode', 'Test only'), ('Test address', 'owner@example.invalid'), ('Email password', 'Saved'),
-            ('Emergency stop', 'In use: nothing can be sent'))))
-        for text in ('Stop files present: approvals/SEND-STOP, modes/RECORDS-SEND-STOP, &lt;stop&gt;.',
-                     'Sending is off. Nothing can be sent now.', '<p>%s</p>' % UNREAD_DRAFTS):
-            self.assertIn(text, html)
-        for text in ('SYNTHETIC-CANARY-CONTENT', 'password-canary', str(self.project), '<stop>', 'Set up.'):
-            self.assertNotIn(text, html)
-        config = self.config(enabled=True, live=True)
-        html = self.render(config)
-        self.assertEqual((self.sending(html)['Sending mode'], self.sending(html)['Turned on']), ('Real emails', 'Yes'))
-        self.assertIn('The emergency stop is on. Nothing can be sent now.', html)  # the stop files still win
-        self.assertIn('<p>Not set up. Approved letters are not put in your email Drafts.</p>', html)
 
     def drafts_box(self, html):
         return html.split('<h2>Email drafts folder</h2>', 1)[1].split('</section>', 1)[0]
@@ -205,53 +163,6 @@ class SettingsTests(Base):
             box = self.drafts_box(self.render(drafts=self.project / 'missing.json', source=Placed(self.project, [copy()])))
             self.assertIn('<p>%s</p>' % UNREAD_DRAFTS, box)
             self.assertNotIn(goes, box)
-
-    def test_cap_today_count_and_unavailable_outbox(self):
-        config = self.config(enabled=True, live=True, daily_cap=1)
-        with closing(sqlite3.connect(self.project / 'outbox.sqlite')) as con:
-            con.execute('CREATE TABLE outbox(kind,state,draft_json,sent_at,sending_at)')
-            con.executemany('INSERT INTO outbox VALUES(?,?,?,?,?)', [
-                ('send_followup', 'sent', '{"intent_id":"recq-a"}', '2026-11-06T12:00:00Z', None),
-                ('send_followup', 'sent', '{"intent_id":"recq-b"}', '2026-11-05T12:00:00Z', None)])
-            con.commit()
-        with mock.patch.object(cs.mail_send, 'datetime', wraps=datetime) as clock:
-            clock.now.return_value = datetime(2026, 11, 6, 20, tzinfo=timezone.utc)
-            html = self.render(config)
-        rows = self.sending(html)
-        self.assertEqual((rows['Daily limit'], rows['Sent today'], rows['Can send now']), ('1', '1', 'No'))
-        self.assertIn('Today’s limit is reached. Nothing more can be sent today.', html)
-        self.write(self.project / 'outbox.sqlite', 'invalid')
-        html = self.render(config)
-        self.assertEqual(self.sending(html)['Sent today'], 'Not known')
-        self.assertIn('We could not check sending, so nothing can be sent now.', html)
-
-    def seed_outbox(self, *stamps):
-        with closing(sqlite3.connect(self.project / 'outbox.sqlite')) as con:
-            con.execute('CREATE TABLE outbox(kind,state,draft_json,sent_at,sending_at)')
-            con.executemany('INSERT INTO outbox VALUES(?,?,?,?,?)', [
-                ('send_followup', 'sent', '{"intent_id":"recq-%d"}' % i, stamp, None) for i, stamp in enumerate(stamps)])
-            con.commit()
-
-    def test_settings_budget_zone_matches_count(self):
-        config = self.config(enabled=True, live=True, daily_cap=5)
-        self.seed_outbox('2026-11-04T23:00:00Z')  # Nov 4 15:00 Pacific, Nov 4 23:00 UTC
-        counts = {}
-        for zone, label in ((None, 'America/Los_Angeles'), ('UTC', 'UTC')):
-            if zone:
-                self.write(self.project / 'campaign.json', dict(schema_version=1, timezone=zone))
-            with mock.patch.object(cs.mail_send, 'datetime', wraps=datetime) as clock:
-                clock.now.return_value = datetime(2026, 11, 5, 1, tzinfo=timezone.utc)
-                html = self.render(config)
-            self.assertIn('Today is counted in %s time' % label, html)
-            counts[label] = self.sending(html)['Sent today']
-        self.assertEqual(counts, {'America/Los_Angeles': '1', 'UTC': '0'})
-        self.write(self.project / 'campaign.json', dict(schema_version=1, timezone='No/Such_Zone'))
-        html = self.render(config)
-        rows = self.sending(html)
-        self.assertEqual((rows['Sent today'], rows['Can send now'], rows['Daily limit']), ('Not known', 'No', 'Not known'))
-        self.assertIn('Today’s count is not known', html)
-        for text in ('America/Los_Angeles', 'No/Such_Zone', 'SYNTHETIC-CANARY-CONTENT', str(self.project)):
-            self.assertNotIn(text, html)
 
     def test_reminder_overrides_and_invalid_duplicate_settings(self):
         path = self.project / 'followup-settings.json'

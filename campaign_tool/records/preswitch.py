@@ -130,7 +130,10 @@ def deps(root, modules=(), inventory=None, *, own=True):
 
 
 def load_plan(path):
-    plan = json.loads(path.read_text())
+    return plan_stages(json.loads(path.read_text()))
+
+
+def plan_stages(plan):
     if not isinstance(plan, dict) or plan.get("target_config_version") != 1:
         raise ValueError("PLAN_INVALID")
     stages = plan.get("stages")
@@ -198,6 +201,23 @@ def stage_flags(root, stages, temp):
     return check("FAIL" if any(r["status"] != "PASS" for r in rows) else "PASS", rows)
 
 
+def workbook_helpers(plan):
+    """A row for every --workbook-policy file of the plan that this engine's own loader refuses; none when all load."""
+    from .run_stages import internal_error
+    from .workbook_policy import load_native_workbook_policy
+
+    rows = []
+    for stage in plan["stages"]:
+        argv = [part for arg in stage["argv"] for part in arg.split("=", 1)]
+        for path in [value for name, value in zip(argv, argv[1:]) if name == "--workbook-policy"]:
+            try:
+                load_native_workbook_policy(path)
+            except Exception as error:  # the extract stage would hold every workbook, or fail
+                rows.append(dict(stage=stage["name"], module=argv[argv.index("-m") + 1], flag="--workbook-policy",
+                                 status="WORKBOOK_HELPER_REFUSED", internal=internal_error(error)))
+    return rows
+
+
 def probe_forms(temp):
     from . import extraction_routes, native_extract
     from .run_stages import internal_error
@@ -225,7 +245,7 @@ def probe_forms(temp):
     return check("FAIL" if any(r["status"] != "PASS" for r in rows) else "PASS", rows)
 
 
-def run(root=OWN_ROOT, stages=None):
+def run(root=OWN_ROOT, stages=None, plan=None):
     root = root.resolve()
     own = root == OWN_ROOT
     with tempfile.TemporaryDirectory(prefix="preswitch-") as directory:
@@ -233,6 +253,9 @@ def run(root=OWN_ROOT, stages=None):
         checks = {"A": deps(root, [s[1] for s in stages or []], own=own),
                   "B": stage_flags(root, stages, temp) if stages is not None else check("skipped", []),
                   "C": probe_forms(temp) if own else check("skipped", [{"status": "OTHER_TREE"}])}
+        refused = workbook_helpers(plan) if own and plan is not None else []
+        if refused:
+            checks["B"] = check("FAIL", checks["B"]["rows"] + refused)
     return {"schema_version": 1, "checks": checks,
             "overall": "FAIL" if any(c["status"] == "FAIL" for c in checks.values()) else "PASS"}
 
@@ -246,11 +269,12 @@ def main(argv=None):
     try:
         if module_path(args.engine_root.resolve(), "campaign_tool.records.run_stages") is None:
             raise ValueError("ENGINE_INVALID")
-        stages = load_plan(args.plan) if args.plan else None
+        plan = json.loads(args.plan.read_text()) if args.plan else None  # read once: it may be a pipe
+        stages = plan_stages(plan) if args.plan else None
     except (ValueError, OSError, TypeError, KeyError):
         parser.exit(2, "USAGE_INVALID\n")
     try:
-        report = run(args.engine_root, stages)
+        report = run(args.engine_root, stages, plan)
     except Exception as error:
         # No source, paths, parser snippets or exception messages in diagnostics.
         report = {"schema_version": 1, "checks": {k: check("FAIL", [{"status": "CHECK_RAISED",

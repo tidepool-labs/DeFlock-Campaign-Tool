@@ -500,7 +500,7 @@ class Home(unittest.TestCase):
         self.assertLess(page.index("/approve?id=" + older), page.index("/approve?id=" + newer))
 
     def test_decisions_cross_source_exact_time_order(self):
-        model = self.model(send_config="not-read")
+        model = self.model()
         stamp = lambda minutes: (NOW - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
         template = model["queue"]["rows"][0]
         model["queue"]["rows"] = [
@@ -509,8 +509,8 @@ class Home(unittest.TestCase):
         model["public"]["lines"] = [dict(model["public"]["lines"][0], id="p-line", proposed_at=NOW.timestamp() - 30 * 60)]
         model["packets"]["rows"] = [dict(model["packets"]["rows"][0], id="p-packet", proposed_at=stamp(40), age_hours=0)]
         rows = home.decision_rows(model, NOW.date())
-        self.assertEqual([r["id"] for r in rows], ["q-approved", "p-line", "p-packet", "q-pending"])
-        self.assertEqual([r["source"] for r in rows], ["sends", "public", "packets", "queue"])
+        self.assertEqual([r["id"] for r in rows], ["p-line", "p-packet", "q-pending"])  # an approved letter has no card
+        self.assertEqual([r["source"] for r in rows], ["public", "packets", "queue"])
         self.assertEqual({r["age_hours"] for r in rows}, {0})
 
     def test_decisions_exact_ties_and_unknown_times(self):
@@ -553,29 +553,27 @@ class Home(unittest.TestCase):
         self.assertNotIn("BODY-SENTINEL", home.render_home(model, ""))
 
     def test_sends_revision_matching_next_kinds_and_unknown_outcome(self):
-        model = self.model(send_config="not-read")
+        model = self.model()
         approved = dict(model["queue"]["rows"][0], status="approved", revision=2)
         model["queue"]["rows"].append(approved | {"id": "approved"})
         for kind in home.NEXT:
             model["queue"]["rows"].append(approved | {"id": kind, "kind": kind, "status": "pending"})
-        for state, revision, count in (("sent", 2, 0), ("sent", 1, 1), ("unknown", 2, 1), ("attempt", 2, 1)):
-            model["sends"]["rows"] = [{"queue_id": "approved", "revision": revision, "state": state}]
-            rows = home.decision_rows(model, NOW.date())
-            self.assertEqual(sum(r["kind_group"] == "send" for r in rows), count)
-            if state in ("unknown", "attempt"):
-                send_row = next(r for r in rows if r["kind_group"] == "send")
-                self.assertEqual(send_row["why"], home.UNCLEAR_SEND)
+        for state, revision, count in (("sent", 2, 0), ("failed", 2, 0), ("unknown", 1, 0), ("unknown", 2, 1), ("attempt", 2, 1)):
+            with self.subTest(state=state, revision=revision):
+                model["sends"]["rows"] = [{"queue_id": "approved", "revision": revision, "state": state}]
+                cards = [r for r in home.decision_rows(model, NOW.date()) if r["id"] == "approved"]
+                self.assertEqual([(r["kind_group"], r["why"], r["link"]) for r in cards],
+                                 [("send", home.UNCLEAR_SEND, "/review?id=approved")] * count)
                 # AGE-3184: the warning is on the Home card itself, and never sends G to Sent mail (our sends leave
                 # no copy there).
                 shown = visible_text(home.render_home(model, ""))
-                self.assertIn("We cannot tell if it went out. Do not send it again until someone checks what happened.",
-                              shown)
+                self.assertEqual("We cannot tell if it went out. Do not send it again until someone checks what happened."
+                                 in shown, bool(count))
                 self.assertNotIn("Sent mail", shown)
                 self.assertNotIn("reconcile", shown)
-            elif count:
-                self.assertNotIn("We cannot tell if it went out", visible_text(home.render_home(model, "")))
-        model["sends"]["configured"] = False
-        self.assertFalse(any(r["kind_group"] == "send" for r in home.decision_rows(model, NOW.date())))
+        model["sends"]["rows"] = []
+        rows = home.decision_rows(model, NOW.date())
+        self.assertNotIn("approved", [r["id"] for r in rows])  # an approved letter with no result has no card
         for kind, (group, _) in home.NEXT.items():
             row = next(r for r in rows if r["kind"] == kind)
             self.assertEqual((row["kind_group"], row["link"]), (group, "/review?id=" + kind))
@@ -618,7 +616,6 @@ class Home(unittest.TestCase):
             ({"kind": "next-site-update"}, [], [place()], False),
             ({"kind": "message_link"}, [], [place()], False),
         ]
-        switches = {"can_send": False, "reason": "not_configured"}
         for changes, results, placements, listed in cases:
             with self.subTest(changes=changes, results=results, placements=placements):
                 row = base | {"id": "approved"} | changes
@@ -630,7 +627,7 @@ class Home(unittest.TestCase):
                 # its own status line, LINK_STATUS).
                 if row["status"] == "approved" and not row.get("approval_unverified") and row["kind"] != "message_link":
                     unsent, delivery = review.delivery_context(source, row)
-                    status = review.approval_status(None, row, switches, source, None if unsent else delivery)
+                    status = review.approval_status(None, row, source, None if unsent else delivery)
                     self.assertEqual(status.startswith("Approved, not sent. A copy went to your Drafts folder."), listed)
                 page = home.render_home(dict(model, in_drafts=state), "")
                 self.assertEqual('id="to-send"' in page, listed)
@@ -672,9 +669,6 @@ class Home(unittest.TestCase):
         model["in_drafts"] = home.in_drafts_model(model, Source(error=md.MailDraftError("mail_drafts_invalid")))
         self.assertEqual(model["in_drafts"]["state"], "unavailable")
         self.assertIn("We cannot tell which approved letters we put in your Drafts folder.", home.render_home(model, ""))
-        # When the console can send, Home's send cards cover these letters: nothing is read twice.
-        model["sends"] = {"state": "ok", "rows": [], "configured": True}
-        self.assertEqual(home.in_drafts_model(model, Source(error=md.MailDraftError("unused"))), {"state": "ok", "rows": []})
 
     def test_a_decision_comes_before_letters_already_approved(self):
         # AGE-3184 live 390 px after f268d369: "Check your Drafts folder" and its three office links filled the phone
@@ -760,9 +754,9 @@ class Home(unittest.TestCase):
             self.assertIn(plain([source])[0] + ": unavailable", page)
             self.assertIn("Needs you", page)
         with mock.patch.object(mail_send, "results", side_effect=OSError):
-            self.assertEqual(self.model(send_config="not-read")["sends"]["state"], "unavailable")
+            self.assertEqual(self.model()["sends"]["state"], "unavailable")
         (self.project / "approvals" / mail_send.RESULTS).write_bytes(b"invalid\n")
-        self.assertEqual(self.model(send_config="not-read")["sends"]["state"], "unavailable")
+        self.assertEqual(self.model()["sends"]["state"], "unavailable")
         (self.project / pu.JOURNAL).write_bytes(b"invalid\n")
         self.assertEqual(self.model()["public"]["state"], "unavailable")
         (self.project / "approvals" / "queue.jsonl").write_bytes(b"invalid\n")

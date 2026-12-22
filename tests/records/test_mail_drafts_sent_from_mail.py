@@ -96,6 +96,7 @@ class SentFromMail(unittest.TestCase):
         cell = admin_panel._mailbox_cell(unsent, edited)
         self.assertIn("Earlier revision 2 is in Drafts", cell)
         self.assertIn("Nothing has been sent", cell)
+        self.assertEqual(admin_panel._mailbox_cell(unsent, edited, logged=True), cell.replace("<br>Draft only. Nothing has been sent.", ""))
 
     def test_sent_copy_matching_two_drafts_marks_neither(self):
         other = "<rec-fedcba9876543210fedcba9876543210@campaign.example>"
@@ -182,7 +183,7 @@ class SentFromMail(unittest.TestCase):
         source.send_results.return_value = []
         source.mail_drafts.return_value = live
         self.assertEqual(receipt(source, draft), "Sent from your mail on Dec 13, 2026 at 8:09 AM.")
-        self.assertEqual(console_review.approval_status(self.project, draft, {"can_send": True}, source=source),
+        self.assertEqual(console_review.approval_status(self.project, draft, source=source),
                          "Sent from your mail on Dec 13, 2026 at 8:09 AM.")
         self.assertEqual(console_review.delivery_context(source, draft)[0], False)
         source.mail_drafts.return_value = [row()]

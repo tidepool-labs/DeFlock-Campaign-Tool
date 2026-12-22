@@ -565,9 +565,9 @@ class Calendar(unittest.TestCase):
         self.assertNotIn("awaiting your approval (Home)", html)  # the engine's note: the lines below say it in words
         self.assertNotIn("approved; sending is yours", html)
         self.assertIn("<span>Waiting for your approval.</span>", html)
-        # RETURN #2530: sends are not tracked in this setup, so the approved one says an earlier send cannot be seen.
-        self.assertIn("<span>Approved. You send it yourself. This console does not track sending, so it cannot tell "
-                      "if it already went out. Check before you send.</span>", html)
+        # RETURN #2530: sends are not tracked here, so the approved one says an earlier send cannot be seen.
+        self.assertIn("<span>Approved. You send it yourself. We cannot tell here if it already went out. Check before "
+                      "you send.</span>", html)
         self.assertNotIn("<span>Approved. You send it yourself.</span>", html)
         self.assertEqual(banned_words(html), [])
         self.assertEqual(ics.count("BEGIN:VEVENT"), 2)
@@ -584,13 +584,13 @@ class Calendar(unittest.TestCase):
         for revision, state, count in ((2, "sent", 0), (1, "sent", 1), (2, "failed", 1),
                                        (2, "unknown", 1), (2, "attempt", 1)):
             with self.subTest(revision=revision, state=state):
-                model["sends"] = {"state": "ok", "configured": True,
-                                  "rows": [{"queue_id": q["id"], "revision": revision, "state": state}]}
+                model["sends"] = {"state": "ok", "rows": [{"queue_id": q["id"], "revision": revision, "state": state}]}
                 items = cc.entries(model, TODAY)
                 self.assertEqual(len(items), count)
                 if items:
-                    self.assertIn("approved; sending is yours", items[0]["label"])
-                    self.assertNotIn("send not tracked", items[0]["label"])
+                    self.assertIn("approved; sending is yours (%s)" % (
+                        "delivery unresolved; reconcile in the outbox before any retry" if state in ("unknown", "attempt")
+                        else "send not tracked"), items[0]["label"])
                 self.assertEqual(cc.to_ics(items, NOW).count("BEGIN:VEVENT"), count)
         for status in ("rejected", "cancelled", "expired"):
             self.assertEqual(cc.entries(stub(register([]), [self.engine_row(status)]), TODAY), [])
@@ -602,25 +602,20 @@ class Calendar(unittest.TestCase):
     def test_unresolved_delivery_is_said_not_a_plain_send_prompt(self):
         # AGE-3184 self-review: an approved follow-up whose earlier send is unknown or mid-attempt must not read as
         # "You send it yourself"; the planner's do-not-retry warning has to be visible, not only in Details.
-        # RETURN #2530: sends not tracked at all is the same doubt, said on the row; a tracked send with no earlier
-        # attempt keeps the plain prompt.
+        # RETURN #2530: with no such record there is still a doubt (G's own sends are not in it), said on the row.
         q = self.engine_row("approved")
-        untracked = ("Approved. You send it yourself. This console does not track sending, so it cannot tell if it "
-                     "already went out. Check before you send.")
-        for state, unresolved, configured in (("unknown", True, True), ("attempt", True, True),
-                                              ("failed", False, True), ("failed", False, False)):
-            with self.subTest(state=state, configured=configured):
+        untracked = "Approved. You send it yourself. We cannot tell here if it already went out. Check before you send."
+        for state, unresolved in (("unknown", True), ("attempt", True), ("failed", False)):
+            with self.subTest(state=state):
                 model = stub(register([]), [q])
-                model["sends"] = {"state": "ok", "configured": configured,
-                                  "rows": [{"queue_id": q["id"], "revision": 2, "state": state}]}
+                model["sends"] = {"state": "ok", "rows": [{"queue_id": q["id"], "revision": 2, "state": state}]}
                 shown = visible_text(cc.render(model, TODAY, TODAY.replace(day=1)))
                 warning = ("Approved, but we cannot tell if it already went out. Do not send it again until someone "
                            "checks what happened.")
                 self.assertEqual(warning in shown, unresolved)
                 self.assertNotIn("sent mail", shown.lower())  # our sends leave no copy there: never point at it
-                self.assertEqual(untracked in shown, not configured)
+                self.assertEqual(untracked in shown, not unresolved)
                 self.assertEqual("Approved. You send it yourself." in shown, not unresolved)
-                self.assertEqual("Approved. You send it yourself. This console" in shown, not configured)
 
     def test_next_date_button_opens_the_named_entry_only(self):
         # AGE-3184 self-review: the box names the next date; its button must open that entry's agency, never a later
@@ -641,17 +636,34 @@ class Calendar(unittest.TestCase):
         self.model([])
         with mock.patch.object(cc.mail_send, "results", return_value=[]) as results:
             cc.load(str(self.project), RUN, NOW)
-            results.assert_not_called()
-            model = cc.load(str(self.project), RUN, NOW, send_config="not-read")
             results.assert_called_once_with(str(self.project), strict=True)
-        with mock.patch.object(cc.mail_send, "results", side_effect=cc.mail_send.MailSendError("invalid")):
-            model = cc.load(str(self.project), RUN, NOW, send_config="not-read")
+        with mock.patch.object(cc.mail_send, "results", side_effect=cc.mail_send.MailSendError("send_io")):
+            self.assertEqual(cc.load(str(self.project), RUN, NOW)["sends"], {"state": "unavailable", "code": "send_io"})
+        copied = mock.Mock(snapshot=True)
+        copied.send_results.return_value = [{"queue_id": "q", "revision": 1, "state": "sent"}]
+        self.assertEqual(cc.sends_model(copied), {"state": "ok", "rows": copied.send_results.return_value})
+        for error, code in ((cc.mail_send.MailSendError("console_model_missing"), "console_model_missing"),
+                            (OSError("unreadable"), "sends_unreadable")):
+            copied.send_results.side_effect = error
+            self.assertEqual(cc.sends_model(copied), {"state": "unavailable", "code": code})
+        model = cc.load(str(self.project), RUN, NOW)
+        model["sends"] = cc.sends_model(copied)
         model["queue"]["rows"] = [self.engine_row("approved"), self.engine_row(request_id="R-2")]
         items, notes = cc.build(model, TODAY)
         self.assertEqual([e["request"] for e in items], ["R-2"])
         self.assertIn("follow-up planned sends: unavailable (sends_unreadable)", notes)
         model["queue"] = {"state": "unavailable"}
         self.assertEqual(cc.entries(model, TODAY), [])
+
+    def test_a_project_that_never_logged_a_send_is_not_called_unreadable(self):
+        for folder in (False, True):  # neither approvals/ nor the log; then approvals/ without the log
+            with self.subTest(approvals=folder):
+                if folder:
+                    (self.project / "approvals").mkdir(mode=0o700)
+                model = self.model([])
+                self.assertEqual(model["sends"], {"state": "ok", "rows": []})
+                self.assertFalse([n for n in cc.build(model, TODAY)[1] if "planned sends" in n])
+                self.assertNotIn("sent emails", cc.render(model, TODAY, TODAY.replace(day=1)))
 
     def test_boundary_months_are_rejected(self):
         for bad in ("0000-01", "0001-01", "9999-12", "2201-01", "1899-12"):

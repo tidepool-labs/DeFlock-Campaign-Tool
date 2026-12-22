@@ -10,7 +10,7 @@ Data: `run-outputs/<run>/outcomes/timeline.json` (REC-TL-1), plus `release-links
 ## Home (CON-HOME-1)
 
 `GET /` is the read-only Home decision queue, with counts by kind. Requests,
-follow-ups, unsent approvals (when sending is configured), status lines and
+follow-ups, approved letters that may already have gone out, status lines and
 proposed packets share one queue: most overdue first, then closing windows,
 then oldest. Overdue is arithmetic on our records, not a legal finding.
 Open links lead to the existing action pages; Home adds no approval or send.

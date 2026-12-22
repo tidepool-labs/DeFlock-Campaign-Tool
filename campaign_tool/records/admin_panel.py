@@ -1,5 +1,4 @@
-"""Private local records dashboard with draft decisions. Nothing here publishes or runs anything, and it sends
-only through the opt-in, switched-off-by-default Approve and send path in ``mail_send`` (``--send-config``).
+"""Private local records dashboard with draft decisions. Nothing here publishes, sends or runs anything.
 
 Read model over the canonical ledger, an explicit run report, one run's received items, an optional kit
 root and the approval queue; see docs/RECORDS-ADMIN-PANEL.md. Stdlib only, loopback only.
@@ -21,7 +20,7 @@ import urllib.parse
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, mail_drafts, mail_send, run_report, schedule, site_prs
+from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, mail_drafts, run_report, schedule, site_prs
 from . import ask_gate, ask_ledger, console_origin, console_automation
 from . import console_access, console_export, console_journal, console_layout, console_review, console_settings, console_snapshot
 from . import console_data_age, console_pages, console_phone, console_phone_enrol
@@ -343,7 +342,7 @@ def _check_stale_hours(value):
 
 
 def load_dashboard(project, run_id, *, run_report_path=None, kit_root=None, as_of=None, timers=DEFAULT_TIMERS,
-                   system=True, send_config=None, source=None):
+                   system=True, source=None):
     """Read-only. Every source fails independently; nothing is created or written."""
     check_run_id(run_id)
     now, day = parse_as_of(as_of)
@@ -360,8 +359,7 @@ def load_dashboard(project, run_id, *, run_report_path=None, kit_root=None, as_o
              "report": _load_report(run_report_path, run_id), "received": _load_received(project, run_id),
              "kit": _load_kit(kit_root, day), "queue": _load_queue(project, source),
              "mail_drafts": _load_mail_drafts(project, source),
-             "send": mail_send.switch_state(project, send_config, now=now) if send_config else None,
-             "mail_send": mail_send.results(project) if send_config else None,
+             "sends": console_calendar.sends_model(source or console_snapshot.LiveSource(project)),
              "health": _load_health(processing, now),
              "system": _load_system(project, timers) if system else None}
     return model
@@ -767,7 +765,7 @@ def _step_card(d, number, approved_word, token):
         esc("%s: %s" % (who, state.rstrip(".").lower())), card)
 
 
-def _mailbox_cell(model, d):
+def _mailbox_cell(model, d, logged=False):
     """Mailbox state of one draft from the placement journal. Nothing here sends or contacts a server."""
     mb = model.get("mail_drafts")
     if mb is None:
@@ -784,7 +782,7 @@ def _mailbox_cell(model, d):
             return ""
         lines = ["Earlier revision %s is in Drafts; the edited text is not placed until it is approved."
                  % esc(max(r["revision"] for r in earlier))] if earlier else []
-        lines += sent_lines or ["Draft only. Nothing has been sent."]
+        lines += sent_lines or ([] if logged else ["Draft only. Nothing has been sent."])
         return "<dt>Mailbox</dt><dd>%s</dd>" % "<br>".join(lines)
     lines = []
     if now is None:
@@ -804,8 +802,26 @@ def _mailbox_cell(model, d):
     for r in sorted(mine.values(), key=lambda r: r["revision"]):
         if r["state"] == "superseded":
             lines.append("Revision %s superseded by revision %s" % (esc(r["revision"]), esc(r.get("superseded_by"))))
-    lines += sent_lines or ["Draft only. Nothing has been sent."]
+    lines += sent_lines or ([] if logged else ["Draft only. Nothing has been sent."])
     return "<dt>Mailbox</dt><dd>%s</dd>" % "<br>".join(lines)
+
+
+def _send_cell(model, d):
+    """What the record of sent letters says of this approved revision. Read only; the console sends nothing."""
+    sends = model["sends"]
+    if d["status"] != "approved":
+        return ""
+    if sends["state"] != "ok":
+        return "<dt>Send</dt><dd>Record of sent letters unavailable: %s</dd>" % esc(sends["code"])
+    last = next((r for r in sends["rows"] if (r["queue_id"], r.get("revision")) == (d["id"], d["revision"])), None)
+    if last is None:
+        return ""
+    if last.get("state") == "sent":
+        text = "Sent %s (message id <code>%s</code>)" % (esc(last.get("at")), esc(last.get("message_id") or ""))
+    else:
+        text = esc("Send refused: %s" % last.get("code") if last.get("state") in ("refused", "failed") else
+                   console_review.UNRESOLVED)
+    return "<dt>Send</dt><dd>%s</dd>" % text
 
 
 def _drafts_section(model, token):
@@ -834,8 +850,9 @@ def _drafts_section(model, token):
             out.append("<dt>Approved by</dt><dd>%s</dd>" % esc(d["approved_by"]))
         from . import mail_preview
         out.append("</dl>" + mail_preview.context_html(d.get("review_context")) + "<dl>")
-        out.append(_mailbox_cell(model, d))
-        out.append(mail_send.send_cell(model, d, live))
+        sends = model["sends"]  # a log that names any version of the letter, or that we cannot read: never say nothing was sent
+        out.append(_mailbox_cell(model, d, sends["state"] != "ok" or any(r["queue_id"] == d["id"] for r in sends["rows"])))
+        out.append(_send_cell(model, d))
         out.append("<dt>Text</dt><dd><pre>%s</pre></dd></dl>" % esc(d["body"]))
         if live and d["status"] == "pending":
             out.append('<p><a href="/review?id=%s">Review</a></p>' % i)
@@ -970,7 +987,6 @@ def access_actor(email):
 ROUTES = {"/approvals/approve": ("approve", ("csrf_token", "id", "signature", "body", "expected_revision")),
           "/approvals/reject": ("reject", ("csrf_token", "id", "reason")),
           "/approvals/edit": ("edit", ("csrf_token", "id", "body", "expected_revision"))}
-SEND_ROUTE = ("send", ("csrf_token", "id", "fingerprint", "signature", "to", "confirm"))
 RELINK_PATH = "/message-links/relink"
 SECURITY = (("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "same-origin"),
             ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
@@ -1178,10 +1194,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         if console_oversight.serve(self):  # Screens E and F
             return
-        path, _, query = self.path.partition("?")
-        if path == "/send":
-            return self._prepare_send(query)
-        route = path
+        route = self.path.partition("?")[0]
         if route not in RETURNS:
             if console_pages.serve(self):
                 return
@@ -1196,32 +1209,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if route == "/next-steps":
             return self._send(200, render_next_steps(model, csrf_token=self.csrf_token()))
         self._send(200, render_dashboard(model, csrf_token=self.csrf_token(), served=route == "/dashboard"))
-
-    def _prepare_send(self, query):
-        """Review page behind Approve and send: read-only, contacts the Drafts mailbox only when sending is on."""
-        path = self.server.options.get("send_config")
-        args = urllib.parse.parse_qs(query, keep_blank_values=True)
-        ident = (args.get("id") or [""])[0]
-        if path is None or not DRAFT_ID.fullmatch(ident) or len(args.get("to", [])) > 1:
-            return self._fail(404 if path is None else 400)
-        hooks = self.server.send_hooks
-        info = mail_send.prepare(self.server.options["project"], path, ident, to=(args.get("to") or [None])[0],
-                                 imap_factory=hooks.get("imap_factory", mail_send.mail_poll.default_connect))
-        if info["code"] == "recipient_missing":
-            return self._send(200, mail_send.render_need_to(ident))
-        self._send(200, mail_send.render_prepare(info, self.server.csrf_token))
-
-    def _post_send(self, fields):
-        path = self.server.options.get("send_config")
-        if path is None:
-            return self._fail(404)
-        hooks = self.server.send_hooks
-        result = mail_send.send_one(
-            self.server.options["project"], path, fields["id"], actor=self.server.actor,
-            page_fingerprint=fields["fingerprint"], signature=fields["signature"].replace("\r\n", "\n"),
-            to=fields["to"], confirm=fields["confirm"], imap_factory=hooks.get("imap_factory", mail_send.mail_poll.default_connect),
-            smtp_factory=hooks.get("smtp_factory"))
-        self._send(409 if result["state"] == "refused" else 200, mail_send.render_result(result))
 
     def _refuse_method(self):
         self._fail(405)
@@ -1357,8 +1344,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.server.pinner is not None:
             journal = self.server.decisions_dir is not None
-            if journal and self.path == "/send":
-                return self._fail(404)  # sending stays unavailable in export mode
             if (self.path == "/manual-event" and not self.server.manual_events_dir) or (self.path != "/manual-event" and not journal):
                 return self._fail(503, "read_only_export")  # no journal: nothing runs before this
         if not self._begin():
@@ -1381,7 +1366,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         if self.path == RELINK_PATH:
             return self._post_relink()
-        route = ROUTES.get(self.path) or (SEND_ROUTE if self.path == "/send" else console_manual_events.ROUTE if self.path == "/manual-event" else None)
+        route = ROUTES.get(self.path) or (console_manual_events.ROUTE if self.path == "/manual-event" else None)
         if route is None:
             return self._fail(404)
         fields = self._body()
@@ -1415,8 +1400,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         ident = fields["id"]
         if not DRAFT_ID.fullmatch(ident):
             return self._fail(400)
-        if action == "send":  # one message per POST; nothing else is read from the body
-            return self._post_send(fields)
         value = fields[names[2]].replace("\r\n", "\n")
         if not value.strip():
             if back == "review":
@@ -1551,7 +1534,7 @@ def _check_backup_alerts_dir(path, *write_locations):
 
 
 def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=None, kit_root=None, as_of=None,
-                 timers=DEFAULT_TIMERS, system=True, mail_drafts_config=None, send_config=None, public_origin=None,
+                 timers=DEFAULT_TIMERS, system=True, mail_drafts_config=None, public_origin=None,
                  access_config=None, access_clock=None, manual_events_dir=None, meetings_dir=None, export_root=None,
                  decisions_dir=None, access_keys=None, analysis_root=None, flock_store=None, backup_alerts_dir=None,
                  stale_hours=console_data_age.DEFAULT_STALE_HOURS, phone_enrol_dir=None):
@@ -1579,7 +1562,7 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
                 console_journal.check_dir(decisions_dir, export_root)
         except ValueError:
             raise PanelError("decisions_dir_invalid") from None
-        if project is not None or run_id != "auto" or send_config or mail_drafts_config:
+        if project is not None or run_id != "auto" or mail_drafts_config:
             raise PanelError("export_mode_invalid")
         project = export_root
     elif project is None or run_id == "auto":
@@ -1635,10 +1618,9 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
     server.manual_events_dir = manual_events_dir
     server.mail_drafts_config = mail_drafts_config
     server.meetings_dir = meetings_dir
-    server.send_hooks = {}  # tests inject imap_factory / smtp_factory; production uses the real ones
     server.options = {"project": os.path.abspath(project), "run_id": run_id, "run_report_path": run_report_path,
                       "kit_root": kit_root, "as_of": as_of, "timers": tuple(timers), "system": system,
-                      "send_config": send_config, "source": console_snapshot.LiveSource(os.path.abspath(project))}
+                      "source": console_snapshot.LiveSource(os.path.abspath(project))}
     server.pinner = console_snapshot.Pinner(os.path.abspath(project)) if export_root is not None else None
     setattr(server, "stale_hours", stale_hours)
     server.decisions_dir = decisions_dir
@@ -1683,8 +1665,6 @@ def panel_parser():
     parser.add_argument("--no-system", action="store_true", help="skip timer and disk checks")
     parser.add_argument("--mail-drafts-config", metavar="FILE",
                         help="owner-only mailbox config: after Approve, place that one draft in the Drafts folder")
-    parser.add_argument("--send-config", metavar="FILE",
-                        help="owner-only send.json: enables the Approve and send button (still off until enabled)")
     parser.add_argument("--access-config", metavar="FILE",
                         help="owner-only JSON {aud,email,team_domain}; required with --public-origin")
     parser.add_argument("--access-keys", metavar="FILE",
@@ -1717,7 +1697,7 @@ def main(argv=None):
         if args.decisions_dir is not None and args.export_root is None:
             raise PanelError("journal_needs_export")
         if (args.project is None) == (args.export_root is None) or (args.export_root is not None and (
-                args.run_id != "auto" or args.render or args.send_config or args.mail_drafts_config)):
+                args.run_id != "auto" or args.render or args.mail_drafts_config)):
             raise PanelError("export_mode_invalid")
         try:
             console_manual_events.check_manual_events_dir(args.manual_events, args.project or args.export_root)
@@ -1761,7 +1741,7 @@ def main(argv=None):
         server = build_server(args.project, args.run_id, actor=args.actor, port=args.port,
                               run_report_path=args.run_report, kit_root=args.kit_root, as_of=args.as_of,
                               timers=timers, system=not args.no_system, mail_drafts_config=args.mail_drafts_config,
-                              send_config=args.send_config, public_origin=args.public_origin,
+                              public_origin=args.public_origin,
                               access_config=access, manual_events_dir=args.manual_events, meetings_dir=args.meetings_dir,
                               export_root=args.export_root, decisions_dir=args.decisions_dir, access_keys=args.access_keys,
                               analysis_root=args.analysis_root, flock_store=args.flock_store,
@@ -1773,9 +1753,8 @@ def main(argv=None):
     except OSError:
         print("panel_start_failed", file=sys.stderr)
         return 1
-    print(f"Records dashboard on http://127.0.0.1:{server.server_address[1]}/ (loopback only). " + (
-        "Approve and send is configured (off until enabled)." if args.send_config else "Nothing is sent.")
-        + (" Public origin: " + args.public_origin if args.public_origin else ""), flush=True)
+    print(f"Records dashboard on http://127.0.0.1:{server.server_address[1]}/ (loopback only). Nothing is sent."
+          + (" Public origin: " + args.public_origin if args.public_origin else ""), flush=True)
     if args.export_root and os.environ.get("INVOCATION_ID"):
         from .golive_adapt_host_console import log_panel_source
 
