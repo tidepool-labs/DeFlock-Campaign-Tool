@@ -17,6 +17,7 @@ from datetime import date
 
 from . import content, kit_agencies
 from .privacy_patterns import categories as privacy_categories
+from .records.agency_run.cross_logs import _collapse, _header_key, normalize_org_name  # noqa: F401
 
 WARNING = "A count is a lead, not evidence"
 MAX_BYTES = 100 * 1024 * 1024
@@ -54,14 +55,6 @@ def _guard_agency_metadata(agency_id, agency_name):
         raise ValueError("search-log agency_id contains a control character; repair kit/agencies.json")
     if isinstance(agency_name, str) and _has_control(agency_name):
         raise ValueError("search-log agency_name contains a control character; repair kit/agencies.json")
-
-
-def _collapse(text):
-    return " ".join(text.casefold().split())
-
-
-def _header_key(text):
-    return _collapse(text.replace("_", " "))
 
 
 def _open_regular(path, what, limit):
@@ -371,14 +364,6 @@ def format_summary(summary):
 # ---- DF1107-02: names in the log against the recorded sharing list (private, read-only) ----------------------------
 
 SHARING_WARNING = "Names differ between systems; a mismatch is a lead, not evidence"
-
-
-def normalize_org_name(name):
-    """The DF0237-04 name rule: casefold, collapse whitespace, drop ONE terminal ASCII period, trim. Nothing fuzzier."""
-    key = " ".join(name.casefold().split())
-    if key.endswith("."):
-        key = key[:-1]
-    return key.strip()
 
 
 def _read_sharing_file(root):

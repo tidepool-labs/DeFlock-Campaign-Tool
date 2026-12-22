@@ -10,7 +10,22 @@ import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from campaign_tool.search_log import _header_key, normalize_org_name
+
+def _collapse(text):
+    return " ".join(text.casefold().split())
+
+
+def _header_key(text):
+    return _collapse(text.replace("_", " "))
+
+
+def normalize_org_name(name):
+    """The DF0237-04 name rule: casefold, collapse whitespace, drop ONE terminal ASCII period, trim. Nothing fuzzier."""
+    key = " ".join(name.casefold().split())
+    if key.endswith("."):
+        key = key[:-1]
+    return key.strip()
+
 
 MAX_BYTES = 100 * 1024 * 1024
 MAX_ROWS = 2000000

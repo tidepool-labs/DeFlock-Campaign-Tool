@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import kit, kit_check, law
 from .cpra_cites import CURRENT_CPRA_ASK, FORMER_CPRA_NOTE, find_former_cpra_cites
+from .records.draft_templates import ASK_REST, DENIAL_TEMPLATE
 
 CHANNELS = ("email", "portal", "mail", "muckrock")
 MUCKROCK_URL = re.compile(r"https://www\.muckrock\.com/foi/(?:[a-z0-9-]+/){0,2}[a-z0-9-]*-[0-9]+/?")  # recorded, never fetched
@@ -1456,33 +1457,7 @@ def followup(root, agency_id, as_of=None, *, replace=False, law_base=None, today
             **_receipt_pair(entry)}
 
 
-DENIAL_TEMPLATE = """# Denial reply draft: {name}{subject}
-
-DRAFT — NOT SENT. Review before sending it yourself.
-
-To: {name}, records custodian
-
-{first}On {sent_on} we sent a records request by {channel} to {name}. On {denied_on} we recorded the agency's response
-as a denial. We asked for: [EDIT ME: what you asked for]
-
-{stated}{former_note}Please:
-1. {first_ask}
-2. Send the parts of the requested records that are not exempt, with only the exempt portions redacted.
-3. Explain the denial in writing.
-{current_ask}{citations}
-Thank you,
-
-{signoff}
-
----
-Draft only. Not legal advice.
-law package: {status}
-"""
-
-
 ASK_ALL = "Tell us which exemption or other legal basis the agency relied on for each record or category withheld."
-ASK_REST = ("For each record or category withheld that the reasons above do not cover, tell us which exemption or "
-            "other legal basis the agency relied on.")
 
 
 def denial_reply(root, agency_id, rules=(), *, replace=False, law_base=None):
