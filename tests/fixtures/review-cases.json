@@ -1,5 +1,5 @@
 {
- "description": "Synthetic review_blockers parity cases shared by campaign_tool/review.py and workers/shared/src/review.ts. Regenerate expected_blockers with tests/test_review_fixture.py --regenerate.",
+ "description": "Synthetic review_blockers cases for campaign_tool/review.py. Regenerate expected_blockers with tests/test_review_fixture.py --regenerate.",
  "cases": [
   {
    "name": "valid_documented_fact_two_reviewers",

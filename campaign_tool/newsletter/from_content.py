@@ -1,7 +1,6 @@
 """Build a newsletter manifest from a campaign's own reviewed ``content/``.
 
-The manifest has the same shape as the Worker's ``newsletterManifest`` (see
-``draft.py``), so offline campaigns get the same draft. Only published findings
+The manifest has the shape described in ``draft.py``. Only published findings
 are loaded by ``content.load_content``; cancelled meetings are left out here.
 The since/upcoming window is applied by ``build_draft``, not duplicated. Each
 finding carries its ``corrections`` (``[{"date": "YYYY-MM-DD", "note"}]``) so a

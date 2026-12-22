@@ -95,9 +95,8 @@ authenticate independent review, prove deployed applicability or grant activatio
 8. **Hold activation until every gate passes.** Require final combined-head CI,
    independent review, artifact/install binding, fresh writer proof, profile
    closure, isolated restore, qualified rollback and explicit owner activation
-   authority. PR96's source-date/unattended limits, PR98's provider dependencies
-   and PR97's coordinated Worker/migration/runner plus persistent-result storage
-   requirements must be resolved if adopted. Publication approval is separate.
+   authority. PR96's source-date/unattended limits and PR98's provider dependencies
+   must be resolved if adopted. Publication approval is separate.
    No live jobs, migration, backup, storage change or deployment ran here.
 
 ## PR98 contracts still missing; smallest next slice

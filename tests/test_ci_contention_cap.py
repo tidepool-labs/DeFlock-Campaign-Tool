@@ -239,9 +239,7 @@ class WorkflowContract(unittest.TestCase):
         required = {
             'records.yml': {'affected': tuple(f'affected ({n})' for n in range(5)),
                             'offline': ('offline (3.12)',), 'pin-guard': ('pin-guard',)},
-            'runner.yml': {'runner': ('runner',), 'image': ('image',)},
             'campaign-install.yml': {'wheel': ('wheel',)},
-            'workers.yml': {'workers': ('workers',)},
             'records-release.yml': {'package': ('package (3.12)',)},
             'records-recovery.yml': {'recovery-composition': ('recovery-composition (3.12)',)},
             'records-wp5.yml': {'wp5': ('wp5 (3.12)',)},
@@ -286,7 +284,7 @@ class WorkflowContract(unittest.TestCase):
         # and tags are for pushes/schedule alone. Bug caught: an unconditional
         # `fetch-depth: 0` (full clone on every PR job) creeping back into a workflow.
         pr_only_full_history = "fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}"
-        history_readers = {'records.yml', 'workers.yml', 'offline.yml'}  # git diff HEAD^1 (affected, pin-guard, workers, ruff-changed)
+        history_readers = {'records.yml', 'offline.yml'}  # git diff HEAD^1 (affected, pin-guard, ruff-changed)
         workflow_dir = ci_affected.ROOT / '.github/workflows'
         for path in sorted(workflow_dir.glob('*.yml')):
             with self.subTest(workflow=path.name):

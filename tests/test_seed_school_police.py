@@ -19,8 +19,7 @@ from campaign_tool import discovery, kit, law  # noqa: E402
 
 KERN_HIGH = "Kern High School District Police Department"
 SEED_FILES = (REPO_ROOT / "data" / "agencies" / "us-ca.json",
-              REPO_ROOT / "campaign_tool" / "_resources" / "data" / "agencies" / "us-ca.json",
-              REPO_ROOT / "workers" / "wizard" / "src" / "generated" / "agencies-us-ca.json")
+              REPO_ROOT / "campaign_tool" / "_resources" / "data" / "agencies" / "us-ca.json")
 # Districts that rely on city or sheriff school resource officers, or have only a security/safety
 # division, or whose department an official page did not confirm: never listed.
 NOT_LISTED = ("San Jose Unified School District", "Oakland Unified School District",

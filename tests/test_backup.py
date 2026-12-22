@@ -1,4 +1,4 @@
-"""Backup export / verify / restore round trip, tamper detection, modes, hosted export, CLI.
+"""Backup export / verify / restore round trip, tamper detection, modes, CLI.
 
 Synthetic campaign directories only.
 """
@@ -174,64 +174,6 @@ class BackupTests(unittest.TestCase):
         r = cli("verify", "--file", self.base / "nope.tar")
         self.assertEqual(r.returncode, 1)
         self.assertNotIn("Traceback", r.stderr)
-
-
-class FakeWorkspace:
-    """Stand-in for the runner client: serves export.json and originals by hash."""
-
-    def __init__(self, originals, campaign_id="01synthetic000000000000000"):
-        self.originals = originals
-        self.calls = []
-        self.export = {
-            "schema_version": 1, "campaign_id": campaign_id, "exported_at": "2026-09-30T00:00:00Z",
-            "tables": ["campaign", "original", "receipt_occurrence"],
-            "rows": {
-                "campaign": [{"campaign_id": campaign_id, "name": "Hosted Synthetic", "jurisdiction": "us-ca",
-                              "county_name": "Synthetic", "law_package_status": "draft", "external_sends": "approval_required"}],
-                "original": [{"campaign_id": campaign_id, "sha256": sha, "byte_count": len(data)} for sha, data in originals.items()],
-                "receipt_occurrence": [{"receipt_id": "r1", "sha256": next(iter(originals), ""), "source_id": "s"}],
-            },
-        }
-
-    def get(self, path):
-        self.calls.append(path)
-        if path == "/api/runner/export.json":
-            return json.dumps(self.export).encode("utf-8")
-        sha = path.rsplit("/", 1)[-1]
-        return self.originals[sha]
-
-
-class HostedExportTests(unittest.TestCase):
-    def test_export_hosted_round_trip(self):
-        data = b"hosted synthetic original\n"
-        sha = hashlib.sha256(data).hexdigest()
-        client = FakeWorkspace({sha: data})
-        with tempfile.TemporaryDirectory(prefix="synthetic-hosted-") as tmp:
-            out = Path(tmp) / "hosted.tar"
-            manifest = backup.export_hosted(client, out)
-            self.assertEqual(sorted(manifest["files"]), ["campaign.json", "private/d1-export.json", "private/objects/" + sha])
-            self.assertEqual(manifest["source"], {"kind": "hosted", "campaign_id": "01synthetic000000000000000", "exported_at": "2026-09-30T00:00:00Z"})
-            self.assertEqual(manifest["counts"]["objects"], 1)
-            self.assertEqual(manifest["counts"]["receipts"], 1)
-            self.assertEqual(client.calls, ["/api/runner/export.json", "/api/runner/originals/" + sha])
-            self.assertTrue(backup.verify(out)["ok"])
-            target = Path(tmp) / "restored"
-            backup.restore(out, target)
-            campaign = json.loads((target / "campaign.json").read_text())
-            self.assertEqual(campaign["state"], "CA")
-            self.assertEqual(campaign["hosted_campaign_id"], "01synthetic000000000000000")
-            export = json.loads((target / "private" / "d1-export.json").read_text())
-            self.assertEqual(export["rows"]["campaign"][0]["name"], "Hosted Synthetic")
-            self.assertEqual((target / "private" / "objects" / sha).read_bytes(), data)
-
-    def test_export_hosted_refuses_hash_mismatch(self):
-        sha = hashlib.sha256(b"expected").hexdigest()
-        client = FakeWorkspace({sha: b"something else"})
-        with tempfile.TemporaryDirectory(prefix="synthetic-hosted-") as tmp:
-            out = Path(tmp) / "bad.tar"
-            with self.assertRaisesRegex(backup.BackupError, "did not match its hash"):
-                backup.export_hosted(client, out)
-            self.assertFalse(out.exists())
 
 
 if __name__ == "__main__":

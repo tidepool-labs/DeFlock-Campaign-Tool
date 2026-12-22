@@ -1,20 +1,20 @@
 """PUBLISH_PATHS: one entry for every code path that emits an artefact a member of the public could read, or that feeds one.
 
 Declarative data; the only behaviour is pure marker admission (check_marker refuses a blank or empty marker). tests/test_publish_path_coverage.py drives each entry with a synthetic email, phone and plate and
-proves it refuses; fails on an emitting module, an emitting function or a Worker emission site that is not named here; and fails
-on a second copy of the patterns. Add the entry for a new output path in the same change that adds the path.
+proves it refuses; fails on an emitting module or function that is not named here; and fails on a second copy of the patterns.
+Add the entry for a new output path in the same change that adds the path.
 
 What this does NOT prove: the patterns have deliberate blind spots (bare 10-digit runs and plain-word emails are not matched),
 so a registered path that passes the lint can still carry personal data. The registry covers paths, not detection. It sits under
 the human publish gate and BF-df-redaction's sign-off, never in place of them.
 
-Fields: id; module (repo path); entry_point; artefact_kind (page|feed|card|report|brief|draft|post|export); audience (public|pre-public);
-lint (privacy|privacy+legal: privacy refuses, the legal-claim guard only flags and never refuses; upstream: the path sends text
-another registered path already linted, named by inherits); redaction_required; marker (nonblank text, or a nonempty tuple of nonblank texts, the module
-source must keep: each lint call); driver (how the test feeds it); inherits (id of the path that lints the text, or None); note.
+Fields: id; module (repo path); entry_point; artefact_kind (page|feed|card|report|brief|draft|export); audience (public|pre-public);
+lint (privacy|privacy+legal: privacy refuses, the legal-claim guard only flags and never refuses); redaction_required; marker
+(nonblank text, or a nonempty tuple of nonblank texts, the module source must keep: each lint call); driver (how the test feeds
+it); note.
 
-EMISSION_SITES binds every Python function that writes a file inside a registered module to a registry id. WORKER_EMISSIONS pins how
-many Worker (TypeScript) sends, uploads and serves each file makes. A new writer or send fails the test until it is added here.
+EMISSION_SITES binds every Python function that writes a file inside a registered module to a registry id. A new writer fails the
+test until it is added here.
 """
 
 
@@ -29,10 +29,10 @@ def check_marker(marker):
     return marker
 
 
-def _entry(id, module, entry_point, kind, audience, lint, marker, driver, note, redaction=True, inherits=None):
+def _entry(id, module, entry_point, kind, audience, lint, marker, driver, note):
     check_marker(marker)
     return {"id": id, "module": module, "entry_point": entry_point, "artefact_kind": kind, "audience": audience, "lint": lint,
-            "redaction_required": redaction, "marker": marker, "driver": driver, "inherits": inherits, "note": note}
+            "redaction_required": True, "marker": marker, "driver": driver, "note": note}
 
 
 GATE = "_privacy_gate(model, cfg)"
@@ -55,8 +55,6 @@ PUBLISH_PATHS = (
            "data/findings.json, .csv, sources, meetings, agencies, data/cameras.csv"),
     _entry("map-geojson", "campaign_tool/site.py", "_plan_site", "export", "public", "privacy", GATE, "site",
            "camera, city and county GeoJSON copies; all decoded JSON text is linted before any write"),
-    _entry("runner-build-site", "runner/handlers/build_site.py", "run", "page", "public", "privacy+legal", "build_site(root)", "runner",
-           "calls campaign_tool.site.build_site, so it inherits site-pages; a refusal fails the job and uploads nothing"),
     _entry("newsletter-draft", "campaign_tool/newsletter/draft.py", "build_draft", "draft", "pre-public", "privacy+legal",
            ("_EMAIL.search(blob)", "_PHONE.search(blob)", '"plate" in categories(blob)'), "newsletter",
            "pre-public: the draft is linted as the last step before it is returned"),
@@ -64,8 +62,6 @@ PUBLISH_PATHS = (
            "kit/social/: finding, meeting, outcome and campaign-event drafts; nothing under public/"),
     _entry("instagram-drafts", "campaign_tool/social_instagram.py", "build_instagram", "draft", "pre-public", "privacy", "refusal(",
            "instagram", "kit/instagram/: images and captions linted before writing; nothing under public/"),
-    _entry("social-post", "workers/workspace/src/executors/post_social.ts", "privacyHits", "post", "public", "privacy",
-           "privacyHits(text)", "worker", "the Worker's per-post lint; its patterns live in social_adapter.ts", redaction=False),
     _entry("flock-report", "tools/flock_report.py", "lint", "report", "pre-public", "privacy+legal", "privacy.", "report",
            "private report lint"),
     _entry("flock-page", "tools/flock_page.py", "lint", "page", "pre-public", "privacy+legal", "privacy.", "page", "story page lint"),
@@ -84,23 +80,6 @@ PUBLISH_PATHS = (
            "the site-pages gate covers the final page"),
     _entry("readiness-snapshot", "campaign_tool/cli.py", "readiness", "report", "pre-public", "privacy", "categories(sentence)",
            "readiness", "readiness JSON: next-action sentences are linted"),
-    _entry("worker-site-upload", "workers/workspace/src/site_artifacts.ts", "PUBLIC_BUCKET.put", "page", "public", "upstream",
-           ("PUBLIC_BUCKET.put(key, data,", "PUBLIC_BUCKET.put(manifestKey(version),"), "upstream",
-           "stores scanned files and reserves and seals their version manifest", inherits="runner-build-site"),
-    _entry("worker-deploy-site", "workers/workspace/src/executors/deploy_site.ts", "CACHE.put", "page", "public", "upstream",
-           'CACHE.put("site_version"', "upstream", "moves the site_version pointer to files already stored",
-           inherits="worker-site-upload"),
-    _entry("worker-public-serve", "workers/public-site/src/index.ts", "fetch", "page", "public", "upstream", "object.body", "upstream",
-           "serves the stored files read-only", inherits="worker-site-upload"),
-    _entry("worker-send-mail", "workers/workspace/src/executors/send_mail.ts", "sender.send", "draft", "public", "upstream",
-           "sender.send(", "upstream", "sends the approved proposal text; no Worker-side privacy lint, the draft path lints",
-           inherits="flock-email"),
-    _entry("worker-outbox", "workers/workspace/src/executors/outbox_sender.ts", "fetcher", "draft", "public", "upstream",
-           "this.fetcher(", "upstream", "outbound transport for the approved proposal text", inherits="flock-email"),
-    _entry("worker-brevo", "workers/workspace/src/brevo.ts", "call", "draft", "public", "upstream", '"POST"', "upstream",
-           "newsletter transport for the approved issue", inherits="newsletter-draft"),
-    _entry("worker-social-adapter", "workers/workspace/src/executors/social_adapter.ts", "post", "post", "public", "upstream",
-           'method: "POST"', "upstream", "the platform call, reached only through post_social after privacyHits", inherits="social-post"),
 )
 
 # (registry id, module, function): every function that writes a file inside a registered Python module.
@@ -122,14 +101,3 @@ EMISSION_SITES = (
     ("flock-report", "tools/flock_report.py", "build"), ("flock-report", "tools/flock_report.py", "region"),
     ("flock-report", "tools/flock_report.py", "write"),
 )
-
-# file: (registry id, number of matches of the Worker emission pattern in that file)
-WORKER_EMISSIONS = {
-    "workers/workspace/src/site_artifacts.ts": ("worker-site-upload", 3),
-    "workers/workspace/src/executors/deploy_site.ts": ("worker-deploy-site", 1),
-    "workers/public-site/src/index.ts": ("worker-public-serve", 1),
-    "workers/workspace/src/executors/send_mail.ts": ("worker-send-mail", 1),
-    "workers/workspace/src/executors/outbox_sender.ts": ("worker-outbox", 2),
-    "workers/workspace/src/brevo.ts": ("worker-brevo", 4),
-    "workers/workspace/src/executors/social_adapter.ts": ("worker-social-adapter", 1),
-}

@@ -36,7 +36,7 @@ def digest(blob):
 
 
 def legacy_manifests():
-    """Manifests without updates/actions: template, Worker-shaped and a --from-content-shaped explicit manifest."""
+    """Manifests without updates/actions: template, a plain one and a --from-content-shaped explicit manifest."""
     template = {"schema_version": 1, "campaign": {"name": "Synthetic", "base_url": None, "county_name": "Synthetic"},
                 "since": None, "findings": [], "meetings": []}
     worker = {"schema_version": 1, "campaign": {"name": "Synthetic", "base_url": "https://synthetic.example.invalid",

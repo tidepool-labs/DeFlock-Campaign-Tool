@@ -4,16 +4,7 @@ Open-source tools to help local organizers investigate automated license plate r
 
 **Status: early development, not a production-ready campaign platform.** The initial implementation is an offline starter. It does not contact agencies, send email, provision infrastructure, determine legal violations, or publish findings automatically.
 
-## Organizer entry point
-
-If your campaign has a hosted workspace, sign in there: its home screen shows
-what is waiting on you, request reminders, snapshot age and every organizer action.
-The previous dashboard is at `/status`. [Workers setup and status](docs/WORKERS.md)
-explain this interface; this repository does not provision a workspace for you.
-
 ## Start locally
-
-This is the documented fallback when a hosted workspace is not available.
 
 New organizer? After cloning, run `python3 -m campaign_tool setup --directory ../my-campaign`.
 Answer name, county, two-letter state and optional city/place; setup runs offline and lists drafts to review.
@@ -83,17 +74,9 @@ An offline test suite (synthetic fixtures only, no network) runs in GitHub Actio
 
 `jurisdictions/us-ca/package.json` encodes California's Public Records Act deadlines and the SB 34 ALPR statute (Civ. Code § 1798.90.5 et seq.) as data, with a primary source and effective date on every rule. It ships with `status: draft`; `doctor` reports `reviewed_law_package: false` until an independent reviewer marks it `reviewed`. Preview a package with `python3 -m campaign_tool.law show us-ca`. See [jurisdictions/README.md](jurisdictions/README.md) and [docs/LAW-PACKAGES.md](docs/LAW-PACKAGES.md).
 
-## Cloudflare Workers (tested offline, not deployed)
+## Digest and outbox (tested offline)
 
-Tested offline, deploy scheduled, nothing provisioned: see [hosted path status](docs/STATUS.md#hosted-path-deploy-scheduled-nothing-provisioned-g-2026-11-01).
-
-`workers/` contains the setup wizard, the Access-protected organizer workspace and the public-site Worker described in [docs/WORKERS.md](docs/WORKERS.md): resumable setup with an encrypted one-hour session, a provisioning plan with per-resource receipts and a rollback list (`DRY_RUN=1` records calls without performing them), Access JWT validation, the runner API from [docs/CONTRACTS.md](docs/CONTRACTS.md), approval cards, cron run receipts, inbound-mail preservation, the review and publication workflow ([docs/PUBLICATION.md](docs/PUBLICATION.md)), Brevo newsletter drafts and sends behind approval cards ([docs/NEWSLETTER.md](docs/NEWSLETTER.md)), manual meetings with comment kits ([docs/MEETINGS.md](docs/MEETINGS.md)) and the D1 export and backup job ([docs/BACKUP.md](docs/BACKUP.md)). Run `cd workers && npm ci && npm run check`. No campaign has been deployed with it; `send_request`, `send_followup`, `post_social` and `pay_fee` executors refuse with stable codes until an outbox or a person completes them.
-
-## Runner, digest and outbox (tested offline, not deployed)
-
-Tested offline, deploy scheduled, nothing provisioned: see [hosted path status](docs/STATUS.md#hosted-path-deploy-scheduled-nothing-provisioned-g-2026-11-01).
-
-`runner/` is the container that pulls jobs from the workspace Worker and runs the engine: `classify_mail` (rule-based classification of preserved MIME, attachments stored by hash with receipts), `extract` (the sandboxed intake worker reused unchanged), `digest` (`campaign_tool/digest`: deterministic redaction with stable placeholders, versioned detectors with exact locators, an optional model over redacted text only, `strict_local` refusing non-local model hosts; every conclusion without a model is `needs_attorney_review`), `draft_followup` (proposes a `send_followup` card, never sends) and `build_site` (builds, leak-checks, stages to the public bucket and proposes `deploy_site`). `campaign_tool/outbox.py` is the only code that sends records requests (newsletters go to Brevo through the `send_newsletter` approval card): a journal with idempotent keys, approval and identity requirements, per-agency daily and fee caps, MuckRock 402 → blocked, and ambiguous failures that block resends until reconciled. See [docs/RUNNER.md](docs/RUNNER.md), [docs/OUTBOX.md](docs/OUTBOX.md), `runner/Dockerfile`, `runner/compose.example.yml` and `runner/cloudflare-container.md`. Smoke test: `python3 -B -m runner --once --fake` (exit 3 = idle). No runner has been attached to a deployed workspace and no live send has been made.
+`campaign_tool/digest` does deterministic redaction with stable placeholders, versioned detectors with exact locators and an optional model over redacted text only (`strict_local` refuses non-local model hosts); every conclusion without a model is `needs_attorney_review`. `campaign_tool/outbox.py` is the only code that sends records requests: a journal with idempotent keys, approval and identity requirements, per-agency daily and fee caps, MuckRock 402 → blocked, and ambiguous failures that block resends until reconciled. See [docs/CONTRACTS.md](docs/CONTRACTS.md#privacy-tiers) and [docs/OUTBOX.md](docs/OUTBOX.md). No live send has been made.
 
 ## Run the records pipeline
 
@@ -171,8 +154,10 @@ from an existing agency's host, or that another agency holds, refuses the file
 
 ## Planned, not yet implemented
 
-The current list of planned work, and of what is live, offline-only or frozen,
-is in [docs/STATUS.md](docs/STATUS.md).
+The current list of planned work, and of what is live or offline-only,
+is in [docs/STATUS.md](docs/STATUS.md). The hosted version (setup wizard, organizer workspace and container runner on
+Cloudflare) was never switched on and was removed on 2026-12-21; its last state is under the git tag
+`archive-hosted-version-1221`.
 
 See [LAUNCH.md](LAUNCH.md) for the end-to-end picture and the launch gates, plus [roadmap](docs/ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [data handling](docs/DATA-HANDLING.md), and [Cloudflare launch checklist](docs/CLOUDFLARE.md).
 

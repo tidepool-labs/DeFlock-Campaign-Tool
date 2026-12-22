@@ -212,6 +212,11 @@ limits appear in the attempt. Only tighter inherited limits add to the
 budget fingerprint, so the normal rollout can reuse completed work.
 An interrupted process cannot supply new units or child links.
 
+On a complete or partial PDF or workbook extraction the worker records the library
+name and version it loaded (`parser` in its digest); a missing or malformed version is
+left out. The parent does not import a parser to guess the version. This is an
+observation from the worker: verify package pins separately when installing an image.
+
 Both this worker and the separate native format decoder lower their own
 soft and hard [Linux process limits](https://man7.org/linux/man-pages/man2/getrlimit.2.html)
 (`RLIMIT_NPROC`) to zero before parsing. Linux counts tasks across the real
