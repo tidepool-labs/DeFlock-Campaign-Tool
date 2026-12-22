@@ -33,38 +33,15 @@ class StoreCheckTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="synthetic-store-check-")
         self.addCleanup(temporary.cleanup)
         self.addCleanup(os.umask, os.umask(0o077))  # planted fixtures stay owner-only (RF2010-5 loose_mode)
-        self.base = Path(temporary.name)
-        self.root = self.base / "campaign"
-        self.objects = self.root / "private" / "objects"
-        self.cli("init", "--name", "Synthetic Campaign", "--county", "Synthetic", "--state", "CA")
-
-    def cli(self, command, *arguments, code=0):
-        result = subprocess.run(
-            [sys.executable, "-B", "-m", "campaign_tool", command, "--directory", str(self.root),
-             *map(str, arguments)], cwd=REPO_ROOT, capture_output=True, text=True, timeout=20)
-        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
-        self.assertNotIn("Traceback", result.stderr)
-        return result
-
-    def check(self, code):
-        result = self.cli("status", "--check", code=code)
-        decoder = json.JSONDecoder()
-        counts, end = decoder.raw_decode(result.stdout)
-        block, _ = decoder.raw_decode(result.stdout[end:].lstrip())
-        return counts, block["check"], result
-
-    def snapshot(self):
-        found = {}
-        for path in sorted(self.root.rglob("*")):
-            info = os.lstat(path)
-            found[str(path.relative_to(self.root))] = (info.st_mode, info.st_size, info.st_mtime_ns)
-        return found
+        self.root = Path(temporary.name) / "campaign"
+        (self.root / "private").mkdir(parents=True)
 
     def test_ledger_without_objects_table_is_unreadable(self):
         private = self.root / "private"
         sqlite3.connect(private / "ledger.sqlite").close()
         with self.assertRaisesRegex(ValueError, "^ledger unreadable: OperationalError$"):
             store_check.check_store(self.root)
+
 
 RACE_SCRIPT = """
 import json, os, socket, sys

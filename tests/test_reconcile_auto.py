@@ -7,8 +7,6 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import subprocess
-import sys
 import tempfile
 import unittest
 from types import MappingProxyType
@@ -27,14 +25,9 @@ class ReconcileTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         self.campaign = self.base / 'campaign'
-        self.run_cli('init', '--name', 'Synthetic', '--county', 'Synthetic', '--state', 'CA')
         self.objects = self.campaign / 'private' / 'objects'
-
-    def run_cli(self, *args):
-        result = subprocess.run([sys.executable, '-B', '-m', 'campaign_tool', args[0],
-                                 '--directory', str(self.campaign), *args[1:]],
-                                cwd=REPO, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        for folder in (self.campaign, self.objects.parent):
+            folder.mkdir(mode=0o700)
 
     def ingest(self, name, data):
         digest = hashlib.sha256(data).hexdigest()
