@@ -230,7 +230,7 @@ python3 -m campaign_tool finding correct "$FINDING_ID" --directory "$CAMPAIGN" -
 
 Reference: [PUBLICATION.md, social drafts](PUBLICATION.md#social-drafts-never-posted), [PUBLICATION.md, press drafts](PUBLICATION.md#press-drafts) and [NEWSLETTER.md, drafts](NEWSLETTER.md#drafts).
 
-Each command writes private drafts from published findings only and sends or posts nothing. Review every draft before anyone uses it. A draft you edited is kept; the fresh version goes to a `.suggested` folder. Make them after publication or a correction, and run them again after the next correction. The newsletter command here is the offline `campaign_tool.newsletter` module; it needs the built `public/` to check its links. The hosted approval flow in [PUBLICATION.md](PUBLICATION.md#propose-approve-execute) is frozen context only. There is no send or record-sent step in this guide.
+Each command writes private drafts from published findings only and sends or posts nothing. Review every draft before anyone uses it. A draft you edited is kept; the fresh version goes to a `.suggested` folder. Make them after publication or a correction, and run them again after the next correction. The newsletter command here is the offline `campaign_tool.newsletter` module; it needs the built `public/` to check its links. There is no send or record-sent step in this guide.
 
 ```sh
 python3 -m campaign_tool social --directory "$CAMPAIGN"

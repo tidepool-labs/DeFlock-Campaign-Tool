@@ -191,9 +191,3 @@ package status (`draft`/`reviewed`) and whether a portal approval file exists. E
   comparison row will be unknown"), `present_valid` with `agency_count` and `confirmed_field_count` (the literal count of
   fact entries whose `applicability_confirmed` is `true`, not verified evidence or a row outcome), or `invalid` with the
   loader's fixed `code`. It is informational: no new issue, no exit change, and no permission to send or publish.
-
-## Open question: the hosted workspace
-
-The hosted workspace is one campaign per deployment (`CAMPAIGN_ID` in `workers/workspace/src/env.ts`). Hosting several
-campaigns means either several deployments or a schema change. Either costs money, so it is the owner's decision, with
-the cost shown first. Nothing is provisioned or implemented here.

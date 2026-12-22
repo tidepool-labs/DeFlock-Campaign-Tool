@@ -26,7 +26,7 @@ check. Requests go round-robin over every built .html/.xml/.js/.css path
 (path, bytes, requests, errors, p50, p95) and `failed_paths` (any non-200).
 
 This measures the generated first-party static starter and Python fixture server.
-It does not measure Cloudflare Worker/D1 throughput, authenticated APIs, extraction,
+It does not measure a real host's throughput, extraction,
 model services, external providers, mobile rendering or production capacity.
 Those issue #7 acceptance requirements remain open and need their own bounded
 owned/stubbed targets. No third-party load or live deployment is authorized.

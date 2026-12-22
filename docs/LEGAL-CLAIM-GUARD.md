@@ -46,17 +46,13 @@ wording is not seen (so `not, as far as anyone can tell, ...` still flags, which
 | Flock region report draft | `tools/flock_report.py region` | stdout | same | yes (build; `--check` not) |
 | Flock page story | `tools/flock_page.py build`/`lint`/`check` | stdout, `<area> <index>` | same | yes |
 | Flock publish findings (PUBLISH.json) | `tools/flock_publish.py export`/`--check` | stdout; entry stays `pending` | the human approval of `pending` is the gate | yes |
-| Newsletter draft | `campaign_tool/newsletter/draft.py` | `review_flags` in the draft (key present only when flagged, so clean drafts stay byte-identical); stderr from the CLI | **yes**: Worker `Approve & send` copies `review_flags` into the `send_newsletter` proposal; the draft screen and the approval card both show a "Wording review required" notice above the unchanged Approve button | yes |
+| Newsletter draft | `campaign_tool/newsletter/draft.py` | `review_flags` in the draft (key present only when flagged, so clean drafts stay byte-identical); stderr from the CLI | author's run; the draft is reviewed by hand before anyone sends it | yes |
 | Site build, CLI | `campaign_tool/cli.py build` | stdout after the file list | stdout of the author's run | yes (finding content) |
-| Site build, runner job | `runner/handlers/build_site.py` | `review_flags` in the job outputs and (manual path) in the `deploy_site` proposal; one `site.legal_claim_review` log line | **yes**: the deploy_site approval card shows the notice; for cards created before the build (`proposeRebuild`), the `/approvals` page reads the flags from the card's `build_job_id` job outputs | yes (finding content) |
 | Campaign comment asks | `campaign_tool/meeting_stage.py` (`meetings-stage`, `site.json.comment_asks` and `--ask`), site build scan | `review_flags` in the `meetings-stage` JSON and the same notes on stderr, place `--ask[2]` or `site.json.comment_asks[2]`; site build notes list the site asks | author's run; advisory, the kit is still written | yes |
-| Social post drafts | `campaign_tool/social.py` | stderr from the `social` command | author's run only. The Worker `post_social` executor is `not_implemented`, so no card exists to carry flags yet | yes at generation; **no card path to cover** |
+| Social post drafts | `campaign_tool/social.py` | stderr from the `social` command | author's run only | yes at generation |
 
-Behaviour shared by every row: a flag is advisory. Exit codes, the build, the upload, the card state and the Approve button are
-unchanged; the card text carries rule names and places, never the offending wording. Tests: `tests/runner/test_build_site*.py`
-(runner flags, producer-owned envelope path, a scan fault is a flag), `workers/workspace/test/workflow-http.test.ts` (flags
-shown on the real `/subscribers` and `/approvals` pages while the card stays proposed and approvable), and
-`tests/flock/test_legal_claim_guard.py`.
+Behaviour shared by every row: a flag is advisory. Exit codes and the build are unchanged; a note carries rule names and
+places, never the offending wording. Tests: `tests/flock/test_legal_claim_guard.py`.
 
 ## Second tier: advisory wording warnings (DF2007-15)
 

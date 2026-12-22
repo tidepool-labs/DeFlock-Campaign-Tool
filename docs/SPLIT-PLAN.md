@@ -6,16 +6,16 @@ Status: design documented; engine extraction has not started. The offline CLI is
 
 | Location | Contains | Excludes |
 | --- | --- | --- |
-| Public engine | Templates, schema, generic map and cards, signup adapters, analytics code, Worker, tests, docs, synthetic example | Real campaign records, private analysis, contact lists, credentials, Access settings |
+| Public engine | Templates, schema, generic map and cards, signup adapters, analytics code, tests, docs, synthetic example | Real campaign records, private analysis, contact lists, credentials, Access settings |
 | Private campaign | County/agency/branding configuration, approved public findings/evidence notes/stories/meetings, pinned engine version | Original productions, private analysis, subscribers, analytics rows, credentials, Access settings |
-| Organizer storage/accounts | Private originals, review workspace, D1 data, R2 objects, Brevo contacts, secrets and Access policy | Automatic publication of private material |
+| Organizer storage/accounts | Private originals and ledger, newsletter contacts, secrets and access policy | Automatic publication of private material |
 
 ## Order and approval gates
 
 1. Capture the deployed pilot in a clean private branch. Prove public asset parity, preserve protected routes, add CI and staging, record rollback version. Owner accepts the baseline.
 2. Audit every source file, runtime assumption and third-party asset in the private docs/PUBLIC-SPLIT.md. The owner approves that document before extraction.
-3. Extract shell/styles, map, agency/evidence cards, story stream, signup, analytics, then Worker/build in separate PRs. For each, add JSON Schema fields and synthetic tests, pin an engine release in the private campaign and compare outputs.
-4. Add a template repository, account-owned Cloudflare deployment, protected first-run setup and LAUNCH.md. Test with a fresh account and report actual timing and costs.
+3. Extract shell/styles, map, agency/evidence cards, story stream, signup, analytics, then the build in separate PRs. For each, add JSON Schema fields and synthetic tests, pin an engine release in the private campaign and compare outputs.
+4. Add a template repository, account-owned site deployment and LAUNCH.md. Test with a fresh account and report actual timing and costs.
 5. Add meeting decisions, mailto contact actions, comment kits, city-specific signup, agency pages/social metadata, shorter homepage, deferred interactive maps, source attribution and language structure. Translations remain marked for human review.
 
 ## Validation debt

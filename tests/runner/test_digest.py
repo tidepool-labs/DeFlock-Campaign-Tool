@@ -9,9 +9,7 @@ from campaign_tool.digest import build_digest, redact, run_detectors
 from campaign_tool.digest.detectors import units_from_text
 from campaign_tool.digest.model import ModelConfig, ModelError, check_config, is_local_or_tailscale
 from campaign_tool.digest.schema import validate_digest
-from runner.client import FakeWorkspace
-from runner.handlers import digest as digest_handler
-from tests.runner.helpers import REPO, context, job, tempdir
+from tests.runner.helpers import REPO
 
 POLICY = (REPO / "examples" / "synthetic-county" / "alpr-policy.txt").read_text()
 PACKAGE = law.load_package("us-ca")
@@ -203,47 +201,6 @@ class BuildDigestTests(unittest.TestCase):
         with self.assertRaises(ModelError):
             build_digest("d" * 64, units_from_text(POLICY), PACKAGE, "us-ca", "v", "strict_local",
                          model_config=ModelConfig("https://api.example.invalid/v1", privacy_tier="strict_local"))
-
-
-class DigestHandlerTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempdir()
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def test_handler_round_trip_without_model(self):
-        ws = FakeWorkspace()
-        units = [json.dumps({"kind": "pdf_page", "locator": {"page": 1}, "text": POLICY, "data": {}})]
-        text_sha = ws.put_original("\n".join(units).encode(), "application/x-ndjson")["sha256"]
-        ctx = context(self.tmp.name, job("digest", {"sha256": "e" * 64, "text_sha256": text_sha, "jurisdiction": "us-ca"}), ws)
-        result = digest_handler.run(ctx)
-        self.assertEqual(result.status, "done", result.error)
-        row = result.outputs["digest_row"]
-        self.assertEqual(row["privacy_tier"], "redacted_cloud")
-        self.assertEqual(row["redaction_count"], 6)
-        self.assertIsNone(row["model_id"])
-        self.assertIn(result.outputs["digest_sha256"], ws.originals)
-        self.assertEqual(result.outputs["conclusion_confidences"], ["needs_attorney_review"])
-        self.assertEqual(row["digest_json"]["hits"][0]["locator"], {"page": 1, "line": 13})
-
-    def test_handler_strict_local_remote_model_fails_before_fetch(self):
-        ws = FakeWorkspace()
-        ctx = context(self.tmp.name, job("digest", {"sha256": "e" * 64, "text_sha256": "f" * 64, "jurisdiction": "us-ca"}, tier="strict_local"), ws,
-                      model_base_url="https://api.example.invalid/v1", privacy_tier="strict_local")
-        result = digest_handler.run(ctx)
-        self.assertEqual(result.status, "failed")
-        self.assertIn("strict_local", result.error)
-
-    def test_handler_skips_slot_only_jobs_and_needs_jurisdiction(self):
-        ctx = context(self.tmp.name, job("digest", {"slot": "2026-09-30T13:00"}))
-        self.assertIn("skipped", digest_handler.run(ctx).outputs)
-        ws = FakeWorkspace()
-        text_sha = ws.put_original(b"plain text", "text/plain")["sha256"]
-        ctx = context(self.tmp.name, job("digest", {"sha256": "e" * 64, "text_sha256": text_sha}), ws)
-        import os
-        os.environ.pop("CAMPAIGN_JURISDICTION", None)
-        self.assertEqual(digest_handler.run(ctx).status, "failed")
 
 
 if __name__ == "__main__":

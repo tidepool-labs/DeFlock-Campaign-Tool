@@ -27,7 +27,7 @@ FINDING_ID, SLUG = "fnd_0000000000000001", "cedar-policy-posted"
 WARNING = "These offline commands post, send and publish nothing. A draft is not approval to use it."
 ORDER = ["1. Read the finding first", "2. Social posts, one draft per platform", "3. A thread for one finding",
          "4. Posts for meetings, meeting outcomes and campaign events", "5. Press release and letter to the editor", "6. The flyer",
-         "7. The newsletter draft", "8. The newsletter approval card (described, not run)",
+         "7. The newsletter draft", "8. Sending the newsletter (described, not run)",
          "9. Record coverage you received", "10. What the tool never does"]
 
 
@@ -94,9 +94,9 @@ class OutreachGuideTests(unittest.TestCase):
         may = sections(text)["What you may say"]
         for word in ("citations", "limitations", "correction", "withdrawn", "raw originals"):
             self.assertIn(word, may)
-        approval = sections(text)["8. The newsletter approval card (described, not run)"]
-        self.assertIn("There is no command here that creates a card", approval)
-        self.assertEqual(len(re.findall(r"```", approval)), 0)
+        sending = sections(text)["8. Sending the newsletter (described, not run)"]
+        self.assertIn("There is no command here that sends", sending)
+        self.assertEqual(len(re.findall(r"```", sending)), 0)
         self.assertIn("No coverage exists for this example", text)
         tokens = {t for c in commands() for t in c[1]}
         for forbidden in ("--record-sent", "--publish", "sent", "archive", "build"):

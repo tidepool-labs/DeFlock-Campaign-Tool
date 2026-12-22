@@ -1,4 +1,4 @@
-# Status: what is live, offline-only, frozen and planned
+# Status: what is live, offline-only and planned
 
 Status as of 2026-11-09; update this page in the PR that changes a row.
 
@@ -25,8 +25,7 @@ test-recipient-only (see the records console rows).
 
 | Part | What it does | Evidence |
 | --- | --- | --- |
-| Readiness snapshot | Offline doctor projection, fail-closed privacy/identity checks; runner-authenticated setting transport and 36-hour age-aware readback; not deployed or scheduled. | `schemas/readiness-snapshot-v1.json`, `workers/workspace/src/readiness.ts`, [WORKERS.md](WORKERS.md) |
-| Organizer entry screen | Access-protected workspace home: recorded gates, request-state groups, age-aware readiness and named organizer actions; prior dashboard at /status; not deployed by this change. | `workers/workspace/src/views/home.ts`, [WORKERS.md](WORKERS.md) |
+| Readiness snapshot | Offline doctor projection, fail-closed privacy/identity checks; prints or writes one private JSON file; posts nothing, not scheduled. | `schemas/readiness-snapshot-v1.json`, `campaign_tool/cli.py`, [LAUNCH.md](../LAUNCH.md#private-readiness-snapshot) |
 | Threat model | Categories, existing safeguards, gaps and an advisory trust ranking. | [THREAT-MODEL.md](THREAT-MODEL.md) |
 | Flock facts, law-policy, compare | Cited facts, law and policy text, and policy comparison for one agency. | `tools/flock_facts.py`, `tools/flock_law_policy.py`, `tools/flock_compare.py`, `skills/flock-facts/`, `skills/flock-law-policy/`, `skills/flock-compare/` |
 | Flock verify | Independent check of a run's findings against their citations. | `tools/flock_verify.py`, `skills/flock-verify/` |
@@ -62,37 +61,17 @@ test-recipient-only (see the records console rows).
 | Campaign local schedule (not installed) | Six shipped systemd user timer pairs for gate-safe campaign slots (weekday: stale-check, deadline drafts, reconcile, run-report-review, site build; daily: backup) and a read-only check of each slot's command, gate safety, time collisions and lock; installs, enables and starts nothing; the install is an attended operator step. | `tools/local_schedule_check.py`, `deploy/local-schedule/install.md` |
 | Collection triage | Read-only first pass over a returned collection's extracted text: a kind (responsive, policy, contract, search-log, boilerplate, duplicate, unsorted), a confidence and a cited reason per member, and a review queue that lists every member; every row stays unreviewed, nothing is hidden, marked reviewed or published. | `tools/collection_triage.py`, `schemas/collection-triage-v1.json`, [RECORDS-DETECTORS.md](RECORDS-DETECTORS.md) |
 | Offline starter CLI | Agency discovery, request kit (with `kit-repeat` follow-on drafts), static site build, newsletter drafts, meeting import for Legistar, CivicClerk, Granicus, AgendaCenter and iCalendar (ICS) agendas (`meetings --platform` `legistar`, `civicclerk`, `granicus`, `agendacenter` or `ics`; read from a saved file unless `--online`; ALPR keyword leads to verify by hand; each platform takes its own options), backup/verify/restore. | `README.md`, [LAUNCH.md](../LAUNCH.md), `campaign_tool/meetings.py`, [MEETINGS.md](MEETINGS.md) |
-| Campaign backup and recovery | `backup` writes a local, verified archive of a campaign directory (`--into DIR` names it by time and never overwrites); `verify`, `restore` and `backup-diff` read it. Optional `backup --encrypt-to KEY` encrypts it with OpenPGP (needs GnuPG and the organizer's public key) and leaves nothing unencrypted beside it. `backup-list` re-verifies a folder and reports what a keep rule would keep, deleting nothing; `backup-drill` restores into a temporary copy, checks it there and removes it. Local files only: no upload, hosted restore or retention deletion; the daily timer is shipped but not installed (Campaign local schedule row). | `campaign_tool/backup.py`, `campaign_tool/backup_crypt.py`, [encrypted archives](BACKUP.md#encrypted-archives), [keep rule](BACKUP.md#archive-inventory-and-keep-rule), [restore drill](BACKUP.md#restore-drill) |
+| Campaign backup and recovery | `backup` writes a local, verified archive of a campaign directory (`--into DIR` names it by time and never overwrites); `verify`, `restore` and `backup-diff` read it. Optional `backup --encrypt-to KEY` encrypts it with OpenPGP (needs GnuPG and the organizer's public key) and leaves nothing unencrypted beside it. `backup-list` re-verifies a folder and reports what a keep rule would keep, deleting nothing; `backup-drill` restores into a temporary copy, checks it there and removes it. Local files only: no upload or retention deletion; the daily timer is shipped but not installed (Campaign local schedule row). | `campaign_tool/backup.py`, `campaign_tool/backup_crypt.py`, [encrypted archives](BACKUP.md#encrypted-archives), [keep rule](BACKUP.md#archive-inventory-and-keep-rule), [restore drill](BACKUP.md#restore-drill) |
 | Records console: pages | `records panel` serves private pages bound only to literal 127.0.0.1 (stdlib; not installed, enabled or started by this repository): Home decision queue, request board and agency timeline, documents and findings, calendar, project oversight, jobs and the pipeline dashboard; `--render` writes a static snapshot without forms. Each source fails on its own and is named unavailable, never shown as passed; overdue marks are arithmetic on our records, not a legal finding; findings stay review-required. | `campaign_tool/records/admin_panel.py`, `campaign_tool/records/console_board.py`, `campaign_tool/records/console_documents.py`, `campaign_tool/records/console_calendar.py`, `campaign_tool/records/console_oversight.py`, [RECORDS-ADMIN-PANEL.md](RECORDS-ADMIN-PANEL.md), [RECORDS-CONSOLE-BOARD.md](RECORDS-CONSOLE-BOARD.md), [RECORDS-CONSOLE-DOCUMENTS.md](RECORDS-CONSOLE-DOCUMENTS.md), [RECORDS-CONSOLE-OVERSIGHT.md](RECORDS-CONSOLE-OVERSIGHT.md) |
 | Records console: review and approvals | Draft review and edit with history, reject with a reason, and approve with a detached signature made elsewhere (the console holds no key); approval marks a draft approved-to-send and never sends or publishes. Packet approve/reject and public-update veto, off and kill never write a site change or turn auto-post on. Sending one approved draft needs `--send-config`, its own outbox signature and a typed confirmation, and is off by default and test-recipient-only until G sets `live` in an owner-only file; this is not evidence of any live send. Agency page publishing, redaction sign-off and finding review are not connected to the console. | `campaign_tool/records/admin_panel.py`, `campaign_tool/records/console_packets.py`, `campaign_tool/records/mail_send.py`, [RECORDS-CONSOLE-APPROVALS.md](RECORDS-CONSOLE-APPROVALS.md), [sending an approved draft](RECORDS-ADMIN-PANEL.md#sending-an-approved-draft) |
+| Transactional outbox | Journal and safeguards for one records request or follow-up at a time from the organizer's own machine: owner-signed approval, one send per agency per day, fee cap, ambiguous sends held until reconciled. No live send has been made. | `campaign_tool/outbox.py`, [OUTBOX.md](OUTBOX.md) |
 | Findings about several agencies | Optional `also_agency_ids` on a published finding (1 to 10 known agencies besides `agency_id`): one finding page and one open-data row, listed on every named agency page and feed, in the filter and in related findings. The field is reviewed content: changing it needs a correction with fresh review. Findings without it render unchanged. | `campaign_tool/content.py`, `campaign_tool/site.py`, `tests/test_finding_also_agencies.py`, [SITE-CONTENT.md](SITE-CONTENT.md) |
 | Quoted source excerpts | Optional `sources[].quote` on a published finding (1 to 400 characters copied by hand from the cited record, plain text, a locator required): shown as a blockquote under its source line on the finding page and the packet with "Transcribed by the campaign; not checked against the record text." and the page when given, carried in the open-data findings file, and part of the reviewed content (changing it needs a correction with fresh review). Nothing checks it against the record. Findings without it render unchanged. | `campaign_tool/content.py`, `campaign_tool/site.py`, `tests/test_finding_source_quote.py`, [SITE-CONTENT.md](SITE-CONTENT.md) |
-| Campaign register | `campaigns add\|list\|remove\|status` keeps a private register of campaign names and paths; every command takes `--campaign NAME` or `--directory D`; one private status row per campaign, counts and waiting gates only. Local only; hosted multi-campaign is an open owner decision. | `campaign_tool/registry.py`, [MULTI-CAMPAIGN.md](MULTI-CAMPAIGN.md) |
+| Campaign register | `campaigns add\|list\|remove\|status` keeps a private register of campaign names and paths; every command takes `--campaign NAME` or `--directory D`; one private status row per campaign, counts and waiting gates only. Local only. | `campaign_tool/registry.py`, [MULTI-CAMPAIGN.md](MULTI-CAMPAIGN.md) |
 
-## Hosted path: deploy scheduled, nothing provisioned (G 2026-11-01)
+## Hosted version: removed (G 2026-12-21)
 
-G's 2026-11-01 decision approves planning and then spending, with the cost shown to G before anything is provisioned; it is not standing approval to provision.
-The hosted path is not deployed, and no deploy receipt exists; the fresh-account launch gate in [LAUNCH.md](../LAUNCH.md) is **Not run**. Path-scoped CI keeps this code tested.
-
-- Setup wizard: guides an organizer through account setup and a provisioning plan.
-- Organizer workspace: provides the protected campaign workspace, jobs and approvals.
-- Public-site Worker: serves the campaign's public site.
-- Runner: processes workspace jobs in a container.
-
-Before serving anyone, the hosted path still needs:
-- A registered outbox sender in the workspace (`df-bind-sender`): the setup wizard can now write the settings, but no gateway or key is provisioned.
-- Account configuration and verification for the social posting adapter (`df-social-posting`), now implemented offline.
-- Provider configuration and verification for the Brevo webhook and list count (`df-subscribe`); the code is tested offline.
-- Feed configuration and deployment for the Legistar poll (`df-legistar-poll`). The poll is implemented offline.
-- Deployment and integration verification for the two runner handlers (`df-runner-handlers`), now implemented offline.
-- A job budget / spend cap: **GAP**, no sheet item covers this.
-
-| Part | State | Evidence |
-| --- | --- | --- |
-| Cloudflare Workers | Setup wizard, organizer workspace and public-site Worker; tested offline, not deployed. | `workers/`, [WORKERS.md](WORKERS.md) |
-| Runner | Container that pulls jobs from the workspace Worker; tested offline with `--fake`, not attached to a deployed workspace. It answers `newsletter_draft` (draft only) and `backup` (local archive) with a receipt; nothing is sent or uploaded. | `runner/`, `runner/handlers/newsletter_draft.py`, `runner/handlers/backup.py`, [RUNNER.md](RUNNER.md) |
-| Hosted send path | `campaign_tool/outbox.py` journal and the opt-in signed outbox gateway; no Worker sender is registered and no live send has been made. | `campaign_tool/outbox.py`, `runner/outbox_gateway.py`, [OUTBOX.md](OUTBOX.md), [HOSTED-OUTBOX-GATEWAY.md](HOSTED-OUTBOX-GATEWAY.md) |
-| Subscription webhook and list counts | HMAC-verified double opt-in events and our own confirmed `list_count`; counts only on any page; tested offline, no provider configured, sends nothing. | `workers/workspace/src/routes/subscribe_webhook.ts`, `workers/workspace/src/subscribers.ts`, [NEWSLETTER.md](NEWSLETTER.md) |
+The hosted version (setup wizard, organizer workspace, public-site Worker and container runner on Cloudflare) was never switched on and was removed on 2026-12-21; its last state is under the git tag `archive-hosted-version-1221`.
 
 ## Planned / not started
 
@@ -100,13 +79,9 @@ Only items with no implementation in this repository.
 
 | Item | Evidence that it is not built |
 | --- | --- |
-| Registered sender for the Worker `send_request`/`send_followup` executors | Outbox code is bound, and the wizard's Outbox sender step writes `OUTBOX_GATEWAY_URL` and `OUTBOX_SIGNING_KEY` as a both-or-neither pair, but nothing is provisioned: without the pair a workspace refuses with `sender_not_configured`: `workers/workspace/src/executors/types.ts`. A deployed workspace still needs a registered sender. |
-| Live social posting | `post_social` has one Mastodon adapter behind per-post approval, but no account is configured: `workers/workspace/src/executors/post_social.ts` |
+| Live social posting | The `social` command writes drafts only and nothing posts: `campaign_tool/social.py` |
 | Independently reviewed state-law packages | California ships `status: draft`: `jurisdictions/us-ca/package.json` |
-| Live Legistar polling from the Worker | `pollLegistar` runs inline on the cron slots and is tested offline. It is not deployed and `LEGISTAR_FEEDS` is not configured: [MEETINGS.md](MEETINGS.md) |
-| Hosted backup storage, hosted restore and retention deletion | Local campaign backups, encryption, inventory and drill are shipped (Campaign backup and recovery row). The runner `backup` handler writes a local archive and uploads nothing: `runner/handlers/backup.py`. Restore of a hosted campaign into D1 and R2 is not written and `backup-list` deletes nothing: [BACKUP.md](BACKUP.md#not-done); hosted export only: [hosted campaigns](BACKUP.md#hosted-campaigns). |
-| Monitored scheduling and cost controls for the hosted path | The schedule is authored in code but undeployed; budget and spend controls remain a gap. See [hosted path](#hosted-path-deploy-scheduled-nothing-provisioned-g-2026-11-01). |
-| Any production deployment of the Workers or the runner | Scheduled, not provisioned; see [hosted path](#hosted-path-deploy-scheduled-nothing-provisioned-g-2026-11-01). |
+| Off-machine backup storage and retention deletion | Local campaign backups, encryption, inventory and drill are shipped (Campaign backup and recovery row). `backup` uploads nothing and `backup-list` deletes nothing: [BACKUP.md](BACKUP.md#not-done). |
 
 Publishing paths: `campaign_tool/publish_paths.py` registers every output path and `tests/test_publish_path_coverage.py` proves each runs the shared privacy lint; see [PUBLICATION.md](PUBLICATION.md#publishing-paths-and-the-shared-privacy-lint-bf-df-pii-everywhere). A clean lint is not a clearance.
 

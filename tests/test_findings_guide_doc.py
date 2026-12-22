@@ -422,7 +422,7 @@ class GuideTests(unittest.TestCase):
                     8: ["offline-review-receipts-cli", "before-publishing-evidence-check",
                         "publication-gate-one-check-at-every-publishing-path"],
                     9: ["offline-review-receipts-cli", "corrections-and-withdrawal"],
-                    10: ["social-drafts-never-posted", "press-drafts", "propose-approve-execute"],
+                    10: ["social-drafts-never-posted", "press-drafts"],
                     11: ["offline-review-receipts-cli", "corrections-and-withdrawal", "not-done"]}
         parts = sections(text)
         for number, title in headings:
