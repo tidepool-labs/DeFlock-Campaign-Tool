@@ -17,7 +17,7 @@ from datetime import date
 
 from . import content, kit_agencies
 from .privacy_patterns import categories as privacy_categories
-from .records.agency_run.cross_logs import _collapse, _header_key, normalize_org_name  # noqa: F401
+from .records.agency_run.cross_logs import _collapse, _header_key, normalize_org_name
 
 WARNING = "A count is a lead, not evidence"
 MAX_BYTES = 100 * 1024 * 1024

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .content import AGENCY_ID, SLUG, ContentError, _https, load_meeting
 from .kit import _kit_folder, _write_text
-from .records.console_calendar import MAX_BYTES, ManualMeetingError, _read_bytes  # noqa: F401
+from .records.console_calendar import MAX_BYTES, ManualMeetingError, _read_bytes
 
 SCAN = "kit/meetings.json"
 MANUAL = "kit/meetings-manual.json"

@@ -31,7 +31,7 @@ from .kit import _kit_folder, _write_json, _write_text
 from .legal_claims import legal_notes
 from .privacy_patterns import refusal
 from .site import CLASSIFICATION_LABELS, MONTHS, WEEKDAYS
-from .records.next_steps import PLATFORMS, _LINK, _LIGHT, post_length  # noqa: F401
+from .records.next_steps import PLATFORMS, post_length
 
 SOCIAL_MAX_CHARS = 280
 
