@@ -33,6 +33,7 @@ COMMANDS = {
     "arrival": ("arrival", "main"),
     "adopt-mail": ("mail_adoption", "main"),
     "mail-poll": ("mail_poll", "main"),
+    "mail-seen": ("mail_seen", "main"),
     "approve": ("publish", "approve_main"),
     "approvals": "approval_queue",
     "drafts": ("approval_queue", "drafts_main"),

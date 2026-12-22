@@ -237,6 +237,8 @@ def parse_stage_result(raw, schema):
             run_report.check_ocr(result["ocr"])
         if "refusals" in result:
             run_report.check_refusals(result["refusals"], result)
+        if "mail_seen" in result:
+            run_report.check_mail_seen(result["mail_seen"])
     except ValueError:
         return None
     if result["status"] in ("warn", "fail") and result.get("error_code") is None:
@@ -534,6 +536,8 @@ def execute(config, run_id, mode, started_at, deadline_epoch, report_path, work_
             # Schema-valid class and function names only; never exception text, args, paths or lines.
             stages[-1]["internal"] = {k: result["internal"][k] for k in ("type", "where")}
         if result:
+            if name == "adoption" and "mail_seen" in result:
+                stages[-1]["mail_seen"] = dict(result["mail_seen"])
             if name == "extract":
                 extract_blocks = {k: result[k] for k in ("ocr", "refusals") if k in result}
             if name == "outputs" and trigger == "arrival" and "arrival_summary" in result:

@@ -63,6 +63,8 @@ PRIOR_BACKUP = re.compile(r"processing-v1/backups/[^/]+/((ledger|intake)\.sqlite
 # into artifacts/evidence, and a blocked one is redone by the next extract stage in a new work dir from the original
 # blob and the OCR page receipts (both included).
 EXTRACT_WORK = re.compile(r"processing-v1/extract/extract-[^/]+/.+")
+# mail_seen's lists: which messages it marked read, the only source for its undo and for handling each message once.
+MAIL_SEEN_LIST = re.compile(r"processing-v1/runs/mail-seen-[^/]+\.json")
 CATALOG_CARD = re.compile(r"processing-v1/artifacts/([0-9a-f]{64}-card|catalog-card-artifacts/[0-9a-f]{64})\.json")
 # Declared off-project store roots, relative to the caller's home directory (from the password database, never from
 # the environment or a ledger value). Fixed and reviewed: a new location is a profile change, not a run-time choice.
@@ -111,6 +113,8 @@ def _rule(rel):
         return False, (), "process_state"
     if PRIOR_BACKUP.fullmatch(rel):
         return False, (), "prior_backup"
+    if MAIL_SEEN_LIST.fullmatch(rel):
+        return True, ("derived_resume",), ""
     if (rel == "run-report.json" or parts[0] == "run-outputs" or rel.startswith("processing-v1/runs/")
             or EXTRACT_WORK.fullmatch(rel)):
         return False, (), "rebuildable"

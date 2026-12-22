@@ -14,7 +14,8 @@
     # Re-pin after DF-1618: run_stages takes the opt-in worker-side writer lease before any stage work.
     # Re-pin after AGE-1709: run_stages reports PORTAL_PRESERVE_PENDING from the portal preserve step.
     # Re-pin after AGE-744: digest_gates does not count G-signed packet proposals (prop_pkt_).
-    '0000000000000000000000000000000000000000000000000000000000000007': '2d01c32a7822ae5eebe3ec16fef15e7784e4821635a7745b7fae715f7ae78efb',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
+    # Re-pin after AGE-6488: run_stages adoption takes the opt-in --mark-seen-config step, default off.
+    '0000000000000000000000000000000000000000000000000000000000000007': '2515e59c6752999e17c5bb0c57ca57fbe1b6cb9ee92c3c8fea391ee71f4790e4',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000008': '4dbba442fd931c7f589a1dafe8c3dd6c440a2cd58a39fadfbb2a0ac0ce3f71e6',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000009': '593e07418bb7c85c3cd806d5d795872da1e6cc4cf07eaf169908ef6ed94299af',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '000000000000000000000000000000000000000000000000000000000000000a': '5ed0b87eece77d6792f057e7bb006c3ef139b4cf11970ffceee9772759479f39',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
@@ -42,7 +43,8 @@
     '0000000000000000000000000000000000000000000000000000000000000021': 'e982f624544c556f40ce4af14d3d391381f5fc2ed7db0ec2788b10fd69474204',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000022': 'ea8e64f212558438e42791dd5a6bac53aa844c14feabd75621e5ce4456d853f6',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000023': 'f0acd003ccfa2c9ba3ce30b249f4f38267edded9eff27eed1d5d0b603a36cc0c',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
-    '0000000000000000000000000000000000000000000000000000000000000024': 'eb78077d65f5693416120d1c2d0ed4aee22ed22be19d87ce1775c13f2ddb7d4f',  # pragma: allowlist secret -- ARRIVAL-MAIL-1 adds mail to the run-report source enum
+    # Re-pin after AGE-6488: the adoption stage may list the message numbers it marked read (mail_seen).
+    '0000000000000000000000000000000000000000000000000000000000000024': 'e9fac86255a55b1c4a281044dd65d35b080ecb52b7db9be6651bd100795fe471',  # pragma: allowlist secret -- ARRIVAL-MAIL-1 adds mail to the run-report source enum
     '0000000000000000000000000000000000000000000000000000000000000025': '1d4e8a86fd9da3f57ba1a5403aef4825b33205a6a030c6c8f02b099668c528e0',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000026': '2287e6efd955bf0970bad260399a23bfb0053d8ac879826a9fb80714743c4ee1',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000027': '2c59c77c5492f0caa631715beaa5a44511730048129bb02d2b754be3f2201524',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash

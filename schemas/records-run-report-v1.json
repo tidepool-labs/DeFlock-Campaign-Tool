@@ -177,6 +177,17 @@
           "description": "Optional per-document outcome codes (extract stage). Each document counted in counts.input has exactly one code, so the counts sum to counts.input. Codes are unique. Codes only, never document identities. On delta and adoption the codes are the coded-gap partition (GA_<CODE> accepted, GB_<CODE> blocking, GA_OTHER/GB_OTHER overflow beyond 32 codes, GAP_NONE for receipts without a gap).",
           "items": {"$ref": "#/$defs/outcome"}
         },
+        "mail_seen": {
+          "type": "object", "additionalProperties": false,
+          "description": "Adoption stage only, opt-in: saved inbox messages this run marked read. Mailbox message numbers (IMAP UID) and the id of the private undo list, never an address, header, text or file name. flagged: confirmed read. unconfirmed: tried, not confirmed. At most 1000 distinct numbers together. Absent when the run had no new saved mail to look at.",
+          "required": ["list_id", "uidvalidity", "flagged", "unconfirmed"],
+          "properties": {
+            "list_id": {"type": "string", "pattern": "^[0-9a-f]{8}$"},
+            "uidvalidity": {"$ref": "#/$defs/count"},
+            "flagged": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+            "unconfirmed": {"type": "array", "items": {"type": "integer", "minimum": 1}}
+          }
+        },
         "internal": {"type": "object", "additionalProperties": false, "required": ["type", "where"], "description": "STAGE_INTERNAL_ERROR only: exception class name and innermost campaign_tool function. Never a message, value or path.", "properties": {"type": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"}, "where": {"type": "string", "pattern": "^[A-Za-z0-9_.<>]{1,160}$"}}}
       }
     },

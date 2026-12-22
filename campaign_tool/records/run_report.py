@@ -175,6 +175,16 @@ def check_refusals(block, extract_stage):
         raise ValueError("Unlisted refusal count exceeds input")
 
 
+MAX_MAIL_SEEN = 1000
+
+
+def check_mail_seen(block):
+    """The message numbers one run marked read: each listed once, and a bounded list."""
+    numbers = block["flagged"] + block["unconfirmed"]
+    if len(numbers) > MAX_MAIL_SEEN or len(set(numbers)) != len(numbers):
+        raise ValueError("mail_seen: repeated or too many message numbers")
+
+
 def check_arrival_metadata(report):
     """Calendar-validate arrival stamps and tie arrival mode to the arrival trigger."""
     trigger = report.get("trigger")
@@ -226,6 +236,11 @@ def validate_run_report(report, schema=None):
             check_outcomes(stage["outcomes"], stage["counts"], f"{where}.outcomes")
             if stage["name"] in GAP_STAGES:
                 check_gap_partition(stage, report["needs_g"], f"{where}.outcomes")
+
+        if "mail_seen" in stage:
+            if stage["name"] != "adoption":
+                raise ValueError(f"{where}.mail_seen: only the adoption stage marks mail read")
+            check_mail_seen(stage["mail_seen"])
 
     statuses = {stage["status"] for stage in report["stages"]}
     expected = "fail" if "fail" in statuses else "warn" if "warn" in statuses else "ok"

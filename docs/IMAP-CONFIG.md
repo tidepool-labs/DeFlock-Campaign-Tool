@@ -132,6 +132,39 @@ budget and do not advance checkpoints; the existing keyed alert identity is
 unchanged. Extending this allowlist requires review, not a pattern-based trust
 rule or blanket acceptance of a project's exception messages.
 
+## Mark saved mail read: `records mail-seen`
+
+`python3 -m campaign_tool.records mail-seen mark --project P --config C` is a dry run: it opens INBOX
+read-only and prints counts plus `to_flag`, the message numbers it would mark read. `--apply` sets the
+`\Seen` flag on those messages and nothing else. A message qualifies only when its export receipt is
+complete and the message and its attachments are preserved in the ledger under the same account,
+UIDVALIDITY and UID. INBOX is fixed in the code, so Sent and Drafts cannot be reached. Mail with no
+receipt, or saved but not in the ledger, stays unread and is counted
+(`unread_without_receipt`, `unread_saved_not_in_ledger`). A changed UIDVALIDITY flags nothing.
+
+`--apply` keeps a 0600 list, `P/processing-v1/runs/mail-seen-<run>-<id>.json`, holding message numbers
+only; each batch is added just before it is sent. `mail-seen undo --project P --config C --list FILE`
+shows what it would clear, and with `--apply` clears `\Seen` on exactly that list's messages. Each
+message is handled once: after an undo, or when a person marks it unread again, later runs leave it
+alone. Only one `--apply` (`mark` or `undo`) runs at a time per project; a second one is refused with
+`mail_seen_busy` and changes nothing.
+
+If the connection drops or the command is killed during a write, the messages already sent stay with
+that list and no later run marks them: one that is unread may be a person's choice. The next `mark`
+(also a dry run) names the list in `interrupted`. To try them again, run `undo --apply --release` on it,
+which makes them unread and gives them up, then `mark --apply`. Messages not yet sent, or refused by the
+server, are tried again by the next run.
+
+`C` is the config described above (`account_id` must equal the receipts' account; `password_source`
+can name the JSON file the mail sync already uses). For every run, add `--mark-seen-config C` to the
+`adoption` stage of the live plan. It is off by default, does nothing until the first
+`mark --apply` has finished, opens no connection when there is no new mail, and reports
+`MAIL_MARKED_READ` or `MAIL_SEEN_FAILED` as information only: it never changes the run's result.
+The run report's adoption stage lists the message numbers in `mail_seen`: `flagged` (confirmed read),
+`unconfirmed` (tried, not confirmed) and `list_id`, the last part of the list file's name for `undo`.
+One run handles at most 1000 messages; the rest wait for the next run.
+A project with the sandbox marker is refused.
+
 ## Poll step: `records mail-poll`
 
 `python3 -m campaign_tool.records mail-poll --config C --store S [--dry-run]` reads one

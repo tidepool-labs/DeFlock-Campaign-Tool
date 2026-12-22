@@ -88,6 +88,17 @@
       }
     },
     "internal": {"type": "object", "additionalProperties": false, "required": ["type", "where"], "description": "STAGE_INTERNAL_ERROR only: exception class name and innermost campaign_tool function. Never a message, value or path.", "properties": {"type": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"}, "where": {"type": "string", "pattern": "^[A-Za-z0-9_.<>]{1,160}$"}}},
+    "mail_seen": {
+      "type": "object", "additionalProperties": false,
+      "description": "Adoption stage only, opt-in: saved inbox messages this run marked read. Mailbox message numbers (IMAP UID) and the id of the private undo list, never an address, header, text or file name. flagged: confirmed read. unconfirmed: tried, not confirmed. At most 1000 distinct numbers together. Absent when the run had no new saved mail to look at.",
+      "required": ["list_id", "uidvalidity", "flagged", "unconfirmed"],
+      "properties": {
+        "list_id": {"type": "string", "pattern": "^[0-9a-f]{8}$"},
+        "uidvalidity": {"$ref": "#/$defs/count"},
+        "flagged": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+        "unconfirmed": {"type": "array", "items": {"type": "integer", "minimum": 1}}
+      }
+    },
     "review_required": {"$ref": "#/$defs/count"},
     "outcomes": {
       "type": "array",
