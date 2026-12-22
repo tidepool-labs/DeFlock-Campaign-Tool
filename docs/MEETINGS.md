@@ -244,7 +244,6 @@ The installed package reads its byte-equal mirror `campaign_tool/_resources/data
 
 To change a keyword: edit the JSON, run `python3 tools/sync_campaign_resources.py --write`, commit both
 files, and add the new case to `tests/fixtures/meeting-keyword-parity.json` (`tests/test_meeting_keywords.py`).
-Keep to literal text, `[ -]`-style classes of literals, `\b` and `?`.
 
 ## Comment kit
 

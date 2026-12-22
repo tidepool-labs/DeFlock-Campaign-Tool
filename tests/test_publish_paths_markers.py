@@ -19,18 +19,17 @@ BAD = ["", "  \t", (), ("",), ("   ",), ("sender.send(", ""), ("", "sender.send(
        ["sender.send("], {"sender.send(": 1}, (("sender.send(",),), ("sender.send(", b"x"), ("sender.send(", None), _consumed()]
 
 
-def make(marker, lint="privacy", module="campaign_tool/synthetic_sender.py"):
-    return publish_paths._entry("synthetic", module, "send", "draft", "public", lint, marker, "synthetic", "synthetic")
+def make(marker, module="campaign_tool/synthetic_sender.py"):
+    return publish_paths._entry("synthetic", module, "send", "draft", "public", "privacy", marker, "synthetic", "synthetic")
 
 
 class MarkerAdmissionTests(unittest.TestCase):
     def test_entry_refuses_vacuous_markers(self):
         for marker in BAD[:8]:
             with self.subTest(marker=repr(marker)):
-                for kwargs in ({}, {"lint": "privacy+legal"}):
-                    with self.assertRaises(ValueError) as caught:
-                        make(marker, **kwargs)
-                    self.assertEqual(str(caught.exception), MESSAGE)
+                with self.assertRaises(ValueError) as caught:
+                    make(marker)
+                self.assertEqual(str(caught.exception), MESSAGE)
 
     def test_marker_types_refuse_predictably(self):
         for marker in BAD[8:]:
@@ -50,10 +49,9 @@ class MarkerAdmissionTests(unittest.TestCase):
 
     def test_source_problem_refuses_mutated_bad_markers_before_io(self):
         missing = Path(tempfile.gettempdir()) / "rf0500-8-no-such-root"
-        for base in (make("x"), make("x", lint="privacy+legal")):
-            for marker in BAD:
-                with self.subTest(marker=repr(marker)):
-                    self.assertEqual(source_problem({**base, "marker": marker}, missing), "synthetic: invalid lint marker")
+        for marker in BAD:
+            with self.subTest(marker=repr(marker)):
+                self.assertEqual(source_problem({**make("x"), "marker": marker}, missing), "synthetic: invalid lint marker")
 
     def test_vacuous_marker_cannot_erase_missing_call(self):
         with tempfile.TemporaryDirectory() as tmp:

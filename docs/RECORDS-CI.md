@@ -94,8 +94,8 @@ opened. A connection the running test opened itself, or one opened outside any
 test (import, a class or module fixture), is printed where Python prints it, so
 a test that captures stderr around its own leak still fails on 3.13.
 
-WP5/recovery source checks run for unknown paths too. Existing required
-package/image check names still report on PRs, but artifact steps do not run.
+WP5/recovery source checks run for unknown paths too. The required
+package check names still report on PRs, but artifact steps do not run.
 There are no PR wheel builds, Docker image builds or rootless daemon rehearsals.
 The Python rootless driver regressions remain ordinary affected source tests.
 No self-hosted runner is introduced; changed workflows use ubuntu-24.04.

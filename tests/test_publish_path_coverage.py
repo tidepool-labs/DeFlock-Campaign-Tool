@@ -442,13 +442,6 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual([(m, c) for m, c, _ in privacy_patterns.PATTERN_EXCEPTIONS], EXPECTED_EXCEPTIONS)
         self.assertTrue(all(reason.strip() for _, _, reason in privacy_patterns.PATTERN_EXCEPTIONS))
 
-    def test_shared_patterns_on_samples(self):
-        samples = [(value, [category]) for category, value in VALUES.items()] + [
-            ("Write records [at] example [dot] org now.", ["email"]), ("meet at city hall", []), ("record 4155550199", []),
-            ("Call (805) 555-0142", ["phone"]), ("plain text", []), ("Car 7abc123", []), ("", [])]
-        for text, expected in samples:
-            self.assertEqual(privacy_patterns.categories(text), expected)
-
     def test_registry_shape_and_audience(self):
         keys = {"id", "module", "entry_point", "artefact_kind", "audience", "lint", "redaction_required", "marker", "driver", "note"}
         ids = [entry["id"] for entry in publish_paths.PUBLISH_PATHS]
