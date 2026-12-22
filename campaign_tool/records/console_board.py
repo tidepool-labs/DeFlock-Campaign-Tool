@@ -135,7 +135,17 @@ def _agency_moves(requests):
             r["next_action"] = dict(r["next_action"], owner="agency")
 
 
-def load(project, run_id):
+def _campaign(project, source):
+    """The project's names and law. None: a copy holds a campaign.json that is refused, so they are not known."""
+    try:
+        return campaign_config.load(project)
+    except ValueError:
+        if not getattr(source, "snapshot", False):
+            raise
+        return None
+
+
+def load(project, run_id, source=None):
     """Timeline plus the sources Screen A summarises. Each key is {'state','doc'|'code'}."""
     run_dir = cd._check_run(project, run_id)
     timeline = cd._read(run_dir / "outcomes" / "timeline.json", _tl.SCHEMA)
@@ -146,8 +156,8 @@ def load(project, run_id):
         _agency_moves(doc["requests"])
     model = cd.load(project, run_id, pages=False)
     return {"run_id": run_id, "timeline": timeline, "links": model["links"], "tiers": model["tiers"],
-            "refusals": denial_log.load(project, run_id), "retention": load_retention(project),
-            "deadlines": computed_dates(project, run_id), "campaign": campaign_config.load(project),
+            "refusals": denial_log.load(project, run_id, source), "retention": load_retention(project),
+            "deadlines": computed_dates(project, run_id), "campaign": _campaign(project, source),
             "received": model["received"], "proposals": model["proposals"],
             "aliases": model.get("aliases", {"state": "absent"})}
 
@@ -380,6 +390,8 @@ def agencies(model):
 
 def _campaign_note(model):
     c = model.get("campaign")
+    if c is None and "campaign" in model:
+        return ["<p>%s</p>" % esc("The campaign settings could not be read, so the campaign's name and law are not known.")]
     if c is None or c.campaign_id is None:
         return []
     note = "Campaign: %s (%s)." % (c.display_name, c.campaign_id)
@@ -1304,10 +1316,11 @@ def _agency_sections(model, agency):
         references = []
         for r in rows:
             words = r.get("agency_words") or {}
-            quote = words.get("quote", "no quote found")
+            away = "Not available here" if r.get("agency_words_note") == denial_log.NOT_HERE else None
+            quote = words.get("quote", away or "no quote found")
             if words.get("page") is not None:
                 quote += " (page %s)" % words["page"]
-            reply = {"drafted": "Draft ready", "approved": "Approved", "sent": "Sent",
+            reply = {"drafted": "Draft ready", "approved": "Approved", "sent": "Sent", "not_known": "Not known here",
                      "rejected": "Turned down"}.get(r["reply"], "Not drafted")  # the button G pressed (AGE-3184)
             reply = esc(reply)
             if r["reply"] == "drafted" and r.get("queue_id"):
@@ -1317,7 +1330,7 @@ def _agency_sections(model, agency):
             cells = [esc("%s (the day we got it)" % _date(r["date"]) if r.get("date") else "Date not known"),
                      "Request %d" % number_on_page if number_on_page else "Not matched",
                      esc("%s: %s" % ("Item %s" % r["item_no"] if r.get("item_no") else "Whole request", r.get("item_text") or "")),
-                     esc(quote), esc("; ".join(r["agency_citation"]["text"]) or "None found"), reply]
+                     esc(quote), esc("; ".join(r["agency_citation"]["text"]) or away or "None found"), reply]
             out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells))
         out.append("</table>")
         out.append(_tech("Technical details", "<ol>%s</ol>" % "".join(
@@ -1419,7 +1432,7 @@ def serve(handler):
         return True
     options = handler.options
     try:
-        model = load(options["project"], options["run_id"])
+        model = load(options["project"], options["run_id"], options.get("source"))
     except ValueError:
         handler._fail(503)
         return True

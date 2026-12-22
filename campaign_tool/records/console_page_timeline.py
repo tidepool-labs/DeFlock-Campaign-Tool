@@ -379,7 +379,7 @@ def _history(model):
 def serve(handler):
     options = handler.options
     try:
-        model = cb.load(options["project"], options["run_id"])
+        model = cb.load(options["project"], options["run_id"], options.get("source"))
     except ValueError:
         handler._fail(503)
         return True

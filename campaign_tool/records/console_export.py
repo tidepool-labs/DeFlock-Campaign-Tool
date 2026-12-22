@@ -36,7 +36,7 @@ MAX_BYTES = 2 * 1024 ** 3
 # Plain console inputs besides run-outputs/<run_id>/** (each optional). The ledger is copied with the SQLite
 # backup API into a standalone file; no journal, -wal or -shm file is ever listed here.
 LEDGER = "processing-v1/ledger.sqlite"
-FILES = (LEDGER, "agency-retention.csv", "agency-aliases.tsv", "agency-roster.tsv")
+FILES = (LEDGER, "agency-retention.csv", "agency-aliases.tsv", "agency-roster.tsv", "campaign.json")
 MANIFEST = "EXPORT.json"
 
 

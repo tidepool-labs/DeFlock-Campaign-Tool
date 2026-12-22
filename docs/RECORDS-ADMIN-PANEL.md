@@ -511,7 +511,7 @@ Home, Agencies (Board) and Calendar name any source they could not load in a ban
 
 `records console-export --project P (--run-id R | --latest) (--out DIR | --stdout)` runs in the container and copies only the
 console's plain input files for one run: `run-outputs/<R>/**`, `processing-v1/ledger.sqlite` (SQLite backup into a standalone
-file, no `-wal`/`-shm`), `agency-retention.csv`, `agency-aliases.tsv` and `agency-roster.tsv`, plus `EXPORT.json`
+file, no `-wal`/`-shm`), `agency-retention.csv`, `agency-aliases.tsv`, `agency-roster.tsv` and `campaign.json`, plus `EXPORT.json`
 (`records-console-export-v1`: run id, `source_project_id`, per-file sha256). The approval, mail-draft and send journals and locks,
 `public-packets.*`, `public-updates.*`, `mail/`, blobs and credentials are never copied, and a symlink in the source is refused.
 

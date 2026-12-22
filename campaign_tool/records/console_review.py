@@ -407,10 +407,10 @@ def waiting_in_drafts(rows, source):
     return out
 
 
-def refusal_panel(project, row, run_id):
+def refusal_panel(project, row, run_id, source=None):
     if row["kind"] not in ("appeal-denial", "followup-playbook"):
         return ""
-    log = denial_log.load(project, run_id)
+    log = denial_log.load(project, run_id, source)
     if log["state"] != "available":
         return '<h2>Refusal being answered</h2><p>Refusal context unavailable; review the source by hand.</p>'
     try:
@@ -429,14 +429,15 @@ def refusal_panel(project, row, run_id):
     out = ['<section><h2>Refusal being answered</h2>', '<p>%s</p>' % esc(denial_log.LABEL)]
     for entry in entries:
         words = entry.get("agency_words") or {}
-        quote = words.get("quote", "no quote extracted")
+        away = entry.get("agency_words_note") == denial_log.NOT_HERE
+        quote = words.get("quote", "their words are not available here" if away else "no quote extracted")
         out.append('<h3>%s (%s) · Item %s: %s · %s</h3>' % tuple(esc(str(v)) for v in (
             entry["date"] or "unknown", entry["date_basis"], entry["item_no"] if entry["item_no"] is not None else "whole request",
             entry["item_text"], entry["kind"].replace("_", " "))))
         out.append('<p>%s — page %s; doc %s</p>' % (esc(quote), esc(str(words.get("page", "unknown"))),
                                                         esc(words.get("doc_sha256", "unknown")[:12])))
         out.append('<p>Their citation: %s (UNVERIFIED by us)</p>' % esc(
-            "; ".join(entry["agency_citation"]["text"]) or "none extracted"))
+            "; ".join(entry["agency_citation"]["text"]) or (denial_log.NOT_HERE if away else "none extracted")))
     names = {r["agency"] for r in requests if r["agency_key"] != row["agency_id"]}
     warnings = denial_reply_check.check(row["body"], subject_agency=row["agency_id"], other_agency_names=sorted(names))
     out.append('<h3>Advisory reply warnings</h3><p>Heuristics only; not legal review. Lawyer read recommended.</p><ul>')
@@ -565,13 +566,13 @@ def offered(row, candidate):
     return line == f"choice: {request_id} (agency {agency_id})"
 
 
-def request_names(project, run_id):
+def request_names(project, run_id, source=None):
     """{(agency key, request id): (agency name or None, day the request was first sent or None)} from this run's request
     timeline, so a choice reads "Caltrans District 5, request sent Nov 5, 2026". {} when it cannot be read: the choices
     still work, each named by its agency key in words."""
     from . import console_board as cb
     try:
-        rows = cb._requests(cb.load(project, run_id))
+        rows = cb._requests(cb.load(project, run_id, source))
     except Exception:  # names only help the reader; a missing or damaged run never takes the decision page down
         return {}
     found = {}
@@ -1018,7 +1019,7 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
             if not said or str((context or {}).get("reason") or "") != preview["to_note"]:
                 notes.insert(0, ("Address note", preview["to_note"]))
             out.append(_tech(notes))
-    out.append(refusal_panel(project, row, run_id or row["source_run_id"]))
+    out.append(refusal_panel(project, row, run_id or row["source_run_id"], source))
     out.append(machine_reading(project, row, run_id, source, export))
     warnings = [RESIDUE[code] for code in preview["residue"]]
     if not copy and preview["body_header_lines"]:
@@ -1227,7 +1228,7 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
             handler._send(status, render_link(row, handler.csrf_token(), payload, refusal,
                                               read_only=pin is not None and not journal, choice=choice, withheld=withheld,
                                               phone=phone, evidence=evidence,
-                                              names=request_names(project, options.get("run_id"))))
+                                              names=request_names(project, options.get("run_id"), source)))
             return True
         if choice is not None and status == 200:  # only a tie is selected by a candidate
             handler._fail(400)
@@ -1249,7 +1250,7 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
         review_model, today = None, None
         if row["kind"] == approval_queue.CORRESPONDENCE:
             from . import console_board
-            review_model = console_board.load(project, options["run_id"])
+            review_model = console_board.load(project, options["run_id"], source)
             today = ap.parse_as_of(options.get("as_of"))[0].astimezone(ZoneInfo(mail_send.TZ)).date()
         page = render(project, row, history, preview, handler.csrf_token(), payload,
                       options.get("send_config"), run_id=options["run_id"], refusal=refusal, source=source, export=pin,

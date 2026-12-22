@@ -65,8 +65,9 @@ def _headline(send_config, config, state):
         state.get('reason'), 'We could not check sending, so nothing can be sent now.')
 
 
-def _sending(project, send_config):
-    """(headline, <dt>/<dd> rows, technical paragraphs) for the Sending section."""
+def _sending(project, send_config, copy=False):
+    """(headline, <dt>/<dd> rows, technical paragraphs) for the Sending section. ``copy``: a console copy never holds
+    the stop files, so nothing is said about the emergency stop."""
     config = state = None
     rows, tech = [], []
     if send_config is not None:
@@ -88,16 +89,17 @@ def _sending(project, send_config):
                     if known and state.get('timezone') else
                     'Today\u2019s count is not known: the campaign time zone or the sent-mail record could not be read.')
     present = []
-    for index, path in enumerate(mail_send.kill_files(project, config)):
+    for index, path in enumerate([] if copy else mail_send.kill_files(project, config)):
         if os.path.lexists(path):
             present.append(('approvals/SEND-STOP', 'modes/RECORDS-SEND-STOP')[index]
                            if index < 2 else os.path.basename(path))
     unread = send_config is not None and config is None  # its own stop file cannot be checked
     # AGE-3184 census 12-16: "Emergency stop: Off" read as if sending were off. Say whether the stop is in use.
-    rows.append(_row('Emergency stop', 'In use: nothing can be sent' if present else 'Not known' if unread
-                     else 'Not in use'))
-    tech.append('Stop files present: %s%s.' % (esc(', '.join(present) or 'none'),
-                                               '; the settings file\u2019s own stop file is unknown' if unread else ''))
+    if not copy:
+        rows.append(_row('Emergency stop', 'In use: nothing can be sent' if present else 'Not known' if unread
+                         else 'Not in use'))
+        tech.append('Stop files present: %s%s.' % (esc(', '.join(present) or 'none'),
+                                                   '; the settings file\u2019s own stop file is unknown' if unread else ''))
     tech.append('Send settings file: %s. <code>records mail-send init ...</code> writes it switched off; only G edits '
                 '<code>enabled</code>, <code>live</code>, <code>daily_cap</code> and <code>test_recipient</code>; '
                 'removing a stop file is G\u2019s step.' % ('not given to the console' if send_config is None else
@@ -210,15 +212,15 @@ def _drafts_text(drafts, source):
 
 def render(project, send_config=None, drafts_config=None, source=None):
     source = source or console_snapshot.LiveSource(project)
-    headline, sending_rows, sending_tech = _sending(project, send_config)
+    headline, sending_rows, sending_tech = _sending(project, send_config, getattr(source, 'snapshot', False))
     anchor, pinned = approval_anchor_status.from_source(source), approval_anchor_status.pinned(source)
     switch_rows, switch_tech = _switches(source)
     drafts = _drafts_readable(drafts_config)
     out = [console_layout.start('Settings', 'Settings', task=True, page_style=STYLE),
            '<h1>Settings</h1><p class="purpose">%s</p>' % esc(PURPOSE),
            '<section class="task"><h2>Right now</h2><p role="status">%s</p></section>' % esc(headline),
-           '<section class="task-list settings"><h2>Sending</h2><dl>%s</dl>%s</section>' % (
-               ''.join(sending_rows), _tech(*sending_tech)),
+           '<section class="task-list settings"><h2>Sending</h2>%s%s</section>' % (
+               '<dl>%s</dl>' % ''.join(sending_rows) if sending_rows else '', _tech(*sending_tech)),
            '<section class="task-list settings"><h2>Your approvals</h2><p>%s</p></section>' % esc(
                _APPROVALS[anchor] if pinned else _UNPINNED),
            '<section class="task-list settings"><h2>Email drafts folder</h2><p>%s</p>%s</section>' % (

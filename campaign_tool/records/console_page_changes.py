@@ -231,7 +231,7 @@ def _numbers(handler):
     """{agency: {request reference: its number on that agency's page}} for the run this page shows, or None when the
     request list cannot be read (RETURN #2281: a request reads as the Agency page numbers it, never by its code)."""
     project, run = handler.options.get("project"), handler.options.get("run_id")
-    return console_documents.agency_page_numbers(project, run) if project and run else None
+    return console_documents.agency_page_numbers(project, run, handler.options.get("source")) if project and run else None
 
 
 def _request(row, numbers):

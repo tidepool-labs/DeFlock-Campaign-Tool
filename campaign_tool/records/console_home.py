@@ -93,7 +93,8 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
             today = model["now"].date()
             entries = console_calendar.entries(calendar, today, horizon_days=7)
             no_clock = console_calendar.no_clock_count(calendar, today, horizon_days=7)
-            model["calendar"] = {"state": "ok", "no_clock": no_clock, "rows": sorted(
+            missing = console_calendar._missing(calendar, console_calendar.build(calendar, today, horizon_days=7)[1])
+            model["calendar"] = {"state": "ok", "no_clock": no_clock, "missing": missing, "rows": sorted(
                 (e for e in entries if e["kind"] != "overdue" and today <= e["date"] <= today + timedelta(days=7)),
                 key=lambda e: (e["date"], e["kind"]))}
     except Exception:
@@ -101,19 +102,22 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
     model["reminders"] = co._unavailable("reminders_unreadable")
     try:
         followup = calendar["followup"]
-        if followup["state"] == "ok":
-            settings = followup["settings"]
+        known = followup["state"] == "ok"
+        if known or followup["code"] == "settings_not_known":
+            # Without the settings only what does not depend on them is said (a reply arrived, a closed request).
+            settings = followup["settings"] if known else followup_clock._off()
             # Agencies whose reminders are off in Settings, so Home can say it once for a request with no reminder line.
-            off = [] if settings.get("invalid") else sorted({
+            off = [] if settings.get("invalid") or not known else sorted({
                 k for k in (r.get("agency_key") for r in followup["register"].get("requests", []))
                 if isinstance(k, str) and followup_clock._setting(settings, k)["autonomy"] != "draft"})
-            model["reminders"] = {"state": "ok", "rows": followup_clock.reminder_status(
-                followup["register"], settings, model["queue"]["rows"], as_of=model["now"].date().isoformat()),
-                "off_agencies": off}
+            rows = followup_clock.reminder_status(
+                followup["register"], settings, model["queue"]["rows"], as_of=model["now"].date().isoformat())
+            model["reminders"] = {"state": "ok", "rows": [r for r in rows if known or r["state"] != "off"],
+                                  "off_agencies": off, "settings_known": known}
     except (KeyError, ValueError, TypeError, AttributeError):
         pass
     try:
-        board = cb.load(project, run_id)
+        board = cb.load(project, run_id, source)
         model["received"] = board["received"]
         model["deadlines"] = board["deadlines"]
         model["refusals"] = board["refusals"]
@@ -417,6 +421,8 @@ def render_waiting(state, today, numbers=None, legal_note=True):
         out.append('<p>Every due date above is %s.</p>' % esc(how_once))
     if shared:
         out.append('<p>%s</p>' % once[shared])
+    if rows and not reminders.get("settings_known", True):
+        out.append('<p>%s</p>' % esc(console_layout.reason("settings_not_known")))
     if legal_note and any(r["overdue"] for r in rows[:40]):
         out.append('<p class="muted">%s</p>' % PAST_DUE_NOTE)
     if not rows:
@@ -735,8 +741,9 @@ def render_home(model, token):
     calendar = model["calendar"]
     week = calendar.get("rows", [])
     known = calendar["state"] == "ok" and "timeline" not in missing  # the calendar is built from the timeline
-    week_count = str(len(week)) if known else "unknown"
     no_clock = calendar.get("no_clock", 0) if known else 0
+    left_out = "We do not know the %s here" % ", ".join(calendar["missing"]) if known and calendar.get("missing") else ""
+    week_count = str(len(week)) if known and (week or not left_out) else "unknown"  # an empty week with a gap is no all-clear
     waiting = model["waiting"]
     overdue = (sum(bool(r["overdue"]) for r in waiting["rows"])
                if waiting["state"] == "ok" and "received" not in missing else None)
@@ -757,8 +764,8 @@ def render_home(model, token):
         out.append('<p role="status" class="approval-wait">%s</p>' % esc(approval_words(model)))
     out += ['<p role="status">%s</p>' % esc(_status_line(decision_count, week_count, overdue,
                                                          len(waiting["rows"]) if overdue is not None else 0))
-           + ('<p role="status" class="diag">%s, so the 7-day count may be low.</p>' % esc(
-               console_calendar.no_due_words(no_clock)) if no_clock else "")]
+           + "".join('<p role="status" class="diag">%s, so the 7-day count may be low.</p>' % esc(why)
+                     for why in (left_out, no_clock and console_calendar.no_due_words(no_clock)) if why)]
     approved_boxes = [render_in_drafts(model, agency_names),
                       # AGE-3184 live 12-18: letters G approved here and no records update has used yet were on no page.
                       console_page_approve.saved_note(queue.get("rows", []), queue.get("held_mail"),
@@ -880,7 +887,7 @@ def render_home(model, token):
         out.append('<p role="status">Next 7 days: not known, because the list of requests could not be loaded.</p>')
     elif not week:
         # AGE-3184: the requests we cannot date are said once, at the top of Home; this line says only what it shows.
-        out.append('<p>Nothing due in the next 7 days.</p>' if not no_clock else
+        out.append('<p>Nothing due in the next 7 days.</p>' if not (no_clock or left_out) else
                    '<p>Nothing dated in the next 7 days.</p>')
     else:
         out.append('<ul>')
