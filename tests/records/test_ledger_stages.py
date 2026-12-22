@@ -367,6 +367,12 @@ class StageTests(unittest.TestCase):
             with self.assertRaisesRegex(stages.StageError,"lease_expired"):
                 self.runner.promote(self.subject,"preserve",json.dumps(self.packet("preserve")).encode(),claim_id=claim["claim_id"])
 
+    def test_live_claim_is_given_again_to_its_owner(self):
+        self.prepare("preserve")
+        first=self.runner.claim(self.subject,"preserve")
+        again=self.runner.claim(self.subject,"preserve")
+        self.assertEqual((first["reused"],again["reused"],again["claim_id"]),(False,True,first["claim_id"]))
+
     def test_expired_claim_is_taken_again_with_the_next_attempt(self):
         self.prepare("preserve")
         old=self.runner.claim(self.subject,"preserve",ttl_seconds=1)
