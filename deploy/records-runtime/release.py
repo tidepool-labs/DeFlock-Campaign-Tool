@@ -243,7 +243,8 @@ def failed(h):
 
 
 def quiet(h, minutes, skip=(CONSOLE,)):
-    """Nothing of records runs, is queued or is due, and no mail sync runs or is queued."""
+    """Nothing of records runs, is queued or is due, and no mail sync runs or is queued. A sync that starts later needs no
+    fence: its stamp is one whole script in one whole engine and writes nothing we compare; the arrival run it starts wants our lease."""
     for name, u in {**units(h), **show([MAIL], 'ActiveState')}.items():
         need(not name.endswith('.service') or name in skip or u['ActiveState'] in ('inactive', 'failed'), 'BUSY:' + name, 'is running', 75)
     for job in re.findall(rf'\b(?:records-[\w-]+\.(?:service|timer|path)|{re.escape(MAIL)})\b', systemctl('list-jobs', '--no-legend', '--no-pager')):
@@ -523,12 +524,26 @@ def switch(h, want, new, who, still, strict):
                 raise                                       # nothing was changed
             code, why = told(exc)
             try:
-                readback(h, old, before, facts, False, put(h, before, [before, want]))
-                save(entry / 'restored', dict(by=who, after=code))
+                forward = onward(h, body)
+                settle(h, who, entry, body, forward, code, facts)
             except Exception as second:
-                raise Stop(code, f'{why}; then on the way back %s (%s): clear it, then run undo' % told(second), 5) from None
-            raise Stop(code, f'{why}; the state before is back and verified: {old}', 4) from None
+                raise Stop(code, f'{why}; then on the way to a whole state %s (%s): clear it, then run undo' % told(second), 5) from None
+            raise Stop(code, f'{why}; ' + (f'the new state may have been used, so it stays, verified: {new}. To go back, use: go {old}'
+                                           if forward else f'the state before is back and verified: {old}'), 4) from None
         print(json.dumps(final), flush=True)
+
+
+def onward(h, body):
+    """May we still go back (False), or only forward? Asked before the first restoring write, always here. The host link moves
+    last: once it names the new engine, new history may be that engine's, and nobody rewinds under it."""
+    return serving() == body['new'] and history(h) != body['history']
+
+
+def settle(h, who, entry, body, forward, after, facts=None):
+    """End an open switch in one whole state. Like receipt.json, the file that closes it comes only after the readback."""
+    want, commit, closes = (body['after'], body['new'], 'completed') if forward else (body['before'], body['old'], 'restored')
+    readback(h, commit, want, None if forward else facts, False, put(h, want, [body['before'], body['after']]))
+    save(entry / closes, dict(by=who, after=after))
 
 
 def put(h, want, known):
@@ -612,7 +627,7 @@ def health_run(h, commit):
 
 
 def newest():
-    """(entry, what it saved or None when damaged, finished?) of the newest switch that was not put back."""
+    """(entry, what it saved or None when damaged, closed?) of the newest switch that was not put back."""
     for entry in sorted((E / 'backups').glob('upgrade-*Z'), reverse=True):
         if (entry / 'switch.json').exists() and not (entry / 'restored').exists():
             try:
@@ -628,33 +643,26 @@ def undo(h, who):
     entry, last, closed = newest()
     need(entry, 'NOTHING_TO_UNDO')
     need(last, 'BACKUP_DAMAGED:' + entry.name, 'its content does not match its hash')
-    before, after, old, new = (last[key] for key in ('before', 'after', 'old', 'new'))
-    older = 'a run or a decision followed the switch. To go back, use: go ' + old
+    old, older = last['old'], 'a run or a decision followed the switch. To go back, use: go ' + last['old']
 
     def still():
         units_as_installed(h)
-        for p, row in after.items():
+        for p, row in last['after'].items():
             need(read(p) == row, 'LIVE_DRIFT:' + Path(p).name, 'is not what the last switch installed')
-        need(history(h) == last['history'], 'HISTORY_CHANGED', older)
+        need(not onward(h, last), 'HISTORY_CHANGED', older)
     if closed:
         still()
         build_missing(h, old)
-        return switch(h, before, old, who, still, strict=False)
+        return switch(h, last['before'], old, who, still, strict=False)
     with quiet_locks(h):                                    # a cut-off switch: end in one whole state
         need(newest() == (entry, last, closed), 'MOVED', 'that switch was still running and has ended')
         catch_signals(signal.SIG_IGN)
-        forward = history(h) != last['history'] and serving() != old        # the new engine may have run: never rewind
-        want, commit = (after, new) if forward else (before, old)
+        forward = onward(h, last)
         try:
-            was = put(h, want, [before, after])
-            if forward:
-                save(entry / 'completed', dict(by=who))     # closed first, so `go <older>` works even if the console is down
-            readback(h, commit, want, None, False, was)
-            if not forward:
-                save(entry / 'restored', dict(by=who, after='undo'))
+            settle(h, who, entry, last, forward, 'undo')
         except Exception as exc:
             code, why = told(exc)
-            raise Stop(code, f'{why}; ' + (older if forward else 'clear it, then run undo'), 5) from None
+            raise Stop(code, f'{why}; clear it, then run undo' + ('. After that: ' + older if forward else ''), 5) from None
         need(not forward, 'HISTORY_CHANGED', 'the switch was finished forward: ' + older, 4)
         print(json.dumps(dict(state='RESTORED', head=old)), flush=True)
 

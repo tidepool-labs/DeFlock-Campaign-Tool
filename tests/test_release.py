@@ -27,9 +27,9 @@ spec.loader.exec_module(release)
 real_run, real_replace = subprocess.run, os.replace
 
 CONSOLE, HEALTH, TARGET = release.CONSOLE, release.HEALTH, 'targets/LIVE.json'
-MAIL = 'deflockslo-daily-mail.service'
+MAIL, STAMP = 'deflockslo-daily-mail.service', 'mail-arrival-stamp.sh'
 STAGES = {'1': 'LIVE', '2': 'READY'}
-FILES = {'run-records.sh': 'run in @ENGINE_DIR@\n', 'run-analysis.sh': 'analyse\n', 'mail-arrival-stamp.sh': 'stamp\n',
+FILES = {'run-records.sh': 'run in @ENGINE_DIR@\n', 'run-analysis.sh': 'analyse\n', STAMP: (DR / 'mail-arrival-stamp.sh.in').read_text(),
          TARGET: '{"stages": [{"name": "sync"}, {"name": "extract"}]}\n',
          **{f'records-{n}.service': f'ExecStart=/bin/{n} @PLANTED@\n' for n in ('run', 'arrival', 'analysis', 'backup-check', 'console-check')},
          HEALTH: 'ExecStart=python -m campaign_tool.records pipeline-health --root @PLANTED@ --record-alerts\n',
@@ -43,7 +43,8 @@ COMMITS = {'old': ({}, {}), 'plain': ({}, {}), 'unit': ({}, {HEALTH: FILES[HEALT
            'timer': ({}, {'records-health.timer': 'OnCalendar=daily\n'}), 'service': ({}, {'records-backup.service': 'ExecStart=/bin/new\n'}),
            'worse': (dict(checks={'schedule': 'unknown'}), {}), 'silent': (dict(schema=None), {}), 'extra': (dict(checks={'new': 'warn'}), {}),
            'extra-stop': (dict(checks={'new': 'stop'}), {}), 'states': (dict(states={'1': 'LIVE', '2': 'LIVE'}), {}),
-           'blind': (dict(served={'1': 'BLOCKED'}), {}), 'no-helper': (dict(preswitch=False), {}), 'no-target': (dict(target=False), {})}
+           'blind': (dict(served={'1': 'BLOCKED'}), {}), 'no-helper': (dict(preswitch=False), {}), 'no-target': (dict(target=False), {}),
+           'stamp': ({}, {STAMP: FILES[STAMP] + '# new\n'})}
 BASE, ID, SERVER = Path(), {}, 0
 
 
@@ -65,6 +66,7 @@ def setUpModule():
     (work / 'deploy/records-runtime/release.py').write_bytes((DR / 'release.py').read_bytes())
     (work / 'tool.sh').write_text('true\n')
     (work / 'tool.sh').chmod(0o755)
+    os.symlink(DR.parents[1] / 'campaign_tool', work / 'campaign_tool')     # what the mail stamp runs
     for name, (reader, changed) in COMMITS.items():
         (work / 'engine.json').write_text(json.dumps({**READER, 'name': name, 'files': {**FILES, **changed}, **reader}))
         git('add', '-A', cwd=work)
@@ -696,6 +698,9 @@ class Kills(Case):
                 right = self.whole() == {v: k for k, v in ID.items()}[wrote if keep else started] if not state or not keep else self.w.serving() == wrote
                 right = right and code in ((4,) if keep and not state else (5,) if keep else (0, None))
                 right = right and (not keep or 'go ' + started in self.out)
+                if keep and state:                              # not verified, so still open: a closed one would say 2
+                    self.w.state(**dict.fromkeys(state))
+                    right = right and (self.run_tool('undo'), self.w.serving(), self.whole() is None) == (4, wrote, False)
                 right = right and self.run_tool('plan', ID['plain']) == 0       # the entry is closed
                 good += right
                 if not right:
@@ -732,11 +737,23 @@ class Kills(Case):
                 if self.run_tool('undo', crash=n) != -signal.SIGKILL:
                     break
                 total += 1
-                if self.run_tool('plan', ID['plain']) == 2:
-                    self.run_tool('undo')
-                self.assertEqual((self.whole(), self.run_tool('plan', ID['plain'])), ('unit' if what else 'old', 0), (what, n))
+                # The closing file is its last write: killed before it, the entry is open, and a second undo ends the same way.
+                self.assertEqual((self.run_tool('undo'), self.whole(), self.run_tool('plan', ID['plain'])), (4, 'unit', 0) if what else (0, 'old', 0), (what, n))
         COUNTS['recovery'] = total
         self.assertEqual(total, 11)                             # 7, and 4 with new history
+
+    def test_a_go_that_ends_forward(self):
+        """New history once the host link moved: the new engine stays, also when the kill comes on the way there."""
+        for n in range(5, 60):                                  # before the fifth step it is test_go
+            self.world()
+            code = self.run_tool(*self.go_unit(), crash=n, after=lambda name: name == 'current' and self.event('journal'))
+            if code != -signal.SIGKILL:
+                break
+            self.assertEqual((self.run_tool('undo'), self.whole(), self.run_tool('plan', ID['plain'])), (4, 'unit', 0), n)
+        self.says('HISTORY_MOVED', 'verified', 'go ' + ID['old'])
+        self.assertEqual((code, self.whole(), self.run_tool('plan', ID['plain'])), (4, 'unit', 0))
+        COUNTS['go that ends forward'] = n - 5
+        self.assertEqual(n - 5, 7)
 
     def test_signals_restore_by_themselves(self):
         for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
@@ -945,6 +962,66 @@ class Release(Case):
         self.w.run = cut_off
         self.assertEqual((self.run_tool('go', ID['plain']), self.whole(), len(self.entries())), (2, 'old', 1))
         self.says('RUN_UNDO_FIRST')
+
+    def test_no_way_back_over_history_that_the_new_state_may_have_written(self):
+        """In a go and in an undo, whatever fails after it; and when only files changed, as `undo` refuses it later."""
+        def used(name):
+            if name == 'restart' and not (self.w.root / 'used').exists():
+                (self.w.root / 'used').touch()
+                self.event('export')
+                raise OSError('planted')
+        digest = self.plan('unit')['digest']
+        for args, old, new in ((('go', ID['unit'], '--approved', digest), 'old', 'unit'), (('undo',), 'unit', 'old')):
+            self.assertEqual((self.run_tool(*args, after=used), self.whole()), (4, new), self.out)
+            self.says('SYSTEMCTL_FAILED:restart', 'verified', 'go ' + ID[old])
+            self.world()
+            self.assertEqual(self.approved('unit'), 0)          # for the undo, then for the files alone
+        self.host['values']['PLANTED'] = 'planted-later'
+        self.write_host()
+        self.assertEqual(self.approved('unit', crash=9), -signal.SIGKILL)
+        self.event('journal')
+        self.assertEqual((self.run_tool('undo'), self.whole()), (4, 'unit'), self.out)
+
+    def test_a_switch_that_ended_forward_is_open_until_it_is_verified(self):
+        self.w.state(down=ID['plain'])
+        self.assertEqual(self.run_tool('go', ID['plain'], after=lambda n: n == 'current' and self.event('journal')), 5)
+        for args, code, words in ((('undo',), 5, ('CONSOLE_DOWN', 'run undo', 'go ' + ID['old'])), (('go', ID['old']), 2, ('RUN_UNDO_FIRST',)),
+                                  (('undo',), 5, ('CONSOLE_DOWN',))):
+            self.assertEqual((self.run_tool(*args), self.w.serving()), (code, ID['plain']), self.out)
+            self.says(*words)
+        (self.entries()[-1] / 'completed').touch()              # the guide's step by hand, for an engine that can never answer
+        self.assertEqual((self.approved('old'), self.whole()), (0, 'old'), self.out)
+
+    def test_a_mail_sync_at_any_write_keeps_its_arrival(self):
+        """It takes none of our locks. Its real stamp, opened before a write and run after it, is one whole script in one
+        engine, and the arrival run that it starts meets our lease: queued, and woken once at the end."""
+        def begins(name):
+            self.script = self.w.path(STAMP).read_text().replace('/planted/python-of-host', sys.executable)
+
+        def ends(name):
+            (self.w.root / 'mail.json').write_text(json.dumps(dict(run_id=name.replace('.', '_'), new_messages=1, failures=0)))
+            done = real_run(['/bin/sh', '-c', self.script, STAMP, str(self.w.root / 'mail.json')], capture_output=True)
+            assert (done.returncode, done.stderr, self.locked()) == (0, b'', 'all held'), (name, done, self.locked())
+            with mock.patch.object(os, 'replace', real_replace):
+                arrival.mark_pending(self.w.runtime)            # the arrival run: no lease, so it leaves its mark
+
+        def sync(*args, syncs, crash=0, **more):
+            woke = self.w.state()['wakes']
+            code = self.run_tool(*args, before=begins, after=ends, crash=crash, **more)
+            self.assertEqual(len(arrival.pending(self.w.runtime)), syncs, (args, self.out + self.err))
+            self.assertEqual(self.w.state()['wakes'] - woke, int(not crash))
+            arrival.claim(self.w.runtime, 'run_20261221T000000Z_' + os.urandom(4).hex())
+            return code, self.whole()
+        go = 'go', ID['stamp'], '--approved', self.plan('stamp')['digest']
+        self.assertEqual(sync(*go, syncs=7), (0, 'stamp'))
+        self.assertEqual(sync('undo', syncs=7), (0, 'old'))
+        self.plan('stamp')
+        self.assertEqual(sync(*go, syncs=2, crash=3), (-signal.SIGKILL, None))
+        self.assertEqual(sync('undo', syncs=4), (0, 'old'))
+        self.plan('stamp')
+        self.assertEqual(sync(*go, syncs=4, crash=5), (-signal.SIGKILL, None))
+        self.event('start mark')
+        self.assertEqual(sync('undo', syncs=3), (4, 'stamp'))
 
     def test_a_missing_start_mark_before_and_after_is_no_change(self):
         (self.w.runtime / 'last-start').unlink()

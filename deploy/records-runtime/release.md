@@ -14,7 +14,7 @@ python3 -I -B $T undo                             # the last switch, until a run
 
 ## Review
 
-`plan` prints a digest and four lines that are normally empty: `back` (commits taken back), `files` (name, mode and SHA-256, installed and new), `golive` (stage states) and `health` (checks that got worse). If one is filled, a reviewer reads them. For `files` the reviewer compares `plan/<digest>/`, beside the engines, with the installed files on the host. For `back` the question is: did one of these commits write data that the older engine cannot read? A changed timer or path unit is refused: installing one is a step by hand.
+`plan` prints a digest and four lines that are normally empty: `back` (commits taken back), `files` (name, mode and SHA-256, installed and new), `golive` (stage states) and `health` (checks that got worse). If one is filled, a reviewer reads them. For `files` the reviewer compares `plan/<digest>/`, beside the engines, with the installed files on the host. For `back` the question is: did one of these commits write data that the older engine cannot read? A changed timer or path unit is refused: installing one is a step by hand. If `mail-arrival-stamp.sh` is in `files`, also ask: does each of the two engines understand the call in the other one's script? A mail sync can meet such a pair between two writes, or after a kill until `undo`. If they do not fit, its mail waits for the next timed run.
 
 ## How it ends
 
@@ -28,7 +28,8 @@ python3 -I -B $T undo                             # the last switch, until a run
 | 75 | still busy after 20 minutes (a run, a mail sync, a timer due soon), or busy again at the last look; nothing changed | run again later |
 
 * What a failed command said is in `host/last-error.txt`. It can hold private values; do not copy it into a ticket.
-* `RUN_UNDO_FIRST`: a switch was cut off. `undo` ends it in one whole state. If a run already used the new engine, `undo` keeps that engine and names the older commit.
+* `RUN_UNDO_FIRST`: a switch was cut off, or its end is not verified yet (5). `undo` ends it in one whole state.
+* If a run or a decision may already have used the new state, it stays: a `go` or `undo` that fails then, and the `undo` of a cut-off switch, finish it, end with 4 and name the older commit. If it can never be verified, because the new engine itself is broken, and the reviewer agrees: create an empty file `completed` in the newest `backups/upgrade-*`, then `plan OLDER` and `go OLDER --approved DIGEST`.
 * `HISTORY_CHANGED`: run `plan OLDER`, get the digest approved, then `go OLDER --approved DIGEST`. Never put an older database back.
 * `ENGINE_DIFFERS`: a copy was changed, or its build was cut off. If it is not serving, make its folders writable (`chmod -R u+w`), remove it (host copy: `git worktree unlock` and `git worktree remove --force`), and run again.
 * If the new engine does harm, first stop `records-run.timer`, `records-arrival.path` and the running job. `go` leaves stopped timers stopped.
