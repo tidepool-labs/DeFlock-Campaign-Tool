@@ -247,6 +247,14 @@ def _guard(code, function, *args):
         raise Refused(code) from None
 
 
+def _hand_over(mail_root):
+    """Copy every complete receipt, those of older stores too, into the one folder adopt-mail reads."""
+    for path in mail_root.glob("*/receipt*.json"):
+        copy = mail_root / "receipts" / (path.parent.name + "-" + path.name)
+        if not copy.exists():
+            eml_export._ensure_private(copy, path.read_bytes())  # whole or not at all; the same copy by another poll is fine
+
+
 def poll(config, store, *, dry_run=False, factory=default_connect, crash_after_fetch=None):
     base = Path(store) / "mail-poll"
     state_path, mail_root, receipts, quarantine = (base / name for name in ("state.json", "mail", "receipts", "quarantine"))
@@ -295,15 +303,16 @@ def poll(config, store, *, dry_run=False, factory=default_connect, crash_after_f
                                received_files=0 if notice else attachments)
             _poll_receipt(receipts, receipt)
             seen[pid] = {"sha256": sha, "kind": receipt["kind"]}
+    except BaseException:  # a stopped pass hands over what is complete, and its own refusal stays the answer
+        if not dry_run:
+            with contextlib.suppress(Exception):
+                _hand_over(mail_root)
+        raise
     finally:
         with contextlib.suppress(Exception):
             client.logout()
-        if not dry_run:  # also after a stopped pass: adopt-mail reads one folder and gets all that is complete, from older stores too
-            for path in mail_root.glob("*/receipt*.json"):
-                copy = mail_root / "receipts" / (path.parent.name + "-" + path.name)
-                if not copy.exists():
-                    eml_export._write_private(copy, path.read_bytes())  # whole or not at all
     if not dry_run:
+        _hand_over(mail_root)
         # Advanced once, only after every handed-over message is confirmed by intake.
         folder.atomic(state_path, {"schema": SCHEMA, "uidvalidity": validity, "cursor": highest, "seen": seen,
                                    "updated_at": folder.now()})

@@ -4,6 +4,7 @@ A made-up mailbox (the stand-in of test_mail_poll) and a made-up project. No net
 """
 import argparse
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -15,9 +16,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from campaign_tool import cli as campaign_cli
 from campaign_tool.records import mail_poll, project_init
+from campaign_tool.records.intake import eml_export
 from tests.records.test_mail_poll import ADDRESS, SYNTHETIC_CREDENTIAL, Box, message, notice
 
 REPO = Path(__file__).resolve().parents[2]
@@ -47,11 +50,10 @@ class MailPollAdoptionTests(unittest.TestCase):
             {"schema": "mail-history-adoption-v1", "source": "mail-history", "adoption": "enabled",
              "disable_marker_sha256": None}))
 
-    def poll(self, box):
+    def poll(self, box, code=0):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = mail_poll.main(["--config", str(self.mail_config), "--store", str(self.store)], factory=box.factory)
-        self.assertEqual(code, 0)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(mail_poll.main(["--config", str(self.mail_config), "--store", str(self.store)], factory=box.factory), code)
         return out.getvalue().strip()
 
     def adopt(self):
@@ -113,6 +115,34 @@ class MailPollAdoptionTests(unittest.TestCase):
         report = self.adopt()
         self.assertEqual((report["adopted_messages"], report["already_adopted"]), (1, 2))
         self.assertEqual(self.rows("SELECT uid FROM mail_messages ORDER BY uid"), [(1,), (2,), (3,)])
+
+    def test_another_poll_makes_the_same_copy_first(self):
+        box, copies, write = Box({1: message(1), 2: message(2)}), self.store / "mail-poll" / "mail" / "receipts", eml_export._write_private
+        self.poll(box)
+        for other, code in ((lambda data: data, 0), (lambda data: b"{}", 1)):  # the same bytes; other bytes are never taken for a receipt
+            shutil.rmtree(copies)  # as in an older store: no new mail, only copies to make
+
+            def second(path, data):
+                write(path, other(data))
+                write(path, data)
+            with self.subTest(code=code), mock.patch.object(eml_export, "_write_private", second):
+                self.poll(box, code)
+
+    def test_a_failing_copy_does_not_hide_why_the_round_stopped(self):
+        box, copies, export = Box({1: message(1), 2: message(2)}), self.store / "mail-poll" / "mail" / "receipts", eml_export.export_message
+        copies.parent.mkdir(parents=True, mode=0o700)
+        private(copies, "")  # a file where the folder of the copies belongs: no copy can be made
+
+        def full(raw, **where):
+            if where["uid"] == 2:
+                raise OSError(errno.ENOSPC, "made-up full disk")
+            return export(raw, **where)
+        with mock.patch.object(eml_export, "export_message", full):
+            self.assertIn("refused: intake:fetch_or_preserve_failed |", self.poll(box, 1))
+        self.assertIn("refused: mail_poll_failed |", self.poll(box, 1))  # nothing else is wrong, but adopt-mail would miss them
+        copies.unlink()
+        self.assertEqual(self.poll(box), mail_poll.status_line(dict(new=2, already=0, conflict=0, notices=0, skipped=0)))
+        self.assertEqual(self.adopt()["adopted_messages"], 2)
 
 
 if __name__ == "__main__":
