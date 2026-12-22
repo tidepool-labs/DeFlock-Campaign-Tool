@@ -476,22 +476,12 @@ class FlockReviewTest(unittest.TestCase):
         self.move(config, p["out"], ("compare", "cmp"))
         self.assertEqual(self.check_out(config), (1, "config: compare.out overlaps rules_intake.out\nstages=28 skip=2 errors=1\n"))
 
-    def test_overlap_refused_before_work_and_in_batch(self):
-        made = [make_review(self.tmp / s, slug=s) for s in (SLUG, "second-city-police", "campus-police")]
-        (self.tmp / "list.txt").write_text("\n".join(str(m[0]) for m in made) + "\n")
-        states = []
-        for n in range(2):
-            if n:
-                config, p = made[0][0], made[0][1]
-                self.move(config, p["out"], ("rules", "compare/rules"))
-                code, out = tool("run", config)
-                self.assertEqual((code, out.splitlines()[0]), (1, "config: compare.out overlaps rules_intake.out"), out)
-                self.assertEqual((calls(p), (p["out"] / ".review").exists(), (p["out"] / "REVIEW-STATE.json").exists()), ([], False, False))
-            batch = [sys.executable, "-B", str(ROOT / "tools" / "flock_review_batch.py"), "status", str(self.tmp / "list.txt"),
-                     "--roster", str(FIX / "review-roster.csv"), "--out", str(self.tmp / ("batch%d" % n))]
-            subprocess.run(batch, capture_output=True, text=True, check=False)
-            states.append([row.split(",")[2] for row in (self.tmp / ("batch%d" % n) / "BATCH-STATUS.csv").read_text().splitlines()[1:]])
-        self.assertEqual((states[0][0] != "invalid", states[1]), (True, ["invalid"] + states[0][1:]))
+    def test_overlap_refused_before_work(self):
+        config, p = make_review(self.tmp / SLUG)
+        self.move(config, p["out"], ("rules", "compare/rules"))
+        code, out = tool("run", config)
+        self.assertEqual((code, out.splitlines()[0]), (1, "config: compare.out overlaps rules_intake.out"), out)
+        self.assertEqual((calls(p), (p["out"] / ".review").exists(), (p["out"] / "REVIEW-STATE.json").exists()), ([], False, False))
 
 
 if __name__ == "__main__":

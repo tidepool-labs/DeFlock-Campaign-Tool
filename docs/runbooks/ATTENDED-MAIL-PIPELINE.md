@@ -116,19 +116,15 @@ custodian; do not use a comparison failure to authorize fallback F1.
 Matrix row: S4b
 
 Purpose: assess historical receipt coverage and separately attested analytical
-coverage. Tool status is mixed: the verdict checker exists, packet inventory
-is NON_EXECUTABLE here. HELD: custodian must supply M-26 pinned packet and
+coverage. Tool status: packet inventory is NON_EXECUTABLE here, and this
+repository has no verdict checker. HELD: custodian must supply M-26 pinned packet and
 provenance, plus M-29 frozen analytical baseline runtime attestations.
-
-```sh
-python3 -B tools/historical_coverage_check.py --diff </private/historical-diff.json> --attestation </private/historical-attestation.json> --output </private/new-coverage.json>
-```
 
 STOP on absent per-root producer statements, unbound diffs or missing runtime
 attestations. Do not relabel accepted historical runs. Preserve historical-only
 receipts and count unkeyed, changed, held-provenance and unprocessed groups.
 Credentials: G or custodian only; none needed offline. Backup: none, inputs are
-read-only. Rollback: retain the new report privately; historical roots unchanged.
+read-only. Rollback: none; historical roots unchanged.
 
 ## S5 — Decode inventory and portal reconciliation
 Matrix row: S5

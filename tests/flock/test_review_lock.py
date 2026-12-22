@@ -2,7 +2,7 @@ import contextlib, importlib.util, io, os, socket, subprocess, sys, tempfile, ti
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.flock.test_review import ROOT, TOOL, make_review, tree
+from tests.flock.test_review import TOOL, make_review, tree
 
 
 def load(name, path):  # the tools are loaded by file path, as test_review does
@@ -11,7 +11,7 @@ def load(name, path):  # the tools are loaded by file path, as test_review does
     return module
 
 
-review, batch = load("_rf1058_review", TOOL), load("_rf1058_batch", ROOT / "tools" / "flock_review_batch.py")
+review = load("_rf1058_review", TOOL)
 HOST, STAMP = socket.gethostname(), "20261031T000000Z"
 
 
@@ -143,15 +143,6 @@ class ReviewLockTest(unittest.TestCase):
                 self.assertEqual(code, 0, out)
                 self.assertTrue(out.endswith(" locked=%s\n" % word), out)
                 self.assertEqual((tree(self.paths["out"]), self.asides()), (listing, []))
-
-    def test_batch_runs_stale_agency_and_holds_held_one(self):
-        c = batch.fr.context(self.config)
-        for text, word in (("%d %s\n" % (dead_pid(), HOST), "ready"), ("%d %s\n" % (os.getpid(), HOST), "locked"),
-                           ("%d other-host\n" % dead_pid(), "locked")):
-            with self.subTest(word=word, text=text):
-                planted = self.plant(text)
-                self.assertEqual(batch.agency(c, None)["state"], word)
-                self.assertEqual(((self.lock.read_bytes(), os.lstat(self.lock).st_ino), self.asides()), (planted, []))
 
 
 if __name__ == "__main__":
