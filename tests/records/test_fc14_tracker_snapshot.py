@@ -241,13 +241,4 @@ class TrackerSnapshotTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    # Derive imports from this file, never the caller's cwd or a custom module path flag.
-    import argparse
-    import sys
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--temp-root", required=True, type=Path)
-    parser.add_argument("--report", required=True, type=Path)
-    args = parser.parse_args()
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    from tools.fc14_tracker_snapshot_acceptance import worker
-    raise SystemExit(worker("suite", args.temp_root, args.report))
+    unittest.main()

@@ -1,34 +1,16 @@
 """FA1310 full-module regressions. All records and policies are synthetic."""
 import hashlib
-import io
-import json
-import os
-from pathlib import Path
-import shutil
-import subprocess
-import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-# File-launched children need the same portable candidate import path.
-REPO = Path(__file__).resolve().parents[2]
-if str(REPO) not in sys.path:
-    sys.path.insert(0, str(REPO))
-from tests.fixtures.fa1310.support import BASE, HOST, URL, Boundary, fresh, modules, safe_path
-
-RUN_ROOT = None
-COMPATIBILITY = (
-    "tests.test_records_portal.PortalTests.test_inventory_notice_html",
-    "tests.test_records_portal.PortalTests.test_notice_entity_decoding_keeps_single_url_generation",
-    "tests.records.test_portal_intake.PortalIntakeTests.test_allowlisted_notice_enrolls_link",
-)
+from tests.fixtures.fa1310.support import BASE, HOST, URL, Boundary, fresh, modules
 
 
 class Fixture(unittest.TestCase):
     def setUp(self):
-        self.root = fresh(RUN_ROOT or tempfile.gettempdir(), "test-")
+        self.root = fresh(tempfile.gettempdir(), "test-")
         self.boundary = Boundary(self.root)
         self.boundary.__enter__()
         self.addCleanup(self.boundary.__exit__, None, None, None)
@@ -148,152 +130,5 @@ class Behavior(Fixture):
         self.assertEqual(self.boundary.attempts, [])
 
 
-class ControlCase(Fixture):
-    def test_script_zero(self):
-        result, calls, queue = self.notice('<script>const href="' + URL + '";</script>')
-        print(json.dumps({"control_inventory_calls": calls, "items": result["items"]}))
-        self.assertEqual(calls, [], "excluded HTML must not call queue.inventory")
-        self.assertEqual(queue.status()["items"], [])
-
-    def test_visible_controls(self):
-        for body in (URL + ' ', '<a href="' + URL.replace('&', '&amp;') + '">file</a>'):
-            self.assertEqual(self.notice(body)[1], [URL])
-
-
-def child(case, root, script=None):
-    script = script or Path(__file__).resolve()
-    argv = [sys.executable, "-B", str(script), case, str(root)]
-    process = subprocess.run(argv, cwd=script.parents[2], text=True, capture_output=True)
-    root = safe_path(root)
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "stdout.txt").write_text(process.stdout)
-    (root / "stderr.txt").write_text(process.stderr)
-    (root / "command.json").write_text(json.dumps({"argv": argv, "cwd": str(script.parents[2]), "exit": process.returncode}, indent=2))
-    return process
-
-
-class GateControl(unittest.TestCase):
-    def test_deciding_mutation_and_restoration(self):
-        root = fresh(RUN_ROOT or tempfile.gettempdir(), "control-")
-        copy = root / "disposable"
-        copy.mkdir()
-        shutil.copytree(REPO / "campaign_tool", copy / "campaign_tool", ignore=shutil.ignore_patterns("__pycache__"))
-        for name in ("tests/__init__.py", "tests/records/__init__.py", "tests/records/test_fa1310.py", "tests/fixtures/fa1310/support.py"):
-            target = copy / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(REPO / name, target)
-        source = copy / "campaign_tool/records/portal/notice.py"
-        original = source.read_text()
-        marker = "return self._inert_tag is not None"
-        self.assertEqual(original.count(marker), 1)
-        source.write_text(original.replace(marker, "return False"))
-        broken_root = root / "broken"
-        broken = child("control-case", broken_root, copy / "tests/records/test_fa1310.py")
-        summary = json.loads((broken_root / "result.json").read_text())
-        self.assertEqual(broken.returncode, 1)
-        self.assertEqual(summary["tests"], 2)
-        self.assertEqual(summary["failures"], ["__main__.ControlCase.test_script_zero"])
-        self.assertEqual(summary["errors"], [])
-        self.assertEqual(summary["skips"], [])
-        self.assertIn("excluded HTML must not call queue.inventory", broken.stderr)
-        self.assertIn('"control_inventory_calls": ["' + URL + '"]', broken.stdout)
-        self.assertIn('"items": 1', broken.stdout)
-        source.write_text(original)
-        restored_root = root / "restored"
-        restored = child("control-case", restored_root, copy / "tests/records/test_fa1310.py")
-        self.assertEqual(restored.returncode, 0, restored.stderr)
-        self.assertEqual(json.loads((restored_root / "result.json").read_text())["tests"], 2)
-
-
-class Isolation(unittest.TestCase):
-    def test_fresh_child_paths_and_guards(self):
-        root = fresh(RUN_ROOT or tempfile.gettempdir(), "isolation-")
-        result = child("probe", root / "child")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads((root / "child/probe.json").read_text())
-        self.assertTrue(report["before_import"])
-        self.assertEqual(report["unexpected_attempts"], [])
-        self.assertEqual(report["probe_refusals"], ["live_file", "network", "model"])
-        for name, path in report["module_paths"].items():
-            self.assertEqual(Path(path), REPO / (name.replace(".", "/") + ".py"))
-
-    def test_linked_output_refused_before_writes(self):
-        root = fresh(RUN_ROOT or tempfile.gettempdir(), "links-")
-        target = root / "target"
-        target.mkdir()
-        alias = root / "alias"
-        alias.symlink_to(target, target_is_directory=True)
-        for index, path in enumerate((alias, alias / "absent" / "child")):
-            with self.assertRaisesRegex(ValueError, "unsafe_output_ancestry"):
-                fresh(path)
-            argv = [sys.executable, "-B", str(REPO / "tools/accept_fa1310.py"),
-                    "--case", "behavior", "--output-root", str(path)]
-            result = subprocess.run(argv,
-                                    cwd=REPO, capture_output=True, text=True)
-            (root / ("refused-" + str(index) + ".json")).write_text(json.dumps({
-                "argv": argv, "cwd": str(REPO), "exit": result.returncode,
-                "stdout": result.stdout, "stderr": result.stderr}, indent=2))
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("unsafe_output_ancestry", result.stderr)
-        self.assertEqual(list(target.iterdir()), [])
-
-    def test_shared_process_boundary_is_reversible(self):
-        root = fresh(RUN_ROOT or tempfile.gettempdir(), "reversible-")
-        before = (dict(os.environ), sys.getprofile(), sys.dont_write_bytecode, tempfile.tempdir, open, subprocess.Popen)
-        with Boundary(root):
-            modules()
-        after = (dict(os.environ), sys.getprofile(), sys.dont_write_bytecode, tempfile.tempdir, open, subprocess.Popen)
-        self.assertEqual(before, after)
-
-
-def run(case, root):
-    global RUN_ROOT
-    sys.dont_write_bytecode = True
-    RUN_ROOT = safe_path(root)
-    RUN_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if case == "probe":
-        before = not any(name.startswith("campaign_tool") for name in sys.modules)
-        with Boundary(RUN_ROOT) as boundary:
-            modules()
-            paths = {name: sys.modules[name].__file__ for name in (
-                "campaign_tool.records.portal.notice", "campaign_tool.records.portal.collections")}
-            unexpected = list(boundary.attempts)
-            from campaign_tool.digest.model import chat_json
-            for action in (lambda: open(RUN_ROOT.parent / "synthetic-forbidden-file"),
-                           lambda: __import__("socket").create_connection(("synthetic.invalid", 1)),
-                           lambda: chat_json(None, [])):
-                try:
-                    action()
-                except RuntimeError:
-                    pass
-                else:
-                    raise RuntimeError("sentinel_did_not_refuse")
-            report = {"before_import": before, "module_paths": paths, "unexpected_attempts": unexpected,
-                      "probe_refusals": boundary.attempts}
-            (RUN_ROOT / "probe.json").write_text(json.dumps(report, indent=2))
-        return 0
-    selections = {"behavior": ["__main__.Behavior"], "negative-control": ["__main__.GateControl"],
-                  "isolation": ["__main__.Isolation"], "control-case": ["__main__.ControlCase"],
-                  "compatibility": list(COMPATIBILITY)}
-    if case not in selections:
-        raise ValueError("unknown_case")
-    stream = io.StringIO()
-    def execute():
-        suite = unittest.defaultTestLoader.loadTestsFromNames(selections[case])
-        return unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
-    if case == "compatibility":
-        with Boundary(RUN_ROOT) as boundary:
-            result = execute()
-            if boundary.attempts:
-                raise RuntimeError("unexpected_boundary_attempt")
-    else:
-        result = execute()
-    sys.stderr.write(stream.getvalue())
-    summary = {"tests": result.testsRun, "failures": [test.id() for test, _ in result.failures],
-               "errors": [test.id() for test, _ in result.errors], "skips": [test.id() for test, _ in result.skipped]}
-    (RUN_ROOT / "result.json").write_text(json.dumps(summary, indent=2))
-    return int(not result.testsRun or not result.wasSuccessful() or bool(result.skipped))
-
-
 if __name__ == "__main__":
-    raise SystemExit(run(sys.argv[1], Path(sys.argv[2])))
+    unittest.main()

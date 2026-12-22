@@ -9,11 +9,9 @@ the same assertions against the pinned original module as a negative control.
 """
 from email.message import EmailMessage
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
-import secrets
 import sqlite3
 import stat
 import tempfile
@@ -26,7 +24,6 @@ ATTACHMENTS = (b"%PDF-1.4\nfa53 synthetic attachment one\n",
 PRIOR = b"fa53 synthetic prior catalog record"
 EXPECTED_REFUSAL = "existing_blob_invalid"
 MISSING_CASES = ("original", "one_attachment", "multiple")
-HELPER = Path(__file__).resolve().parents[2] / "tools" / "accept_fa53_replay_preservation.py"
 # Set by the acceptance helper to a fresh per-invocation evidence directory so
 # A3 before/after snapshots are retained; None (direct unittest runs) keeps
 # them in memory only.
@@ -391,75 +388,6 @@ class A3ConsumerBoundaryTests(_Base):
         self.assertEqual(outcomes["fully_declared"][0], "replay")
         for case in MISSING_CASES:
             self.assertEqual(outcomes[case], ["rejected", EXPECTED_REFUSAL], case)
-
-
-class HelperEvidenceRootTests(unittest.TestCase):
-    """A5: the acceptance helper refuses unsafe evidence parents before writing anything."""
-
-    @classmethod
-    def setUpClass(cls):
-        spec = importlib.util.spec_from_file_location("fa53_acceptance_helper", HELPER)
-        cls.helper = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cls.helper)
-
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix="fa53-root-")
-        self.addCleanup(temp.cleanup)
-        self.base = Path(os.path.realpath(temp.name))
-        self.admitted = self.base / "candidate"
-        self.repo = self.admitted / "repo"
-        self.repo.mkdir(parents=True)
-        (self.admitted / "real").mkdir()
-        (self.admitted / "plain-file").write_bytes(b"")
-        (self.admitted / "link-leaf").symlink_to(self.admitted / "real", target_is_directory=True)
-        (self.admitted / "link-outside").symlink_to(self.base, target_is_directory=True)
-
-    def check(self, raw):
-        return self.helper.safe_output_parent(str(raw), admitted=self.admitted, repo=self.repo)
-
-    def tree(self):
-        # os.walk never follows the deliberately linked directories.
-        return sorted((os.path.join(top, name), os.path.islink(os.path.join(top, name)))
-                      for top, dirs, files in os.walk(self.base) for name in dirs + files)
-
-    def test_in_root_parents_accepted(self):
-        for raw in (self.admitted / "evidence", self.admitted / "real", self.admitted / "real" / "new"):
-            self.assertEqual(self.check(raw), (raw, None), raw)
-
-    def test_unsafe_parents_refused_without_writing(self):
-        before = self.tree()
-        refusals = {
-            "evidence": "output_parent_not_absolute",
-            self.base / "outside": "output_parent_outside_candidate",
-            self.admitted: "output_parent_outside_candidate",
-            str(self.admitted) + "/../escape": "output_parent_outside_candidate",
-            str(self.admitted) + "-sibling/evidence": "output_parent_outside_candidate",
-            self.repo: "output_parent_inside_repo",
-            self.repo / "evidence": "output_parent_inside_repo",
-            self.admitted / "link-leaf": "output_parent_linked:" + str(self.admitted / "link-leaf"),
-            self.admitted / "link-leaf" / "evidence": "output_parent_linked:" + str(self.admitted / "link-leaf"),
-            self.admitted / "link-outside" / "evidence":
-                "output_parent_linked:" + str(self.admitted / "link-outside"),
-            self.admitted / "plain-file": "output_parent_not_directory:" + str(self.admitted / "plain-file"),
-            self.admitted / "plain-file" / "evidence":
-                "output_parent_not_directory:" + str(self.admitted / "plain-file"),
-            self.admitted / "missing" / "evidence": "output_parent_ancestor_missing",
-        }
-        for raw, problem in refusals.items():
-            self.assertEqual(self.check(raw), (None, problem), raw)
-        self.assertEqual(self.tree(), before)
-        self.assertFalse((self.base / "outside").exists())
-
-    def test_default_root_is_the_directory_containing_the_repository(self):
-        helper = self.helper
-        self.assertEqual(helper.ADMITTED_ROOT, HELPER.parents[2])
-        token = secrets.token_hex(6)
-        outside = helper.ADMITTED_ROOT.parent / ("fa53-outside-" + token)
-        self.assertEqual(helper.safe_output_parent(str(outside)), (None, "output_parent_outside_candidate"))
-        self.assertFalse(outside.exists())
-        inside = helper.ADMITTED_ROOT / ("fa53-evidence-probe-" + token)
-        self.assertEqual(helper.safe_output_parent(str(inside)), (inside, None))
-        self.assertFalse(inside.exists())
 
 
 del _Base

@@ -8,7 +8,7 @@ inventoried. Every input here is synthetic: generated URLs, the existing
 synthetic export fixture from tests.records.test_export_bridge and a fresh
 temporary store. No network, mailbox, model, credential or live record.
 
-Class map (used by tools/accept_fa55_url_unicode.py):
+Class map:
   A1PositiveTests        valid Unicode / percent bytes / signed queries kept
   A2MalformedTests       lone surrogates refused with exactly invalid_url
   A2PreservationTests    existing host/path/scheme negatives keep their codes
@@ -31,9 +31,6 @@ from campaign_tool.records.run import Pipeline, root_lock
 from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
 from tests.records.test_export_bridge import BASE, HOST, PARSER, legacy_export
 
-# Name of the strict UTF-8 input gate in policy.py. The A4 negative control
-# (tools/accept_fa55_url_unicode.py) bypasses only this function in memory.
-GATE = "_utf8_encodable"
 
 HIGH = "\ud83d"   # lone high surrogate
 LOW = "\ude00"    # lone low surrogate
@@ -62,11 +59,6 @@ VALID = {
 def identity_encode(url):
     """The collection/document identity path: normalize, then strict UTF-8."""
     return normalized(url).encode("utf-8")
-
-
-def bypass_utf8_gate():
-    """In-memory control: disable only the strict UTF-8 gate (fails if absent)."""
-    return mock.patch.object(policy, GATE, lambda url: True)
 
 
 class InvalidUrlAssertions:
