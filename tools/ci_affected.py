@@ -458,7 +458,7 @@ def self_test():
     assert select(['app/alpha.py', 'unknown'], graph, modules) == modules
     assert owner('tests.records.test_detectors', 'full') == 'records-detectors'
     assert owner('tests.records.test_detectors', 'pr') == 'offline'
-    assert owner('tests.records.test_ledger_catalog', 'pr') == 'records-wp5'
+    assert owner('tests.test_cli', 'pr') == 'campaign-install'
     with tempfile.TemporaryDirectory() as directory:
         paths = {}
         for name, body in {'app.alpha': 'VALUE = 1', 'app.beta': 'from .alpha import VALUE',

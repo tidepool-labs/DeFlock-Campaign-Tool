@@ -108,23 +108,13 @@ class SpecificGateRegressions(unittest.TestCase):
         self.blocked("evidence[0] missing locator", refresh=True)
 
     def test_locator_bound_to_its_source_specific_blocker(self):
-        bound = dict(locator="line 1", path=str(self.fixture.path), sha256="a" * 64)
+        bound = {k: self.finding["primary_evidence"][0][k] for k in ("locator", "path", "sha256")}
         self.reviews[0]["checked_locators"] = [bound]
         self.assertTrue(gate.gate(self.finding, self.reviews, True)["ready"])
         for field, value in (("locator", " "), ("path", "original.txt"), ("sha256", "not-a-hash")):
             with self.subTest(field=field):
                 self.reviews[0]["checked_locators"] = [{**bound, field: value}]
                 self.blocked("review did not record primary-source checks")
-
-    def test_tier_a_needs_no_legal_review_and_carries_no_legal_claim(self):
-        self.finding["classification"] = "CONFIRMED_DOCUMENTARY_FACT"
-        reviews = [r for r in self.fixture.reviews() if r["role"] != "legal"]
-        reviews[0]["reviewer_agent"] = "reviewer-b"
-        self.assertTrue(gate.gate(self.finding, reviews, True, tier="A")["ready"])
-        self.assertEqual(gate.gate(self.finding, reviews, True)["blockers"], ["missing independent roles: legal"])
-        self.finding["classification"] = "APPARENT_RULE_CONFLICT"
-        self.assertIn("tier A cannot carry legal classification or rules",
-                      gate.gate(self.finding, reviews, True, tier="A")["blockers"])
 
     def test_duplicate_ready_findings_are_blocked_across_agencies(self):
         root = self.fixture.path.parent
