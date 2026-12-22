@@ -29,9 +29,9 @@ How many LIVE results are waiting is UNVERIFIED. The last cited scheduled run
 (line 461, 2026-10-23 20:31 PDT) produced 0 new extraction outputs (extract 424 =
 0 out, 23 failed, 401 skipped). The operator must measure the waiting count (counts
 only, no record content) before asking. The 400 "preserve pending" items (line 469)
-are NOT in scope here: they first need the resolution policy G chose on line 504
-(strict linking for the 141, adopt documents among the 258) to be built, rehearsed
-and applied through its own card.
+are NOT in scope here: what G chose for them on line 504 (strict linking for the 141,
+adopt documents among the 258) needs its own card. The tool built for the strict
+linking was never used and is gone.
 
 ## Rules every option keeps (no option bypasses these)
 

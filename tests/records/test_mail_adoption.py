@@ -199,7 +199,7 @@ class MailAdoptionTests(unittest.TestCase):
                                            "unfinalized_runs": 0})
         self.assertFalse(mail_adoption.blocking(report))
         self.assertFalse((self.root / "intake" / "blobs" / sha).exists())
-        # The legacy declaration is left untouched for its own resolution contract.
+        # The legacy declaration is left untouched.
         self.assertEqual(self.count("SELECT scope FROM originals WHERE sha256='" + sha + "'"), "unresolved")
 
     def test_rejects_invalid_config_and_export_inside_root(self):
@@ -216,6 +216,7 @@ class MailAdoptionTests(unittest.TestCase):
     def test_both_config_formats_load_without_a_policy(self):
         path, policy, pins = self.base / "adoption.json", "legacy_resolution_policy_sha256", "legacy_resolution_historical_policy_pins"
         v1, v2 = {"schema": "mail-history-adoption-v1"}, {"schema": "mail-history-adoption-v2"}
+        baseline = self.adopt()
         for fields in (v1, v2, {**v2, policy: None}, {**v2, pins: []}, {**v2, policy: None, pins: []}):
             with self.subTest(fields=fields):
                 config = {**fields, "source": "mail-history", "adoption": "enabled"}
@@ -224,6 +225,7 @@ class MailAdoptionTests(unittest.TestCase):
                 self.assertEqual(mail_adoption.load_config(path), (config, hashlib.sha256(raw).hexdigest()))
                 report = self.adopt(config_path=path)
                 self.assertEqual((report["gate"]["state"], report["pending_messages"]), ("enabled", 3))
+                self.assertEqual({**report, "gate": None}, {**baseline, "gate": None})
 
     def test_config_that_names_a_policy_is_refused_before_the_lock_and_any_write(self):
         path = self.base / "adoption.json"
@@ -266,6 +268,9 @@ class MailAdoptionTests(unittest.TestCase):
         from campaign_tool.records.run import root_lock
         config = self.config()
         raw = config.read_bytes()
+        with root_lock(self.root):
+            pass  # leaves its lock file, which is no write of the adoption
+        before = self.tree()
         for changed in (raw.replace(b'"enabled"', b'"disabled"'), raw + b"\n"):
             @contextlib.contextmanager
             def lock(root):
@@ -276,7 +281,8 @@ class MailAdoptionTests(unittest.TestCase):
             with self.subTest(changed=changed[-20:]), patch("campaign_tool.records.run.root_lock", lock), \
                     self.assertRaisesRegex(mail_adoption.AdoptionError, "^adoption_gate_changed$"):
                 self.adopt(apply=True, config_path=config)
-        self.assertEqual(self.count("SELECT count(*) FROM runs"), 0)
+        after = self.tree()
+        self.assertEqual([path for path in after if after[path] != before.get(path)], [str(config)])
 
     def test_apply_refuses_while_another_writer_holds_the_root(self):
         from campaign_tool.records.run import root_lock
@@ -303,12 +309,16 @@ class MailAdoptionTests(unittest.TestCase):
         _, receipt = legacy_export(self.export, uid=50, body="A different synthetic body.\n")
         sha = receipt["original_eml"]["sha256"]
         self.declare(sha, receipt["original_eml"]["bytes"], "in_scope", str(self.root / "intake" / "blobs" / sha), first_seen=None)
-        report = self.adopt(apply=True, config_path=self.config())
+        config = self.config()
+        report = self.adopt(apply=True, config_path=config)
         self.assertEqual((report["adopted_messages"], report["failures"]), (4, {}))
         created = self.count("SELECT r.created_at_tz FROM receipts r JOIN stage_state s ON s.receipt_sha256=r.sha256 "
                              "WHERE s.stage='preserve' AND s.status='done' AND s.original_sha256='" + sha + "'")
         self.assertEqual(created, self.count("SELECT acquired_at FROM occurrences WHERE original_sha256='" + sha + "'"))
         self.assertIsNone(self.count("SELECT first_seen_at FROM originals WHERE sha256='" + sha + "'"))
+        before = self.tree()
+        self.assertEqual(self.adopt(apply=True, config_path=config)["already_adopted"], 4)
+        self.assertEqual(self.tree(), before)
 
     def test_refused_attachment_rolls_the_whole_message_back(self):
         from campaign_tool.records.ledger import store

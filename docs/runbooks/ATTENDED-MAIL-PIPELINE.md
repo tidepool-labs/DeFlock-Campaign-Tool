@@ -22,7 +22,9 @@ to infer it. Tool presence alone is never approval of inputs or a live action.
 For the offline checker, the interface is `tools/mail_readiness_matrix.py` with a
 matrix argument and optional `--runbook` argument. It emits counts and fixed codes
 only. Exit zero means structurally valid, even when every action is HELD. The
-committed matrix reports 13 rows, one READY (S10), and 12 HELD.
+committed matrix reports 13 rows, one READY (S10), and 12 HELD. The checker compares
+the rows exactly, so an older private copy of the matrix is refused until its row S8,
+the session of the removed policy route, is taken out.
 
 Only top-level sh fences below contain command templates. One command per line;
 no chaining, substitutions, redirects or credential editing. Work in the reviewed,
