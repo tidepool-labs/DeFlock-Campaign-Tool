@@ -3,6 +3,7 @@
 Readonly mount state is simulated in unit fixtures. Separate tests enforce its
 failure, and Linux extraction uses the actual bounded native-text parser.
 """
+import copy
 import hashlib
 import json
 import os
@@ -13,10 +14,11 @@ import unittest
 from unittest.mock import patch
 
 from campaign_tool.records.intake import local_capture
-from campaign_tool.records.ledger import store, stages
+from campaign_tool.records.ledger import original_resolution as resolution, store, stages
 from campaign_tool.records.ledger.occurrence_projection import project_occurrences
 from campaign_tool.records.run import Pipeline, root_lock
 from tests.records.daily_steps import process
+from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
 from campaign_tool.records.runner.canonical_reconciliation import CanonicalOriginalReconciler
 from tests.records import test_ledger_occurrences as projection_fixtures
 from contextlib import closing
@@ -61,6 +63,92 @@ class OriginalReconciliationTests(unittest.TestCase):
     def enroll(self):
         with self.readonly():
             return self.backend.enroll_local_capture(self.source, original_sha256=self.sha)
+
+    def rewrite(self, payload, *, digest=None):
+        """Put another payload text into the settled row, the way only a direct database write can."""
+        with store.ledger(self.database) as con:
+            con.execute("BEGIN IMMEDIATE")
+            trigger = con.execute("SELECT sql FROM sqlite_master WHERE name='original_resolution_update'").fetchone()[0]
+            con.execute("DROP TRIGGER original_resolution_update")
+            con.execute("UPDATE original_resolutions SET payload_json=?,binding_sha256=coalesce(?,binding_sha256)", (payload, digest))
+            con.execute(trigger)  # A missing trigger must not be what refuses the row.
+            con.commit()
+
+    def settle_by_mail(self):
+        """Turn the settled row into the row the removed mail route wrote: its 13 fields, all of them consistent."""
+        with store.ledger(self.database, readonly=True) as con:
+            row = con.execute("SELECT * FROM original_resolutions").fetchone()
+            payload = json.loads(row["payload_json"])
+        payload.update(schema="original_resolution_mail_export_v1", occurrence_kind="attachment", mail_identity_sha256="1" * 64,
+                       legacy_binding_sha256="2" * 64, verification_receipt_sha256=payload.pop("capture_receipt_sha256"),
+                       occurrence_id=payload.pop("capture_occurrence_id"))
+        self.rewrite(store.canonical(payload), digest=resolution.digest(payload))
+
+    def test_row_settled_by_a_mail_policy_is_refused(self):
+        self.enroll()
+        self.assertEqual(self.pipeline._original(self.sha)["role"], "original")
+        self.settle_by_mail()
+        with store.ledger(self.database, readonly=True) as con, self.assertRaisesRegex(ValueError, "^resolution_policy_invalid$"):
+            store.effective_original(con, self.sha)
+
+    def test_unreadable_or_ambiguous_payload_is_refused_with_its_code(self):
+        self.enroll()
+        good = self.rows("SELECT payload_json FROM original_resolutions")[0][0]
+        for text in ("[" * 200000, "{", "", "null", "NaN", good[:-1] + ',"extra":1}', '{"role":"unresolved",' + good[1:]):
+            with self.subTest(head=text[:24]):
+                self.rewrite(text)
+                with store.ledger(self.database, readonly=True) as con, \
+                        self.assertRaisesRegex(ValueError, "^original_resolution_payload_mismatch$"):
+                    store.effective_original(con, self.sha)
+        self.rewrite(good)
+        self.assertEqual(self.pipeline._original(self.sha)["role"], "original")
+
+    def test_every_resolution_trigger_missing_or_replaced_is_loud(self):
+        self.enroll()
+        with store.ledger(self.database) as con:
+            names = [row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'original_resolution_%'")]
+        self.assertEqual(len(names), 6)
+        for name in names:
+            for replacement in (False, True):
+                with self.subTest(name=name, replacement=replacement), store.ledger(self.database) as con:
+                    con.execute('BEGIN IMMEDIATE')
+                    con.execute('DROP TRIGGER "' + name + '"')
+                    if replacement:
+                        table = 'ledger_meta' if 'marker' in name else 'original_resolutions'
+                        con.execute('CREATE TRIGGER "' + name + '" BEFORE UPDATE ON ' + table + ' BEGIN SELECT 1; END')
+                    for check in (resolution.installed, resolution.ensure_schema):
+                        with self.assertRaisesRegex(ValueError, '^original_resolution_schema_mismatch$'):
+                            check(con)
+                    con.rollback()
+
+    def test_schema_marker_without_table_or_table_without_marker_refused(self):
+        self.enroll()
+        with store.ledger(self.database) as con:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("DROP TRIGGER original_resolution_marker_delete")
+            con.execute("DELETE FROM ledger_meta WHERE key=?", (resolution.KEY,))
+            with self.assertRaisesRegex(ValueError, "unbound_original_resolution_schema"):
+                store.effective_original(con, self.sha)
+            con.rollback()
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("DROP TABLE original_resolutions")
+            with self.assertRaisesRegex(ValueError, "unbound_original_resolution_schema"):
+                store.effective_original(con, self.sha)
+            con.rollback()
+
+    def test_mail_validator_refuses_a_forged_resolution_or_a_declaration(self):
+        self.enroll()
+        self.backend.accept(self.sha)
+        mail = CanonicalMailBackend(self.backend.mail_root, self.backend.output, self.database)
+        context = mail._existing_preservation_context(self.sha)
+        self.assertTrue(mail._validator(context))
+        forged = copy.deepcopy(context)
+        forged["preservation_evidence"]["resolution_sha256"] = "0" * 64
+        self.assertFalse(mail._validator(forged))
+        forged = copy.deepcopy(context)
+        declared = self.rows("SELECT id FROM occurrences WHERE acquisition_method LIKE 'captured_legacy_%'")[0][0]
+        forged["preservation_evidence"]["occurrence_ids"].append(declared)
+        self.assertFalse(mail._validator(forged))
 
     def test_initial_resolution_retains_declarations_occurrences_and_stage_history(self):
         declared = self.rows("SELECT * FROM originals")

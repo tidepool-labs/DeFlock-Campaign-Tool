@@ -13,7 +13,7 @@ from tools import mail_readiness_matrix as gate
 from tools.mail_readiness_matrix import MatrixError, check_runbook, evaluate, load
 
 ROOT = Path(__file__).resolve().parents[1]
-ROWS = ('S2', 'S3', 'S3e', 'S4', 'S4b', 'S5', 'S6', 'S7', 'S7r', 'S8', 'S9a', 'S9b', 'S10', 'F1')
+ROWS = ('S2', 'S3', 'S3e', 'S4', 'S4b', 'S5', 'S6', 'S7', 'S7r', 'S9a', 'S9b', 'S10', 'F1')
 CELLS = ('gate_evidence', 'backup_receipt', 'rollback_rehearsal', 'authority')
 
 
@@ -196,7 +196,7 @@ class ArtifactTests(unittest.TestCase):
         matrix = load(ROOT / 'docs/runbooks/mail-readiness-matrix.json')
         results = evaluate(matrix, ROOT)
         self.assertEqual([r for r in ROWS if results[r]['verdict'] == 'READY'], ['S10'])
-        self.assertEqual(sum(r['verdict'] == 'HELD' for r in results.values()), 13)
+        self.assertEqual(sum(r['verdict'] == 'HELD' for r in results.values()), 12)
         encoded = json.dumps(matrix)
         self.assertNotRegex(encoded, r't_[0-9a-f]{8}')
         self.assertNotIn('"sha256"', encoded)
@@ -228,7 +228,7 @@ class ArtifactTests(unittest.TestCase):
                               capture_output=True, text=True, check=False)
         self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
         output = json.loads(good.stdout)
-        self.assertEqual((output['rows'], output['ready'], output['held']), (14, 1, 13))
+        self.assertEqual((output['rows'], output['ready'], output['held']), (13, 1, 12))
         self.assertEqual(output['runbook_codes'], [])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'private-canary.json'

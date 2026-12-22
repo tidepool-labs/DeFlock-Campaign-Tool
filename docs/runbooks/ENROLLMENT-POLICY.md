@@ -134,8 +134,8 @@ on its exact list.
 ## Sources (read-only)
 
 DeFlock baseline commit 93995a1a615f6aaca7bfb0fbeb39a7f3aa367997, including
-docs/RECORDS-EXTRACTION-LEDGER.md, docs/RECORDS-MAIL-ADOPTION.md and
-docs/RECORDS-LEGACY-MAIL-RESOLUTION.md. G-DECISIONS.log lines 397, 407, 461, 468,
+docs/RECORDS-EXTRACTION-LEDGER.md, docs/RECORDS-MAIL-ADOPTION.md and the design for
+settling old mail by a policy (removed since, never used). G-DECISIONS.log lines 397, 407, 461, 468,
 469, 486, 487 and 504 (lines 1-513 verified byte-identical to the round-2 source pin,
 sha256 cefbeb7a...); line 527 was added after that pin and was read on 2026-10-24
 at about 12:45 PDT (context only, not a pinned input). Fable OCR decisions

@@ -24,8 +24,7 @@ _MANIFEST = (
     "python3 -B -m campaign_tool.records.legacy_adoption --root ROOT --config CFG --manifest MANIFEST "
     "--policy POLICY --report-sources")
 COMMANDS = {
-    "R1": ("python3 -B -m campaign_tool.records adopt-mail --root ROOT --mail-history MAIL --config CFG "
-           "--write-resolution-policy-proposal OUT --from-inventory INV --approval-record APPROVAL"),
+    "R1": "no clearing command; adopt-mail reports it as original_scope_unresolved and never settles it",
     "R2": _MANIFEST,
     "R2s": "prepare approved supplement source; " + _MANIFEST,
     "R3": "custodian trusted validation required; no clearing command",

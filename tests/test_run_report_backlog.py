@@ -100,7 +100,7 @@ class BacklogTests(unittest.TestCase):
                      "unavailable", preserve_routes.COMMANDS["R1"], preserve_routes.COMMANDS["R2"],
                      preserve_routes.COMMANDS["R3"], preserve_routes.COMMANDS["R4"]):
             self.assertIn(text, row)
-        self.assertEqual(sum("T4B" in line for line in out.splitlines()), 2)  # preservation and adoption rows
+        self.assertIn("none on main: the gap stays reported", next(line for line in out.splitlines() if "ADOPTION_CODED_GAPS" in line))
         self.assertNotIn("x400 ", row.split("clear:")[1])  # no per-route counts invented
 
     def test_invalid_report_is_refused_without_listing(self):

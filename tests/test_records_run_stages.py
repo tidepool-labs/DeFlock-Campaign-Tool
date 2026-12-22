@@ -572,6 +572,19 @@ class AdoptionBackupTests(StageTestCase):
         self.assertTrue(self.run_dir().is_dir(), "refused dry-run must still back up")
         self.assertIn("backup_bytes", parsed["new_data"])
 
+    def test_config_that_names_a_policy_stops_before_lock_backup_and_apply(self):
+        synthetic_ledger(self.ledger, mail_messages=2)
+        self.synthetic_intake()
+        refused = {"source": "mail-history", "status": "refused", "code": "adoption_config_names_policy"}
+        child, calls = self.adopt_child(refused, ADOPT_REPORT, dry_code=2)
+        with mock.patch.object(run_stages, "run_child", child), \
+                mock.patch.object(run_stages, "_backup_under_lock", side_effect=AssertionError("backup under the lock")):
+            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
+        self.assertContract(code, parsed, raw)
+        self.assertEqual((code, parsed["status"], parsed["error_code"]), (1, "fail", "ADOPTION_REFUSED"))
+        self.assertFalse(self.backups_dir().exists())
+        self.assertEqual(["--apply" in call for call in calls], [False])
+
     def test_unfinalized_runs_still_takes_backup(self):
         synthetic_ledger(self.ledger, mail_messages=2)
         self.synthetic_intake()

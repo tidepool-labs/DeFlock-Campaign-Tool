@@ -22,7 +22,7 @@ to infer it. Tool presence alone is never approval of inputs or a live action.
 For the offline checker, the interface is `tools/mail_readiness_matrix.py` with a
 matrix argument and optional `--runbook` argument. It emits counts and fixed codes
 only. Exit zero means structurally valid, even when every action is HELD. The
-committed matrix reports 14 rows, one READY (S10), and 13 HELD.
+committed matrix reports 13 rows, one READY (S10), and 12 HELD.
 
 Only top-level sh fences below contain command templates. One command per line;
 no chaining, substitutions, redirects or credential editing. Work in the reviewed,
@@ -181,18 +181,6 @@ Matrix row: S7r
 Purpose: resume one held item through a separately admitted adapter. HELD: no adapter is admitted and no command is supplied.
 Credentials: G or custodian only. Backup and rollback: separately supplied by the custodian/operator for any future admitted
 adapter, never inherited from S7.
-
-## S8 — Live legacy-resolution session
-Matrix row: S8
-
-Purpose: compare live outcomes to a reviewed rehearsal vector V.
-HELD: operator must supply M-11/M-12 reviewed rehearsal invocation.
-What the operator types: no command is available. T14 cannot produce this vector.
-STOP without policy approval, apply-holder barrier, rehearsal V, data/plan backup,
-rehearsed restore and G-log 468 exact scope with G present. G accepts V or orders
-rollback; a mismatch is not permission to adjust the target. No replay of T14's
-real-corpus STOP. Credentials: G or custodian only. Backup: session-bound data
-and plan. Rollback: attended rehearsed restore when live outcomes differ from V.
 
 ## S9a — Comprehension TEST qualification F-047
 Matrix row: S9a

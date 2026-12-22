@@ -2,8 +2,8 @@
 """Verify `records adopt-mail` on a frozen TEST fixture; emit a numbers-only receipt.
 
 The local-only acceptance worker runs this, and only against a TEST copy. It
-automates the documented acceptance runbook (docs/RECORDS-MAIL-ADOPTION.md)
-around the reviewed engine command and decides no policy itself:
+automates the TEST check of docs/RECORDS-MAIL-ADOPTION.md around the reviewed
+engine command and decides no policy itself:
 
   0. guards: the fixture directory name must end in ``-TEST``. The processing
      root and export are fixed children of it (``processing-v1``,

@@ -31,8 +31,7 @@ PRESERVE_ROUTES = (
     "supplement source first]; "
     f"R3 retained workbook [{ROUTE_COMMANDS['R3']}]; "
     f"R4 json or csv metadata and R5 no bytes found [{ROUTE_COMMANDS['R4']}]; "
-    f"unavailable [{ROUTE_COMMANDS['unavailable']}]; a clear is a live-data write by the attended operator "
-    "(attended T4B apply: docs/runbooks/T4B-TEST-APPLY.md)")
+    f"unavailable [{ROUTE_COMMANDS['unavailable']}]; a clear is a live-data write by the attended operator")
 # (stage, needs_g code, extract outcome code or None, writes live data, clearing path)
 HELD = (
     ("extract", "EXTRACT_ERROR", "EXTRACT_ERROR", "yes",
@@ -44,7 +43,7 @@ HELD = (
     ("extract", "EXTRACT_PRESERVE_PENDING", "PRESERVE_PENDING", "yes", PRESERVE_ROUTES),
     ("adoption", "ADOPTION_CODED_GAPS", None, "yes",
      "read-only view: python3 -m campaign_tool.records adopt-mail --root ROOT --mail-history MAIL (no --apply); "
-     "clearing is the T4B resolution policy apply (docs/RECORDS-MAIL-ADOPTION.md), attended, G approval"),
+     "none on main: the gap stays reported (docs/RECORDS-MAIL-ADOPTION.md)"),
 )
 
 

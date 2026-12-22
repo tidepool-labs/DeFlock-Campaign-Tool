@@ -360,9 +360,9 @@ class DailyBackup(unittest.TestCase):
         self.assertFalse(self.objects() & {sha(b"wrong.pdf"), sha(b"real/linked.pdf"), sha(b"token")})
         self.assertIn("approvals/queue.jsonl", self.body["files"])  # the file itself is in the set, as it is
 
-    def test_the_four_resolution_schemas_close_and_a_missing_file_is_a_gap(self):
+    def test_the_three_resolution_schemas_close_and_a_missing_file_is_a_gap(self):
         intake, needed = "processing-v1/intake/", []
-        for schema, receipts, policy in (("original_resolution_v1", "local-capture-receipts", True), ("original_resolution_mail_export_v1", "verification-receipts", True),
+        for schema, receipts, policy in (("original_resolution_v1", "local-capture-receipts", True),
                                          ("original_resolution_document_drop_v1", "document-receipts", False), ("original_resolution_portal_v1", None, False),
                                          ("a_schema_of_tomorrow", "verification-receipts", True)):
             blob, rules = self.put(intake + "blobs", schema.encode()), b"policy " + schema.encode()
