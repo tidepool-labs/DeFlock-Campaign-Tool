@@ -192,6 +192,9 @@ class DocumentPlainWords(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertNotIn('class="task-primary"', other)
                 self.assertNotIn("scanned pages", visible_text(other[other.index("<main"):]))
+                self.assertNotIn(doc.UNREADABLE, other)
+                live = {"project": self.project, "source": mock.Mock(snapshot=False)}  # the project folder says it too
+                self.assertEqual(doc._ocr(live, H1, doc._ledger_pages(self.project, H1), "ocr_unreviewed"), (None, doc.UNREADABLE))
 
 
 TEXT_ROUTE = doc.TEXT_ROUTES["ocr_unreviewed"]
