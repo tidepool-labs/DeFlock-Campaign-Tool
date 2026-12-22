@@ -101,19 +101,22 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
     model["reminders"] = co._unavailable("reminders_unreadable")
     try:
         followup = calendar["followup"]
-        if followup["state"] == "ok":
-            settings = followup["settings"]
+        known = followup["state"] == "ok"
+        if known or followup["code"] == "settings_not_known":
+            # Without the settings only what does not depend on them is said (a reply arrived, a closed request).
+            settings = followup["settings"] if known else followup_clock._off()
             # Agencies whose reminders are off in Settings, so Home can say it once for a request with no reminder line.
-            off = [] if settings.get("invalid") else sorted({
+            off = [] if settings.get("invalid") or not known else sorted({
                 k for k in (r.get("agency_key") for r in followup["register"].get("requests", []))
                 if isinstance(k, str) and followup_clock._setting(settings, k)["autonomy"] != "draft"})
-            model["reminders"] = {"state": "ok", "rows": followup_clock.reminder_status(
-                followup["register"], settings, model["queue"]["rows"], as_of=model["now"].date().isoformat()),
-                "off_agencies": off}
+            rows = followup_clock.reminder_status(
+                followup["register"], settings, model["queue"]["rows"], as_of=model["now"].date().isoformat())
+            model["reminders"] = {"state": "ok", "rows": [r for r in rows if known or r["state"] != "off"],
+                                  "off_agencies": off, "settings_known": known}
     except (KeyError, ValueError, TypeError, AttributeError):
         pass
     try:
-        board = cb.load(project, run_id)
+        board = cb.load(project, run_id, source)
         model["received"] = board["received"]
         model["deadlines"] = board["deadlines"]
         model["refusals"] = board["refusals"]
@@ -417,6 +420,8 @@ def render_waiting(state, today, numbers=None, legal_note=True):
         out.append('<p>Every due date above is %s.</p>' % esc(how_once))
     if shared:
         out.append('<p>%s</p>' % once[shared])
+    if rows and not reminders.get("settings_known", True):
+        out.append('<p>%s</p>' % esc(console_layout.reason("settings_not_known")))
     if legal_note and any(r["overdue"] for r in rows[:40]):
         out.append('<p class="muted">%s</p>' % PAST_DUE_NOTE)
     if not rows:

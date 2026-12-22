@@ -432,12 +432,12 @@ def _requests(v):
     return numbers
 
 
-def agency_page_numbers(project, run_id):
+def agency_page_numbers(project, run_id, source=None):
     """{office: {request reference: its number on that office's agency page}}, or None when the request list
     cannot be read (RETURN #2289: Documents must call a request what the Agency page calls it, never its own count)."""
     from . import console_board
     try:
-        model = console_board.load(project, run_id)
+        model = console_board.load(project, run_id, source)
         if model["timeline"].get("state") != "ok":
             return None
         return {agency: console_board.request_numbers(console_board.agency_view(model, agency))
@@ -715,7 +715,7 @@ def serve(handler):
         return True
     from .console_page_facts import agency_names
     handler._send(200, render(model, datetime.now(timezone.utc), agency, detail_links=True,
-                              request_numbers=agency_page_numbers(options["project"], options["run_id"]),
+                              request_numbers=agency_page_numbers(options["project"], options["run_id"], options.get("source")),
                               names=agency_names(options["project"], options["run_id"])))
     return True
 

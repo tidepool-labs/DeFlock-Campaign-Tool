@@ -227,7 +227,7 @@ def serve(handler):
         rows = {row['id']: row for row in source.queue_rows()}
         if field == 'done' and (ident not in rows or rows[ident]['kind'] not in MAIL_KINDS):
             return handler._fail(404) or True
-        model = (console_board.load(options['project'], options['run_id']) if options['run_id'] else
+        model = (console_board.load(options['project'], options['run_id'], source) if options['run_id'] else
                  {'timeline': {}, 'received': {}})
         model.update(ask_ledger.mail_context(source, rows.values()))
         from .console_page_facts import letter_offices, list_names

@@ -211,7 +211,8 @@ def _request_words(options, agency, request):
     agency page does not list, or an unreadable history, reads as 'One of their requests'."""
     from . import console_board
     try:
-        views = console_board.agency_view(console_board.load(options["project"], options["run_id"]), agency)
+        model = console_board.load(options["project"], options["run_id"], options.get("source"))
+        views = console_board.agency_view(model, agency)
     except (OSError, ValueError):  # the note can still be saved without the agency page's numbering
         views = []
     number = console_board.request_numbers(views).get(request)

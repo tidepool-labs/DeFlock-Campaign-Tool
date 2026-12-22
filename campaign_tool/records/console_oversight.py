@@ -158,7 +158,7 @@ def _load_public(project, source=None):
 def load(project, run_id, run_report_path=None, now=None, *, source=None):
     now = now or datetime.now(timezone.utc)
     source = source or console_snapshot.LiveSource(project)
-    board = cb.load(project, run_id)
+    board = cb.load(project, run_id, source)
     target = _target(run_report_path)
     return {"run_id": run_id, "now": now, "timeline": board["timeline"], "links": board["links"], "tiers": board["tiers"],
             "runs": _load_runs(target, now), "health": _load_health(project, target, now),

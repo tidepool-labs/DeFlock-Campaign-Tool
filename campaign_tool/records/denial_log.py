@@ -180,8 +180,9 @@ def _extraction_loader(project, sources):
     return pages
 
 
-def load(project, run_id):
-    """Read existing snapshots and review/send journals, never refresh or create them."""
+def load(project, run_id, source=None):
+    """Read existing snapshots and review/send journals, never refresh or create them. ``source``: the console source
+    that holds the drafts and send results; a console copy has neither journal, and its project path would read as none."""
     try:
         time_zone = load_timezone(project)
         states = followup_state.classify_run(project, run_id)
@@ -196,8 +197,8 @@ def load(project, run_id):
         if received.get("schema") != received_items.SCHEMA or received.get("run_id") != run_id:
             raise ValueError("denial_log_received_items")
         doc = dict(doc, sources=received["items"])
-        queue = approval_queue.load_queue(project)
-        sent = mail_send.results(project, strict=True) if queue else []
+        queue = approval_queue.load_queue(project) if source is None else source.queue_rows()
+        sent = [] if not queue else mail_send.results(project, strict=True) if source is None else source.send_results()
         queue = [dict(q, status="sent") if any(s.get("queue_id") == q["id"] and
                  s.get("revision") == q["revision"] and s.get("state") == "sent" for s in sent) else q for q in queue]
         return {"state": "available", "schema": "records-denial-log-v1", "run_id": run_id,
