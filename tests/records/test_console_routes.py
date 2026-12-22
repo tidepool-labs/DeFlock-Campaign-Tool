@@ -1,7 +1,8 @@
-"""Every page and every button of the console, held by two literal lists against what a served copy answers.
+"""Every page and every button of the console, held by literal lists against what a served copy answers and shows.
 
-A page or button that is added or lost turns the first test red. The other tests loop over the lists, never over the
-product's own table, so they stay as they are when that table changes. ``scripts/records/stage_console_tour.py --dump``
+A page or button that is added or lost turns the first two tests red: one asks the addresses, the other reads the
+buttons out of the pages. The rest loop over the lists, never over the product's own table, so they stay as they are
+when that table changes. ``scripts/records/stage_console_tour.py --dump``
 saves what this same console answers, to compare two versions word for word.
 """
 import http.client
@@ -44,6 +45,22 @@ REFUSED = (  # today and after
 NOT_HTML = {"/calendar.ics": "text/calendar; charset=utf-8", "/phone-approve.js": "text/javascript; charset=utf-8"}
 MESSAGE, OTHER = "ab" * 32, "f" * 64
 PHONE = {"authenticator_data": "cGhvbmUtZGF0YQ", "client_data": "cGhvbmUtY2xpZW50", "signature": "cGhvbmUtc2lnbmF0dXJl"}
+LETTER = ("/approvals/edit Save edit", "/approvals/approve Approve. It is not sent. Sending is not set up on this console.",
+          "/approvals/phone-approve Approve with phone", "/approvals/reject Turn down")
+OLD_VIEW = ("/approvals/reject Reject", "/approvals/edit Save edit", "/approvals/approve Approve (marks approved-to-send only)")
+UPDATE = ("/public-updates/retract Stop this update", "/public-updates/approve-line Approve this update")
+STOP = "/public-updates/kill Emergency stop: stop all posting and every update not yet posted"
+
+
+def shown(page):
+    """[(the address and words of a button, the fields its form sends)] in the order of the page. A form without a
+    button counts too."""
+    found = []
+    for form, inside in re.findall(r"(<form\b[^>]*>)(.*?)</form>", page, re.S):
+        fields = frozenset(re.findall(r'<(?:input|textarea|select)\b[^>]* name="([^"]+)"', inside))
+        for button, words in re.findall(r"(<button\b[^>]*>)(.*?)</button>", inside, re.S) or [("", "")]:
+            found.append((re.search(r'action="([^"]*)"', button + form)[1] + " " + words, fields))  # formaction first
+    return found
 
 
 class Console(redactions.Redactions, reads.CopyReads):
@@ -167,6 +184,51 @@ class Routes(Console):
         self.assertEqual({path for path, *_ in self.buttons()}, set(POST_PATHS))
         self.assertEqual(set(reads.GET_PATHS), set(GET_PATHS))  # the guard opens the same pages
         self.assertEqual(self.lines(), [])
+
+    def on_pages(self):
+        """{page: its buttons in order}. The pages of targets() that are not in it show none."""
+        review = {row["kind"]: "/review?id=" + row["id"] for row in aq.load_queue(self.live)}
+        return {
+            self.targets()["/agency"]: ["/message-links/relink Wrong request"],
+            "/approve": ["/approvals/edit Save edit", "/approvals/approve Approve with pasted signature",
+                         "/approvals/phone-approve Approve"],
+            "/review?id=" + self.pending_id: [*LETTER],
+            "/review?id=" + self.reply_id: [*LETTER],
+            "/review?id=" + self.approved_id: ["/approvals/edit Revise; clears approval"],
+            review["correspondence-draft"]: ["/approvals/edit-click-approve Approve this letter", *LETTER],
+            review["message_link"]: ["/approvals/reject Not a reply"],
+            review["message_link"] + "&choice=R-1": ["/approvals/approve Approve: this is the request",
+                                                     "/approvals/phone-approve Approve with phone", "/approvals/reject Not a reply"],
+            "/findings/review": ["/findings/review/approve Approve", "/findings/review/reject Reject"] * 2,
+            "/timeline": ["/timeline Show"],
+            "/ocr-review?id=" + "a" * 64 + "-1": ["/ocr-review/confirm Confirm this page", "/ocr-review/reject Reject this page"],
+            "/packets": ["/packets/approve Approve", "/packets/reject Turn down", "/packets/reject Turn down"],
+            "/public-updates": [*UPDATE, STOP],
+            "/redactions": ["/redactions/signoff Sign"],
+            "/dashboard": [*OLD_VIEW, *OLD_VIEW, *OLD_VIEW[:2], *OLD_VIEW]}
+
+    def test_every_button_is_on_its_page(self):
+        want, sent = self.on_pages(), set()
+        for target in {*self.targets().values(), *self.pages, *want}:
+            with self.subTest(target=target):
+                page = self.get(target)
+                self.assertEqual([words for words, _ in shown(page)], want.get(target, []))
+                self.assertEqual(page.count("<button"), len(shown(page)))  # none outside a form
+                sent.update((words.partition(" ")[0], fields) for words, fields in shown(page))
+        self.make_export(reads.RUN3, self.posting_on)
+        page = self.get("/public-updates")
+        self.assertEqual([words for words, _ in shown(page)], [*UPDATE, "/public-updates/off Turn off automatic posting", STOP])
+        sent.update((words.partition(" ")[0], fields) for words, fields in shown(page))
+        for path, fields, *_ in self.buttons():  # what the next test posts is what a form on a page sends
+            self.assertIn((path, frozenset({"csrf_token", *fields})), sent)
+        form = re.search(r"<form\b.*?</form>", page, re.S)[0]
+        for changed in (page.replace(form, "", 1), page.replace(form, form * 2, 1)):  # a lost one and an added one
+            self.assertNotEqual(shown(changed), shown(page))
+
+    def posting_on(self, dest):
+        self.fill(dest)
+        path = dest / "console-model" / "public-updates.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "switch": "ON"}))
 
     def test_every_page(self):
         spy, before, named = OpenSpy(self.root), tree_state(self.root), 0
