@@ -6,8 +6,15 @@ The tables below record the November decision, not the current `tools/` inventor
 The 105 docs-only tools are preserved at their original paths in the
 [archive tag](https://github.com/tidepool-labs/DeFlock-Campaign-Tool/tree/archive-docs-only-tools-1209/tools)
 and [archive branch](https://github.com/tidepool-labs/DeFlock-Campaign-Tool/tree/archive/docs-only-tools-1209/tools).
-Tools with runnable consumers remain on `main`. To restore an archived tool, run
+To restore an archived tool, run
 `git checkout archive-docs-only-tools-1209 -- tools/<filename>.py` from the repository root.
+
+## December 21 archive (AGE-7051)
+
+The other 26, kept until then because their own tests loaded them, are at their original paths in the
+[archive tag](https://github.com/tidepool-labs/DeFlock-Campaign-Tool/tree/archive-acceptance-scripts-1221/tools).
+The tests that check the product stayed and run without them. To restore a script, run
+`git checkout archive-acceptance-scripts-1221 -- tools/<filename>.py`.
 
 Rollback tag: `pre-acceptdel-t_88a75ef3` -> 877f0e11 (pushed). Approval: decisions/G-DECISIONS.log (line 1306 for 3-D1; line 1376 reconfirmation), RETRO-2026-10-31-3-FLOCK-HEALTH.md section 6.1. Line 1306 is NOT a consumer-scope waiver.
 
