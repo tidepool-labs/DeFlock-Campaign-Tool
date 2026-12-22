@@ -1645,7 +1645,7 @@ def panel_parser():
                         help="with --export-root: journal each decision in J (absolute, 0700, outside DIR) for the next apply")
     parser.add_argument("--analysis-root", metavar="ROOT", help="read-only analysis root: adds /findings/review (finding review); never written here")
     parser.add_argument("--flock-store", metavar="STORE", help="read-only private Flock store: adds /redactions (redactions waiting for sign-off); never written here")
-    parser.add_argument("--backup-alerts-dir", metavar="DIR", help="read-only host path of the folder with the log of the daily backup: /health shows its last run; never written here")
+    parser.add_argument("--backup-alerts-dir", metavar="DIR", help="read-only host folder into which the unit of the daily backup writes (RUNTIME_DIR/backup): /health shows its last run; never written here")
     parser.add_argument("--phone-enrol-dir", metavar="DIR",
                         help="with --decisions-dir: adds /phone/enrol, which stores each new phone passkey's PUBLIC "
                              "record in DIR (absolute, 0700, apart from every other location); trusts nothing")

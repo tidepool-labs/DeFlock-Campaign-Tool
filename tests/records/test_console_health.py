@@ -488,8 +488,7 @@ class HealthPage(Panel):
                     self.assertNotIn(canary, html)
 
     # Owner: a run of the unit that failed outside the job, so without a row in the log (reviews of #2673). Fails if a good row
-    # hides it, or if "not known" looks good. The word is on the disk,
-    # so a restart of the machine changes no case.
+    # hides it, or if "not known" looks good. The word is on the disk, so a restart of the machine changes no case.
     def test_a_run_that_failed_without_a_row_is_not_hidden_by_a_good_one(self):
         good, failed = self.row(), self.row("BACKUP_FAILED:disk_low")  # both of 1:00 PM; the page's clock is 4:00 PM
         last = " The last result is from Nov 11 at 1:00 PM Pacific time (3 hours ago)."
@@ -499,7 +498,7 @@ class HealthPage(Panel):
                   "failed." + last)
         own = ("stop", "backup_failed", "Stopped. The last backup failed." + last)
         cases = (
-            ("Docker did not start, or the log was locked", good, "exit-code", *lost),
+            ("Docker did not start", good, "exit-code", *lost),
             ("the time limit", good, "timeout", *lost),
             ("goes on, or the machine went down in it", good, "began", *going),
             ("goes on after a failed one", failed, "began", *own),

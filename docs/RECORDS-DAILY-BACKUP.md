@@ -42,7 +42,7 @@ Empty folders are not kept.
 | `BACKUP_OK` | whole and checked |
 | `BACKUP_GAPS` | the set exists, but a file is missing or damaged, in the project or in the set; a decision file that did not arrive whole counts too. The paths are under `gaps` in the list |
 | `BACKUP_IMPORTED` | an old set, brought over whole by `tools/import_backup_v2.py`. If it had gaps, the answer is `BACKUP_GAPS` |
-| `BACKUP_FAILED:already_running` | another run holds the log. No row |
+| `BACKUP_FAILED:already_running` | another run holds the log. No row in the LOG |
 | `BACKUP_FAILED:disk_low` | too little space above BYTES. Nothing new is stored, older sets are whole |
 | `BACKUP_FAILED:project_never_quiet` | no moment without a change in 30 minutes. The next run tries again |
 | `...:object_damaged:<12 characters>` | that object rotted. Move it out of `DIR/objects`; the next run stores it again from the project |
@@ -116,5 +116,6 @@ docker run --rm --init --network none --read-only --tmpfs /tmp --cap-drop ALL --
   `tools/import_backup_v2.py --into C_BACKUP_DIR --set C_BACKUP_DIR/set-<utc> --floor TWICE_MIN_FREE`. The
   first import writes `outside.txt`; without it the first daily set copies the whole legacy tree. Read it before you go on.
   C_BACKUP_DIR must be the path the old rows name, else the answer is `digest_not_trusted`.
-- **Restore:** mount the folder that will hold NEW as `dst=/restore`. COMMAND is the one of step 3 with `--to /restore/NEW`.
+- **Restore:** mount a folder that belongs to CONTAINER_USER as `dst=/restore` (`docker exec -u CONTAINER_USER CONTAINER mkdir -m 0700`
+  makes one). COMMAND is the one of step 3 with `--to /restore/NEW`.
 - **Drill:** add `--mount type=bind,src=HOST_NEW/project,dst=C_PROJECT,readonly`. COMMAND is the one of step 5 with C_PROJECT.

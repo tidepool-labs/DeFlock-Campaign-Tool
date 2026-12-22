@@ -735,7 +735,7 @@ class DailyBackup(unittest.TestCase):
             subprocess.run(before, check=True, timeout=120)
             self.assertEqual((seen.parent / daily.LAST_RUN).read_text(), "began\n")
             with seen.open("a") as out:
-                done = subprocess.run(line, cwd="/", stdout=out, stderr=subprocess.PIPE, timeout=120)
+                done = subprocess.run(line, cwd="/", stdout=out, stderr=subprocess.DEVNULL, timeout=120)
             subprocess.run(after, check=True, timeout=120, env={**os.environ, "SERVICE_RESULT": "exit-code" if done.returncode else "success"})
             return done
 

@@ -775,8 +775,8 @@ prints one row of codes and counts (`docs/RECORDS-DAILY-BACKUP.md`); anything bu
 its own from `EXPECTED_IMAGE`, beside the running engine: no network, the project read-only, `CONTAINER_USER`, no run lock and no
 writer lease. With rootless Docker the container's user is another user of the host. He can read neither the engine nor
 `ANALYSIS_ROOT/.analysis/finding-reviews.jsonl` and `DECISIONS_DIR/decisions.jsonl` (0600), so the host side sends all of it through
-stdin. A decision file that is missing or did not arrive whole gives `BACKUP_GAPS`; if one of them is written in that same instant,
-both are gaps that day.
+stdin. A decision file that is missing or did not arrive whole gives `BACKUP_GAPS`; if one of them is written before the container
+has read them, both are gaps that day.
 
 With `BACKUP_DIR` these values are required, and one that is missing or does not fit is refused by its name:
 
@@ -801,7 +801,9 @@ runs, the next 06:10 would otherwise copy the whole legacy tree.
 4. Render, compare and install the unit; `systemctl --user daemon-reload`. With `release.py` (`release.md`) that is `plan` and `go`:
    `values` in `host.json` must hold `BACKUP_HOST_DIR` for a commit that has this unit, and neither it nor `BACKUP_ROOTS` for an older
    one, which refuses names it does not know. `undo` renders nothing. The console unit is never rendered there: add
-   `--backup-alerts-dir RUNTIME_DIR/backup` to its `ExecStart` by hand, or System health cannot tell how the backup went.
+   `--backup-alerts-dir RUNTIME_DIR/backup` to its `ExecStart` by hand, or System health cannot tell how the backup went. After an
+   `undo` to a version before this unit take the option out again: that console looks there for the warnings of the old check, finds
+   none and says that everything is working.
 5. Take the first set by hand: `systemctl --user start records-backup-check.service`, then
    `tail -n 1 RUNTIME_DIR/backup/backup-digests.jsonl`. Expect `BACKUP_OK` and, under `skipped`, the number of folders left out.
    For `BACKUP_GAPS` the paths are in the private list of the set.
