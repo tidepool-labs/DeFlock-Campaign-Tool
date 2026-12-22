@@ -429,14 +429,15 @@ def refusal_panel(project, row, run_id, source=None):
     out = ['<section><h2>Refusal being answered</h2>', '<p>%s</p>' % esc(denial_log.LABEL)]
     for entry in entries:
         words = entry.get("agency_words") or {}
-        quote = words.get("quote", "no quote extracted")
+        away = entry.get("agency_words_note") == denial_log.NOT_HERE
+        quote = words.get("quote", "their words are not available here" if away else "no quote extracted")
         out.append('<h3>%s (%s) · Item %s: %s · %s</h3>' % tuple(esc(str(v)) for v in (
             entry["date"] or "unknown", entry["date_basis"], entry["item_no"] if entry["item_no"] is not None else "whole request",
             entry["item_text"], entry["kind"].replace("_", " "))))
         out.append('<p>%s — page %s; doc %s</p>' % (esc(quote), esc(str(words.get("page", "unknown"))),
                                                         esc(words.get("doc_sha256", "unknown")[:12])))
         out.append('<p>Their citation: %s (UNVERIFIED by us)</p>' % esc(
-            "; ".join(entry["agency_citation"]["text"]) or "none extracted"))
+            "; ".join(entry["agency_citation"]["text"]) or (denial_log.NOT_HERE if away else "none extracted")))
     names = {r["agency"] for r in requests if r["agency_key"] != row["agency_id"]}
     warnings = denial_reply_check.check(row["body"], subject_agency=row["agency_id"], other_agency_names=sorted(names))
     out.append('<h3>Advisory reply warnings</h3><p>Heuristics only; not legal review. Lawyer read recommended.</p><ul>')

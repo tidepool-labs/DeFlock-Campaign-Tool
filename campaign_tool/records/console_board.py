@@ -1316,10 +1316,11 @@ def _agency_sections(model, agency):
         references = []
         for r in rows:
             words = r.get("agency_words") or {}
-            quote = words.get("quote", "no quote found")
+            away = "Not available here" if r.get("agency_words_note") == denial_log.NOT_HERE else None
+            quote = words.get("quote", away or "no quote found")
             if words.get("page") is not None:
                 quote += " (page %s)" % words["page"]
-            reply = {"drafted": "Draft ready", "approved": "Approved", "sent": "Sent",
+            reply = {"drafted": "Draft ready", "approved": "Approved", "sent": "Sent", "not_known": "Not known here",
                      "rejected": "Turned down"}.get(r["reply"], "Not drafted")  # the button G pressed (AGE-3184)
             reply = esc(reply)
             if r["reply"] == "drafted" and r.get("queue_id"):
@@ -1329,7 +1330,7 @@ def _agency_sections(model, agency):
             cells = [esc("%s (the day we got it)" % _date(r["date"]) if r.get("date") else "Date not known"),
                      "Request %d" % number_on_page if number_on_page else "Not matched",
                      esc("%s: %s" % ("Item %s" % r["item_no"] if r.get("item_no") else "Whole request", r.get("item_text") or "")),
-                     esc(quote), esc("; ".join(r["agency_citation"]["text"]) or "None found"), reply]
+                     esc(quote), esc("; ".join(r["agency_citation"]["text"]) or away or "None found"), reply]
             out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in cells))
         out.append("</table>")
         out.append(_tech("Technical details", "<ol>%s</ol>" % "".join(

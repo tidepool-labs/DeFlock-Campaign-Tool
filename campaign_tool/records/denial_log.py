@@ -14,6 +14,7 @@ from .campaign_config import DEFAULT_TIMEZONE, load_timezone
 
 LABEL = "Machine reading of the response; review required; not proof of a lawful or unlawful denial."
 CITATION = "agency's citation; UNVERIFIED by us"
+NOT_HERE = "not available here"  # agency_words_note in a console copy: only the project itself holds the page text
 _DENIAL_CUE = re.compile(response_items.WITHHELD.pattern + r"|\bexempt(?:ed|ion)?\b", re.I)
 # Item headings may include a description after the agency's number.
 _HEADING = re.compile(r"^\s*(?:(?:request\s+)?item\s+\d{1,3}\b|\(\d{1,3}\)|\d{1,3}[.):])", re.I)
@@ -64,11 +65,12 @@ def _day(value, *, time_zone=DEFAULT_TIMEZONE):
     return moment.astimezone(ZoneInfo(time_zone)).date().isoformat()
 
 
-def entries(states, response_items_doc, queue_rows, *, time_zone=DEFAULT_TIMEZONE, page_text=None):
+def entries(states, response_items_doc, queue_rows, *, time_zone=DEFAULT_TIMEZONE, page_text=None, copy=False):
     """Pure, one row per request/ask; optional sources carry same-run receipt metadata.
 
     `page_text` (optional): {item_id: [(page, text)]} or a callable item_id -> that list, current hash-bound
     extraction text used only to quote a whole denial; omitted means the previous behaviour exactly.
+    `copy`: read from a console copy, where the callable's None (text outside the copy) is said, never "no quote".
     """
     if states["run_id"] != response_items_doc["run_id"]:
         raise ValueError("denial_log_stale_response_items")
@@ -113,10 +115,12 @@ def entries(states, response_items_doc, queue_rows, *, time_zone=DEFAULT_TIMEZON
                 pages = page_text(source_id) if callable(page_text) else page_text.get(source_id)
                 if pages:
                     words, note = _whole_quote(source, pages)
+                elif copy and pages is None:
+                    note = NOT_HERE
             citations = [e["quote"] for e in evidence if e.get("quote") and response_items.CITE.search(e["quote"])]
             if words is not None and number is None:
                 citations = [words["quote"]]
-            matches = []
+            matches, unsure = [], False
             for q in queue_rows:
                 if q.get("agency_id") != key[0] or q.get("request_id") not in (key[1], req.get("ledger_request_id") or key[1]):
                     continue
@@ -132,6 +136,8 @@ def entries(states, response_items_doc, queue_rows, *, time_zone=DEFAULT_TIMEZON
                                 p.get("denial_id") == row_id and p.get("page") == words.get("page")
                                 and p.get("doc_sha256") == words.get("doc_sha256") for p in proofs if isinstance(p, dict)):
                             matches.append(q)
+                        elif note == NOT_HERE and any(p.get("denial_id") == row_id for p in proofs if isinstance(p, dict)):
+                            unsure = True  # written for this denial, but its page cannot be compared here
                         continue
                     if "blanket_denial" not in patterns:
                         continue
@@ -148,6 +154,8 @@ def entries(states, response_items_doc, queue_rows, *, time_zone=DEFAULT_TIMEZON
             if len(matches) == 1:
                 qid = matches[0]["id"]
                 reply = {"pending": "drafted"}.get(matches[0]["status"], matches[0]["status"])
+            if unsure:
+                reply, qid = "not_known", None
             out.append({"id": row_id,
                         "agency_key": key[0], "request_id": key[1], "date": day,
                         "date_basis": (f"DATED (recorded receipt; {'Pacific' if time_zone == DEFAULT_TIMEZONE else time_zone} day)"
@@ -160,7 +168,8 @@ def entries(states, response_items_doc, queue_rows, *, time_zone=DEFAULT_TIMEZON
 
 
 def _extraction_loader(project, sources):
-    """Lazy item_id -> [(page, text)] from the current hash-bound extraction; read-only, never extracts or creates."""
+    """Lazy item_id -> [(page, text)] from the current hash-bound extraction; read-only, never extracts or creates.
+    None: there is an extraction, but its text lies outside this project (always so in a console copy)."""
     by_id = {s.get("item_id"): s for s in sources if isinstance(s, dict)}
 
     def pages(item_id):
@@ -173,10 +182,10 @@ def _extraction_loader(project, sources):
         try:
             with snapshot_ro(ledger) as db:
                 db.row_factory = sqlite3.Row
-                units, _, _ = received_items._current_units(db, processing, sha)
+                units, found, _ = received_items._current_units(db, processing, sha)
         except (sqlite3.Error, LedgerBusy):
             raise ValueError("denial_log_extraction") from None
-        return [(u["page"], u["text"]) for u in units]
+        return None if "payload_outside_project_evidence" in found else [(u["page"], u["text"]) for u in units]
     return pages
 
 
@@ -204,7 +213,8 @@ def load(project, run_id, source=None):
         return {"state": "available", "schema": "records-denial-log-v1", "run_id": run_id,
                 "visibility": "private", "review_required": True, "label": LABEL,
                 "entries": entries(states, doc, queue, time_zone=time_zone,
-                                   page_text=_extraction_loader(received_items._safe_dir(project), received["items"]))}
+                                   page_text=_extraction_loader(received_items._safe_dir(project), received["items"]),
+                                   copy=getattr(source, "snapshot", False))}
     except FileNotFoundError:
         return {"state": "unavailable", "code": "denial_log_source_missing"}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, approval_queue.ApprovalQueueError, mail_send.MailSendError):

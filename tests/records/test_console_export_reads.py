@@ -1,6 +1,7 @@
 """The console serves a copy of the project (an export). A page that looks for a file the copy never holds takes
 "missing" for an answer. The guard opens every page and names each such look, with the line of code that asked."""
 import builtins
+import difflib
 import html
 import io
 import json
@@ -14,9 +15,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, console_export, console_pages
+from campaign_tool.records import approval_queue as aq, console_export, console_pages, denial_log
 from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter
 from campaign_tool.records.ledger import store
+from campaign_tool.records.outcomes import received_items
 from tests.records import test_console_board as board, test_console_comparison as comparison, test_console_facts as facts
 from tests.records import test_outcome_factsheets as _fs
 from tests.records.test_console_board import put
@@ -75,6 +77,38 @@ class Watch:
             return
         lines = [(f.filename[len(CODE):], f.lineno) for f in traceback.extract_stack() if f.filename.startswith(CODE)]
         self.seen.setdefault((name, tuple("%s:%d" % line for line in lines[-6:])), set()).add(self.page)
+
+
+class PageText:
+    """Stands in for received_items._current_units. In a copy it gives no text, only a code; at_hand: the project's text."""
+    OUTSIDE = "payload_outside_project_evidence"
+
+    def __init__(self, processing):
+        self.real, self.processing = received_items._current_units, processing
+        self.at_hand, self.page, self.refused = False, None, {}
+
+    def __call__(self, db, processing, *args, **kwargs):
+        got = self.real(db, self.processing if self.at_hand else processing, *args, **kwargs)
+        if self.OUTSIDE in got[1]:
+            lines = [(f.filename[len(CODE):], f.lineno) for f in traceback.extract_stack() if f.filename.startswith(CODE)]
+            self.refused.setdefault(self.page, set()).add(" > ".join("%s:%d" % line for line in lines[-4:]))
+        return got
+
+
+def false_statements(copy, full):
+    """[(what the copy says, what the page says with the text at hand)] where the two differ and the copy does not say
+    "not known here" or "not available here". Leaving words out is fine when the copy says so elsewhere on the page."""
+    once = re.compile(r"(?:issued|expires|nonce): \S+").fullmatch  # new on every look: what a phone signs
+    full, copy = ([t for t in (" ".join(html.unescape(t).split()) for t in re.split(r"<[^>]*>|\n", page)) if t and not once(t)]
+                  for page in (full, copy))
+    open_about = re.compile(r"\bnot (?:known|available) here\b", re.I).search
+    said, out = any(map(open_about, set(copy) - set(full))), []
+    for kind, a, b, c, d in difflib.SequenceMatcher(None, full, copy, autojunk=False).get_opcodes():
+        for piece in [] if kind == "equal" else copy[c:d] or [""]:
+            words = iter(" ".join(full[a:b]).split())
+            if not open_about(piece) and not (said and all(word in words for word in piece.split())):
+                out.append((piece, " / ".join(full[a:b])))
+    return out
 
 
 class CopyReads(Journal):
@@ -181,7 +215,7 @@ def every(change):
 
 
 class Guard(CopyReads):
-    def walk(self, watch):
+    def walk(self, watch, opened=lambda target, page: None):
         """Open every page, then up to SAME pages of each kind they link to. -> {path: statuses}"""
         queue = [*GET_PATHS, *self.pages]
         found, count, seen = {}, {}, set(queue)
@@ -189,6 +223,7 @@ class Guard(CopyReads):
             target = watch.page = queue.pop(0)
             status, page = self.request("GET", target)
             watch.page = None
+            opened(target, page)
             found.setdefault(target.partition("?")[0], set()).add(status)
             for link in map(html.unescape, re.findall(r'href="(/[^"#]*)', page)):
                 path, _, query = link.partition("?")
@@ -234,6 +269,31 @@ class Guard(CopyReads):
                     problems.setdefault((rel, lines), set()).update("%s (%s)" % (page, state) for page in pages)
         self.assertFalse(problems, "\n" + "\n".join("%s\n    asked by %s\n    on %s" % (
             rel, " > ".join(lines), ", ".join(sorted(pages))) for (rel, lines), pages in sorted(problems.items())))
+
+    def test_no_page_takes_page_text_the_copy_does_not_hold_for_an_answer(self):
+        """Every page that is refused a document's text is opened once more with the text at hand, and the two compared."""
+        denial = next(e for e in denial_log.load(self.live, RUN)["entries"] if e["request_id"] == "R-2")
+        aq.add_draft(self.live, item_id="6" * 64, kind="followup-playbook", agency_id="alpha-pd", request_id="R-2",
+                     body="Please say which items you refuse.", source_run_id=RUN, evidence={
+                         "pattern": "vague_answer", "asks_for": [1], "thread_item_id": "i-2", "vague_answer": {"entries": [
+                             {"denial_id": denial["id"], "page": 1, "doc_sha256": self.refusal}]}})
+        self.make_export(RUN, self.fill)
+        self.up()
+        text, problems = PageText(self.live / "processing-v1"), []
+
+        def opened(target, page):
+            if target in text.refused:
+                text.at_hand = True
+                full = self.request("GET", target)[1]
+                text.at_hand = False
+                problems.extend("%s says %r; with the text: %r\n    asked by %s" % (
+                    target, *pair, "\n        and ".join(sorted(text.refused[target]))) for pair in false_statements(page, full))
+        with mock.patch.object(received_items, "_current_units", text):
+            self.walk(text, opened)
+        self.assertNotIn(None, text.refused)  # the second look did have the text
+        self.assertLessEqual({"/", "/agency", "/documents", "/review"}, {t.partition("?")[0] for t in text.refused})
+        if problems:
+            self.fail("\n" + "\n".join(problems))
 
 
 class TrueStatuses(CopyReads):
