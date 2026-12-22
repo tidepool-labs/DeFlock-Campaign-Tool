@@ -137,15 +137,18 @@ the declared roots, 430 MB included, largest member 46 MB) fits with at least 5x
 which 12,737 are extraction evidence; 122 out-of-scope entries), 2,314 directories, 1.32 GB included; the 2026-12-01
 set's manifest was 1.27 MB for 2,332 files (about 490 bytes per entry, so about 10.5 MB now and 59 MB at the new entry
 bound). The library's reference closure (originals, receipts, journals, resolutions) stays well under its bound.
+Size and time re-sized 2026-12-21 (AGE-893) from the same check: 48,897 files, of which about 33,600 (7.0 GB) are
+included, 82% of the old size bound. Copying writes and fsyncs each file; at the 10 to 15 ms per file measured on the
+serving host that is 350 to 500 s, too close to the old 600 s. An attended window now needs about 10 minutes.
 
 | Bound | Value | Refusal |
 | --- | --- | --- |
 | stored entries (files plus excluded files plus out-of-scope entries) | 120,000 (was 20,000) | `LIMIT_ENTRIES` |
 | directory entries scanned | 480,000 (was 80,000; 4x the entry bound) | `LIMIT_ENTRIES` (`scope_entry_bound` in the library) |
-| total included bytes | 8 GiB (unchanged) | `LIMIT_BYTES` (`total_size_bound`) |
+| total included bytes | 32 GiB (was 8 GiB) | `LIMIT_BYTES` (`total_size_bound`) |
 | one member | 256 MiB (unchanged; the live maximum is under half of it) | `LIMIT_BYTES` (`file_size_bound`) |
 | manifest | 64 MiB (was 16 MiB) | `manifest_size_bound` |
-| operation budget | 600 s (was 60 s) | `operation_timeout` |
+| operation budget | 1,800 s (was 600 s) | `operation_timeout` |
 | references per database | 10,000 (unchanged) | `reference_count_bound` |
 
 A live project over a limit is refused; measure it with `--check-profile` first. A missing base role is incomplete
