@@ -32,7 +32,8 @@ NAME = re.compile(r"[a-z][a-z0-9_-]{0,79}")
 HASH = re.compile(r"[0-9a-f]{64}")
 MAX_REFS = 10000
 BOUNDARY_SECONDS = 120
-OPERATION_SECONDS = 600
+# One set copies every file with its own fsync: 33,600 live files at 10 to 15 ms each need 350 to 500 s (2026-12-21).
+OPERATION_SECONDS = 1800
 
 
 @dataclass(frozen=True)

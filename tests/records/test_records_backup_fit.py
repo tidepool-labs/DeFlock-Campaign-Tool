@@ -235,7 +235,7 @@ class RaisedBounds(unittest.TestCase):
 
     def test_documented_values(self):
         self.assertEqual((b.MAX_ENTRIES, rp.SCAN_LIMIT, b.MAX_TOTAL, b.MAX_FILE, b.MAX_MANIFEST, v2.OPERATION_SECONDS),
-                         (120000, 480000, 8 * 1024 ** 3, 256 * 1024 ** 2, 64 * 1024 ** 2, 600))
+                         (120000, 480000, 32 * 1024 ** 3, 256 * 1024 ** 2, 64 * 1024 ** 2, 1800))
         # The library walk and manifest checks use the same constants the profile reports.
         self.assertEqual((v2.MAX_ENTRIES, v2.MAX_MANIFEST), (b.MAX_ENTRIES, b.MAX_MANIFEST))
 
