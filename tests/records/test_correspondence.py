@@ -644,27 +644,24 @@ class CorrespondenceTests(unittest.TestCase):
                          "error": "canonical_ledger_unavailable_or_unsupported"})
         self.assertNotIn(str(self.base), output.getvalue())
 
-    def test_actual_fake_imap_intake_projects_headers_duplicates_and_attachments(self):
+    def test_actual_intake_projects_headers_duplicates_and_attachments(self):
+        from campaign_tool.records.intake import eml_export
         from campaign_tool.records.run import Pipeline
-        from tests.records.test_imap_intake import FakeIMAP
-        from tests.records.test_run_slice import synthetic_email
+        from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
+        from campaign_tool.records.runner.contracts import Folder
+        from tests.records.mail_fixture import synthetic_email
 
         mail_root = self.base / "intake-root"
-        config = self.base / "synthetic-mail.json"
-        config.write_text(canonical({"host": "imap.synthetic.invalid", "username": "synthetic",
-                                    "password": "synthetic",  # pragma: allowlist secret - in-memory fake only
-                                    "account_id": "synthetic-account", "folders": ["INBOX", "Archive"]}))
-        config.chmod(0o600)
         parent = synthetic_email(message_id="<parent@synthetic.invalid>", attachment=b"FICTIONAL ATTACHMENT\n")
         reply = b"In-Reply-To: <parent@synthetic.invalid>\r\n" + synthetic_email(
             message_id="<reply@synthetic.invalid>", attachment=None)
-        fake = FakeIMAP({"INBOX": {"uidvalidity": 7, "messages": {1: parent, 2: reply}},
-                         "Archive": {"uidvalidity": 3, "messages": {4: parent}}})
         pipeline = Pipeline(mail_root, account="synthetic-account")
-        intake = pipeline.ingest_mailbox(config, client_factory=lambda _: fake)
-        self.assertTrue(fake.logged_out)
-        self.assertEqual(intake["preserved"], 3)
-        self.assertEqual(intake["failures"], 0)
+        backend = CanonicalMailBackend(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
+        backend.start_run(pipeline._identity())
+        for folder, uid, raw in ((Folder("INBOX", 7), 1, parent), (Folder("INBOX", 7), 2, reply), (Folder("Archive", 3), 4, parent)):
+            receipt = eml_export.export_message(raw, mail_root=pipeline.root.sub("mail"), account="synthetic-account",
+                                                mailbox=folder.name, uidvalidity=folder.uidvalidity, uid=uid)
+            backend.preserve(receipt, "synthetic-account", folder, uid)
         self.path = mail_root / "ledger.sqlite"
         self.agency()
         self.request()

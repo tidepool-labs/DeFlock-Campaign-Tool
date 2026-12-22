@@ -40,8 +40,9 @@ import zipfile
 import zlib
 
 from campaign_tool.records import native_extract, run_orchestrator, run_report, run_stages
+from campaign_tool.records.ledger import stages
 from campaign_tool.records.run import Pipeline, root_lock
-from tests.records.test_run_slice import synthetic_email
+from tests.records.mail_fixture import synthetic_email
 from tests.runner.helpers import tiny_pdf
 
 REPO = Path(__file__).resolve().parents[2]
@@ -460,6 +461,17 @@ class StageEdgeTests(ExtractStageCase):
         self.assertContract(code, parsed, raw)
         self.assertEqual((parsed["status"], parsed["error_code"]), ("ok", None))
         self.assertIn("extract-run-t11k.json", self.listings())
+
+    def test_next_run_closes_a_dead_run_and_takes_its_lease_back(self):
+        dead = Pipeline(self.processing)
+        with root_lock(self.processing), mock.patch.object(stages.StageRunner, "promote", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            subject = native_extract.pending_subjects(dead)[0][0]
+            dead.stage_extract(subject, dead._open_stage_run())
+        _, parsed, _ = self.stage()
+        self.assertEqual(self.outcomes(parsed), {"EXTRACTED": 2})
+        self.assertEqual(self.query("SELECT status FROM runs WHERE run_id=?", (dead.run_id,)), [("interrupted",)])
+        self.assertEqual(self.query("SELECT key FROM alerts"), [("run:lease_recovered:" + subject + ":extract",)])
 
     def test_corrupt_ledger_still_fails_unreadable(self):
         (self.processing / "ledger.sqlite").write_bytes(b"this is not a sqlite database" * 64)

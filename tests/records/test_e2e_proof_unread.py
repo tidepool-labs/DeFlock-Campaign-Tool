@@ -10,7 +10,7 @@ from unittest import mock
 
 from campaign_tool.records import e2e_proof, native_extract, run as records_run
 from tests.records.test_e2e_proof import HAVE_PARSERS, pdf_email, png_scan
-from tests.records.test_run_slice import synthetic_email
+from tests.records.mail_fixture import synthetic_email
 
 SENTINEL = "SENTINEL-private-subject-and-filename"
 # Stand-in OCR tool map (absolute paths, never executed): the test must not depend on tesseract/poppler being installed.
@@ -267,7 +267,7 @@ class PolicyMatrixTests(UnreadBase):
                 self.assertNotIn(SENTINEL, (self.sandbox(label) / name).read_text())
 
     def test_render_markdown_marks_only_the_two_agency_codes(self):
-        report = self.replay_listed("md", [doc("a", "pdf", "CORRUPT_DOCUMENT"), doc("b", "pdf", "EXTRACT_TIMEOUT")])
+        self.replay_listed("md", [doc("a", "pdf", "CORRUPT_DOCUMENT"), doc("b", "pdf", "EXTRACT_TIMEOUT")])
         lines = (self.sandbox("md") / "proof-report.md").read_text().splitlines()
         rows = {l.split("|")[3].strip(): l.split("|")[4].strip() for l in lines if l.startswith("| ") and "pdf" in l}
         self.assertEqual(rows, {"CORRUPT_DOCUMENT": "agency-side", "EXTRACT_TIMEOUT": "-"})

@@ -19,7 +19,7 @@ The timer calendar is data. VALUES.json may set TIMER_DAYS (default Mon..Fri; a
 list such as Mon,Wed,Fri, or daily), TIMER_TIMES (default 07:00,15:00; ascending
 HH:MM, at least 60 minutes apart) and TIMER_TIMEZONE (default America/Los_Angeles;
 any IANA zone). Each OnCalendar line is built from those after strict validation
-(campaign_tool.records.schedule, the same rules `records health` uses) and, where
+(campaign_tool.records.schedule, the same rules `records pipeline-health` uses) and, where
 `systemd-analyze` exists, checked by `systemd-analyze calendar`. Persistent=true
 stays, so a slot missed during downtime catches up.
 

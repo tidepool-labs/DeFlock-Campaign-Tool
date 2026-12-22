@@ -5,7 +5,6 @@ import os
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
@@ -68,7 +67,6 @@ class Normalize(unittest.TestCase):
             self.assertEqual(status.from_source(FakePinned(tmp)), "unknown")  # not a regular file
         self.assertEqual(status.from_source(console_snapshot.LiveSource("/nonexistent")), "unknown")
         self.assertEqual(status.from_source(object()), "unknown")
-        self.assertEqual(status.from_export_root("/nonexistent/root"), "unknown")
         self.assertEqual(status.paragraph("ok", False), "Approval anchor state: unknown (no pinned export).")
 
 
@@ -128,14 +126,7 @@ class Served(Panel):
                 mock.patch.object(approval, "anchor_status", boom), mock.patch.object(approval, "anchor_state", boom), \
                 mock.patch.object(subprocess, "run", boom):
             self.assertEqual(status.from_source(source), "ok")
-            self.assertEqual(status.from_export_root(str(self.root)), "unavailable")  # a fresh pin sees the new one
+            fresh = console_snapshot.SnapshotSource(console_snapshot.Pinner(str(self.root)).pin())
+            self.assertEqual(status.from_source(fresh), "unavailable")  # a fresh pin sees the new one
         self.assertEqual((spy.writes, tree_state(self.root)), ([], before))
         boom.assert_not_called()
-
-    def test_a_bad_export_root_is_never_ok_and_is_quiet(self):
-        self.export_with({"state": "ok"})
-        os.unlink(self.root / "current")
-        with redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(status.from_export_root(str(self.root)), "unknown")
-        self.assertNotIn(str(self.root), err.getvalue())
-

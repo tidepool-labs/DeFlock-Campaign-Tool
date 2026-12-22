@@ -7,7 +7,7 @@ import unittest
 from campaign_tool import law
 from campaign_tool.digest.build import build_digest, model_locator, redact_units, restore_locators
 from campaign_tool.digest.detectors import run_detectors
-from campaign_tool.digest.model import ModelConfig, ModelError, build_user_message
+from campaign_tool.digest.model import ModelConfig, ModelError
 from campaign_tool.digest.model_input import ModelInputError, ModelSources
 
 
@@ -69,7 +69,7 @@ class ModelInputTests(unittest.TestCase):
         hits[0]["extra"] = "unit-extra-sentinel"
         hits[0]["detail"]["note"] = "nested-private-sentinel"
         hits[0]["detail"]["element"] = {"nested": "nested-private-sentinel"}
-        payload = json.loads(build_user_message(redacted, hits, self.package["rules"]))
+        payload = ModelSources(redacted).primary_payload(hits, self.package["rules"])
         self.assert_no_metadata(payload)
         self.assertEqual(json.loads(payload["record_text"][0].split("\t", 1)[0]), {"unit": 0})
         retention = next(hit for hit in payload["detector_hits"] if hit["detector"] == "retention_period")
@@ -77,38 +77,6 @@ class ModelInputTests(unittest.TestCase):
         self.assertEqual(retention["detail"]["stated_days"], 90)
         self.assertEqual(original, before)
         self.assertEqual(redacted[0]["locator"], PRIVATE_LOCATOR)
-
-    def test_challenge_view_strips_metadata_and_redacts_every_text_field(self):
-        original = units()
-        original[0]["text"] += "\nBare Secret Name"
-        digest = output(PRIVATE_LOCATOR)
-        digest["scope"] = "Bare Secret Name"
-        digest["actors"] = ["Bare Secret Name"]
-        for field in ("statements", "omissions", "counterevidence"):
-            digest[field][0]["text"] = "Bare Secret Name"
-            digest[field][0]["extra"] = "unit-extra-sentinel"
-        digest["dates"][0].update({"date": "Bare Secret Name", "note": "Bare Secret Name"})
-        digest["conclusions"][0]["text"] = "Bare Secret Name"
-        digest["conclusions"][0]["sources"][0]["sha256"] = "c" * 64
-        before = deepcopy(digest)
-        sources = ModelSources(original, denylist=("Bare Secret Name",))
-        source_payload = sources.source_payload()
-        payload = sources.digest_payload(digest)
-        self.assert_no_metadata(payload)
-        self.assertNotIn("Bare Secret Name", json.dumps([source_payload, payload]))
-        self.assertNotIn("c" * 64, json.dumps(payload))
-        self.assertEqual(payload["statements"][0]["locator"], {"unit": 0})
-        self.assertEqual(digest, before)
-
-    def test_schema_text_values_do_not_accept_nested_objects(self):
-        for field in ("scope", "actors", "dates", "statements", "omissions", "counterevidence", "conclusions"):
-            digest = output(PRIVATE_LOCATOR)
-            digest[field] = {"private": "nested-private-sentinel"}
-            sources = ModelSources(units())
-            sources.source_payload()
-            with self.subTest(field=field), self.assertRaises(ModelInputError) as caught:
-                sources.digest_payload(digest)
-            self.assertNotIn("sentinel", str(caught.exception))
 
     def test_restoration_preserves_all_original_metadata_without_mutation(self):
         original = units()
@@ -159,8 +127,6 @@ class ModelInputTests(unittest.TestCase):
         self.assertTrue(sources.source_payload(max_chars=0)["truncated"])
         with self.assertRaises(ModelInputError):
             sources.restore_output(output())
-        with self.assertRaises(ModelInputError):
-            sources.digest_payload(output(PRIVATE_LOCATOR))
         payload = sources.primary_payload(run_detectors(units(), self.package), [], max_chars=0)
         self.assertTrue(payload["truncated"])
         self.assertEqual(sources.restore_output(output({"unit": 0, "line": 2}))["statements"][0]["locator"],
@@ -174,13 +140,6 @@ class ModelInputTests(unittest.TestCase):
         sources.source_payload(max_chars=0)
         with self.assertRaises(ModelInputError):
             sources.restore_output(output())
-
-    def test_unknown_local_locators_fail_without_exposing_metadata(self):
-        sources = ModelSources(units())
-        sources.source_payload()
-        with self.assertRaises(ModelInputError) as caught:
-            sources.digest_payload(output({"member": "unseen-private-sentinel"}))
-        self.assertNotIn("unseen", str(caught.exception))
 
     def test_compatibility_restore_is_strict_and_nonmutating(self):
         document = output()

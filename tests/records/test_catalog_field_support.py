@@ -37,7 +37,7 @@ class CatalogFieldSupportTests(unittest.TestCase):
                 "artifact_sha256": hashlib.sha256(text.encode()).hexdigest()}
 
     def catalog(self, units):
-        self.pipeline._units = lambda subject: units
+        self.pipeline._unit_view = lambda subject: (units, [], {})
         result = self.pipeline.stage_catalog(self.subject, self.stage)
         self.assertEqual(result["status"], "pending")
         card = self.cards[-1]
@@ -107,11 +107,8 @@ class CatalogFieldSupportTests(unittest.TestCase):
         self.catalog(units)
         self.assertEqual((self.root / (self.subject + "-card.json")).read_bytes(), before)
 
-    def test_empty_text_keeps_existing_inapplicable_path(self):
-        self.pipeline._units = lambda subject: [self.unit(1, "  \n")]
-        calls = []
-        self.pipeline._inapplicable = lambda *args: calls.append(args) or {"status": "inapplicable"}
+    def test_empty_text_is_blocked_without_a_card(self):
+        self.pipeline._unit_view = lambda subject: ([self.unit(1, "  \n")], [], {})
         result = self.pipeline.stage_catalog(self.subject, self.stage)
-        self.assertEqual(result, {"status": "inapplicable"})
-        self.assertEqual(calls, [(self.subject, self.stage, "catalog", "no_text_units")])
+        self.assertEqual(result, {"status": "blocked", "reason": "no_text_units"})
         self.assertEqual(self.cards, [])

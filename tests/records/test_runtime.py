@@ -1,6 +1,4 @@
-"""Runtime preflight: no partial intake and real Linux publication invariants."""
-import contextlib
-import io
+"""Runtime check: real Linux publication invariants."""
 import json
 from pathlib import Path
 import platform
@@ -14,33 +12,6 @@ from campaign_tool.records import cli, runtime
 
 
 class RuntimeTests(unittest.TestCase):
-    def test_unsupported_platform_never_imports_intake_or_creates_root(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / "missing" / "records"
-            output = io.StringIO()
-            with patch.object(runtime.platform, "system", return_value="Windows"), \
-                    patch.object(sys, "argv", ["records", "run", "--root", str(root)]), \
-                    patch.object(cli.importlib, "import_module") as load, \
-                    contextlib.redirect_stdout(output):
-                self.assertEqual(cli.main(), 2)
-            load.assert_not_called()
-            self.assertFalse(root.parent.exists())
-            self.assertEqual(json.loads(output.getvalue())["failure_code"], "unsupported_records_runtime")
-            self.assertNotIn(directory, output.getvalue())
-
-    def test_manual_and_unattended_fail_before_pipeline_construction(self):
-        if platform.system() == "Windows":
-            self.skipTest("Linux modules cannot import fcntl on Windows; dispatcher test covers this")
-        from campaign_tool.records import run, unattended
-        for module, constructor in ((run, "build_pipeline"), (unattended, "UnattendedPipeline")):
-            with self.subTest(module=module.__name__), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory) / "not-created"
-                with patch.object(runtime, "require", return_value=False), \
-                        patch.object(module, constructor) as build:
-                    self.assertEqual(module.main(["--root", str(root)]), 2)
-                build.assert_not_called()
-                self.assertFalse(root.exists())
-
     def test_filesystem_error_is_stable_and_does_not_leak_paths(self):
         if platform.system() == "Windows":
             self.skipTest("Linux module import unavailable")

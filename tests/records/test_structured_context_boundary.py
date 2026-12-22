@@ -9,7 +9,8 @@ from campaign_tool.records.detectors.core import DETECTORS
 from campaign_tool.records.detectors.pipeline import canonical_joins, evaluate_structured, ContractError
 from campaign_tool.records.ledger import store
 from campaign_tool.records.run import Pipeline, sha
-from tests.records.test_run_slice import synthetic_email
+from tests.records.daily_steps import process
+from tests.records.mail_fixture import synthetic_email
 
 
 class StructuredContextBoundaryTests(unittest.TestCase):
@@ -23,7 +24,7 @@ class StructuredContextBoundaryTests(unittest.TestCase):
         self.subject = sha(self.original)
         (self.inbox / "synthetic.eml").write_bytes(synthetic_email(attachment=self.original))
         self.pipeline = Pipeline(self.base / "root")
-        self.pipeline.run(self.inbox)
+        process(self.pipeline, self.inbox)
         units, self.inventory, self.extraction = self.pipeline._unit_view(self.subject)
         self.sources = [{"unit_id": unit["unit_id"], "original_sha256": self.subject,
                          "artifact_sha256": unit["artifact_sha256"], "locator": unit["locator"]} for unit in units]
@@ -87,7 +88,6 @@ class StructuredContextBoundaryTests(unittest.TestCase):
         self.assertEqual(current["applicability"]["status"], "blocked")
         self.assertEqual(current["applicability_bases"], [])
         self.assertEqual(current["context"]["dates"]["conduct"], [])
-        self.assertIsNone(self.pipeline._event_date(self.subject))
         self.assertNotIn("version_verified", current["context"]["evidence_context"])
         self.assertNotIn("normalized", current)
 

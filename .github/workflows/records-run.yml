@@ -39,32 +39,15 @@ jobs:
           tesseract --version | head -1
           pdftoppm -v 2>&1 | head -1
       - run: python -m pip install -r requirements-records-parsers.txt
-      - name: Single-command slice, publish and PDF/OCR tests with zero skips
+      - name: Runtime, publish, context and extraction tests with zero skips
         env:
           TMPDIR: /var/tmp
         run: |
           python -B - <<'PY'
           import unittest
-          names = ['tests.records.test_runtime', 'tests.records.test_run_slice', 'tests.records.test_publish', 'tests.records.test_run_pdf_ocr', 'tests.records.test_review_retirement', 'tests.records.test_publish_authority', 'tests.records.test_proposal_provenance', 'tests.records.test_context_revision', 'tests.records.test_context_runtime', 'tests.records.test_unattended_context', 'tests.records.test_unattended_resume', 'tests.records.test_run_safety', 'tests.records.test_native_extract', 'tests.records.test_t12_harness_strictness', 'tests.records.test_t13_receipt_tooling', 'tests.records.test_runtime_disk_preflight']
+          names = ['tests.records.test_runtime', 'tests.records.test_publish', 'tests.records.test_publish_authority', 'tests.records.test_proposal_provenance', 'tests.records.test_context_revision', 'tests.records.test_context_runtime', 'tests.records.test_native_extract', 'tests.records.test_rehearse_ocr', 'tests.records.test_t12_harness_strictness', 'tests.records.test_t13_receipt_tooling', 'tests.records.test_runtime_disk_preflight']
           suite = unittest.defaultTestLoader.loadTestsFromNames(names)
           result = unittest.TextTestRunner(verbosity=2).run(suite)
           if result.skipped or not result.wasSuccessful():
               raise SystemExit(1)
           PY
-  retirement-boundary:
-    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pragma: allowlist secret - public action commit
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # pragma: allowlist secret - public action commit
-        with:
-          python-version: '3.11'
-      - name: Actual SQLite 10000/10001 retirement and bounded replay (synthetic only)
-        env:
-          # Synthetic SQLite fixture only; retain real rows, commits and all guards.
-          # Avoid host-disk fsync latency while building 10001 test-only receipts.
-          TMPDIR: /dev/shm
-        run: python -B -m tests.records.retirement_boundary

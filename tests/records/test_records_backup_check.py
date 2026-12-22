@@ -13,7 +13,7 @@ from pathlib import Path
 from campaign_tool.records import approval_queue, cli, e2e_proof, public_packets, records_backup
 from campaign_tool.records.intake import imap_intake
 from tests.records.test_records_backup_profile import tree_state
-from tests.records.test_run_slice import synthetic_email
+from tests.records.mail_fixture import synthetic_email
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKET = {"kind": "document", "agency_key": "ex-pd", "request_id": "r1", "source": "doc-1", "title": "Policy released",

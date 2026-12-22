@@ -13,7 +13,7 @@ from unittest import mock
 from campaign_tool.records import mail_adoption, mail_seen, run_orchestrator, run_report, run_stages
 from campaign_tool.records.run import Pipeline
 from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
-from tests.records.test_export_bridge import legacy_export
+from tests.records.mail_fixture import legacy_export
 from tests.records.test_mail_adoption import write_private
 
 ACCOUNT, SECRET = "fixture-account", "not-a-real-secret"  # pragma: allowlist secret - synthetic fixture

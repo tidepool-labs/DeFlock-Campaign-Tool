@@ -38,25 +38,15 @@ of its document's manifest entry and retained in private acquisition evidence.
 The tool neither fetches nor publishes the URL. It never infers a request from
 the declaration; typed joins and approved message links retain their attribution.
 
-The host profile uses exactly one input selector. Legacy mailbox profiles stay
-unchanged. Document profiles replace mail_config with input_mode "documents",
-documents (the exact container path), and document_manifest_sha256. They require
-network mode none and an exact read-only input mount, not an arbitrary read-only
-ancestor. Deepest effective coverage, worker ownership, stable source identity
-and competing source aliases remain fail-closed. No mailbox configuration or
-secret mount is required by document mode. Existing release, job, cancellation,
-CID and private receipt guards are unchanged.
-
-The fixed inner command is:
+Then import the drop. It must be mounted read-only:
 
 ~~~sh
-python3 -m campaign_tool.records run --root /private/records --documents /private/drop --document-manifest-sha256 MANIFEST --unattended --max-originals-per-run 200 --ocr --json
+python3 -m campaign_tool.records document-import --root PROJECT/processing-v1 --documents /private/drop --document-manifest-sha256 MANIFEST --json
 ~~~
 
-The CLI requires the document path and manifest together and rejects combining
-them with inbox or mailbox intake. No record content selects arguments, adapters,
-or callbacks. A writable input, mutated bytes, wrong owner, symlink, hardlink,
-missing file, over-limit input or inconsistent manifest is rejected.
+No record content selects arguments, adapters, or callbacks. A writable input, mutated bytes, wrong owner, symlink, hardlink,
+missing file, over-limit input or inconsistent manifest is rejected. The import stops at the first fault and starts no other
+stage; the daily run extracts what was saved.
 
 ## Preservation and limits
 
@@ -73,11 +63,8 @@ bytes adds one receipt-bound `original_resolutions` row; the imported original
 and its declared occurrences stay unchanged. Any other mismatch in size, scope
 or storage path still refuses with `canonical_original_binding_conflict`.
 
-Per-run intake attempt and time budgets include failures and replays. Durable
-progress is bound to the unchanged manifest, account and exact input root. A
-capped run resumes at the next verified entry rather than charging the first
-sorted replay forever. A changed manifest starts a new sweep. Failed attempts
-do not advance progress or clear existing safety holds. Malformed formats
+Progress is bound to the unchanged manifest, account and exact input root. A
+changed manifest starts a new sweep. Failed attempts do not advance progress. Malformed formats
 retain their exact CAS bytes but do not receive successful canonical
 preservation. Extraction dispatch processes PDF pages, XLSX sheets and CSV records.
 Image-only PDF pages need the already configured local OCR runtime; missing OCR
@@ -90,9 +77,8 @@ Document mode does not configure models, providers, spending or credentials.
 
 ## Evidence boundary
 
-The new tests use generated documents, fake read-only mount observations and a
-captured worker exec command. They exercise genuine CLI intake and canonical
-registration, not a prepopulated ledger. Passing synthetic tests do not prove
+The tests use generated documents and fake read-only mount observations. They
+exercise genuine CLI intake and canonical registration, not a prepopulated
+ledger. Passing synthetic tests do not prove
 actual host mount ownership, installed OCR availability, real document
-provenance, image readiness or integrated scheduled-job operation. No live
-document processing or host launch is authorized by this source change.
+provenance or integrated scheduled-job operation.
