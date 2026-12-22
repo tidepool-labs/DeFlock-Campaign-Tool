@@ -1,6 +1,6 @@
 ---
 name: flock-region
-description: Use when starting Flock work in a new county. Drafts a region config from the engine agency seed, checks it, and scaffolds the private store (agency folders, WATCHLIST, ROSTER, PLAN.md) so one config and one skill run reach flock-sweep status.
+description: Use when starting Flock work in a new county. Drafts a region config from the engine agency seed, checks it, and scaffolds the private store (agency folders, WATCHLIST, ROSTER, PLAN.md) so one config and one skill run give every agency a work plan.
 ---
 
 # Flock region

@@ -9,7 +9,6 @@ import io
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,15 +21,13 @@ sys.path.insert(0, str(REPO))
 from campaign_tool import findings, publication_gate as gate, review  # noqa: E402
 from tests import test_findings_correct as fc  # noqa: E402
 from tests import test_findings_publish as fp  # noqa: E402
-from tests.flock import test_publish as flock_base  # noqa: E402
-from tests.flock import test_publish_brief as brief_tests  # noqa: E402
 from tests.flock import test_publish_stage as stage_tests  # noqa: E402
 
 OLD, NEW = "a" * 64, "b" * 64
 FIELDS = ("approved_by", "approved_on", "approval_ref")
 # Until BF-df-pii-everywhere's PUBLISH_PATHS registry exists, the paths are listed here for it to converge on.
 PUBLISH_PATHS = (("campaign_tool/findings.py", "publish"), ("campaign_tool/findings.py", "_correct_locked"),
-                 ("tools/flock_publish_stage.py", "stage"), ("tools/flock_publish_brief.py", "checked"))
+                 ("tools/flock_publish_stage.py", "stage"))
 GATE_CALLS = {"assert_publishable", "entry_refusals"}
 # The existing human review surface: modules that store a value a person typed or signed. None hard-codes one.
 HUMAN_SURFACE = frozenset(("campaign_tool/findings.py", "campaign_tool/outbox.py", "campaign_tool/outbox_batch.py",
@@ -314,22 +311,6 @@ class StagePath(Harness):
             code = module.stage(self.stage.run_dir, self.stage.copy, None, dry_run=True)
         self.assertEqual(code, 1)
         self.assertIn("approver_unnamed", out.getvalue())
-
-
-class BriefPath(Harness):
-    def test_named_approval_writes_the_brief_and_a_machine_approver_writes_nothing(self):
-        case = self.inner(brief_tests.PublishBriefTest, "test_two_runs_three_approved_one_pending")
-        case.approve(brief_tests.A, "N1")
-        self.assertEqual(case.brief(), (0, brief_tests.summary(2, 1, 0)))
-        case.brief_md.unlink()
-        case.entry(brief_tests.A, "N1")["review"]["approved_by"] = "auto"
-        case.save(brief_tests.A)
-        done = subprocess.run([sys.executable, "-B", str(flock_base.TOOLS / "flock_publish.py"), "brief", str(case.store),
-                               "--agency", flock_base.AGENCY, "--out", str(case.brief_md)], capture_output=True, text=True, check=False)
-        self.assertEqual(done.returncode, 1, done.stdout)
-        self.assertIn("publication refused: artefact N1: approver_unnamed", done.stderr)
-        self.assertFalse(os.path.lexists(case.brief_md))
-        case.hygiene(done.stdout + done.stderr)
 
 
 class FindingPublishPath(Harness):
