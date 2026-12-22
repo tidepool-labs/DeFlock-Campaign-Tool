@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import time
 import unittest
 from unittest import mock
 
@@ -103,6 +104,10 @@ class Filing(drafted.Base):
     def write_sync(self, **change):
         (self.history / "SYNC-STATUS.json").write_text(json.dumps({**self.sync, **change}))
 
+    def clock(self, **fake):
+        """Only the wait for the sync goes by this clock: subprocess polls a slow ssh-keygen with the same time.sleep."""
+        return mock.patch.object(mail_filing, "time", mock.Mock(wraps=time, **fake))
+
     def test_run_during_a_mailbox_sync_waits_for_the_finished_inventory(self):
         from campaign_tool.records import mail_coverage
         self.receipts("<other@campaign.example>")
@@ -118,7 +123,7 @@ class Filing(drafted.Base):
                 if len(waits) == 3:
                     self.write_sync()
 
-            with mock.patch("time.sleep", tick):
+            with self.clock(sleep=tick):
                 self.assertEqual(read(), expected)
             self.assertEqual(len(waits), 3)
 
@@ -134,7 +139,7 @@ class Filing(drafted.Base):
             finally:
                 self.write_sync()
 
-        with mock.patch.object(mail_filing, "snapshot", snapshot), mock.patch("time.sleep"):
+        with mock.patch.object(mail_filing, "snapshot", snapshot), self.clock(sleep=mock.Mock()):
             self.assertEqual(self.project_run(), settled)
 
     def test_stuck_or_failed_sync_still_reports_unavailable(self):
@@ -147,7 +152,7 @@ class Filing(drafted.Base):
             def tick(seconds):
                 clock[0] += seconds
 
-            with mock.patch("time.sleep", tick), mock.patch("time.monotonic", lambda: clock[0]):
+            with self.clock(sleep=tick, monotonic=lambda: clock[0]):
                 report = self.project_run()
             self.assertEqual(report["mail_filing"], {"error": "filing_unavailable"})
             self.assertFalse(any("filing" in i for i in report["items"]))
