@@ -432,6 +432,25 @@ class ScopeQuarantineTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.base.glob('run.lock*')], ['run.lock'])  # the one of the run
         self.assertIn('path_held_by_ledger', self.refused(named))
 
+    def test_a_failure_around_the_new_lock_file_leaves_nothing(self):
+        path, _ = self.saved_mail()
+        (self.base / 'run.lock').unlink()
+        before, unlink = sorted(self.base.rglob('*')), os.unlink
+
+        def stuck(name, **kwargs):
+            if 'run.lock' in str(name):
+                raise PermissionError(name)
+            return unlink(name, **kwargs)
+        with mock.patch.object(os, 'unlink', stuck):
+            with mock.patch.object(os, 'link', side_effect=PermissionError), \
+                    self.assertRaisesRegex(scope_quarantine.Refused, 'PermissionError.; nothing changed'):
+                scope_quarantine.quarantine(str(self.out), [str(path)])
+            self.assertEqual(sorted(self.base.rglob('*')), before)
+            with redirect_stdout(io.StringIO()):  # and there is no draft whose removal could fail
+                scope_quarantine.quarantine(str(self.out), [str(path)])
+        self.assert_quarantined(b'synthetic personal note')
+        self.assertEqual([p.name for p in self.base.glob('run.lock*')], ['run.lock'])
+
     def test_without_a_lock_file_nothing_is_read_after_it_is_made(self):
         path, _ = self.saved_mail()
         (self.base / 'run.lock').unlink()

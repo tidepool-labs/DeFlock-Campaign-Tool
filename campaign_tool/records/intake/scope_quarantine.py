@@ -49,13 +49,15 @@ def look(out, paths):
 
 @contextlib.contextmanager
 def first_lock(root):
-    """The records-root lock where no run has made its file yet. The file appears already
-    locked, never over another one: FileExistsError says that a run was faster."""
-    draft=root/("run.lock.%d"%os.getpid())
-    with draft.open("x") as lock:
-        try: fcntl.flock(lock,fcntl.LOCK_EX); os.link(draft,root/"run.lock")
-        finally: draft.unlink()
+    """The records-root lock where no run has made its file yet. The file gets its name in one
+    step, already locked and never over another one: FileExistsError says that a run was
+    faster. Until then it has no name, so a failure leaves nothing behind."""
+    lock=os.open(root,os.O_TMPFILE|os.O_RDWR,0o600)
+    try:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        os.link("/proc/self/fd/%d"%lock,root/"run.lock",src_dir_fd=lock)  # src_dir_fd: or Python does not follow the link
         yield
+    finally: os.close(lock)
 
 
 @contextlib.contextmanager
