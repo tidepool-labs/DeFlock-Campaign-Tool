@@ -6,16 +6,16 @@ import json
 import os
 from pathlib import Path
 import stat
-import sys
 
 from . import run as manual
 from . import context_runtime, extraction_routes
 from . import export_selection
 from .intake import export_snapshot, mail_delta
+from .intake.document_drop import identity_digest
 from .intake import eml_export, folder, imap_intake
 from .ledger import store
 from .runner.canonical_mail import CanonicalMailBackend
-from .run_safety import EXPECTED_HELDS, EXTRACTION_FAULTS, RunSafety, RunSafetyPolicy, digest, fixed_code
+from .run_safety import EXPECTED_HELDS, EXTRACTION_FAULTS, RunSafety, RunSafetyPolicy, fixed_code
 
 
 def _private_bytes(path, raw):
@@ -106,7 +106,7 @@ class GuardedIMAPIntake(imap_intake.IMAPIntake):
                     report["failure_codes"].append(entry["failed"])
                     continue
                 for position, uid in enumerate(uids):
-                    identity = digest([self.config["account_id"], name, validity, uid])
+                    identity = identity_digest([self.config["account_id"], name, validity, uid])
                     if not self.safety.begin("intake", identity):
                         entry["deferred"] = len(uids) - position
                         break
@@ -225,7 +225,7 @@ class UnattendedPipeline(manual.Pipeline):
         backend.start_run(identity)
         try:
             for position, path in enumerate(files):
-                binding = digest([self.account, "local", str(path.absolute())])
+                binding = identity_digest([self.account, "local", str(path.absolute())])
                 if not self.safety.begin("intake", binding):
                     report["deferred"] = len(files) - position
                     break
@@ -281,7 +281,7 @@ class UnattendedPipeline(manual.Pipeline):
         backend.start_run(identity)
         try:
             for position, receipt in enumerate(receipts):
-                binding = digest([self.account, "export", manifest, receipt])
+                binding = identity_digest([self.account, "export", manifest, receipt])
                 if not self.safety.begin("intake", binding):
                     report["deferred"] = len(receipts) - position
                     break

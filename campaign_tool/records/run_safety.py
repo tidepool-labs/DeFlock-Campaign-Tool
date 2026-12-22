@@ -1,5 +1,4 @@
 """Fixed-code, durable unattended-run budgets. No exception narratives are evidence."""
-import hashlib
 import json
 import time
 from dataclasses import dataclass
@@ -49,10 +48,6 @@ def fixed_code(error):
     if len(error.args) == 1 and type(error.args[0]) is str and error.args[0] in allowed:
         return error.args[0]
     return "fetch_or_preserve_failed"
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def valid_sha(value):

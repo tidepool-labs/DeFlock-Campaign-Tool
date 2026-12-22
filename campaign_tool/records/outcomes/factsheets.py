@@ -14,8 +14,8 @@ from pathlib import Path
 import re
 import sqlite3
 
+from ..ledger.exclusion import scope_excluded
 from ..ledger import store
-from ..ledger_catalog import scope_excluded
 from ..understanding.evidence import decode, is_hash, read_pinned, sha
 
 SCHEMA = "records-agency-factsheets-v1"

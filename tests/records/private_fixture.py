@@ -1,8 +1,8 @@
-"""Choose scratch space for fixtures that use the host's PrivateDir."""
+"""Choose scratch space for fixtures that use PrivateDir."""
 import os
 from pathlib import Path
 
-from campaign_tool.records.container_host import PrivateDir, Rejected
+from campaign_tool.records.intake.document_drop import PrivateDir, Rejected
 
 
 def private_fixture_parent() -> Path:

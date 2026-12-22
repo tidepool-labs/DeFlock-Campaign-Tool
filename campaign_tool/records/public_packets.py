@@ -435,8 +435,8 @@ def _file_sha256(path):
 def _check_original(project, sha256):
     """Admitted, preserved (current bytes still hash to sha256) and extracted, from a read-only live-ledger snapshot."""
     import sqlite3
+    from .ledger.exclusion import scope_excluded
     from .ledger import store
-    from .ledger_catalog import scope_excluded
     from .outcomes.received_items import ADMITTED_ROLES
     from .run_stages import LedgerBusy, snapshot_ro
     try:

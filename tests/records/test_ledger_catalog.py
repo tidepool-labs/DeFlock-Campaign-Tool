@@ -15,6 +15,7 @@ from contextlib import closing
 for root in json.loads(os.environ.get("RECORDS_TEST_DEPENDENCIES", "[]")):
     campaign_tool.records.__path__.append(str(Path(root) / "campaign_tool" / "records"))
 from campaign_tool.records import ledger_catalog as module
+from campaign_tool.records.ledger.exclusion import EXCLUDED_SCOPES
 from campaign_tool.records.ledger import store
 # Missing PR19 may skip integration; an installed module's import failure may not.
 if importlib.util.find_spec("campaign_tool.records.catalog_links") is None:
@@ -120,7 +121,7 @@ class CanonicalCatalogTests(unittest.TestCase):
     def test_out_of_scope_original_never_typed_or_shown_to_agency(self):
         # Originals are immutable, so each excluded scope label gets its own original.
         excluded = {label: hashlib.sha256(("synthetic " + label).encode()).hexdigest()
-                    for label in sorted(module.EXCLUDED_SCOPES)}
+                    for label in sorted(EXCLUDED_SCOPES)}
         with closing(sqlite3.connect(self.db)) as con, con:
             for index, (label, sha) in enumerate(excluded.items()):
                 con.execute("INSERT INTO originals VALUES(?,?,?,?,?,?,?,?,?,?)", (sha, 12, "text/plain", "2026-01-02T00:00:00+00:00", "record", label, None, "captured", "text", "{}"))

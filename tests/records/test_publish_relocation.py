@@ -1,13 +1,12 @@
 """Synthetic backup-to-relocated-runtime boundary; no live data or targets."""
 from contextlib import closing
 from dataclasses import replace
-from pathlib import Path
 import shutil
 import sqlite3
 import unittest
 from unittest.mock import patch
 
-from campaign_tool.records import publish, review_retirement
+from campaign_tool.records import publish
 from campaign_tool.records.recovery import backup as v1, backup_v2 as v2
 from campaign_tool.records.run import Root
 from tests import test_records_backup_v2 as recovery_fixtures
@@ -71,7 +70,7 @@ class RollbackRelocationTests(unittest.TestCase):
         shutil.copytree(publication.staging, isolated)
         # Retain a pending retirement and revoked approval in the restored clone.
         with closing(sqlite3.connect(clone.ledger)) as con, con:
-            review_retirement.start(con)
+            con.execute("INSERT OR REPLACE INTO ledger_meta(key,value) VALUES(?,?)", (publish.KEY, publish.PENDING))
             con.execute("UPDATE proposals SET owner_approval='none',approved_content_sha256=NULL")
         source_before = tree_bytes(publication.staging)
         target_before = tree_bytes(isolated)
