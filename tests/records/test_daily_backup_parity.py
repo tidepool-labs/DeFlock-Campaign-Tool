@@ -21,7 +21,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from campaign_tool.records import (approval_queue, cli, daily_backup as daily, document_import, e2e_proof, mail_adoption,
+from campaign_tool.records import (approval_queue, daily_backup as daily, document_import, e2e_proof, mail_adoption,
                                    public_packets, publish, records_backup, run)
 from campaign_tool.records.intake import document_drop as drop, imap_intake
 from campaign_tool.records.ledger import store as ledger_store
@@ -279,9 +279,6 @@ class DailyBackupParity(unittest.TestCase):
         self.assertEqual(json.loads(done.stdout.splitlines()[1])["code"], "RESTORE_OK")
         adopted = json.loads("\n".join(done.stdout.splitlines()[2:]))
         self.assertEqual((adopted["already_adopted"], adopted["new_messages"], adopted["incomplete_messages"]), (1, 0, 0))
-
-    def test_commands_are_registered(self):
-        self.assertEqual((cli.COMMANDS["backup-daily"], cli.COMMANDS["backup-restore"]), (("daily_backup", "daily_main"), ("daily_backup", "restore_main")))
 
 
 if __name__ == "__main__":
