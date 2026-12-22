@@ -837,8 +837,8 @@ class DocumentDropTests(unittest.TestCase):
     def test_nonempty_end_or_overrun_cursor_rejected_across_fresh_instances(self):
         self.add()
         manifest = self.manifest()
-        from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy, digest
-        key = "document-drop-progress-v1:" + digest(["local", str(self.input.absolute())])
+        from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy
+        key = "document-drop-progress-v1:" + drop.identity_digest(["local", str(self.input.absolute())])
         for bad in (manifest["documents"], manifest["documents"] + 1):
             with self.subTest(next=bad):
                 case_root = self.base / ("cursor-" + str(bad))
@@ -859,9 +859,9 @@ class DocumentDropTests(unittest.TestCase):
 
     def test_empty_matching_zero_cursor_remains_valid(self):
         manifest = self.manifest()
-        from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy, digest
+        from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy
         pipeline = unattended.UnattendedPipeline(str(self.root))
-        key = "document-drop-progress-v1:" + digest(["local", str(self.input.absolute())])
+        key = "document-drop-progress-v1:" + drop.identity_digest(["local", str(self.input.absolute())])
         with store.ledger(pipeline.root.ledger) as con:
             con.execute("INSERT INTO ledger_meta(key,value) VALUES(?,?)", (key, json.dumps({
                 "schema": "document-drop-progress-v1", "manifest_sha256": manifest["sha256"], "next": 0})))
@@ -876,9 +876,9 @@ class DocumentDropTests(unittest.TestCase):
     def test_invalid_cursor_never_clears_existing_hold(self):
         self.add()
         manifest = self.manifest()
-        from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy, digest
+        from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy
         pipeline = unattended.UnattendedPipeline(str(self.root))
-        key = "document-drop-progress-v1:" + digest(["local", str(self.input.absolute())])
+        key = "document-drop-progress-v1:" + drop.identity_digest(["local", str(self.input.absolute())])
         with store.ledger(pipeline.root.ledger) as con:
             con.execute("INSERT INTO ledger_meta(key,value) VALUES(?,?)", (key, json.dumps({
                 "schema": "document-drop-progress-v1", "manifest_sha256": manifest["sha256"], "next": manifest["documents"]})))

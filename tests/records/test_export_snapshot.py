@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from campaign_tool.records import unattended
-from campaign_tool.records.container_host import Rejected
+from campaign_tool.records.intake.document_drop import Rejected
 from tests.records.private_fixture import private_fixture_parent
-from tests.records.test_export_bridge import legacy_export, synthetic_message
+from tests.records.test_export_bridge import legacy_export
 
 
 class ExportSnapshotTests(unittest.TestCase):

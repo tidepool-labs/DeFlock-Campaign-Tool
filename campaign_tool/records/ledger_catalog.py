@@ -4,6 +4,7 @@ WP1 and PR19 are runtime dependencies, not copied implementations. No inference,
 review promotion, low-value closure, server, network, or publication is performed.
 """
 from __future__ import annotations
+from .ledger.exclusion import scope_excluded
 from .ledger import store
 from . import repository_preflight
 
@@ -35,16 +36,6 @@ TYPES = {"policy", "search-log", "detection-log", "audit", "sharing-list",
          "retention-setting", "training-roster", "contract", "invoice",
          "correspondence", "denial-or-extension", "transmittal", "other"}
 HASH = re.compile(r"[a-f0-9]{64}\Z")
-# WP1 writes "out_of_scope"; "excluded" is the legacy label. Both must exclude.
-EXCLUDED_SCOPES = frozenset({"excluded", "out_of_scope"})
-EXCLUDED_ROLE = "excluded_unrelated_personal"
-
-
-def scope_excluded(row):
-    """True when an original must never be shown or used as agency evidence."""
-    return row["role"] == EXCLUDED_ROLE or row["scope"] in EXCLUDED_SCOPES
-
-
 class CatalogError(ValueError):
     pass
 
@@ -225,7 +216,6 @@ def project(con, counts, *, overlays=None, since=None, run_id=None, link_validat
     _require(tally == counts.get("stages") and len(states) == counts.get("stage_slots_observed")
              and len(states) == counts.get("stage_slots_expected"), "stage_count_mismatch")
     agency_map = {row["id"]: row for row in agencies}
-    request_map = {row["id"]: row for row in requests}
     _require(all(row["agency_id"] in agency_map for row in requests), "dangling_request_agency")
     by_join, by_occurrence, by_prior = ({sha: [] for sha in hashes} for _ in range(3))
     registry_links = []

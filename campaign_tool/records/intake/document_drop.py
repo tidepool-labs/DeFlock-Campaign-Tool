@@ -10,14 +10,175 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 from urllib.parse import urlsplit
 import zipfile
 from . import folder
-from ..container_host import PrivateDir, Rejected, _fingerprint, require, digest, encoded, decoded
 
 CSV_LIMIT = 2 * 1024 * 1024
 RELEASE_FILE = "public-releases.json"
+MAX_REPLY = 256 * 1024
+MAX_BOARD = 64 * 1024 * 1024
+JOB = re.compile(r"[0-9a-f]{32}")
+
+
+class Rejected(Exception):
+    """Fixed-state rejection, never carrying private input text."""
+
+
+def require(condition):
+    if not condition:
+        raise Rejected()
+
+
+def encoded(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _pairs(items):
+    result = {}
+    for key, value in items:
+        require(key not in result)
+        result[key] = value
+    return result
+
+
+def decoded(raw, limit=MAX_REPLY):
+    require(len(raw) <= limit)
+    return json.loads(raw, object_pairs_hook=_pairs,
+                      parse_constant=lambda _: (_ for _ in ()).throw(Rejected()))
+
+
+def _absolute(path):
+    require(isinstance(path, str) and len(path) <= 4096 and path.startswith("/"))
+    parts = path.split("/")[1:]
+    require(parts and all(part not in ("", ".", "..") for part in parts)
+            and not any(ord(character) < 32 for character in path))
+    return parts
+
+
+def _fingerprint(value):
+    return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+
+
+class PrivateDir:
+    """No symlinks, trusted non-writable parents, pinned owner-only final directory."""
+    def __init__(self, path, *, private=True):
+        self.path = os.fspath(path)
+        parts = [] if self.path == "/" and not private else _absolute(self.path)
+        fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            value = os.fstat(fd)
+            for part in parts:
+                new = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                              dir_fd=fd)
+                os.close(fd)
+                fd = new
+                value = os.fstat(fd)
+                require(value.st_uid in (0, os.getuid()) and not value.st_mode & 0o022)
+            value = os.fstat(fd)
+            if private:
+                require(value.st_uid == os.getuid() and stat.S_IMODE(value.st_mode) == 0o700)
+            self.fd, self.private = fd, private
+            self.inode = (value.st_dev, value.st_ino)
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def check(self):
+        value = os.fstat(self.fd)
+        named = os.stat(self.path, follow_symlinks=False)
+        require(stat.S_ISDIR(named.st_mode) and (named.st_dev, named.st_ino) == self.inode
+                and value.st_uid in (0, os.getuid()) and not value.st_mode & 0o022)
+        if self.private:
+            require(value.st_uid == os.getuid() and stat.S_IMODE(value.st_mode) == 0o700)
+
+    def open_file(self, name, *, create=False):
+        self.check()
+        require("/" not in name and name not in ("", ".", ".."))
+        flags = os.O_RDWR if create else os.O_RDONLY
+        flags |= os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+        if create:
+            flags |= os.O_CREAT
+        fd = os.open(name, flags, 0o600, dir_fd=self.fd)
+        try:
+            value = os.fstat(fd)
+            require(stat.S_ISREG(value.st_mode) and value.st_uid == os.getuid()
+                    and value.st_nlink == 1 and stat.S_IMODE(value.st_mode) == 0o600)
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def read(self, name, limit=MAX_REPLY):
+        fd = self.open_file(name)
+        try:
+            before = os.fstat(fd)
+            require(before.st_size <= limit)
+            raw = os.read(fd, limit + 1)
+            require(len(raw) == before.st_size and _fingerprint(before) == _fingerprint(os.fstat(fd)))
+            return raw, _fingerprint(before)
+        finally:
+            os.close(fd)
+
+    def write(self, name, raw, *, fresh=False):
+        self.check()
+        require("/" not in name and name not in ("", ".", "..") and len(raw) <= MAX_BOARD)
+        temporary = ".atomic-" + os.urandom(16).hex()
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     0o600, dir_fd=self.fd)
+        try:
+            os.fchmod(fd, 0o600)
+            view = memoryview(raw)
+            while view:
+                written = os.write(fd, view)
+                require(written > 0)
+                view = view[written:]
+            os.fsync(fd)
+            if fresh:
+                os.link(temporary, name, src_dir_fd=self.fd, dst_dir_fd=self.fd, follow_symlinks=False)
+            else:
+                # Refuse non-owner, symlink, hardlinked or malformed replacement targets.
+                try:
+                    old = self.open_file(name)
+                except FileNotFoundError:
+                    os.link(temporary, name, src_dir_fd=self.fd, dst_dir_fd=self.fd, follow_symlinks=False)
+                else:
+                    os.close(old)
+                    os.replace(temporary, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+            os.fsync(self.fd)
+        finally:
+            os.close(fd)
+            try:
+                os.unlink(temporary, dir_fd=self.fd)
+            except FileNotFoundError:
+                pass  # os.replace already consumed this temporary name.
+
+    def child(self, name, *, fresh=False):
+        require(JOB.fullmatch(name) is not None)
+        if fresh:
+            self.check()
+            os.mkdir(name, 0o700, dir_fd=self.fd)
+            os.fsync(self.fd)
+        return PrivateDir(self.path + "/" + name)
+
+    def close(self):
+        os.close(self.fd)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+def identity_digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def _validate_public_release(value):
@@ -293,7 +454,6 @@ def verify_local_occurrence(row, output, subject):
 
 def _progress(database, account, path, manifest, safety):
     from ..ledger import store
-    from ..run_safety import digest as identity_digest
     key = "document-drop-progress-v1:" + identity_digest([account, str(Path(path).absolute())])
     with store.ledger(database, readonly=True) as con:
         row = con.execute("SELECT value FROM ledger_meta WHERE key=?", (key,)).fetchone()
@@ -328,12 +488,11 @@ def _save_progress(database, key, manifest, cursor):
 
 def ingest(pipeline, path, expected):
     from ..runner.canonical_documents import CanonicalDocumentsBackend
-    from ..run_safety import RunSafety, RunSafetyPolicy, digest as identity_digest, fixed_code
     require(pipeline.model is None and pipeline.challenge is None)
     manifest = snapshot(path, expected=expected, readonly=True)
     safety = getattr(pipeline, "safety", None)
     if safety is None:
-        safety = RunSafety(pipeline.root.ledger, RunSafetyPolicy())
+        safety = pipeline._document_safety()
     progress_key, cursor = _progress(pipeline.root.ledger, pipeline.account, path, manifest, safety)
     report = {"cursor_start": cursor, "cursor_next": cursor, "input_mode": "documents", "manifest_sha256": manifest["sha256"],
               "messages": 0, "documents": manifest["documents"], "preserved": [],
@@ -356,8 +515,8 @@ def ingest(pipeline, path, expected):
                 safety.finish()
                 report["cursor_next"] = next_cursor
                 report["replayed" if replay else "preserved"].append({"original_sha256": entry["sha256"]})
-            except Exception as error:
-                code = fixed_code(error)
+            except Exception:
+                code = "fetch_or_preserve_failed"
                 safety.finish("fault", code, (entry["sha256"],))
                 report["failures"].append({"identity_sha256": binding, "code": code, "kind": "fault"})
                 report["deferred"] = manifest["documents"] - position - 1

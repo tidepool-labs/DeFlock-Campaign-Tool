@@ -8,7 +8,7 @@ import stat
 import sqlite3
 
 from .. import extraction_ledger as extraction, extraction_validation
-from ..ledger_catalog import scope_excluded
+from ..ledger.exclusion import scope_excluded
 from ..ledger import store
 from . import pipeline as structured_adapter
 from .pipeline import canonical_joins, CanonicalJoins

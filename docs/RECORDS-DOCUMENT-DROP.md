@@ -21,7 +21,7 @@ Treat the preserved bytes as untrusted, including in a spreadsheet viewer.
 Generate the bounded hash manifest with:
 
 ~~~sh
-python3 -m campaign_tool.records.container_host document-manifest --documents /private/drop
+python3 -m campaign_tool.records document-manifest --documents /private/drop
 ~~~
 
 To attribute a release to another requester, put an optional `public-releases.json`

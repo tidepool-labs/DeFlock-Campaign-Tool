@@ -22,10 +22,13 @@ import stat
 import uuid
 
 from .ledger import store
-from . import review_retirement
 from .run import Root, root_lock
 
 VERSION = "records-publish-v2"
+# The hold on publication while cached automated review is retired. review_retirement sets and clears it.
+KEY = "review-authority-retirement-v1"
+PENDING = json.dumps({"schema": KEY, "state": "pending"}, sort_keys=True)
+COMPLETE = json.dumps({"schema": KEY, "state": "complete"}, sort_keys=True)
 DECISIONS_SQL = """
 CREATE TABLE IF NOT EXISTS owner_decisions(
  id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL REFERENCES proposals(id),
@@ -99,10 +102,23 @@ def _privacy_current(con, root, proposal):
     return subject
 
 
+class RetirementError(ValueError):
+    pass
+
+
+def pending(con):
+    row = con.execute("SELECT value FROM ledger_meta WHERE key=?", (KEY,)).fetchone()
+    if row is None:
+        return False
+    if row[0] not in (PENDING, COMPLETE):
+        raise RetirementError("review_authority_retirement_state_invalid")
+    return row[0] == PENDING
+
+
 def _retirement_clear(con):
     try:
-        require(not review_retirement.pending(con), "review_authority_retirement_pending")
-    except review_retirement.RetirementError:
+        require(not pending(con), "review_authority_retirement_pending")
+    except RetirementError:
         raise PublishError("review_authority_retirement_state_invalid") from None
 
 

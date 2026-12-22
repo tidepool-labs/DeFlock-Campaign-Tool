@@ -123,7 +123,7 @@ def internal_detail(error):
 
     The stage result's own sanitizer (``run_stages.internal_error``): the exception class and the
     innermost ``campaign_tool`` function only, never a message, argument, path or line. An
-    argument-less error (``container_host.Rejected()``) has no ``refusal_code``; this still names it.
+    argument-less error (``document_drop.Rejected()``) has no ``refusal_code``; this still names it.
     """
     from .run_stages import internal_error
 

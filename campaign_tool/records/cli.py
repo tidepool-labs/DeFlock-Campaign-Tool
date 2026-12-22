@@ -29,6 +29,7 @@ COMMANDS = {
     "scan-public": "public_scan",
     "run": ("run", "main"),
     "document-import": ("document_import", "main"),
+    "document-manifest": ("document_import", "manifest_main"),
     "status": ("run", "status_main"),
     "arrival": ("arrival", "main"),
     "adopt-mail": ("mail_adoption", "main"),
