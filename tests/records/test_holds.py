@@ -616,6 +616,27 @@ class ReleaseTests(unittest.TestCase):
         ne._hold(pipeline, digest(1), ne.WORKBOOK_REFUSED_CODE)  # ... and a policy refusal holds it again
         self.assertEqual(ne.held_outcome(pipeline, digest(1)), ne.WORKBOOK_HELD)
 
+    def test_a_reader_failure_is_released_only_by_its_exact_code(self):
+        # A large audit workbook the old reader failed on holds as CORRUPT_DOCUMENT at any count. After a reader
+        # change, release resolves that one alert; another corrupt code stays held, and a repeat failure holds again.
+        failed = "decoder_unavailable_or_failed"
+        project = self.root / "reader"
+        processing = make_project(project, [(1, True, failed, 1), (2, True, "invalid_or_bounded_parser_output", 1),
+                                            (3, True, failed + ",extraction_error", 1)], initialized=True)
+        (processing / "runs").mkdir()
+        (processing / "run.lock").touch()
+        (processing / "runs" / f"extract-{RUN}.json").write_text(json.dumps({
+            "schema": "records-extract-outcomes-v1", "run_id": RUN, "documents": []}))
+        doc = holds.release(project, failed, apply=True, limit=3, receipt=self.receipts,
+                            report=self.report, runtime_lock=self.lock, now=NOW)
+        self.assertEqual((doc["released"], doc["items"]), (1, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
+        pipeline = records_run.Pipeline.__new__(records_run.Pipeline)
+        pipeline.root = records_run.Root(processing)
+        self.assertIsNone(ne.held_outcome(pipeline, digest(1)))  # parsed again on the next run
+        self.assertEqual([ne.held_outcome(pipeline, digest(n)) for n in (2, 3)], [ne.CORRUPT, ne.CORRUPT])
+        ne._hold(pipeline, digest(1), failed)  # ... and a repeat failure holds it again
+        self.assertEqual(ne.held_outcome(pipeline, digest(1)), ne.CORRUPT)
+
     def test_workbook_size_recheck_selects_only_the_exact_hold(self):
         bound = "workbook_row_bound"
         project = self.root / "workbook-bound"
