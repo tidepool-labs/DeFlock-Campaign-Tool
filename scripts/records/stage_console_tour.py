@@ -2,6 +2,7 @@
 """Offline console tour for stages 10-14: for each stage, which supporting exhibit can a person reach by links?
 
 usage: stage_console_tour.py FIVE_DRIVER_OUT --out DIR [--expect-engine SHA]
+       stage_console_tour.py --dump DIR
 
 FIVE_DRIVER_OUT is the output directory of the five-driver rehearsal runner (one copied sandbox project per
 driver). For each of stages 10 to 14 the tour serves THAT stage's own project through the real console export and
@@ -21,6 +22,9 @@ and an unknown draft id must return the known draft-free rejection page. A missi
 Display aid only: loopback, read-only, nothing sent, no sign-in probe, no console or evaluator edit, no index write.
 It never fills a human finding and never says a stage is accepted. The receipt holds statuses, page names, source
 file digests and hashes of the searched tokens, never page text.
+
+--dump saves what the console answers on made-up data, one file per answer, to show that a change of the code changes
+nothing a person sees: dump both versions, each with its own copy of this script, then ``diff -r A/answers B/answers``.
 """
 import argparse
 import hashlib
@@ -34,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections import deque, namedtuple
 from pathlib import Path
 
@@ -364,6 +369,126 @@ def render(receipt):
     return "\n".join(out) + "\n"
 
 
+DUMP_NOW = 1794945600  # 2026-11-17 20:00 UTC: after the runs of the made-up project, with a date due in the week
+
+
+def _fix_inputs(base):
+    """The clock, the tokens and the temporary names of this process become fixed values, so no answer needs a mask.
+    Only for a process of its own, before the engine is imported: its modules keep the clock they find."""
+    import datetime
+    import itertools
+    import secrets
+    if "campaign_tool" in sys.modules:
+        raise Refused("DUMP_NEEDS_ITS_OWN_PROCESS")
+
+    class Clock(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromtimestamp(DUMP_NOW, tz)
+    gmtime = time.gmtime
+    datetime.datetime = Clock
+    time.time = lambda: float(DUMP_NOW)
+    time.gmtime = lambda seconds=None: gmtime(DUMP_NOW if seconds is None else seconds)
+    secrets.token_bytes = lambda size=32: b"\1" * size  # the module makes all its tokens from this
+    tempfile.tempdir, tempfile._name_sequence = base, ("%08d" % number for number in itertools.count())
+    os.environ["TZ"] = "America/Los_Angeles"
+    time.tzset()
+    os.umask(0o077)
+
+
+def _told(answer):
+    status, headers, page = answer
+    return "%d\n%s\n\n%s\n" % (status, "\n".join("%s: %s" % header for header in headers), page)
+
+
+def _answers(base):
+    """({(state of the copy, request): text}, [milliseconds and opens of each page]) of the console of test_console_routes."""
+    from unittest import mock
+    from campaign_tool import approval
+    from campaign_tool.records import (approval_queue, console_redactions, finding_review_apply, public_packets,
+                                       public_updates)
+    from tests.approval_signing import Signer
+    from tests.records import test_console_export_reads as reads, test_console_routes as routes
+
+    # Ids that are made from the full path of a folder: the same without the temporary folder, which has a new name each time.
+    for owner, name, size in ((approval_queue, "_project_id", 16), (public_packets, "project_id", 16),
+                              (public_updates, "project_id", 16), (finding_review_apply, "root_binding", 64)):
+        mock.patch.object(owner, name, lambda folder, size=size: hashlib.sha256(
+            os.path.relpath(os.path.realpath(folder), base).encode()).hexdigest()[:size]).start()
+    for tool in (routes.redactions.redact, console_redactions.tool()):
+        mock.patch.object(tool, "digest", lambda raw: hashlib.sha256(raw.replace(os.fsencode(base), b"")).hexdigest()).start()
+    # The test's throwaway key signs differently every time; what a signature is worth is not the console's to say.
+    mock.patch.object(Signer, "sign", lambda *_: routes.redactions.SIGNATURE).start()
+    mock.patch.object(approval, "verify", return_value="owner@example.invalid").start()
+    case, saved, measured, held = routes.Console(), {}, [], None
+    try:
+        case.setUp()  # makes the earlier copy that What changed compares with
+        case.pages = (*sorted({*case.targets().values(), *case.pages} - {*routes.GET_PATHS}),
+                      *(path for method, path, _ in routes.REFUSED if method == "GET"))
+        for state, run, change in (("healthy", reads.RUN2, case.fill), ("absent", reads.RUN3, reads.every(Path.unlink)),
+                                   ("invalid", reads.RUN4, reads.every(lambda path: path.write_text("{not json")))):
+            copy = case.root / "exports" / case.make_export(run, change)
+            if held is None:
+                held = case.held(copy)
+                case.up()
+            found, ask = {}, case.ask
+
+            def kept(method, target, fields=None):
+                answer = ask(method, target, fields)
+                found[target] = _told(answer)
+                return answer
+            with reads.Watch(case.tmp) as watch:
+                case.ask = kept
+                case.walk(watch)
+                case.ask, pages = ask, list(found)
+                for path, fields, older, _, _ in case.buttons():
+                    good = {"csrf_token": case.server.csrf_token, **fields}
+                    posts = {"good": good, "token": {**good, "csrf_token": "x" * 43}, **({"older": {**good, **older}} if older else {})}
+                    for kind, sent in posts.items():
+                        watch.page = "%s%s.%s" % (path, "?choice" if "choice" in fields else "", kind)
+                        answer = ask("POST", path, sent)
+                        text = _told(answer) + "--- saved\n" + (case.journal.read_text() if case.journal.exists() else "")
+                        address = dict(answer[1]).get("Location")
+                        if address:
+                            text += "--- then %s\n%s" % (address, _told(ask("GET", address)))
+                        found[watch.page] = text
+                        case.journal.unlink(missing_ok=True)
+                watch.page = None
+            looked = {(request, case.looked_for(name)) for (name, _), requests in watch.seen.items() for request in requests}
+            for request, name in sorted(pair for pair in looked if pair[1] is not None and pair[1] not in held):
+                found[request] += "--- looked for, in no copy: %s\n" % name
+            saved.update({(state, ("GET" if name in pages else "POST") + name): text for name, text in found.items()})
+            for target in pages if state == "healthy" else ():
+                spy, took = routes.OpenSpy(case.root), []
+                with mock.patch.object(os, "open", spy):
+                    for _ in range(3):
+                        start = time.perf_counter()
+                        ask("GET", target)
+                        took.append(time.perf_counter() - start)
+                measured.append("%6.1f ms %4d opens  %s" % (min(took) * 1000, spy.opened // 3, target))
+    finally:
+        case.doCleanups()
+        mock.patch.stopall()
+    return saved, measured
+
+
+def dump(out):
+    """answers/STATE/: every page, and per button a good post, one with a wrong token and one from an older page, each with
+    the line it saved and the page it leads to. A name that was looked for and that no copy holds stands below the answer.
+    measured.txt, beside them: milliseconds, and opens of files and folders. They differ from run to run."""
+    with tempfile.TemporaryDirectory(prefix="console-dump-") as base:
+        _fix_inputs(base)
+        saved, measured = _answers(Path(base).resolve())
+    out.mkdir(mode=0o700)
+    (out / "answers").mkdir()
+    for (state, name), text in saved.items():
+        (out / "answers" / state).mkdir(exist_ok=True)
+        _write_new(out / "answers" / state / name.replace("/", "_"), text)
+    _write_new(out / "measured.txt", "\n".join(measured) + "\n")
+    print(json.dumps({"dump": str(out), "answers": len(saved)}))
+    return 0
+
+
 def _git(*args):
     return subprocess.run(["git", "-C", str(REPO)] + list(args), capture_output=True, text=True).stdout.strip()
 
@@ -374,17 +499,27 @@ def _write_new(path, text):
         handle.write(text)
 
 
+def _new_dir(name):
+    out = Path(name).resolve()
+    if out == REPO or REPO in out.parents or out.exists():
+        raise Refused("OUTPUT_DIR_NOT_NEW_OR_INSIDE_CHECKOUT")
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Tour the sandbox console for stages 10-14 (review aid).")
-    parser.add_argument("five_driver_out")
-    parser.add_argument("--out", required=True)
+    parser.add_argument("five_driver_out", nargs="?")
+    parser.add_argument("--out")
     parser.add_argument("--expect-engine")
+    parser.add_argument("--dump", metavar="DIR", help="save every answer of a console on made-up data, and nothing else")
     args = parser.parse_args(argv)
+    if not args.dump and not (args.five_driver_out and args.out):
+        parser.error("FIVE_DRIVER_OUT and --out are required")
     servers = []
     try:
-        base, out = Path(args.five_driver_out).resolve(), Path(args.out).resolve()
-        if out == REPO or REPO in out.parents or out.exists():
-            raise Refused("OUTPUT_DIR_NOT_NEW_OR_INSIDE_CHECKOUT")
+        if args.dump:
+            return dump(_new_dir(args.dump))
+        base, out = Path(args.five_driver_out).resolve(), _new_dir(args.out)
         engine = _git("rev-parse", "HEAD")
         if args.expect_engine and engine != args.expect_engine:
             raise Refused("ENGINE_MISMATCH")
@@ -405,6 +540,8 @@ def main(argv=None):
         print("REFUSED " + str(exc), file=sys.stderr)
         return 2
     except (OSError, ValueError):
+        if args.dump:
+            raise  # a dump has no input that could be unreadable
         print("REFUSED INPUT_UNREADABLE", file=sys.stderr)
         return 2
     finally:
