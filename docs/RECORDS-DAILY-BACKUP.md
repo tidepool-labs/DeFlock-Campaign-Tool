@@ -2,8 +2,8 @@
 
 `records backup-daily` copies a whole records project beside its working writers and proves the copy. It stops nothing,
 waits for no lock and only reads the project. The unit `records-backup-check` runs it every day at 06:10, and the System health
-page shows the last run and its age. A run that Docker did not start or that systemd ended leaves no row in the log. The unit has set
-the time of `DIR-alerts/began` before that, and a row older than it is not called good. A host gets that with the steps under "Backup check" in
+page shows the last run and its age. A run that Docker did not start or that systemd ended leaves no row in the log. How the
+unit's last run ended stands in `DIR-alerts/last-run`, and no row is called good unless that says `success`. A host gets that with the steps under "Backup check" in
 [the runtime README](../deploy/records-runtime/README.md): import the newest old set, read `outside.txt`, take the first set by hand,
 then the timer. The go-live proof still reads the attended sets of [RECORDS-BACKUP-OPERATIONS.md](RECORDS-BACKUP-OPERATIONS.md).
 
@@ -21,7 +21,8 @@ Exit 0 means the code ends in `_OK`. Only codes and counts are printed, never a 
   hash, size and mode of each file, `gaps`, and `skipped` (what was left out, by which rule, and how many files).
 - `DIR-alerts/backup-digests.jsonl` (the LOG): one row per run. A set counts only with its row here. Rows of the import carry
   `"imported": true`; System health passes over them.
-- `DIR-alerts/began`: empty. Its time is the start of the unit's last run.
+- `DIR-alerts/last-run`: how the unit's last run ended: `began` while it runs, then systemd's word (`success`, `exit-code`, `timeout`,
+  `signal`). A run by hand past the unit does not change it.
 - `DIR-alerts/outside.txt`: the legacy folders that are left out on purpose, one name per line. Only folders: a file is copied
   even when its name stands there. Without this file nothing is left out as legacy.
 - Nothing deletes a set or an object. BYTES is the space that must stay free: twice the `MIN_FREE_BYTES` of the engine.

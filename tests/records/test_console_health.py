@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -421,12 +421,11 @@ class HealthPage(Panel):
                     sqlite_snapshots=3, skipped={"outside": 10, "lock": 2})
         return json.dumps({**(full if code in ("BACKUP_OK", "BACKUP_GAPS", "BACKUP_IMPORTED") else {}), "code": code, "at": at, **more})
 
-    def backup_log(self, *lines, end="\n", began="2026-11-10T11:00:00+00:00"):
-        """The folder with the log; ``began``: when the unit last began a run (by default before every row here), None for never."""
+    def backup_log(self, *lines, end="\n", run="success"):
+        """The folder with the log; ``run``: the unit's word for how its last run ended, None when it never wrote one."""
         path = Path(tempfile.mkdtemp(prefix="backup-alerts-", dir=self.tmp))
-        if began:
-            (path / "began").touch()
-            os.utime(path / "began", (datetime.fromisoformat(began).timestamp(),) * 2)
+        if run is not None:
+            (path / "last-run").write_text(run + "\n")
         if lines:
             (path / "backup-digests.jsonl").write_text("\n".join(lines) + end)
         return str(path)
@@ -492,44 +491,40 @@ class HealthPage(Panel):
                 for canary in ("canary", "d1" * 7, "backup-digests", str(self.tmp)):
                     self.assertNotIn(canary, html)
 
-    # Owner: a backup that failed outside its own job, so without a row in the log (reviews of #2673). Fails if the good row
-    # before it still counts, if a run with a row of its own is told twice, or if "not known" looks good. The time of ``began`` is
-    # on the disk, so a restart of the machine changes no case.
-    def test_a_backup_that_left_no_row_is_not_hidden_by_the_good_one_before(self):
-        good, by_hand = self.row(), self.row(at="2026-11-11T22:40:00+00:00")  # 1:00 PM and 2:40 PM; the page's clock is 4:00 PM
-        last = "The last result is from Nov 11 at 1:00 PM Pacific time (3 hours ago)."
-        lost = ("stop", "backup_no_result", "Stopped. The last backup failed and left no result. " + last)
-        going = ("unknown", "backup_open", "Could not be read. A backup has begun and has no result yet. " + last)
-        unsure = ("unknown", "backup_unconfirmed", "Could not be read. The last result is good, but we cannot tell whether a later "
-                  "backup failed. " + last)
-        whole = "The last backup is whole and was checked. It ended on Nov 11 at "
+    # Owner: a run of the unit that failed outside the job, so without a row in the log (reviews of #2673). Fails if a good row
+    # hides it, an older one or that of a backup by hand that ended later, or if "not known" looks good. The word is on the disk,
+    # so a restart of the machine changes no case.
+    def test_a_run_that_failed_without_a_row_is_not_hidden_by_a_good_one(self):
+        good, failed = self.row(), self.row("BACKUP_FAILED:disk_low")  # both of 1:00 PM; the page's clock is 4:00 PM
+        last = " The last result is from Nov 11 at 1:00 PM Pacific time (3 hours ago)."
+        lost = ("stop", "backup_run_failed", "Stopped. The daily backup failed the last time it ran." + last)
+        going = ("unknown", "backup_open", "Could not be read. A backup has begun and has no result yet." + last)
+        unsure = ("unknown", "backup_unconfirmed", "Could not be read. The last result is good, but we cannot tell whether a later backup "
+                  "failed." + last)
+        own = ("stop", "backup_failed", "Stopped. The last backup failed. It ended on Nov 11 at 1:00 PM")
         cases = (
-            ("began more than an hour ago", [good], "22:59:59", *lost),
-            ("the same after one with gaps", [self.row("BACKUP_GAPS", gaps=2)], "22:59:59", *lost),
-            ("goes on, or failed within the hour", [good], "23:00:00", *going),
-            ("a quick retry after a failed one", [self.row(at="2026-11-11T23:58:00+00:00")], "23:58:40", "unknown", "backup_open",
-             "Could not be read. A backup has begun and has no result yet. The last result is from Nov 11 at 3:58 PM"),
-            ("goes on after a failed one", [self.row("BACKUP_FAILED:disk_low")], "23:30:00", "stop", "backup_failed",
-             "Stopped. The last backup failed. It ended on Nov 11 at 1:00 PM"),
-            ("a row of its own", [good, by_hand], "22:30:00", "ok", "backup_ok", whole + "2:40 PM"),
-            ("a failed row of its own", [good, self.row("BACKUP_FAILED:disk_low", at="2026-11-11T22:10:01+00:00")], "22:10:00",
-             "stop", "backup_failed", "Stopped. The last backup failed. It ended on Nov 11 at 2:10 PM"),
-            ("never by the unit", [good], None, *unsure),
-            ("a time this user could not set", [good], "20:50:00", *unsure),
-            ("never by the unit, but the log is enough", [self.row("BACKUP_FAILED:disk_low")], None, "stop", "backup_failed",
-             "Stopped. The last backup failed. It ended on Nov 11 at 1:00 PM"))
+            ("Docker did not start, or the log was locked", good, "exit-code", *lost),
+            ("the time limit", good, "timeout", *lost),
+            ("goes on, or the machine went down in it", good, "began", *going),
+            ("goes on after a failed one", failed, "began", *own),
+            ("failed with a row of its own", failed, "exit-code", *own),
+            ("never by the unit", good, None, *unsure),
+            ("a word that could not be written", good, "", *unsure),
+            ("a word this user could not write", good, "success", *unsure),
+            ("never by the unit, but the log is enough", failed, None, *own))
         fine = [dict(check="notify", state="ok", reason_code="notify_ok", since=None)]
         real_access = os.access
-        for name, rows, began, state, reason, words in cases:
+        for name, row, run, state, reason, words in cases:
             with self.subTest(name), mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=fine)), \
                     mock.patch.object(os, "access", side_effect=lambda path, mode: (
-                        real_access(path, mode) and not (name == "a time this user could not set" and mode == os.W_OK))):
-                self.start_health(backups=self.backup_log(*rows, began=began and "2026-11-11T%s+00:00" % began))
+                        real_access(path, mode) and not (name == "a word this user could not write" and mode == os.W_OK))):
+                self.start_health(backups=self.backup_log(row, run=run))
                 html = self.get("/health")
                 shown = visible_text(html).split("Technical details")[0]
                 self.assertIn("Backups " + words, shown)
-                self.assertEqual(("Everything is working" in shown, "What is wrong" in shown), (state == "ok", state != "ok"))
-                self.assertIn("Backup: %s (%s)<br>%sCode: " % (state, reason, "Last row: " * ("The last result is from" in words)), html)
+                self.assertNotIn("Everything is working", shown)
+                self.assertIn("What is wrong", shown)
+                self.assertIn("Backup: %s (%s)<br>%sCode: " % (state, reason, "Last row: " * (last in words)), html)
                 self.assertEqual(banned_words(html), [])
 
     # Owner: the summary with other problems beside the backup (AGE-3184 #2304 review). Fails if a missing assessment hides

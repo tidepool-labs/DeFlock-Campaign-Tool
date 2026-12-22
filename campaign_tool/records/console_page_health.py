@@ -272,7 +272,7 @@ SAYS = {
     "backup_ok": "The last backup is whole and was checked.",
     "backup_none": "No daily backup has been made yet.",
     "backup_failed": "The last backup failed.",
-    "backup_no_result": "The last backup failed and left no result.",
+    "backup_run_failed": "The daily backup failed the last time it ran.",
     "backup_open": "A backup has begun and has no result yet.",
     "backup_unconfirmed": "The last result is good, but we cannot tell whether a later backup failed.",
     "backup_gaps": "The last backup has gaps: at least one file is missing or damaged.",
@@ -299,7 +299,7 @@ SAYS.update({
 # says everything is fine without a fresh, whole backup, also when this console was not told where to look.
 OFF = health.NOT_CONFIGURED
 BACKUP_MAX_AGE = timedelta(hours=36)
-BACKUP_LIMIT = timedelta(hours=1)  # no run lives that long: its unit ends it after 45 minutes
+BACKUP_RUNS = {"success": ("ok", "backup_ok"), "began": ("unknown", "backup_open"), None: ("unknown", "backup_unconfirmed")}
 BACKUP_CODES = re.compile(r"BACKUP_(?:OK|GAPS|FAILED(?::\w{1,64}){1,2})", re.ASCII)
 BACKUP_COUNTS = (("files", "Files"), ("gaps", "Gaps"), ("new_kinds", "New kinds of file"))
 UNREAD = dict(check="system_checks", state="unknown", reason_code="checks_unreadable")
@@ -438,18 +438,18 @@ def _with(check, extra):
 
 def _backup(directory, now):
     """(check, its age in words, details) from the last daily row in the log of `records backup-daily`. The age is counted
-    here, so a job that never ran is a problem too. Only a fresh BACKUP_OK is good, and only when no run began after it: one that
-    Docker did not start or that systemd ended has no row. Rows of the one-time import are passed over. A line that is no row
-    hides how a later run went, so an older row is never shown in its place."""
+    here, so a job that never ran is a problem too. Only a fresh BACKUP_OK is good, and only when the unit's last run ended well:
+    one that Docker did not start or that systemd ended has no row. Rows of the one-time import are passed over. A line that is no
+    row hides how a later run went, so an older row is never shown in its place."""
     def answer(state, reason, words=None, details=""):
         return dict(check="backup", state=state, reason_code=reason), words, details
 
     if directory is None:
         return answer("unknown", "backup_alerts_not_configured")
-    mark, log = os.path.join(directory, daily_backup.BEGAN), io.BytesIO()
+    word, log = Path(directory, daily_backup.LAST_RUN), io.BytesIO()
     try:
-        # The unit runs as this user. Where this user could not set the time either, a later run may have left no trace: None.
-        began = datetime.fromtimestamp(os.path.getmtime(mark), timezone.utc) if os.access(mark, os.W_OK) else None
+        # The unit runs as this user. Where this user could not write the word either, it may be that of an older run: None.
+        run = os.access(word, os.W_OK) and word.read_text().strip() or None
         daily_backup.digest(os.path.join(directory, daily_backup.DIGESTS), log)
         for line in reversed(log.getvalue().splitlines()):
             row = json.loads(line)
@@ -469,14 +469,13 @@ def _backup(directory, now):
             details.append("Digest: " + digest[:12])
     except (daily_backup.Unreadable, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
         return answer("stop", "backup_none") if str(error) == "missing" else answer("unknown", "backup_log_unreadable")
-    later, details = began and began > at, "; ".join(details)
-    lost = later and now - began > BACKUP_LIMIT
-    reason = ("backup_no_result" if lost else "backup_failed" if code.startswith("BACKUP_FAILED")
-              else "backup_gaps" if code == "BACKUP_GAPS" else "backup_stale" if now - at > BACKUP_MAX_AGE
-              else "backup_unconfirmed" if later is None else "backup_open" if later else "backup_ok")
-    if reason in ("backup_no_result", "backup_unconfirmed", "backup_open"):  # the row is not known to be that of the last run
-        return answer("stop" if lost else "unknown", reason, "The last result is from " + words, "Last row: " + details)
-    return answer("ok" if reason == "backup_ok" else "stop", reason, "It ended on " + words, details)
+    details = "; ".join(details)
+    bad = ("backup_failed" if code.startswith("BACKUP_FAILED") else "backup_gaps" if code == "BACKUP_GAPS"
+           else "backup_stale" if now - at > BACKUP_MAX_AGE else None)
+    state, reason = ("stop", bad) if bad else BACKUP_RUNS.get(run, ("stop", "backup_run_failed"))
+    if bad or run == "success":
+        return answer(state, reason, "It ended on " + words, details)
+    return answer(state, reason, "The last result is from " + words, "Last row: " + details)  # it may be that of another run
 
 
 def _plain_space(system, places):

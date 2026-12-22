@@ -15,11 +15,11 @@ import tempfile
 import time
 import unittest
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import daily_backup as daily, records_backup
+from campaign_tool.records import console_page_health, daily_backup as daily, records_backup
 from campaign_tool.records.recovery import backup_v2
 from tests.records.private_fixture import private_fixture_parent
 from tools import import_backup_v2
@@ -697,7 +697,7 @@ class DailyBackup(unittest.TestCase):
     # --- the rendered unit -----------------------------------------------------------------------------------------------
 
     def test_the_rendered_line_hands_over_both_decision_files_or_says_gaps(self):
-        """The unit's own line, with a stand-in for docker that keeps the arguments and runs the inner command in place."""
+        """The unit's own lines up to Health, with a stand-in for docker that keeps the arguments and runs the inner command in place."""
         from tests import test_records_runtime as runtime
 
         kit = runtime.RendererTests("setUp")
@@ -718,24 +718,34 @@ class DailyBackup(unittest.TestCase):
             "CONTAINER_PROJECT_DIR": str(self.project), "CONTAINER_PYTHON": sys.executable, "ANALYSIS_ROOT": str(analysis),
             "DECISIONS_DIR": str(decisions), "BACKUP_HOST_DIR": str(self.into), "MIN_FREE_BYTES": "67108864", "BACKUP_ROOTS": "/srv/r1:/c/r1"})
         unit = (self.base / "units/records-backup-check.service").read_text().replace("\\\n", " ")
-        line = next(line for line in unit.splitlines() if line.startswith("ExecStart=")).removeprefix("ExecStart=")
-        first = next(line for line in unit.splitlines() if line.startswith("ExecStartPre=")).removeprefix("ExecStartPre=-")
-        self.assertNotRegex(first + line.replace("$$", ""), "[$%]")  # systemd would put something else in their place
+        lines = [next(line for line in unit.splitlines() if line.startswith(key)).removeprefix(key)
+                 for key in ("ExecStartPre=-", "ExecStart=", "ExecStopPost=-")]
+        self.assertNotRegex("".join(lines).replace("$$", ""), "[$%]")  # systemd would put something else in their place
 
         def state():
             return {str(p): (i.st_mode, i.st_size, i.st_mtime_ns, i.st_ctime_ns, p.is_file() and sha(p.read_bytes()))
                     for top in (self.project, analysis, decisions, self.base / "units") for p in [top, *top.rglob("*")] for i in [p.lstat()]}
 
+        def start():
+            """One run in the order of systemd, which gives its word for the end to the last line."""
+            before, line, after = ([word.replace("$$", "$") for word in shlex.split(line)] for line in lines)
+            subprocess.run(before, check=True, timeout=120)
+            self.assertEqual((self.log.parent / daily.LAST_RUN).read_text(), "began\n")
+            done = subprocess.run(line, cwd="/", capture_output=True, text=True, timeout=120)
+            subprocess.run(after, check=True, timeout=120, env={**os.environ, "SERVICE_RESULT": "exit-code" if done.returncode else "success"})
+            return done
+
+        def health():
+            return console_page_health._backup(str(self.log.parent), datetime.now(timezone.utc))[0]["reason_code"]
+
         def run(harm=""):
             (self.base / "harm").write_text(harm)
             before = state()
-            subprocess.run(shlex.split(first), check=True, timeout=120)
-            done = subprocess.run([word.replace("$$", "$") for word in shlex.split(line)], cwd="/", capture_output=True, text=True, timeout=120)
+            done = start()
             self.assertEqual(state(), before)
             row = json.loads(done.stdout)
             self.assertEqual(done.returncode, int(row["code"] != "BACKUP_OK"))
-            ends = [datetime.fromisoformat(row["at"]).timestamp() for row in self.rows()]  # Health: a run has its row after its start
-            self.assertTrue((ends[-2:-1] or [0])[0] < (self.log.parent / daily.BEGAN).stat().st_mtime < ends[-1])
+            self.assertEqual(health(), row["code"].lower())
             self.body = json.loads((self.into / "sets" / row["set"]).read_bytes())
             self.assertIn(str(self.original.relative_to(self.project)), self.body["files"])
             return row["code"], {Path(key).name: code for key, code in self.body["gaps"].items()}
@@ -764,6 +774,18 @@ class DailyBackup(unittest.TestCase):
             self.assertEqual(run(), ("BACKUP_GAPS", {gone.name: "missing"}))
             self.assertEqual(arrived(kept)[0], sha(kept.read_bytes()))
             away.rename(gone)
+        # A backup by hand, past the unit, has the log and ends well after the unit's run failed without a row (third RETURN of #2673).
+        self.assertEqual(run(), ("BACKUP_OK", {}))
+        for name in ("the log is locked", "docker does not start"):
+            rows = self.rows()
+            with self.subTest(name), open(self.log, "ab") as by_hand:
+                fcntl.flock(by_hand, fcntl.LOCK_EX)
+                if name == "docker does not start":
+                    docker.unlink()
+                self.assertNotEqual(start().returncode, 0)
+                self.assertEqual(self.rows(), rows)
+                by_hand.write(json.dumps({**rows[0], "at": datetime.now(timezone.utc).isoformat()}).encode() + b"\n")
+            self.assertEqual((self.rows()[-1]["code"], health()), ("BACKUP_OK", "backup_run_failed"), name)
 
     # --- nothing private is printed --------------------------------------------------------------------------------------
 

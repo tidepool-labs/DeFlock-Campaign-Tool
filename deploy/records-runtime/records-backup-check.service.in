@@ -4,9 +4,10 @@ Description=Daily verified backup of the records project
 [Service]
 Type=oneshot
 UMask=0077
-# Before anything can fail, the start becomes the time of a file beside the log. When it is later than the last row, a run left
-# none, and Health sees that also after a restart of the machine. "-": a time that cannot be set costs no backup.
-ExecStartPre=-/usr/bin/touch @BACKUP_HOST_DIR@-alerts/began
+# How the last run ended, for Health: "began", then systemd's own word (success, exit-code, timeout, signal). It is there also when
+# Docker did not start or systemd ended the run, and after a restart of the machine. "-": a word that cannot be written costs no backup.
+ExecStartPre=-/bin/sh -c 'echo began > @BACKUP_HOST_DIR@-alerts/last-run'
+ExecStopPost=-/bin/sh -c 'echo "$$SERVICE_RESULT" > @BACKUP_HOST_DIR@-alerts/last-run'
 # Takes and checks one set beside the running engine (docs/RECORDS-DAILY-BACKUP.md). It stops nothing, takes no run lock and
 # no writer lease, has no network, and can write only into the two backup folders. Only BACKUP_OK exits 0.
 # The container's user cannot read the two decision files (0600, the host user's own). This side reads them and hands them over

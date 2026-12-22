@@ -790,8 +790,8 @@ With `BACKUP_DIR` these values are required, and one that is missing or does not
 runs, the next 06:10 would otherwise copy the whole legacy tree.
 
 1. Both folders, `BACKUP_HOST_DIR` and `BACKUP_HOST_DIR-alerts`, exist, belong to `CONTAINER_USER` and are closed to others (0700). One
-   exception: the user of these units (USER) reads the log in the second one (codes and counts only) and sets the time of the file
-   `began` there. The owner of the folder gives both with one ACL, before step 2:
+   exception: the user of these units (USER) reads the log in the second one (codes and counts only) and writes the file `last-run`
+   there. The owner of the folder gives both with one ACL, before step 2:
    `setfacl -m u:USER:rwx,d:u:USER:rw BACKUP_HOST_DIR-alerts`. Without the `d:` part USER cannot read the log that the job makes; a log
    that is already there needs a `setfacl -m u:USER:r` of its own.
    A console does not start without that folder, and says "Could not be read" when it cannot open the log.
@@ -806,9 +806,9 @@ runs, the next 06:10 would otherwise copy the whole legacy tree.
    For `BACKUP_GAPS` the paths are in the private list of the set.
 6. Then the timer: `systemctl --user enable --now records-backup-check.timer`. System health shows the last run and its age, and is red
    when it failed, has gaps or is older than 36 hours. A run that failed before or outside the Python job (Docker did not start, the
-   time limit, a kill) leaves no row. So the unit first sets the time of `began`: while that is later than the last row, Health says
-   that a backup has no result yet, and after an hour that it failed. The console must run as the user of this unit; where it could
-   not set that time itself, or the file is missing, it does not call a good row good.
+   time limit, a kill) leaves no row. So the unit writes into `last-run` that it began, and then how it ended, in systemd's word. A
+   good row counts as good only when that word is `success`. A run by hand past this unit does not change it. The console must run
+   as the user of this unit; where it could not write that file itself, or the file is missing, Health says that it cannot tell.
 
 ## Hosted console units (DFCON17-15, opt-in)
 

@@ -3,9 +3,9 @@
 ``backup-daily`` stops nothing. Files named by the hash of their content are stored once, in DIR/objects. All other files
 are copied, then looked at again until two looks are equal: then the copies belong to one moment, what a power cut would
 have left. SQLite opens the copies only. DIR/sets/set-<utc>.json is the private list of one set, DIR-alerts/ holds the
-digest log (one row of codes and counts per run), outside.txt, the legacy folders left out on purpose, and began, which the
-unit touches before each run. Every file is in the set, or is named in the list by the rule that left it out, or is a gap.
-No code here deletes a set, writes into the project, or prints a path.
+digest log (one row of codes and counts per run), outside.txt, the legacy folders left out on purpose, and last-run, where
+the unit writes how its last run ended. Every file is in the set, or is named in the list by the rule that left it out, or
+is a gap. No code here deletes a set, writes into the project, or prints a path.
 """
 import argparse
 import errno
@@ -23,7 +23,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA, DIGESTS, OUTSIDE, BEGAN = "records-backup-v3", "backup-digests.jsonl", "outside.txt", "began"
+SCHEMA, DIGESTS, OUTSIDE, LAST_RUN = "records-backup-v3", "backup-digests.jsonl", "outside.txt", "last-run"
 WAIT, PAUSE = 1800, 1  # seconds: the longest wait for a quiet moment, and the time between two looks
 FRESH = 10**9  # ns: a change time younger than this may still hide a later write (file systems with whole-second times)
 LEDGER, INTAKE, PORTAL = ("processing-v1/ledger.sqlite", "processing-v1/intake/intake.sqlite",
