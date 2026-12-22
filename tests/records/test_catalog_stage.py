@@ -224,7 +224,7 @@ class CatalogStageTests(unittest.TestCase):
 
     def test_out_of_scope_original_rejected_as_subject_and_support(self):
         # Originals are immutable, so each excluded scope label gets its own original.
-        for label in sorted(module.catalog.EXCLUDED_SCOPES):
+        for label in sorted(store.EXCLUDED_SCOPES):
             with self.subTest(scope=label):
                 content = ("Synthetic out of scope " + label).encode()
                 subject = sha(content)

@@ -14,7 +14,7 @@ REFUSAL = "evidence_source_scope_excluded"
 MARKER = "synthetic-private-marker"
 # (declared scope, declared role) pairs that scope_excluded() must treat as excluded.
 EXCLUDED_KINDS = (("excluded", "record"), ("out_of_scope", "record"),
-                  ("in_scope", module.EXCLUDED_ROLE))
+                  ("in_scope", store.EXCLUDED_ROLE))
 
 
 class EvidenceScopeTests(base.CanonicalCatalogTests):

@@ -1,34 +1,11 @@
 """Fixed-code, durable unattended-run budgets. No exception narratives are evidence."""
-import hashlib
 import json
 import time
 from dataclasses import dataclass
 
+from .intake.document_drop import INTAKE_CODES, MAIL_CODES
 from .ledger import store
 
-EXPECTED_HELDS = frozenset({"decoder_needed", "unsupported_rfc822_part", "ambiguous_inline_body_part", "ambiguous_inline_text_part"})
-MAIL_CODES = frozenset({
-    "invalid_mime_content_type",
-    "invalid_related_container",
-    "ambiguous_related_content_id",
-    "invalid_related_content_id",
-    "invalid_related_start",
-    "missing_related_root",
-    "related_root_type_mismatch",
-    "invalid_multipart_disposition",
-    "unsupported_attached_multipart_part",
-    "invalid_mime_container",
-    "invalid_leaf_disposition",
-    "empty_message", "message_size_limit", "invalid_identity_numbers", "export_identity_conflict",
-    "part_payload_mismatch", "export_scope_mismatch", "attachment_occurrence_missing", "receipt_changed",
-    "mime_part_limit", "mime_payload_size_limit", "invalid_eml", "receipt_size_limit",
-    "receipt_total_size_limit", "attachment_count_limit", "invalid_receipt_file", "incomplete_receipt",
-    "invalid_receipt_bytes", "invalid_eml_bytes", "existing_blob_invalid", "new_blob_cleanup_failed",
-    "mail_delta_io_or_ledger_error", "missing_output", "unsafe_output_path", "output_not_owner_only",
-    "unsafe_output_type", "invalid_source_path", "source_path_escape", "source_is_output",
-    "invalid_sha256", "invalid_account", "invalid_folder", "invalid_uidvalidity", "invalid_uid",
-}) | EXPECTED_HELDS
-INTAKE_CODES = frozenset({"imap_fetch_failed", "imap_fetch_empty", "message_size_limit"})
 EXTRACTION_FAULTS = frozenset({"extraction_timeout", "decoder_unavailable_or_failed", "invalid_or_bounded_parser_output"})
 LOCAL_CODES = frozenset({
     "fetch_or_preserve_failed", "stage_failed", "privacy_redaction_fault", "invalid_stage_result",
@@ -41,18 +18,6 @@ LOCAL_CODES = frozenset({
 })
 ALL_CODES = MAIL_CODES | INTAKE_CODES | EXTRACTION_FAULTS | LOCAL_CODES
 STATE_KEY = "unattended-safety-v1"
-
-
-def fixed_code(error):
-    from .intake import imap_intake, mail_delta
-    allowed = MAIL_CODES if type(error) is mail_delta.Rejected else INTAKE_CODES if type(error) is imap_intake.IntakeError else ()
-    if len(error.args) == 1 and type(error.args[0]) is str and error.args[0] in allowed:
-        return error.args[0]
-    return "fetch_or_preserve_failed"
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def valid_sha(value):

@@ -5,7 +5,7 @@ import shutil
 import sqlite3
 import unittest
 
-from campaign_tool.records import publish, review_retirement
+from campaign_tool.records import publish
 from campaign_tool.records.ledger import store
 from campaign_tool.records.ledger.migrations import original_resolution_v001
 from campaign_tool.records.recovery import backup as v1, backup_v2 as v2
@@ -39,11 +39,12 @@ class PublicationBackupCompatibilityTests(unittest.TestCase):
             old_schema = synthetic.schema_hash(con)
             con.executescript(original_resolution_v001.SQL)
             current_schema = synthetic.schema_hash(con)
-            review_retirement.start(con)
+            con.execute("INSERT OR REPLACE INTO ledger_meta(key,value) VALUES(?,?)", (publish.KEY, publish.PENDING))
+            con.commit()
             before = con.execute("SELECT value FROM ledger_meta WHERE key=?",
-                                 (review_retirement.KEY,)).fetchone()
-            self.assertEqual(before, (review_retirement.PENDING,))
-            self.assertTrue(review_retirement.pending(con))
+                                 (publish.KEY,)).fetchone()
+            self.assertEqual(before, (publish.PENDING,))
+            self.assertTrue(publish.pending(con))
             expected_triggers = con.execute(
                 "SELECT name,sql FROM sqlite_master WHERE type='trigger' ORDER BY name").fetchall()
         tables = ("originals", "receipts", "ledger_meta", "backup_refs",
@@ -74,8 +75,8 @@ class PublicationBackupCompatibilityTests(unittest.TestCase):
         with closing(sqlite3.connect(clone)) as con:
             self.assertEqual(synthetic.schema_hash(con), current_schema)
             self.assertEqual(con.execute("SELECT value FROM ledger_meta WHERE key=?",
-                                        (review_retirement.KEY,)).fetchone(), before)
-            self.assertTrue(review_retirement.pending(con))
+                                        (publish.KEY,)).fetchone(), before)
+            self.assertTrue(publish.pending(con))
             self.assertEqual(con.execute(
                 "SELECT name,sql FROM sqlite_master WHERE type='trigger' ORDER BY name").fetchall(),
                 expected_triggers)

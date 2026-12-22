@@ -6,8 +6,9 @@ import sqlite3
 import tempfile
 import unittest
 from unittest import mock
-from campaign_tool.records import container_host, holds, native_extract as ne, run_orchestrator
+from campaign_tool.records import holds, native_extract as ne, run_orchestrator
 from campaign_tool.records.extraction_ledger import ExtractionBindingError
+from campaign_tool.records.intake import document_drop
 from campaign_tool.records.intake.mail_wire import MailWireError
 from campaign_tool.records.run import Pipeline
 from tests.records.test_native_extract import SCHEMA, ExtractStageCase
@@ -133,15 +134,15 @@ class ExtractOneBranchTests(unittest.TestCase):
                           {'type': 'KeyError', 'where': 'campaign_tool.records.native_extract.extract_one'})
 
     def test_argument_less_error_is_named_by_type_and_innermost_function(self):
-        # BACKLOG-EXTRACT-1: container_host.Rejected() (PrivateDir's ancestor check) has no code string.
+        # BACKLOG-EXTRACT-1: document_drop.Rejected() (PrivateDir's ancestor check) has no code string.
         class RejectingPipeline(FakePipeline):
             def stage_extract(self, subject, stage):
-                container_host.require(False)
+                document_drop.require(False)
         pipeline = RejectingPipeline()
         outcome, _, _, _, detail = self.run_one(pipeline)
         self.assertEqual(outcome, ne.ERROR)
         self.assertDetail(detail, 'unlisted', None, 'exception',
-                          {'type': 'Rejected', 'where': 'campaign_tool.records.container_host.require'})
+                          {'type': 'Rejected', 'where': 'campaign_tool.records.intake.document_drop.require'})
         self.assertEqual(pipeline.alerts, [f'extract:{SUBJECT}:extraction_stage_error'], 'alert key unchanged')
 
     def test_refusals_carry_no_internal(self):
@@ -261,7 +262,7 @@ class ClassifyFormDiagnosticsTests(unittest.TestCase):
                 self.assertEqual(pipeline.alerts, [f'extract:{SUBJECT}:extraction_stage_error'])
                 self.assertEqual(ne.classify_form(self.FormPipeline(error), SUBJECT, missing=[]), (None, ne.ERROR))
 
-    def test_private_dir_ancestor_refusal_is_named_rejected_in_container_host(self):
+    def test_private_dir_ancestor_refusal_is_named_rejected_in_document_drop(self):
         # BACKLOG-EXTRACT-1 live cause (t_a85b61fe): PrivateDir refuses a writable parent (here 0770,
         # and any world-writable temp root above it) with an argument-less Rejected().
         with tempfile.TemporaryDirectory() as tmp:
@@ -274,12 +275,12 @@ class ClassifyFormDiagnosticsTests(unittest.TestCase):
                     return {'storage_path': '/x'}
 
                 def _form(self, subject, original):
-                    container_host.PrivateDir(parent / 'receipts')
+                    document_drop.PrivateDir(parent / 'receipts')
 
             diagnostics = {}
             self.assertEqual(ne.classify_form(DropPipeline(), SUBJECT, missing=[], diagnostics=diagnostics), (None, ne.ERROR))
         self.assertEqual(diagnostics, {'refusal_code': 'unlisted', 'accept_status': None, 'refusal_source': 'form_resolution',
-                                       'internal': {'type': 'Rejected', 'where': 'campaign_tool.records.container_host.require'}})
+                                       'internal': {'type': 'Rejected', 'where': 'campaign_tool.records.intake.document_drop.require'}})
         self.assertNotIn(tmp, json.dumps(diagnostics))
 
 class AdditionalContractTests(unittest.TestCase):

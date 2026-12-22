@@ -25,6 +25,9 @@ SOURCE_TABLES = ("docs", "occurrences", "units", "preservations", "extraction_at
                  "edges", "edge_history", "document_history", "events", "runs",
                  "scope_exclusions", "seen", "meta")
 SCHEMA_HASH = hashlib.sha256(v001.SQL.encode()).hexdigest()
+# WP1 writes "out_of_scope"; "excluded" is the legacy label. Both must exclude.
+EXCLUDED_SCOPES = frozenset({"excluded", "out_of_scope"})
+EXCLUDED_ROLE = "excluded_unrelated_personal"
 
 
 def now():
@@ -256,6 +259,11 @@ def _seed_original(con, row, import_id, rowid, excluded):
     con.executemany("INSERT INTO stage_state(original_sha256,stage,status,receipt_sha256,owner,updated_at,run_id,reason) VALUES(?,?,?,?,?,?,?,?)",
                     [(sha, stage, "pending", None, "receipt_reconciliation", stamp,
                       import_id, "legacy declaration retained; stage evidence not promoted") for stage in STAGES])
+
+
+def scope_excluded(row):
+    """True when an original must never be shown or used as agency evidence."""
+    return row["role"] == EXCLUDED_ROLE or row["scope"] in EXCLUDED_SCOPES
 
 
 def import_legacy(snapshot, destination, *, batch_size=1000, max_batches=None):

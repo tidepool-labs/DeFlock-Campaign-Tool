@@ -8,7 +8,6 @@ import stat
 import sqlite3
 
 from .. import extraction_ledger as extraction, extraction_validation
-from ..ledger_catalog import scope_excluded
 from ..ledger import store
 from . import pipeline as structured_adapter
 from .pipeline import canonical_joins, CanonicalJoins
@@ -151,7 +150,7 @@ def resolve_sources(*, database, original_root, derived_root, subject_sha256,
 
             for subject in identities:
                 original = store.effective_original(con, subject)
-                require(original is not None and not scope_excluded(original),
+                require(original is not None and not store.scope_excluded(original),
                         "original_missing_or_excluded")
                 raw = read(original["storage_path"], original_root)
                 require(sha(raw) == subject and len(raw) == original["bytes"], "original_bytes_changed")

@@ -15,7 +15,6 @@ import re
 import sqlite3
 
 from ..ledger import store
-from ..ledger_catalog import scope_excluded
 from ..understanding.evidence import decode, is_hash, read_pinned, sha
 
 SCHEMA = "records-agency-factsheets-v1"
@@ -122,7 +121,7 @@ def collect(db, processing, run_id):
             continue
         if original is None:
             raise ValueError("factsheet_original_missing")
-        if scope_excluded(original) or original["role"] not in {"agency_original", "container_child", "original"}:
+        if store.scope_excluded(original) or original["role"] not in {"agency_original", "container_child", "original"}:
             continue
         if len(agency_ids) != 1:
             for agency in agency_ids:

@@ -30,7 +30,7 @@ from .. import extraction_ledger, publish, run
 from ..intake import folder, imap_intake
 from ..ledger.migrations import (occurrence_projection_v001, original_resolution_v001, stages_authority_v001,
                                  stages_v001, unit_projection_guards_v001, unit_projection_v001, v001)
-from ..portal import collections as portal_collections, store as portal_store
+from ..portal import store as portal_store
 
 HEX = re.compile(r"[0-9a-f]{64}")
 LEDGER, INTAKE, PORTAL = ("processing-v1/ledger.sqlite", "processing-v1/intake/intake.sqlite",
@@ -78,6 +78,28 @@ EXTRA_ROOTS = ("deflock-private-artifacts/records-project-retained-v1/cas",
 DERIVED_SQL = ("SELECT 'derived_resume', json_extract(a.value, '$.path'), NULL "
                "FROM extraction_adapter_imports, json_each(extraction_adapter_imports.manifest_json, '$.artifacts') a",
                "SELECT 'derived_resume', derived_path, NULL FROM units WHERE derived_path IS NOT NULL")
+EXPORT_INVENTORY_SQL = """
+CREATE TABLE IF NOT EXISTS export_inventory_meta(version INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS export_events(
+ id TEXT PRIMARY KEY, identity_json TEXT UNIQUE NOT NULL, receipt_sha256 TEXT NOT NULL,
+ eml_sha256 TEXT NOT NULL, attachments_json TEXT NOT NULL, scope_sha256 TEXT NOT NULL,
+ discovery TEXT NOT NULL DEFAULT 'pending');
+CREATE TABLE IF NOT EXISTS export_body_links(
+ event TEXT REFERENCES export_events(id), part TEXT, ordinal INTEGER,
+ url_private TEXT NOT NULL, kind TEXT NOT NULL, target TEXT, reason TEXT,
+ PRIMARY KEY(event,part,ordinal));
+CREATE TABLE IF NOT EXISTS export_collections(
+ id TEXT PRIMARY KEY, url_private TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
+ cursor_private TEXT NOT NULL, expected_total INTEGER, reason TEXT, scope_sha256 TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS export_collection_pages(
+ collection TEXT REFERENCES export_collections(id), cursor_private TEXT,
+ source_sha256 TEXT NOT NULL, parser_sha256 TEXT NOT NULL, manifest_json TEXT NOT NULL,
+ PRIMARY KEY(collection,cursor_private));
+CREATE TABLE IF NOT EXISTS export_collection_members(
+ collection TEXT REFERENCES export_collections(id), member TEXT, kind TEXT NOT NULL,
+ url_private TEXT NOT NULL, target TEXT NOT NULL,
+ PRIMARY KEY(collection,member));
+"""
 # Reviewed schemas, rebuilt from the migration modules (never from the database being backed up): per store an ordered
 # (group, required, scripts) list. A group is every object its scripts add to a private in-memory reference; a database
 # is supported only when it holds each required group exactly, any optional group exactly or not at all, and nothing else.
@@ -93,7 +115,7 @@ SCHEMAS = {LEDGER: (("base", True, (v001.SQL,)), ("stages", True, (stages_v001.S
                     ("proposal_revisions", False, (";\n".join(run.REVISIONS_SQL) + ";",))),
            INTAKE: (("intake", True, (folder.SCHEMA,)),),
            PORTAL: (("portal_queue", True, (portal_store.SCHEMA,)),
-                    ("export_inventory", False, (portal_collections.SCHEMA,)))}
+                    ("export_inventory", False, (EXPORT_INVENTORY_SQL,)))}
 
 
 class ProfileIncomplete(Exception):

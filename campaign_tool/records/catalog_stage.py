@@ -153,7 +153,7 @@ class CatalogAdapter:
                 type(row["text_sha256"]) is str and catalog.HASH.fullmatch(row["text_sha256"]),
                 "support_unit_unverified")
         source = store.effective_original(con, proof["source_sha256"])
-        require(source is not None and not catalog.scope_excluded(source), "support_original_missing")
+        require(source is not None and not store.scope_excluded(source), "support_original_missing")
         raw = self._read(row["derived_path"], MAX_UNIT_BYTES)
         require(_sha(raw) == proof["artifact_sha256"], "support_artifact_hash_mismatch")
         try:
@@ -189,7 +189,7 @@ class CatalogAdapter:
         require(type(supports) is list and 1 <= len(supports) <= MAX_SUPPORTS, "actual_evidence_required")
         with self.store.ledger(self.database, readonly=True) as con:
             original = store.effective_original(con, subject)
-            require(original is not None and not catalog.scope_excluded(original),
+            require(original is not None and not store.scope_excluded(original),
                     "canonical_original_unavailable")
             referenced = {subject}
             for proof in supports:

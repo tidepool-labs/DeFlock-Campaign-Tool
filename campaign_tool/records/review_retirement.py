@@ -4,31 +4,15 @@ Callers hold the existing root lock. Only protected issuer/authority metadata
 selects work; no record text, schema migration or new validation grant is needed.
 Current done review states form the retry queue, retaining immutable history.
 """
-import json
+from .publish import COMPLETE, KEY, PENDING, pending
 
-KEY = "review-authority-retirement-v1"
 LIMIT = 400
-PENDING = json.dumps({"schema": KEY, "state": "pending"}, sort_keys=True)
-COMPLETE = json.dumps({"schema": KEY, "state": "complete"}, sort_keys=True)
 ELIGIBLE = (
     "FROM stage_state s LEFT JOIN receipts r ON r.sha256=s.receipt_sha256 "
     "LEFT JOIN stage_validation_authority v ON v.receipt_sha256=s.receipt_sha256 "
     "WHERE s.stage='review' AND s.status='done' "
     "AND (r.reviewer_id LIKE 'challenge:%' OR v.test_only=1)"
 )
-
-
-class RetirementError(ValueError):
-    pass
-
-
-def pending(con):
-    row = con.execute("SELECT value FROM ledger_meta WHERE key=?", (KEY,)).fetchone()
-    if row is None:
-        return False
-    if row[0] not in (PENDING, COMPLETE):
-        raise RetirementError("review_authority_retirement_state_invalid")
-    return row[0] == PENDING
 
 
 def _write(con, value):

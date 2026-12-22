@@ -30,7 +30,7 @@ code is 0 on success and 2 on refusal.
 | --- | --- |
 | `campaign_tool/records/correspondence.py` `snapshot(path)` | The existing correspondence projection reader. It takes one read transaction over `agencies`, `requests`, `originals`, `occurrences`, `mail_messages`, `joins`, `portal_items` and `ledger_meta`, and enforces the row bound. |
 | `campaign_tool/records/ledger/store.py` `ledger(path, readonly=True)` | Called by the reader: `mode=ro`, `PRAGMA query_only=ON`, owner-only path checks, migration identity check. This module never imports a writable constructor (`initialize`, `import_legacy`, `sqlite3.connect`). |
-| `campaign_tool/records/ledger_catalog.py` `scope_excluded(row)` | Hides out-of-scope originals and their descendants. |
+| `campaign_tool/records/ledger/store.py` `scope_excluded(row)` | Hides out-of-scope originals and their descendants. |
 
 `snapshot_sha256` is the SHA-256 of the canonical JSON of that snapshot. This
 is the same binding `correspondence.report` emits, so the two reports bind to

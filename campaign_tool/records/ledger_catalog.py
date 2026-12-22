@@ -35,16 +35,6 @@ TYPES = {"policy", "search-log", "detection-log", "audit", "sharing-list",
          "retention-setting", "training-roster", "contract", "invoice",
          "correspondence", "denial-or-extension", "transmittal", "other"}
 HASH = re.compile(r"[a-f0-9]{64}\Z")
-# WP1 writes "out_of_scope"; "excluded" is the legacy label. Both must exclude.
-EXCLUDED_SCOPES = frozenset({"excluded", "out_of_scope"})
-EXCLUDED_ROLE = "excluded_unrelated_personal"
-
-
-def scope_excluded(row):
-    """True when an original must never be shown or used as agency evidence."""
-    return row["role"] == EXCLUDED_ROLE or row["scope"] in EXCLUDED_SCOPES
-
-
 class CatalogError(ValueError):
     pass
 
@@ -194,7 +184,7 @@ def project(con, counts, *, overlays=None, since=None, run_id=None, link_validat
     _require(all(type(v) is str and HASH.fullmatch(v) for v in hashes), "invalid_original_hash")
     _require(counts.get("originals") == len(originals), "count_denominator_mismatch")
     # Effective (resolved) scope is authoritative for evidence eligibility too.
-    excluded = {r["sha256"] for r in originals if scope_excluded(r)}
+    excluded = {r["sha256"] for r in originals if store.scope_excluded(r)}
     overlays = validate_overlay(overlays or {}, hashes)
     for draft in overlays.values():
         for item in draft.get("evidence", []):

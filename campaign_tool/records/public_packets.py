@@ -436,7 +436,6 @@ def _check_original(project, sha256):
     """Admitted, preserved (current bytes still hash to sha256) and extracted, from a read-only live-ledger snapshot."""
     import sqlite3
     from .ledger import store
-    from .ledger_catalog import scope_excluded
     from .outcomes.received_items import ADMITTED_ROLES
     from .run_stages import LedgerBusy, snapshot_ro
     try:
@@ -450,7 +449,7 @@ def _check_original(project, sha256):
                 "SELECT stage,status FROM stage_state WHERE original_sha256=?", (sha256,))}
     except (sqlite3.Error, LedgerBusy, OSError):
         raise PacketError("LEDGER_UNAVAILABLE") from None
-    _need(original is not None and not scope_excluded(original) and original["role"] in ADMITTED_ROLES, "ORIGINAL_UNKNOWN")
+    _need(original is not None and not store.scope_excluded(original) and original["role"] in ADMITTED_ROLES, "ORIGINAL_UNKNOWN")
     _need(stages.get("preserve") == "done" and _file_sha256(original["storage_path"]) == sha256, "NOT_PRESERVED")
     _need(stages.get("extract") == "done", "NOT_EXTRACTED")
 

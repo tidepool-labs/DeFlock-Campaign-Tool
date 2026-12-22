@@ -18,11 +18,9 @@ import sqlite3
 import stat
 from datetime import date, datetime, timezone
 
-from ..container_host import Rejected
 from .. import workbook_rows
 from ..intake import document_drop
 from ..ledger import store
-from ..ledger_catalog import scope_excluded
 from ..understanding.evidence import decode, is_hash, read_pinned, sha
 
 SCHEMA = "records-received-item-v1"
@@ -500,7 +498,7 @@ def public_release_only(db, processing):
                 continue
             try:
                 _, receipt = document_drop.read_local_receipt(row, intake, subject)
-            except (Rejected, OSError, ValueError, KeyError, TypeError, RecursionError):
+            except (document_drop.Rejected, OSError, ValueError, KeyError, TypeError, RecursionError):
                 continue
             if "public_release" in receipt:
                 found.add(subject)
@@ -534,7 +532,7 @@ def _apply_public_releases(report, processing, occurrences, joins):
             try:
                 _, receipt = document_drop.read_local_receipt(row, intake, subject)
                 declared.add(receipt["public_release"]["agency_id"])
-            except (Rejected, OSError, ValueError, KeyError, TypeError, RecursionError):
+            except (document_drop.Rejected, OSError, ValueError, KeyError, TypeError, RecursionError):
                 diagnostics.add("public_release_receipt_unavailable")
         if declared:
             item["public_release"] = True
@@ -589,7 +587,7 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
             original = None
         # Fail closed: an original whose admission cannot be demonstrated is omitted
         # without reading or projecting any of its text.
-        if original is None or scope_excluded(original) or original["role"] not in ADMITTED_ROLES:
+        if original is None or store.scope_excluded(original) or original["role"] not in ADMITTED_ROLES:
             if original is None:
                 report["diagnostics"].append("effective_original_unavailable")
             continue

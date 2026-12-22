@@ -120,7 +120,7 @@ class CanonicalCatalogTests(unittest.TestCase):
     def test_out_of_scope_original_never_typed_or_shown_to_agency(self):
         # Originals are immutable, so each excluded scope label gets its own original.
         excluded = {label: hashlib.sha256(("synthetic " + label).encode()).hexdigest()
-                    for label in sorted(module.EXCLUDED_SCOPES)}
+                    for label in sorted(store.EXCLUDED_SCOPES)}
         with closing(sqlite3.connect(self.db)) as con, con:
             for index, (label, sha) in enumerate(excluded.items()):
                 con.execute("INSERT INTO originals VALUES(?,?,?,?,?,?,?,?,?,?)", (sha, 12, "text/plain", "2026-01-02T00:00:00+00:00", "record", label, None, "captured", "text", "{}"))

@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from campaign_tool.records import review_retirement
+from campaign_tool.records import publish, review_retirement
 
 SCHEMA = """
 CREATE TABLE ledger_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -210,7 +210,7 @@ class RetirementRollbackTests(unittest.TestCase):
                             "SET value=excluded.value", (review_retirement.KEY, value))
                 con.commit()
                 con.close()
-                error = self.assert_failed_closed(review_retirement.RetirementError, INVALID, expected_marker=value)
+                error = self.assert_failed_closed(publish.RetirementError, INVALID, expected_marker=value)
                 self.assertIsInstance(error, ValueError)
                 self.assertEqual(self.con.rollbacks, 1)
                 self.con.rollbacks = 0
@@ -296,7 +296,7 @@ class RetirementRollbackTests(unittest.TestCase):
 
     def test_retry_with_valid_synthetic_state(self):
         self.seed(marker="invalid")
-        with self.assertRaises(review_retirement.RetirementError):
+        with self.assertRaises(publish.RetirementError):
             review_retirement.finish(self.con)
         # Synthetic state becomes valid (test-only re-seed, not a production repair); the same connection retries.
         con = self.open()
