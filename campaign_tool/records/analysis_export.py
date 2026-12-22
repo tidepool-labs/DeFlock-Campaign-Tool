@@ -25,7 +25,7 @@ import sys
 import tarfile
 
 from .. import __version__
-from . import ocr_review
+from . import ocr_review, workbook_rows
 from .outcomes import analysis_ready as ar
 from .outcomes import received_items as ri
 from .run_stages import LedgerBusy, snapshot_ro
@@ -43,7 +43,7 @@ SHEET_NAME = r'"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-f]{4}))+"'
 ROW_MARKER = rf"\[\[(?:LINE {POSITION}|RECORD {POSITION}|SHEET {SHEET_NAME} ROW {POSITION})\]\]"
 ROW_HEADER = re.compile(ROW_MARKER)
 ROW_PREFIXES = (b"[[LINE ", b"[[RECORD ", b"[[SHEET ")
-ROW_KINDS = {"text_line", "csv_header", "csv_row", "workbook_sheet", "workbook_row"}
+ROW_KINDS = {"text_line", "csv_header", "csv_row", "workbook_sheet", "workbook_row", workbook_rows.BLOCK}
 
 
 class Refusal(Exception):
@@ -179,6 +179,9 @@ def _row_blocks(units):
         return type(n) is int and 0 < n <= 999_999_999
 
     family, blocks, seen, size = None, [], set(), 0
+    compact = any(u["kind"] == workbook_rows.BLOCK for u in units)
+    if compact:
+        units = _compact_rows(units)
     for unit in units:
         kind, loc, text = unit["kind"], unit["locator"], unit["text"]
         if unit["page"] is not None:
@@ -209,9 +212,32 @@ def _row_blocks(units):
         block = f"[[{label}]]\n{text}\n".encode("utf-8")
         size += len(block)
         if size > ar.MAX_BYTES:  # the same member bound used by analysis-sync and export readback
+            if compact:
+                raise Refusal("EXPORT_TEXT_TOO_LARGE")
             return None
         blocks.append(block)
     return b"".join(blocks) if blocks else None
+
+
+def _compact_rows(units):
+    sheet, seen, next_row, total = None, set(), 1, 0
+    for unit in units:
+        loc = unit["locator"]
+        if (unit["kind"] == "workbook_sheet" and unit["page"] is None and set(loc) == {"sheet"}
+                and isinstance(loc["sheet"], str) and loc["sheet"] and loc["sheet"] not in seen and not unit["text"]):
+            sheet, next_row = loc["sheet"], 1
+            seen.add(sheet)
+            yield unit
+        elif (unit["kind"] == workbook_rows.BLOCK and unit["page"] is None and sheet is not None
+              and loc.get("sheet") == sheet):
+            for row, line in workbook_rows.block_lines(loc, unit["text"]):
+                total += 1
+                if row != next_row or total > workbook_rows.MAX_ROWS:
+                    raise ValueError(workbook_rows.ROW_MISMATCH)
+                next_row += 1
+                yield dict(page=None, kind="workbook_row", locator={"sheet": sheet, "row": row}, text=line)
+        else:
+            raise ValueError(workbook_rows.ROW_MISMATCH)
 
 
 def _prepare(db, processing, digest, state):
@@ -224,7 +250,12 @@ def _prepare(db, processing, digest, state):
     except (ValueError, OSError):
         return None, None, None, "EXTRACTION_UNAVAILABLE"
     if diagnostics == ["page_locator_unavailable"] and state == "text_reviewed":
-        body = _row_blocks(units)
+        try:
+            body = _row_blocks(units)
+        except Refusal as error:
+            return None, None, None, error.code
+        except ValueError:
+            return None, None, None, "EXTRACTION_UNAVAILABLE"
         if body is not None:
             return body, None, [], None  # no real page count; the existing public evidence gate must stay closed
     units = [u for u in units if u["page"] is not None or u["kind"] != "email_headers"]

@@ -4,7 +4,6 @@ The pinned private accounting implementation remains on AgentOrange. Trusted
 startup may load that exact read-only source there; records never choose code,
 policy or paths. The loader verifies bytes, not owner authorization.
 """
-import hashlib
 import io
 import re
 import stat
@@ -13,13 +12,14 @@ import types
 import zipfile
 from pathlib import Path
 from . import extraction_ledger as enrollment
+from . import workbook_rows
 from .intake import folder
 
 POLICY = "plain-native-workbook-accounted-v1"
 COMPONENT_SHA256 = "a94b14147b0e4cc7960c288712a693c5fc9994a8052721c68f74326ecc9a9b9b"  # pragma: allowlist secret - verified source-only component digest
-MAX_PART = 16 * 1024 * 1024
-MAX_TOTAL = 64 * 1024 * 1024
-MAX_SHEETS = 1024
+MAX_PART = workbook_rows.MAX_PART
+MAX_TOTAL = workbook_rows.MAX_PACKAGE
+MAX_SHEETS = workbook_rows.MAX_SHEETS
 _TOKEN = object()
 
 
@@ -50,12 +50,14 @@ class NativeWorkbookPolicy:
                 infos = package.infolist()
                 require(0 < len(infos) <= MAX_SHEETS + 32 and len({x.filename for x in infos}) == len(infos),
                         "workbook_package_count_or_duplicates")
-                require(sum(x.file_size for x in infos) <= MAX_TOTAL, "workbook_package_expansion_bound")
+                require(sum(x.file_size for x in infos) <= MAX_TOTAL, workbook_rows.PACKAGE_BOUND)
                 for info in infos:
                     path = Path(info.filename)
+                    require(0 <= info.file_size <= workbook_rows.part_limit(info.filename, MAX_PART),
+                            workbook_rows.PACKAGE_BOUND)
                     require(not path.is_absolute() and '..' not in path.parts and '\\' not in info.filename
                             and not info.flag_bits & 1 and not stat.S_ISLNK(info.external_attr >> 16)
-                            and not info.is_dir() and 0 <= info.file_size <= MAX_PART,
+                            and not info.is_dir(),
                             "workbook_package_member_unqualified")
                     # Bound every XML part before the private qualifier reads it.
                     if info.filename.endswith(('.xml','.rels')):
@@ -68,6 +70,9 @@ class NativeWorkbookPolicy:
             raise
         except Exception:
             raise enrollment.ExtractionBindingError("workbook_package_or_component_failed") from None
+        if isinstance(accounted, dict) and isinstance(accounted.get('denominator'), dict):
+            formula_cells = accounted['denominator'].get('formula_cells')
+            require(type(formula_cells) is not int or formula_cells == 0, "workbook_denominator_or_formula_hold")
         require(type(inspected) is dict and set(inspected) == {
             'contract','package_parts','scope','gaps','visual_review','semantic_acceptance'}
             and inspected['contract'] == binding['scope_contract']
@@ -104,8 +109,13 @@ class NativeWorkbookPolicy:
         require(sum(s['serialized_rows'] for s in sheets) == denominator['serialized_rows']
                 and sum(s['serialized_cells'] for s in sheets) == denominator['serialized_cells'],
                 "workbook_accounting_totals_mismatch")
-        rows, cells, declared, positions = {n:0 for n in by_name}, {n:0 for n in by_name}, set(), set()
+        compact = any(isinstance(u, dict) and u.get('kind') == workbook_rows.BLOCK for u in units)
+        if compact:
+            require(denominator['serialized_rows'] <= workbook_rows.MAX_ROWS, workbook_rows.ROW_BOUND)
+        rows, cells, declared = {n:0 for n in by_name}, {n:0 for n in by_name}, set()
+        positions = {n:set() for n in by_name}
         empty = {n:0 for n in by_name}
+        active_sheet = None
         for unit in units:
             require(type(unit) is dict and type(unit.get('locator')) is dict and type(unit.get('data')) is dict,
                     "workbook_unit_shape")
@@ -116,11 +126,23 @@ class NativeWorkbookPolicy:
                 require(name not in declared and unit['data'].get('state') == by_name[name]['state'],
                         "workbook_sheet_unit_mismatch")
                 declared.add(name)
+                active_sheet = name
+            elif compact:
+                require(unit.get('kind') == workbook_rows.BLOCK and name == active_sheet and not unit['data'],
+                        workbook_rows.ROW_MISMATCH)
+                try:
+                    for row, line in workbook_rows.block_lines(unit['locator'], unit.get('text')):
+                        require(row == rows[name] + 1, workbook_rows.ROW_MISMATCH)
+                        values = workbook_rows.cells_at(row, line)
+                        require(not any(c['type'] == 'f' for c in values), "workbook_denominator_or_formula_hold")
+                        rows[name] += 1; cells[name] += len(values); empty[name] += not values
+                except ValueError as error:
+                    raise enrollment.ExtractionBindingError(str(error)) from None
             else:
                 row = unit['locator'].get('row'); values = unit['data'].get('cells')
                 require(unit.get('kind') == 'workbook_row' and type(row) is int and row > 0
-                        and (name,row) not in positions and type(values) is list, "workbook_row_unit_mismatch")
-                positions.add((name,row)); rows[name] += 1; cells[name] += len(values); empty[name] += not values
+                        and row not in positions[name] and type(values) is list, "workbook_row_unit_mismatch")
+                positions[name].add(row); rows[name] += 1; cells[name] += len(values); empty[name] += not values
                 require(unit.get('text') == folder.js(values), "workbook_row_text_mismatch")
                 seen = set()
                 for cell in values:
@@ -130,8 +152,9 @@ class NativeWorkbookPolicy:
                     match = re.fullmatch(r'([A-Z]{1,3})([1-9][0-9]{0,6})', cell['cell'])
                     require(match is not None and int(match[2]) == row, "workbook_cell_locator_unbound")
                     seen.add(cell['cell'])
+        require(not compact or sum(rows.values()) <= workbook_rows.MAX_ROWS, workbook_rows.ROW_BOUND)
         require(declared == set(by_name) and all(_rows_reconciled(by_name[n], rows[n], empty[n],
-                    {row for sheet, row in positions if sheet == n})
+                    None if compact else positions[n])
                 and cells[n] == by_name[n]['serialized_cells'] - by_name[n]['explicit_blank_cells'] for n in by_name),
                 "workbook_serialized_denominator_mismatch")
         return {"binding": binding, "native_accounting": accounted,
@@ -155,7 +178,8 @@ def _rows_reconciled(sheet, rows, empty, numbers):
     serialized, extent = sheet['serialized_rows'], sheet.get('grid_row_extent')
     if rows == serialized:
         return True
-    return (type(extent) is int and serialized < rows == extent and numbers == set(range(1, extent + 1))
+    return (type(extent) is int and serialized < rows == extent
+            and (numbers is None or numbers == set(range(1, extent + 1)))
             and empty >= rows - serialized)
 
 

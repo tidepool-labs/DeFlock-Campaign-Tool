@@ -813,7 +813,7 @@ class ReparseTimeoutTests(unittest.TestCase):
         self.validator = self.stages._INSTALLED_VALIDATORS[adapter_id]; self.runner()
         content, original, coverage = self.validator.evidence(self.enrolled["import_id"])  # genuine control
         self.assertEqual(coverage["denominator"], {"kind": "rows", "total": 1})
-        self.reparse_error(self.TIMEOUT, "installed_workbook_reparse_timeout", "xlsx", 60)
+        self.reparse_error(self.TIMEOUT, "installed_workbook_reparse_timeout", "xlsx", 240)
         incomplete = {"status": "blocked", "issues": [{"code": "invalid_or_bounded_parser_output", "owner": "runtime"}]}
-        self.reparse_error(incomplete, "installed_workbook_reparse_mismatch", "xlsx", 60)
+        self.reparse_error(incomplete, "installed_workbook_reparse_mismatch", "xlsx", 240)
         self.assert_unaccepted()

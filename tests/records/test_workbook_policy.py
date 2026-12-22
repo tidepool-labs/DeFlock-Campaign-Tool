@@ -52,6 +52,26 @@ class WorkbookPolicyTests(unittest.TestCase):
         changed=copy.deepcopy(self.units);changed[1]['text']=json.dumps(changed[1]['data']['cells'],separators=(',',':'))
         with self.assertRaisesRegex(ValueError,'row_text'):self.binding.qualify(self.raw(),changed)
 
+    def test_compact_rows_refuse_a_missing_block_row_even_with_the_same_cell_count(self):
+        self.accounting['denominator']['serialized_rows'] = 3
+        self.accounting['sheets'][0]['serialized_rows'] = 3
+        qualified = self.load()
+        block = {'kind': 'workbook_row_block', 'locator': {'sheet': 'Synthetic', 'row_start': 1, 'row_end': 2},
+                 'text': '[[1,"s","Fictional value"]]\n[]', 'data': {}}
+        tail = dict(block, locator={'sheet': 'Synthetic', 'row_start': 3, 'row_end': 3}, text='[]')
+        units = [self.units[0], block, tail]
+        self.assertEqual(qualified.qualify(self.raw(), units)['native_accounting']['denominator']['serialized_rows'], 3)
+        # Remove the empty row at the first block's end. Even a correctly framed prefix plus
+        # a correctly framed tail with all valued cells cannot claim all the rows.
+        gap = copy.deepcopy(units)
+        gap[1]['locator']['row_end'] = 1
+        gap[1]['text'] = gap[1]['text'].split('\n')[0]
+        with self.assertRaisesRegex(ValueError, 'workbook_row_block_mismatch'):
+            qualified.qualify(self.raw(), gap)
+        with patch.object(policy.workbook_rows, 'MAX_ROWS', 2):
+            with self.assertRaisesRegex(ValueError, 'workbook_row_bound'):
+                qualified.qualify(self.raw(), units)
+
     def test_hidden_state_is_retained_with_review_hold(self):
         self.accounting['sheets'][0]['state']='hidden';self.units[0]['data']['state']='hidden'
         self.assertEqual(self.load().qualify(self.raw(),self.units)['native_accounting']['sheets'][0]['state'],'hidden')

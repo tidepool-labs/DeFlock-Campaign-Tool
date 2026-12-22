@@ -12,6 +12,7 @@ import json
 import re
 
 from . import evidence
+from .. import workbook_rows
 from ..detectors.core import MAX_INPUT_BYTES, MAX_UNITS, canonical, digest, moment, reference
 from ..detectors.persistence import _preflight
 from ..detectors.pipeline import KNOWN_TYPES, NORMALIZED_SCHEMA, _sources
@@ -286,7 +287,11 @@ def _normalize(*, run_id, receipts, source_bindings, mappings):
                   "record_type": "unknown", "event_id": None, "event_at": None, "fields": {}}
         reasons, cell_states = [], {}
         agency = mapping["agency_id"] if mapping else None
-        if mapping is None:
+        if unit["kind"] == workbook_rows.BLOCK:
+            # Detectors bind one record to one source unit. A block holds many rows, so it stays
+            # whole and unresolved here; its rows are read through the cited text export.
+            reasons.append("workbook_row_block_unsupported")
+        elif mapping is None:
             reasons.append("mapping_unresolved")
         elif workbook and unit["kind"] == "workbook_sheet":
             record["record_type"], record["event_id"] = "other", uid

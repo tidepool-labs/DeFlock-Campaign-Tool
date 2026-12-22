@@ -71,7 +71,8 @@ IMAGE_PARSER = "PIL.Image"
 # Fixed issue codes in a held document's alert key ("extract:<sha256>:<code>,<code>").
 # Pipeline.stage_extract writes the parser ones; this module writes the last two.
 OCR_CODES = {"ocr_runtime_unconfigured"}
-WORKBOOK_CODES = {"workbook_cached_values_and_objects_not_reviewed", "workbook_policy_refused"}
+WORKBOOK_CODES = {"workbook_cached_values_and_objects_not_reviewed", "workbook_policy_refused",
+                  "workbook_package_bound", "workbook_row_bound", "workbook_output_bound"}
 WORKBOOK_REFUSED_CODE = "workbook_policy_refused"
 TIMEOUT_CODES = {"extraction_timeout"}
 DECODER_CODES = {"decoder_needed", "unsupported_format"}

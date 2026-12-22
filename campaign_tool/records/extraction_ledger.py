@@ -15,14 +15,13 @@ from contextlib import closing
 from datetime import datetime,timezone
 from pathlib import Path
 from . import extraction_routes as routes
-from .extract import ocr as page_ocr
-from . import ocr_closure
+from . import ocr_closure, workbook_rows
 
 VERSION="extraction-ledger-v2"
-MAX_RECEIPT=16*1024*1024
-MAX_DERIVED=64*1024*1024
+MAX_RECEIPT=workbook_rows.LEGACY_RECEIPT_BYTES
+MAX_DERIVED=workbook_rows.MAX_UNITS_BYTES
 MAX_UNIT=1024*1024
-MAX_UNITS=10000
+MAX_UNITS=workbook_rows.MAX_UNITS
 MAX_TOTAL=256*1024*1024
 MAX_SOURCE=1024*1024*1024
 PENDING_REASON="trusted_extraction_stage_adapter_unconfigured"
@@ -299,12 +298,26 @@ def _bind_ocr_receipts(receipt,run,subject,metadata,units,artifacts,gaps):
     return mapping
 
 
+def _read_route_receipt(path, expected_sha):
+    raw = read_file(path, workbook_rows.MAX_RECEIPT_BYTES)
+    if sha(raw) != expected_sha:
+        raise ExtractionBindingError("receipt_hash_mismatch")
+    receipt = decode(raw)
+    if len(raw) > MAX_RECEIPT and not (
+        isinstance(receipt, dict) and receipt.get("parser") == "legacy-intake:xlsx"
+        and receipt.get("route") == routes.route("xlsx") and isinstance(receipt.get("units"), list)
+        and all(isinstance(u, dict) and u.get("kind") in {"workbook_sheet", workbook_rows.BLOCK}
+                for u in receipt["units"])
+        and any(u["kind"] == workbook_rows.BLOCK for u in receipt["units"])
+    ):
+        raise ExtractionBindingError("invalid_evidence_size")
+    return raw, receipt
+
+
 def validate_bundle(receipt_path,expected_receipt_sha,original_path,original):
     checked_sha(expected_receipt_sha)
     receipt_path=checked_path(receipt_path);run=private_dir(receipt_path.parent)
-    raw_receipt=read_file(receipt_path,MAX_RECEIPT)
-    if sha(raw_receipt)!=expected_receipt_sha:raise ExtractionBindingError("receipt_hash_mismatch")
-    receipt=decode(raw_receipt)
+    raw_receipt,receipt=_read_route_receipt(receipt_path,expected_receipt_sha)
     if not isinstance(receipt,dict) or receipt.get("schema")!="format-extraction-v1" or receipt.get("original_changed") is not False or receipt.get("review_status")!="not_reviewed":
         raise ExtractionBindingError("receipt_schema_or_review_claim")
     subject=checked_sha(receipt.get("original_sha256"))
@@ -392,9 +405,7 @@ class ExtractionLedgerAdapter:
 
     def enroll(self,*,original_path,receipt_path,receipt_sha256):
         # The canonical original must already have an authenticated intake identity.
-        raw=read_file(receipt_path,MAX_RECEIPT)
-        if sha(raw)!=checked_sha(receipt_sha256):raise ExtractionBindingError("receipt_hash_mismatch")
-        decoded=decode(raw)
+        raw,decoded=_read_route_receipt(receipt_path,checked_sha(receipt_sha256))
         if not isinstance(decoded,dict):raise ExtractionBindingError("receipt_shape")
         subject=checked_sha(decoded.get("original_sha256"))
         with self.store.ledger(self.database,readonly=True) as con:
@@ -402,6 +413,7 @@ class ExtractionLedgerAdapter:
             if row is None or not row["storage_path"]:raise ExtractionBindingError("canonical_original_unavailable")
             original=dict(row)
             if not con.execute("SELECT 1 FROM occurrences WHERE original_sha256=?",(subject,)).fetchone():raise ExtractionBindingError("canonical_occurrence_missing")
+        del raw, decoded
         receipt,artifacts,rows,parser,version,gaps=validate_bundle(receipt_path,receipt_sha256,original_path,original)
         import_id=sha(canonical([VERSION,subject,receipt_sha256]).encode())
         run_id="extraction-enroll:"+import_id

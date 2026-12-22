@@ -151,7 +151,7 @@ timeout, the refusal names the timeout instead of reporting an incomplete repars
 | --- | --- | --- | --- |
 | PDF (native and OCR-backed) | 120 s | `installed_pdf_reparse_timeout` | `installed_pdf_reparse_incomplete` |
 | `eml`, `msg`, `docx` | 60 s | `installed_reparse_timeout` | `installed_reparse_incomplete` |
-| Qualifying workbook | 60 s | `installed_workbook_reparse_timeout` | `installed_workbook_reparse_mismatch` |
+| Qualifying workbook | 240 s | `installed_workbook_reparse_timeout` | `installed_workbook_reparse_mismatch` |
 
 Only a `blocked` reparse result carrying an issue with exact code
 `extraction_timeout` and owner `runtime` is classified; submitted receipt issues,

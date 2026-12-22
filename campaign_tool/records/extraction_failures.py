@@ -29,6 +29,8 @@ REASON_CODES = frozenset({
     "ocr_needed_or_blank_page", "ocr_visual_review_required", "decoder_needed", "unsupported_format",
     "decoder_unavailable_or_failed", "invalid_or_bounded_parser_output", "extraction_error",
     "workbook_cached_values_and_objects_not_reviewed", "workbook_policy_refused", "image_resource_limit",
+    "workbook_package_bound", "workbook_row_bound", "workbook_output_bound", "workbook_row_block_mismatch",
+    "workbook_serialized_denominator_mismatch", "workbook_denominator_or_formula_hold", "workbook_component_changed",
     "preserve_pending", "deferred_run_budget", "parser_missing", "ocr_page_not_accepted", LEGACY, UNLISTED,
 })
 PRIORITY = ("ocr_runtime_unconfigured", "extraction_timeout", "aggregate_evidence_bound",

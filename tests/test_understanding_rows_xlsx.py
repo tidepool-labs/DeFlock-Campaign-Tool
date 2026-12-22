@@ -1,8 +1,12 @@
 """Synthetic qualified native workbook units; no workbook files or live stores."""
+import json
 import unittest
 
 from campaign_tool.records.understanding import rows
+from campaign_tool.records import workbook_rows
+from campaign_tool.records.detectors import preparation
 from campaign_tool.records.detectors.core import canonical
+from campaign_tool.records.detectors.sources import SourceSnapshot
 from tests.test_understanding_rows import args_for, h, producer_json, reasons, STAMP
 
 COLUMNS = [("ID", "event_id", "str"), ("When", "event_at", "str"),
@@ -46,6 +50,47 @@ def normalize(receipt, mapping):
 
 
 class WorkbookRowsTests(unittest.TestCase):
+    def test_compact_row_blocks_stay_whole_and_hold_the_detector_handoff(self):
+        """One block and a target-sized workbook: never a partial set of rows, never a claim of completeness."""
+        for total in (2, 100_002):
+            with self.subTest(rows=total):
+                receipt, mapping = fixture(issues=False)
+                lines = [json.dumps([[1, "n", n]], separators=(",", ":")) for n in range(1, total + 1)]
+                blocks = [lines[i:i + workbook_rows.MAX_BLOCK_ROWS] for i in range(0, total, workbook_rows.MAX_BLOCK_ROWS)]
+                receipt["units"], start = receipt["units"][:1], 1
+                for block in blocks:
+                    receipt["units"].append({"kind": workbook_rows.BLOCK, "text": "\n".join(block), "data": {},
+                                             "locator": {"sheet": "Log", "row_start": start, "row_end": start + len(block) - 1}})
+                    start += len(block)
+                args = args_for(receipt, mapping)
+                output = rows.normalize(**args)
+                held = [d for d in output["diagnostics"] if d["reasons"]]
+                self.assertEqual({tuple(d["reasons"]) for d in held}, {("workbook_row_block_unsupported",)})
+                self.assertEqual((len(held), len(output["normalized"]["units"])), (len(blocks), len(blocks) + 1))
+                self.assertFalse(output["normalized"]["complete"])
+                # Each held record keeps its source block's exact locator, so the inventory still binds.
+                self.assertEqual({canonical(i["record"]["locator"]) for i in output["normalized"]["units"]},
+                                 {canonical(s["locator"]) for s in args["source_bindings"]})
+                snapshot = SourceSnapshot(receipt["original_sha256"], canonical(args["source_bindings"]), "[]", "[]", None, "0" * 64)
+                supplied = preparation.ProviderInputs(output["normalized"], {}, {}, dict.fromkeys(preparation.DESCRIPTORS))
+                with self.assertRaisesRegex(preparation.PreparationError, "normalization_incomplete"):
+                    preparation._prepare(snapshot, supplied, args["source_bindings"], [], [], [])
+
+    def test_a_target_sized_15_column_receipt_is_refused_whole_by_name(self):
+        """The structured reader's 8 MiB input bound is unchanged; such a workbook is read through the text export."""
+        receipt, mapping = fixture(issues=False)
+        receipt["units"] = receipt["units"][:1]
+        size = workbook_rows.MAX_BLOCK_ROWS
+        for start in range(1, 100_003, size):
+            end = min(start + size - 1, 100_002)
+            lines = [json.dumps([[c, "s", f"x{c}"] for c in range(1, 16)], separators=(",", ":"))] * (end - start + 1)
+            receipt["units"].append({"kind": workbook_rows.BLOCK, "text": "\n".join(lines), "data": {},
+                                     "locator": {"sheet": "Log", "row_start": start, "row_end": end}})
+        args = args_for(receipt, mapping)
+        self.assertGreater(len(args["receipts"][0]["derived_receipt"]), rows.MAX_INPUT_BYTES)
+        with self.assertRaisesRegex(rows.RowsError, "receipt_byte_bound"):
+            rows.normalize(**args)
+
     def test_cited_typed_rows_and_preserved_receipt_hold(self):
         for held in (True, False):
             with self.subTest(held=held):

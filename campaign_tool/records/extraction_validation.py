@@ -18,7 +18,7 @@ import sys
 from . import extraction_ledger as enrollment
 from . import extraction_routes as routes
 from .intake import folder
-from . import ocr_closure, workbook_policy
+from . import ocr_closure, workbook_policy, workbook_rows
 from .extract import ocr as page_ocr
 from .extract import vision as page_vision
 
@@ -36,6 +36,9 @@ MAX_ACCEPT_PAGES = 256
 # Fixed bound of the independent installed PDF reparse during acceptance. A 155-page, 44 MiB agency scan took 28 s on
 # the serving host, so 20 s refused it as installed_pdf_reparse_timeout; 120 s covers the 256-page cap with margin.
 PDF_REPARSE_TIMEOUT = 120
+# The same bound for a workbook. The largest one is parsed twice, ordinary rows and then row blocks, so it gets more
+# than the 60 s of the other forms; a refusal would hold the file.
+WORKBOOK_REPARSE_TIMEOUT = 240
 TEXT_FORMS = frozenset(("txt", "md", "log", "rst"))
 # csv/tsv: the strict intake reader's row units are accepted only when an independent reparse is complete with no
 # issues (an encoding fallback stays refused), so an agency's released audit-log CSV reaches analysis (AGE-6536).
@@ -198,7 +201,7 @@ def code_identity():
             for name, module in (("enrollment", enrollment), ("routes", routes),
                                  ("ocr_verifier", page_ocr), ("ocr_closure", ocr_closure),
                                  ("ocr_vision", page_vision),
-                                 ("workbook_policy", workbook_policy),
+                                 ("workbook_policy", workbook_policy), ("workbook_rows", workbook_rows),
                                  ("intake", folder), ("mail_wire", mail_wire), ("native_msg", native_msg),
                                  ("native_receipt", native_receipt), ("rfc822_inventory", rfc822_inventory),
                                  ("wire_rfc822", wire_rfc822))} | {
@@ -630,7 +633,7 @@ class _InstalledExtractionValidator:
                     "installed_workbook_parser_mismatch")
             workbook = self.native_workbook_policy.qualify(raw_original, units)
             with tempfile.TemporaryDirectory(prefix="extract-validate-", dir=self.evidence_root) as scratch:
-                checked = routes.extract(original_path, subject, Path(scratch), form="xlsx", timeout=60)
+                checked = routes.extract(original_path, subject, Path(scratch), form="xlsx", timeout=WORKBOOK_REPARSE_TIMEOUT)
             _require_no_reparse_timeout(checked, "installed_workbook_reparse_timeout")
             require(checked.get("status") == "partial" and checked.get("parser") == parser
                     and checked.get("parser_version") == version and checked.get("parser_components", {}) == receipt.get("parser_components", {})

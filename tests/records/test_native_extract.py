@@ -23,11 +23,13 @@ the same explicitly test-only pattern as ``tests/records/test_workbook_policy.py
 It is never the private AgentOrange component and grants no production approval.
 """
 import contextlib
+import csv
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import stat
 import sys
@@ -597,14 +599,16 @@ def account(package):
     sheets = []
     for index, sheet in enumerate(book.worksheets, 1):
         sheet.reset_dimensions()
+        part = "xl/worksheets/sheet%d.xml" % index
+        serialized = package.read(part).count(b"<row ")  # a skipped row number is not in the file; the reader fills it in
         rows = cells = formulas = 0
         for row in sheet.iter_rows():
             values = [c for c in row if c.value is not None]
             rows += 1
             cells += len(values)
             formulas += sum(c.data_type == "f" for c in values)
-        sheets.append({"name": sheet.title, "sheet_id": str(index), "part": "xl/worksheets/sheet%d.xml" % index,
-                       "state": sheet.sheet_state, "serialized_rows": rows, "serialized_cells": cells,
+        sheets.append({"name": sheet.title, "sheet_id": str(index), "part": part, "grid_row_extent": rows,
+                       "state": sheet.sheet_state, "serialized_rows": serialized, "serialized_cells": cells,
                        "explicit_blank_cells": 0, "formula_cells": formulas})
     book.close()
     return {"schema": "workbook-native-accounting-v1",
@@ -728,6 +732,137 @@ class WorkbookPolicyStageTests(ExtractStageCase):
                 self.assertNotIn(self.temp.name, raw)
         self.assertEqual(self.query("SELECT COUNT(*) FROM stage_state WHERE stage='extract' AND status='done'"),
                          [(0,)], "nothing ran")
+
+
+@unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
+class LargeWorkbookStageTests(ExtractStageCase):
+    @property
+    def attachments(self):
+        from openpyxl import Workbook
+        book = Workbook(write_only=True)
+        sheet = book.create_sheet("Synthetic audit")
+        for row in range(1, 100_004):
+            sheet.append([row, *[f"x{column}" for column in range(2, 16)]])
+        full, output = io.BytesIO(), io.BytesIO()
+        book.save(full)
+        # The released file has 100,002 rows and skips row 2, so its last row is 100,003.
+        with zipfile.ZipFile(full) as source, zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target:
+            for info in source.infolist():
+                data = source.read(info)
+                if info.filename == "xl/worksheets/sheet1.xml":
+                    data, dropped = re.subn(rb'<row r="2".*?</row>', b"", data, count=1, flags=re.DOTALL)
+                    assert dropped == 1 and data.count(b"<row ") == 100_002
+                target.writestr(info, data)
+        return (("audit.xlsx", output.getvalue()),)
+
+    def test_all_100002_rows_survive_records_extract_and_accept(self):
+        component, digest = synthetic_workbook_component(self.temp.name)
+        from campaign_tool.records import workbook_policy
+        with mock.patch.object(workbook_policy, "COMPONENT_SHA256", digest):
+            # Two parses take over 100 s on a slow hosted runner; the default 120 s stage alarm would cut acceptance off.
+            code, parsed, raw = self.stage("--workbook-policy", str(component), timeout="600")
+        self.assertContract(code, parsed, raw)
+        subject = hashlib.sha256(self.payloads["audit.xlsx"]).hexdigest()
+        self.assertEqual(self.query("SELECT status FROM stage_state WHERE original_sha256=? AND stage='extract'",
+                                    (subject,)), [("done",)], self.outcomes(parsed))
+        paths = self.query("SELECT derived_path FROM units WHERE original_sha256=? ORDER BY legacy_ordinal",
+                           (subject,))
+        row = 0
+        for (path,) in paths:
+            unit = json.loads(Path(path).read_bytes())
+            loc = unit["locator"]
+            self.assertEqual(loc["sheet"], "Synthetic audit")
+            if unit["kind"] == "workbook_sheet":
+                continue
+            self.assertEqual(unit["kind"], "workbook_row_block")
+            self.assertEqual(loc["row_start"], row + 1)
+            for line in unit["text"].split("\n"):
+                row += 1
+                self.assertEqual(json.loads(line), [] if row == 2 else [[1, "n", row],
+                    *[[column, "s", f"x{column}"] for column in range(2, 16)]])
+            self.assertEqual(loc["row_end"], row)
+        self.assertEqual(row, 100_003)
+
+        from campaign_tool.records import analysis_export as export
+        from campaign_tool.records.outcomes import textstate
+        textstate.write_run_textstate(self.project, "run-t11k")
+        path = self.project / "run-outputs" / "run-t11k" / "text-state.json"
+        states = {r["sha256"]: r["state"] for r in json.loads(path.read_bytes())["records"]}
+        self.assertEqual(states[subject], "text_reviewed")
+        with sqlite3.connect(self.processing / "ledger.sqlite") as db:
+            db.row_factory = sqlite3.Row
+            body, pages, flags, refusal = export._prepare(db, self.processing, subject, states[subject])
+            self.assertEqual((pages, flags, refusal), (None, [], None))
+            assert body is not None
+            count = 0
+            for line in io.BytesIO(body):
+                if line.startswith(b"[[SHEET "):
+                    count += 1
+                    self.assertEqual(line, f'[[SHEET "Synthetic audit" ROW {count}]]\n'.encode())
+            self.assertEqual(count, 100_003)
+            with mock.patch.object(export.ar, "MAX_BYTES", len(body) - 1):
+                self.assertEqual(export._prepare(db, self.processing, subject, states[subject]),
+                                 (None, None, None, "EXPORT_TEXT_TOO_LARGE"))
+        self.assert_reaches_agency_analysis_input(subject, states, body)
+
+    def assert_reaches_agency_analysis_input(self, subject, states, body):
+        """The live cycle: analysis-export, then analysis-sync into the agency's review inputs, citations intact."""
+        from campaign_tool.records import analysis_bridge as bridge, analysis_export as export
+        from campaign_tool.records.outcomes import analysis_ready as ready
+        from tests.flock import test_review
+
+        run = "run_20261101T000000Z_aaaaaaaa"
+        outcomes = self.project / "run-outputs" / run / "outcomes"
+        outcomes.mkdir(parents=True)
+        item = {"original_sha256": subject, "kind": "records", "agency_id": "ag1", "request_id": "rq1"}
+        (outcomes / "analysis-ready.json").write_text(json.dumps(ready.build(run, {"items": [item]}, None, states, {})))
+        base = Path(self.temp.name)
+        dest, root, method = base / "export", base / "host", base / "method"
+        dest.mkdir()
+        for name in " ".join(test_review.SCRIPTS.values()).split():
+            test_review.write_stub(method, name)
+        fixture = (REPO / "tests" / "fixtures" / "records" / "analysis-profile.json").read_text()
+        profile = json.loads(fixture.replace("@ROOT@", str(root)).replace("@METHOD@", str(method))
+                             .replace("@PY@", sys.executable))
+        profile.update(records_agency_id="ag1", slug="agency-x-sheriff", fact_agency="agency-x-sheriff",
+                       agency_name="agency-x-sheriff")
+        (root / "profiles").mkdir(parents=True)
+        (root / "profiles" / "agency-x-sheriff.json").write_text(json.dumps(profile))
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(export.main(["--project", str(self.project), "--run", run, "--out", str(dest)]), 0)
+            self.assertEqual(bridge.sync_main(["--root", str(root), "--receive", str(dest)]), 0)
+            self.assertEqual(bridge.sync_main(["--root", str(root)]), 0, said.getvalue())
+        inputs = root / "agencies" / "agency-x-sheriff" / "review" / "inputs"
+        placed = (inputs / "records" / (subject + ".txt")).read_bytes()
+        self.assertEqual(placed, body)  # every row under its sheet and row number, last one included
+        self.assertIn(b'[[SHEET "Synthetic audit" ROW 100003]]\n', placed)
+        with (inputs / "SOURCES.csv").open(newline="") as handle:
+            self.assertEqual([(r["original_sha256"], r["request_id"], r["pages"]) for r in csv.DictReader(handle)],
+                             [(subject, "rq1", "")])
+
+
+@unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
+class OverboundWorkbookStageTests(ExtractStageCase):
+    @property
+    def attachments(self):
+        from openpyxl import Workbook
+        book = Workbook()
+        book.active["A101001"] = "Synthetic final cell"
+        output = io.BytesIO()
+        book.save(output)
+        return (("sparse.xlsx", output.getvalue()),)
+
+    def test_overbound_workbook_has_no_enrolled_prefix_and_can_be_selected_for_recheck(self):
+        from campaign_tool.records import holds, workbook_policy
+        component, digest = synthetic_workbook_component(self.temp.name)
+        with mock.patch.object(workbook_policy, "COMPONENT_SHA256", digest):
+            code, parsed, raw = self.stage("--workbook-policy", str(component))
+        self.assertContract(code, parsed, raw)
+        self.assertEqual(self.outcomes(parsed), {"EXTRACTED": 1, "WORKBOOK_POLICY_REQUIRED": 1})
+        subject = hashlib.sha256(self.payloads["sparse.xlsx"]).hexdigest()
+        self.assertEqual(self.query("SELECT COUNT(*) FROM units WHERE original_sha256=?", (subject,)), [(0,)])
+        dry = holds.release(self.project, "workbook_row_bound")
+        self.assertEqual((dry["released"], dry["items"]), (0, [{"sha256_prefix": subject[:12], "attempts": 1}]))
 
 
 class ImageWithoutPillowStageTests(ExtractStageCase):
