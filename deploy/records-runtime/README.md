@@ -795,7 +795,9 @@ runs, the next 06:10 would otherwise copy the whole legacy tree.
    A console does not start without that folder, and says "Could not be read" when it cannot open the log.
 2. Import the newest old set (`docs/RECORDS-DAILY-BACKUP.md`, "In a container of the engine image"). Expect `BACKUP_IMPORTED`.
 3. Read `outside.txt` in the second folder: every folder named there stays out of every set. Take out a name that holds records.
-4. Render, compare and install the unit; `systemctl --user daemon-reload`.
+4. Render, compare and install the unit; `systemctl --user daemon-reload`. With `release.py` (`release.md`) that is `plan` and `go`. Add
+   `BACKUP_HOST_DIR` to `values` in `host.json` only after `plan <serving commit>`: an engine from before this unit refuses a value it
+   does not know. `undo` renders nothing. Take the value out again before a `plan` of such an older engine.
 5. Take the first set by hand: `systemctl --user start records-backup-check.service`, then
    `journalctl --user -u records-backup-check.service -n 3`. Expect `BACKUP_OK` and, under `skipped`, the number of folders left out.
    For `BACKUP_GAPS` the paths are in the private list of the set.
