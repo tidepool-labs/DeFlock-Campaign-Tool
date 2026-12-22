@@ -44,6 +44,10 @@ class SpecificGateRegressions(unittest.TestCase):
             review["reviewer_agent"] = "one-reviewer"
         self.blocked("at least two distinct independent reviewers required")
 
+    def test_missing_privacy_review_specific_blocker(self):
+        self.reviews = [r for r in self.reviews if r["role"] != "privacy"]
+        self.blocked("missing independent roles: privacy")
+
     def test_challenge_specific_blocker(self):
         extra = copy.deepcopy(self.reviews[0])
         extra["verdict"] = "challenge"
