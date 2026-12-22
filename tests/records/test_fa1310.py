@@ -1,5 +1,8 @@
 """FA1310 full-module regressions. All records and policies are synthetic."""
 import hashlib
+import os
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -128,6 +131,16 @@ class Behavior(Fixture):
         for tag in ("script", "style"):
             self.assertEqual(self.discover('<' + tag + '>' + http + '</' + tag + '>')[0], [])
         self.assertEqual(self.boundary.attempts, [])
+
+
+class Isolation(unittest.TestCase):
+    def test_shared_process_boundary_is_reversible(self):
+        root = fresh(tempfile.gettempdir(), "reversible-")
+        before = (dict(os.environ), sys.getprofile(), sys.dont_write_bytecode, tempfile.tempdir, open, subprocess.Popen)
+        with Boundary(root):
+            modules()
+        after = (dict(os.environ), sys.getprofile(), sys.dont_write_bytecode, tempfile.tempdir, open, subprocess.Popen)
+        self.assertEqual(before, after)
 
 
 if __name__ == "__main__":

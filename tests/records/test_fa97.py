@@ -1,8 +1,7 @@
 """FA97: persisted body-discovery replay, using synthetic producer receipts.
 
 No mailbox, model, OCR or network is used. All roots are explicit temporary
-roots. The acceptance launcher installs pre-import process-local boundaries;
-ordinary unittest execution uses the same fixture and temporary-directory API.
+roots.
 """
 import hashlib
 from pathlib import Path

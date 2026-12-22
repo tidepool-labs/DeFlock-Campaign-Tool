@@ -4,7 +4,7 @@ Freezes the existing derived_claim limits: claim text is 1..8192 UTF-8 bytes
 (evidence_claim_bound) and supports is a list of 1..32 entries
 (evidence_support_bound). Accepted claims stay derived, NOT_ASSESSED and
 review_acceptance False. Ordinary discovery has no ambient effects: product
-imports happen inside setUp and script mode delegates guards to the card runner.
+imports happen inside setUp.
 """
 from copy import deepcopy
 import hashlib

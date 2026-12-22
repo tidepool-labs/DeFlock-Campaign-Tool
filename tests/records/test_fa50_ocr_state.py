@@ -13,9 +13,7 @@ A3  A3PersistedReplay    persisted malformed status refused by _load_receipt, lo
 A4  A4GateControl        an isolated copy of the staged module with ONLY the new guard removed
                          must turn list/object refusals into TypeError (control detected)
 A5  A5Portability        authored sources carry no machine paths; module identity comes from
-                         one source tree; fixture roots stay below the active tempfile root;
-                         the runner's child-command guard refuses the pinned inline -c child
-                         shape and permits file/module children (inert: nothing is launched)
+                         one source tree; fixture roots stay below the active tempfile root
 """
 import copy
 import hashlib

@@ -3,9 +3,6 @@
 Synthetic-only. Every fixture is generated under a fresh temporary root. The
 missing-declaration ledgers are CONSTRUCTED row by row from a legitimate
 template import (no row or file is deleted to manufacture them).
-
-Test classes read the importer from ``MODULE`` so the acceptance helper can run
-the same assertions against the pinned original module as a negative control.
 """
 from email.message import EmailMessage
 import hashlib
@@ -24,21 +21,6 @@ ATTACHMENTS = (b"%PDF-1.4\nfa53 synthetic attachment one\n",
 PRIOR = b"fa53 synthetic prior catalog record"
 EXPECTED_REFUSAL = "existing_blob_invalid"
 MISSING_CASES = ("original", "one_attachment", "multiple")
-# Set by the acceptance helper to a fresh per-invocation evidence directory so
-# A3 before/after snapshots are retained; None (direct unittest runs) keeps
-# them in memory only.
-SNAPSHOT_SINK = None
-
-
-def retain_snapshot(case_id, record):
-    if SNAPSHOT_SINK is None:
-        return None
-    sink = Path(SNAPSHOT_SINK)
-    sink.mkdir(mode=0o700, exist_ok=True)
-    path = sink / (case_id + ".json")
-    with open(path, "x") as handle:  # a duplicate case ID is an error, never an overwrite
-        handle.write(json.dumps(record, indent=2, sort_keys=True) + "\n")
-    return path
 
 
 def sha(data):
@@ -257,17 +239,10 @@ class _Base(unittest.TestCase):
         self.assertEqual(result["status"], "imported")
         return out, result
 
-    def assert_refused_unchanged(self, out, code, case_id, missing=()):
+    def assert_refused_unchanged(self, out, code):
         before = snapshot(out, self.receipt, self.fx.root)
         outcome = list(attempt(self.MODULE, self.receipt, self.fx.root, out))
         after = snapshot(out, self.receipt, self.fx.root)
-        # JSON round-trip so the retained record compares exactly like the in-memory one.
-        before, after = json.loads(json.dumps(before)), json.loads(json.dumps(after))
-        retain_snapshot(case_id, {
-            "case_id": case_id, "test_id": self.id(), "module": self.MODULE.__name__,
-            "module_file": self.MODULE.__file__, "expected_refusal": code, "outcome": outcome,
-            "missing_declarations": sorted(missing), "before": before, "after": after,
-            "unchanged": before == after})
         self.assertEqual(outcome, ["rejected", code])
         self.assertEqual(after, before)
         # Caller rollback: no transaction or writer lock lingers after refusal.
@@ -334,7 +309,7 @@ class A2MissingDeclarationTests(_Base):
         self.assertEqual(self.rows(out, "SELECT * FROM edges ORDER BY child"),
                          self.rows(template, "SELECT * FROM edges ORDER BY child"))
         active = self.active(out)
-        self.assert_refused_unchanged(out, EXPECTED_REFUSAL, "a2-missing-" + case, absent)
+        self.assert_refused_unchanged(out, EXPECTED_REFUSAL)
         self.assertEqual(self.active(out), active)
         self.assertFalse(absent & {row[0] for row in self.rows(out, "SELECT sha FROM preservations")})
 
@@ -359,7 +334,7 @@ class A2MissingDeclarationTests(_Base):
     def test_a2_wrong_size_declaration_keeps_size_conflict(self):
         template, _ = self.template()
         out = self.fx.construct(template, "wrong-size", wrong_size=[self.fx.attachment_shas[1]])
-        self.assert_refused_unchanged(out, "preservation_size_conflict", "a2-wrong-size")
+        self.assert_refused_unchanged(out, "preservation_size_conflict")
 
 
 class A3ConsumerBoundaryTests(_Base):
@@ -378,9 +353,9 @@ class A3ConsumerBoundaryTests(_Base):
         template, _ = self.template()
         target = self.fx.attachment_shas[1]
         absent = self.fx.construct(template, "absent-blob", skip_blobs=[target])
-        self.assert_refused_unchanged(absent, EXPECTED_REFUSAL, "a3-absent-blob")
+        self.assert_refused_unchanged(absent, EXPECTED_REFUSAL)
         corrupt = self.fx.construct(template, "corrupt-blob", corrupt_blobs=[self.fx.eml_sha])
-        self.assert_refused_unchanged(corrupt, EXPECTED_REFUSAL, "a3-corrupt-blob")
+        self.assert_refused_unchanged(corrupt, EXPECTED_REFUSAL)
 
     def test_a3_outcome_driver_matches_frozen_behavior(self):
         outcomes = missing_declaration_outcomes(self.MODULE, Path(self.fx.base) / "driver")

@@ -429,11 +429,5 @@ for _case_id in CASES:
     setattr(FC9CandidateCountCaseTests, f"test_case_{_case_id}", _case_test(_case_id))
 
 
-# ------------------------------------------------------------ runner stop-gate controls
-# Inert controls for the acceptance runner: every child goes to a fake launcher
-# (nothing is executed), phases are marker callbacks, and all receipts land in a
-# per-test temporary directory. No real guard refusal is attempted.
-
-
 if __name__ == "__main__":
     unittest.main()

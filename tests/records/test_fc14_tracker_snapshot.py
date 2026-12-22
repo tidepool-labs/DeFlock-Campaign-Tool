@@ -1,8 +1,4 @@
-"""Fictional mutation regressions. Ordinary discovery has no ambient effects.
-
-Script setup alone adjusts the module-derived import path and temporary root.
-The acceptance runner supplies offline sentinels before any product import.
-"""
+"""Fictional mutation regressions. Ordinary discovery has no ambient effects."""
 from copy import deepcopy
 import json
 from pathlib import Path
