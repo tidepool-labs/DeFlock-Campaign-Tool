@@ -23,6 +23,7 @@ the same explicitly test-only pattern as ``tests/records/test_workbook_policy.py
 It is never the private AgentOrange component and grants no production approval.
 """
 import contextlib
+import csv
 import hashlib
 import io
 import json
@@ -802,6 +803,42 @@ class LargeWorkbookStageTests(ExtractStageCase):
             with mock.patch.object(export.ar, "MAX_BYTES", len(body) - 1):
                 self.assertEqual(export._prepare(db, self.processing, subject, states[subject]),
                                  (None, None, None, "EXPORT_TEXT_TOO_LARGE"))
+        self.assert_reaches_agency_analysis_input(subject, states, body)
+
+    def assert_reaches_agency_analysis_input(self, subject, states, body):
+        """The live cycle: analysis-export, then analysis-sync into the agency's review inputs, citations intact."""
+        from campaign_tool.records import analysis_bridge as bridge, analysis_export as export
+        from campaign_tool.records.outcomes import analysis_ready as ready
+        from tests.flock import test_review
+
+        run = "run_20261101T000000Z_aaaaaaaa"
+        outcomes = self.project / "run-outputs" / run / "outcomes"
+        outcomes.mkdir(parents=True)
+        item = {"original_sha256": subject, "kind": "records", "agency_id": "ag1", "request_id": "rq1"}
+        (outcomes / "analysis-ready.json").write_text(json.dumps(ready.build(run, {"items": [item]}, None, states, {})))
+        base = Path(self.temp.name)
+        dest, root, method = base / "export", base / "host", base / "method"
+        dest.mkdir()
+        for name in " ".join(test_review.SCRIPTS.values()).split():
+            test_review.write_stub(method, name)
+        fixture = (REPO / "tests" / "fixtures" / "records" / "analysis-profile.json").read_text()
+        profile = json.loads(fixture.replace("@ROOT@", str(root)).replace("@METHOD@", str(method))
+                             .replace("@PY@", sys.executable))
+        profile.update(records_agency_id="ag1", slug="agency-x-sheriff", fact_agency="agency-x-sheriff",
+                       agency_name="agency-x-sheriff")
+        (root / "profiles").mkdir(parents=True)
+        (root / "profiles" / "agency-x-sheriff.json").write_text(json.dumps(profile))
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(export.main(["--project", str(self.project), "--run", run, "--out", str(dest)]), 0)
+            self.assertEqual(bridge.sync_main(["--root", str(root), "--receive", str(dest)]), 0)
+            self.assertEqual(bridge.sync_main(["--root", str(root)]), 0, said.getvalue())
+        inputs = root / "agencies" / "agency-x-sheriff" / "review" / "inputs"
+        placed = (inputs / "records" / (subject + ".txt")).read_bytes()
+        self.assertEqual(placed, body)  # every row under its sheet and row number, last one included
+        self.assertIn(b'[[SHEET "Synthetic audit" ROW 100003]]\n', placed)
+        with (inputs / "SOURCES.csv").open(newline="") as handle:
+            self.assertEqual([(r["original_sha256"], r["request_id"], r["pages"]) for r in csv.DictReader(handle)],
+                             [(subject, "rq1", "")])
 
 
 @unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
