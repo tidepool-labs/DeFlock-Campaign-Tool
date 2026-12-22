@@ -39,12 +39,12 @@ FILES = {'run-records.sh': 'run in @ENGINE_DIR@\n', 'run-analysis.sh': 'analyse\
 READER = dict(schema=1, checks={}, states=STAGES, preswitch=True, target=True)
 # Every commit of the synthetic main line: what its engine does, and which files its templates change.
 COMMITS = {'old': ({}, {}), 'plain': ({}, {}), 'unit': ({}, {HEALTH: FILES[HEALTH] + '# seven days\n'}),
-           'files': ({}, {n: t + '# new\n' for n, t in FILES.items() if n not in (TARGET, 'records-arrival.path') and not n.endswith('.timer')}),
+           'files': ({}, {n: t + '# new\n' for n, t in FILES.items() if n not in (TARGET, STAMP, 'records-arrival.path') and not n.endswith('.timer')}),
            'timer': ({}, {'records-health.timer': 'OnCalendar=daily\n'}), 'service': ({}, {'records-backup.service': 'ExecStart=/bin/new\n'}),
            'worse': (dict(checks={'schedule': 'unknown'}), {}), 'silent': (dict(schema=None), {}), 'extra': (dict(checks={'new': 'warn'}), {}),
            'extra-stop': (dict(checks={'new': 'stop'}), {}), 'states': (dict(states={'1': 'LIVE', '2': 'LIVE'}), {}),
            'blind': (dict(served={'1': 'BLOCKED'}), {}), 'no-helper': (dict(preswitch=False), {}), 'no-target': (dict(target=False), {}),
-           'stamp': ({}, {STAMP: FILES[STAMP] + '# new\n'})}
+           'stamp': ({}, {STAMP: FILES[STAMP].replace('--runtime-dir', '--into')})}      # a call that no other engine knows
 BASE, ID, SERVER = Path(), {}, 0
 
 
@@ -882,7 +882,7 @@ class Release(Case):
         self.assertEqual(len(self.out.splitlines()), 2)
 
     def test_refusals_before_the_first_write(self):
-        for name, code in (('timer', 'TIMER_CHANGED:records-health.timer'), ('side', 'NOT_ON_MAIN'), ('no-target', 'TARGET_REFUSED'), ('no-helper', 'WORKBOOK_HELPER_REFUSED')):
+        for name, code in (('timer', 'BY_HAND:records-health.timer'), ('stamp', 'BY_HAND:' + STAMP), ('side', 'NOT_ON_MAIN'), ('no-target', 'TARGET_REFUSED'), ('no-helper', 'WORKBOOK_HELPER_REFUSED')):
             self.assertEqual(self.run_tool('go', ID[name]), 2)
             self.says(code)
         self.assertEqual(self.run_tool('go', ID['plain'][:12]), 2)
@@ -996,8 +996,8 @@ class Release(Case):
         self.assertEqual((self.approved('old'), self.whole()), (0, 'old'), self.out)
 
     def test_a_mail_sync_at_any_write_keeps_its_arrival(self):
-        """It takes none of our locks. Its real stamp, opened before a write and run after it, is one whole script in one
-        engine, and the arrival run that it starts meets our lease: queued, and woken once at the end."""
+        """It takes none of our locks. Its real stamp, opened before a write and run after it, always records the mail. The
+        arrival run that it starts may meet files of two versions and leave no mark at all: the record alone brings the wake."""
         def begins(name):
             self.script = self.w.path(STAMP).read_text().replace('/planted/python-of-host', sys.executable)
 
@@ -1005,8 +1005,6 @@ class Release(Case):
             (self.w.root / 'mail.json').write_text(json.dumps(dict(run_id=name.replace('.', '_'), new_messages=1, failures=0)))
             done = real_run(['/bin/sh', '-c', self.script, STAMP, str(self.w.root / 'mail.json')], capture_output=True)
             assert (done.returncode, done.stderr, self.locked()) == (0, b'', 'all held'), (name, done, self.locked())
-            with mock.patch.object(os, 'replace', real_replace):
-                arrival.mark_pending(self.w.runtime)            # the arrival run: no lease, so it leaves its mark
 
         def sync(*args, syncs, crash=0, **more):
             woke = self.w.state()['wakes']
@@ -1015,16 +1013,16 @@ class Release(Case):
             self.assertEqual(self.w.state()['wakes'] - woke, int(not crash))
             arrival.claim(self.w.runtime, 'run_20261221T000000Z_' + os.urandom(4).hex())
             return code, self.whole()
-        go = 'go', ID['stamp'], '--approved', self.plan('stamp')['digest']
-        self.assertEqual(sync(*go, syncs=7), (0, 'stamp'))
-        self.assertEqual(sync('undo', syncs=7), (0, 'old'))
-        self.plan('stamp')
+        go = 'go', ID['files'], '--approved', self.plan('files')['digest']
+        self.assertEqual(sync(*go, syncs=15), (0, 'files'))
+        self.assertEqual(sync('undo', syncs=15), (0, 'old'))
+        self.plan('files')
         self.assertEqual(sync(*go, syncs=2, crash=3), (-signal.SIGKILL, None))
-        self.assertEqual(sync('undo', syncs=4), (0, 'old'))
-        self.plan('stamp')
-        self.assertEqual(sync(*go, syncs=4, crash=5), (-signal.SIGKILL, None))
+        self.assertEqual(sync('undo', syncs=5), (0, 'old'))
+        self.plan('files')
+        self.assertEqual(sync(*go, syncs=11, crash=12), (-signal.SIGKILL, None))
         self.event('start mark')
-        self.assertEqual(sync('undo', syncs=3), (4, 'stamp'))
+        self.assertEqual(sync('undo', syncs=4), (4, 'files'))
 
     def test_a_missing_start_mark_before_and_after_is_no_change(self):
         (self.w.runtime / 'last-start').unlink()

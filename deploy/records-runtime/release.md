@@ -14,7 +14,7 @@ python3 -I -B $T undo                             # the last switch, until a run
 
 ## Review
 
-`plan` prints a digest and four lines that are normally empty: `back` (commits taken back), `files` (name, mode and SHA-256, installed and new), `golive` (stage states) and `health` (checks that got worse). If one is filled, a reviewer reads them. For `files` the reviewer compares `plan/<digest>/`, beside the engines, with the installed files on the host. For `back` the question is: did one of these commits write data that the older engine cannot read? A changed timer or path unit is refused: installing one is a step by hand. If `mail-arrival-stamp.sh` is in `files`, also ask: does each of the two engines understand the call in the other one's script? A mail sync can meet such a pair between two writes, or after a kill until `undo`. If they do not fit, its mail waits for the next timed run.
+`plan` prints a digest and four lines that are normally empty: `back` (commits taken back), `files` (name, mode and SHA-256, installed and new), `golive` (stage states) and `health` (checks that got worse). If one is filled, a reviewer reads them. For `files` the reviewer compares `plan/<digest>/`, beside the engines, with the installed files on the host. For `back` the question is: did one of these commits write data that the older engine cannot read? A changed timer or path unit is refused: installing one is a step by hand. So is a changed `mail-arrival-stamp.sh`, which a mail sync may call at any moment of a switch: install it before the release, and only if the serving engine also understands its call.
 
 ## How it ends
 
@@ -42,5 +42,5 @@ python3 -I -B $T undo                             # the last switch, until a run
 ## First use
 
 1. Fill `host/` with the literal paths of the serving release and run `plan <serving commit>` from its own copy. `files` must be empty.
-2. Create both links for the serving commit: `current -> source-<commit>` beside the engines and `engine-current -> engine-<commit>` in the shared folder. Install the console unit whose `WorkingDirectory` is `current`.
+2. Create both links for the serving commit: `current -> source-<commit>` beside the engines and `engine-current -> engine-<commit>` in the shared folder. Install the console unit whose `WorkingDirectory` is `current`, and write `current` for `source-<commit>` in the installed `mail-arrival-stamp.sh`.
 3. Name the links in `host/`, take `RELEASE_COMMIT` out of `values`, and `go` to the commit whose wrappers resolve the links. Do not use `go` before that commit: older wrappers do not check that both links agree.

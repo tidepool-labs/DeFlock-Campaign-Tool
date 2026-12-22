@@ -244,7 +244,7 @@ def failed(h):
 
 def quiet(h, minutes, skip=(CONSOLE,)):
     """Nothing of records runs, is queued or is due, and no mail sync runs or is queued. A sync that starts later needs no
-    fence: its stamp is one whole script in one whole engine and writes nothing we compare; the arrival run it starts wants our lease."""
+    fence: no switch changes its stamp, so both engines know the call. Its record stays until a run that has the lease takes it."""
     for name, u in {**units(h), **show([MAIL], 'ActiveState')}.items():
         need(not name.endswith('.service') or name in skip or u['ActiveState'] in ('inactive', 'failed'), 'BUSY:' + name, 'is running', 75)
     for job in re.findall(rf'\b(?:records-[\w-]+\.(?:service|timer|path)|{re.escape(MAIL)})\b', systemctl('list-jobs', '--no-legend', '--no-pager')):
@@ -368,7 +368,7 @@ def render(h, commit):
         path = h.units / name if unit else h.places[name]
         if name == CONSOLE or path is None or read(path) == row:
             continue                                        # the console unit belongs to the config repository
-        need(not name.endswith(('.timer', '.path')), 'TIMER_CHANGED:' + name, 'a changed timer or path is a first install, by hand')
+        need(not name.endswith(('.timer', '.path', '-stamp.sh')), 'BY_HAND:' + name, 'a changed timer, path or mail stamp is a step by hand')
         rows[str(path)] = row
     return rows, made['targets/LIVE.json'][1]
 
