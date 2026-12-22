@@ -37,7 +37,7 @@ Empty folders are not kept.
 | Code | Meaning, and what to do |
 | --- | --- |
 | `BACKUP_OK` | whole and checked |
-| `BACKUP_GAPS` | the set exists, but a file is missing from it or damaged; a decision file that did not arrive whole counts too. The paths are under `gaps` in the list |
+| `BACKUP_GAPS` | the set exists, but a file is missing or damaged, in the project or in the set; a decision file that did not arrive whole counts too. The paths are under `gaps` in the list |
 | `BACKUP_IMPORTED` | an old set, brought over whole by `tools/import_backup_v2.py`. If it had gaps, the answer is `BACKUP_GAPS` |
 | `BACKUP_FAILED:already_running` | another run holds the log. No row |
 | `BACKUP_FAILED:disk_low` | too little space above BYTES. Nothing new is stored, older sets are whole |
