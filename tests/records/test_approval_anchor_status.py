@@ -1,5 +1,4 @@
 """FLK-CON-1: the pinned export's approval-anchor state is shown on Home and Settings, read-only."""
-import io
 import json
 import os
 import subprocess
