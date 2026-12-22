@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from datetime import timedelta
 from pathlib import Path
@@ -24,7 +25,9 @@ class HealthPage(Panel):
         self.alerts.mkdir(parents=True)
         self.report_path = str(self.target / "run-report.json")
 
-    def start_health(self, *, export=False, system=False, backups=None):
+    def start_health(self, *, export=False, system=False, backups=""):
+        if backups == "":  # a fresh, whole backup, so that a test about something else meets no other problem
+            backups = self.backup_log(self.row())
         server = admin_panel.build_server(project=None if export else str(self.live),
                                           export_root=str(self.root) if export else None,
                                           run_id="auto" if export else "run_1", actor="operator", system=system,
@@ -144,9 +147,8 @@ class HealthPage(Panel):
                         "needs a look: alerts to the team.</p>",
                      3: "<h2>Needs a look</h2><p>1 thing needs a look from the team: alerts to the team.</p>",
                      2: "<h2>Working, but not everything is set up</h2><p>Every check that is set up is fine. Not set "
-                        "up here: document analysis, backups.</p></section>",
-                     1: "<h2>Working, but not everything is set up</h2><p>Every check that is set up is fine. Not set "
-                        "up here: backups.</p></section>",
+                        "up here: document analysis.</p></section>",
+                     1: "<h2>Everything is working</h2><p>Every check is fine.</p></section>",
                      0: "<h2>We cannot tell</h2><p>We could not read the system checks. This does not mean "
                         "everything is fine.</p></section>"}
             for count, state in ((4, "stop"), (3, "warn"), (2, "unknown"), (1, "ok"), (0, "unknown")):
@@ -313,8 +315,9 @@ class HealthPage(Panel):
                       "of this result yet; Technical details has its code. Alerts to the team Needs a look. An alert "
                       "to the team failed to send, and none has worked since. Checking email Could not be read. We "
                       "could not read when email was last checked.", shown)
-        self.assertIn("Working or not set up · 3 New documents No new documents are waiting. Document analysis "
-                      "Document analysis is not set up here. Backups Backup warnings are not set up on this console. "
+        self.assertIn("Working or not set up · 3 New documents No new documents are waiting. Backups The last backup is "
+                      "whole and was checked. The last result is from Nov 11 at 1:00 PM Pacific time (3 hours ago). Document analysis "
+                      "Document analysis is not set up here. "
                       "Other checks Storage space Storage is not checked on this console. This console's data This "
                       "console shows live data.", shown)
         self.assertEqual(banned_words(html), [])
@@ -410,149 +413,143 @@ class HealthPage(Panel):
                       "doing: checking email and storage space.</p>", page._task_box(unread))
         self.assertIn("Could not be read. We could not read when email was last checked.", page._problem(unread[1]))
 
-    # Owner: the summary counts backup warnings (AGE-3184 #2304 review). Fails if the page says everything is
-    # working while the newest backup failed its check or the backup warnings cannot be read, if an unreadable
-    # backup directory reads as no warning, or if a missing assessment hides an open backup warning.
-    def test_summary_counts_backup_warnings_with_other_checks(self):
-        fine = [dict(check="arrival_backlog", state="ok", reason_code="none_waiting", since=None),
-                dict(check="notify", state="ok", reason_code="notify_ok", since=None)]
-        failed = self.backup_dir("failed")
-        (failed / "health-backup-backup_verify_failed.json").write_text(json.dumps(dict(
-            schema=ph.ALERT_SCHEMA, check="backup", reason_code="backup_verify_failed", state="stop",
-            first_seen="2026-11-04T22:00:00Z", last_seen="2026-11-04T22:30:00Z")))
-        empty = self.backup_dir("empty")
-        warned = self.backup_dir("warned")
-        (warned / "health-backup-backup_stale.json").write_text(json.dumps(dict(
-            schema=ph.ALERT_SCHEMA, check="backup", reason_code="backup_stale", state="warn",
-            first_seen="2026-11-04T22:00:00Z", last_seen="2026-11-04T22:30:00Z")))
-        stopped = [dict(check="last_run", state="stop", reason_code="no_recent_run", since=None)] + fine
+    AT = "2026-11-11T21:00:00+00:00"  # three hours before the page's clock
+
+    def row(self, code="BACKUP_OK", at=AT, **more):
+        """One row as `records backup-daily` writes it; a failed one has a code and a time only."""
+        full = dict(set="set-canary.json", manifest_sha256="d1" * 32, files=24430, gaps=0, new_kinds=3, new_bytes=1,
+                    sqlite_snapshots=3, skipped={"outside": 10, "lock": 2})
+        return json.dumps({**(full if code in ("BACKUP_OK", "BACKUP_GAPS", "BACKUP_IMPORTED") else {}), "code": code, "at": at, **more})
+
+    def backup_log(self, *lines, end="\n", run="success"):
+        """The folder with the log; ``run``: the unit's word for how its last run ended, None when it never wrote one."""
+        path = Path(tempfile.mkdtemp(prefix="backup-alerts-", dir=self.tmp))
+        if run is not None:
+            (path / "last-run").write_text(run + "\n")
+        if lines:
+            (path / "backup-digests.jsonl").write_text("\n".join(lines) + end)
+        return str(path)
+
+    # Owner: the Backups line. Fails if a backup that failed, has gaps, is old, was never made or cannot be read looks good,
+    # if a row of the one-time import passes for a daily one, or if the page shows a path, a name or a whole digest.
+    def test_backups_show_the_last_daily_run_and_its_age(self):
+        ok, unread = self.row(), "Could not be read. We could not read how the last backup went."
+        ended = " The last result is from Nov 11 at 1:00 PM Pacific time (3 hours ago)."
+        never, gaps = "Stopped. No daily backup has been made yet.", self.row("BACKUP_GAPS", gaps=2)
+        cases = (
+            ("fresh", self.backup_log(gaps, ok), "ok", "backup_ok", "The last backup is whole and was checked." + ended),
+            ("36 hours", self.backup_log(self.row(at="2026-11-10T12:00:00+00:00")), "ok", "backup_ok", "(36 hours ago)."),
+            ("older", self.backup_log(self.row(at="2026-11-10T11:59:59+00:00")), "stop", "backup_stale",
+             "Stopped. The last backup is more than 36 hours old. The last result is from Nov 10 at 3:59 AM Pacific time (36 hours ago)."),
+            ("gaps, then no result for days", self.backup_log(self.row("BACKUP_GAPS", at="2026-11-10T11:59:59+00:00"), run="exit-code"), "stop",
+             "backup_stale", "Stopped. The last backup is more than 36 hours old. The last result is from Nov 10 at 3:59 AM"),
+            ("gaps", self.backup_log(ok, gaps), "stop", "backup_gaps",
+             "Stopped. The last backup has gaps: at least one file is missing or damaged." + ended),
+            ("failed", self.backup_log(ok, self.row("BACKUP_FAILED:object_damaged:0123456789ab")), "stop", "backup_failed",
+             "Stopped. The last backup failed." + ended),
+            ("no log", self.backup_log(), "stop", "backup_none", never),
+            ("empty", self.backup_log("", end=""), "stop", "backup_none", never),
+            ("only the import", self.backup_log(self.row("BACKUP_IMPORTED"), self.row("BACKUP_GAPS", imported=True),
+                                                self.row("BACKUP_FAILED:disk_low", imported=True)), "stop", "backup_none", never),
+            ("import after a good one", self.backup_log(ok, self.row("BACKUP_IMPORTED"), self.row("BACKUP_GAPS", imported=True)),
+             "ok", "backup_ok", "The last backup is whole and was checked." + ended),
+            ("import after a failed one", self.backup_log(self.row("BACKUP_FAILED:disk_low"), self.row("BACKUP_IMPORTED", imported=True)),
+             "stop", "backup_failed", "Stopped. The last backup failed." + ended),
+            ("cut last line", self.backup_log(ok, ok[:40], end=""), "unknown", "backup_log_unreadable", unread),
+            ("cut line before a good one", self.backup_log(ok[:40], ok), "ok", "backup_ok", "The last backup is whole and was checked." + ended),
+            ("from the future", self.backup_log(self.row(at="2026-11-12T00:00:01+00:00")), "unknown", "backup_log_unreadable", unread),
+            ("no time zone", self.backup_log(self.row(at="2026-11-11T21:00:00")), "unknown", "backup_log_unreadable", unread),
+            ("unknown code", self.backup_log(self.row("BACKUP_OK /srv/path-canary")), "unknown", "backup_log_unreadable", unread),
+            ("no object", self.backup_log("[1]"), "unknown", "backup_log_unreadable", unread),
+            ("unreadable", self.backup_log(ok), "unknown", "backup_log_unreadable", unread),
+            ("console without the path", None, "unknown", "backup_alerts_not_configured",
+             "Not set up. So we cannot tell whether our records are backed up."))
+        fine = [dict(check="notify", state="ok", reason_code="notify_ok", since=None)]
+        boxes = {"ok": "<h2>Everything is working</h2>", "stop": "<h2>Something has stopped</h2><p>1 thing stopped: backups. ",
+                 "unknown": "<h2>Some checks could not be read</h2><p>1 check could not be read. This does not mean it is fine.</p>"}
         real_open = os.open
 
         def refuse(path, *args, **kwargs):
-            if str(path) == str(failed):
-                raise PermissionError("backup-dir-canary")
+            if str(path).startswith(str(self.tmp)) and str(path).endswith("backup-digests.jsonl"):
+                raise PermissionError("path-canary")
             return real_open(path, *args, **kwargs)
 
-        cases = (("failed", failed, fine, None,
-                  "<h2>Something has stopped</h2><p>1 thing stopped: backups. The team fixes it.</p>",
-                  "What is wrong Backups Stopped since Nov 4, 2:00 PM. The newest backup failed its check."),
-                 ("unreadable", failed, fine, refuse,
-                  "<h2>Some checks could not be read</h2><p>1 check could not be read. This does not mean it is fine.",
-                  "What is wrong Backups Could not be read. We could not read the backup warnings. This does not "
-                  "mean there are none."),
-                 ("no assessment", failed, [], None,
-                  "<h2>Something has stopped</h2><p>1 thing stopped: backups. The team fixes it. We cannot tell how 1 "
-                  "more thing is doing: system checks.</p>",
-                  "What is wrong Backups Stopped since Nov 4, 2:00 PM. The newest backup failed its check. System "
-                  "checks Could not be read. We could not read the system checks."),
-                 ("not set up", None, fine, None,
-                  "<h2>Working, but not everything is set up</h2><p>Every check that is set up is fine. Not set up "
-                  "here: backups.</p>", "Backups Backup warnings are not set up on this console."),
-                 ("no warning", empty, fine, None, "<h2>Everything is working</h2><p>Every check is fine.</p>",
-                  "Backups No backup warning. This does not prove that a backup was made or checked."),
-                 ("warning", warned, fine, None,
-                  "<h2>Needs a look</h2><p>1 thing needs a look from the team: backups.</p>",
-                  "What is wrong Backups Needs a look since Nov 4, 2:00 PM. The newest backup is too old."),
-                 ("with another stop", failed, stopped, None,
-                  "<h2>Something has stopped</h2><p>2 things stopped: records updates and backups. The team fixes "
-                  "them.</p>", "What is wrong Records updates Stopped. No update has finished recently, and two or "
-                  "more planned updates have passed. Backups Stopped since Nov 4, 2:00 PM."),
-                 # Unread system checks are said in the box only; the unread backup warnings stay listed.
-                 ("no assessment, unreadable", failed, [], refuse,
-                  "<h2>We cannot tell</h2><p>We could not read the system checks. This does not mean everything is "
-                  "fine.</p>", "What is wrong Backups Could not be read. We could not read the backup warnings. This "
-                  "does not mean there are none. Other checks"))
-        for name, directory, checks, opener, box, line in cases:
-            with self.subTest(name), mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=checks)):
-                self.start_health(backups=None if directory is None else str(directory))
-                if opener:
-                    with mock.patch.object(os, "open", side_effect=opener):
-                        html = self.get("/health")
-                else:
-                    html = self.get("/health")
+        for name, directory, state, reason, words in cases:
+            with self.subTest(name), mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=fine)), \
+                    mock.patch.object(os, "open", side_effect=refuse if name == "unreadable" else real_open):
+                self.start_health(backups=directory)
+                html = self.get("/health")
+                shown = visible_text(html).split("Technical details")[0]
+                self.assertIn(boxes[state], html)
+                self.assertIn("Backups " + words if name != "36 hours" else words, shown)
+                self.assertEqual((shown.count("Backups"), "What is wrong" in shown), (1, state != "ok"))
+                section = html.split("Backups</h2>", 1)[1].split("<h2>", 1)[0]
+                self.assertIn("Backup: %s (%s)" % (state, reason), section)
+                self.assertEqual("Digest: d1d1d1d1d1d1<" in section.replace("</p>", "<"), reason in ("backup_ok", "backup_stale", "backup_gaps"))
+                if name in ("gaps", "failed"):
+                    self.assertIn("Last row: BACKUP_GAPS; Ended: 2026-11-11 13:00 PST; Files: 24430; Gaps: 2; New kinds of file: 3; "
+                                  "Folders left out on purpose: 10; " if name == "gaps" else "Last row: BACKUP_FAILED:object_damaged:0123456789ab; Ended", section)
+                self.assertEqual(banned_words(html), [])
+                for canary in ("canary", "d1" * 7, "backup-digests", str(self.tmp)):
+                    self.assertNotIn(canary, html)
+
+    # Owner: a run of the unit that failed outside the job, so without a row in the log (reviews of #2673). Fails if a good row
+    # hides it, an older one or that of a backup by hand that ended later, or if "not known" looks good. The word is on the disk,
+    # so a restart of the machine changes no case.
+    def test_a_run_that_failed_without_a_row_is_not_hidden_by_a_good_one(self):
+        good, failed = self.row(), self.row("BACKUP_FAILED:disk_low")  # both of 1:00 PM; the page's clock is 4:00 PM
+        last = " The last result is from Nov 11 at 1:00 PM Pacific time (3 hours ago)."
+        lost = ("stop", "backup_run_failed", "Stopped. The daily backup failed the last time it ran." + last)
+        going = ("unknown", "backup_open", "Could not be read. A backup has begun and has no result yet." + last)
+        unsure = ("unknown", "backup_unconfirmed", "Could not be read. The last result is good, but we cannot tell whether a later backup "
+                  "failed." + last)
+        own = ("stop", "backup_failed", "Stopped. The last backup failed." + last)
+        cases = (
+            ("Docker did not start, or the log was locked", good, "exit-code", *lost),
+            ("the time limit", good, "timeout", *lost),
+            ("goes on, or the machine went down in it", good, "began", *going),
+            ("goes on after a failed one", failed, "began", *own),
+            ("failed with a row of its own", failed, "exit-code", *own),
+            ("never by the unit", good, None, *unsure),
+            ("a word that could not be written", good, "", *unsure),
+            ("a word this user could not write", good, "success", *unsure),
+            ("never by the unit, but the log is enough", failed, None, *own))
+        fine = [dict(check="notify", state="ok", reason_code="notify_ok", since=None)]
+        real_access = os.access
+        for name, row, run, state, reason, words in cases:
+            with self.subTest(name), mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=fine)), \
+                    mock.patch.object(os, "access", side_effect=lambda path, mode: (
+                        real_access(path, mode) and not (name == "a word this user could not write" and mode == os.W_OK))):
+                self.start_health(backups=self.backup_log(row, run=run))
+                html = self.get("/health")
+                shown = visible_text(html).split("Technical details")[0]
+                self.assertIn("Backups " + words, shown)
+                self.assertNotIn("Everything is working", shown)
+                self.assertIn("What is wrong", shown)
+                self.assertIn("Backup: %s (%s)<br>Last row: " % (state, reason), html)
+                self.assertEqual(banned_words(html), [])
+
+    # Owner: the summary with other problems beside the backup (AGE-3184 #2304 review). Fails if a missing assessment hides
+    # the backup, or if the box leaves one of two problems out.
+    def test_summary_counts_the_backup_with_other_checks(self):
+        failed = self.backup_log(self.row("BACKUP_FAILED:disk_low"))
+        stopped = [dict(check="last_run", state="stop", reason_code="no_recent_run", since=None)]
+        cases = ((failed, [], "<p>1 thing stopped: backups. The team fixes it. We cannot tell how 1 more thing is doing: system checks.</p>",
+                  "What is wrong Backups Stopped. The last backup failed."),
+                 (failed, stopped, "<p>2 things stopped: records updates and backups. The team fixes them.</p>", "Backups Stopped. The last"),
+                 (self.backup_log("{"), [], "<h2>We cannot tell</h2>", "What is wrong Backups Could not be read."))
+        for directory, checks, box, line in cases:
+            with self.subTest(box), mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=checks)):
+                self.start_health(backups=directory)
+                html = self.get("/health")
                 self.assertIn(box, html)
                 self.assertIn(line, visible_text(html))
-                self.assertEqual(html.count('class="task-primary"'),
-                                 int(name not in ("not set up", "no warning", "no assessment, unreadable")))
-                self.assertEqual(visible_text(html).count("Backups"), 1)  # once, never repeated under Other checks
                 self.assertEqual(banned_words(html), [])
-                self.assertNotIn("backup-dir-canary", html)
 
     def backup_dir(self, name="backup-alerts"):
         path = self.tmp / name
         path.mkdir(mode=0o700)
         return path
-
-    def backup_section(self, html):
-        return html.split("Backups</h2>", 1)[1].split("<h2>", 1)[0]
-
-    def snapshot(self, directory):
-        return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in directory.iterdir()}, directory.stat().st_mtime_ns
-
-    # Owner: the Backups section. Fails if "no alarm" is shown as a passed or existing backup, if the scan reads
-    # the backup set instead of the alarms, if an unreadable directory looks empty, or if a set path or digest leaks.
-    def test_backup_section_reports_open_alarms_without_certifying_backup(self):
-        def alarm(directory, code, now):  # the producer's own writer, as `records backup-check` calls it
-            ph.write_alerts({"now": now, "checks": [{"check": "backup", "state": "stop", "reason_code": code}]}, directory)
-
-        self.start_health()
-        self.assertIn("Backups: not configured on this console.", self.backup_section(self.get("/health")))
-        empty = self.backup_dir("empty")
-        os.utime(empty, (1793831400, 1793831400))  # 2026-11-04T22:30:00Z
-        self.start_health(backups=str(empty))
-        section = self.backup_section(self.get("/health"))
-        self.assertIn("No backup warning. This does not prove that a backup was made or checked.",
-                      visible_text(self.get("/health")))
-        for fragment in ("No open backup alert.", "last changed 2026-11-04 14:30 PST",
-                         "This is not evidence that a backup exists or was verified."):
-            self.assertIn(fragment, section)
-        self.assertNotIn("entries not shown", section)
-        self.assertEqual(os.stat(empty).st_mtime, 1793831400)
-
-        stale = self.backup_dir("stale")
-        alarm(stale, "backup_stale", "2026-07-01T22:00:00+00:00")
-        alarm(stale, "backup_stale", "2026-11-04T22:30:00+00:00")
-        failed = self.backup_dir("failed")
-        (failed / "health-backup-backup_verify_failed.json").write_text(json.dumps(dict(
-            schema=ph.ALERT_SCHEMA, check="backup", reason_code="backup_verify_failed", state="stop",
-            first_seen="2026-11-04T22:00:00Z", last_seen="2026-11-04T22:30:00Z", set="/srv/backups/set-path-canary",
-            manifest_sha256="d1gest" * 10)))
-        (failed / "notes.txt").write_text("not-an-alert-canary")
-        for directory, sentence, first, plain in (
-                (stale, "The newest recorded backup is older than the allowed age.", "2026-07-01 15:00 PDT",
-                 "The newest backup is too old."),
-                (failed, "The newest recorded backup set failed verification.", "2026-11-04 14:00 PST",
-                 "The newest backup failed its check.")):
-            with self.subTest(directory=directory.name):
-                before = self.snapshot(directory)
-                self.start_health(backups=str(directory))
-                html = self.get("/health")
-                section = self.backup_section(html)
-                for fragment in ("Backup: stop", sentence, f"First seen: {first}", "Last seen: 2026-11-04 14:30 PST"):
-                    self.assertIn(fragment, section)
-                self.assertEqual(section.count("First seen:"), 1)
-                self.assertEqual("1 entries not shown" in section, directory is failed)  # the non-alert file is counted
-                self.assertNotRegex(section, r"(?i)no open backup alert|backup (passed|is ok)")
-                self.assertRegex(visible_text(html), r"What is wrong Backups Stopped since [^.]+\. " + re.escape(plain))
-                self.assertNotIn("No backup warning", html)
-                for canary in ("set-path-canary", "d1gest", "not-an-alert-canary", str(self.tmp), "<form"):
-                    self.assertNotIn(canary, html)
-                self.assertEqual(self.snapshot(directory), before)
-
-        real_open, target = os.open, str(failed)
-
-        def refuse(path, *args, **kwargs):
-            if str(path) == target:
-                raise PermissionError("backup-dir-canary")
-            return real_open(path, *args, **kwargs)
-
-        with mock.patch.object(os, "open", side_effect=refuse):
-            html = self.get("/health")
-        self.assertIn("Backups: unavailable: the backup alerts directory cannot be read safely.", html)
-        self.assertIn("We could not read the backup warnings. This does not mean there are none.", html)
-        self.assertNotIn("No backup warning", html)
-        self.assertNotIn("No open backup alert", html)
-        self.assertNotIn("backup-dir-canary", html)
 
     # Owner: option validation. Fails if a relative, missing, symlinked or console-write-overlapping directory
     # starts a server, or if the refusal comes after bind.

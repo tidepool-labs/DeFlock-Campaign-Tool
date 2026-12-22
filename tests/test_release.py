@@ -1118,7 +1118,7 @@ class Release(Case):
             shapes.rendered_wrapper(out, release=commit, engine='/workspace/x/engine-' + commit)
         values.update({k: v for k, v in self.host['values'].items() if k not in ('PLANTED', 'DOCKER')}, ENGINE_DIR=str(w.e / ('source-' + commit)),
                       HOST_PYTHON=sys.executable, SCHEDULED_TARGET='LIVE', DEFAULT_TARGET='LIVE', console_check_port='8781',
-                      console_export_root='/export', BACKUP_DIR='/box/backup')
+                      console_export_root='/export', BACKUP_DIR='/box/backup', BACKUP_HOST_DIR='/srv/backup', RECORDS_ROOT='/srv/project/processing-v1')
         self.host.update(values=values)
         self.write_host()
         (w.e / 'host/LIVE.json.in').write_text((DR / 'targets/stub.json.in').read_text())

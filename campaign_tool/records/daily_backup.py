@@ -3,9 +3,9 @@
 ``backup-daily`` stops nothing. Files named by the hash of their content are stored once, in DIR/objects. All other files
 are copied, then looked at again until two looks are equal: then the copies belong to one moment, what a power cut would
 have left. SQLite opens the copies only. DIR/sets/set-<utc>.json is the private list of one set, DIR-alerts/ holds the
-digest log (one row of codes and counts per run) and outside.txt, the legacy folders left out on purpose. Every file is in
-the set, or is named in the list by the rule that left it out, or is a gap. No code here deletes a set, writes into the
-project, or prints a path.
+digest log (one row of codes and counts per run), outside.txt, the legacy folders left out on purpose, and last-run, where
+the unit writes how its last run ended. Every file is in the set, or is named in the list by the rule that left it out, or
+is a gap. No code here deletes a set, writes into the project, or prints a path.
 """
 import argparse
 import errno
@@ -23,7 +23,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA, DIGESTS, OUTSIDE = "records-backup-v3", "backup-digests.jsonl", "outside.txt"
+SCHEMA, DIGESTS, OUTSIDE, LAST_RUN = "records-backup-v3", "backup-digests.jsonl", "outside.txt", "last-run"
 WAIT, PAUSE = 1800, 1  # seconds: the longest wait for a quiet moment, and the time between two looks
 FRESH = 10**9  # ns: a change time younger than this may still hide a later write (file systems with whole-second times)
 LEDGER, INTAKE, PORTAL = ("processing-v1/ledger.sqlite", "processing-v1/intake/intake.sqlite",
@@ -423,9 +423,9 @@ def row_of(store, name, trusted):
             "new_kinds": len(body["new_kinds"]), "skipped": Counter(rule for rule, _ in body["skipped"].values())}
 
 
-def logged(into, work, project=None):
+def logged(into, work, project=None, **mark):
     """One run, one row, good or bad: ``work(DIR-alerts)`` runs under the lock of the digest log, its row is appended and
-    printed. Returns the row."""
+    printed. Returns the row. ``mark`` goes into every row, so that the Health page can pass over those of the import."""
     os.umask(0o077)
     state = into.with_name(into.name + "-alerts")
     try:
@@ -442,7 +442,7 @@ def logged(into, work, project=None):
             except Exception as error:  # noqa: BLE001 - a run always ends in a row, and no message is printed
                 row = {"code": "BACKUP_FAILED:" + code_of(error)}
             shutil.rmtree(into / "stage", ignore_errors=True)
-            row["at"] = datetime.now(timezone.utc).isoformat()
+            row.update(mark, at=datetime.now(timezone.utc).isoformat())
             log.seek(max(log.seek(0, os.SEEK_END) - 1, 0))
             cut = log.read(1) not in (b"", b"\n")  # a run that died inside its row: keep this row on a line of its own
             line = b"\n" * cut + json.dumps(row, sort_keys=True).encode() + b"\n"

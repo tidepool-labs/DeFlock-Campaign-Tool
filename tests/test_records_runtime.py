@@ -998,27 +998,55 @@ class RendererTests(unittest.TestCase):
             if path.is_file():
                 self.assertIsNone(re.search(r"@[A-Z_]+@", path.read_text()), path.name)
 
+    @property
+    def backup_values(self):
+        return {**self.values, "RECORDS_ROOT": "/srv/project/processing-v1", "CONTAINER_PROJECT_DIR": "/c/project",
+                "CONTAINER_USER": "records", "CONTAINER_ENGINE_DIR": "/srv/engine", "CONTAINER_PYTHON": "/usr/bin/python3",
+                "ANALYSIS_ROOT": "/srv/analysis", "DECISIONS_DIR": "/srv/decisions", "CONSOLE_EXPORT_DIR": "/srv/export",
+                "BACKUP_DIR": "/c/backups", "BACKUP_HOST_DIR": "/srv/backups"}
+
     def test_backup_check_units_render_only_with_backup_dir(self):
+        panel = {**self.backup_values, "console_port": "8790", "console_export_root": "/srv/export"}
+        self.values = {key: value for key, value in panel.items() if not key.startswith("BACKUP_")}
         self.do_render(out=self.tmp / "plain")
-        extra = {"BACKUP_DIR": "/srv/backups", "CONTAINER_USER": "records", "CONTAINER_ENGINE_DIR": "/srv/engine",
-                 "CONTAINER_PYTHON": "/usr/bin/python3"}
-        written = self.do_render(values={**self.values, **extra}, out=self.tmp / "with")
+        written = self.do_render(values=panel, out=self.tmp / "with")
         plain, with_dir = self.tmp / "plain", self.tmp / "with"
         self.assertFalse(list(plain.glob("records-backup-check.*")))
         self.assertEqual({"records-backup-check.service", "records-backup-check.timer"},
                          set(written) - {p.relative_to(plain).as_posix() for p in plain.rglob("*") if p.is_file()})
         for path in plain.rglob("*"):
             if path.is_file():
-                self.assertEqual(path.read_bytes(), (with_dir / path.relative_to(plain)).read_bytes(), path.name)
+                more = b" --backup-alerts-dir /srv/backups-alerts\n" if path.name == "records-console.service" else b"\n"
+                self.assertEqual(path.read_bytes().replace(b"--actor G\n", b"--actor G" + more),
+                                 (with_dir / path.relative_to(plain)).read_bytes(), path.name)
         timer = (with_dir / "records-backup-check.timer").read_text().splitlines()
         self.assertIn("OnCalendar=*-*-* 06:10", timer)
         self.assertIn("Persistent=true", timer)
-        exec_start = [line for line in (with_dir / "records-backup-check.service").read_text().splitlines()
-                      if line.startswith("ExecStart=")][0]
-        self.assertEqual(exec_start, "ExecStart=/usr/bin/docker exec -u records records env PYTHONPATH=/srv/engine "
-                         "/usr/bin/python3 -B -m campaign_tool.records backup-check --into /srv/backups")
         for path in with_dir.glob("records-backup-check.*"):
             self.assertIsNone(re.search(r"@[A-Z_]+@", path.read_text()), path.name)
+
+    def test_a_backup_value_that_is_missing_or_does_not_fit_is_refused_by_name(self):
+        """The line itself runs in tests/records/test_daily_backup.py."""
+        self.do_render(values={**self.backup_values, "BACKUP_ROOTS": "/srv/r1:/c/r1,/srv/r2:/c/r2"}, out=self.tmp / "good")
+        cases = [(key, None) for key in ("ANALYSIS_ROOT", "BACKUP_HOST_DIR", "CONTAINER_PROJECT_DIR", "CONTAINER_PYTHON", "CONTAINER_USER",
+                                         "DECISIONS_DIR", "DOCKER", "ENGINE_DIR", "EXPECTED_IMAGE", "MIN_FREE_BYTES", "RECORDS_ROOT")]
+        cases += [(key, bad) for key in self.render.BACKUP_PATHS for bad in ("relative", "/", "/a,b", "/a:b", "/a/../b", "/a/")]
+        cases += [("BACKUP_ROOTS", bad) for bad in ("/srv/r1", "/srv/r1:/c/r1:/x", "/srv/r1:c", "/srv/r1:/c/r1,", ":")]
+        cases += [("RECORDS_ROOT", "/srv/project/records"), ("RECORDS_ROOT", "/processing-v1"), ("BACKUP_HOST_DIR", "/srv/project/backups"),
+                  ("BACKUP_HOST_DIR", "/srv"), ("BACKUP_DIR", "/c/project/backups"), ("DECISIONS_DIR", "/c/project/decisions"),
+                  ("DECISIONS_DIR", "/srv/analysis/.analysis"), ("ANALYSIS_ROOT", "/c/project"), ("BACKUP_ROOTS", "/srv/r1:/c/project/r1"),
+                  ("BACKUP_ROOTS", "/srv/r1:/c"), ("BACKUP_FLOOR", "1"), ("BACKUP_PROJECT", "/srv"), ("BACKUP_ROOT_MOUNTS", "/srv")]
+        for index, (key, bad) in enumerate(cases):
+            with self.subTest(key=key, value=bad):
+                values = {**self.backup_values, key: bad}
+                if bad is None:
+                    del values[key]
+                with self.assertRaisesRegex(self.render.RenderError, r"\b(%s|BACKUP_HOST_DIR)\b" % key if bad == "/processing-v1" else r"\b%s\b" % key):
+                    self.do_render(values=values, out=self.tmp / str(index))
+                self.assertFalse((self.tmp / str(index)).exists())
+        for key in ("BACKUP_HOST_DIR", "BACKUP_ROOTS"):  # without BACKUP_DIR they mean nothing
+            with self.assertRaisesRegex(self.render.RenderError, key):
+                self.do_render(values={**self.values, key: "/srv/backups"}, out=self.tmp / key)
 
     def test_analysis_kit_renders_only_with_analysis_root_and_leaves_the_rest_byte_identical(self):
         self.do_render(out=self.tmp / "plain")

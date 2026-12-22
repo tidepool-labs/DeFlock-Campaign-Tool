@@ -1,11 +1,13 @@
 """GET /health: read-only pipeline evidence for the private console."""
+import io
+import json
 import math
 import os
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import console_data_age, console_layout, console_runs_model, pipeline_health as health
+from . import console_data_age, console_layout, console_runs_model, daily_backup, pipeline_health as health
 from .outcomes.reading import esc
 
 PATHS = ("/health",)
@@ -66,10 +68,6 @@ REASONS = {
     "disk_low": "A filesystem is low on free space.",
     "disk_ok": "The checked filesystems have enough free space.",
     "disk_unreadable": "Free space could not be read for a filesystem.",
-    "backup_none": "No backup has been recorded for the check to verify.",
-    "digests_invalid": "The backup record list could not be read or is malformed.",
-    "backup_verify_failed": "The newest recorded backup set failed verification.",
-    "backup_stale": "The newest recorded backup is older than the allowed age.",
 }
 
 
@@ -99,11 +97,11 @@ def _pacific(stamp):
         return "unknown"
 
 def read_open_alerts(directory) -> dict:
-    """Return state, projected rows, ignored entry count and directory mtime (epoch seconds)."""
+    """Return state, projected rows and ignored entry count."""
     try:
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
-            mtime, rows, ignored = os.fstat(fd).st_mtime, [], 0
+            rows, ignored = [], 0
             for name in sorted(os.listdir(fd)):
                 match = health.ALERT_RE.fullmatch(name)
                 if match:
@@ -122,8 +120,8 @@ def read_open_alerts(directory) -> dict:
         finally:
             os.close(fd)
     except OSError:
-        return dict(state="unavailable", rows=[], ignored=None, mtime=None)
-    return dict(state="ok", rows=rows, ignored=ignored, mtime=mtime)
+        return dict(state="unavailable", rows=[], ignored=None)
+    return dict(state="ok", rows=rows, ignored=ignored)
 
 def _state(check):
     return check.get("state") if check.get("state") in STATES else "unknown"
@@ -154,27 +152,6 @@ def _alerts(target):
     ignored = result["ignored"]
     return (("<ul>" + "".join(rows) + "</ul>" if rows else "<p>No validated open alerts found.</p>")
             + (f"<p>{ignored} entries not shown (not open alerts or could not be validated).</p>" if ignored else ""))
-
-def _backups(directory):
-    """Open backup-check alarms only. Absence of an alarm is never shown as proof that a backup exists or was verified."""
-    if directory is None:
-        return "<p>Backups: not configured on this console.</p>"
-    result = read_open_alerts(directory)
-    if result["state"] != "ok":
-        return "<p>Backups: unavailable: the backup alerts directory cannot be read safely.</p>"
-    rows = [r for r in result["rows"] if r["check"] == "backup"]
-    ignored = result["ignored"] + len(result["rows"]) - len(rows)  # other checks' alerts are counted, never shown
-    if rows:
-        shown = ("<ul>" + "".join(f"<li><strong>{_label(r['check'])}: {r['state']}</strong> — {_reason(r['reason_code'])}<br>"
-                                   f"First seen: {_pacific(r['first_seen'])}; Last seen: {_pacific(r['last_seen'])}</li>" for r in rows) + "</ul>")
-    else:
-        try:
-            changed = _pacific(datetime.fromtimestamp(result["mtime"], timezone.utc))
-        except (OSError, OverflowError, ValueError):
-            changed = "unknown"
-        shown = (f"<p>No open backup alert. The alerts directory last changed {changed}. "
-                 "This is not evidence that a backup exists or was verified.</p>")
-    return shown + (f"<p>{ignored} entries not shown (not open backup alerts or could not be validated).</p>" if ignored else "")
 
 def _disk(label, path):
     from . import admin_panel
@@ -292,12 +269,16 @@ SAYS = {
     "disk_low": "Storage is getting low.",
     "disk_ok": "There is enough storage space.",
     "disk_unreadable": "We could not read how much storage is free.",
-    "backup_none": "No backup has been recorded yet.",
-    "digests_invalid": "The list of backups could not be read.",
-    "backup_verify_failed": "The newest backup failed its check.",
-    "backup_stale": "The newest backup is too old.",
-    "backup_alerts_unreadable": "We could not read the backup warnings. This does not mean there are none.",
-    "backup_alerts_not_configured": "Backup warnings are not set up on this console.",
+    "backup_ok": "The last backup is whole and was checked.",
+    "backup_none": "No daily backup has been made yet.",
+    "backup_failed": "The last backup failed.",
+    "backup_run_failed": "The daily backup failed the last time it ran.",
+    "backup_open": "A backup has begun and has no result yet.",
+    "backup_unconfirmed": "The last result is good, but we cannot tell whether a later backup failed.",
+    "backup_gaps": "The last backup has gaps: at least one file is missing or damaged.",
+    "backup_stale": "The last backup is more than 36 hours old.",
+    "backup_log_unreadable": "We could not read how the last backup went.",
+    "backup_alerts_not_configured": "So we cannot tell whether our records are backed up.",
     "checks_unreadable": "We could not read the system checks.",
 }
 NAMES.update(backup="Backups", system_checks="System checks", agency_mail="Agency mail")
@@ -314,9 +295,13 @@ SAYS.update({
     "agency_mail_filed": "Every email from an agency is on What happened.",  # = mail_coverage.words(), same page
     "agency_mail_unavailable": "We could not check whether every email from an agency is on What happened.",
 })
-# Backup warnings are read apart from the engine's checks but count in the summary and the list of problems, so the
-# page never says everything is fine while a backup warning is open or cannot be read (AGE-3184 #2304 review).
-OFF = health.NOT_CONFIGURED | {"backup_alerts_not_configured"}
+# The backup is read apart from the engine's checks but counts in the summary and the list of problems, so the page never
+# says everything is fine without a fresh, whole backup, also when this console was not told where to look.
+OFF = health.NOT_CONFIGURED
+BACKUP_MAX_AGE = timedelta(hours=36)
+BACKUP_RUNS = {"success": ("ok", "backup_ok"), "began": ("unknown", "backup_open"), None: ("unknown", "backup_unconfirmed")}
+BACKUP_CODES = re.compile(r"BACKUP_(?:OK|GAPS|FAILED(?::\w{1,64}){1,2})", re.ASCII)
+BACKUP_COUNTS = (("files", "Files"), ("gaps", "Gaps"), ("new_kinds", "New kinds of file"))
 UNREAD = dict(check="system_checks", state="unknown", reason_code="checks_unreadable")
 STATE_WORDS = {"stop": "Stopped", "warn": "Needs a look", "unknown": "Could not be read"}
 PLACES = {"runtime": "System storage", "records_root": "Records storage"}
@@ -451,22 +436,43 @@ def _with(check, extra):
     return "%s %s" % (_says(check), words)
 
 
-def _backup_checks(directory):
-    """Open backup warnings as checks, plus one for a directory that is not set up or cannot be read. No open
-    warning gives no check: the Backups line under Other checks says so and that it proves nothing."""
+def _backup(directory, now):
+    """(check, its age in words, details) from the last daily row in the log of `records backup-daily`. The age is counted
+    here, so a job that never ran is a problem too. Only a fresh BACKUP_OK is good, and only when the unit's last run ended well:
+    one that Docker did not start or that systemd ended has no row. Rows of the one-time import are passed over. A line that is no
+    row hides how a later run went, so an older row is never shown in its place."""
+    def answer(state, reason, words=None, details=""):
+        return dict(check="backup", state=state, reason_code=reason), words, details
+
     if directory is None:
-        return [dict(check="backup", state="unknown", reason_code="backup_alerts_not_configured")]
-    result = read_open_alerts(directory)
-    if result["state"] != "ok":
-        return [dict(check="backup", state="unknown", reason_code="backup_alerts_unreadable")]
-    return [dict(check="backup", state=r["state"], reason_code=r["reason_code"], since=r["first_seen"].isoformat())
-            for r in result["rows"] if r["check"] == "backup"]
-
-
-def _plain_backups(backups):
-    if backups:
-        return None  # listed with the other checks above
-    return "No backup warning. This does not prove that a backup was made or checked."
+        return answer("unknown", "backup_alerts_not_configured")
+    word, log = Path(directory, daily_backup.LAST_RUN), io.BytesIO()
+    try:
+        # The unit runs as this user. Where this user could not write the word either, it may be that of an older run: None.
+        run = os.access(word, os.W_OK) and word.read_text().strip() or None
+        daily_backup.digest(os.path.join(directory, daily_backup.DIGESTS), log)
+        for line in reversed(log.getvalue().splitlines()):
+            row = json.loads(line)
+            if not row.get("imported") and row["code"] != "BACKUP_IMPORTED":
+                break
+        else:
+            return answer("stop", "backup_none")
+        code, at = row["code"], _time(row["at"])
+        if not BACKUP_CODES.fullmatch(code) or at > now:
+            raise ValueError
+        words = "The last result is from %s Pacific time (%s)." % (_when(at).replace(", ", " at "), console_data_age._ago(now - at))
+        details = [f"Last row: {code}", "Ended: " + _pacific(at)]
+        details += [f"{label}: {row[key]}" for key, label in BACKUP_COUNTS if type(row.get(key)) is int]
+        if type(left := row.get("skipped", {}).get("outside")) is int:
+            details.append(f"Folders left out on purpose: {left}")
+        if re.fullmatch("[0-9a-f]{64}", digest := row.get("manifest_sha256", "")):
+            details.append("Digest: " + digest[:12])
+    except (daily_backup.Unreadable, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+        return answer("stop", "backup_none") if str(error) == "missing" else answer("unknown", "backup_log_unreadable")
+    bad = ("backup_stale" if now - at > BACKUP_MAX_AGE else "backup_failed" if code.startswith("BACKUP_FAILED")
+           else "backup_gaps" if code == "BACKUP_GAPS" else None)
+    state, reason = ("stop", bad) if bad else BACKUP_RUNS.get(run, ("stop", "backup_run_failed"))
+    return answer(state, reason, words, "; ".join(details))  # "last result", not "it": a later run may have left no row
 
 
 def _plain_space(system, places):
@@ -526,9 +532,9 @@ def serve(handler):
     places = dict(PLACES, records_root="This console's copy") if pin else PLACES
     report, fault = assessment(options, pin, handler.server.analysis_root, now)
     checks = report.get("checks", [])
-    backups = _backup_checks(handler.server.backup_alerts_dir)
-    rolled = list(checks or [UNREAD]) + backups
-    others = (("Backups", _plain_backups(backups)),
+    backup, ended, details = _backup(handler.server.backup_alerts_dir, now)
+    rolled = list(checks or [UNREAD]) + [backup]
+    others = (("Backups", ended),
               ("Storage space", _plain_space(system, ((places["runtime"], runtime), (places["records_root"], root)))),
               ("This console's data", _plain_data(pin, path, now)))
     from . import mail_coverage
@@ -540,7 +546,8 @@ def serve(handler):
                 f"{_details(c, report, roles)}</p>" for c in checks)
     if not checks:
         body.append(f"<p>Health checks: unavailable: {'no checks were returned.' if report else fault}</p>")
-    body.extend(("<h2>Open alerts</h2>", _alerts(target), "<h2>Backups</h2>", _backups(handler.server.backup_alerts_dir),
+    body.extend(("<h2>Open alerts</h2>", _alerts(target), "<h2>Backups</h2>",
+                 f"<p>Backup: {backup['state']} ({backup['reason_code']})<br>{esc(details)}</p>",
                  "<h2>Free disk space</h2>",
                  "<ul>" + _disk(roles["runtime"], runtime) + _disk(roles["records_root"], root) + "</ul>" if system
                  else "<p>Disk readings: unavailable: Disk checks are disabled.</p>",

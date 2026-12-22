@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from unittest import mock
 
@@ -24,8 +24,6 @@ from tests.records.test_console_documents import H1, H2, RUN, build, put
 
 
 class DocumentPlainWords(unittest.TestCase):
-    on_project = "test_scanned_document_without"  # on an export the page says nothing of a missing page list
-
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -171,17 +169,17 @@ class DocumentPlainWords(unittest.TestCase):
         self.assertIn(doc.UNREADABLE, page.split('<details class="tech">', 1)[1])
         self.assertEqual(banned_words(page), [])
 
-    # RETURN #2297 (repeat): with no page list for a scanned document, because the page ledger is busy or has no row
-    # for it, the page must not read as "nothing to check"; it says so and keeps the button. A document that is not
-    # scanned gets no button either way.
+    # RETURN #2297 (repeat): with no page list for a scanned document, because the page ledger cannot be read or has no
+    # row for it, the page must not read as "nothing to check"; it says so and keeps the button. A document that is not
+    # scanned gets no button either way. The pages that the copy's own review list names are shown all the same.
     def test_scanned_document_without_its_page_list_keeps_the_check_button(self):
-        ledger = self.project / console_export.LEDGER
-        journal = ledger.with_name(ledger.name + "-journal")
-        cases = (("busy", lambda: journal.write_bytes(b"x")),  # a writer is mid-change: snapshot_ro raises LedgerBusy
-                 ("no rows", lambda: journal.unlink() or self._clear_pages()))
-        for name, arrange in cases:
-            arrange()
-            with self.subTest(name):
+        busy = mock.patch.object(doc, "snapshot_ro", side_effect=doc.LedgerBusy("busy"))
+        with busy:
+            self.assertIn("Scanned pages (2)", self.get("/document?id=" + H1[:12])[1])
+        with closing(sqlite3.connect(self.project / console_export.LEDGER)) as db, db:
+            db.execute("DELETE FROM page_state")
+        for name, ledger in (("no rows", nullcontext()), ("busy", busy)):
+            with self.subTest(name), ledger:
                 status, page = self.get("/document?id=" + H1[:12])
                 self.assertEqual(status, 200)
                 shown = visible_text(page[page.index("<main"):])
@@ -194,10 +192,9 @@ class DocumentPlainWords(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertNotIn('class="task-primary"', other)
                 self.assertNotIn("scanned pages", visible_text(other[other.index("<main"):]))
-
-    def _clear_pages(self):
-        with closing(sqlite3.connect(self.project / console_export.LEDGER)) as db, db:
-            db.execute("DELETE FROM page_state")
+                self.assertNotIn(doc.UNREADABLE, other)
+                live = {"project": self.project, "source": mock.Mock(snapshot=False)}  # the project folder says it too
+                self.assertEqual(doc._ocr(live, H1, doc._ledger_pages(self.project, H1), "ocr_unreviewed"), (None, doc.UNREADABLE))
 
 
 TEXT_ROUTE = doc.TEXT_ROUTES["ocr_unreviewed"]
