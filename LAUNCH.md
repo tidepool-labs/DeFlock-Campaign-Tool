@@ -102,7 +102,7 @@ with `DRY_RUN=1` and read the recorded plan before running it live.
 - Worker executors for `send_request` and `send_followup` fail `sender_not_configured` until
   the engine outbox is bound to the `MailSender` port; the outbox works as a CLI today.
 - Runner answers `newsletter_draft` and `backup` jobs with `blocked` (no handler yet).
-- OCR: `records run --ocr` uses local tesseract/pdftoppm per page and records a visual-review
+- OCR: the extract step uses local tesseract/pdftoppm per page and records a visual-review
   hold; without the tools an image-only page is held with an alert, never faked.
 - The CLI kit selects all discovered agencies by default while the wizard unticks CHP and the
   district attorney; pick one default.

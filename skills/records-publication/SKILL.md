@@ -5,9 +5,9 @@ description: Prepare and stage exact approved sanitized Flock findings with curr
 
 # Records Publication
 
-Read the common contract and **Publication** stage. Verify the exact public bytes, manifest, privacy and independent-review dependencies, current owner decision and cleared retirement hold. Run the upgraded pipeline on the root before publisher use. A passed scanner is not substantive privacy clearance.
+Read the common contract and **Publication** stage. Verify the exact public bytes, manifest, privacy and independent-review dependencies, current owner decision and cleared retirement hold. A passed scanner is not substantive privacy clearance.
 
-Use `publish.approve(...)` and `publish.publish(..., staging=...)` only within the approved scope; engine staging is not a live deploy. Preserve the existing root/target locks and journals. Changed dependencies revoke approval even when text is unchanged. Corrections use `publish.reopen(...)`; rollback must verify retained history and current authority, never restore an obsolete runtime that removes guards.
+Use `publish.approve(...)` and `publish.publish(..., staging=...)` only within the approved scope; engine staging is not a live deploy. Preserve the existing root/target locks and journals. Changed dependencies revoke approval even when text is unchanged. Rollback must verify retained history and current authority, never restore an obsolete runtime that removes guards.
 
 Require the supported deployment and item approval for the live target. Report proposed, staged and deployed receipts separately; notify the parent only through the verified status adapter.
 

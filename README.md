@@ -25,7 +25,7 @@ The portable offline starter below requires Python 3.11 or newer and no third-pa
 Python packages. Full records intake/extraction has a separate Linux runtime and
 parser requirements; see [Records runtime](docs/RECORDS-RUNTIME.md). The starter
 running on macOS does not make it a records host: `python3 tools/records_host_check.py
---target RUNTIME_DIR` answers row by row which requirement a machine fails ([host check](docs/RECORDS-CONTAINER-HOST.md#host-preflight)).
+--target RUNTIME_DIR` answers row by row which requirement a machine fails ([host check](docs/RECORDS-RUNTIME.md#host-preflight)).
 
 ```sh
 git clone https://github.com/Grahammmm/DeFlock-Campaign-Tool.git
@@ -97,77 +97,23 @@ Tested offline, deploy scheduled, nothing provisioned: see [hosted path status](
 
 ## Run the records pipeline
 
-`python3 -m campaign_tool.records run --root ../records-root --inbox ../inbox` preserves every
-`.eml` in the inbox and advances each original through extract, catalog, detect, review
-(with an independent challenge pass), compare and privacy in one ledger. `records status --root`
-prints the counts, blocked items and proposals awaiting the owner. Model calls are optional
-(`MODEL_BASE_URL`, `CHALLENGE_MODEL_BASE_URL`) and only ever receive locally redacted text.
-Nothing is published or sent by this command. `records approve --root R --proposal ID --owner YOU`
-binds your decision to the exact public bytes; `records publish --root R --proposal ID --staging DIR`
-copies only approved bytes to a staging directory with versioned releases, and `--rollback`
-restores the previous release. There is no live target in the engine. `records reopen --root R
---proposal ID --reason "..."` is the correction path: it reopens review (or an earlier stage with
-`--stage`) for that record, clears the approval, and the next `records run` regenerates the public
-content for re-approval; `publish` then records a correction against the previous release.
-`records status` lists `drifted_proposals` whenever a public file on disk no longer matches the
-reviewed hash in the ledger; such a file can never be published.
-
-`records run` holds an exclusive lock on the root (`run.lock`), so a second run on the same
-root fails at once with `root_locked` instead of racing for stage leases. Under that lock it
-first finalises any run a dead process left open (`interrupted`) and frees that process's
-abandoned stage leases, so a crash between a lease and its promotion is recovered on the next
-run rather than after a 300-second TTL; both are recorded as keyed alerts. The intake report
-separates `preserved` (new occurrences) from `replayed` (bytes and occurrence already held).
-
-`records run --root R --mail-config /path/mail.json` fetches new messages over IMAP before
-advancing stages. `mail.json` is an owner-only (0600) file naming `host`, `username`,
-`account_id`, optional `folders` and either `password_file` (0600) or `password_env`; the
-password never appears in reports, run rows or checkpoints. An existing owner-only
-flat JSON credential file can instead be reused through a generic `password_source`
-mapping; see [private IMAP configuration](docs/IMAP-CONFIG.md). The global
-`max_messages_per_run` defaults to 200 and accepts integers from 1 through 200;
-failed fetches and replays consume the same budget across all folders, with
-deferred counts reported and deferred UIDs left checkpoint-safe. Messages are fetched with
-`BODY.PEEK[]`, so fetching never touches read flags or uses them as state (marking saved mail read is the
-separate, opt-in [`mail-seen`](docs/IMAP-CONFIG.md) command). A per-folder
-`(uidvalidity, highest_uid)` checkpoint in the ledger advances only past fully preserved
-messages; a UIDVALIDITY change re-enumerates the folder and byte identity keeps the replay
-free of duplicate originals. Folders the account exposes but the config omits, and configured
-folders the server lacks, raise keyed alerts visible in `records status`.
-
-### Seed request candidates from a reviewed tracker
-
-With the records runner stopped, preview the rows to add to an existing private project:
+The daily run works through a stage plan; [deploy/records-runtime](deploy/records-runtime/README.md) sets it up. It publishes
+and sends nothing. Without that setup, a group takes records in by hand, on Linux:
 
 ```sh
-python3 -m campaign_tool.records requests-import --project PROJECT --tracker MASTER-REQUEST-TRACKER.csv
+python3 -m campaign_tool.records project-init --project PROJECT --campaign-root CAMPAIGN
+python3 -m campaign_tool.records mail-poll --config MAIL.json --store STORE
+python3 -m campaign_tool.records adopt-mail --root PROJECT/processing-v1 --mail-history STORE/mail-poll/mail --config ADOPT.json --apply
 ```
 
-Add `--apply` to insert missing agencies and requests. The CSV must have an `agency`
-and `request_id` for each row, with unique request IDs; `submitted` (or `submitted_at`)
-and `status` are optional. The request ID becomes the reference used to suggest matches
-from mail subjects. Conflicting identities refuse the whole import, including a request ID
-the ledger already holds under another agency or spelling
-(`tracker_row_N:external_ref_conflict`; fix the tracker's agency name). Existing rows are
-never updated; rerunning with the same tracker adds zero rows. The import does not link
-mail, refresh pending decisions, or write approvals. The next outputs run can suggest
-candidates; each link still needs review.
+`mail-poll` downloads new mail and `adopt-mail` saves it into the project; repeat both for new mail. The two files are described in
+[IMAP-CONFIG.md](docs/IMAP-CONFIG.md) and [RECORDS-MAIL-ADOPTION.md](docs/RECORDS-MAIL-ADOPTION.md); standalone documents go in with
+[`document-import`](docs/RECORDS-DOCUMENT-DROP.md). Mail that `mail-poll` holds in quarantine is not saved, and the daily run
+reads `PROJECT/mail-history` only, not `STORE`.
 
-To seed a campaign that already has registry IDs, use a private reviewed tracker
-copy with a `Canonical agency ID` column and pass `--canonical-agency-ids` for
-both preview and apply. Every row needs an exact registry slug (lowercase letters,
-digits and single hyphens between groups, at most 60 characters). A name and ID
-must agree with each other throughout the file and with any existing ledger row;
-the importer does not guess aliases or rename agencies. Preview first. The
-ledger custodian should back up the stopped ledger before apply and restore that
-backup if the readback fails, before resuming the runner.
-
-Add `--portal-hosts` with a `Portal host` column (blank allowed) to record each new
-agency's own records-portal host, for example its NextRequest subdomain. A portal
-download from exactly that host then offers that agency's requests as link
-candidates. The host is set only on agencies the import creates; one that differs
-from an existing agency's host, or that another agency holds, refuses the file
-(`tracker_row_N:portal_host_conflict`).
+`records publish --root R --proposal ID --staging DIR` copies only approved bytes to a staging directory with versioned
+releases, and `--rollback` restores the previous release. There is no live target in the engine. Every writer holds the root's
+`run.lock`, so a second one fails at once with `root_locked`.
 
 ## Planned, not yet implemented
 

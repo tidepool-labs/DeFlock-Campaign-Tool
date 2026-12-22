@@ -307,7 +307,7 @@ A tie is never edited or deleted. A reply tied to the wrong request is corrected
    `decisions-apply`) and nothing is appended. If it changes after the approval was recorded, the approval record stays and
    still no link is appended. An exact replay of an applied replacement is a no-op. A queue-only request, an unsigned
    or wrong-choice approval and a tampered fingerprint never move a link.
-5. `read_links` keeps the latest valid line per message, so the **next** `records run` outputs stage reads the new request
+5. `read_links` keeps the latest valid line per message, so the outputs stage of the **next** daily run reads the new request
    into `received-items.json`; earlier run outputs are not rewritten. Nothing is sent or published, and the earlier link
    line and the message evidence are kept. To refresh the console after a decision, take a new export.
 

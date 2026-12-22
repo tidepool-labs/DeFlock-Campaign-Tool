@@ -1,6 +1,6 @@
 """Silent-stop watch for the records pipeline: one content-free "Run health" line.
 
-``records health`` knows the configured run calendar (weekdays twice a day by
+``records.schedule`` knows the configured run calendar (weekdays twice a day by
 default). This module adds what it cannot
 see: mail that arrived but no run consumed, a mail poll that stopped, repeated
 failed runs, a failed notify, a run report that went stale, an outputs stage that keeps repeating one failure code and

@@ -1,4 +1,4 @@
-# Private IMAP config: reusable JSON credential sources and fetch budget
+# Private IMAP config: reusable JSON credential sources
 
 The engine can read one literal field from an existing, flat JSON exporter
 credential file. The file does **not** need to be converted into engine config.
@@ -69,46 +69,16 @@ having these new JSON-source protections.
 
 Errors use stable codes, never source paths, source values or parser/OS error
 text. Fetch/preserve and connection errors do not echo underlying exception
-messages. `redacted()` uses an operational-field allowlist; password values,
-source descriptors and arbitrary extra fields never enter the fingerprint.
-Credential rotation does not change the fingerprint. The effective fetch limit
-does, including the new default; historical run identity hashes may consequently
-differ after upgrade.
+messages.
 
-## Global attempted-fetch budget
+## Message limit
 
-`max_messages_per_run` defaults to **200** for existing configs. It must be an
-integer from 1 through 200; booleans, strings, floats, zero and higher values
-are rejected. For a small synthetic batch, set `"max_messages_per_run": 2`.
-The same validation applies to programmatic intake configs.
-
-The budget is shared across every configured folder, in configured order (or
-sorted server order when all folders are selected). Each attempted FETCH consumes
-one slot **before** it happens, including failures and UIDVALIDITY replay.
-No folder gets a separate 500-message allowance. Once exhausted, later folders
-are still listed, selected and searched for visibility, but not fetched.
-This bounds fetched messages, not LIST/SEARCH response size or downstream work.
-A perpetually busy earlier folder can delay later folders; configure order
-deliberately. There is no scheduling or fairness change in this slice.
-
-Reports include global and per-folder `attempted`, `deferred` and
-`limit_reached`, plus the effective global `max_messages_per_run`.
-`new` is the full searched candidate count. `deferred` counts candidates not
-attempted, whether due to budget exhaustion or an earlier folder failure.
-The failed attempted UID is counted as a failure, not deferred, and is retried.
-Global `limit_reached` means the attempted count equals the limit, even if no
-backlog remains; a folder's flag means it has deferred candidates when the global
-limit has been used. A failed selection/search cannot provide a deferred count,
-and remains an explicit folder failure.
-
-Only fully preserved UIDs advance the checkpoint. Deferred UIDs never do.
-New/reset folders can still establish a zero checkpoint without fetching.
-Subsequent runs resume deferred/failed candidates from the durable checkpoint.
+`max_messages_per_run` is an integer from 1 through 200 and defaults to 200; every other value is refused.
 
 ## Synthetic checks only
 
 ```sh
-python3 -B -m unittest tests.records.test_imap_intake tests.records.test_imap_config_sources -v
+python3 -B -m unittest tests.records.test_imap_config_sources -v
 python3 -B -m unittest discover -v
 python3 -B tools/check_public_tree.py
 node scripts/scan-secrets.mjs
@@ -127,9 +97,7 @@ allowlist includes `ambiguous_inline_body_part`, `unsupported_rfc822_part`,
 Unknown codes, arbitrary exception classes, subclasses, nonstring or multiple
 arguments and arbitrary exception text remain `fetch_or_preserve_failed`.
 Exception formatters are not called. A code reports a failure classification,
-not source content or a credential. Failed attempts still consume the global
-budget and do not advance checkpoints; the existing keyed alert identity is
-unchanged. Extending this allowlist requires review, not a pattern-based trust
+not source content or a credential. Extending this allowlist requires review, not a pattern-based trust
 rule or blanket acceptance of a project's exception messages.
 
 ## Mark saved mail read: `records mail-seen`
