@@ -409,6 +409,9 @@ class FlockReviewTest(unittest.TestCase):
         self.assertIn("\n16 f3-findings wait waiting openai/gpt-5.5 (upstream changed)\n", out)
         (p["out"] / "inputs" / "records" / "1__doc.pdf").write_text("y\n")
         self.assertTrue(self.status(config).startswith("1 inventory run stale (inputs changed)\n2 logs run pending (needs inventory)\n"))
+        cfg["facts_intake"]["batch_revision"] = "new records"  # each stage looks at the block of its own step
+        config.write_text(json.dumps(cfg))
+        self.assertTrue(self.status(config).startswith("1 inventory run stale (inputs changed, config changed)\n"))
 
     def test_status_reason_output_changed_missing_and_more(self):
         config, p = make_review(self.tmp)

@@ -113,6 +113,8 @@ class FlockReviewVerifyTest(unittest.TestCase):
         code, out = tool("run", config, full=True)
         self.assertEqual((code, out.count("rc="), out.count("WAITING")), (0, 0, 0), out)
         self.assertTrue(tool("status", config)[1].endswith("stages=28 done=26 stale=0 waiting=0 pending=0 failed=0 skip=2 next=- locked=no\n"))
+        (p["RUN"] / "VERIFY.csv").write_text("edited\n")  # the file that the f4 mark covers
+        self.assertIn("\n26 f4 wait waiting openai/gpt-5.5 (changed since mark)\n", tool("status", config)[1])
 
     def test_cached_report_invalidates_when_inventory_becomes_analysis_only(self):
         config, p, code, out = self.reach_verify()
