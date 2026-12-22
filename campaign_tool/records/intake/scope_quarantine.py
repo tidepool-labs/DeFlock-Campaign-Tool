@@ -48,22 +48,32 @@ def look(out, paths):
 
 
 @contextlib.contextmanager
+def first_lock(root):
+    """The records-root lock where no run has made its file yet. The file appears already
+    locked, never over another one: FileExistsError says that a run was faster."""
+    draft=root/("run.lock.%d"%os.getpid())
+    with draft.open("x") as lock:
+        try: fcntl.flock(lock,fcntl.LOCK_EX); os.link(draft,root/"run.lock")
+        finally: draft.unlink()
+        yield
+
+
+@contextlib.contextmanager
 def refuse_saved_mail(out, paths):
     """Look, then run the caller's block under the records-root lock.
 
     A run holds it from before it makes the ledger to its last mail row, so no mail
-    is saved between the look and the last quarantine write. Taking the lock makes
-    its file. Where there is none, no run is writing: look once before, so that a
-    refusal leaves none behind.
+    is saved between the look and the last quarantine write. Where the lock has no
+    file, no run is writing: look first and make the file last, so that a refusal
+    leaves none behind. A run that came in between has made it: refuse.
     """
     with contextlib.ExitStack() as locked:
         try:
             root=out.resolve(strict=True).parent  # strict: no lock file beside a mistyped output
-            if not (root/"run.lock").exists(): look(out,paths)
-            locked.enter_context(root_lock(root))
-            old=look(out,paths)
+            if (root/"run.lock").exists(): locked.enter_context(root_lock(root)); old=look(out,paths)
+            else: old=look(out,paths); locked.enter_context(first_lock(root))
         except Refused: raise
-        except (RunError,LedgerBusy):
+        except (RunError,LedgerBusy,FileExistsError):
             raise Refused("ledger_busy: a records run is writing or stopped midway; nothing changed. Run again after a records run has ended") from None
         except (OSError,ValueError,KeyError,TypeError,RecursionError,sqlite3.Error) as error:
             raise Refused("ledger_mail_unreadable (%s); nothing changed"%type(error).__name__) from None

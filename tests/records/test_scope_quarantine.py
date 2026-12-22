@@ -418,16 +418,34 @@ class ScopeQuarantineTests(unittest.TestCase):
                 scope_quarantine.quarantine(str(self.out), [named])
                 self.assertEqual(str(runs.pop()), 'root_locked')
 
-    def test_mail_saved_between_the_first_look_and_the_lock_refuses(self):
+    def test_a_run_between_the_look_and_the_new_lock_refuses(self):
         self.add('personal.txt', b'synthetic personal note')
         self.intake()
+        named, link = '/mail-export/' + self.MESSAGE, os.link
 
-        def late(root):
-            self.run_saves(self.RECEIPT)
-            return root_lock(root)
-        with mock.patch.object(scope_quarantine, 'root_lock', late), \
-                self.assertRaisesRegex(scope_quarantine.Refused, 'path_held_by_ledger'):
-            scope_quarantine.quarantine(str(self.out), ['/mail-export/' + self.MESSAGE])
+        def late(source, target, **kwargs):
+            if Path(target).name == 'run.lock':
+                self.run_saves(self.RECEIPT)
+            return link(source, target, **kwargs)
+        with mock.patch.object(os, 'link', late), self.assertRaisesRegex(scope_quarantine.Refused, 'ledger_busy'):
+            scope_quarantine.quarantine(str(self.out), [named])
+        self.assertEqual([p.name for p in self.base.glob('run.lock*')], ['run.lock'])  # the one of the run
+        self.assertIn('path_held_by_ledger', self.refused(named))
+
+    def test_without_a_lock_file_nothing_is_read_after_it_is_made(self):
+        path, _ = self.saved_mail()
+        (self.base / 'run.lock').unlink()
+        snapshot, reads = scope_quarantine.snapshot_ro, []
+
+        def once(name):
+            reads.append(name)
+            if len(reads) > 1:
+                raise scope_quarantine.LedgerBusy('a second look could refuse and leave the new lock file behind')
+            return snapshot(name)
+        with mock.patch.object(scope_quarantine, 'snapshot_ro', once), redirect_stdout(io.StringIO()):
+            scope_quarantine.quarantine(str(self.out), [str(path)])
+        self.assert_quarantined(b'synthetic personal note')
+        self.assertEqual([p.name for p in self.base.glob('run.lock*')], ['run.lock'])
 
     def test_changed_or_incomplete_receipt_refuses(self):
         _, receipt = self.saved_mail()

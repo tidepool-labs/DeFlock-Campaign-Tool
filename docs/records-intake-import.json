@@ -18,7 +18,7 @@
       "source_relative_path": "scripts/scope_quarantine.py",
       "source_sha256": "303f96799d7818aec23895d6667e14bed6441ad0dbbb7f561a8c7d28fc286d7f",
       "engine_path": "campaign_tool/records/intake/scope_quarantine.py",
-      "engine_sha256": "2c1aec404b82698508f2ec3ea89e1805debdfda259db6567ddb01cc28c354212"
+      "engine_sha256": "0d4db528f07a9c1509df43bec45899de43f51df7c271b35a09a1465a9147cb25"
     },
     {
       "source_relative_path": "tests/test_intake.py",
