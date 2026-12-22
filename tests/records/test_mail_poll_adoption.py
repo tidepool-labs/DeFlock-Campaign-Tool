@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -94,15 +95,24 @@ class MailPollAdoptionTests(unittest.TestCase):
         self.assertEqual((again["adopted_messages"], again["pending_messages"], again["already_adopted"]), (0, 0, 3))
         self.assertEqual(self.saved(), before)
 
-    def test_only_the_new_mail_of_the_next_round_is_saved(self):
-        box = Box({1: message(1)})
+    def test_a_stopped_round_an_older_store_and_a_new_mail(self):
+        box = Box({1: message(1), 2: message(1, extra=" (list copy)")})  # one Message-ID, two different mails
+
+        def stop(uid):
+            if uid == 2:
+                raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            mail_poll.poll(mail_poll.load_config(self.mail_config), self.store, factory=box.factory, crash_after_fetch=stop)
+        self.assertEqual(self.adopt()["adopted_messages"], 1)  # what came before the stop waits for nothing
+        del box.messages[1]
         self.poll(box)
         self.adopt()
-        box.messages[2] = message(2)
+        shutil.rmtree(self.store / "mail-poll" / "mail" / "receipts")  # as in a store from before this folder was filled
+        box.messages[3] = message(3)
         self.poll(box)
         report = self.adopt()
-        self.assertEqual((report["adopted_messages"], report["already_adopted"]), (1, 1))
-        self.assertEqual(self.rows("SELECT uid FROM mail_messages ORDER BY uid"), [(1,), (2,)])
+        self.assertEqual((report["adopted_messages"], report["already_adopted"]), (1, 2))
+        self.assertEqual(self.rows("SELECT uid FROM mail_messages ORDER BY uid"), [(1,), (2,), (3,)])
 
 
 if __name__ == "__main__":

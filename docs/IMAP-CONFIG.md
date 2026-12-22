@@ -169,5 +169,6 @@ name containing `/`, `\` or NUL is held whole in quarantine with those parts ref
 
 The next step saves what was downloaded into the project, and can be repeated:
 `python3 -m campaign_tool.records adopt-mail --root PROJECT/processing-v1 --mail-history S/mail-poll/mail --config A --apply`
-(`A` opens it: docs/RECORDS-MAIL-ADOPTION.md). Mail held in quarantine is not handed over.
+(`A` opens it: docs/RECORDS-MAIL-ADOPTION.md). Mail held in quarantine is not handed over;
+until the first mail is, the step ends with `receipts_directory_missing`.
 The daily run reads `PROJECT/mail-history` only, so whoever uses `mail-poll` starts this step too.

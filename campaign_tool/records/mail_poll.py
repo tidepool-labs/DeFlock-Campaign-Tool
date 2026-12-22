@@ -291,7 +291,6 @@ def poll(config, store, *, dry_run=False, factory=default_connect, crash_after_f
                                                      mailbox=config["folder"], uidvalidity=validity, uid=uid)
                 except Exception as error:
                     raise Refused("intake:" + imap_intake._failure_code(error)) from None
-                _write_once(mail_root / "receipts" / (pid + ".json"), Path(path).read_bytes())  # adopt-mail reads this folder
                 receipt.update(intake_receipt=str(Path(path).relative_to(mail_root)),
                                received_files=0 if notice else attachments)
             _poll_receipt(receipts, receipt)
@@ -299,6 +298,11 @@ def poll(config, store, *, dry_run=False, factory=default_connect, crash_after_f
     finally:
         with contextlib.suppress(Exception):
             client.logout()
+        if not dry_run:  # also after a stopped pass: adopt-mail reads one folder and gets all that is complete, from older stores too
+            for path in mail_root.glob("*/receipt*.json"):
+                copy = mail_root / "receipts" / (path.parent.name + "-" + path.name)
+                if not copy.exists():
+                    eml_export._write_private(copy, path.read_bytes())  # whole or not at all
     if not dry_run:
         # Advanced once, only after every handed-over message is confirmed by intake.
         folder.atomic(state_path, {"schema": SCHEMA, "uidvalidity": validity, "cursor": highest, "seen": seen,
