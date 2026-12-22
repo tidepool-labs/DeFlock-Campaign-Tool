@@ -85,7 +85,7 @@ def deliver(project, pipe):
                 locked += 1
         count += 1
         time.sleep(0.04 if count % 15 else 3.5)  # a quiet moment: two looks a second apart, no file younger than a second
-    pipe.send((count, locked))
+    pipe.send(locked)
 
 
 class DailyBackup(unittest.TestCase):
@@ -221,12 +221,17 @@ class DailyBackup(unittest.TestCase):
         self.assertGreaterEqual(logs, 6)
 
     def test_a_delivery_during_the_backup_is_whole_or_absent_and_never_locked_out(self):
-        (self.project / "portal-queue-v1/objects").mkdir()
+        delivered = self.project / "portal-queue-v1/objects"
+        delivered.mkdir()
         with closing(sqlite3.connect(self.project / daily.PORTAL)) as con:
             con.execute("PRAGMA journal_mode=DELETE")
         child, pipe = self.start(deliver, self.project)
         with mock.patch.object(daily, "PAUSE", 1), mock.patch.object(daily, "FRESH", 10**9):
             for _ in range(2):
+                before = len(os.listdir(delivered))
+                while len(os.listdir(delivered)) == before:  # the backup starts inside a burst, on a fast machine too
+                    self.assertTrue(child.is_alive())
+                    time.sleep(0.01)
                 self.assertEqual(self.run_daily()["code"], "BACKUP_OK", self.body and self.body["gaps"])
                 named = []
                 for rel, table in ((daily.LEDGER, "originals"), (daily.PORTAL, "portal_versions")):
@@ -235,9 +240,7 @@ class DailyBackup(unittest.TestCase):
                         named.append({r[0] for r in con.execute("SELECT sha256 FROM " + table)})
                 self.assertEqual(named[1] - named[0], set())
         pipe.send("stop")
-        count, locked = pipe.recv()
-        self.assertGreater(count, 20)
-        self.assertEqual(locked, 0)
+        self.assertEqual(pipe.recv(), 0)
 
     def test_a_rewrite_in_the_same_second_is_seen_where_times_are_whole_seconds(self):
         """The 1 s rule. With FRESH = 0 the same case stores the old bytes, so this test can fail."""
