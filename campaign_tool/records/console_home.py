@@ -29,7 +29,7 @@ PAST_DUE_NOTE = "Past due is counted from our records. It is not a legal finding
 LEGAL_NOTE = ("Due dates and days past due come from our records and the public records law. "
               "They are not a legal finding.")
 NO_REPLY_NOTE = " Counted from our records, not a legal finding."  # kept in decision_rows for other readers
-# An earlier send may have gone out. Our sends leave no copy in Sent mail, so never point there (mail_send).
+# An earlier send may have gone out. Letters the console sent left no copy in Sent mail, so never point there.
 UNCLEAR_SEND = "We cannot tell if it went out. Do not send it again until someone checks what happened."
 # Reminder status lines (followup_clock.reminder_status reasons) as G reads them on Home (AGE-3184).
 REMINDER_WORDS = {
@@ -78,15 +78,14 @@ HOME_STYLE = """
 """
 
 
-def load(project, run_id, run_report_path=None, now=None, *, send_config=None, meetings_dir=None, source=None):
+def load(project, run_id, run_report_path=None, now=None, *, meetings_dir=None, source=None):
     source = source or console_snapshot.LiveSource(project)
     model = co.load(project, run_id, run_report_path, now, source=source)
     model["approval_anchor"] = approval_anchor_status.from_source(source)  # exported observation, read-only
     model["approval_anchor_pinned"] = approval_anchor_status.pinned(source)
     calendar = {}
     try:
-        calendar = console_calendar.load(project, run_id, model["now"], send_config=send_config,
-                                         meetings_dir=meetings_dir, source=source)
+        calendar = console_calendar.load(project, run_id, model["now"], meetings_dir=meetings_dir, source=source)
         if calendar.get("state") == "unavailable":
             model["calendar"] = co._unavailable(calendar.get("code", "calendar_unreadable"))
         else:
@@ -135,7 +134,7 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
         model["packets"] = co._unavailable(error.code)
     except (OSError, ValueError, KeyError, TypeError):
         model["packets"] = co._unavailable("packets_unreadable")
-    model["sends"] = console_calendar.sends_model(source, send_config)
+    model["sends"] = console_calendar.sends_model(source)
     model["mail_offices"] = model["queue"].get("mail_offices", {})
     model["ready_mail"] = model["queue"].get("ready_mail", ())
     model["review_context"] = {r["id"]: source.review_context(r["id"])
@@ -145,11 +144,9 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
 
 
 def in_drafts_model(model, source):
-    """Approved letters waiting in G's Drafts folder for him to send (console_review.waiting_in_drafts). Not read when
-    the console can send: Home's send cards cover those letters then (decision_rows)."""
+    """Approved letters waiting in G's Drafts folder for him to send (console_review.waiting_in_drafts)."""
     from . import console_review, mail_drafts, mail_send
-    sends = model["sends"]
-    if model["queue"]["state"] != "ok" or (sends.get("configured") and sends["state"] == "ok"):
+    if model["queue"]["state"] != "ok":
         return {"state": "ok", "rows": []}
     try:
         return {"state": "ok", "rows": console_review.waiting_in_drafts(model["queue"]["rows"], source)}
@@ -201,8 +198,8 @@ def decision_rows(model, today):
                      "overdue_days": overdue, "overdue_date": day, "overdue_kind": mark,
                      "hours_left": hours, "link": link, "source": source})
 
-    sends = model["sends"]
-    latest = {(r["queue_id"], r.get("revision")): r for r in sends.get("rows", [])}
+    unclear = {(r["queue_id"], r.get("revision")) for r in model["sends"].get("rows", [])
+               if r.get("state") in ("unknown", "attempt")}
     for row in model["queue"].get("rows", []):
         kind, ident = row["kind"], row["id"]
         if ident in model.get("mail_offices", {}):
@@ -223,15 +220,9 @@ def decision_rows(model, today):
             group, _ = NEXT.get(kind, ("request" if kind in ("first-request", "message_link") else "follow-up", None))
             link = "/review?id=" + urllib.parse.quote(ident, safe="")
             add(ident, group, kind, row["agency_id"], row["request_id"], why or "Draft awaiting decision", age, link, "queue", when=when)
-        elif row["status"] == "approved" and kind not in NEXT and kind != "message_link" and sends.get("configured") and sends["state"] == "ok":
-            result = latest.get((ident, row["revision"]))
-            if result and result.get("state") == "sent":
-                continue
-            note = "Approved; not sent"
-            if result and result.get("state") in ("unknown", "attempt"):
-                note = UNCLEAR_SEND
-            add(ident, "send", kind, row["agency_id"], row["request_id"], note, age,
-                "/send?id=" + urllib.parse.quote(ident, safe=""), "sends", when=when)
+        elif row["status"] == "approved" and kind not in NEXT and kind != "message_link" and (ident, row["revision"]) in unclear:
+            add(ident, "send", kind, row["agency_id"], row["request_id"], UNCLEAR_SEND, age,
+                "/review?id=" + urllib.parse.quote(ident, safe=""), "sends", when=when)
     public = model["public"]
     for line in public.get("lines", []):
         if line["state"] != "holding" and not (line["state"] == "proposed" and public.get("switch") == "OFF"):
@@ -930,8 +921,7 @@ def serve(handler):
     options = handler.options
     try:
         model = load(options["project"], options["run_id"], options.get("run_report_path"),
-                     send_config=options.get("send_config"), meetings_dir=getattr(handler.server, "meetings_dir", None),
-                     source=options.get("source"))
+                     meetings_dir=getattr(handler.server, "meetings_dir", None), source=options.get("source"))
     except ValueError:
         handler._fail(503)
         return True

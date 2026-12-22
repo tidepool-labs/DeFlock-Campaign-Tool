@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from campaign_tool import outbox
-from campaign_tool.records import e2e_proof, mail_send, native_extract, rehearsal_receipt, rehearse, run_orchestrator, run_stages
+from campaign_tool.records import e2e_proof, native_extract, rehearsal_receipt, rehearse, run_orchestrator, run_stages
 from campaign_tool.records import rehearse_comparison as driver
 from campaign_tool.records.outcomes import comparison, factsheets
 
@@ -157,7 +157,7 @@ class Fence:
                 super().__init__(args, *rest, **kwargs)
 
         senders = [patch.object(owner, name, side_effect=AssertionError) for owner, name in (
-            (smtplib, "SMTP"), (smtplib, "SMTP_SSL"), (outbox.Outbox, "send"), (mail_send, "send_one"),
+            (smtplib, "SMTP"), (smtplib, "SMTP_SSL"), (outbox.Outbox, "send"),
             (run_orchestrator, "cmd_notify_fallback"), (urllib.request, "urlopen"))]
         with contextlib.ExitStack() as stack:
             for fence in (patch.object(io, "open", file_open), patch.object(builtins, "open", file_open),
@@ -279,7 +279,7 @@ class HappyRunTests(DriverTestCase):
         self.assertGreater(len(self.fence.writes), 20)  # the spy saw real activity, not nothing
         self.assertEqual(self.fence.outside, [])
         self.assertTrue(self.fence.connects and all(a[0] in ("127.0.0.1", "::1") for a in self.fence.connects))
-        self.assertEqual([sender.call_count for sender in self.fence.sends], [0] * 6)
+        self.assertEqual([sender.call_count for sender in self.fence.sends], [0] * 5)
 
     def test_05b_c5_child_processes_write_only_in_the_sandbox_and_never_connect_or_spawn(self):
         """C5: the extract stage starts child interpreters; they are audited too, so the fence covers them as well.

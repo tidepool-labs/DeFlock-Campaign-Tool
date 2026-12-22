@@ -825,8 +825,8 @@ class Boards(unittest.TestCase):
         timeline. Check its latest status first." while Home said "1 approved letter may still be in your Drafts
         folder. If it is, send it from your email." and named Cal Poly. Contract: the letters Home names under "Check
         your Drafts folder" (Home's own reader, same rows) are the letters this box names, in Home's words, with a
-        link to the first; a copy seen sent, a failed or unreadable copy, or a console that can send names none; a
-        letter to approve still comes first."""
+        link to the first; a copy seen sent or a failed or unreadable copy names none; a letter to approve still comes
+        first."""
         from campaign_tool.records import console_home, mail_drafts
         from tests.records.test_console_copy import visible_text  # imported here: that module imports this one
         source = mock.Mock()
@@ -840,15 +840,14 @@ class Boards(unittest.TestCase):
         def placed(ident=row["id"], **extra):
             return {"queue_id": ident, "revision": 2, "state": "placed", "at": "2026-11-04T20:00:00Z", **extra}
 
-        def page(rows, copies, **kwargs):
+        def page(rows, copies):
             source.queue_rows.return_value = rows
             source.mail_drafts.return_value = copies
-            model["agency_draft"] = cb._agency_draft(self.project, source, model, "alpha-pd", **kwargs)
+            model["agency_draft"] = cb._agency_draft(self.project, source, model, "alpha-pd")
             return cb.render_agency(model, "alpha-pd")
 
         def home_ids(rows):  # Home's own reader over the same rows
-            state = console_home.in_drafts_model({"queue": {"state": "ok", "rows": rows}, "sends": {
-                "state": "ok", "rows": [], "configured": False}}, source)
+            state = console_home.in_drafts_model({"queue": {"state": "ok", "rows": rows}}, source)
             return [r["id"] for r in state["rows"]]
 
         one = page([row], [placed()])
@@ -872,15 +871,14 @@ class Boards(unittest.TestCase):
                 self.assertEqual(model["agency_draft"]["in_drafts"], [other["id"]])
                 self.assertEqual(re.findall(r'class="task-primary" href="([^"]+)"', mixed), ["/review?id=" + other["id"]])
                 self.assertIn("An approved letter may still be", mixed)
-        for label, rows, copies, kwargs in (
-                ("seen sent", [row], [placed(sent_from_mail=sent)], {}),
-                ("copy failed", [row], [placed(state="failed")], {}),
-                ("no copy", [row], [], {}),
-                ("pending, not approved", [row | {"status": "pending"}], [placed()], {}),
-                ("another office", [row | {"agency_id": "other"}], [placed()], {}),
-                ("console can send", [row], [placed()], {"send_config": "synthetic"})):
+        for label, rows, copies in (
+                ("seen sent", [row], [placed(sent_from_mail=sent)]),
+                ("copy failed", [row], [placed(state="failed")]),
+                ("no copy", [row], []),
+                ("pending, not approved", [row | {"status": "pending"}], [placed()]),
+                ("another office", [row | {"agency_id": "other"}], [placed()])):
             with self.subTest(label):
-                shown = page(rows, copies, **kwargs)
+                shown = page(rows, copies)
                 self.assertNotIn("in_drafts", model["agency_draft"] or {})
                 self.assertNotIn("may still be in your Drafts", shown)
         source.mail_drafts.side_effect = mail_drafts.MailDraftError("mail_drafts_invalid")

@@ -136,9 +136,6 @@ class CopyReads(Journal):
                                                                    "default": {"autonomy": "draft"}, "agencies": {}}))):
             (self.live / name).write_text(text)
             os.chmod(self.live / name, 0o600)
-        (self.live / "modes").mkdir()
-        for name in ("approvals/SEND-STOP", "modes/RECORDS-SEND-STOP"):
-            (self.live / name).write_text("")
         for number, kind, evidence in ((3, "appeal-denial", {"item_id": "i-1"}), (4, "correspondence-draft", {}),
                                        (5, "message_link", {"candidates": [{"request_id": "R-1", "agency_id": "alpha-pd"}]})):
             aq.add_draft(self.live, item_id=str(number) * 64, kind=kind, agency_id="alpha-pd", request_id="L-R-1",
@@ -363,12 +360,12 @@ class TrueStatuses(CopyReads):
             self.assertNotIn("nothing due in the next 7 days", page.lower())  # neither the first line nor the list
             self.assertIn("%d due in the next 7 days" % len(rows) if rows else "cannot tell what is due in the next 7 days", page)
 
-    def test_settings_does_not_say_whether_the_emergency_stop_is_in_use(self):
-        self.make_export()  # the project has both stop files; the copy never holds one
+    def test_settings_says_that_sending_is_not_set_up(self):
+        self.make_export()
         self.up()
         page = self.get("/settings")
         self.assertNotIn("Emergency stop", page)
-        self.assertNotIn("Stop files present", page)
+        self.assertNotIn("records mail-send", page)  # that command is gone
         self.assertNotIn("<dl></dl>", page)
         self.assertIn("Sending is not set up. Nothing can be sent from here.", page)
         self.assertIn("Send settings file: not given to the console.", page)

@@ -16,7 +16,7 @@ Repeated identities are skipped even after rejection. Changed state, residual
 asks or source message creates a new row; G rejects stale older drafts.
 Prior produced/pending asks are suppressed; empty letters are not queued.
 G edits away placeholders/reviewer notes and signs the exact text on the existing
-approval pages. Residue is refused. Sending remains off by default and attended.
+approval pages. Residue is refused.
 The Python API's optional `as_of` must match the run snapshot, not override it.
 
 Latest-source selection compares receipt instants in UTC, not timestamp spelling.
@@ -50,7 +50,7 @@ inventing a sender name. Formal notices keep `[EDIT ME: signature]` in that case
 Invalid settings still turn all reminders off. A formal notice uses the approved reminder's recorded approval day,
 not proof of sending; if unavailable it leaves `[EDIT ME: date of our reminder]`.
 G must check this date before approving the exact text. Missing request dates also
-remain edit placeholders. The residue and owner-approval/send gates are unchanged.
+remain edit placeholders. The residue and owner-approval gates are unchanged.
 Letter wording requires G's approval before merge; no setting is changed here.
 
 ## Replies that have arrived
