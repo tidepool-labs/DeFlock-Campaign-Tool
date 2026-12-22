@@ -1140,7 +1140,7 @@ MODULE_FUNCTIONS = {
     'records.approval_queue': ('_append_atomic', '_open_file', 'main',),  # approvals/queue.jsonl drafts and mail-drafts.jsonl placements (records.mail_drafts writes only through it): temp file + rename, whole or nothing; sends nothing
     'records.model_advice': ('_write', 'main', 'write_run_model_advice',),  # private shadow advice files; no item text
     'records.intake.repair_intake': ('run',),
-    'records.intake.scope_quarantine': ('quarantine',),
+    'records.intake.scope_quarantine': ('first_lock', 'quarantine',),  # first_lock: an empty run.lock, as a run makes it
     'records.ledger.reconcile': ('main',),
     'records.ledger.store': ('capture_database', 'initialize',),
     'records.ledger_catalog': ('_write_new', 'export',),
