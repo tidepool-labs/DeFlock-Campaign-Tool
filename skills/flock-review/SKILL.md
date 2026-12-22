@@ -68,7 +68,8 @@ unreviewed rows (disagree / needs-source rows are withheld downstream, and verif
    `python3 tools/flock_report.py build CONFIG` still works for a re-run after an upstream wording fix.
 2. Before handing the draft on, `python3 tools/flock_report.py check CONFIG` exits 0 (last line ends `state=current`).
    For a machine copy add `--json` (`check CONFIG --json`: flock-report-check-v1; `region --check ... --json`: flock-report-region-check-v1).
-   Several agencies in one private draft, from a COMPARE-MATRIX.csv you still have: `python3 tools/flock_report.py region --matrix DIR
+   Several agencies in one private draft: `python3 tools/flock_verify.py matrix RUNDIR ... --out DIR` writes COMPARE-MATRIX.csv from the
+   latest finished run of each agency (make it again after a new run). Then `python3 tools/flock_report.py region --matrix DIR
    --agency SLUG=CONFIG ... --out DIR2` (one `--agency` per column; stale drafts are left out and counted; `--replace` supersedes).
 3. Shown: priority rows (contradicted / not met) and sample rows the independent check agreed with, each with numbered cites to a
    record page or rule section. Withheld and only counted: not-posted rows and rows the check disputed or could not source.
