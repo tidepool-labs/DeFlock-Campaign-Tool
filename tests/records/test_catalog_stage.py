@@ -13,6 +13,7 @@ for root in json.loads(os.environ.get("RECORDS_TEST_DEPENDENCIES", "[]")):
 from campaign_tool.records import catalog_stage as module
 try:
     from campaign_tool.records.ledger import store, stages
+    from campaign_tool.records.ledger.exclusion import EXCLUDED_SCOPES
 except ModuleNotFoundError as error:
     if error.name != "campaign_tool.records.ledger":
         raise
@@ -223,7 +224,7 @@ class CatalogStageTests(unittest.TestCase):
 
     def test_out_of_scope_original_rejected_as_subject_and_support(self):
         # Originals are immutable, so each excluded scope label gets its own original.
-        for label in sorted(store.EXCLUDED_SCOPES):
+        for label in sorted(EXCLUDED_SCOPES):
             with self.subTest(scope=label):
                 content = ("Synthetic out of scope " + label).encode()
                 subject = sha(content)

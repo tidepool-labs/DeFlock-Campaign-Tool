@@ -13,7 +13,8 @@ import json
 import re
 import sqlite3
 
-from .ledger.store import canonical, checked_path, ledger, scope_excluded
+from .ledger.exclusion import scope_excluded
+from .ledger.store import canonical, checked_path, ledger
 
 SCHEMA = "correspondence-report-v1"
 MAX_ROWS = 50000

@@ -133,6 +133,7 @@ def _extracted_earlier(db, listed):
     Same admission as the received-items inventory (effective original, in scope, admitted role);
     an original whose admission cannot be shown is left out, never guessed.
     """
+    from ..ledger.exclusion import scope_excluded
     from ..ledger import store
     from .received_items import ADMITTED_ROLES
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -150,7 +151,7 @@ def _extracted_earlier(db, listed):
             original = store.effective_original(db, digest)
         except ValueError:
             continue
-        if original is not None and not store.scope_excluded(original) and original["role"] in ADMITTED_ROLES:
+        if original is not None and not scope_excluded(original) and original["role"] in ADMITTED_ROLES:
             found.add(digest)
     return found
 

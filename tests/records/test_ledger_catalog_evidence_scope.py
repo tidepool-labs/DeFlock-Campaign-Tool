@@ -6,6 +6,7 @@ import sqlite3
 import unittest
 from unittest import mock
 
+from campaign_tool.records.ledger.exclusion import EXCLUDED_ROLE, EXCLUDED_SCOPES
 from tests.records import test_ledger_catalog as base
 
 H1, H2, module, store = base.H1, base.H2, base.module, base.store
@@ -14,7 +15,7 @@ REFUSAL = "evidence_source_scope_excluded"
 MARKER = "synthetic-private-marker"
 # (declared scope, declared role) pairs that scope_excluded() must treat as excluded.
 EXCLUDED_KINDS = (("excluded", "record"), ("out_of_scope", "record"),
-                  ("in_scope", store.EXCLUDED_ROLE))
+                  ("in_scope", EXCLUDED_ROLE))
 
 
 class EvidenceScopeTests(base.CanonicalCatalogTests):
@@ -43,8 +44,8 @@ class EvidenceScopeTests(base.CanonicalCatalogTests):
         self.assertEqual(sorted(p.name for p in self.output.iterdir()), exports)
 
     def test_source_vocabulary_is_pinned(self):
-        self.assertEqual(store.EXCLUDED_SCOPES, frozenset({"excluded", "out_of_scope"}))
-        self.assertEqual(store.EXCLUDED_ROLE, "excluded_unrelated_personal")
+        self.assertEqual(EXCLUDED_SCOPES, frozenset({"excluded", "out_of_scope"}))
+        self.assertEqual(EXCLUDED_ROLE, "excluded_unrelated_personal")
 
     def test_typed_join_rejects_excluded_evidence_source(self):
         for scope, role in EXCLUDED_KINDS:

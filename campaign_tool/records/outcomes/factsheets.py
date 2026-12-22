@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from ..ledger.exclusion import scope_excluded
 from ..ledger import store
 from ..understanding.evidence import decode, is_hash, read_pinned, sha
 
@@ -121,7 +122,7 @@ def collect(db, processing, run_id):
             continue
         if original is None:
             raise ValueError("factsheet_original_missing")
-        if store.scope_excluded(original) or original["role"] not in {"agency_original", "container_child", "original"}:
+        if scope_excluded(original) or original["role"] not in {"agency_original", "container_child", "original"}:
             continue
         if len(agency_ids) != 1:
             for agency in agency_ids:

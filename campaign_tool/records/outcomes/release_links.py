@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from ..ledger.exclusion import scope_excluded
 from ..ledger import store
 from ..understanding.evidence import is_hash, read_pinned, sha
 from . import received_items as ri
@@ -309,7 +310,7 @@ def collect(db, processing, *, run_id, project=None):
             original = store.effective_original(db, subject)
         except ValueError:
             original = None
-        if original is None or store.scope_excluded(original) or original["role"] not in ri.ADMITTED_ROLES:
+        if original is None or scope_excluded(original) or original["role"] not in ri.ADMITTED_ROLES:
             if original is None:
                 report["diagnostics"].append("effective_original_unavailable")
             continue

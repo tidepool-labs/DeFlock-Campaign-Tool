@@ -18,7 +18,8 @@ import hashlib
 import re
 
 from .. import correspondence
-from ..ledger.store import canonical, scope_excluded
+from ..ledger.exclusion import scope_excluded
+from ..ledger.store import canonical
 
 SCHEMA = "agency-timeline-report-v1"
 UNKNOWN_LABEL = "(UNKNOWN)"

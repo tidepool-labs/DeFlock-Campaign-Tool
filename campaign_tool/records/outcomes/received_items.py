@@ -20,6 +20,7 @@ from datetime import date, datetime, timezone
 
 from .. import workbook_rows
 from ..intake import document_drop
+from ..ledger.exclusion import scope_excluded
 from ..ledger import store
 from ..understanding.evidence import decode, is_hash, read_pinned, sha
 
@@ -587,7 +588,7 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
             original = None
         # Fail closed: an original whose admission cannot be demonstrated is omitted
         # without reading or projecting any of its text.
-        if original is None or store.scope_excluded(original) or original["role"] not in ADMITTED_ROLES:
+        if original is None or scope_excluded(original) or original["role"] not in ADMITTED_ROLES:
             if original is None:
                 report["diagnostics"].append("effective_original_unavailable")
             continue
