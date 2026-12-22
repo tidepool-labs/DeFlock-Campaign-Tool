@@ -570,6 +570,19 @@ def _flag_hold(ids, facts, flags):
     return None
 
 
+def _redaction_hold(ids, facts, store, slug):
+    """-> EVIDENCE_REDACTION_OPEN when a cited record has a redaction record that is not finished (unsigned, unreadable, mismatched).
+
+    The same eligibility rule as tools/flock_publish.py; a record with no redaction record is not held (AGE-893).
+    """
+    redaction = _tool("flock_redaction_record")
+    for sha in sorted({facts[i]["source_sha256"] for i in ids}):
+        places = [facts[i].get("source_path") or "" for i in ids if facts[i]["source_sha256"] == sha]
+        if redaction.eligibility(store, slug, sha, redaction.original_hash(store, places))[0] == "ineligible":
+            return "EVIDENCE_REDACTION_OPEN"
+    return None
+
+
 def _current_flags(root, slug, agency, shas):
     """-> {sha256: frozenset of flagged pages, or None when its latest evidence is malformed} from the newest synced retained run.
 
@@ -603,7 +616,7 @@ def _current_flags(root, slug, agency, shas):
 
 
 def _packet_one(row, found, facts, sources, ref, package, agency, slug, draft, gate=None, ambiguous=False, flags=None,
-                places=None):
+                places=None, store=None):
     """-> (packet entry, None) or (None, (code, ids[, private reason])); every join is frozen in the spec and nothing is invented.
 
     `gate(finding_id, found, ambiguous)` is the human finding review (DF2007-05); without one every finding is held FINDING_UNREVIEWED.
@@ -643,7 +656,8 @@ def _packet_one(row, found, facts, sources, ref, package, agency, slug, draft, g
         pp.clean(dict(packet, finding_state=pp.PUBLIC_STATE))  # the lint sees the state the packet gets only after the human review below
     except pp.PacketError as exc:
         return None, ("EVIDENCE_REFUSED " + exc.code, ids)
-    code = _page_hold(ids, facts, sources, places) or _flag_hold(ids, facts, flags)  # after every existing check (DF2007-04); then the finding review
+    code = (_page_hold(ids, facts, sources, places) or _flag_hold(ids, facts, flags)  # after every existing check (DF2007-04); then the finding review
+            or (store and _redaction_hold(ids, facts, store, slug)))
     if code:
         return None, (code, ids)
     held = gate(row["finding_id"], found, ambiguous) if gate else ("FINDING_UNREVIEWED", None)  # last: a human decision on the exact finding
@@ -693,7 +707,7 @@ def _evaluate(root, slug, config, gate=None):
             hold = _hold(row, "EVIDENCE_" + codes[0] if codes else law_code, found["fact_ids"].split(";"))
         else:
             entry, bad = _packet_one(row, found, facts, sources, ref, package, agency, slug, draft, gate, row["finding_id"] in dups, flags,
-                                     places)
+                                     places, store)
             hold = _hold(row, *bad) if bad else None
         results.append((row, found, entry, hold))
     paths = [run / "PUBLIC-OK.csv", run / "FINDINGS.csv", folder / "FACTS.csv", folder / "FACT-REVIEWS.csv", out / "inputs" / "SOURCES.csv"]
