@@ -106,8 +106,9 @@ python3 -m campaign_tool.records mail-poll --config MAIL.json --store STORE
 python3 -m campaign_tool.records adopt-mail --root PROJECT/processing-v1 --mail-history STORE/mail-poll/mail --config ADOPT.json --apply
 ```
 
-`mail-poll` downloads new mail and `adopt-mail` saves it into the project; repeat both for new mail. The two files are described in
-[IMAP-CONFIG.md](docs/IMAP-CONFIG.md) and [RECORDS-MAIL-ADOPTION.md](docs/RECORDS-MAIL-ADOPTION.md); standalone documents go in with
+`mail-poll` downloads new mail and `adopt-mail` saves it into the project; repeat both for new mail. A mail that `mail-poll` cannot
+take in stops it every time until you move that mail to another folder; `adopt-mail` still saves what came before it. The two files
+are described in [IMAP-CONFIG.md](docs/IMAP-CONFIG.md) and [RECORDS-MAIL-ADOPTION.md](docs/RECORDS-MAIL-ADOPTION.md); standalone documents go in with
 [`document-import`](docs/RECORDS-DOCUMENT-DROP.md). Mail that `mail-poll` holds in quarantine is not saved, and the daily run
 reads `PROJECT/mail-history` only, not `STORE`.
 
