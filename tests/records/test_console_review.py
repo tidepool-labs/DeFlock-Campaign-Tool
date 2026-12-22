@@ -431,7 +431,7 @@ class ReviewTests(ServerCase):
         self.assertNotIn("mailbox_unavailable", visible_text(page))
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "placed", "revision": self.row()["revision"] - 1}])
         page = self.get()[2]
-        self.assertIn("We have not seen a copy in your Drafts folder yet.", page)
+        self.assertIn("Approved, not sent. We have not seen a copy in your Drafts folder yet.", page)
         self.assertIn('href="#draft-editor">Revise draft</a>', page)
         self.assertIn('<textarea id="body" name="body" rows="12" required', page)
         for state in ("placed", "found_existing"):
