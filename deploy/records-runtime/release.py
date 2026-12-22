@@ -40,7 +40,7 @@ VALUES = ('ENGINE_DIR', 'RUNTIME_DIR', 'RUN_RECORDS_SH', 'DECISIONS_DIR', 'CONSO
 
 
 class Stop(Exception):
-    """A coded end. 2: nothing changed; 3: review; 4: another whole state than asked; 5: not verified; 75: busy."""
+    """A coded end. 2: nothing changed; 3: review; 4: failed, but in one whole state; 5: not verified; 75: busy."""
 
     def __init__(self, code, why='', exit=2):
         super().__init__(code)
@@ -500,7 +500,7 @@ def try_stamp(h, *pair):
     folder of its own."""
     for maker, taker in (pair, pair[::-1]) if h.mail_stamp else ():
         with tempfile.TemporaryDirectory() as tmp:
-            script, mail = read(h.mail_stamp)[1], Path(tmp) / 'mail.json'
+            script, mail = (read(h.mail_stamp) or ['', ''])[1], Path(tmp) / 'mail.json'
             for live, here in ((h.values['ENGINE_DIR'], copies(h, maker)[0]), (h.values['RUNTIME_DIR'], tmp)):
                 need(f"'{live}'" in script, 'MAIL_STAMP', 'the installed script does not have the paths of host.json')
                 script = script.replace(f"'{live}'", f"'{here}'")

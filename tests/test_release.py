@@ -47,8 +47,9 @@ COMMITS = {'old': ({}, {}), 'plain': ({}, {}), 'unit': ({}, {HEALTH: FILES[HEALT
            'blind': (dict(served={'1': 'BLOCKED'}), {}), 'no-helper': (dict(preswitch=False), {}), 'no-target': (dict(target=False), {}),
            'stamp': ({}, {STAMP: FILES[STAMP].replace('--runtime-dir', '--into')}),      # a call that no other engine knows
            'call': ({}, {}), 'record': ({}, {})}
-# These two have code of their own for an unchanged stamp: a new name in its call, and in what it records.
-CODE = {'call': ('mail_arrival', '"--runtime-dir"', '"--into"'), 'record': ('arrival', '"seen_at"', '"at"')}
+# These have code of their own: a new name in the call of the stamp, with and without a new script, and one in what it records.
+CALL = 'mail_arrival', 'add_argument("--runtime-dir"', 'add_argument("--into", dest="runtime_dir"'
+CODE = {'stamp': CALL, 'call': CALL, 'record': ('arrival', '"seen_at"', '"at"')}
 BASE, ID, SERVER = Path(), {}, 0
 
 
@@ -60,7 +61,8 @@ def own_code(package, module, ours, theirs):
     """An engine that can do nothing but stamp and claim, with our code but for one word."""
     shutil.rmtree(package) if package.is_dir() and not package.is_symlink() else package.unlink()
     (package / 'records').mkdir(parents=True)
-    for name in ('__init__', 'records/__init__', 'records/__main__', 'records/cli', 'records/arrival', 'records/mail_arrival'):
+    for name in ('__init__', 'records/__init__', 'records/__main__', 'records/cli', 'records/arrival', 'records/mail_arrival',
+                 'records/writer_lease'):
         text = (DR.parents[1] / 'campaign_tool' / (name + '.py')).read_text()
         (package / (name + '.py')).write_text(text.replace(ours, theirs) if name.endswith('/' + module) else text)
 
@@ -1052,21 +1054,25 @@ class Release(Case):
         self.assertEqual(sync('undo', syncs=4), (4, 'files'))
 
     def test_no_switch_between_engines_of_which_one_would_lose_mail(self):
-        """The real script, unchanged, and real engine code. The first engine does not know its call. The second one works alone,
-        but ours cannot take its record. Nothing is written, so there is never a switch between them to recover."""
-        self.w.real = True
-        for name in CODE:
-            self.assertEqual(self.run_tool('go', ID[name]), 2, self.out + self.err)
-            self.says('MAIL_STAMP')
-            self.assertEqual((self.entries(), self.whole(), arrival.has_work(self.w.runtime)), ([], 'old', False))
-        self.assertEqual((self.run_tool('go', ID['plain']), self.whole()), (0, 'plain'), self.out + self.err)
-        stamp = self.w.path(STAMP)
+        """The real script and real engine code. Each of the three engines works alone. Nothing is written, so there is never a
+        switch between them and ours to recover."""
+        self.w.real, stamp = True, self.w.path(STAMP)
         installed = stamp.read_text()
-        for by_hand in (installed.replace('--runtime-dir', '--into'), installed.replace(str(self.w.runtime), '/somewhere/else')):
-            stamp.write_text(by_hand)
+        for name, script in (('call', installed), ('record', installed), ('stamp', installed.replace('--runtime-dir', '--into'))):
+            stamp.write_text(script)                            # the last one by hand, too early: the serving engine does not know its call
+            self.assertEqual((self.run_tool('go', ID[name]), self.w.serving()), (2, ID['old']), self.out + self.err)
+            self.says('MAIL_STAMP')
+            self.assertEqual((self.entries(), arrival.has_work(self.w.runtime)), ([], False))
+        stamp.write_text(installed)
+        self.assertEqual((self.run_tool('go', ID['plain']), self.whole()), (0, 'plain'), self.out + self.err)
+        # By hand: a script that would go on calling this engine after the switch, and none at all.
+        fixed = installed.replace(str(self.w.e / 'current'), str(self.w.e / ('source-' + ID['plain'])))
+        for change in (lambda: stamp.write_text(fixed), stamp.unlink):
+            change()
             self.assertEqual((self.run_tool('undo'), self.w.serving()), (2, ID['plain']), self.out + self.err)
             self.says('MAIL_STAMP')
         stamp.write_text(installed)
+        stamp.chmod(0o700)
         self.assertEqual((self.run_tool('undo'), self.whole()), (0, 'old'), self.out + self.err)
 
     def test_a_missing_start_mark_before_and_after_is_no_change(self):
