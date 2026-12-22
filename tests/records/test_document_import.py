@@ -106,7 +106,7 @@ class DocumentImportTests(unittest.TestCase):
             report = document_import.run_import(str(self.root), str(self.input), self.manifest)
         self.assertEqual(report["status"], "incomplete")
         self.assertEqual((len(calls), len(report["failures"]), report["deferred"]), (1, 1, 2))
-        self.assertIsNotNone(report["safety_hold"])
+        self.assertEqual((report["safety_hold"], report["failures"][0]["code"]), ("fetch_or_preserve_failed",) * 2)
         self.assertEqual(self.originals(), set())
         self.assertEqual(self.meta(STATE_KEY), self.hold_before)
 
