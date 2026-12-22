@@ -12,8 +12,7 @@ from zoneinfo import ZoneInfo
 from campaign_tool.records import run, schedule, unattended as unattended_module
 from campaign_tool.records.intake import mail_delta
 from campaign_tool.records.ledger import store
-from campaign_tool.records.intake.document_drop import fixed_code
-from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy
+from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy, fixed_code
 from campaign_tool.records.unattended import GuardedIMAPIntake, UnattendedPipeline
 from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
 from tests.records.test_imap_intake import FakeIMAP

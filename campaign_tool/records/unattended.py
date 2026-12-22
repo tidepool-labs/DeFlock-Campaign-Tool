@@ -11,11 +11,11 @@ from . import run as manual
 from . import context_runtime, extraction_routes
 from . import export_selection
 from .intake import export_snapshot, mail_delta
-from .intake.document_drop import EXPECTED_HELDS, fixed_code, identity_digest
+from .intake.document_drop import identity_digest
 from .intake import eml_export, folder, imap_intake
 from .ledger import store
 from .runner.canonical_mail import CanonicalMailBackend
-from .run_safety import EXTRACTION_FAULTS, RunSafety, RunSafetyPolicy
+from .run_safety import EXPECTED_HELDS, EXTRACTION_FAULTS, RunSafety, RunSafetyPolicy, fixed_code
 
 
 def _private_bytes(path, raw):
