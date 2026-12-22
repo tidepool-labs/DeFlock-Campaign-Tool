@@ -8,6 +8,7 @@ from threading import Event
 from unittest import TestCase, mock
 
 from campaign_tool.records import console_export as ce, console_page_health as page
+from campaign_tool.records import arrival, mail_arrival
 from campaign_tool.records import mail_coverage as mc, pipeline_health as ph
 from campaign_tool.records.outcomes import received_items as ri, timeline as tl
 from tests.records import test_console_snapshot as panel, test_pipeline_health as health
@@ -324,6 +325,85 @@ class Sealed(panel.Panel):
         for claim in ("Mail checked", "Mail was last checked", "last checked"):
             self.assertNotIn(claim, shown)
         # the nearest allowed result (a fresh copy still says "Mail checked <time>.") is in Check above
+
+    def poll_runtime(self, polled=None, *, stamped=None, source="mail"):
+        """The host poll's runtime directory, written by the poll's own producers."""
+        runtime = self.tmp / ("poll%d" % len(list(self.tmp.glob("poll*"))))
+        runtime.mkdir(mode=0o700)
+        if stamped:
+            with mock.patch.object(arrival, "_utc_now", return_value=stamped):
+                arrival.stamp(str(runtime), source, "b" * 64)
+        else:
+            for folder in (runtime / "arrival", runtime / "arrival" / "done"):
+                folder.mkdir(mode=0o700)
+        if polled:
+            with mock.patch.object(mail_arrival, "datetime", wraps=type(NOW)) as clock:
+                clock.now.return_value = polled
+                mail_arrival.write_state(str(runtime))
+        return runtime
+
+    def synced_two_hours_ago(self):
+        def old(dest):
+            self.write(dest, filed=True)
+            model = dest / ce.MODEL_DIR / mc.MODEL
+            model.write_text(json.dumps(dict(json.loads(model.read_bytes()),
+                                             synced_at=(NOW - timedelta(hours=2)).isoformat())))
+
+        self.make_export(mutate=old)
+
+    def mail_check(self, runtime):
+        got = mc.assess(self.live, panel.RUN, NOW, export_root=self.root, mail_store=runtime)
+        return got["reason_code"], got["synced_at"]
+
+    def test_a_later_good_poll_with_no_new_mail_confirms_the_sealed_inbox(self):
+        # AGE-893 12-22: records runs are three a day, so the hourly health warned on an inbox nothing had joined.
+        self.synced_two_hours_ago()
+        polled = NOW - timedelta(minutes=5)
+        confirmed = ("agency_mail_filed", polled.isoformat())
+        sealed = ("agency_mail_old_snapshot", (NOW - timedelta(hours=2)).isoformat())
+        self.assertEqual(self.mail_check(self.poll_runtime(polled)), confirmed)
+        self.assertEqual(self.mail_check(None), sealed)
+        # Mail the export already covers, and a dropped file, do not put the inventory in doubt.
+        self.assertEqual(self.mail_check(self.poll_runtime(polled, stamped=NOW - timedelta(hours=3))), confirmed)
+        self.assertEqual(self.mail_check(self.poll_runtime(polled, stamped=polled, source="drop-folder")), confirmed)
+
+    def test_the_sealed_time_stands_when_the_poll_cannot_confirm_it(self):
+        self.synced_two_hours_ago()
+        polled = NOW - timedelta(minutes=5)
+        sealed = ("agency_mail_old_snapshot", (NOW - timedelta(hours=2)).isoformat())
+        # New mail since the export's check, waiting or already claimed by a run whose export did not replace it.
+        runtime = self.poll_runtime(polled, stamped=NOW - timedelta(hours=1))
+        self.assertEqual(self.mail_check(runtime), sealed)
+        arrival.consume(str(runtime), "run_20261104T213000Z_0123abcd")
+        self.assertEqual(self.mail_check(runtime), sealed)
+        # One stamp the export covers beside one it does not: the newer one decides, whichever of them is claimed.
+        for claimed, waiting in ((3, 1), (1, 3)):
+            mixed = self.poll_runtime(polled, stamped=NOW - timedelta(hours=claimed))
+            arrival.consume(str(mixed), "run_20261104T213000Z_0123abcd")
+            with mock.patch.object(arrival, "_utc_now", return_value=NOW - timedelta(hours=waiting)):
+                arrival.stamp(str(mixed), "mail", "c" * 64)
+            with self.subTest(claimed=claimed, waiting=waiting):
+                self.assertEqual(self.mail_check(mixed), sealed)
+        for label, other in (("never polled", self.poll_runtime()),
+                             ("clock ahead", self.poll_runtime(NOW + timedelta(minutes=1))),
+                             ("no runtime", self.tmp / "absent")):
+            with self.subTest(label):
+                self.assertEqual(self.mail_check(other), sealed)
+        stopped = self.poll_runtime(NOW - timedelta(minutes=60))
+        self.assertEqual(self.mail_check(stopped), ("agency_mail_old_snapshot",
+                                                    (NOW - timedelta(minutes=60)).isoformat()))
+
+    def test_health_gives_the_sealed_check_its_poll_store_and_the_console_does_not(self):
+        self.synced_two_hours_ago()
+        runtime = self.poll_runtime(NOW - timedelta(minutes=5))
+        (runtime / "t").mkdir(mode=0o700)
+        for console, reason in ((False, "agency_mail_filed"), (True, "agency_mail_old_snapshot")):
+            report = ph.assess(runtime_dir=str(runtime), target="t", records_root=self.live / "processing-v1",
+                               mail_store=str(runtime), console_export_root=self.root, now=NOW,
+                               check_disk=False, console_daily_poll=console)
+            got = [item["reason_code"] for item in report["checks"] if item["check"] == "agency_mail"]
+            with self.subTest(console=console):
+                self.assertEqual(got, [reason])
 
     def test_disabled_after_activation_is_a_stop(self):
         self.make_export(mutate=lambda dest: self.write(dest, disabled=True))

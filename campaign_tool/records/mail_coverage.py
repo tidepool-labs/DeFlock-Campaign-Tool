@@ -4,6 +4,7 @@ Never project header or message text. Owner reports and alerts receive only coun
 """
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+import json
 import os
 from pathlib import Path
 
@@ -112,7 +113,37 @@ def _pinner(root):
     return console_snapshot.Pinner(root)
 
 
-def _sealed(root, name, now):
+def _confirmed(mail_store, synced, now):
+    """The latest time the sealed inbox inventory is known to be the whole inbox (AGE-893).
+
+    Only a records run writes an export, three times a day, so its own inbox check is soon over an hour old. The host
+    mailbox poll records each successful check and stamps an arrival when it found new mail. A later good check with
+    no mail stamp newer than the sealed one confirms the inventory. Any doubt keeps the sealed time.
+    """
+    from . import arrival
+    try:
+        sealed = _stamp(synced)
+        root, pending, done = arrival._paths(mail_store)
+        state = json.loads(arrival._read_bounded(root / "mail-poll" / "state.json", arrival.MAX_STAMP_BYTES))
+        polled = _stamp(state["updated_at"])
+        if not sealed < polled <= now:
+            return synced
+        # Pending first: a run claims a stamp by moving it under done/, so this order cannot miss one.
+        names = os.listdir(pending)
+        for run in os.listdir(done):
+            if arrival.RUN_ID_RE.match(run):
+                names += os.listdir(done / run)
+        for found in filter(arrival.STAMP_NAME_RE.match, names):
+            seen, source = found.split("-", 1)
+            if source.startswith("mail") and datetime.strptime(seen, "%Y%m%dT%H%M%S.%fZ").replace(
+                    tzinfo=timezone.utc) > sealed:
+                return synced
+        return polled.isoformat()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, arrival.ArrivalError):
+        return synced
+
+
+def _sealed(root, name, now, mail_store=None):
     from . import console_export as ce, console_snapshot as cs
     try:
         pin, raw = _pinner(str(root)).historical_sealed(name)
@@ -131,13 +162,18 @@ def _sealed(root, name, now):
             return unavailable()
         received = source.outcome("received-items.json", ri.SCHEMA, ri.MAX_OUTPUT_BYTES)
         events = source.outcome("timeline.json", timeline.SCHEMA, timeline.MAX_OUTPUT_BYTES)
+        if mail_store is not None:
+            inventory = dict(inventory, synced_at=_confirmed(mail_store, inventory["synced_at"], now))
         return check(inventory, received, events, now)
     except (cs.SnapshotError, ce.ExportError, *mail_filing.ERRORS):
         return unavailable()
 
 
-def assess(project, run_id, now, *, export_root=None):
-    """Follow only the configured seal or the console's exact pin. A live project reads its own run."""
+def assess(project, run_id, now, *, export_root=None, mail_store=None):
+    """Follow only the configured seal or the console's exact pin. A live project reads its own run.
+
+    mail_store is the host poll's runtime directory: it can confirm the configured seal's inbox check, no more.
+    """
     from . import console_snapshot as cs
     project = Path(project)
     try:
@@ -146,7 +182,7 @@ def assess(project, run_id, now, *, export_root=None):
             if current.is_symlink():
                 target = os.readlink(current)
                 name = cs.LINK.fullmatch(target)
-                result = _sealed(export_root, name[1], now) if name else unavailable()
+                result = _sealed(export_root, name[1], now, mail_store) if name else unavailable()
                 return result if os.readlink(current) == target else unavailable()
             if os.path.lexists(current) or (current.parent / "exports").exists():
                 return unavailable()
