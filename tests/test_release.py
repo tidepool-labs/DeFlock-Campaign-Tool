@@ -978,9 +978,12 @@ class Release(Case):
             self.assertEqual(self.approved('unit'), 0)          # for the undo, then for the files alone
         self.host['values']['PLANTED'] = 'planted-later'
         self.write_host()
-        self.assertEqual(self.approved('unit', crash=9), -signal.SIGKILL)
-        self.event('journal')
-        self.assertEqual((self.run_tool('undo'), self.whole()), (4, 'unit'), self.out)
+        for step, code in ((2, 0), (9, 4)):                     # before the first file is written, and after the last
+            self.assertEqual(self.approved('unit', crash=step), -signal.SIGKILL)
+            self.event('journal')
+            self.assertEqual(self.run_tool('undo'), code, self.out)
+            self.assertEqual('planted-later' in self.w.path('records-run.service').read_text(), code == 4)
+        self.assertEqual(self.whole(), 'unit')
 
     def test_a_switch_that_ended_forward_is_open_until_it_is_verified(self):
         self.w.state(down=ID['plain'])

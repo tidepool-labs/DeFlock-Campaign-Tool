@@ -30,7 +30,7 @@ from types import SimpleNamespace
 TOOL = Path(__file__).resolve()
 E = TOOL.parents[3]                                         # <engines>/source-<commit>/deploy/records-runtime/release.py
 WAIT, POLL, PATIENCE, SETTLE = 20 * 60, 15, 15, 10          # seconds: quiet moment, between looks, console start, arrival
-ENDS = {2: 'REFUSED', 3: 'NEEDS_REVIEW', 4: 'PUT_BACK', 5: 'NOT_VERIFIED', 75: 'BUSY'}
+ENDS = {2: 'REFUSED', 3: 'NEEDS_REVIEW', 4: 'SETTLED', 5: 'NOT_VERIFIED', 75: 'BUSY'}
 CUT_OFF = 'RUN_UNDO_FIRST', 'the last switch was cut off, or another one is still running'
 RANK = {'ok': 0, 'warn': 1, 'unknown': 2, 'stop': 3}        # EXIT in campaign_tool/records/pipeline_health.py
 CONSOLE, HEALTH, ANALYSIS = 'records-console.service', 'records-health.service', 'records-analysis.service'
@@ -534,9 +534,11 @@ def switch(h, want, new, who, still, strict):
 
 
 def onward(h, body):
-    """May we still go back (False), or only forward? Asked before the first restoring write, always here. The host link moves
-    last: once it names the new engine, new history may be that engine's, and nobody rewinds under it."""
-    return serving() == body['new'] and history(h) != body['history']
+    """May we still go back (False), or only forward? Asked before the first restoring write, always here. What is written last
+    decides: the host link, or the last file when only files change. Once it is in, new history may belong to the new state,
+    and nobody rewinds under it."""
+    last = [p for p, row in body['after'].items() if row != body['before'][p]][-1]
+    return read(last) == body['after'][last] and history(h) != body['history']
 
 
 def settle(h, who, entry, body, forward, after, facts=None):

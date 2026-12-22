@@ -23,13 +23,13 @@ python3 -I -B $T undo                             # the last switch, until a run
 | 0 | done; `go` and `undo` print the backup name and the receipt | |
 | 2 | refused, nothing changed; the output names the cause | clear it, run again |
 | 3 | review needed | `go` with `--approved` |
-| 4 | not where you asked, but in one whole, verified state, which the output names | read the cause |
+| 4 | something failed; ended in one whole, verified state, which the output names | read the cause |
 | 5 | not verified | clear what the output names, then `undo` |
 | 75 | still busy after 20 minutes (a run, a mail sync, a timer due soon), or busy again at the last look; nothing changed | run again later |
 
 * What a failed command said is in `host/last-error.txt`. It can hold private values; do not copy it into a ticket.
 * `RUN_UNDO_FIRST`: a switch was cut off, or its end is not verified yet (5). `undo` ends it in one whole state.
-* If a run or a decision may already have used the new state, it stays: a `go` or `undo` that fails then, and the `undo` of a cut-off switch, finish it, end with 4 and name the older commit. If it can never be verified, because the new engine itself is broken, and the reviewer agrees: create an empty file `completed` in the newest `backups/upgrade-*`, then `plan OLDER` and `go OLDER --approved DIGEST`.
+* If a run or a decision may already have used the new state, it stays: a `go` or `undo` that fails then, and the `undo` of a cut-off switch, finish it, end with 4 and name the older commit (the same commit when only files changed: first put the earlier `host/` files back). If it can never be verified, because the new engine itself is broken, and the reviewer agrees: create an empty file `completed` in the newest `backups/upgrade-*`, then `plan OLDER` and `go OLDER --approved DIGEST`.
 * `HISTORY_CHANGED`: run `plan OLDER`, get the digest approved, then `go OLDER --approved DIGEST`. Never put an older database back.
 * `ENGINE_DIFFERS`: a copy was changed, or its build was cut off. If it is not serving, make its folders writable (`chmod -R u+w`), remove it (host copy: `git worktree unlock` and `git worktree remove --force`), and run again.
 * If the new engine does harm, first stop `records-run.timer`, `records-arrival.path` and the running job. `go` leaves stopped timers stopped.
