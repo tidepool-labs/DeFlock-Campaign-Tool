@@ -1093,7 +1093,7 @@ MODULE_FUNCTIONS = {
     'records.agency_run.pages': ('main',),  # pages/*.txt and inventory.tsv, 0600 in a new empty --out outside the records root; read-only on the root, never runs OCR, no network, sends nothing
     'records.agency_run.lint_all': ('main',),  # with --receipt only: one new 0600 receipt of hashes and fixed codes at an owner-chosen path; never writes the draft or inputs
     'records.agency_run.lint_receipt': ('write',),  # exclusive-create 0600 records-agency-lint-receipt-v1; no path, name or matched text inside
-    'records.analysis_bridge': ('_log', '_merge_csv', '_place', 'receive',),  # retained 0600 run store, append-only ledger and review-input files under the operator analysis root; writes no fact, sends nothing
+    'records.analysis_bridge': ('_log', '_merge_csv', '_place', '_supersede', 'receive',),  # retained 0600 run store, append-only ledger and review-input files under the operator analysis root (_supersede only moves this agency's unimported packet-outbox files into superseded/); writes no fact, sends nothing
     'records.analysis_config': ('_create_candidate', 'main', 'write_config',),  # one 0600 review-config.json under the operator analysis root, only when flock_review --check passes; --scaffold adds only an exclusive 0600 profiles/S.json.candidate; no store, sends nothing
     'records.arrival': ('consume', 'main', 'mark_pending', 'scan_drop_status', 'stamp',),
     'records.arrival_summary': ('capture_baseline',),
