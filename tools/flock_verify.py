@@ -226,7 +226,7 @@ def finished(run):  # -> (why this run may not be rated, or None; its findings; 
         return "is not finished", [], {}
     return None, findings, verify
 
-def matrix(dirs, out):  # each agency's latest run -> COMPARE-MATRIX.csv for flock_report.py region; one that is not finished refuses them all
+def matrix(dirs, out, out_lock_held=False):  # each agency's latest run -> COMPARE-MATRIX.csv for flock_report.py region; one that is not finished refuses them all
     runs, out, cells, rank = [Path(d).resolve() for d in dirs], Path(out).resolve(), {}, dict(compare.RANK, rejected=-1)
     if not all((r.parent.name, r.parent.parent.parent.name) == ("runs", "agencies") and compare.facts_tool.valid_date(r.name) for r in runs):
         return print("matrix: RUNDIR must be <store>/agencies/<slug>/runs/<date>") or 1
@@ -242,9 +242,12 @@ def matrix(dirs, out):  # each agency's latest run -> COMPARE-MATRIX.csv for flo
         errs = ["--out is inside the repository or a store"]
     if errs:
         return print("\n".join("matrix: " + e for e in errs)) or 1
+    if not out_lock_held:  # nothing is wrong: create the folder, then read every run again under its lock; a slow call must not put an older table over a newer one
+        out.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with compare.facts_tool.store_lock(out):
+            return matrix(dirs, out, out_lock_held=True)
     text = io.StringIO()
     csv.writer(text, lineterminator="\n").writerows([["topic", "claim_class", *slugs]] + [[*k, *(cells[k].get(s, "-") for s in slugs)] for k in sorted(cells)])
-    out.mkdir(mode=0o700, parents=True, exist_ok=True)
     write(out / "COMPARE-MATRIX.csv", text.getvalue())
     return print("matrix rows=%d agencies=%d" % (len(cells), len(slugs))) or 0
 
@@ -257,6 +260,8 @@ def main(argv=None):
         args = parser.parse_args(argv[1:])
         try:
             return matrix(args.rundir, args.out)
+        except compare.facts_tool.Locked:
+            return print("matrix: --out is busy, another call writes there") or 1
         except (OSError, UnicodeDecodeError, csv.Error) as exc:  # class name only
             return print("io: %s" % type(exc).__name__) or 1
     if argv[:1] == ["diff"]:  # two run folders; the single-RUNDIR flow below is unchanged

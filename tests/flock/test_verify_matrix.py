@@ -1,5 +1,6 @@
 """flock_verify matrix: checked ratings of several agencies -> COMPARE-MATRIX.csv, and from there the draft of flock_report region."""
-import csv, importlib.util, json, shutil, unittest
+import contextlib, csv, importlib.util, io, json, shutil, unittest
+from unittest import mock
 
 from tests.flock import test_report as report, test_report_region as region, test_verify as base
 
@@ -51,9 +52,15 @@ class FlockVerifyMatrixTest(unittest.TestCase):
     def matrix(self, *runs, out=None):
         return base.run("flock_verify.py", "matrix", *map(str, runs or (self.run_a, self.run_b)), "--out", str(out or self.out))
 
-    def refused(self, *lines, runs=(), out=None):
-        self.assertEqual(self.matrix(*runs, out=out), (1, "".join("matrix: %s\n" % line for line in lines)))
+    def refused(self, line, runs=(), out=None):
+        self.assertEqual(self.matrix(*runs, out=out), (1, "matrix: %s\n" % line))
         self.assertFalse(self.out.exists())
+
+    def later_b(self):  # a later run of agency B, finished; its audit finding was dropped
+        shutil.copytree(self.run_b, later := self.run_b.with_name("2026-10-31"))
+        for name in ("FINDINGS.csv", "VERIFY.csv"):
+            (later / name).write_text("".join(x for x in (later / name).read_text().splitlines(True) if not x.startswith("A1,")))
+        return later
 
     def test_ratings_of_two_agencies_reach_the_region_report(self):
         self.assertEqual(self.matrix(), (0, "matrix rows=7 agencies=2\n"))
@@ -67,13 +74,36 @@ class FlockVerifyMatrixTest(unittest.TestCase):
             self.assertEqual(sum(line.startswith(start) and "%s [" % B_NAME in line for line in lines), 1, start)
 
         # A later run of one agency replaces the matrix, and the draft made from the older one is stale.
-        shutil.copytree(self.run_b, later := self.run_b.with_name("2026-10-31"))
-        for name in ("FINDINGS.csv", "VERIFY.csv"):  # its audit finding was dropped
-            (later / name).write_text("".join(x for x in (later / name).read_text().splitlines(True) if not x.startswith("A1,")))
+        later = self.later_b()
         self.assertEqual(self.matrix(), (1, "matrix: %s has a later run\n" % B))
         self.assertEqual(self.matrix(self.run_a, later), (0, "matrix rows=7 agencies=2\n"))
         self.assertIn("\naudit,record-gap,strong,-\n", path.read_text())
         self.assertEqual(self.run_region(agencies, self.out, draft, "--check")[0], 1)
+
+    def test_a_slow_call_never_puts_an_older_table_over_a_newer_one(self):
+        tool, lock, write, done = verify.compare.facts_tool, verify.compare.facts_tool.store_lock, verify.write, (0, "matrix rows=7 agencies=2\n")
+
+        def call(*runs):  # in this process, so that it can be stopped half way
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                return verify.main(["matrix", *map(str, runs), "--out", str(self.out)]), said.getvalue()
+
+        def overtaken(folder):  # after the first look of the slow call: a later run is finished, and another call writes its table
+            self.assertEqual(self.matrix(self.run_a, self.later_b()), done)
+            return lock(folder)
+
+        def slow_write(path, text):  # between the last look and the write no other call gets in
+            with mock.patch.object(tool, "LOCK_WAIT", 0), mock.patch.object(verify, "write", write):
+                self.assertEqual(call(*runs), (1, "matrix: --out is busy, another call writes there\n"))
+            write(path, text)
+
+        with mock.patch.object(tool, "store_lock", overtaken):
+            self.assertEqual(call(self.run_a, self.run_b), (1, "matrix: %s has a later run\n" % B))
+        self.assertIn("\naudit,record-gap,strong,-\n", (path := self.out / "COMPARE-MATRIX.csv").read_text())
+        path.unlink()
+        runs = self.run_a, self.run_b.with_name("2026-10-31")
+        with mock.patch.object(verify, "write", slow_write):
+            self.assertEqual(call(*runs), done)
+        self.assertIn("\naudit,record-gap,strong,-\n", path.read_text())
 
     def test_a_topic_keeps_its_best_checked_rating(self):
         for name in ("FINDINGS.csv", "VERIFY.csv"):  # R1 (medium) becomes a second finding of the audit row, which A1 rates strong
@@ -83,10 +113,8 @@ class FlockVerifyMatrixTest(unittest.TestCase):
         self.assertIn("\naudit,record-gap,strong\n", (self.out / "COMPARE-MATRIX.csv").read_text())
 
     def test_only_the_latest_finished_run_is_rated(self):
-        def swap(name, old, new):
-            return lambda: (self.run_b / name).write_text((self.run_b / name).read_text().replace(old, new, 1))
-
-        cases = ((swap("../../POLICY.csv", "\n", "\n\n"), "has 1 error(s); run --check first"),  # an input changed since
+        policy = self.run_b.parents[1] / "POLICY.csv"
+        cases = ((lambda: policy.write_text(policy.read_text().replace("\n", "\n\n", 1)), "has 1 error(s); run --check first"),  # an input changed since
                  (lambda: (self.run_b / "PUBLIC-OK.csv").unlink(), "is not finished"),
                  (lambda: (self.run_b / "QUESTIONS.md").unlink(), "is not finished"),
                  (lambda: (self.run_b / "REMAINING.md").write_text("A1\n"), "is not finished"),
@@ -112,7 +140,8 @@ class FlockVerifyMatrixTest(unittest.TestCase):
         self.refused("give one run per agency", runs=(self.run_a, self.run_a))
         shutil.copytree(self.run_b, undated := self.run_b.with_name("old"))  # no dated run: not rated, and not a later one either
         for wrong in (self.run_a / self.run_a.name, undated):
-            self.refused("RUNDIR must be <store>/agencies/<slug>/runs/<date>", runs=(wrong,))
+            self.refused("RUNDIR must be <store>/agencies/<slug>/runs/<date>", runs=(self.run_a, wrong))
+        self.assertEqual(self.matrix(out=self.tmp / "facts.csv"), (1, "io: FileExistsError\n"))
         for out in (self.run_a.parents[3], self.run_b, base.ROOT / "matrix-out"):
             self.refused("--out is inside the repository or a store", out=out)
             self.assertFalse((out / "COMPARE-MATRIX.csv").exists())
