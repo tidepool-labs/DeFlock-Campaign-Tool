@@ -319,16 +319,6 @@ def chat_json(config, messages, opener=None):
     return document
 
 
-def build_user_message(redacted_units, hits, rules, max_chars=60000, *, allowlist=(), denylist=()):
-    """Serialize a bounded, allowlisted view with opaque local evidence references."""
-    try:
-        return json.dumps(ModelSources(redacted_units, allowlist=allowlist, denylist=denylist)
-                          .primary_payload(hits, rules, max_chars=max_chars),
-                          ensure_ascii=True)
-    except ModelInputError:
-        raise ModelError("model input or locator references failed validation") from None
-
-
 def narrative(config, redacted_units, hits, rules, opener=None, *, allowlist=(), denylist=()):
     """Return the validated model output (scope, actors, dates, statements, ..., conclusions)."""
     try:

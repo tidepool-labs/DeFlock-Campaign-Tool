@@ -653,7 +653,7 @@ reports only (no ledger, no clock) and alerts `stale:<stage>` when a stage was s
 no output), failed or skipped/stubbed in each of the last `--runs` (default 3, minimum 2)
 scheduled runs; idle stages (no input) never alert. It also flags no scheduled report for
 36 h, an invalid or unparseable newest report and duplicate run ids. Exit 3 alerts, 0 none,
-1 untrusted. It complements `records health`. Scheduling it and delivering its alerts beyond
+1 untrusted. It complements `records pipeline-health`. Scheduling it and delivering its alerts beyond
 stdout or `--json-out` are separate operator decisions; it installs and sends nothing.
 
 ## Health timer
@@ -694,7 +694,7 @@ installs the snapshot next to the host run report, mode 0600. No new privilege,
 Docker command, mount or container configuration is needed. Only the scheduled
 target exports, and test-mode reports are excluded. TEST evidence cannot satisfy
 LIVE's calendar. The deployed stage wrapper does not write the `stage-runner`
-ledger rows consumed by `records health`; using its real host reports avoids
+ledger rows the calendar health reads; using its real host reports avoids
 depending on that separate Pipeline's ledger history.
 
 The snapshot has only a schema code, generation timestamp, up to 200 runs'
@@ -758,9 +758,8 @@ downtime runs once on the next boot. The arrival path unit
 (`records-arrival.path`) is unchanged: new mail or files still start a run on any
 day. Ten timer runs a week replace the earlier twenty-one.
 
-`records health`, `records pipeline-health` and `records schedule render|show`
-judge the same calendar and take `--days`, `--times` and `--timezone` (defaults
-as above), or read `RECORDS_SCHEDULE_DAYS`, `RECORDS_SCHEDULE_TIMES` and
+`records pipeline-health` judges the same calendar and takes `--days`, `--times` and `--timezone` (defaults
+as above), or reads `RECORDS_SCHEDULE_DAYS`, `RECORDS_SCHEDULE_TIMES` and
 `RECORDS_SCHEDULE_TIMEZONE` from the environment, which is also how the console
 and admin panel pick up a non-default calendar. Pass the same values you rendered here; a weekend or any day the
 calendar skips is not a late or missed run. A change takes effect only after the

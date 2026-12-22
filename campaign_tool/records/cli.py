@@ -27,15 +27,12 @@ COMMANDS = {
     "batch-report": "gates.batch_report",
     "version": "release_manifest",
     "scan-public": "public_scan",
-    "run": ("run", "main"),
     "document-import": ("document_import", "main"),
     "document-manifest": ("document_import", "manifest_main"),
-    "status": ("run", "status_main"),
     "arrival": ("arrival", "main"),
     "adopt-mail": ("mail_adoption", "main"),
     "mail-poll": ("mail_poll", "main"),
     "mail-seen": ("mail_seen", "main"),
-    "approve": ("publish", "approve_main"),
     "approvals": "approval_queue",
     "drafts": ("approval_queue", "drafts_main"),
     "followups": "followup_clock",
@@ -49,8 +46,6 @@ COMMANDS = {
     "project-init": ("project_init", "main"),
     "mail-drafts": ("mail_drafts", "main"),
     "publish": ("publish", "publish_main"),
-    "reopen": ("publish", "reopen_main"),
-    "health": ("schedule", "health_main"),
     "pipeline-health": ("pipeline_health", "main"),
     "console-check": "console_check",
     "release-links": ("outcomes.release_links", "main"),
@@ -87,7 +82,6 @@ COMMANDS = {
     "phone-key": ("phone_enrol", "main"),
     "calendar": ("console_calendar", "main"),
     "documents": ("console_documents", "main"),
-    "schedule": ("schedule", "schedule_main"),
     "analysis-config": ("analysis_config", "main"),
     "analysis-export": ("analysis_export", "main"),
     "analysis-packets-import": ("analysis_packets", "main"),
@@ -117,12 +111,6 @@ def main():
     parser.add_argument("command", choices=COMMANDS)
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if args.command == "run":
-        from .runtime import platform_status, require
-        # Windows cannot even import the Linux fcntl-based intake module.
-        if not platform_status()["supported"]:
-            require()
-            return 2
     # Worker-side admission (WP-19-1 slice 4), held for this process's lifetime. Exempt: the lease tool itself, and
     # only `arrival mark-pending`, which must queue an arrival that comes in during a window instead of losing it.
     exempt = args.command == "writer-lease" or (args.command == "arrival" and args.arguments[:1] == ["mark-pending"])

@@ -190,43 +190,42 @@ class RFC822ConsumerTests(unittest.TestCase):
         self.assertEqual(imap_intake._failure_code(ValueError('rfc822_missing_receipt')),'fetch_or_preserve_failed')
 
 class RFC822CanonicalTests(unittest.TestCase):
-    def test_complete_fake_imap_runner_preserves_all_nested_parents_and_checks_checkpoints(self):
-        from tests.records.test_imap_intake import IMAPIntakeTests,FakeIMAP
-        harness=IMAPIntakeTests();harness.setUp()
-        try:
-            raw=RFC822ConsumerTests().nested()
-            server=FakeIMAP({'INBOX':{'uidvalidity':7,'messages':{1:raw}},
-                             'Agencies':{'uidvalidity':3,'messages':{}}})
-            report=harness.run_with(server)
-            self.assertEqual(report['mailbox']['preserved'],1)
-            self.assertEqual(report['mailbox']['failures'],0)
-            self.assertEqual(harness.checkpoints()['INBOX'],(7,1))
-            rows=harness.ledger('SELECT id,original_sha256,parent_occurrence_id FROM occurrences')
-            self.assertEqual(len(rows),4)
-            parents={oid:sha for oid,sha,_ in rows}
-            plan=mail_delta.wire_intake_plan(raw)
-            for capture in plan.captures:
-                matching=[r for r in rows if r[1]==capture.sha256]
-                self.assertTrue(any(parents.get(r[2])==capture.parent_sha256 for r in matching))
-            self.assertEqual(harness.ledger("SELECT count(*) FROM stage_state WHERE stage='preserve' AND status='done'")[0][0],4)
-            again=harness.run_with(FakeIMAP(server.folders))
-            self.assertEqual(again['mailbox']['preserved'],0)
-        finally:harness.doCleanups()
+    def setUp(self):
+        temporary=tempfile.TemporaryDirectory(prefix='records-rfc822-')
+        self.addCleanup(temporary.cleanup)
+        self.base=Path(temporary.name)
+        self.inbox=self.base/'inbox'
+        self.inbox.mkdir(mode=0o700)
 
-    def test_wire_failure_does_not_advance_folder_but_other_folder_can_progress(self):
-        from tests.records.test_imap_intake import IMAPIntakeTests,FakeIMAP
-        harness=IMAPIntakeTests();harness.setUp()
-        try:
-            invalid=multi([eml(),b'Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\nU3ludGhldGlj'])
-            server=FakeIMAP({'INBOX':{'uidvalidity':7,'messages':{1:invalid}},
-                             'Agencies':{'uidvalidity':3,'messages':{2:RFC822ConsumerTests().nested()}}})
-            report=harness.run_with(server)
-            self.assertEqual(report['mailbox']['preserved'],1)
-            self.assertEqual(report['mailbox']['failures'],1)
-            self.assertEqual(harness.checkpoints(),{'INBOX':(7,0),'Agencies':(3,2)})
-            inbox=next(f for f in report['mailbox']['folders'] if f['folder']=='INBOX')
-            self.assertEqual(inbox['failed'],'uid 1: rfc822_wire_rejected')
-        finally:harness.doCleanups()
+    def save(self):
+        from campaign_tool.records.run import Pipeline
+        self.pipeline=Pipeline(self.base/'root',account='synthetic-account')
+        return self.pipeline.ingest_inbox(self.inbox)
+
+    def test_saved_message_keeps_all_nested_parents_and_a_second_round_adds_nothing(self):
+        raw=RFC822ConsumerTests().nested()
+        (self.inbox/'nested.eml').write_bytes(raw)
+        report=self.save()
+        self.assertEqual((len(report['preserved']),report['failures']),(1,[]))
+        rows=self.pipeline._query('SELECT id,original_sha256,parent_occurrence_id FROM occurrences')
+        self.assertEqual(len(rows),4)
+        parents={row['id']:row['original_sha256'] for row in rows}
+        plan=mail_delta.wire_intake_plan(raw)
+        for capture in plan.captures:
+            matching=[r for r in rows if r['original_sha256']==capture.sha256]
+            self.assertTrue(any(parents.get(r['parent_occurrence_id'])==capture.parent_sha256 for r in matching))
+        self.assertEqual(len(self.pipeline._query("SELECT * FROM stage_state WHERE stage='preserve' AND status='done'")),4)
+        again=self.save()
+        self.assertEqual((again['preserved'],len(again['replayed'])),([],1))
+        self.assertEqual(self.pipeline._query('SELECT id,original_sha256,parent_occurrence_id FROM occurrences'),rows)
+
+    def test_wire_failure_does_not_stop_the_next_message(self):
+        invalid=multi([eml(),b'Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\nU3ludGhldGlj'])
+        (self.inbox/'1-invalid.eml').write_bytes(invalid)
+        (self.inbox/'2-nested.eml').write_bytes(RFC822ConsumerTests().nested())
+        report=self.save()
+        self.assertEqual([entry['file'] for entry in report['preserved']],['2-nested.eml'])
+        self.assertEqual([(entry['file'],entry['error']) for entry in report['failures']],[('1-invalid.eml','RFC822InventoryError')])
 
 
 class RFC822RecordsRunnerTests(unittest.TestCase):

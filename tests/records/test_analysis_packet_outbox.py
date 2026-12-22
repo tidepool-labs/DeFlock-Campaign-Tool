@@ -273,6 +273,12 @@ class PacketOutboxTests(unittest.TestCase):
         self.tick("PACKET_ALL_HELD n=0 held=4 EVIDENCE_FACT_UNREVIEWED=3 EVIDENCE_REFUSED legal_claim_wording=1")
         self.assertEqual(self.outbox(), [])
 
+    def test_a_web_address_in_the_claim_is_refused(self):  # AGE-893: it can be a signed download link
+        self.start(claim="The sample log is posted at https://records.example.test/log today.")
+        self.review("N1", approve=False)
+        self.tick("PACKET_ALL_HELD n=0 held=4 EVIDENCE_FACT_UNREVIEWED=3 EVIDENCE_REFUSED privacy_lint=1")
+        self.assertEqual(self.outbox(), [])
+
     def test_a_raw_status_edit_is_not_a_review(self):
         self.start()
         self.facts.write_text(self.facts.read_text().replace("unreviewed", "checked"))

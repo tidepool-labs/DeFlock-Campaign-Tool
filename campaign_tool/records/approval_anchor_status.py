@@ -53,15 +53,6 @@ def from_source(source):
     return _from_pin_path(pin.path)
 
 
-def from_export_root(root):
-    """Pin the export root once with a fresh Pinner and read its manifest; unknown on any failure."""
-    try:
-        pin = snap.Pinner(root).pin()
-    except Exception:
-        return UNKNOWN
-    return _from_pin_path(pin.path)
-
-
 def pinned(source):
     return bool(getattr(source, "snapshot", False)) and getattr(source, "pin", None) is not None
 

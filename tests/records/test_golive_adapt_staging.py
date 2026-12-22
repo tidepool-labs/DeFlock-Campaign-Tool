@@ -17,7 +17,7 @@ from campaign_tool.records import golive_adapt_staging as ga, golive_record, pub
 from campaign_tool.records.run import Pipeline, status
 from campaign_tool.records.run_stages import SANDBOX_MARKER
 from tests.records import preaccepted_publication as accepted_fixture
-from tests.records.test_run_slice import synthetic_email
+from tests.records.mail_fixture import synthetic_email
 
 NOW = datetime(2030, 1, 1, tzinfo=timezone.utc)
 

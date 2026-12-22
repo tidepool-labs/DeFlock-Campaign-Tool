@@ -297,6 +297,15 @@ class StageTests(unittest.TestCase):
         with self.assertRaisesRegex(stages.StageError, "coverage_counts"):
             self.submit("preserve", packet)
 
+    def test_zero_coverage_is_valid_only_for_denied_review(self):
+        receipt = {"coverage": {"denominator": {"kind": "items", "total": 3},
+                                "covered": 0, "scope": "selected"}, "verdict": "challenge",
+                   "locators": ["synthetic:fixture"]}
+        stages._coverage(receipt, "review")
+        receipt["verdict"] = "pass"
+        with self.assertRaisesRegex(stages.StageError, "review_coverage_unknown"):
+            stages._coverage(receipt, "review")
+
     def test_missing_occurrence_blocks_preservation(self):
         self.prepare("preserve")
         with store.ledger(self.database) as c:

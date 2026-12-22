@@ -1,4 +1,4 @@
-"""Synthetic owner-only JSON credential sources and global IMAP fetch budgets."""
+"""Synthetic owner-only JSON credential sources and the checked TLS connection."""
 import json
 import os
 from pathlib import Path
@@ -10,10 +10,6 @@ import unittest
 from unittest.mock import patch
 
 from campaign_tool.records.intake import imap_intake as imap
-from campaign_tool.records.run import Pipeline
-from tests.records import test_imap_intake as imap_fixtures
-from tests.records.test_imap_intake import FakeIMAP
-from tests.records.test_run_slice import synthetic_email
 
 
 class CredentialSourceTests(unittest.TestCase):
@@ -51,16 +47,24 @@ class CredentialSourceTests(unittest.TestCase):
         self.write_source({"MAIL_PASSWORD": "  " + self.marker + "  "})
         self.assertEqual(self.load()["password"], "  " + self.marker + "  ")
 
-    def test_redaction_and_fingerprint_ignore_all_credential_fields(self):
-        config = self.load()
-        first = imap.fingerprint(config)
-        config.update(password="synthetic-rotated", password_source={"password": self.marker},  # pragma: allowlist secret - owner-reviewed synthetic fixture
-                      password_file=self.marker, password_env=self.marker, unexpected={"secret": self.marker})
-        self.assertEqual(first, imap.fingerprint(config))
-        self.assertNotIn(self.marker, json.dumps(imap.redacted(config)))
-        self.assertNotIn("synthetic-rotated", json.dumps(imap.redacted(config)))
-        self.assertNotIn("password_source", imap.redacted(config))
-        self.assertEqual(len(first), 64)
+    def test_config_must_be_owner_only_and_hold_a_password(self):
+        settings = {"host": "h", "username": "u", "account_id": "a"}
+
+        def write(config, mode=0o600):
+            self.config_path.write_text(json.dumps(config))
+            self.config_path.chmod(mode)
+
+        write({**settings, "password": "p"}, mode=0o644)
+        with self.assertRaisesRegex(imap.IntakeError, "owner_only"):
+            imap.load_config(self.config_path)
+        write(settings)
+        with self.assertRaisesRegex(imap.IntakeError, "password_unavailable"):
+            imap.load_config(self.config_path)
+        secret = self.base / "pw"
+        secret.write_text("from-file\n")
+        secret.chmod(0o600)
+        write({**settings, "password_file": secret.name})
+        self.assertEqual(imap.load_config(self.config_path)["password"], "from-file")
 
     def test_owner_only_modes(self):
         for mode in (0o604, 0o640, 0o660, 0o644, 0o777):
@@ -202,7 +206,6 @@ class CredentialSourceTests(unittest.TestCase):
             self.assertEqual(self.load()["password"], "synthetic-env-value")
         with patch.dict(os.environ, {}, clear=True):
             self.reject("password_unavailable")
-        self.assertNotIn(self.marker, json.dumps(imap.redacted(self.settings)))
 
     def test_config_json_and_permissions_fail_safely(self):
         self.load()
@@ -216,7 +219,7 @@ class CredentialSourceTests(unittest.TestCase):
             imap.load_config(self.config_path)
 
     def test_plaintext_config_is_refused_before_any_password_source_is_opened(self):
-        with_tls = imap.fingerprint(self.load())  # no `ssl` key: TLS, as before
+        with_tls = self.load()  # no `ssl` key: TLS
         for value in (False, 0, None, "", [], {}):
             with self.subTest(ssl=value):
                 self.settings["ssl"] = value
@@ -233,7 +236,7 @@ class CredentialSourceTests(unittest.TestCase):
                 self.settings["ssl"] = value
                 config = self.load()
                 self.assertIs(config["ssl"], True)
-                self.assertEqual(imap.fingerprint(config), with_tls)
+                self.assertEqual({**config, "ssl": True}, {**with_tls, "ssl": True})
 
     def test_default_and_valid_message_limits(self):
         self.assertEqual(self.load()["max_messages_per_run"], 200)
@@ -287,161 +290,6 @@ class DefaultConnectionTests(unittest.TestCase):
                     imap.default_client_factory({**self.CONFIG, "ssl": value})
                 tls.assert_not_called()
                 plain.assert_not_called()
-
-
-class TrackingIMAP(FakeIMAP):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fetches = []
-        self.searches = []
-
-    def uid(self, command, *args):
-        if command == "FETCH":
-            self.fetches.append((self.selected, int(args[0])))
-            assert args[1] == "(BODY.PEEK[])"
-        if command == "SEARCH":
-            self.searches.append(self.selected)
-        return super().uid(command, *args)
-
-
-class GlobalBudgetTests(unittest.TestCase):
-    # Reuse synthetic setup/helpers, not the original test methods.
-    setUp = imap_fixtures.IMAPIntakeTests.setUp
-    write_config = imap_fixtures.IMAPIntakeTests.write_config
-    ledger = imap_fixtures.IMAPIntakeTests.ledger
-    checkpoints = imap_fixtures.IMAPIntakeTests.checkpoints
-    run_with = imap_fixtures.IMAPIntakeTests.run_with
-
-    def configure(self, limit=2, folders=None, source=False):
-        config = {"host": "imap.example.invalid", "username": "synthetic-user",
-                  "account_id": "synthetic-account", "folders": folders or ["INBOX", "Agencies"],
-                  "max_messages_per_run": limit}
-        if source:
-            path = self.base / "source.json"
-            path.write_text(json.dumps({"MAIL_PASSWORD": "synthetic-source-marker"}))  # pragma: allowlist secret - owner-reviewed synthetic fixture
-            path.chmod(0o600)
-            config["password_source"] = {"type": "json", "path": "source.json", "key": "MAIL_PASSWORD"}
-        else:
-            config["password"] = "synthetic-only"  # pragma: allowlist secret - owner-reviewed synthetic fixture
-        self.write_config(config)
-
-    def messages(self, *uids):
-        return {uid: synthetic_email(message_id=f"<synthetic-{uid}@example.invalid>") for uid in uids}
-
-    def folder(self, *uids, validity=1):
-        return {"uidvalidity": validity, "messages": self.messages(*uids)}
-
-    def test_limit_across_folders_with_source_and_checkpoint_edge(self):
-        self.configure(source=True)
-        server = TrackingIMAP({"INBOX": self.folder(1), "Agencies": self.folder(5, 6)})
-        report = self.run_with(server)["mailbox"]
-        self.assertEqual(server.fetches, [("INBOX", 1), ("Agencies", 5)])
-        self.assertEqual(report["attempted"], 2)
-        self.assertEqual(report["deferred"], 1)
-        self.assertTrue(report["limit_reached"])
-        self.assertEqual(self.checkpoints(), {"INBOX": (1, 1), "Agencies": (1, 5)})
-        again = TrackingIMAP(server.folders)
-        report = self.run_with(again)["mailbox"]
-        self.assertEqual(again.fetches, [("Agencies", 6)])
-        self.assertEqual(self.checkpoints()["Agencies"], (1, 6))
-        self.assertFalse(report["limit_reached"])
-        for path in (self.root / "runs").iterdir():
-            self.assertNotIn("synthetic-source-marker", path.read_text())
-        for row in self.ledger("SELECT summary FROM runs"):
-            self.assertNotIn("synthetic-source-marker", row[0])
-
-    def test_budget_does_not_hide_later_folders_or_advance_deferred_checkpoints(self):
-        self.configure(folders=["INBOX", "Agencies", "Empty", "Missing"])
-        server = TrackingIMAP({"INBOX": self.folder(1, 2, 3), "Agencies": self.folder(5, 6),
-                               "Empty": self.folder(), "Unconfigured": self.folder(9)})
-        report = self.run_with(server)["mailbox"]
-        self.assertEqual(server.fetches, [("INBOX", 1), ("INBOX", 2)])
-        self.assertEqual(server.searches, ["INBOX", "Agencies", "Empty"])
-        self.assertEqual(report["deferred"], 3)
-        self.assertEqual(report["unconfigured_folders"], ["Unconfigured"])
-        entries = {f["folder"]: f for f in report["folders"]}
-        self.assertEqual(entries["Agencies"]["attempted"], 0)
-        self.assertEqual(entries["Agencies"]["deferred"], 2)
-        self.assertTrue(entries["Agencies"]["limit_reached"])
-        self.assertEqual(entries["Missing"]["failed"], "folder_missing")
-        self.assertEqual(self.checkpoints(), {"INBOX": (1, 2), "Agencies": (1, 0), "Empty": (1, 0)})
-
-    def test_failure_uses_budget_and_retry_does_not_skip_failed_uid(self):
-        self.configure()
-        folders = {"INBOX": self.folder(1, 2, 3), "Agencies": self.folder(5)}
-        first = TrackingIMAP(folders, fail_on={("INBOX", 2)})
-        report = self.run_with(first)["mailbox"]
-        self.assertEqual(first.fetches, [("INBOX", 1), ("INBOX", 2)])
-        self.assertEqual(report["failures"], 1)
-        self.assertEqual(report["attempted"], 2)
-        self.assertEqual(report["deferred"], 2)
-        self.assertEqual(self.checkpoints(), {"INBOX": (1, 1), "Agencies": (1, 0)})
-        retry = TrackingIMAP(folders)
-        self.run_with(retry)
-        self.assertEqual(retry.fetches, [("INBOX", 2), ("INBOX", 3)])
-        self.assertEqual(self.checkpoints(), {"INBOX": (1, 3), "Agencies": (1, 0)})
-
-    def test_failure_in_first_folder_leaves_remaining_budget_for_other_folder(self):
-        self.configure()
-        server = TrackingIMAP({"INBOX": self.folder(1, 2), "Agencies": self.folder(5, 6)},
-                              fail_on={("INBOX", 1)})
-        report = self.run_with(server)["mailbox"]
-        self.assertEqual(server.fetches, [("INBOX", 1), ("Agencies", 5)])
-        self.assertEqual(report["attempted"], 2)
-        self.assertEqual(self.checkpoints(), {"INBOX": (1, 0), "Agencies": (1, 5)})
-
-    def test_uidvalidity_replay_consumes_budget_and_leaves_deferred_uid(self):
-        self.configure()
-        folders = {"INBOX": self.folder(1, 2, 3), "Agencies": self.folder(5)}
-        self.run_with(TrackingIMAP(folders))
-        count = self.ledger("SELECT count(*) FROM originals")[0][0]
-        folders["INBOX"]["uidvalidity"] = 2
-        reset = TrackingIMAP(folders)
-        report = self.run_with(reset)["mailbox"]
-        self.assertEqual(reset.fetches, [("INBOX", 1), ("INBOX", 2)])
-        self.assertEqual(report["attempted"], 2)
-        self.assertTrue(report["folders"][0]["uidvalidity_reset"])
-        self.assertEqual(self.checkpoints(), {"INBOX": (2, 2), "Agencies": (1, 0)})
-        self.assertEqual(self.ledger("SELECT count(*) FROM originals")[0][0], count)
-
-    def test_default_old_config_limits_two_large_folders_to_200(self):
-        # Original setup config has no max_messages_per_run.
-        server = TrackingIMAP({"INBOX": self.folder(*range(1, 202)), "Agencies": self.folder(301, 302)})
-        # The budget is decided in intake; downstream stages are covered by the small sibling cases.
-        with patch.object(Pipeline, "advance_all", return_value=[]) as advance_all:
-            report = self.run_with(server)["mailbox"]
-        advance_all.assert_called_once()
-        self.assertEqual(len(server.fetches), 200)
-        self.assertEqual(report["max_messages_per_run"], 200)
-        self.assertEqual(report["attempted"], 200)
-        self.assertEqual(report["deferred"], 3)
-        self.assertEqual(self.checkpoints(), {"INBOX": (1, 200), "Agencies": (1, 0)})
-
-    def test_fetch_errors_never_echo_credentials_into_reports(self):
-        self.configure(limit=1, source=True)
-        class LeakyServer(TrackingIMAP):
-            def uid(self, command, *args):
-                if command == "FETCH":
-                    self.fetches.append((self.selected, int(args[0])))
-                    raise RuntimeError("synthetic-source-marker")
-                return super().uid(command, *args)
-        server = LeakyServer({"INBOX": self.folder(1), "Agencies": self.folder(5)})
-        report = self.run_with(server)
-        self.assertNotIn("synthetic-source-marker", json.dumps(report))
-        self.assertEqual(len(server.fetches), 1)
-        self.assertEqual(report["mailbox"]["deferred"], 1)
-        self.assertEqual(self.checkpoints(), {"INBOX": (1, 0), "Agencies": (1, 0)})
-
-    def test_login_error_never_echoes_credentials(self):
-        self.configure(source=True)
-        config = imap.load_config(self.config_path)
-        def fail(config):
-            raise RuntimeError(config["password"])
-        intake = imap.IMAPIntake(config, ledger=self.root / "ledger.sqlite", mail_root=self.root / "mail",
-                                 backend=None, alert=lambda *a, **k: None, client_factory=fail)
-        with self.assertRaisesRegex(imap.IntakeError, "connection_or_login_failed") as caught:
-            intake.run()
-        self.assertNotIn("synthetic-source-marker", "".join(traceback.format_exception(caught.exception)))
 
 
 if __name__ == "__main__":

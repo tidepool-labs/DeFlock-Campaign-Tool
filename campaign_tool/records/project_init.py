@@ -1,7 +1,7 @@
 """records project-init: create an empty private records project for an existing campaign.
 
-Writes only the project tree (0700), campaign.json (0600), the .campaign-root pointer (0600), an empty ledger, an
-empty portal queue and safe disabled starters: followup-settings.json (every agency autonomy off, no signature),
+Writes only the project tree (0700), campaign.json (0600), the .campaign-root pointer (0600), the empty records root
+with its ledger, an empty portal queue and safe disabled starters: followup-settings.json (every agency autonomy off, no signature),
 a header-only agency-retention.csv and README-only agency-asks/ and followup-coverage/ (0700). No mailbox,
 credential, target, send or service is configured. There is no rollback: a failed start may leave a private partial
 project, which a rerun refuses as nonempty.
@@ -15,8 +15,8 @@ from pathlib import Path
 
 from . import agency_retention, campaign_config
 from .followup_clock import SETTINGS_FILE, SETTINGS_SCHEMA
-from .ledger import store as ledger_store
 from .portal.store import Queue
+from .run import Root
 from .run_stages import CAMPAIGN_ROOT_POINTER
 
 _ID = re.compile(r"[a-z0-9-]{2,40}")
@@ -75,7 +75,7 @@ def init_project(project, campaign_root, campaign_id=None):
         (project / "campaign.json").unlink()
         raise Refused("campaign_config_invalid") from None
     _write(project / CAMPAIGN_ROOT_POINTER, root + "\n")
-    ledger_store.initialize(project / "processing-v1" / "ledger.sqlite")
+    Root(project / "processing-v1").prepare()
     Queue(str(project / "portal-queue-v1")).close()
     _starters(project)
     return document

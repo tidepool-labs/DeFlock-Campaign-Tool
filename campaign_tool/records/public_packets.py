@@ -43,6 +43,8 @@ PACKET_ID = re.compile(r"[0-9a-f]{16}")
 ACTOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._@-]{0,63}")
 REDACTION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}")
 PUBLIC_STATE = "approved for public"
+# A finding's words also carry no web address (it may be a signed download link) and no long hex id (AGE-893).
+FINDING_REFUSED = re.compile(r"https?://|www\.|[0-9a-f]{32,}", re.I)
 
 
 class PacketError(Exception):
@@ -196,6 +198,7 @@ def clean(packet):
     if kind == "finding":
         _need(packet.get("finding_state") == PUBLIC_STATE, "finding_not_public")
         _need(cites, "citation_required")
+        _need(not any(FINDING_REFUSED.search(t) for t in (title, text, *(c["ref"] for c in cites))), "privacy_lint")
     _lint(title, text, *(c["ref"] for c in cites))
     out = {"kind": kind, "agency_key": agency, "request_id": request, "source": source, "title": title, "text": text,
            "documents": sorted(docs, key=lambda d: d["sha256"]), "citations": cites}
@@ -546,7 +549,7 @@ def approve(project, ident, signature, now=None, *, revision=None):
         row = _get(fold(lock.events()), ident, revision)
         _need(row["status"] == "proposed", "packet_not_open")
         _need(not _expired(row, now), "packet_expired")
-        _lint(row["packet"]["title"], row["packet"]["text"])
+        clean(row["packet"])  # a packet proposed under older rules is refused before G's approval is recorded (AGE-893)
         try:
             who = approval.verify(_payload(project, row), signature)
         except approval.TrustUnavailable:
