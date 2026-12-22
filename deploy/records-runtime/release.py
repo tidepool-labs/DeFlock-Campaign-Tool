@@ -494,11 +494,16 @@ def preswitch(h, commit, target):
 
 # ---- the switch ----
 
-def try_stamp(h, *pair):
+def try_stamp(h, old, new):
     """A mail sync takes none of our locks. At any step it may run the installed stamp in one engine, and a run of the other may
     have to take what it recorded. The stamp ends with 0 even when it fails, so both are done here first, with made-up mail in a
-    folder of its own."""
-    for maker, taker in (pair, pair[::-1]) if h.mail_stamp else ():
+    folder of its own. A damaged serving copy loses mail already: it must not hold up the way out of it."""
+    try:
+        same_as_git(h, old, copies(h, old)[0])
+    except Stop as exc:
+        say(warning=exc.code)
+        old = new
+    for maker, taker in ((old, new), (new, old)) if h.mail_stamp else ():
         with tempfile.TemporaryDirectory() as tmp:
             script, mail = (read(h.mail_stamp) or ['', ''])[1], Path(tmp) / 'mail.json'
             for live, here in ((h.values['ENGINE_DIR'], copies(h, maker)[0]), (h.values['RUNTIME_DIR'], tmp)):

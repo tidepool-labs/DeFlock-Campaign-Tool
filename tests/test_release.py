@@ -58,13 +58,11 @@ def git(*args, cwd=None):
 
 
 def own_code(package, module, ours, theirs):
-    """An engine that can do nothing but stamp and claim, with our code but for one word."""
+    """Our engine but for one word."""
     shutil.rmtree(package) if package.is_dir() and not package.is_symlink() else package.unlink()
-    (package / 'records').mkdir(parents=True)
-    for name in ('__init__', 'records/__init__', 'records/__main__', 'records/cli', 'records/arrival', 'records/mail_arrival',
-                 'records/writer_lease'):
-        text = (DR.parents[1] / 'campaign_tool' / (name + '.py')).read_text()
-        (package / (name + '.py')).write_text(text.replace(ours, theirs) if name.endswith('/' + module) else text)
+    shutil.copytree(DR.parents[1] / 'campaign_tool', package, ignore=shutil.ignore_patterns('__pycache__'))
+    file = package / 'records' / (module + '.py')
+    file.write_text(file.read_text().replace(ours, theirs))
 
 
 def setUpModule():
@@ -1058,22 +1056,26 @@ class Release(Case):
         switch between them and ours to recover."""
         self.w.real, stamp = True, self.w.path(STAMP)
         installed = stamp.read_text()
-        for name, script in (('call', installed), ('record', installed), ('stamp', installed.replace('--runtime-dir', '--into'))):
+        early = installed.replace('--runtime-dir', '--into')
+        for name, script in (('call', installed), ('record', installed), ('stamp', early)):
             stamp.write_text(script)                            # the last one by hand, too early: the serving engine does not know its call
             self.assertEqual((self.run_tool('go', ID[name]), self.w.serving()), (2, ID['old']), self.out + self.err)
             self.says('MAIL_STAMP')
             self.assertEqual((self.entries(), arrival.has_work(self.w.runtime)), ([], False))
         stamp.write_text(installed)
         self.assertEqual((self.run_tool('go', ID['plain']), self.whole()), (0, 'plain'), self.out + self.err)
-        # By hand: a script that would go on calling this engine after the switch, and none at all.
-        fixed = installed.replace(str(self.w.e / 'current'), str(self.w.e / ('source-' + ID['plain'])))
-        for change in (lambda: stamp.write_text(fixed), stamp.unlink):
+        serving = self.w.e / ('source-' + ID['plain'])
+        serving.chmod(0o700)
+        (serving / 'campaign_tool').unlink()                    # a damaged serving copy loses mail already: it holds up no way out
+        # But the engine we go to has to record. By hand: a call it does not know, a script that names one engine for good, none at all.
+        fixed = installed.replace(str(self.w.e / 'current'), str(self.w.e / ('source-' + ID['old'])))
+        for change in (lambda: stamp.write_text(early), lambda: stamp.write_text(fixed), stamp.unlink):
             change()
-            self.assertEqual((self.run_tool('undo'), self.w.serving()), (2, ID['plain']), self.out + self.err)
+            self.assertEqual((self.run_tool('undo', tool=ID['old']), self.w.serving()), (2, ID['plain']), self.out + self.err)
             self.says('MAIL_STAMP')
         stamp.write_text(installed)
         stamp.chmod(0o700)
-        self.assertEqual((self.run_tool('undo'), self.whole()), (0, 'old'), self.out + self.err)
+        self.assertEqual((self.run_tool('undo', tool=ID['old']), self.whole()), (0, 'old'), self.out + self.err)
 
     def test_a_missing_start_mark_before_and_after_is_no_change(self):
         (self.w.runtime / 'last-start').unlink()
