@@ -72,7 +72,6 @@ def initialize(args, root):
     with (root / "campaign.json").open("x", encoding="utf-8") as out:
         json.dump(cfg, out, indent=2)
         out.write("\n")
-    (root / "private").mkdir(mode=0o700, exist_ok=True)
     print("Campaign initialized. No accounts created, messages sent, or laws verified.")
 
 

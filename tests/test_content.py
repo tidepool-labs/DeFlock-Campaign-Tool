@@ -135,7 +135,6 @@ class DirectoryTests(unittest.TestCase):
             load_content(self.root)
 
 
-
 class AgencyListTests(unittest.TestCase):
     def test_every_county_of_the_list_loads_as_it_stands(self):
         for county in json.loads((REPO_ROOT / "data/agencies/us-ca.json").read_text(encoding="utf-8"))["counties"]:

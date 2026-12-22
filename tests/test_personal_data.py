@@ -1,6 +1,5 @@
-"""DF0022-14: the read-only private personal-data register (``personal-data --directory D [--json]``).
+"""DF0022-14: every function of campaign_tool that writes is listed here by name, with what it writes; a new one fails until it is read and listed.
 
-Offline and synthetic: invented names, aliases, contacts and dates; any socket use fails the test.
 Run from the repository root: python3 -m unittest tests.test_personal_data
 """
 import ast
@@ -57,9 +56,6 @@ def detect_writers(package):
     return found
 
 
-# Writers of the nine kinds, by function identity, each tied to its catalog kind.
-CATALOG_WRITERS = {
-}
 FUNCTION_UNKNOWN = {
     **{f"kit.{name}": "generated drafts and the agency list; request-settings.json has no writer"
        for name in ("_write_json", "_write_readme", "_write_text", "build_kit", "verify_agencies_csv", "verify_agency")},
@@ -139,9 +135,6 @@ MODULE_FUNCTIONS = {
     'agency_cards': ('main',),
     'approval': ('verify',),
     'cli': ('initialize',),
-    # one whole alpr_policy/contract document (with its stale reading removed on request) or one policy_check/contract_check reading; temp in content/, fsync,
-    # identity check, one rename
-    # Organizer-maintained public schedule content, not a private-person store.
     'law': (
         '_apply_sheet_output', '_review_sheet_output', '_write_private', 'main', 'write_review_sheet',
         'write_sheet'
@@ -339,12 +332,12 @@ def inventory_problems(detected, module_functions=None):
             problems.append(f"unclassified writer module {module}")
         for function in sorted(functions):
             name = f"{module}.{function}"
-            if name in CATALOG_WRITERS or name in FUNCTION_UNKNOWN or function in module_functions.get(module, ()):
+            if name in FUNCTION_UNKNOWN or function in module_functions.get(module, ()):
                 continue
             problems.append(f"unclassified writer {name}")
     pinned = {f"{m}.{f}" for m, fs in detected.items() for f in fs}
     listed = {f"{m}.{f}" for m, fs in module_functions.items() for f in fs}
-    problems += [f"stale pin {name}" for name in sorted((set(CATALOG_WRITERS) | set(FUNCTION_UNKNOWN) | listed) - pinned)]
+    problems += [f"stale pin {name}" for name in sorted((set(FUNCTION_UNKNOWN) | listed) - pinned)]
     problems += [f"stale module pin {m}" for m in sorted(set(MODULE_UNKNOWN) - set(detected))]
     problems += [f"module pinned twice {m}" for m in sorted(set(module_functions) & FUNCTION_LEVEL_MODULES)]
     return problems

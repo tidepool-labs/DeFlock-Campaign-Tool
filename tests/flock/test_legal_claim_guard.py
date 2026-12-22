@@ -119,17 +119,10 @@ class PageSurfaceTest(unittest.TestCase):
         self.assertIn("review-required: dek 0: legal-claim wording (non-compliant)\n", done.stdout)
 
 
-class NewsletterAndSiteSurfaceTest(unittest.TestCase):
-    MANIFEST = {"schema_version": 1, "campaign": {"name": "Synthetic", "base_url": "https://synthetic.example.invalid", "county_name": "S"},
-                "since": None, "meetings": [],
-                "findings": [{"title": "A record", "summary": "Agency Zed violated SB 34 by sharing plate data.",
-                              "classification": "documented_fact", "confidence": "verified", "path": "/findings/a.html",
-                              "published_at": "2026-02-01T18:00:00+00:00", "corrected": False}]}
-
 class ExplicitExampleTest(unittest.TestCase):
-    """'Agency X violated SB 34.' driven through the real report, publish and page commands, the newsletter draft, and the site and
-    social scans. DF-4 ruling 1 (operator, 2026-11-02): the older compare.GATED word ban no longer refuses; it and this guard
-    both add review-required notes and the run carries on."""
+    """'Agency X violated SB 34.' driven through the real report, publish and page commands. DF-4 ruling 1
+    (operator, 2026-11-02): the older compare.GATED word ban no longer refuses; it and this guard both add review-required
+    notes and the run carries on."""
     EXAMPLE = "Agency X violated SB 34."
 
     def test_guard_flags_it(self):

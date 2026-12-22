@@ -220,8 +220,8 @@ class JobsUnit(unittest.TestCase):
         self.assertNotIn('class="task-primary"', page)  # nothing to do here but read
         self.assertEqual(visible_text(page[page.index("<main"):]).strip(), (
             "Jobs Each job that runs on its own, and how it went last time. Nothing here starts or stops a job. "
-            "5 things need a look Jobs that need a look are listed first. Backup check · Turned off Last ran Nov 7, "
-            "3:00 AM · Next Nov 8, 3:00 AM New mail trigger · Not set up System health check · Failed last time Last "
+            "5 things need a look Jobs that need a look are listed first. New mail trigger · Not set up Records backup · "
+            "Turned off Last ran Nov 7, 3:00 AM · Next Nov 8, 3:00 AM System health check · Failed last time Last "
             "ran Nov 7, 3:00 AM · Next Nov 8, 3:00 AM Scheduled update · Worked last time Last ran Nov 7, 3:00 AM · "
             "Next Nov 8, 3:00 AM Website and code checks Check · Passed Last checked Nov 6, 5:00 PM Camera source "
             "review · Not known No check found Production · Failed Last checked Nov 5, 5:00 PM"))
@@ -251,12 +251,12 @@ class JobsUnit(unittest.TestCase):
         page = cj.render(units, runner)
         shown = visible_text(page[page.index("<main"):page.index("Website and code checks")])
         self.assertIn("2 things need a look Jobs that need a look are listed first. System health check · Failed last "
-                      "time Last ran Nov 7, 3:00 AM · Next Nov 8, 3:00 AM Not set up · Backup check, Console health "
-                      "check and Document analysis Scheduled update · Worked last time", shown)
+                      "time Last ran Nov 7, 3:00 AM · Next Nov 8, 3:00 AM Not set up · Console health check, "
+                      "Document analysis and Records backup Scheduled update · Worked last time", shown)
         self.assertEqual(page.count("NOT INSTALLED"), 3)  # Technical details: still one row per job
         self.assertEqual(banned_words(page), [])
         one = visible_text(cj.render(["records-run.timer", "records-backup-check.timer"], runner))
-        self.assertIn("1 thing needs a look Jobs that need a look are listed first. Backup check · Not set up", one)
+        self.assertIn("1 thing needs a look Jobs that need a look are listed first. Records backup · Not set up", one)
         self.assertNotIn("Not set up ·", one)  # one job keeps its own line
 
 

@@ -6,21 +6,17 @@ byte or a permission of the store (reading may update access times). Code: `camp
 
 ## Results
 
-| Exit | Meaning |
-| --- | --- |
-| 0 | Stable store, no problems. The counts and a `check` block are printed. |
-| 3 | The check finished and found problems (`missing_file`, `not_a_regular_file`, `size_mismatch`, `hash_mismatch`, `no_ledger_row`, `leftover_temp`, `unexpected_entry`, `loose_mode`, `invalid_ledger_row`). Nothing is repaired. |
-| 1 | The check could not give a trustworthy answer and printed one `Stopped:` line, with no counts and no `check` block. |
+`check_store` returns the number of objects and the problems (`missing_file`, `not_a_regular_file`,
+`size_mismatch`, `hash_mismatch`, `no_ledger_row`, `leftover_temp`, `unexpected_entry`, `loose_mode`,
+`invalid_ledger_row`); nothing is repaired. When it cannot give a trustworthy answer it raises a
+ValueError; for a stored object the text is one of these two, without path, file name or content:
 
-Two fixed refusal lines stop the check (exit 1). They carry no path, error text, file
-name, source id or file content:
-
-- `Stopped: Stored object changed during check; retry with the store idle` - a stored
+- `Stored object changed during check; retry with the store idle` - a stored
   object was seen changing while it was read (its size, timestamps or file identity moved,
   it ended early or grew, or the file was replaced between the last two looks). No clean
   result and no `hash_mismatch` is reported for a file seen changing. Stop whatever is
   writing to the store, then run the check again.
-- `Stopped: Stored object could not be read; check permissions and retry` - an object could
+- `Stored object could not be read; check permissions and retry` - an object could
   not be examined, opened or read (for example a permission error or an I/O error). Fix the
   permissions or the disk problem, then run the check again.
 

@@ -10,7 +10,7 @@ repository. Nothing here sends, publishes or deploys.
 python3 -m campaign_tool init --directory ../humboldt-demo --name "Synthetic Humboldt" --county Humboldt --state CA
 ```
 
-`init` writes `campaign.json` and an empty private folder. It refuses to replace an existing campaign.
+`init` writes `campaign.json`. It refuses to replace an existing campaign.
 
 Then write `../humboldt-demo/content/agencies.json`, a JSON list: copy your agencies' rows from
 `data/agencies/us-ca.json` as they stand; `e2e-proof` in step 2 reads the list.

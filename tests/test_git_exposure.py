@@ -11,8 +11,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 from campaign_tool import cli  # noqa: E402
 
-NAMES = ("kit", "private", "public")
-
 
 def snapshot(root):
     out = {}
@@ -67,12 +65,16 @@ class InitRefusalTests(Base):
             self.assertIsNone(cli.engine_checkout_root())
         self.assertEqual(cli.engine_checkout_root(), REPO_ROOT)
 
+    def test_an_installed_package_starts_a_campaign(self):
+        with mock.patch.object(cli, "engine_checkout_root", return_value=None):
+            cli.main(["init", "--directory", str(self.base / "camp"), "--county", "X", "--state", "CA", "--name", "N"])
+        self.assertTrue((self.base / "camp" / "campaign.json").is_file())
+
     def test_resolution_error_refuses_init(self):
         with mock.patch.object(cli, "engine_checkout_root", return_value=self.base), \
                 mock.patch.object(Path, "resolve", side_effect=OSError("denied")):
             with self.assertRaises(ValueError):
                 cli.refuse_engine_directory(self.base / "x")
-
 
 
 class AroundTheWorkTests(Base):
@@ -83,7 +85,7 @@ class AroundTheWorkTests(Base):
     def test_init_creates_owner_only_files_whatever_the_umask(self):
         camp = self.base / "camp"
         self.assertEqual(self.init(camp).returncode, 0)
-        self.assertEqual([oct(p.stat().st_mode & 0o777) for p in (camp, camp / "campaign.json", camp / "private")], ["0o700", "0o600", "0o700"])
+        self.assertEqual([oct(p.stat().st_mode & 0o777) for p in (camp, camp / "campaign.json")], ["0o700", "0o600"])
 
     def test_an_error_hides_control_letters_and_keeps_readable_ones(self):
         (self.base / "file").write_text("")

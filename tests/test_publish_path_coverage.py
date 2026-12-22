@@ -34,7 +34,6 @@ REVIEWED_NOT_PUBLISHING = {
     "tools/flock_redaction_record.py": "private redaction record", "tools/flock_privacy_scan.py": "the scanner itself",
     "tools/store_inventory.py": "private inventory", "tools/flock_privacy.py": "re-exports the shared patterns",
 }
-# (module, function) writers inside a REGISTERED module that were read and publish nothing (reason each).
 MODULE_WRITE = {"write_text", "write_bytes", "replace", "copyfile", "copy", "copy2", "copytree", "move", "rename", "write", "_write",
                 "_write_text", "_write_json", "_write_private", "_write_atomic"}
 FILE_WRITE = {"write_text", "write_bytes", "_write", "_write_text", "_write_json", "_write_private", "_write_atomic"}
@@ -242,6 +241,7 @@ class Drivers:
         rules = case.rules(case.lint())
         return "; ".join(rules) if any(rule.startswith("private") for rule in rules) else None
 
+
 def source_problem(entry, root=ROOT):
     """The static half of assertion (a): the module still names its entry point and still carries every lint call."""
     try:
@@ -304,6 +304,7 @@ class RegistryTests(unittest.TestCase):
             note = privacy_patterns.refusal("findings[0].summary", "x " + value)
             self.assertEqual(note, "privacy lint: findings[0].summary: " + category)
             self.assertNotIn(value, note)
+
 
 class SeededFailureControls(unittest.TestCase):
     def tree(self, *parts):

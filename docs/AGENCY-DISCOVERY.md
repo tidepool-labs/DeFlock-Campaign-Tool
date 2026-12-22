@@ -133,7 +133,7 @@ confirmed yet.
 `flock_transparency_slug` is the last path part of the agency's own Flock
 transparency page (`https://transparency.flocksafety.com/<slug>`), checked by
 the organizer: lowercase letters, digits and single hyphens, at most 80
-characters, or the build stops naming the field. Nothing in this repository fetches it.
+characters, or loading `content/agencies.json` stops naming the field. Nothing in this repository fetches it.
 
 ### Filling `place_fips` (network, organizer-run)
 
@@ -188,7 +188,8 @@ The list is a starting point, not a mailing list. Before any request leaves:
    area: contract cities receive service from the sheriff or a neighbor.
 2. **Portal.** Many agencies require a portal (NextRequest, GovQA, JustFOIA).
    Record `portal.vendor` and `portal.url`; a portal submission is still a
-   request and needs the same approval and receipt.
+   request and needs the same approval and receipt. The engine does not read
+   these fields; you enter the recipient yourself.
 3. **Fee policy.** Read the agency's fee schedule, set an explicit cap in the
    draft, and keep the approval on file.
 4. **Scope and dates.** Fill the date range and requester block; narrow the
