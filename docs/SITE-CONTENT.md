@@ -160,7 +160,7 @@ structural blocker (classification, `id`/`author`/`summary`/`sources`/
 `rule_version`/`duty`/`exceptions` for conflict classifications). A finding with
 `confidence: needs_attorney_review` stops the whole build with a clear error.
 Review receipts are not evaluated by the build; the organizer's publication
-approval (see [CONTRACTS.md](CONTRACTS.md), approval card `publish_finding`)
+approval (`finding publish`, see [PUBLICATION.md](PUBLICATION.md))
 remains the gate that moves a finding into `content/findings/`.
 
 A private draft of search-log counts: `finding new --directory D --agency ID --search-log SUMMARY.json` (the `kit-search-log --json`

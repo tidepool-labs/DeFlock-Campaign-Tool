@@ -2,7 +2,6 @@
 import contextlib
 import io
 import json
-import re
 import socket
 import subprocess
 import sys
@@ -208,9 +207,7 @@ class ReadinessTests(unittest.TestCase):
             self.assertEqual(snapshot["next_actions"], ["x" * 240] * 40)
             self.assert_schema(snapshot)
 
-    def test_static_transport_and_view_boundaries(self):
-        source = (ROOT / "workers/workspace/src/readiness.ts").read_text()
-        self.assertNotRegex(source, r"views/|<html|<div")
+    def test_cli_uses_the_shared_patterns(self):
         self.assertIn('from .privacy_patterns import categories', (ROOT / "campaign_tool/cli.py").read_text())
 
 

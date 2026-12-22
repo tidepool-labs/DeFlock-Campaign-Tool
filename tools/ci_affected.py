@@ -34,7 +34,7 @@ OWNERS = {
     'records-run': 'runtime run_slice publish run_pdf_ocr review_retirement publish_authority proposal_provenance context_revision context_runtime unattended_context unattended_resume run_safety native_extract t12_harness_strictness t13_receipt_tooling runtime_disk_preflight',
     'records-portal': 'portal_intake portal_legacy_approval',
 }
-PERMANENT = {'records-wp5', 'records-recovery', 'runner', 'campaign-install', 'workers'}
+PERMANENT = {'records-wp5', 'records-recovery', 'campaign-install'}
 SOURCE_OWNERS = {
     'tests.records.test_' + suffix: owner
     for owner, suffixes in OWNERS.items() for suffix in suffixes.split()
@@ -47,14 +47,10 @@ SOURCE_OWNERS.update({
     'tests.test_' + suffix: 'campaign-install'
     for suffix in ('campaign_install_resources', 'campaign_wheel_harness', 'cli', 'discovery', 'kit', 'law')
 })
-SOURCE_OWNERS.update({
-    'tests.test_' + suffix: 'runner' for suffix in ('outbox', 'outbox_gateway', 'redact')
-})
-SOURCE_OWNERS['tests.test_review_fixture'] = 'workers'
 
 
 def owner(name, tier):
-    assigned = 'runner' if name.startswith('tests.runner.') else SOURCE_OWNERS.get(name, 'offline')
+    assigned = SOURCE_OWNERS.get(name, 'offline')
     return assigned if tier == 'full' or assigned in PERMANENT else 'offline'
 
 

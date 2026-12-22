@@ -22,7 +22,7 @@ and exit status 2, and writes nothing (no partial folder, no temporary sibling).
   `../../docs/<file>.md` path rewritten to `../docs/<file>.md`. External links are untouched.
 - `MANIFEST.json` (`schema_version` 1): each file's path, sha256 and source path, and per
   skill a `needs_checkout` list. A link to anything else in the repository (`tools/`,
-  `campaign_tool/`, `runner/`) stays as plain text and is listed there; that part needs
+  `campaign_tool/`) stays as plain text and is listed there; that part needs
   a checkout.
 - `README.md`, `LICENSE` and `NOTICE`. Output is byte-identical between runs.
 

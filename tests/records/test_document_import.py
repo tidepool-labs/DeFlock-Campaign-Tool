@@ -1,4 +1,5 @@
 """DOC-IMPORT-1: intake-only document drop on a root whose persistent unattended-safety state holds."""
+from contextlib import redirect_stdout
 import hashlib
 import io
 import json
@@ -105,7 +106,7 @@ class DocumentImportTests(unittest.TestCase):
             report = document_import.run_import(str(self.root), str(self.input), self.manifest)
         self.assertEqual(report["status"], "incomplete")
         self.assertEqual((len(calls), len(report["failures"]), report["deferred"]), (1, 1, 2))
-        self.assertIsNotNone(report["safety_hold"])
+        self.assertEqual((report["safety_hold"], report["failures"][0]["code"]), ("fetch_or_preserve_failed",) * 2)
         self.assertEqual(self.originals(), set())
         self.assertEqual(self.meta(STATE_KEY), self.hold_before)
 
@@ -181,6 +182,38 @@ class DocumentImportTests(unittest.TestCase):
                                          "--document-manifest-sha256", self.manifest])
         self.assertEqual(code, 2)
         self.assertFalse(missing.exists())
+
+    def test_manifest_command_gives_the_bytes_and_refusals_of_the_old_one(self):
+        # AGE-6674: container_host and the comparison with it go in PR 5; the new command keeps the expected values.
+        from campaign_tool.records import container_host
+        self.assertEqual(cli.COMMANDS["document-manifest"], ("document_import", "manifest_main"))
+        for name in ("empty", "nested", "nested/inner.pdf", "Pr\u00fcfung und  Ma\u00df", "link", "closed"):
+            (self.base / name).mkdir(mode=0o700)
+        accents = self.base / "Pr\u00fcfung und  Ma\u00df" / "R\u00e9ponse n\u00b0 1 .pdf"
+        accents.write_bytes(b"%PDF-synthetic")
+        accents.chmod(0o600)
+        (self.base / "link" / "a.pdf").symlink_to(accents)
+        (self.base / "linked-folder").symlink_to(self.input)
+        closed = self.base / "closed" / "a.pdf"
+        closed.write_bytes(b"%PDF-synthetic")
+        closed.chmod(0)
+        refused = (30, {"schema": 1, "status": "invalid_state", "quiescent": False, "healthy": False, "cards": 0})
+        for folder, count in ((self.input, 3), (self.base / "empty", 0), (accents.parent, 1), (self.base / "nested", None),
+                              (self.base / "link", None), (self.base / "linked-folder", None), (self.base / "closed", None),
+                              (self.base / "missing", None), (os.path.relpath(self.input), None), ("", None)):
+            with self.subTest(folder=str(folder)[-20:]):
+                given = []
+                for command, first in ((container_host.main, ["document-manifest"]), (document_import.manifest_main, [])):
+                    with redirect_stdout(io.StringIO()) as out:
+                        given.append((command([*first, "--documents", str(folder)]), out.getvalue()))
+                self.assertEqual(*given)
+                expected = refused
+                if count is not None:
+                    drop_ = drop.snapshot(str(folder))
+                    self.assertEqual(drop_["documents"], count)
+                    expected = (0, {"schema": 1, "status": "document_manifest", "documents": count,
+                                    "sha256": drop_["sha256"], "bytes": drop_["bytes"]})
+                self.assertEqual((given[1][0], json.loads(given[1][1])), expected)
 
     def test_cli_exit_codes_and_registration(self):
         self.assertEqual(cli.COMMANDS["document-import"], ("document_import", "main"))

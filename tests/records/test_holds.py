@@ -170,7 +170,7 @@ class HoldsTests(unittest.TestCase):
         make_project(self.root / "p4", docs)
         runs = self.root / "p4" / "processing-v1" / "runs"
         runs.mkdir()
-        internal = {"type": "Rejected", "where": "campaign_tool.records.container_host.require"}
+        internal = {"type": "Rejected", "where": "campaign_tool.records.intake.document_drop.require"}
         (runs / f"extract-{RUN}.json").write_text(json.dumps({
             "schema": "records-extract-outcomes-v1", "run_id": RUN, "documents": [
                 {"original_sha256": digest(10), "form": None, "outcome": "EXTRACT_ERROR", "refusal_code": "unlisted",
@@ -184,7 +184,7 @@ class HoldsTests(unittest.TestCase):
         lines = run_main(["--project", str(self.root / "p4")])[1].splitlines()
         self.assertTrue(lines[0].endswith(" disposition internal"))
         row = next(line for line in lines if line.startswith(digest(10)[:12]))
-        self.assertTrue(row.endswith(" retryable Rejected@campaign_tool.records.container_host.require"))
+        self.assertTrue(row.endswith(" retryable Rejected@campaign_tool.records.intake.document_drop.require"))
         self.assertTrue(next(line for line in lines if line.startswith(digest(11)[:12])).endswith(" retryable -"))
 
     def test_project_only_uses_newest_run_list_and_reconciles(self):

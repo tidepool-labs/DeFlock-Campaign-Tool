@@ -1,8 +1,7 @@
-"""Parity fixture for review_blockers shared with workers/shared/src/review.ts.
+"""Recorded cases for review_blockers.
 
 Run ``python3 -B tests/test_review_fixture.py --regenerate`` after changing
-campaign_tool/review.py to refresh ``expected_blockers``; the TypeScript port is
-then checked against the same file by ``workers/shared/test/review.test.ts``.
+campaign_tool/review.py to refresh ``expected_blockers``, and review the diff.
 """
 import json
 import sys

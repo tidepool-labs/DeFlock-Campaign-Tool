@@ -19,8 +19,7 @@ import json
 from pathlib import Path
 import sys
 
-from .container_host import Rejected
-from .intake.document_drop import ingest
+from .intake.document_drop import Rejected, ingest, snapshot
 from .run import Pipeline, RunError, root_lock
 
 SCHEMA = "records-document-import-v1"
@@ -77,7 +76,7 @@ def main(argv=None):
     parser.add_argument("--root", required=True, help="private records root (the live project's processing-v1)")
     parser.add_argument("--documents", required=True, help="read-only owner-only flat PDF/XLSX/CSV drop")
     parser.add_argument("--document-manifest-sha256", required=True,
-                        help="from `container_host document-manifest --documents DIR`")
+                        help="from `records document-manifest --documents DIR`")
     parser.add_argument("--account", default="local")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
@@ -93,6 +92,21 @@ def main(argv=None):
         print(f"records document-import: {report['status']}; preserved {len(report['preserved'])}, replayed "
               f"{len(report['replayed'])}, failures {len(report['failures'])}, deferred {report['deferred']}")
     return 0 if report["status"] == "completed" else 3
+
+
+def manifest_main(argv=None):
+    """``records document-manifest``: count, size and manifest hash of a drop, or one fixed refusal that names no path."""
+    parser = argparse.ArgumentParser(prog="records document-manifest", description="Hash a document drop; writes nothing.")
+    parser.add_argument("--documents", required=True, help="owner-only flat PDF/XLSX/CSV drop")
+    args = parser.parse_args(argv)
+    try:
+        drop = snapshot(args.documents)
+    except Exception:
+        print(json.dumps({"schema": 1, "status": "invalid_state", "quiescent": False, "healthy": False, "cards": 0}, sort_keys=True))
+        return 30
+    print(json.dumps({"schema": 1, "status": "document_manifest", "sha256": drop["sha256"], "documents": drop["documents"],
+                      "bytes": drop["bytes"]}, sort_keys=True))
+    return 0
 
 
 if __name__ == "__main__":

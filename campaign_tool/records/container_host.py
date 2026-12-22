@@ -12,18 +12,17 @@ import re
 import selectors
 import stat
 import subprocess
-import sys
 import time
+
+from .intake.document_drop import (JOB, MAX_BOARD, MAX_REPLY, PrivateDir, Rejected, _absolute, _fingerprint, decoded, digest,
+                                   encoded, require)
 
 MODULE = "campaign_tool.records.container_host"
 WORKER_MODULE = "campaign_tool.records.worker_lifecycle"
-MAX_REPLY = 256 * 1024
 MAX_CARDS = 100000
-MAX_BOARD = 64 * 1024 * 1024
 STAGES = ("preserve", "extract", "catalog", "detect", "review", "compare", "privacy")
 STATES = ("pending", "in_progress", "done", "blocked", "inapplicable", "unknown")
 SHA = re.compile(r"[0-9a-f]{64}")
-JOB = re.compile(r"[0-9a-f]{32}")
 WORKER_CODES = {"completed": 0, "worker_failed": 10, "cancelled": 20,
                 "timed_out": 21, "invalid_state": 30, "unsupported": 31,
                 "not_quiescent": 32, "capacity_exceeded": 33}
@@ -41,162 +40,8 @@ RECEIPT_KEYS = {"schema", "job_id", "profile_sha256", "container_id", "phase", "
 PHASES = {"prepared", "preflight", "launching", "quiescent", "postrun", "finished", "hold"}
 
 
-class Rejected(Exception):
-    """Fixed-state rejection, never carrying private input text."""
-
-
 class TransportError(Exception):
     """Docker-client failure is not container-worker quiescence."""
-
-
-def require(condition):
-    if not condition:
-        raise Rejected()
-
-
-def encoded(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-
-
-def digest(raw):
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _pairs(items):
-    result = {}
-    for key, value in items:
-        require(key not in result)
-        result[key] = value
-    return result
-
-
-def decoded(raw, limit=MAX_REPLY):
-    require(len(raw) <= limit)
-    return json.loads(raw, object_pairs_hook=_pairs,
-                      parse_constant=lambda _: (_ for _ in ()).throw(Rejected()))
-
-
-def _absolute(path):
-    require(isinstance(path, str) and len(path) <= 4096 and path.startswith("/"))
-    parts = path.split("/")[1:]
-    require(parts and all(part not in ("", ".", "..") for part in parts)
-            and not any(ord(character) < 32 for character in path))
-    return parts
-
-
-def _fingerprint(value):
-    return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
-
-
-class PrivateDir:
-    """No symlinks, trusted non-writable parents, pinned owner-only final directory."""
-    def __init__(self, path, *, private=True):
-        self.path = os.fspath(path)
-        parts = [] if self.path == "/" and not private else _absolute(self.path)
-        fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-        try:
-            value = os.fstat(fd)
-            for part in parts:
-                new = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
-                              dir_fd=fd)
-                os.close(fd)
-                fd = new
-                value = os.fstat(fd)
-                require(value.st_uid in (0, os.getuid()) and not value.st_mode & 0o022)
-            value = os.fstat(fd)
-            if private:
-                require(value.st_uid == os.getuid() and stat.S_IMODE(value.st_mode) == 0o700)
-            self.fd, self.private = fd, private
-            self.inode = (value.st_dev, value.st_ino)
-        except BaseException:
-            os.close(fd)
-            raise
-
-    def check(self):
-        value = os.fstat(self.fd)
-        named = os.stat(self.path, follow_symlinks=False)
-        require(stat.S_ISDIR(named.st_mode) and (named.st_dev, named.st_ino) == self.inode
-                and value.st_uid in (0, os.getuid()) and not value.st_mode & 0o022)
-        if self.private:
-            require(value.st_uid == os.getuid() and stat.S_IMODE(value.st_mode) == 0o700)
-
-    def open_file(self, name, *, create=False):
-        self.check()
-        require("/" not in name and name not in ("", ".", ".."))
-        flags = os.O_RDWR if create else os.O_RDONLY
-        flags |= os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
-        if create:
-            flags |= os.O_CREAT
-        fd = os.open(name, flags, 0o600, dir_fd=self.fd)
-        try:
-            value = os.fstat(fd)
-            require(stat.S_ISREG(value.st_mode) and value.st_uid == os.getuid()
-                    and value.st_nlink == 1 and stat.S_IMODE(value.st_mode) == 0o600)
-            return fd
-        except BaseException:
-            os.close(fd)
-            raise
-
-    def read(self, name, limit=MAX_REPLY):
-        fd = self.open_file(name)
-        try:
-            before = os.fstat(fd)
-            require(before.st_size <= limit)
-            raw = os.read(fd, limit + 1)
-            require(len(raw) == before.st_size and _fingerprint(before) == _fingerprint(os.fstat(fd)))
-            return raw, _fingerprint(before)
-        finally:
-            os.close(fd)
-
-    def write(self, name, raw, *, fresh=False):
-        self.check()
-        require("/" not in name and name not in ("", ".", "..") and len(raw) <= MAX_BOARD)
-        temporary = ".atomic-" + os.urandom(16).hex()
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                     0o600, dir_fd=self.fd)
-        try:
-            os.fchmod(fd, 0o600)
-            view = memoryview(raw)
-            while view:
-                written = os.write(fd, view)
-                require(written > 0)
-                view = view[written:]
-            os.fsync(fd)
-            if fresh:
-                os.link(temporary, name, src_dir_fd=self.fd, dst_dir_fd=self.fd, follow_symlinks=False)
-            else:
-                # Refuse non-owner, symlink, hardlinked or malformed replacement targets.
-                try:
-                    old = self.open_file(name)
-                except FileNotFoundError:
-                    os.link(temporary, name, src_dir_fd=self.fd, dst_dir_fd=self.fd, follow_symlinks=False)
-                else:
-                    os.close(old)
-                    os.replace(temporary, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
-            os.fsync(self.fd)
-        finally:
-            os.close(fd)
-            try:
-                os.unlink(temporary, dir_fd=self.fd)
-            except FileNotFoundError:
-                pass  # os.replace already consumed this temporary name.
-
-    def child(self, name, *, fresh=False):
-        require(JOB.fullmatch(name) is not None)
-        if fresh:
-            self.check()
-            os.mkdir(name, 0o700, dir_fd=self.fd)
-            os.fsync(self.fd)
-        return PrivateDir(self.path + "/" + name)
-
-    def close(self):
-        os.close(self.fd)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        self.close()
 
 
 @contextmanager

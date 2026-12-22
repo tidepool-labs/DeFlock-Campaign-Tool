@@ -2,14 +2,11 @@
 
 `campaign_tool/outbox.py` is the only code in the engine that may send a records request or
 follow-up. It keeps a local SQLite journal with one row per intended send and refuses to run
-a transport unless every safeguard passes. The runner never imports it; the runner proposes,
-an organizer approves, and the outbox executes.
+a transport unless every safeguard passes. An organizer approves, and the outbox executes.
 
 Status: implemented and tested with an SMTP stub on loopback and a scripted MuckRock opener.
-It is the organizer's-own-machine path. The workspace Worker's `send_request` and
-`send_followup` executors are still typed interfaces; when they are written they must mirror
-this journal row for row (same key, same states, same caps) rather than invent a second
-sending path.
+It runs on the organizer's own machine. Any later sender must use this journal (same key,
+same states, same caps) rather than invent a second sending path.
 
 ## Journal
 
@@ -35,10 +32,8 @@ Requests and legacy journal rows retain their original three-field key and JSON
 bytes. New follow-ups use a distinct approved `intent_id`, not a changed scope.
 The canonical hash appends `\0followup-intent-v1\0intent_id` to the original
 identity. Intent is 1–100 ASCII letters, digits, period, underscore, colon or
-hyphen. The signed gateway requires it for follow-ups and refuses it on requests.
-The hosted approval binds it to the stored card idempotency key, preserving the
-runner's due-date identity and reapproval/retry identity. Local JSON drafts may
-supply `intent_id` explicitly; approval is still required before transport.
+hyphen. It is refused on requests. JSON drafts supply `intent_id` explicitly;
+approval is still required before transport.
 
 A new intent never clears an unresolved send for the request or the agency/day
 and fee caps. Existing legacy follow-ups with no reliable intent mapping hold
@@ -46,8 +41,8 @@ new intent-based sends for that request/scope (`legacy_followup_intent_unresolve
 No automatic conversion, deletion or re-keying of legacy receipts is performed.
 Inspect provider evidence and plan an explicit reviewed migration; changing scope
 or intent to evade a hold is not a recovery procedure. A replay of the same new
-intent returns its original receipt. Changed content on that intent conflicts at
-the gateway. Distinct later reminders require separate approval cards.
+intent returns its original receipt, and proposing it again returns the stored row.
+Distinct later reminders require separate approvals.
 
 ## Safeguards (`Outbox._check`, enforced on every `send`)
 
@@ -153,15 +148,9 @@ python3 -m campaign_tool.outbox --journal private/outbox.sqlite list --state sen
 `request_id`, `agency_id`, `scope_version`, `channel` (`email|muckrock`), `subject`, `body`,
 `to`, `from_addr`, `fee_cap_cents`, `kind` (`send_request|send_followup`), `in_reply_to`.
 
-## Relationship to the workspace
+## Live access
 
-The workspace's `external_action` row is the approval; the outbox row is the send. The
-runner's `draft_followup` handler proposes a `send_followup` card with the subject, body,
-recipient and `in_reply_to`; once an executor exists it will turn the approved card into an
-outbox `propose` + `approve` (with `approved_by` from the Access identity) + `send`, and
-write the provider receipt back to the card and a `correspondence` row (`direction =
-outbound`). Live SMTP, MuckRock and Brevo access, like production deployment, needs explicit
-owner approval per AGENTS.md.
+Live SMTP and MuckRock access needs explicit owner approval per AGENTS.md.
 
 ## Tests
 
@@ -173,10 +162,9 @@ require an identity, CLI round trip.
 
 ## Explicit approval after a definite failure
 
-The hosted gateway calls `Outbox.approve_retry(key, evidence, approved_at)` with its attested
-frame; on an organizer's machine `approve-retry KEY --signature FILE` does the same with an owner
-signature over `payload KEY`, which prints the next approval round for a definitely failed row
-(docs/APPROVALS.md). Either way it is for an unchanged draft after a definite failure. Approval must be strictly later
+`approve-retry KEY --signature FILE` (`Outbox.approve_retry`) takes an owner signature over
+`payload KEY`, which prints the next approval round for a definitely failed row
+([APPROVALS.md](APPROVALS.md)). It is for an unchanged draft after a definite failure. Approval must be strictly later
 than the failure; merely replaying or refreshing the old envelope is refused.
 The row must be failed without a sending/sent timestamp or provider receipt.
 Approval history and failure/resolver evidence are appended to the private

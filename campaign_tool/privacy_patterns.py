@@ -42,7 +42,6 @@ PATTERN_EXCEPTIONS = (
     ("campaign_tool/digest/redact.py", "plate", "digest redaction: also matches lower case and any 7-character letter-digit run"),
     ("tools/flock_email.py", "email", "recipient address check (CHECKS) for outbound drafts, not a privacy lint; the lint is the shared categories()"),
     ("campaign_tool/kit.py", "email", "address validator (fullmatch with length bounds) for the organizer's own records_email, not a privacy lint"),
-    ("workers/workspace/src/executors/social_adapter.ts", "all", "TypeScript mirror for the Worker's pre-post lint; Python cannot be imported there"),
 )
 
 

@@ -10,12 +10,11 @@ from collections import defaultdict
 from datetime import datetime, timezone
 import hashlib
 import json
-from pathlib import Path
 import re
 import sqlite3
 
+from .ledger.exclusion import scope_excluded
 from .ledger.store import canonical, checked_path, ledger
-from .ledger_catalog import scope_excluded
 
 SCHEMA = "correspondence-report-v1"
 MAX_ROWS = 50000

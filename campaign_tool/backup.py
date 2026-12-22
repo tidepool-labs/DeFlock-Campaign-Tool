@@ -19,13 +19,6 @@ files on disk. Restore owns only what it creates: the target state is captured
 first and revalidated once verification has finished, every entry is created
 exclusively and recorded by inode, and a failure removes only those entries
 (never a caller's directory, an unrelated arrival or a replacement).
-
-``export_hosted(client, out_path)`` builds the same archive for a hosted
-campaign from the workspace Worker: the D1 export (``/api/runner/export.json``)
-becomes ``private/d1-export.json``, every ``original`` row is fetched by hash
-and verified before it is stored under ``private/objects/<sha256>``, and
-``campaign.json`` is derived from the campaign row. ``client`` needs a single
-method ``get(path) -> bytes``; the runner supplies one bound to its token.
 """
 import contextlib
 import hashlib
@@ -96,9 +89,6 @@ def _members(root):
     ledger = root / "private" / "ledger.sqlite"
     if ledger.is_file() and not ledger.is_symlink():
         wanted.append(("private/ledger.sqlite", ledger))
-    hosted = root / "private" / "d1-export.json"
-    if hosted.is_file() and not hosted.is_symlink():
-        wanted.append(("private/d1-export.json", hosted))
     objects = root / "private" / "objects"
     if objects.is_dir() and not objects.is_symlink():
         for path in sorted(objects.iterdir()):
@@ -227,57 +217,16 @@ def _ledger_metadata(ledger_path):
     return originals, {"objects": len(originals), "receipts": receipts}
 
 
-def _hosted_metadata(export_doc):
-    if not isinstance(export_doc, dict) or type(export_doc.get("schema_version")) is not int \
-            or export_doc["schema_version"] != 1:
-        raise BackupError("invalid_d1_export: unsupported shape")
-    rows, tables = export_doc.get("rows"), export_doc.get("tables")
-    if not isinstance(rows, dict) or not isinstance(tables, list) \
-            or not all(isinstance(t, str) for t in tables) or len(set(tables)) != len(tables) \
-            or set(tables) != set(rows) or not {"campaign", "original", "receipt_occurrence"} <= set(rows):
-        raise BackupError("invalid_d1_export: incomplete table inventory")
-    if any(not isinstance(items, list) or any(not isinstance(r, dict) for r in items) for items in rows.values()):
-        raise BackupError("invalid_d1_export: invalid rows")
-    if len(rows["campaign"]) != 1 or not isinstance(export_doc.get("campaign_id"), str) \
-            or not export_doc["campaign_id"] or rows["campaign"][0].get("campaign_id") != export_doc["campaign_id"]:
-        raise BackupError("invalid_d1_export: invalid campaign row")
-    for items in rows.values():
-        if any("campaign_id" in r and r["campaign_id"] != export_doc["campaign_id"] for r in items):
-            raise BackupError("invalid_d1_export: campaign mismatch")
-    originals = _originals(((r.get("sha256"), r.get("byte_count")) for r in rows["original"]), "invalid_d1_export")
-    for table, column in (("receipt_occurrence", "sha256"), ("extraction", "sha256"),
-                          ("digest", "sha256"), ("correspondence", "raw_sha256")):
-        for row in rows.get(table, []):
-            sha = row.get(column)
-            if table == "correspondence" and sha is None:
-                continue
-            _reference(sha, originals, "invalid_d1_export: " + table)
-    for row in rows.get("finding", []):
-        finding = _unique_json(row.get("finding_json"), "invalid_d1_export: finding_json")
-        # Draft findings may not have any sources yet. Preserve them while
-        # checking every source reference that has actually been declared.
-        if not isinstance(finding, dict) or not isinstance(finding.get("sources", []), list):
-            raise BackupError("invalid_d1_export: invalid finding sources")
-        for source in finding.get("sources", []):
-            _reference(source.get("sha256") if isinstance(source, dict) else None,
-                       originals, "invalid_d1_export: finding source")
-    return originals, {"objects": len(originals), "receipts": len(rows["receipt_occurrence"]), "tables": len(rows)}
-
-
 def _metadata(paths):
-    ledger, hosted = paths.get("private/ledger.sqlite"), paths.get("private/d1-export.json")
-    if ledger and hosted:
-        raise BackupError("ambiguous_metadata: both local ledger and D1 export present")
+    ledger = paths.get("private/ledger.sqlite")
     if ledger:
         return _ledger_metadata(ledger)
-    if hosted:
-        return _hosted_metadata(_unique_json(Path(hosted).read_bytes(), "invalid_d1_export"))
     return {}, {"objects": 0, "receipts": 0}
 
 
 def _closure(files, originals, counts, manifest_counts=None, *, has_metadata):
     if not has_metadata and any(name.startswith("private/objects/") for name in files):
-        raise BackupError("missing_metadata: objects require a ledger or D1 export")
+        raise BackupError("missing_metadata: objects require a ledger")
     for sha, size in originals.items():
         name = "private/objects/" + sha
         if name not in files:
@@ -408,7 +357,7 @@ def export(root, out_path, encrypt_to=None, private_work=False):
                 raise BackupError(f"{name}: stored object does not match its hash; intake integrity problem")
             files[name] = {"sha256": digest, "bytes": size}
             staged.append((name, path))
-        _closure(files, originals, counts, has_metadata=bool(snapshot or paths.get("private/d1-export.json")))
+        _closure(files, originals, counts, has_metadata=bool(snapshot))
         manifest = _manifest(files, counts, {"kind": "local", "root_name": root.name})
         manifest_bytes = json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8") + b"\n"
         manifest["manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
@@ -704,7 +653,7 @@ def _archive_members(tar):
 
 def _supported_member_path(name):
     """True only for names the exporter can produce and restore can recreate (exact string match)."""
-    if name in ("campaign.json", "private/ledger.sqlite", "private/d1-export.json") or _private_work_name(name):
+    if name in ("campaign.json", "private/ledger.sqlite") or _private_work_name(name):
         return True
     top, _, rest = name.partition("/")
     if top in INCLUDED_DIRS:
@@ -749,10 +698,8 @@ def _read_manifest(tar, members=None):
     if counts["files"] != len(files) or counts["bytes"] != sum(e["bytes"] for e in files.values()):
         raise BackupError("manifest.json: count_mismatch")
     source = manifest.get("source")
-    if not isinstance(source, dict) or source.get("kind") not in ("local", "hosted"):
+    if not isinstance(source, dict) or source.get("kind") != "local":
         raise BackupError("invalid_manifest: invalid source")
-    if source["kind"] == "hosted" and "private/d1-export.json" not in files:
-        raise BackupError("missing_metadata: hosted archive requires D1 export")
     manifest["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
     return manifest
 
@@ -824,7 +771,7 @@ def _verify_tar(path, expected_manifest_sha256=None):
             with tempfile.TemporaryDirectory(prefix="deflock-verify-") as tmp:
                 paths = {}
                 for member in members:
-                    if member.name in ("private/ledger.sqlite", "private/d1-export.json"):
+                    if member.name == "private/ledger.sqlite":
                         target = Path(tmp) / Path(member.name).name
                         with tar.extractfile(member) as incoming, target.open("xb") as outgoing:
                             shutil.copyfileobj(incoming, outgoing)
@@ -1133,8 +1080,7 @@ def _restore_tar(path, root):
         if mismatches:
             raise BackupError("restored files failed re-verification: " + ", ".join(mismatches[:10]))
         target.check_root()
-        paths = {name: root / name for name in manifest["files"]
-                 if name in ("private/ledger.sqlite", "private/d1-export.json")}
+        paths = {name: root / name for name in manifest["files"] if name == "private/ledger.sqlite"}
         originals, counts = _metadata(paths)
         _closure(manifest["files"], originals, counts, manifest["counts"], has_metadata=bool(paths))
         target.finish()
@@ -1145,76 +1091,3 @@ def _restore_tar(path, root):
         target.close()
     report["restored_to"] = str(root)
     return report
-
-
-# --- hosted campaign ---------------------------------------------------------
-
-EXPORT_PATH = "/api/runner/export.json"
-ORIGINAL_PATH = "/api/runner/originals/{sha256}"
-
-
-def export_hosted(client, out_path):
-    """Archive a hosted campaign through the workspace runner API; returns the manifest."""
-    out_path = Path(out_path)
-    if os.path.lexists(out_path):
-        raise BackupError(f"{out_path} exists; choose a new file name")
-    raw = client.get(EXPORT_PATH)
-    if not isinstance(raw, bytes) or len(raw) > MAX_MEMBER_BYTES:
-        raise BackupError("invalid_d1_export: export must be bounded bytes")
-    export_doc = _unique_json(raw, "invalid_d1_export")
-    originals, counts = _hosted_metadata(export_doc)
-    rows = export_doc["rows"]
-    campaign = rows["campaign"][0]
-    campaign_json = json.dumps({
-        "schema_version": 1, "name": campaign.get("name"), "county": campaign.get("county_name"),
-        "state": str(campaign.get("jurisdiction", "us-xx")).split("-")[-1].upper(), "country": "US",
-        "jurisdiction_verified": False, "law_package_status": campaign.get("law_package_status", "unreviewed"),
-        "external_sends": campaign.get("external_sends", "disabled"), "publication": "manual",
-        "newsletter": {"mode": "not_configured"}, "hosted_campaign_id": campaign.get("campaign_id"),
-    }, indent=2, sort_keys=True).encode("utf-8") + b"\n"
-    canonical_export = json.dumps(export_doc, indent=None, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
-    members = [("campaign.json", campaign_json), ("private/d1-export.json", canonical_export)]
-    if len(originals) + len(members) + 1 > MAX_MEMBERS:
-        raise BackupError("member_limit_exceeded")
-    files = {}
-    with _staged_archive(out_path) as partial:
-        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as handle, tarfile.open(fileobj=handle, mode="w", format=tarfile.PAX_FORMAT) as tar:
-            # Manifest is written last in memory but must be first in the archive for
-            # streaming verification, so members are buffered to a spool file.
-            with tempfile.TemporaryDirectory(prefix="deflock-hosted-") as tmp:
-                staged = []
-                for name, data in members:
-                    if len(data) > MAX_MEMBER_BYTES:
-                        raise BackupError(f"{name}: member_size_limit_exceeded")
-                    files[name] = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
-                    staged.append((name, data))
-                for sha, size in originals.items():
-                    data = client.get(ORIGINAL_PATH.format(sha256=sha))
-                    if hashlib.sha256(data).hexdigest() != sha:
-                        raise BackupError(f"original {sha[:16]} did not match its hash when fetched; backup stopped")
-                    if len(data) != size:
-                        raise BackupError(f"original {sha}: object_size_mismatch")
-                    spool = Path(tmp) / sha
-                    spool.write_bytes(data)
-                    files["private/objects/" + sha] = {"sha256": sha, "bytes": len(data)}
-                    staged.append(("private/objects/" + sha, spool))
-                _closure(files, originals, counts, has_metadata=True)
-                manifest = _manifest(files, counts, {"kind": "hosted", "campaign_id": campaign.get("campaign_id"),
-                                                     "exported_at": export_doc.get("exported_at")})
-                manifest_bytes = json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8") + b"\n"
-                manifest["manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
-                _add_bytes(tar, MANIFEST, manifest_bytes)
-                for name, item in staged:
-                    if isinstance(item, bytes):
-                        _add_bytes(tar, name, item)
-                    else:
-                        info = tar.gettarinfo(str(item), arcname=name)
-                        info.mode = 0o600
-                        info.uid = info.gid = 0
-                        info.uname = info.gname = ""
-                        with open(item, "rb") as source:
-                            tar.addfile(info, source)
-        verify(partial, expected_manifest_sha256=manifest["manifest_sha256"])
-        _publish_archive(partial, out_path)
-    return manifest

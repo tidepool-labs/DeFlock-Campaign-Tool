@@ -1038,7 +1038,6 @@
   "tests.test_event_flyer": 3,
   "tests.test_event_flyer_lifecycle": 1,
   "tests.test_evidence": 38,
-  "tests.test_export_hosted_cli": 1,
   "tests.test_fa21_report_finite": 5,
   "tests.test_fa23_occurrence_uid": 1,
   "tests.test_fa24_notice_href": 1,
@@ -1481,7 +1480,6 @@
   "tests.test_run_report_review_json": 1,
   "tests.test_run_report_review_window": 1,
   "tests.test_run_stages_review_contract": 1,
-  "tests.test_runner_handlers_newsletter_backup": 1,
   "tests.test_schema_files": 1,
   "tests.test_search_log": 3,
   "tests.test_search_log_agency_controls": 1,
@@ -1663,13 +1661,7 @@
   "tests.test_understanding_kind": 1,
   "tests.test_understanding_rows": 1,
   "tests.test_understanding_rows_xlsx": 1,
-  "tests.test_webp_dimension_payload": 1,
-  "tests.test_workers_pr_scope": 1,
-  "tests.test_workspace_deploy": 7,
-  "tests.test_workspace_deploy_template": 1,
-  "tests.test_workspace_home_wording": 1,
-  "tests.test_workspace_seed": 1,
-  "tests.test_workspace_smoke": 1
+  "tests.test_webp_dimension_payload": 1
  },
  "source": "GitHub Actions records.yml runs 49301703371 49305291983 49305310207 49310305229 49320544504 49314363356 49315645505 49317023110 49317781594 49320009042 49323682733 49324239687 49324850090 49323214667 49328452738 (2026-12-14 UTC, pull requests and main), full (3.12, 0-4) job logs, per module the median of run seconds plus the chunk child's load seconds, each divided by its shard's speed in that run (shard total against the same modules' medians); a module those runs did not measure keeps its earlier value",
  "version": 1

@@ -1,46 +1,25 @@
 # Newsletter
 
-Monthly and post-publication updates to subscribers, sent through Brevo only after an organizer
-approves a `send_newsletter` card. The workspace never imports, lists, exports or edits
-provider contacts; it keeps only the double opt-in record described under Subscriptions below.
-Code:
-`campaign_tool/newsletter/draft.py`, `workers/workspace/src/brevo.ts`,
-`executors/send_newsletter.ts`, `manifest.ts` (`newsletterManifest`), `cron.ts`.
+Newsletter drafts for an organizer to review and send by hand; the tool never sends and never reads, imports
+or edits a subscriber list. Code: `campaign_tool/newsletter/`.
 
-## Settings (non-secret)
-
-Settings > Newsletter stores one `brevo` setting row: `list_id` (positive integer), hosted
-signup `form_url` (`https://*.sibforms.com/...` only), `sender_name` and `sender_email`
-(must be a verified Brevo sender). The Brevo API key lives only in the Worker environment; the
-Settings page shows presence only. Saving these settings reads and writes no contacts.
-The form URL sets `signup.mode = brevo_hosted` on the public site; the CSP and CAPTCHA
-origin checks are in [CLOUDFLARE.md](CLOUDFLARE.md) step 8.
-
-The test-signup checklist on the Settings page (`SIGNUP_TEST_CHECKLIST`) is CLOUDFLARE.md
-step 9: one approved test address you control, double opt-in, welcome, list status,
-unsubscribe, never reactivating a suppressed contact, and deleting the test contact
-afterwards.
+The signup form on the public site is set in `content/site.json` ([SITE-CONTENT.md](SITE-CONTENT.md)); the CSP, CAPTCHA
+and test-signup checks are steps 8 and 9 of [CLOUDFLARE.md](CLOUDFLARE.md).
 
 ## Drafts
 
-A `newsletter_draft` job is enqueued:
-
-- by cron on the first run of each month (idempotency key `newsletter_draft:monthly:<YYYY-MM>`,
-  so later ticks in the same month dedupe), and
-- after every executed `publish_finding` (key `newsletter_draft:pub:<publication_id>`).
-
-The job inputs carry a manifest assembled from D1 by `newsletterManifest(repo)`:
+A draft is built from a manifest:
 
 ```json
 {"schema_version": 1,
  "campaign": {"name": "...", "base_url": "https://..." | null, "county_name": "..."},
- "since": "<ISO of the last campaign_sent event>" | null,
+ "since": "<ISO start of the window>" | null,
  "findings": [{"title", "summary", "classification", "confidence", "path", "published_at", "corrected",
                "corrections"?: [{"date": "YYYY-MM-DD", "note"}]}],
  "meetings": [{"body", "starts_at", "agenda_item", "agenda_url", "relevance"}]}
 ```
 
-`corrections` is optional: the Worker manifest omits it, `--from-content` sets it. When present
+`corrections` is optional; `--from-content` sets it. When present
 it is a list of at most 50 objects with a `YYYY-MM-DD` `date` and a string `note`; anything else
 is refused naming `findings[i].corrections[j]`.
 
@@ -49,7 +28,7 @@ subscriber, correspondence, original or credential data is in the manifest.
 `build_draft` applies that window itself (findings with `published_at >= since`, meetings with
 `starts_at >= now`, soonest first) and reports what it left out in `excluded`.
 
-The runner turns it into a draft with `campaign_tool.newsletter.build_draft(manifest)`, which
+`campaign_tool.newsletter.build_draft(manifest)` turns it into a draft and
 returns `{"subject", "html", "text", "counts"}`. The body is rendered from a Markdown subset
 through `markdown_lite`, so raw HTML never reaches the draft; the only post-render addition is
 Brevo's `{{ unsubscribe }}` placeholder, inserted exactly once outside any manifest text. The
@@ -79,8 +58,8 @@ each meeting outcome an organizer recorded with `meetings-outcome` (see MEETINGS
 the `--since` day (all of them without `--since`), oldest first: body, date, result label, vote
 when given and an "Official record" link to the https source. Only recorded outcomes appear; a
 meeting without one is never described as decided. At most 8 lines, then "and N more on the
-site."; `counts.decisions` is present only when the section is. Worker manifests carry no
-`decisions` key and render exactly as before.
+site."; `counts.decisions` is present only when the section is. A manifest without the
+`decisions` key renders without it.
 
 `--from-content` also lists, under **Records requests** (after New findings and Corrections, before
 Decisions), each public `asked` item from `content/agencies.json` whose `asked_on` or `updated_on` is on
@@ -91,8 +70,8 @@ disagree), followed by an "Agency page" link only when `campaign.base_url` is se
 `/agencies/<slug>.html` page, else its `/agencies.html#<slug>` anchor; never a relative link). The
 organizer `note` and everything under `kit/` are never read. Newest activity first; at most 8 lines,
 then "and N more on the site."; the heading is omitted when no item is kept and `counts.requests` is
-present only when the section is. Worker manifests carry no `requests` key and render exactly as
-before; a `requests` that is not a list is refused (`DraftError`).
+present only when the section is. A manifest without the `requests` key renders without it;
+a `requests` that is not a list is refused (`DraftError`).
 
 `--from-content` also lists, under **New in the records library** (after Records requests, before
 Decisions), each `content/sources.json` entry whose `received_at` day is on or after the `--since` day (all
@@ -102,7 +81,7 @@ link (`/sources.html#<fragment>`) only when `campaign.base_url` is set. AGENCY i
 agency id the sources page shows. Only the 12-character record number is shown, never the full hash, `note`,
 `pages` or the public-copy check. Newest first; at most 12 lines, then "and N more on the sources page.";
 the heading is omitted when no entry is kept and `counts.records` is present only when the section is.
-Worker manifests carry no `records` key and render exactly as before; a `records` that is not a list, or a
+A manifest without the `records` key renders without it; a `records` that is not a list, or a
 prefix that is not 12 lowercase hex characters, is refused (`DraftError`).
 
 `--from-content` also adds a **Camera map** section (after New in the records library, before Decisions) when
@@ -114,8 +93,7 @@ first record ever; PREVIOUS is the record just before it on any date); and, when
 `CITY: OLD → NEW` for each city whose count changed, sorted by city, at most 8 lines then "and N more on the
 cameras page.". The section is omitted when no record is in the window, and when the in-window record has `added`
 and `removed` both 0 and the same `by_city` as the previous one; `counts.map` is 1 only when it is shown. The
-manifest's `map` key (`records`, `label`, `path`) exists only when the history has a record; Worker manifests
-carry none and render exactly as before. A `map` that is not an object, `map.records` that is not a list or a
+manifest's `map` key (`records`, `label`, `path`) exists only when the history has a record. A `map` that is not an object, `map.records` that is not a list or a
 malformed record is refused (`DraftError`). The wording never says cameras were installed and names no owner.
 
 Under each upcoming meeting `--from-content` adds one indented line. With participation facts an
@@ -140,7 +118,7 @@ in date order. A linked, non-regular or malformed `kit/newsletter-sent.json` is 
 (`kit/newsletter-sent.json unreadable: ...`) and never reset or rewritten. Afterwards
 `--from-content` without `--since` starts the day after the last recorded send (UTC midnight); an
 explicit `--since` wins. The draft JSON output names where the window came from in `since_from`:
-`"record"`, `"flag"` or `null`. This is the offline counterpart of the hosted `campaign_sent` event.
+`"record"`, `"flag"` or `null`.
 
 ### Draft provenance and `--check` (DF1622-13)
 
@@ -151,7 +129,7 @@ privately; the archive projection does not). Shape: `{schema_version: 1, built_a
 `published_at`, `section` (`new` for every finding counted under New findings, including those folded into "and N more", or
 `correction` for each older finding listed under Corrections) and `corrections`, the finding's `[{date, note}]` exactly as loaded.
 Each `meetings` entry has the content meeting `id`, `starts_at` and `agenda_url` for every upcoming meeting the draft counts.
-`--manifest` drafts, the template draft and the runner's `build_draft` call carry no provenance: `build_draft(...,
+`--manifest` drafts and the template draft carry no provenance: `build_draft(...,
 provenance=True)` is an explicit opt-in and the default output is byte-identical to before.
 
 `python3 -m campaign_tool.newsletter --directory D --check [--json]` reads that draft (a symlink or non-regular file is refused)
@@ -177,7 +155,7 @@ With no events file, an empty file or no event starting at or after the draft ti
 
 With `--from-content` the manifest gains `updates` and `actions` only when an entry falls in the draft window: the `--since` day as written (or the day after the last recorded send) through the build day, both inclusive; without a start every entry not dated after the build day. `updates` rows are exactly `{title, path, date, note}`: one per dated Update (DF0022-06) of a published finding, including an older finding, a finding also listed as new or corrected, and several Updates on one day; the note is copied in full (at most 400 characters), never truncated or replaced by a correction note. `actions` rows are exactly `{agency, kind, as_stated, date, source_url}` from `content/agency-actions.json` (DF0237-01) as loaded for the public site: the agency name, the English kind label (`Policy adopted`, ...), the official source's own words, the action's `on` day and its official https link. No `agency_id`, `checked_on`, other agency field or anything under `kit/` is copied. Both lists are newest first; updates then by title and path, actions then by agency, kind and link; equal rows keep their stored order.
 
-`build_draft` validates every supplied row before applying the same window (so a malformed old row is refused too): wrong type, a missing or extra key, a day that is not a real `YYYY-MM-DD`, a bad path or link, a kind that is not an action label, a note failing the Update note rules, or an email, phone or plate pattern is refused (`DraftError`) naming `updates[i].FIELD` or `actions[i].FIELD`, never the value. After Corrections (or after New findings when there are none), before Records requests, it renders `## Updates to earlier findings` with `- **TITLE**, updated DATE — NOTE` and a "Read the finding" link (the plain path without `base_url`), then `## What agencies did` with `- **AGENCY**, DATE: KIND — AS_STATED [Official source](URL)`. Supplied text stays literal (`*`, `[`, `]` and `\` are escaped, never links or emphasis). Every kept entry is shown; `counts.updates` and `counts.actions` are present only with their section. Nothing is inferred from an action: no success, legal conclusion or campaign credit. HTML, text and `public_archive` carry the same lines; a manifest, Worker, template or runner draft without these keys, or with `null`, `[]` or only entries outside the window, is byte-identical to before.
+`build_draft` validates every supplied row before applying the same window (so a malformed old row is refused too): wrong type, a missing or extra key, a day that is not a real `YYYY-MM-DD`, a bad path or link, a kind that is not an action label, a note failing the Update note rules, or an email, phone or plate pattern is refused (`DraftError`) naming `updates[i].FIELD` or `actions[i].FIELD`, never the value. After Corrections (or after New findings when there are none), before Records requests, it renders `## Updates to earlier findings` with `- **TITLE**, updated DATE — NOTE` and a "Read the finding" link (the plain path without `base_url`), then `## What agencies did` with `- **AGENCY**, DATE: KIND — AS_STATED [Official source](URL)`. Supplied text stays literal (`*`, `[`, `]` and `\` are escaped, never links or emphasis). Every kept entry is shown; `counts.updates` and `counts.actions` are present only with their section. Nothing is inferred from an action: no success, legal conclusion or campaign credit. HTML, text and `public_archive` carry the same lines; a manifest or template draft without these keys, or with `null`, `[]` or only entries outside the window, is byte-identical to before.
 
 Provenance and `--check` do not cover these sections: an Update-only or action-only change adds nothing to `provenance` and does not make `--check` report a difference, and its match line still names only findings, corrections and meetings.
 
@@ -194,8 +172,8 @@ lock and no cross-file transaction: run one recording at a time. Nothing deletes
 `--from-content` (and only it) also stores `public_archive` `{schema_version, title, body_md}` inside the draft JSON: the
 Markdown exactly as assembled before the consent footer (intro, findings, corrections, requests, library, map with its
 "ownership unconfirmed" wording, decisions, meetings, site link and the not-legal-advice sentence). The footer, sender and
-unsubscribe wording, review flags, counts and excluded notes are never in it, and the HTML and text are unchanged. Default,
-`--manifest` and Worker drafts have no such key, so their bytes are unchanged and they can be kept but not archived.
+unsubscribe wording, review flags, counts and excluded notes are never in it, and the HTML and text are unchanged. Default
+and `--manifest` drafts have no such key, so their bytes are unchanged and they can be kept but not archived.
 
 `newsletter archive --date D` checks one issue (exactly one record for D, a regular kept copy of the recorded hash, a valid
 projection) and prints it, writing nothing. `newsletter archive --date D --publish` then writes only
@@ -206,127 +184,14 @@ back to the current draft or current content, and refuses an issue without a pro
 ones, not that anyone reviewed them. Usage errors (an action mixed with drafting flags, `--publish` without `archive`)
 exit 2; refusals print `Stopped:` and exit 1. Output is one JSON document with `"sent": false`.
 
-## Approve & send
-
-Subscribers lists the draft jobs. Approve & send on a `done` draft creates a `send_newsletter`
-card (`POST /subscribers/drafts/:job_id/propose`) whose proposal carries the subject, HTML,
-text and list id; the route refuses drafts without the unsubscribe placeholder. The card
-follows the normal Approve / Edit / Reject / Execute flow; `approved_by` is the Access identity.
-
-`send_newsletter` executes by creating one Brevo email campaign for the configured list
-(`POST /v3/emailCampaigns` with the idempotency key as tag) and sending it
-(`POST /v3/emailCampaigns/{id}/sendNow`). It refuses with stable codes when
-`BREVO_API_KEY`, the sender or the list id is missing (`brevo_not_configured`), when the
-HTML lacks the placeholder or contains a script (`missing_unsubscribe`, `invalid_proposal`),
-and surfaces provider errors as `brevo_error`. On success it writes a `subscriber_event`
-(`campaign_sent`, Brevo campaign id, list id) that becomes the `since` boundary of the next
-draft, and the card receipt holds the Brevo campaign id.
-
-Tests use `FakeBrevo` (`workers/workspace/test/executors.test.ts`); no network call is made in
-the suite.
-
-## Ambiguous delivery and recovery
-
-A returned provider campaign ID is stored before the send call. Creation timeouts and
-inconclusive server errors use `brevo_create_ambiguous`; send failures after creation use
-`brevo_send_ambiguous`. Re-proposing that same key leaves the failed card and original
-proposal untouched. A retained provider receipt also holds the card if local bookkeeping
-fails after a successful provider send. Known configuration/input rejections remain retryable.
-The provider's tag is a lookup aid, not a promise of provider-side idempotency.
-
-In **Approvals**, inspect the provider account for the action ID/tag and campaign receipt.
-Record a provider-check reference and one conclusive result:
-
-- **Delivered**: include the actual provider delivery time as a past UTC ISO timestamp.
-  The card becomes executed and future executions return its existing receipt without
-  calling the provider. The confirmed time becomes the newsletter's `since` boundary.
-- **Not delivered**: the unchanged original draft and stable key return to proposed;
-  approval identity is cleared and a fresh approval is required before sending.
-- **Unknown**: leave the card held. Do not create a new key to get around the hold.
-
-The authenticated `POST /approvals/:id/reconcile` accepts `outcome`, `reference`, and
-`delivered_at` (required for delivered). It does not call Brevo. The receipt preserves the
-previous provider identity/error and checking identity. An attempted check is journaled;
-a conditional D1 transaction then records the state transition and its event together.
-This uses [Cloudflare’s documented transactional batch semantics](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch). Stale concurrent checks cannot overwrite another result. A storage failure rolls back the
-transition; the card stays held. This is an organizer attestation, not automated verification
-of provider state. No new permissions, contact reads, subscription changes or real sends
-are introduced by this route.
-
-## Interrupted execution
-
-If a new newsletter execution is interrupted while `executing`, use its exact
-claim ID and an interruption reference to **Hold interrupted execution** in
-Approvals. This records a durable held card; it does not cancel or resend. A
-late creation result cannot continue to send after the hold, and a late completion
-cannot overwrite it. Already admitted provider work may still finish. Inspect
-the card's **Inspect this action's recovery and late provider receipts** link
-(`GET /approvals/:id/execution-evidence`, Access-protected) or
-`late_execution_receipt` entries in the Subscribers event log along with the
-retained campaign ID and original action/key/tag when checking provider state.
-The action-specific view returns at most 50 records and flags `truncated` when
-more exist; use the authenticated full export for an older evidence history.
-
-Before recording either delivered or not-delivered, prove that the old invocation
-has stopped and record its termination evidence reference and explicit confirmation.
-Then check the provider, including any queued work. A timeout, old timestamp,
-fetch abort or the hold itself is insufficient. If either outcome is uncertain,
-leave the card held. A confirmed absent delivery returns the same draft/key to
-proposed with approval cleared; a confirmed delivery records the actual provider
-time and cannot be resent. No caller is trusted to have terminated merely because
-its database claim has been fenced. These are operator attestations, not automatic
-verification of the referenced platform/provider receipts.
-
-The implementation uses claim-bound database writes and atomic hold/event storage;
-it adds no schema migration or provider cancellation call. Legacy/unbound executions
-and non-newsletter recovery remain separate acceptance work. The default
-records-request sender is still unconfigured. Synthetic tests do not establish a
-live hosted pilot, and this change does not activate production.
-
-## Subscriptions, double opt-in and list counts
-
-`POST /api/webhooks/subscribe` (`workers/workspace/src/routes/subscribe_webhook.ts`) records
-provider subscription events. It needs no Access identity but trusts nothing unverified: each
-delivery carries `x-subscribe-timestamp` (Unix seconds) and `x-subscribe-signature`, the hex
-HMAC-SHA256 of `<timestamp>.<raw body>` under the `SUBSCRIBE_WEBHOOK_SECRET` Worker secret
-(Brevo's webhook, or a relay in front of it, must sign this way). A delivery outside a
-300-second window, with a bad or missing signature, or re-using a provider event id is refused
-with its reason enum only and raises one deduplicated `subscribe_webhook:<reason>` incident.
-Without the secret every delivery is refused `not_configured`. Bodies, headers and addresses
-are never logged or echoed.
-
-The first early refusal records an incident immediately. Each Worker isolate attempts one such
-write per configured campaign and reason per minute. The next refusal after a minute reports
-the accumulated count even if no valid delivery arrives. A verified delivery can flush queued
-counts sooner. Failed writes leave counts queued for retry. The buffer has room for 32 campaigns,
-five fixed reasons per campaign and 65,535 occurrences per counter. Counts still in memory can be
-lost on restart, overflow or eviction. Verified event errors still record an incident immediately.
-
-Body: `{"id": ..., "event": ..., "email": ..., "scope"?: ...}`. Double opt-in is enforced:
-`subscribed` records a pending address that never counts; only `confirmed` (of a pending
-address) counts, with its confirmed-at time and scope; `unsubscribed`, `bounced`/`hard_bounce`
-and `complained`/`spam` remove it at once, with no confirmation step. A later `subscribed`
-puts a removed address back to pending only; it counts again after a fresh `confirmed`.
-
-After each accepted event a `list_count` event is written with our own count of confirmed
-addresses and its as-of time; the Subscribers screen shows the newest one. A count in the
-provider payload is ignored.
-
-The address is stored once, in the `subscriber` table (`workers/workspace/src/subscribers.ts`),
-which is not exported, rendered or reported. Events, counts and incidents carry a hash of the
-address only. Nothing in this path sends mail: `send_newsletter` stays behind its approval card
-and still fails `brevo_not_configured` without `BREVO_API_KEY`.
-
 ## Not done
 
-A/B or segment sends, any transactional mail, subscriber export or deletion requests, and a
-subscriber-facing preference page. Those stay behind the same approval-card rule when added.
+Sending, A/B or segment sends, any transactional mail, and subscriber lists, exports or preference pages: those stay with
+the newsletter provider.
 
 ## Consent footer
 
-The draft's closing lines are the campaign's own reviewed wording, set in Settings > Brevo
-(`consent_footer`: why the reader receives this, who sends it and from where; it must keep
-the sentence "Unsubscribe at any time." so the provider link lands there). Without it the
-engine appends a clearly marked template footer and the `send_newsletter` executor refuses
-the draft (`template_consent_footer`): the engine's wording is never sent as a campaign's
-consent statement by accident.
+The draft's closing lines are the campaign's own reviewed wording, `campaign.consent_footer` in the manifest
+(why the reader receives this, who sends it and from where; it must keep the sentence "Unsubscribe at any time."
+so the provider link lands there). Without it the engine appends a clearly marked template footer and the draft's
+JSON says `"consent_footer": "template"`: do not send the engine's wording as a campaign's consent statement.

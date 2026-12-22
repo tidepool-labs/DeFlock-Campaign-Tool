@@ -70,5 +70,5 @@ the records-processing implementation.
 The Installed campaign CLI workflow builds from the checked-out commit, installs
 the wheel in a separate environment, and runs init, kit, doctor and build --check
 with Python isolated mode from a temporary directory. It verifies installed
-provenance and preserves unreviewed/legal/send holds. It does not deploy Workers,
+provenance and preserves unreviewed/legal/send holds. It does not deploy a site,
 test email delivery, certify capacity or run campaign document intake.

@@ -9,7 +9,6 @@ any sender.
 | Surface | Approval state (a field) | What makes it valid |
 | --- | --- | --- |
 | `campaign_tool/outbox.py` journal | `state = 'approved'` plus `approval_evidence` | An owner signature over `payload KEY`, re-verified before every send. |
-| Hosted gateway (`runner/outbox_gateway.py`) | the same columns | The Worker's HMAC-signed frame for this exact draft, re-verified before every send. It is honoured only inside the gateway. |
 | Flock email (`tools/flock_email.py`) | `EMAIL-APPROVAL.json` `"state": "approved"` | `tools/flock_approve.py` writes it only after the signature verifies. The stage reads `approval recorded` / `sent recorded` only when the signature is re-verified (`flock_approve.py status`, `flock_requests.py open` and `--check`); `flock_email.py` alone reports `approval unverified` (see below). |
 
 ## Redaction sign-off (`flock-redaction`)
@@ -119,10 +118,8 @@ labelled `provisional reminder; not a legal due date`.
 - Anyone who can write the journal can delete `outbox_retry_approval` rows, which lowers the
   retry round so that an earlier valid signature for the same exact text verifies again. That
   allows a resend of text G already approved once. It never allows unapproved text.
-- The gateway's HMAC secret is a deployment credential. Whoever holds it can attest approvals,
-  so it must stay out of agent reach.
-- Three approval surfaces exist: the Worker `external_action`, the outbox journal and Flock
-  files. Which one is canonical is still undecided.
+- Two approval surfaces exist: the outbox journal and Flock files. Which one is canonical is
+  still undecided.
 
 ## Records reply drafts: review queue (REC-AUTO-4)
 
