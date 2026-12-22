@@ -318,7 +318,6 @@ class ProvenanceTests(Base):
         self.assertEqual(self.code(pp.approve, self.project, ident, signature, now=T0), "approval_required")
 
     def test_closed_provenance_digest_kind_size_and_types(self):
-        import copy
         for key, value in (("extra", True), ("body_sha256", "0" * 64), ("queue_revision", True),
                            ("source_project_id", "bad"), ("correction", {}), ("target", {"website": "only"}),
                            ("citations", []), ("source_section", "x" * 129)):
