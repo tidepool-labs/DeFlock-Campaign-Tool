@@ -176,6 +176,8 @@ def correct(checks_path, model, session):
     if (doc.get("schema") != SCHEMA or doc.get("scope") not in ocr_review.MODEL_CHECK_SCOPES
             or not isinstance(doc.get("pages"), list) or not all(_valid(c) for c in doc["pages"])):
         raise ValueError("checks_invalid")
+    if doc["scope"] in ocr_review.CHECK_ONLY_SCOPES:
+        raise ValueError("scope_is_check_only")
     folder, pages, missing = Path(checks_path).parent, [], []
     for check in doc["pages"]:
         if check["verdict"] != "DOUBT":
@@ -243,6 +245,8 @@ def record_corrections(corrections_path, export_root, decisions_dir, apply=False
     if (doc.get("schema") != CORRECT_SCHEMA or scope not in ocr_review.MODEL_CHECK_SCOPES
             or not isinstance(doc.get("pages"), list) or not all(_valid_correction(p) for p in doc["pages"])):
         raise ValueError("corrections_invalid")
+    if scope in ocr_review.CHECK_ONLY_SCOPES:
+        raise ValueError("scope_is_check_only")
     _distinct(doc)
     corrector, verifier = doc["corrector"]["model"], doc["verifier"]["model"]
     folder = Path(corrections_path).parent

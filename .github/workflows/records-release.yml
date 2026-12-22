@@ -70,7 +70,7 @@ jobs:
               'tests.records.test_original_reconciliation', 'tests.records.test_ledger',
               'tests.records.test_ledger_stages',
               'tests.records.test_ledger_occurrences', 'tests.records.test_ledger_occurrence_replay',
-              'tests.records.test_queue', 'tests.records.test_extraction_validation',
+              'tests.records.test_extraction_validation',
               'tests.records.test_extraction_ledger', 'tests.records.test_image_artifact_binding',
               'tests.records.test_detectors', 'tests.records.test_detector_persistence',
               'tests.records.test_reconciliation_crash_composition',

@@ -75,8 +75,8 @@ records analysis-export --project P (--run RUN | --after RUN|- [--max-runs N]) (
   matches a header is indented by one space so it stays text. Mixed or unknown locators, any other diagnostic,
   or reusing a locator for two text units refuses the whole record. Existing extraction bounds and the
   64 MiB export member bound apply; there is no partial text. In private review, cite the locator shown in
-  the text block, not its cache index. `pages` stays empty in `TEXTS.csv` and `SOURCES.csv` so row/line evidence
-  cannot satisfy the existing public page-citation gate. Retained runs are not rewritten.
+  the text block, not its cache index. `pages` stays empty in `TEXTS.csv` and `SOURCES.csv`: a row or line is
+  never presented as a page. Retained runs are not rewritten.
 - **Flagged pages (DF2007-07).** Each current review-required OCR page goes through `ocr_review.page_use_allowed` against the
   read-only snapshot and the exact review bindings when the export is built (a manifest string alone cannot bypass a rejection
   or a binding that changed since its decision). An unreviewed page at confidence 80 or more is `read_with_flag`: its header is
@@ -242,6 +242,10 @@ and prints one `<slug> PACKET_*` line (and one `kind: packet` ledger line) holdi
   is no larger than the page count in the earliest-received `SOURCES.csv` row of that record (the synced `TEXTS.csv` `pages`). A malformed page or one above the count holds the
   whole finding `EVIDENCE_PAGE_OUT_OF_RANGE`; a missing, empty or non-positive count holds it `EVIDENCE_PAGE_COUNT_UNKNOWN` (page syntax is judged first, then unknown counts, then bounds).
   Nothing is repaired or invented, and a valid packet's bytes and key are unchanged.
+  **Row and line records** have an empty `pages`: their bound is the number of locators in the analysis input whose bytes hash to that
+  `SOURCES.csv` row's `text_sha256` (a fact's `page` n is the n-th), and the citation names the locator itself
+  (`record <12 hex> sheet "name" row n (<fact>)`, or `record n` / `line n`), which the import re-checks against the current extraction.
+  A missing or different text stays `EVIDENCE_PAGE_COUNT_UNKNOWN`. G's review and the later publication approval are unchanged.
 - **Flagged pages (DF2007-07).** After the page check and before the finding review, a finding that cites a page whose latest synced export marked it `read_with_flag` is held
   `EVIDENCE_PAGE_UNCONFIRMED`, until a later run's export shows that page confirmed and the next tick re-reads it (the finished review DAG is not rerun; a `SOURCES.csv` row for the new run changes the packet key).
   The latest observation is the newest retained run whose sync outcome for the agency is `SYNCED` or `UNCHANGED`, ordered by run id (never by mail date); failed, pending or conflicting runs clear nothing, and

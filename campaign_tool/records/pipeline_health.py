@@ -588,7 +588,8 @@ def assess(*, runtime_dir, target, records_root, mail_store=None, now=None, limi
               _release_links(records_root, latest, now, console_export_root)]
     from . import mail_coverage
     mail = mail_coverage.assess(Path(records_root).parent, pinned_export_run_id or (latest or {}).get("run_id"),
-                                now, export_root=console_export_root)
+                                now, export_root=console_export_root,
+                                mail_store=None if console_daily_poll else mail_store)
     if mail is not None:
         checks.append(mail)
     if check_disk:

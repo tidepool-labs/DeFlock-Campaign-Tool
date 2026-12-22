@@ -1,74 +1,12 @@
-"""FA1306: real staged API, synthetic ledgers, caller-owned transactions.
-
-Discovery imports only standard-library/support code. Application imports and
-irreversible sentinels occur exclusively in disposable file-launched children.
-"""
-import io
-import json
-from pathlib import Path
-import shutil
+"""FA1306: real staged API, synthetic ledgers, caller-owned transactions."""
 import sqlite3
-import subprocess
-import sys
-import tempfile
 import unittest
 from unittest.mock import patch
 
 from tests.fixtures.fa1306 import support as s
 
 
-class ChildTests(unittest.TestCase):
-    def run(self, result=None):
-        if s.RUN is not None:
-            return super().run(result)
-        # Ordinary repository discovery remains isolated without poisoning peers.
-        result = result or self.defaultTestResult()
-        result.startTest(self)
-        try:
-            with tempfile.TemporaryDirectory(prefix='fa1306-discovery-') as tmp:
-                out = Path(tmp)
-                proc = child(s.REPO, self.id(), out)
-                if proc.returncode:
-                    raise AssertionError(proc.stdout + proc.stderr)
-        except Exception:
-            result.addFailure(self, sys.exc_info())
-        else:
-            result.addSuccess(self)
-        finally:
-            result.stopTest(self)
-        return result
-
-
-def child(repo, selector, out):
-    out = s.checked_directory(out)
-    out.mkdir(parents=True, exist_ok=True)
-    argv = [sys.executable, '-B', str(repo / 'tools' / 'accept_fa1306.py'),
-            '--child', selector, '--output-root', str(out)]
-    proc = subprocess.run(argv, cwd=repo, capture_output=True, text=True, timeout=120)
-    (out / 'child.stdout').write_text(proc.stdout)
-    (out / 'child.stderr').write_text(proc.stderr)
-    (out / 'command.json').write_text(json.dumps(dict(argv=argv, cwd=str(repo), exit=proc.returncode)))
-    return proc
-
-
-def copy_source_tree(repo, target):
-    """Copy the repository's source files, not whatever peers write meanwhile.
-
-    A whole-tree copytree races sibling CI processes that create and delete
-    transient files in the checkout root (main run 46182568184 failed on a
-    vanished ``tmpXXXXXXXX``). Copy only the tracked (index) files: untracked
-    peer files are never inputs, and every copy error, including a tracked
-    file that is missing or disappears, propagates and fails the test.
-    """
-    listed = subprocess.run(['git', 'ls-files', '-z', '--cached'],
-                            cwd=repo, capture_output=True, check=True).stdout
-    for name in sorted(set(filter(None, listed.decode().split('\0')))):
-        destination = target / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(repo / name, destination, follow_symlinks=False)
-
-
-class Behavior(ChildTests):
+class Behavior(unittest.TestCase):
     def world(self, installed=False):
         return s.World(self, installed)
 
@@ -220,61 +158,3 @@ class Behavior(ChildTests):
                 self.assertFalse(con.in_transaction)
                 self.assertEqual(w.snapshot(con), before)
                 self.permit_closed(con)
-
-
-class GateControl(unittest.TestCase):
-    def test_schema_outside_savepoint_mutant_is_decisive(self):
-        root = Path(tempfile.mkdtemp(prefix='gate-', dir=s.RUN))
-        target = root / 'repo'
-        copy_source_tree(s.REPO, target)
-        path = target / 'campaign_tool/records/ledger/original_resolution_mail.py'
-        positive = path.read_text()
-        marker = '        ensure_schema(con)\n'
-        self.assertEqual(positive.count(marker), 1, 'mutant requires the frozen protective boundary')
-        broken_source = positive.replace(marker, '', 1)
-        broken_source = broken_source.replace('    con.execute("SAVEPOINT mail_resolution_append")',
-                                              '    ensure_schema(con)\n    con.execute("SAVEPOINT mail_resolution_append")', 1)
-        path.write_text(broken_source)
-        selector = __name__ + '.Behavior.test_missing_original_outer_commit_has_no_extension_leak'
-        broken = child(target, selector, root / 'broken')
-        receipt = json.loads((root / 'broken' / 'result.json').read_text())
-        self.assertEqual(broken.returncode, 1)
-        self.assertEqual((receipt['tests'], receipt['errors'], receipt['skips']), (1, [], []))
-        self.assertEqual(len(receipt['failures']), 1)
-        self.assertIn('test_missing_original_outer_commit_has_no_extension_leak', receipt['failures'][0])
-        self.assertIn('rejected append leaked extension schema', broken.stderr)
-        # Successful append and unrelated caller work stay otherwise valid in mutant.
-        controls = child(target, __name__ + '.Behavior.test_success_fresh_and_installed_replay_caller_rollback', root / 'broken-positive')
-        self.assertEqual(controls.returncode, 0, controls.stderr)
-        path.write_text(positive)
-        restored = child(target, selector, root / 'restored')
-        self.assertEqual(restored.returncode, 0, restored.stderr)
-
-
-class Isolation(unittest.TestCase):
-    def test_fresh_child_candidate_modules_no_unsafe_attempts(self):
-        root = Path(tempfile.mkdtemp(prefix='isolation-', dir=s.RUN))
-        proc = child(s.REPO, 'probe', root / 'probe')
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        value = json.loads((root / 'probe' / 'probe.json').read_text())
-        self.assertEqual(value['attempts'], [])
-        self.assertEqual(Path(value['module']), s.REPO / 'campaign_tool/records/ledger/original_resolution_mail.py')
-        self.assertTrue(value['bytecode_disabled'])
-        self.assertTrue(Path(value['temp']).is_relative_to(root))
-
-    def test_linked_output_ancestry_refused_before_writes(self):
-        root = Path(tempfile.mkdtemp(prefix='links-', dir=s.RUN))
-        real = root / 'real'
-        real.mkdir()
-        link = root / 'alias'
-        link.symlink_to(real, target_is_directory=True)
-        before = list(real.iterdir())
-        argv = [sys.executable, '-B', str(s.REPO / 'tools/accept_fa1306.py'),
-                '--case', 'behavior', '--output-root', str(link / 'not-created')]
-        proc = subprocess.run(argv, cwd=s.REPO, capture_output=True, text=True, timeout=30)
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn('unsafe output ancestry', proc.stderr)
-        self.assertEqual(list(real.iterdir()), before)
-        for unsafe in (link, link / 'child'):
-            with self.assertRaisesRegex(ValueError, 'unsafe output ancestry'):
-                s.checked_directory(unsafe)

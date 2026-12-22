@@ -110,7 +110,6 @@ CODES = {
     "GATE_COMPLETED_THIS_RUN": "Checks finished during this update.",
     "GATE_OTHER": "Checks not finished during this update (done earlier or still waiting).",
     # outputs
-    "OUTPUTS_DIGEST_REFUSED": "The usage summary was refused.",
     "OUTPUTS_LEDGER_BUSY": "Our records list was busy, so the lists and pages were not updated this time.",
     "OUTPUTS_LEDGER_UNREADABLE": "Our records list could not be opened, so the lists and pages were not updated.",
     "OUTPUTS_WRITE_FAILED": "This update's files could not be saved.",
@@ -130,8 +129,6 @@ CODES = {
     "OUTPUTS_TIMELINE_UNAVAILABLE": "The request timeline could not be made this time.",
     "OUTPUTS_FOLLOWUP_ENGINE_UNAVAILABLE": "Follow-ups could not be worked out this time.",
     "OUTPUTS_ANALYSIS_READY_UNAVAILABLE": "The list of documents ready to study could not be made this time.",
-    "OUTPUTS_DIGEST_WRITE_FAILED": "The usage summary could not be saved.",
-    "OUTPUTS_DIGEST_UNRESOLVED": "The usage summary was left unfinished.",
     # adoption gap codes (DF1117L-06): why a message was held back; accepted gaps never block a run
     "OTHER": "Other emails that could not be added are counted here.",
     "ORIGINAL_SCOPE_UNRESOLVED": "We have not decided yet whether this original belongs to the project. This does not "

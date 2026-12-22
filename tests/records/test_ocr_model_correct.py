@@ -8,6 +8,7 @@ same-model (or same-session) verifier is refused at every step; a page outside G
 import hashlib
 import json
 import sqlite3
+from unittest import mock
 
 from campaign_tool.records import analysis_export as ae
 from campaign_tool.records import console_cited_pages, console_journal, console_ocr, ocr_model_check as omc, ocr_review
@@ -118,6 +119,23 @@ class ModelCorrect(base.ModelCheckBase):
         console_journal.append(str(self.j), pin, "model:sol-6.2/" + base.SCOPE, omc.ROUTE, "ocr_correct", self.id_b, None, value)
         self.assertEqual(self.apply_journal(), ["REFUSED ocr_model_unauthorized"])
         self.assertEqual(ocr_review.read_corrections(self.reviews), [])
+
+    def test_a_check_only_scope_is_never_corrected(self):
+        # protects: G's yes to a model CHECK of pages (AGE-893 "SCANS YES") never lets a model rewrite their text.
+        self.prepared({self.id_a: ("MATCH", "ok"), self.id_b: ("DOUBT", "line 2 missing")})
+        (self.out / ("%s-p1.corrected.txt" % self.sha_b[:12])).write_text(CORRECTED_B)
+        value = console_journal._canon({"confidence": None, "derivative_sha256": self.model_row(self.id_b)["derivative_sha256"],
+                                        "corrected_text": CORRECTED_B, "corrected_sha256": omc._sha(CORRECTED_B.encode()),
+                                        "verifier_model": "terra-6.1"})
+        with mock.patch.object(ocr_review, "CHECK_ONLY_SCOPES", frozenset({base.SCOPE})):
+            code, _, err = self.run_cli("correct", "--checks", str(self.out / "checks.json"), "--model", "sol-6.2",
+                                        "--session", "s-1")
+            self.assertEqual((code, err.strip()), (1, "ocr_model_check_refused: scope_is_check_only"))
+            self.assertFalse(self.corrections.exists())
+            console_journal.append(str(self.j), self.server.pinner.pin(), "model:sol-6.2/" + base.SCOPE, omc.ROUTE,
+                                   "ocr_correct", self.id_b, None, value)
+            self.assertEqual(self.apply_journal(), ["REFUSED ocr_model_unauthorized"])
+            self.assertEqual(ocr_review.read_corrections(self.reviews), [])
 
     def test_a_broken_corrections_chain_fails_closed(self):
         self.assertEqual(self.corrected(("MATCH", "ok"))[0], 0)

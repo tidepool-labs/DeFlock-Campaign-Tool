@@ -117,16 +117,22 @@ STYLE = """
 """
 
 
+def _where(fact, unknown):
+    """Where a cited fact sits: the sheet row, record or line of a row/line record, else its page."""
+    return fact.get("where") or "page %s" % (fact.get("page") or unknown)
+
+
 def _fact(fact):
-    """One cited fact: the quote and its page; the record reference stays under Technical details."""
-    return "<li><q>%s</q><br><span class=\"muted\">Page %s</span></li>" % (
-        esc(fact.get("quote") or "(no quote on file)"), esc(fact.get("page") or "not known"))
+    """One cited fact: the quote and its page or row; the record reference stays under Technical details."""
+    where = _where(fact, "not known")
+    return "<li><q>%s</q><br><span class=\"muted\">%s</span></li>" % (
+        esc(fact.get("quote") or "(no quote on file)"), esc(where[:1].upper() + where[1:]))
 
 
 def _tech(row):
     """Reference numbers kept for checking a problem, collapsed."""
-    refs = "".join("<li>%s: record %s, page %s</li>" % (
-        esc(f["fact_id"]), esc((f.get("source_sha256") or "")[:12] or "unknown"), esc(f.get("page") or "unknown"))
+    refs = "".join("<li>%s: record %s, %s</li>" % (
+        esc(f["fact_id"]), esc((f.get("source_sha256") or "")[:12] or "unknown"), esc(_where(f, "unknown")))
         for f in row["facts"])
     return ('<details class="tech"><summary>Technical details</summary><p>Agency %s · topic %s · finding %s · '
             'computer check %s · finding hash %s</p><ul>%s</ul></details>' % (

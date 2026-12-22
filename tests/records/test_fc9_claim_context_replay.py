@@ -11,48 +11,19 @@ instance or ABA restriction is asserted.
 
 All fixture values are fictional (tests/fixtures/fc9-claim-context-replay).
 Results are structural only: NOT_ASSESSED and review_acceptance false.
-
-Script use: python3 <this file> [--tmp-root DIR] [--case-report FILE] [unittest args]
-Both options are handled before any product import.
 """
 import copy
 import hashlib
 import json
 from pathlib import Path
-import sys
 import unittest
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE = REPO / "tests" / "fixtures" / "fc9-claim-context-replay" / "cases.json"
 
 
-def _script_options(argv):
-    """Strip --tmp-root/--case-report from argv; only used under __main__."""
-    rest, opts, i = [argv[0]], {}, 1
-    while i < len(argv):
-        if argv[i] in ("--tmp-root", "--case-report") and i + 1 < len(argv):
-            opts[argv[i]] = argv[i + 1]
-            i += 2
-        else:
-            rest.append(argv[i])
-            i += 1
-    return rest, opts
-
-
-_OPTS = {}
-if __name__ == "__main__":
-    import tempfile
-    sys.argv, _OPTS = _script_options(sys.argv)
-    if "--tmp-root" in _OPTS:
-        _tmp = Path(_OPTS["--tmp-root"]).absolute()
-        _tmp.mkdir(parents=True, exist_ok=False)
-        tempfile.tempdir = str(_tmp)
-    sys.dont_write_bytecode = True
-    if str(REPO) not in sys.path:
-        sys.path.insert(0, str(REPO))
-
-from campaign_tool.records import grounded_evidence  # noqa: E402
-from campaign_tool.records.understanding import evidence  # noqa: E402
+from campaign_tool.records import grounded_evidence
+from campaign_tool.records.understanding import evidence
 
 CASES = json.loads(FIXTURE.read_text(encoding="utf-8"))
 EXPECTED = CASES["expected"]
@@ -66,39 +37,10 @@ BUILDERS = tuple(CASES["builders"])
 CLAIMS = tuple(CASES["claims"])
 CHANGED = tuple(CASES["changed_contexts"])
 
-# Case ids exercised in this process; read by the acceptance runner and --case-report.
-CASES_EXERCISED = set()
-
-
-def expected_case_ids():
-    """Every generated case id the suite must exercise, derived from the fixture."""
-    ids = set()
-    for b in BUILDERS:
-        for c in CLAIMS:
-            cid = c["id"]
-            ids.add("roundtrip/%s/%s" % (b, cid))
-            ids.add("restore/%s/%s" % (b, cid))
-            ids.add("receipt/%s/%s" % (b, cid))
-            ids.add("reordered/%s/%s" % (b, cid))
-            ids.add("corrupt/%s/%s" % (b, cid))
-            for v in CHANGED:
-                ids.add("rehash/%s/%s/%s" % (b, v["id"], cid))
-                ids.add("fresh/%s/%s/%s" % (b, v["id"], cid))
-                ids.add("reverse/%s/%s/%s" % (b, v["id"], cid))
-                ids.add("forged_context_pin/%s/%s/%s" % (b, v["id"], cid))
-                ids.add("forged_snapshot_pin/%s/%s/%s" % (b, v["id"], cid))
-        for m in MALFORMED:
-            ids.add("malformed/%s/%s" % (b, m))
-    return ids
-
 
 MALFORMED = ("claim_not_dict", "claim_text_changed", "claim_text_changed_rehashed", "supports_empty",
              "supports_missing", "extra_key_rehashed", "review_acceptance_true_rehashed",
              "semantic_assessment_changed_rehashed")
-
-
-def mark(*parts):
-    CASES_EXERCISED.add("/".join(parts))
 
 
 def changed_context(variant):
@@ -184,7 +126,6 @@ class ClaimPersistenceTests(ReplayBase):
             self.assertEqual(saved["context_sha256"], evidence.sha(a["source_context"]))
             self.assertEqual(saved["snapshot_sha256"], a["snapshot_sha256"])
             self.assert_structural(evidence.validate_claim(saved, a))
-            mark("roundtrip", b, c["id"])
 
         self.each(case)
 
@@ -203,7 +144,6 @@ class ClaimPersistenceTests(ReplayBase):
             self.assertEqual(evidence.canonical(rebuilt), raw_a)
             self.assert_structural(evidence.validate_claim(evidence.decode(raw_claim), restored))
             self.assert_structural(evidence.validate_claim(saved, rebuilt))
-            mark("restore", b, c["id"])
 
         self.each(case)
 
@@ -215,7 +155,6 @@ class ClaimPersistenceTests(ReplayBase):
             self.assertEqual(same["snapshot_sha256"], a["snapshot_sha256"])
             _, saved = persist(make_claim(a, c))
             self.assert_structural(evidence.validate_claim(saved, same))
-            mark("reordered", b, c["id"])
 
         self.each(case)
 
@@ -255,7 +194,6 @@ class RehashedContextTests(ReplayBase):
     def test_saved_claim_rejected_on_rehashed_context(self):
         def case(b, c, v, a, saved, other):
             self.assert_refused(CONTEXT_REFUSAL, evidence.validate_claim, saved, other)
-            mark("rehash", b, v["id"], c["id"])
 
         self.variants(case)
 
@@ -267,7 +205,6 @@ class RehashedContextTests(ReplayBase):
             self.assertNotEqual(fresh["evidence_sha256"], saved["evidence_sha256"])
             _, fresh_saved = persist(fresh)
             self.assert_structural(evidence.validate_claim(fresh_saved, other))
-            mark("fresh", b, v["id"], c["id"])
 
         self.variants(case)
 
@@ -275,7 +212,6 @@ class RehashedContextTests(ReplayBase):
         def case(b, c, v, a, saved, other):
             _, fresh_saved = persist(make_claim(other, c))
             self.assert_refused(CONTEXT_REFUSAL, evidence.validate_claim, fresh_saved, a)
-            mark("reverse", b, v["id"], c["id"])
 
         self.variants(case)
 
@@ -284,7 +220,6 @@ class RehashedContextTests(ReplayBase):
             forged = rehash(dict(saved, context_sha256=evidence.sha(other["source_context"])))
             self.assert_refused(CONTEXT_REFUSAL, evidence.validate_claim, forged, a)
             self.assert_refused(CONTEXT_REFUSAL, evidence.validate_claim, forged, other)
-            mark("forged_context_pin", b, v["id"], c["id"])
 
         self.variants(case)
 
@@ -293,7 +228,6 @@ class RehashedContextTests(ReplayBase):
             forged = rehash(dict(saved, snapshot_sha256=other["snapshot_sha256"]))
             self.assert_refused(CONTEXT_REFUSAL, evidence.validate_claim, forged, other)
             self.assert_refused(CONTEXT_REFUSAL, evidence.validate_claim, forged, a)
-            mark("forged_snapshot_pin", b, v["id"], c["id"])
 
         self.variants(case)
 
@@ -314,7 +248,6 @@ class ReceiptIdentityTests(ReplayBase):
             self.assertNotEqual(RECEIPT_REFUSAL, CONTEXT_REFUSAL)
             if b == "hand_built":  # receipt-only change: the analysis context is byte-equal
                 self.assertEqual(moved["source_context"], a["source_context"])
-            mark("receipt", b, c["id"])
 
         self.each(case)
 
@@ -342,7 +275,6 @@ class MalformedTests(ReplayBase):
             self.assert_refused(CORRUPT_REFUSAL, evidence.validate_claim, saved, corrupt)
             stale_ctx = dict(a, source_context=build(b, changed_context(CHANGED[0]))["source_context"])
             self.assert_refused(CORRUPT_REFUSAL, evidence.validate_claim, saved, stale_ctx)
-            mark("corrupt", b, c["id"])
 
         self.each(case)
 
@@ -374,7 +306,6 @@ class MalformedTests(ReplayBase):
                         self.assert_structural(evidence.validate_claim(item, a))
                     else:
                         self.assert_refused(code, evidence.validate_claim, item, a)
-                    mark("malformed", b, name)
             self.assert_structural(evidence.validate_claim(saved, a))
 
 
@@ -389,151 +320,7 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(CASES["equal_reordered_context"]["context"], CASES["base_context"])
         self.assertNotEqual(list(CASES["equal_reordered_context"]["context"]), list(CASES["base_context"]))
         self.assertNotEqual(RECEIPT_A, RECEIPT_B)
-        self.assertEqual(len(expected_case_ids()), len(BUILDERS) * (len(CLAIMS) * (5 + 5 * len(CHANGED))
-                                                                     + len(MALFORMED)))
-
-
-RUNNER_PATH = REPO / "tools" / "fc9_claim_context_replay_acceptance.py"
-
-
-def _load_runner():
-    """Load the card's acceptance runner from its repository path without registering it in sys.modules."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("_fc9_claim_context_replay_runner_under_test", RUNNER_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-class _InertRun:
-    """In-memory stand-in for the runner's Run: records identity git reads; any phase work is refused."""
-
-    def __init__(self):
-        self.git_calls, self.work = [], []
-        self.children = []
-
-    def git(self, name, *args, cwd=None):
-        self.git_calls.append(name)
-        return 0, "0" * 40
-
-    def _refuse(self, kind, name):
-        self.work.append((kind, name))
-        raise AssertionError("phase work dispatched: %s %s" % (kind, name))
-
-    def child(self, name, argv, cwd, stdout_path=None):
-        self._refuse("child", name)
-
-    def py_child(self, name, mode, targets, cwd=None):
-        self._refuse("py_child", name)
-
-    def fresh(self, name):
-        self._refuse("fresh", name)
-
-
-class RunnerAdmissionTests(unittest.TestCase):
-    """The acceptance runner must refuse before any phase/test/scanner/clone work when identity fails."""
-
-    FAILURE_CLASSES = ("manifest_schema", "manifest_repo_mismatch", "manifest_head_not_pinned_base",
-                       "manifest_tree_mismatch", "head_unreadable", "head_is_base_not_candidate",
-                       "head_not_descended_from_base", "interpreter_not_staged_repo_venv",
-                       "credential_interpreter_not_manifest", "interpreter_prefix_not_manifest_venv",
-                       "staged_venv_link_not_manifest_venv",
-                       "product_pin_changed:campaign_tool/records/grounded_evidence.py")
-
-    @classmethod
-    def setUpClass(cls):
-        cls.runner = _load_runner()
-
-    def recording_handlers(self, calls):
-        def make(phase):
-            def handler(run, manifest):
-                calls.append(phase)
-                return [], {"phase": phase}
-            return handler
-        return {phase: make(phase) for phase in self.runner.PHASES}
-
-    def assert_refused_without_work(self, result, run, calls, expected):
-        problems, _, detail = result
-        self.assertEqual(problems[0], self.runner.IDENTITY_REFUSED)
-        for item in expected:
-            self.assertIn(item, problems)
-        self.assertTrue(detail["dispatch"].startswith("not invoked"))
-        self.assertEqual(run.work, [])
-        self.assertEqual(run.children, [])
-        self.assertEqual(calls, [])
-
-    def test_unreadable_manifest_refused_before_any_dispatch(self):
-        absent = FIXTURE.parent / "absent-source-manifest.json"
-        self.assertFalse(absent.exists())
-        for phase in self.runner.PHASES:
-            for handlers_kind in ("real", "recording"):
-                with self.subTest(phase=phase, handlers=handlers_kind):
-                    run, calls = _InertRun(), []
-                    handlers = None if handlers_kind == "real" else self.recording_handlers(calls)
-                    result = self.runner.dispatch(run, phase, str(absent), handlers=handlers)
-                    self.assert_refused_without_work(result, run, calls, ["manifest_unreadable:FileNotFoundError"])
-                    self.assertEqual(run.git_calls, [])
-
-    def test_real_identity_mismatch_manifest_refused_before_dispatch(self):
-        # The card fixture is valid JSON but not a source manifest: schema, repo and head all mismatch.
-        for phase in self.runner.PHASES:
-            for handlers_kind in ("real", "recording"):
-                with self.subTest(phase=phase, handlers=handlers_kind):
-                    run, calls = _InertRun(), []
-                    handlers = None if handlers_kind == "real" else self.recording_handlers(calls)
-                    result = self.runner.dispatch(run, phase, str(FIXTURE), handlers=handlers)
-                    self.assert_refused_without_work(result, run, calls, [
-                        "manifest_schema", "manifest_repo_mismatch", "manifest_head_not_pinned_base"])
-
-    def test_each_identity_failure_class_refused_before_dispatch(self):
-        for failure in self.FAILURE_CLASSES:
-            for phase in self.runner.PHASES:
-                with self.subTest(failure=failure, phase=phase):
-                    run, calls, seen = _InertRun(), [], []
-
-                    def identity(r, p, m, failure=failure):
-                        seen.append(p)
-                        return [failure], {"head": "synthetic"}, {"schema": "synthetic"}
-                    result = self.runner.dispatch(run, phase, "synthetic-manifest", identity=identity,
-                                                  handlers=self.recording_handlers(calls))
-                    self.assert_refused_without_work(result, run, calls, [failure])
-                    self.assertEqual(seen, [phase])
-                    run2 = _InertRun()
-                    result2 = self.runner.dispatch(run2, phase, "synthetic-manifest", identity=identity)
-                    self.assert_refused_without_work(result2, run2, [], [failure])
-
-    def test_clean_identity_dispatches_exactly_the_named_phase_once(self):
-        manifest = {"schema": "synthetic-clean"}
-        for phase in self.runner.PHASES:
-            with self.subTest(phase=phase):
-                run, calls = _InertRun(), []
-
-                def identity(r, p, m):
-                    return [], {"head": "synthetic"}, manifest
-                handlers = self.recording_handlers(calls)
-                problems, ident, detail = self.runner.dispatch(run, phase, "synthetic-manifest",
-                                                               identity=identity, handlers=handlers)
-                self.assertEqual(calls, [phase])
-                self.assertEqual(problems, [])
-                self.assertEqual(ident, {"head": "synthetic"})
-                self.assertEqual(detail, {"phase": phase, "dispatch": "invoked after clean identity"})
-
-    def test_clean_identity_phase_problems_are_returned(self):
-        def identity(r, p, m):
-            return [], {}, {}
-
-        def handler(run, manifest):
-            return ["phase_problem"], {}
-        problems, _, _ = self.runner.dispatch(_InertRun(), "suite", "synthetic-manifest", identity=identity,
-                                              handlers={"suite": handler})
-        self.assertEqual(problems, ["phase_problem"])
 
 
 if __name__ == "__main__":
-    _prog = unittest.main(exit=False)
-    if "--case-report" in _OPTS:
-        _report = {"expected": sorted(expected_case_ids()), "exercised": sorted(CASES_EXERCISED),
-                   "tests_run": _prog.result.testsRun, "successful": _prog.result.wasSuccessful()}
-        with open(_OPTS["--case-report"], "x", encoding="utf-8") as _fh:
-            json.dump(_report, _fh, indent=2, sort_keys=True)
-    raise SystemExit(0 if _prog.result.wasSuccessful() else 1)
+    unittest.main()

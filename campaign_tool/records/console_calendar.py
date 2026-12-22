@@ -79,16 +79,20 @@ def load(project, run_id, now=None, *, send_config=None, meetings_dir=None, sour
     except (OSError, ValueError, KeyError, TypeError):
         model["packets"] = co._unavailable("packets_unreadable")
     try:
-        register, settings = fc.read_register(project, run_id), fc.load_settings(project)
+        register = fc.read_register(project, run_id)
+        # A copy never holds the reminder settings: not known there, never the "all off" of a project without the file.
+        settings = None if getattr(source, "snapshot", False) else fc.load_settings(project)
         if register is None:
             model["followup"] = co._unavailable("register_missing")
         elif not isinstance(register.get("requests"), list) or not isinstance(register.get("as_of"), str) \
                 or not all(_row_ok(r) for r in register["requests"]):
             model["followup"] = co._unavailable("register_invalid")
-        elif settings["invalid"]:
+        elif settings and settings["invalid"]:
             model["followup"] = co._unavailable("settings_invalid")
         elif model["queue"]["state"] != "ok":
             model["followup"] = co._unavailable("queue_unavailable")
+        elif settings is None:
+            model["followup"] = {**co._unavailable("settings_not_known"), "register": register}
         else:
             model["followup"] = {"state": "ok", "register": register, "settings": settings}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -651,8 +655,11 @@ def no_due_words(count):
 
 
 def _banner(model, notes):
-    missing = _missing(model, notes)
+    unset = model.get("followup", {}).get("code") == "settings_not_known"
+    missing = [name for name in _missing(model, notes) if not (unset and name == PLAIN_SOURCES["followup"])]
     text = ["We could not load the %s, so some dates may be missing." % ", ".join(missing)] if missing else []
+    if unset:
+        text.append("The reminder settings are not known here, so planned reminders are not on this calendar.")
     text += ["%s, so %s not on this calendar." % (no_due_words(int(m.group(1))),
                                                   "it is" if m.group(1) == "1" else "they are")
              for n in notes if (m := re.match(r"no clock: (\d+) ", n))]

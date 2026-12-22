@@ -159,6 +159,7 @@ UNAVAILABLE = {
     "register_invalid": "The list of follow-up dates is damaged or in an old format.",
     "register_unreadable": "The list of follow-up dates could not be read.",
     "settings_invalid": "The follow-up settings are not valid, so reminders are off.",
+    "settings_not_known": "The reminder settings are not known here.",
     "queue_unavailable": "The list of drafts could not be read.",
     "queue_invalid": "The list of drafts is damaged or in an old format.",
     "queue_io": "The list of drafts could not be read.",

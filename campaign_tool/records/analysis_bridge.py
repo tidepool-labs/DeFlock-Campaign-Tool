@@ -528,12 +528,32 @@ def _whole(value):
     return int(value) if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,8}", value, re.ASCII) else None
 
 
-def _page_hold(ids, facts, sources):
+def _row_places(inputs, sources, shas):
+    """-> {sha256: locator words} for the cited row/line records, which have no page count. Only the exact input bytes the
+    earliest-received SOURCES row names are read; anything else is left out, so its count stays unknown."""
+    places = {}
+    for sha in shas:
+        first = _first(sources[sha])
+        if first.get("pages") != "":
+            continue
+        try:
+            data = (inputs / "records" / (sha + ".txt")).read_bytes()
+        except OSError:
+            continue
+        found = ae.row_places(data) if ae._sha(data) == first.get("text_sha256") else []
+        if found:
+            places[sha] = found
+    return places
+
+
+def _page_hold(ids, facts, sources, places=None):
     """-> EVIDENCE_PAGE_OUT_OF_RANGE / EVIDENCE_PAGE_COUNT_UNKNOWN when a cited fact page is not a page of its record, else None.
 
-    The count comes from the one earliest-received SOURCES row the packet's provenance uses. Page syntax first, then unknown counts, then bounds.
+    The count comes from the one earliest-received SOURCES row the packet's provenance uses, or, for a row/line record, from the
+    number of locators in that row's text (`places`). Page syntax first, then unknown counts, then bounds.
     """
-    pairs = [(_whole(facts[i]["page"]), _whole(_first(sources[facts[i]["source_sha256"]]).get("pages"))) for i in ids]
+    pairs = [(_whole(facts[i]["page"]), _whole(_first(sources[facts[i]["source_sha256"]]).get("pages"))
+              or len((places or {}).get(facts[i]["source_sha256"], ())) or None) for i in ids]
     if any(page is None for page, _ in pairs):
         return "EVIDENCE_PAGE_OUT_OF_RANGE"
     if any(count is None for _, count in pairs):
@@ -582,7 +602,8 @@ def _current_flags(root, slug, agency, shas):
     return current
 
 
-def _packet_one(row, found, facts, sources, ref, package, agency, slug, draft, gate=None, ambiguous=False, flags=None):
+def _packet_one(row, found, facts, sources, ref, package, agency, slug, draft, gate=None, ambiguous=False, flags=None,
+                places=None):
     """-> (packet entry, None) or (None, (code, ids[, private reason])); every join is frozen in the spec and nothing is invented.
 
     `gate(finding_id, found, ambiguous)` is the human finding review (DF2007-05); without one every finding is held FINDING_UNREVIEWED.
@@ -602,7 +623,9 @@ def _packet_one(row, found, facts, sources, ref, package, agency, slug, draft, g
             return None, ("EVIDENCE_DATE_UNAVAILABLE", ids)
         docs[sha] = {"sha256": sha, "date_received": first["received_at"][:10], "source_request": first["request_id"], "redaction_ids": [],
                      "use_restriction": False}
-        cites.append({"ref": "record %s page %s (%s)" % (sha[:12], facts[i]["page"], i), "verified": True})
+        rows, at = (places or {}).get(sha, []), _whole(facts[i]["page"])
+        where = rows[at - 1] if at and at <= len(rows) else "page %s" % facts[i]["page"]  # out of range is held below
+        cites.append({"ref": "record %s %s (%s)" % (sha[:12], where, i), "verified": True})
     rules = {r["rule_id"]: r for r in package["rules"]}
     rule_ids = [i for i in found["rule_ids"].split(";") if i]
     cited = [i for i in rule_ids if package["status"] == "reviewed" and rules.get(i, {}).get("review") == "verified"]
@@ -620,7 +643,7 @@ def _packet_one(row, found, facts, sources, ref, package, agency, slug, draft, g
         pp.clean(dict(packet, finding_state=pp.PUBLIC_STATE))  # the lint sees the state the packet gets only after the human review below
     except pp.PacketError as exc:
         return None, ("EVIDENCE_REFUSED " + exc.code, ids)
-    code = _page_hold(ids, facts, sources) or _flag_hold(ids, facts, flags)  # after every existing check (DF2007-04); then the finding review
+    code = _page_hold(ids, facts, sources, places) or _flag_hold(ids, facts, flags)  # after every existing check (DF2007-04); then the finding review
     if code:
         return None, (code, ids)
     held = gate(row["finding_id"], found, ambiguous) if gate else ("FINDING_UNREVIEWED", None)  # last: a human decision on the exact finding
@@ -658,6 +681,9 @@ def _evaluate(root, slug, config, gate=None):
         sources.setdefault(r["original_sha256"], []).append(r)
     ref, package, law_code = _law_package(root, agency)
     flags = _current_flags(root, slug, agency, set(sources)) if agency and sources else {}
+    cited = {facts[i]["source_sha256"] for row in ok for i in (findings.get(row["finding_id"]) or {}).get("fact_ids", "").split(";")
+             if i in facts}
+    places = _row_places(out / "inputs", sources, cited & set(sources))
     results = []
     for row in ok:
         found, entry, hold = findings.get(row["finding_id"]), None, None
@@ -666,13 +692,14 @@ def _evaluate(root, slug, config, gate=None):
         elif codes or law_code:
             hold = _hold(row, "EVIDENCE_" + codes[0] if codes else law_code, found["fact_ids"].split(";"))
         else:
-            entry, bad = _packet_one(row, found, facts, sources, ref, package, agency, slug, draft, gate, row["finding_id"] in dups, flags)
+            entry, bad = _packet_one(row, found, facts, sources, ref, package, agency, slug, draft, gate, row["finding_id"] in dups, flags,
+                                     places)
             hold = _hold(row, *bad) if bad else None
         results.append((row, found, entry, hold))
     paths = [run / "PUBLIC-OK.csv", run / "FINDINGS.csv", folder / "FACTS.csv", folder / "FACT-REVIEWS.csv", out / "inputs" / "SOURCES.csv"]
     inputs = dict(zip(("public_ok", "findings", "facts", "fact_reviews", "sources"), map(_file_sha, paths)))
     inputs["law_package"] = _file_sha(law.package_path(ref["id"])) if ref else "missing"
-    return {"agency": agency, "run": run, "ok": ok, "results": results, "dups": dups, "facts": facts, "inputs": inputs,
+    return {"agency": agency, "run": run, "ok": ok, "results": results, "dups": dups, "facts": facts, "inputs": inputs, "places": places,
             "packets": [e for _, _, e, _ in results if e], "held": [h for _, _, _, h in results if h]}
 
 

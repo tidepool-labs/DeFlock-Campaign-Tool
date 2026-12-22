@@ -15,7 +15,9 @@ confirms only clear matches and sends me any doubtful page").** Only the pages
 pinned in `ocr_review.MODEL_CHECK_SCOPES` by a reviewed change (scope
 `AGE-2698`: 15 pages of the two SLO County ENC20250333 permit PDFs; scope
 `AGE-2698-PASO`: the 73 Paso Robles PD 26-310 pages, G 12-10: "Yes: the same
-model check for the 73 Paso Robles pages too") may be model-checked; any other
+model check for the 73 Paso Robles pages too"; scope `AGE-893-SCANS`: 347
+scanned pages of five released documents, G 12-21: "SCANS YES", check only, no
+model correction) may be model-checked; any other
 OCR queue needs G's separate OK and its own pin.
 `python3 -m campaign_tool.records.ocr_model_check prepare` renders each waiting
 page (`pdftoppm`, 150 dpi) and writes its exported OCR text and `checks.json`

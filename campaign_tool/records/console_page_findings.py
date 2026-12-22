@@ -79,8 +79,10 @@ def _records(row):
         fact = fact if isinstance(fact, dict) else {}
         sha, page = fact.get("source_sha256"), fact.get("page")
         page = str(page) if isinstance(page, (str, int)) and not isinstance(page, bool) else ""
-        out.append("record %s, page %s" % (sha[:12] if isinstance(sha, str) and _HEX64.fullmatch(sha) else "unknown",
-                                           page if _PAGE.fullmatch(page) else "unknown"))
+        page = page if _PAGE.fullmatch(page) else "unknown"
+        where = fact.get("where")
+        out.append("record %s, %s" % (sha[:12] if isinstance(sha, str) and _HEX64.fullmatch(sha) else "unknown",
+                                      where if isinstance(where, str) and where else "page %s" % page))
     if len(facts) > MAX_FACTS:
         out.append("and %d more" % (len(facts) - MAX_FACTS))
     return out

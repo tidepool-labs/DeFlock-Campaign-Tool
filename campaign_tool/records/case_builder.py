@@ -113,17 +113,18 @@ def _contradiction_asks(route_row, agency, request_id, finding):
           and route_row.get("finding") == followup_findings.locator(finding), "case_finding_mismatch")
     facts = finding["facts"]
     _need(isinstance(facts, list) and facts and all(
-        isinstance(f, dict) and set(f) == {"fact_id", "source_sha256", "page", "quote"} and type(f["page"]) is int
-        and f["page"] > 0 and all(isinstance(f[k], str) and f[k].strip() for k in ("fact_id", "source_sha256", "quote"))
+        isinstance(f, dict) and set(f) - {"where"} == {"fact_id", "source_sha256", "page", "quote"} and type(f["page"]) is int
+        and f["page"] > 0 and all(isinstance(f[k], str) and f[k].strip() for k in set(f) - {"page"})
         for f in facts) and len({f["fact_id"] for f in facts}) == len(facts)
         and followup_findings.evidence_digest(facts) == finding["evidence_sha256"], "case_finding_evidence_invalid")
+    places = [f.get("where") or "page %s" % f["page"] for f in facts]  # a row/line record is cited by its row, not a page
     asks = [{"ask_id": "finding:%s:%s" % (finding["finding_id"], f["fact_id"]), "number": n, "rating": "missing",
              "text": "Please produce existing records explaining the discrepancy identified in finding %s concerning "
-                     "record %s, page %s, fact %s: %s." % (finding["finding_id"], f["source_sha256"], f["page"],
-                                                           f["fact_id"], f["quote"].strip().rstrip("."))}
+                     "record %s, %s, fact %s: %s." % (finding["finding_id"], f["source_sha256"], places[n - 1],
+                                                      f["fact_id"], f["quote"].strip().rstrip("."))}
             for n, f in enumerate(facts, 1)]
-    slots = {"n": "; ".join("record %s page %s (fact %s)" % (f["source_sha256"][:12], f["page"], f["fact_id"])
-                            for f in facts)}
+    slots = {"n": "; ".join("record %s %s (fact %s)" % (f["source_sha256"][:12], where, f["fact_id"])
+                            for f, where in zip(facts, places))}
     words = {w.lower() for f in facts for w in _SETTING.findall(f["quote"])}
     if len(words) == 1:
         slots["retention_or_sharing"] = words.pop()

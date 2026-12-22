@@ -4,7 +4,7 @@ Freezes the existing derived_claim limits: claim text is 1..8192 UTF-8 bytes
 (evidence_claim_bound) and supports is a list of 1..32 entries
 (evidence_support_bound). Accepted claims stay derived, NOT_ASSESSED and
 review_acceptance False. Ordinary discovery has no ambient effects: product
-imports happen inside setUp and script mode delegates guards to the card runner.
+imports happen inside setUp.
 """
 from copy import deepcopy
 import hashlib
@@ -228,13 +228,4 @@ class ClaimBoundsTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    # Derive imports from this file, never the caller's cwd or a module-path flag.
-    import argparse
-    import sys
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--temp-root", required=True, type=Path)
-    parser.add_argument("--report", required=True, type=Path)
-    args = parser.parse_args()
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    from tools.fc15_claim_bounds_acceptance import worker
-    raise SystemExit(worker("suite", args.temp_root, args.report))
+    unittest.main()
