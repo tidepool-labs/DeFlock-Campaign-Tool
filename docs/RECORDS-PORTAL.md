@@ -158,26 +158,12 @@ route, e.g. a retained legacy capture) verifies to the same SHA-256 gets only th
 portal occurrence and portal item; its row, copy and stage owners stay unchanged,
 and the portal preserver does not claim it.
 
-`pending_card_inputs()` exposes enrolled originals awaiting catalog. It does not
-claim to have generated catalog summaries or board cards. `preserve`, `extract`,
+`preserve`, `extract`,
 `catalog`, `detect`, `review`, `compare` and `privacy` all remain pending for a new
 original. `validate_and_promote()` refuses until a separate trusted portal stage
 adapter is configured. No existing completed stage is reopened or overwritten.
 Notice hashes are retained references; a mail occurrence ID is left null until a
 trusted source relationship is available. Agency and title remain unknown.
-
-## WP2 runner boundary
-
-`PortalRunnerBridge.run(apply=...)` delegates retrieval and canonical enrollment,
-then returns pending card inputs and explicit zero stage promotions. It conforms
-to the separation in WP2's runner contract: byte enrollment is distinct from
-`LedgerBackend.validate_and_promote(StageReceipt, run_identity)`. It does not
-impersonate a mail UID checkpoint or claim canonical stage acceptance.
-`canonical_integration_verified=false` and `pipeline_complete=false` remain until
-the owning runner integrates the trusted stage registry, run/runtime identity,
-leases and actual acceptance checks. Queue and runner locks must have a consistent
-acquisition order; the sidecar adapter is called while the queue writer lock is
-held. New originals and pending work can be resumed after interruption.
 
 ## Tests and remaining handoff
 

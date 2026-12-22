@@ -17,7 +17,6 @@ from unittest.mock import patch
 from campaign_tool.records.portal import Queue,fetch_queue
 from campaign_tool.records.portal.download import run_download
 from campaign_tool.records.portal.ledger_adapter import WP1LedgerAdapter
-from campaign_tool.records.portal.runner_bridge import PortalRunnerBridge
 from campaign_tool.records.portal.notice import inventory_notice
 from campaign_tool.records.portal.policy import PortalError
 from tests.test_records_portal import HOST,URL,SOURCE,PDF,NOW,approval,FakeTransport,response
@@ -152,10 +151,9 @@ class WP1PortalTests(unittest.TestCase):
         counts=self.store.counts(self.database)
         self.assertEqual(counts['stage_slots_observed'],7)
         self.assertTrue(all(x['pending']==1 and x['done']==0 for x in counts['stages'].values()))
-        cards=self.adapter.pending_card_inputs()
-        self.assertEqual(len(cards),1)
-        self.assertEqual(Path(cards[0]['storage_path']).read_bytes(),PDF)
-        self.assertEqual(cards[0]['status'],'pending')
+        with self.store.ledger(self.database,readonly=True) as con:
+            stored=self.store.effective_original(con,hashlib.sha256(PDF).hexdigest())
+        self.assertEqual(Path(stored['storage_path']).read_bytes(),PDF)
 
     def test_replay_does_not_duplicate(self):
         self.fetch();receipt,path=self.receipt()
@@ -271,14 +269,6 @@ class WP1PortalTests(unittest.TestCase):
         self.assertEqual(len(allocated),1)
         with self.assertRaises(OSError):os.fstat(allocated[0])
         self.assertEqual(list(self.adapter.cas.iterdir()),[])
-
-    def test_runner_bridge_returns_pending_input(self):
-        bridge=PortalRunnerBridge(queue=self.queue,ledger=self.adapter,approval_loader=approval,
-            egress=lambda u:True,transport=FakeTransport(response()))
-        outcome=bridge.run(apply=True)
-        self.assertEqual(outcome['stage_promotions'],0)
-        self.assertEqual(len(outcome['pending_card_inputs']),1)
-        self.assertFalse(outcome['pipeline_complete'])
 
     def declare(self,size,*,role='unresolved',scope='unresolved',storage=None):
         """A prior declaration of the fixture document's SHA-256, like a legacy import row (no stored copy)."""
