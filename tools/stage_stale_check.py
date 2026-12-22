@@ -22,9 +22,9 @@ STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 KIND_OF, TIE_ORDER = {"failed": "failing", "stuck": "stuck", "unknown": "skipped"}, ("failing", "stuck", "skipped")
 ACTIONS = {
     "stuck": "stage had input and produced nothing; check its input queue and run logs",
-    "failing": "stage failed in every considered run; see records status and tell the operator",
+    "failing": "stage failed in every considered run; see Health in the console and tell the operator",
     "skipped": "stage did not really run (skipped or stub backend); check the stage backend",
-    "no-recent-report": "no recent scheduled run report; check the run timer and records health",
+    "no-recent-report": "no recent scheduled run report; check the run timer and Health in the console",
     "latest-report-invalid": "newest run report fails validation; check the run report writer",
     "unparseable-report": "a run report file is not readable JSON; check the reports directory",
     "duplicate-run-id": "two different reports share one run id; both were excluded",

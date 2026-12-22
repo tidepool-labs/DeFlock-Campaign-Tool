@@ -307,7 +307,7 @@ class StaleCheckTest(unittest.TestCase):
             self.assertNotIn(str(self.tmp), line)
             self.assertTrue(line.startswith('stale | '), line)
         failing = next(line for line in lines if 'kind=failing' in line)
-        self.assertIn('records status', failing)
+        self.assertIn('Health in the console', failing)
         self.assertIn('operator', failing)
         banned = {'smtplib', 'imaplib', 'socket', 'ssl', 'http', 'urllib', 'requests', 'subprocess', 'sqlite3'}
         for node in ast.walk(ast.parse(SCRIPT.read_text())):
