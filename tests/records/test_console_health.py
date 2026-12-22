@@ -316,7 +316,7 @@ class HealthPage(Panel):
                       "to the team failed to send, and none has worked since. Checking email Could not be read. We "
                       "could not read when email was last checked.", shown)
         self.assertIn("Working or not set up · 3 New documents No new documents are waiting. Backups The last backup is "
-                      "whole and was checked. It ended on Nov 11 at 1:00 PM Pacific time (3 hours ago). Document analysis "
+                      "whole and was checked. The last result is from Nov 11 at 1:00 PM Pacific time (3 hours ago). Document analysis "
                       "Document analysis is not set up here. "
                       "Other checks Storage space Storage is not checked on this console. This console's data This "
                       "console shows live data.", shown)
@@ -434,13 +434,15 @@ class HealthPage(Panel):
     # if a row of the one-time import passes for a daily one, or if the page shows a path, a name or a whole digest.
     def test_backups_show_the_last_daily_run_and_its_age(self):
         ok, unread = self.row(), "Could not be read. We could not read how the last backup went."
-        ended = " It ended on Nov 11 at 1:00 PM Pacific time (3 hours ago)."
+        ended = " The last result is from Nov 11 at 1:00 PM Pacific time (3 hours ago)."
         never, gaps = "Stopped. No daily backup has been made yet.", self.row("BACKUP_GAPS", gaps=2)
         cases = (
             ("fresh", self.backup_log(gaps, ok), "ok", "backup_ok", "The last backup is whole and was checked." + ended),
             ("36 hours", self.backup_log(self.row(at="2026-11-10T12:00:00+00:00")), "ok", "backup_ok", "(36 hours ago)."),
             ("older", self.backup_log(self.row(at="2026-11-10T11:59:59+00:00")), "stop", "backup_stale",
-             "Stopped. The last backup is more than 36 hours old. It ended on Nov 10 at 3:59 AM Pacific time (36 hours ago)."),
+             "Stopped. The last backup is more than 36 hours old. The last result is from Nov 10 at 3:59 AM Pacific time (36 hours ago)."),
+            ("gaps, then no result for days", self.backup_log(self.row("BACKUP_GAPS", at="2026-11-10T11:59:59+00:00"), run="exit-code"), "stop",
+             "backup_stale", "Stopped. The last backup is more than 36 hours old. The last result is from Nov 10 at 3:59 AM"),
             ("gaps", self.backup_log(ok, gaps), "stop", "backup_gaps",
              "Stopped. The last backup has gaps: at least one file is missing or damaged." + ended),
             ("failed", self.backup_log(ok, self.row("BACKUP_FAILED:object_damaged:0123456789ab")), "stop", "backup_failed",
@@ -485,8 +487,8 @@ class HealthPage(Panel):
                 self.assertIn("Backup: %s (%s)" % (state, reason), section)
                 self.assertEqual("Digest: d1d1d1d1d1d1<" in section.replace("</p>", "<"), reason in ("backup_ok", "backup_stale", "backup_gaps"))
                 if name in ("gaps", "failed"):
-                    self.assertIn("Code: BACKUP_GAPS; Ended: 2026-11-11 13:00 PST; Files: 24430; Gaps: 2; New kinds of file: 3; "
-                                  "Folders left out on purpose: 10; " if name == "gaps" else "Code: BACKUP_FAILED:object_damaged:0123456789ab; Ended", section)
+                    self.assertIn("Last row: BACKUP_GAPS; Ended: 2026-11-11 13:00 PST; Files: 24430; Gaps: 2; New kinds of file: 3; "
+                                  "Folders left out on purpose: 10; " if name == "gaps" else "Last row: BACKUP_FAILED:object_damaged:0123456789ab; Ended", section)
                 self.assertEqual(banned_words(html), [])
                 for canary in ("canary", "d1" * 7, "backup-digests", str(self.tmp)):
                     self.assertNotIn(canary, html)
@@ -501,7 +503,7 @@ class HealthPage(Panel):
         going = ("unknown", "backup_open", "Could not be read. A backup has begun and has no result yet." + last)
         unsure = ("unknown", "backup_unconfirmed", "Could not be read. The last result is good, but we cannot tell whether a later backup "
                   "failed." + last)
-        own = ("stop", "backup_failed", "Stopped. The last backup failed. It ended on Nov 11 at 1:00 PM")
+        own = ("stop", "backup_failed", "Stopped. The last backup failed." + last)
         cases = (
             ("Docker did not start, or the log was locked", good, "exit-code", *lost),
             ("the time limit", good, "timeout", *lost),
@@ -524,7 +526,7 @@ class HealthPage(Panel):
                 self.assertIn("Backups " + words, shown)
                 self.assertNotIn("Everything is working", shown)
                 self.assertIn("What is wrong", shown)
-                self.assertIn("Backup: %s (%s)<br>%sCode: " % (state, reason, "Last row: " * (last in words)), html)
+                self.assertIn("Backup: %s (%s)<br>Last row: " % (state, reason), html)
                 self.assertEqual(banned_words(html), [])
 
     # Owner: the summary with other problems beside the backup (AGE-3184 #2304 review). Fails if a missing assessment hides

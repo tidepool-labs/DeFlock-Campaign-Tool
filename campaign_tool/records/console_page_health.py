@@ -460,8 +460,8 @@ def _backup(directory, now):
         code, at = row["code"], _time(row["at"])
         if not BACKUP_CODES.fullmatch(code) or at > now:
             raise ValueError
-        words = "%s Pacific time (%s)." % (_when(at).replace(", ", " at "), console_data_age._ago(now - at))
-        details = [f"Code: {code}", "Ended: " + _pacific(at)]
+        words = "The last result is from %s Pacific time (%s)." % (_when(at).replace(", ", " at "), console_data_age._ago(now - at))
+        details = [f"Last row: {code}", "Ended: " + _pacific(at)]
         details += [f"{label}: {row[key]}" for key, label in BACKUP_COUNTS if type(row.get(key)) is int]
         if type(left := row.get("skipped", {}).get("outside")) is int:
             details.append(f"Folders left out on purpose: {left}")
@@ -469,13 +469,10 @@ def _backup(directory, now):
             details.append("Digest: " + digest[:12])
     except (daily_backup.Unreadable, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
         return answer("stop", "backup_none") if str(error) == "missing" else answer("unknown", "backup_log_unreadable")
-    details = "; ".join(details)
-    bad = ("backup_failed" if code.startswith("BACKUP_FAILED") else "backup_gaps" if code == "BACKUP_GAPS"
-           else "backup_stale" if now - at > BACKUP_MAX_AGE else None)
+    bad = ("backup_stale" if now - at > BACKUP_MAX_AGE else "backup_failed" if code.startswith("BACKUP_FAILED")
+           else "backup_gaps" if code == "BACKUP_GAPS" else None)
     state, reason = ("stop", bad) if bad else BACKUP_RUNS.get(run, ("stop", "backup_run_failed"))
-    if bad or run == "success":
-        return answer(state, reason, "It ended on " + words, details)
-    return answer(state, reason, "The last result is from " + words, "Last row: " + details)  # it may be that of another run
+    return answer(state, reason, words, "; ".join(details))  # "last result", not "it": a later run may have left no row
 
 
 def _plain_space(system, places):
