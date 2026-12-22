@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 from campaign_tool.records import admin_panel, console_export, console_snapshot
+from tests.records.test_console_export import tree_state
 
 # An export copies the ledger, and SQLite waits for the disk: in memory it takes about half to two thirds of the time.
 MEMORY = "/dev/shm" if os.access("/dev/shm", os.W_OK) else None
@@ -50,7 +51,13 @@ def serve_export(project, run_id, **options):
     except BaseException:
         base.cleanup()
         raise
-    server.kept, close = Path(base.name), server.server_close  # kept: the exports and the journal
+
+    def kept():
+        """What a page could have written to: the exports, made anew first if the project has changed, and the journal."""
+        server.pinner.pin()
+        return tree_state(base.name)
+
+    server.kept, close = kept, server.server_close
     server.server_close = lambda: (close(), base.cleanup())
     return server
 

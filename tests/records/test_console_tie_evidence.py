@@ -14,7 +14,6 @@ from campaign_tool.records import approval_queue as aq, console_export, console_
 from campaign_tool.records.ledger import store
 from campaign_tool.records.outcomes import link_evidence
 from tests.records import test_message_link_choice_binding as _b
-from tests.records.test_console_export import tree_state
 from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import RUN2, RUN3
 
@@ -54,7 +53,7 @@ class Live(unittest.TestCase):
         expected = {r["decision_id"]: r for r in link_evidence.load(self.project)["messages"]}[ident]
         self.assertEqual((expected["verdict"], expected["sender_kind"]), ("SEVERAL", "agency_portal"))
         server, http = self.server()
-        before = tree_state(server.kept)
+        before = server.kept()
         for path in ("/review?id=" + ident, "/review?id=%s&choice=req-a" % ident):
             page = http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})[2]
             shown = section(page)
@@ -66,7 +65,7 @@ class Live(unittest.TestCase):
             self.assertEqual(shown.count("Caltrans, request"), len(expected["candidates"]))
             self.assertIn("Nothing changes until you choose a request and sign", shown)
             self.assertLess(page.index('id="tie-evidence"'), page.index("<h2>Approve</h2>"))
-        self.assertEqual(tree_state(server.kept), before)
+        self.assertEqual(server.kept(), before)
 
     def test_unreadable_evidence_says_unavailable_and_the_choice_still_works(self):
         ident = self.tie()

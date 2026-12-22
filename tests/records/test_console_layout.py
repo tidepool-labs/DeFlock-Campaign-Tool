@@ -5,7 +5,7 @@ from html.parser import HTMLParser
 from campaign_tool.records import console_layout as layout
 from campaign_tool.records.outcomes.reading import BANNER
 from tests.records.export_console import serve_export
-from tests.records.test_admin_panel import Base, Http, RUN, AS_OF, tree_state
+from tests.records.test_admin_panel import Base, Http, RUN, AS_OF
 
 # Pages already in the approved task shell (AGE-3184): grouped System menu, icon tabs. Each redesign adds its path.
 TASK_SHELL = ("/findings", "/board", "/findings/review", "/facts", "/ocr-review", "/runs", "/packets", "/drafts",
@@ -73,7 +73,7 @@ class LayoutTests(Base):
             thread.start()
             try:
                 client = Http(server.server_address[1])
-                before = tree_state(server.kept)
+                before = server.kept()
                 nav_urls = [u for _, u in layout.LINKS + layout.more_links()]
                 registered = set(nav_urls[len(layout.LINKS + layout.MORE):])
                 paths = dict.fromkeys(url.split('#')[0] for url in nav_urls)
@@ -114,7 +114,7 @@ class LayoutTests(Base):
                             self.assertTrue({'decide', 'more'} <= set(parsed.ids))
                         if path == '/calendar':
                             self.assertIn('/calendar.ics', parsed.links)
-                self.assertEqual(tree_state(server.kept), before)
+                self.assertEqual(server.kept(), before)
             finally:
                 server.shutdown()
                 thread.join(5)

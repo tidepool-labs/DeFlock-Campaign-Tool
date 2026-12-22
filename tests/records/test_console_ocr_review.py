@@ -274,12 +274,12 @@ class ListAndPage(OcrBase):
         thread.start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join()))
         self.server = server
-        before = tree_state(server.kept)
+        before = server.kept()
         page = self.get("/ocr-review")
         self.assertIn("<h2>Read-only copy</h2><p>2 pages waiting to be checked. Pages can be confirmed or rejected "
                       "only on the console that saves your decisions.</p>", page)
         self.assertNotIn("<form", self.get("/ocr-review?id=" + self.id_a))
-        self.assertEqual(tree_state(server.kept), before)
+        self.assertEqual(server.kept(), before)
 
     def cited_and_uncited(self):
         """(cited, uncited) page ids: the cited page sorts second in today's hash order, so a pass proves the new order."""

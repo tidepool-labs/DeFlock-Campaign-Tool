@@ -225,7 +225,7 @@ class HealthPage(Panel):
         for fragment in ("Mail poll: stop", "Notify: warn", "First seen: 2026-07-01 15:00 PDT",
                          "Last seen: 2026-11-04 14:30 PST", "6 entries not shown"):
             self.assertIn(fragment, alerts)
-        for fragment in ("alert-body-canary", "analysis_stale", str(self.tmp), "<form"):
+        for fragment in ("alert-body-canary", "analysis_stale", str(self.tmp), self.server.options["project"], "<form"):
             self.assertNotIn(fragment, html)
         self.assertIn("Disk checks are disabled", html)
         self.assertIn("Console export: run %s, exported 2026-11-11 15:00 PST (1 h ago)." % RUN, html)
@@ -540,7 +540,7 @@ class HealthPage(Panel):
                 self.assertNotRegex(section, r"(?i)no open backup alert|backup (passed|is ok)")
                 self.assertRegex(visible_text(html), r"What is wrong Backups Stopped since [^.]+\. " + re.escape(plain))
                 self.assertNotIn("No backup warning", html)
-                for canary in ("set-path-canary", "d1gest", "not-an-alert-canary", str(self.tmp), "<form"):
+                for canary in ("set-path-canary", "d1gest", "not-an-alert-canary", str(self.tmp), self.server.options["project"], "<form"):
                     self.assertNotIn(canary, html)
                 self.assertEqual(self.snapshot(directory), before)
 
