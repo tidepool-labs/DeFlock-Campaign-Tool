@@ -21,6 +21,18 @@ SHA = hashlib.sha256(b"fa1301 synthetic original").hexdigest()
 RECEIPT = hashlib.sha256(b"fa1301 synthetic receipt").hexdigest()
 
 
+def statements(sql):
+    current, out = "", []
+    for character in sql:
+        current += character
+        if character == ";" and sqlite3.complete_statement(current):
+            out.append(current.strip())
+            current = ""
+    if current.strip():
+        raise ValueError("incomplete synthetic SQL")
+    return out
+
+
 def reference_objects():
     """Independent in-memory view of the unchanged v001 definitions."""
     con = sqlite3.connect(":memory:")
@@ -64,6 +76,32 @@ def initialized_ledger(directory):
         con.commit()
     finally:
         con.close()
+    return path
+
+
+def premise_ledger(directory, omit=None):
+    """Ledger built from the actual v001 SQL with at most one named statement omitted."""
+    private_dir(directory)
+    kept = statements(v001.SQL)
+    if omit is not None:
+        prefix = "CREATE TRIGGER " + omit + " "
+        dropped = [item for item in kept if item.startswith(prefix)]
+        if len(dropped) != 1:
+            raise ValueError("premise omission is not exactly one statement")
+        kept = [item for item in kept if not item.startswith(prefix)]
+    path = directory / "ledger.sqlite"
+    con = sqlite3.connect(path)
+    try:
+        con.executescript("\n".join(kept))
+        con.execute("INSERT INTO schema_migrations VALUES(?,?)", (v001.VERSION, store.SCHEMA_HASH))
+        con.execute("INSERT INTO ledger_meta VALUES('acceptance','candidate_unreconciled')")
+        con.execute("PRAGMA user_version=1")
+        con.execute("INSERT INTO originals VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (SHA, 1, "text/plain", None, "original", "in_scope", None, "declared", None, "{}"))
+        con.commit()
+    finally:
+        con.close()
+    path.chmod(0o600)
     return path
 
 
@@ -306,6 +344,25 @@ class Behavior(Fixture):
         path = self.copy()
         tamper(path, "PRAGMA user_version=2;")
         self.assert_refused(path, message="unsupported ledger schema")
+
+
+class GateControl(Fixture):
+    """A ledger made from the v001 statements themselves, not by store.initialize: without one guard, and whole."""
+
+    def test_missing_originals_update_guard_refuses_before_yield(self):
+        path = premise_ledger(self.fresh(), omit="immutable_originals_update")
+        self.assert_markers_valid(path)
+        self.assertNotIn("immutable_originals_update", {row[1] for row in snapshot(path)["schema"]})
+        self.assert_refused(path)
+
+    def test_valid_guard_control_rejects_update(self):
+        path = premise_ledger(self.fresh())
+        self.assert_markers_valid(path)
+        with store.ledger(path) as con:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "^immutable evidence$"):
+                con.execute("UPDATE originals SET bytes=2")
+            con.rollback()
+            self.assertEqual(con.execute("SELECT bytes FROM originals").fetchone()[0], 1)
 
 
 if __name__ == "__main__":
