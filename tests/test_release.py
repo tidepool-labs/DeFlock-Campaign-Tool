@@ -251,6 +251,8 @@ class World:
 
 
 class Case(unittest.TestCase):
+    FLUSH = True
+
     def setUp(self):
         self.said = []
         self.world()
@@ -327,6 +329,8 @@ class Case(unittest.TestCase):
                         return w.run(argv, **kw)
                     release.subprocess.run = run
                     release.os.replace = lambda a, b: step(Path(b).name, lambda: real_replace(a, b))
+                    if not self.FLUSH:
+                        release.os.fsync = lambda fd: None
                     release.E = w.e
                     release.TOOL = w.e / ('source-' + (tool or w.serving())) / 'deploy/records-runtime/release.py'
                     release.time.sleep = lambda seconds, sleep=time.sleep: sleep(min(seconds, 0.02))
@@ -660,6 +664,7 @@ class Kept(Case):
 class Kills(Case):
     """kill -9 before every durable step; then nothing new, a journal line, an export or only a start mark; then `undo`."""
     EVENTS = (None, 'journal', 'export', 'start mark')
+    FLUSH = False                                           # what a killed process wrote stays without it: a third of the time
 
     def series(self, prepare, args, **state):
         good, bad = 0, []
