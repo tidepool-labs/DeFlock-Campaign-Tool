@@ -299,9 +299,13 @@ class ScopeQuarantineTests(unittest.TestCase):
 
     MESSAGE = 'acct/INBOX/7/ab12/message.eml'
     ATTACHMENT = 'acct/INBOX/7/ab12/cd34-lease.pdf'
-    RECEIPT = {'complete': True, 'schema': 'mail-wire-receipt-v2', 'original_eml': {'path': MESSAGE},
-               'attachments': [{'part': '2', 'path': ATTACHMENT}],
-               'native_items': [{'manifest_path': 'n/native-1', 'streams': [{'path': 'n/stream-1'}]}]}
+    FILE = {'format': None, 'bytes': 1, 'sha256': sha(b'1')}
+    MAIL = {**FILE, 'format': 'eml', 'path': MESSAGE}
+    PART = {**FILE, 'part': '2', 'path': ATTACHMENT}
+    NATIVE = {'part': '3', 'source_original_sha256': sha(b'1'), 'manifest_path': 'n/native-1', 'streams': [{'path': 'n/stream-1'}]}
+    OLDEST = {'complete': True, 'account_id': 'acct', 'folder': 'INBOX', 'uidvalidity': 7, 'uid': 1, 'bytes': 1,
+              'original_eml': MAIL, 'attachments': [PART]}
+    RECEIPT = {**OLDEST, 'schema': 'mail-wire-receipt-v2', 'native_items': [NATIVE]}
 
     def run_saves(self, content, meanwhile=lambda: None):
         """What a records run does under its lock: make a missing ledger, keep the receipt, commit the mail row."""
@@ -348,6 +352,15 @@ class ScopeQuarantineTests(unittest.TestCase):
                     self.assertIn('path_held_by_ledger: 1 of 2 named paths belong to saved mail (argument 2)',
                                   self.refused(path, named))
 
+    def test_the_older_kinds_of_receipt_are_read_too(self):
+        path = self.add('personal.txt', b'synthetic personal note')
+        self.intake()
+        for n, more in enumerate(({}, {'schema': 'rfc822-wire-receipt-v1', 'attachments': [{**self.PART, 'kind': 'mime'}]})):
+            message = 'acct/INBOX/7/old-%d/message.eml' % n
+            self.run_saves({**self.OLDEST, **more, 'original_eml': {**self.MAIL, 'path': message}})
+            self.assertIn('path_held_by_ledger', self.refused('/mail-export/' + message))
+        self.assertEqual(self.quarantine(path)['quarantined_hashes'], 1)
+
     def test_other_paths_still_quarantine_beside_a_ledger(self):
         path, _ = self.saved_mail()
         # Same file name in another folder, and a folder name that only ends in the same letters.
@@ -364,6 +377,8 @@ class ScopeQuarantineTests(unittest.TestCase):
 
     def test_unreadable_or_busy_ledger_refuses(self):
         path, receipt = self.saved_mail()
+        (self.base / 'run.lock').unlink()  # where no run has made it yet, a refusal must not make it either
+        self.assertIn('path_held_by_ledger', self.refused(self.MESSAGE))
         with closing(sqlite3.connect(self.base / 'ledger.sqlite')) as writer:
             writer.execute("UPDATE occurrences SET source_ref='{\"changed\": 1}'")
             writer.commit()
@@ -383,7 +398,7 @@ class ScopeQuarantineTests(unittest.TestCase):
             message = 'acct/INBOX/7/new-%d/message.eml' % ledger
             if ledger:
                 self.run_saves(self.RECEIPT)
-            yield ledger, '/mail-export/' + message, {**self.RECEIPT, 'original_eml': {'path': message}}
+            yield ledger, '/mail-export/' + message, {**self.RECEIPT, 'original_eml': {**self.MAIL, 'path': message}}
 
     def test_command_refuses_while_a_run_is_saving_the_mail(self):
         for ledger, named, content in self.each_ledger():
@@ -403,6 +418,17 @@ class ScopeQuarantineTests(unittest.TestCase):
                 scope_quarantine.quarantine(str(self.out), [named])
                 self.assertEqual(str(runs.pop()), 'root_locked')
 
+    def test_mail_saved_between_the_first_look_and_the_lock_refuses(self):
+        self.add('personal.txt', b'synthetic personal note')
+        self.intake()
+
+        def late(root):
+            self.run_saves(self.RECEIPT)
+            return root_lock(root)
+        with mock.patch.object(scope_quarantine, 'root_lock', late), \
+                self.assertRaisesRegex(scope_quarantine.Refused, 'path_held_by_ledger'):
+            scope_quarantine.quarantine(str(self.out), ['/mail-export/' + self.MESSAGE])
+
     def test_changed_or_incomplete_receipt_refuses(self):
         _, receipt = self.saved_mail()
         good, named = receipt.read_bytes(), '/mail-export/' + self.MESSAGE
@@ -411,10 +437,12 @@ class ScopeQuarantineTests(unittest.TestCase):
                 receipt.write_bytes(changed)
                 self.assertIn('ledger_mail_unreadable', self.refused(named))
         receipt.write_bytes(good)
-        # Stored under its own digest, so only the file name it lacks can stop the command.
-        for part in ({'original_eml': {}}, {'original_eml': {'path': ''}}, {'attachments': None},
-                     {'attachments': [{'part': '2'}]}, {'native_items': None}, {'native_items': [{'streams': []}]},
-                     {'native_items': [{'manifest_path': 'n/native-1', 'streams': [{}]}]}):
+        # Stored under its own digest, so only what it lacks can stop the command. None takes a part out.
+        for part in ({'complete': False}, {'schema': None}, {'schema': 'mail-wire-receipt-v3'}, {'uid': None},
+                     {'original_eml': {**self.MAIL, 'path': None}}, {'original_eml': {**self.MAIL, 'path': ''}},
+                     {'attachments': None}, {'attachments': [{**self.PART, 'path': None}]}, {'native_items': None},
+                     *({'native_items': [{**self.NATIVE, **wrong}]}
+                       for wrong in ({'manifest_path': None}, {'streams': None}, {'streams': {}}, {'streams': [{}]}))):
             with self.subTest(part=part):
                 broken = self.run_saves({k: v for k, v in {**self.RECEIPT, **part}.items() if v is not None})
                 self.assertIn('ledger_mail_unreadable', self.refused('/mail-export/acct/INBOX/7/lost/message.eml'))

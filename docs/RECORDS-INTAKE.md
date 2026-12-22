@@ -95,8 +95,10 @@ Agency mail that the ledger has already saved cannot be taken out yet: naming it
 message or an attachment refuses with exit 2 (`path_held_by_ledger`, with the
 argument position, never the path) and changes nothing. Mail rows of the old
 import name no receipt: their paths are not compared, and a note on stderr
-counts them. The command takes the lock of a records run, `run.lock` beside the
-intake folder, and refuses at once while a run holds it.
+counts them. A saved receipt that is changed, incomplete or of an unknown kind
+refuses every name (`ledger_mail_unreadable`). The command takes the lock of a
+records run, `run.lock` beside the intake folder, and refuses at once while a run
+holds it. A refusal leaves no new file, not even that lock.
 
 ## Tests and baseline truth
 
