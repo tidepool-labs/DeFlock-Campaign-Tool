@@ -2,7 +2,8 @@
 
 `records backup-daily` copies a whole records project beside its working writers and proves the copy. It stops nothing,
 waits for no lock and only reads the project. The unit `records-backup-check` runs it every day at 06:10, and the System health
-page shows the last run and its age. A host gets that with the steps under "Backup check" in
+page shows the last run and its age. A run that Docker did not start or that systemd ended leaves no row in the log; Health learns
+of it from systemd, and where it cannot ask, it does not call a good row good. A host gets that with the steps under "Backup check" in
 [the runtime README](../deploy/records-runtime/README.md): import the newest old set, read `outside.txt`, take the first set by hand,
 then the timer. The go-live proof still reads the attended sets of [RECORDS-BACKUP-OPERATIONS.md](RECORDS-BACKUP-OPERATIONS.md).
 

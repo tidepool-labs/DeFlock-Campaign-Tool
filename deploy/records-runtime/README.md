@@ -800,7 +800,8 @@ runs, the next 06:10 would otherwise copy the whole legacy tree.
    `journalctl --user -u records-backup-check.service -n 3`. Expect `BACKUP_OK` and, under `skipped`, the number of folders left out.
    For `BACKUP_GAPS` the paths are in the private list of the set.
 6. Then the timer: `systemctl --user enable --now records-backup-check.timer`. System health shows the last run and its age, and is red
-   when it failed, has gaps or is older than 36 hours.
+   when it failed, has gaps or is older than 36 hours. A run that failed before or outside the Python job (Docker did not start, the
+   time limit, a kill) leaves no row; Health learns of it from `systemctl --user show`, so the console must run as the user of this unit.
 
 ## Hosted console units (DFCON17-15, opt-in)
 
