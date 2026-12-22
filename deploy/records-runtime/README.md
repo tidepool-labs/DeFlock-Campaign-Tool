@@ -791,7 +791,8 @@ With `BACKUP_DIR` these values are required, and one that is missing or does not
 runs, the next 06:10 would otherwise copy the whole legacy tree.
 
 1. Both folders, `BACKUP_HOST_DIR` and `BACKUP_HOST_DIR-alerts`, exist, belong to `CONTAINER_USER` and are closed to others (0700). One
-   exception: the console's user must be able to read the log in the second one (codes and counts only), for example through an ACL.
+   exception: the user of these units reads the log in the second one (codes and counts only) and sets the time of the file `began`
+   there, for example through an ACL that lets that user write in this folder.
    A console does not start without that folder, and says "Could not be read" when it cannot open the log.
 2. Import the newest old set (`docs/RECORDS-DAILY-BACKUP.md`, "In a container of the engine image"). Expect `BACKUP_IMPORTED`.
 3. Read `outside.txt` in the second folder: every folder named there stays out of every set. Take out a name that holds records.
@@ -804,7 +805,9 @@ runs, the next 06:10 would otherwise copy the whole legacy tree.
    For `BACKUP_GAPS` the paths are in the private list of the set.
 6. Then the timer: `systemctl --user enable --now records-backup-check.timer`. System health shows the last run and its age, and is red
    when it failed, has gaps or is older than 36 hours. A run that failed before or outside the Python job (Docker did not start, the
-   time limit, a kill) leaves no row; Health learns of it from `systemctl --user show`, so the console must run as the user of this unit.
+   time limit, a kill) leaves no row. So the unit first sets the time of `began`: while that is later than the last row, Health says
+   that a backup has no result yet, and after an hour that it failed. The console must run as the user of this unit; where it could
+   not set that time itself, or the file is missing, it does not call a good row good.
 
 ## Hosted console units (DFCON17-15, opt-in)
 

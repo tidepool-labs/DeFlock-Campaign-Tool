@@ -7,8 +7,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import console_automation as automation, console_data_age, console_jobs as jobs, console_layout, console_runs_model
-from . import daily_backup, pipeline_health as health
+from . import console_data_age, console_layout, console_runs_model, daily_backup, pipeline_health as health
 from .outcomes.reading import esc
 
 PATHS = ("/health",)
@@ -274,6 +273,7 @@ SAYS = {
     "backup_none": "No daily backup has been made yet.",
     "backup_failed": "The last backup failed.",
     "backup_no_result": "The last backup failed and left no result.",
+    "backup_open": "A backup has begun and has no result yet.",
     "backup_unconfirmed": "The last result is good, but we cannot tell whether a later backup failed.",
     "backup_gaps": "The last backup has gaps: at least one file is missing or damaged.",
     "backup_stale": "The last backup is more than 36 hours old.",
@@ -299,8 +299,7 @@ SAYS.update({
 # says everything is fine without a fresh, whole backup, also when this console was not told where to look.
 OFF = health.NOT_CONFIGURED
 BACKUP_MAX_AGE = timedelta(hours=36)
-NEVER = datetime.fromtimestamp(0, timezone.utc)
-SETTLE = timedelta(minutes=1)  # the most between a run's row and its end, or between its timer and its start
+BACKUP_LIMIT = timedelta(hours=1)  # no run lives that long: its unit ends it after 45 minutes
 BACKUP_CODES = re.compile(r"BACKUP_(?:OK|GAPS|FAILED(?::\w{1,64}){1,2})", re.ASCII)
 BACKUP_COUNTS = (("files", "Files"), ("gaps", "Gaps"), ("new_kinds", "New kinds of file"))
 UNREAD = dict(check="system_checks", state="unknown", reason_code="checks_unreadable")
@@ -437,44 +436,20 @@ def _with(check, extra):
     return "%s %s" % (_says(check), words)
 
 
-def _backup_runs(runner):
-    """(a run is going, when the last one started, when the last one that ended did, when the timer last fired), or None when
-    systemd cannot tell. A restart of the machine leaves NEVER for all but the timer."""
-    # The timer first, so that a run that starts between the two questions is seen as going.
-    timer = jobs._show(runner, "records-backup-check.timer", ("LoadState", "LastTriggerUSec"))
-    service = jobs._show(runner, "records-backup-check.service", (
-        "LoadState", "ActiveState", "InactiveExitTimestamp", "InactiveEnterTimestamp"))
-    if not service or not timer or service["LoadState"] != "loaded":
-        return None
-    times = [NEVER if jobs._stamp(text) == "never" else automation._systemd_time(text) for text in (
-        service.get("InactiveExitTimestamp"), service.get("InactiveEnterTimestamp"), timer.get("LastTriggerUSec", ""))]
-    return None if None in times else (service.get("ActiveState") not in ("inactive", "failed"), *times)
-
-
-def _left_no_row(runs, at):
-    """Did a run fail after the last row, ``at``, without one of its own (Docker did not start, systemd ended it)? None: not
-    known. A run's own row is later than its start, whatever systemd says of its end. While the next one is going, only the end
-    of the one before is left to compare. The timer alone proves that a run was due, not how it went."""
-    if runs is None:
-        return None
-    going, started, ended, due = runs
-    if (ended - SETTLE if going else started) > at:
-        return True
-    return None if due > at and not (going and due > started - SETTLE) else False
-
-
-def _backup(directory, now, runner):
+def _backup(directory, now):
     """(check, its age in words, details) from the last daily row in the log of `records backup-daily`. The age is counted
-    here, so a job that never ran is a problem too. Only a fresh BACKUP_OK is good, and only when systemd knows of no later run
-    without a row. Rows of the one-time import are passed over. A line that is no row hides how a later run went, so an older
-    row is never shown in its place."""
+    here, so a job that never ran is a problem too. Only a fresh BACKUP_OK is good, and only when no run began after it: one that
+    Docker did not start or that systemd ended has no row. Rows of the one-time import are passed over. A line that is no row
+    hides how a later run went, so an older row is never shown in its place."""
     def answer(state, reason, words=None, details=""):
         return dict(check="backup", state=state, reason_code=reason), words, details
 
     if directory is None:
         return answer("unknown", "backup_alerts_not_configured")
-    runs, log = _backup_runs(runner), io.BytesIO()  # systemd first: a run that has ended by now has its row in the log
+    mark, log = os.path.join(directory, daily_backup.BEGAN), io.BytesIO()
     try:
+        # The unit runs as this user. Where this user could not set the time either, a later run may have left no trace: None.
+        began = datetime.fromtimestamp(os.path.getmtime(mark), timezone.utc) if os.access(mark, os.W_OK) else None
         daily_backup.digest(os.path.join(directory, daily_backup.DIGESTS), log)
         for line in reversed(log.getvalue().splitlines()):
             row = json.loads(line)
@@ -492,13 +467,14 @@ def _backup(directory, now, runner):
             details.append(f"Folders left out on purpose: {left}")
         if re.fullmatch("[0-9a-f]{64}", digest := row.get("manifest_sha256", "")):
             details.append("Digest: " + digest[:12])
-    except (daily_backup.Unreadable, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+    except (daily_backup.Unreadable, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
         return answer("stop", "backup_none") if str(error) == "missing" else answer("unknown", "backup_log_unreadable")
-    lost, details = _left_no_row(runs, at), "; ".join(details)
+    later, details = began and began > at, "; ".join(details)
+    lost = later and now - began > BACKUP_LIMIT
     reason = ("backup_no_result" if lost else "backup_failed" if code.startswith("BACKUP_FAILED")
               else "backup_gaps" if code == "BACKUP_GAPS" else "backup_stale" if now - at > BACKUP_MAX_AGE
-              else "backup_unconfirmed" if lost is None else "backup_ok")
-    if reason in ("backup_no_result", "backup_unconfirmed"):  # the row is not known to be that of the last run
+              else "backup_unconfirmed" if later is None else "backup_open" if later else "backup_ok")
+    if reason in ("backup_no_result", "backup_unconfirmed", "backup_open"):  # the row is not known to be that of the last run
         return answer("stop" if lost else "unknown", reason, "The last result is from " + words, "Last row: " + details)
     return answer("ok" if reason == "backup_ok" else "stop", reason, "It ended on " + words, details)
 
@@ -560,7 +536,7 @@ def serve(handler):
     places = dict(PLACES, records_root="This console's copy") if pin else PLACES
     report, fault = assessment(options, pin, handler.server.analysis_root, now)
     checks = report.get("checks", [])
-    backup, ended, details = _backup(handler.server.backup_alerts_dir, now, jobs.runner_of(handler))
+    backup, ended, details = _backup(handler.server.backup_alerts_dir, now)
     rolled = list(checks or [UNREAD]) + [backup]
     others = (("Backups", ended),
               ("Storage space", _plain_space(system, ((places["runtime"], runtime), (places["records_root"], root)))),

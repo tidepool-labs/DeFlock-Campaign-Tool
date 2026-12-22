@@ -6,23 +6,15 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
 from campaign_tool.records import admin_panel, pipeline_health as ph
 from tests.records.test_console_copy import banned_words, visible_text
-from tests.records.test_console_jobs import fake, service, timer
 from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import Panel
 from tests.records.test_pipeline_health import NOW, report_for
-
-
-def backup_unit(begun="", ended="", due="", **state):
-    """systemctl's answers about the backup unit; the times are of Nov 11, 2026, Pacific, and "" is never since the machine started."""
-    begun, ended, due = ("Wed 2026-11-11 %s PST" % at if at else "" for at in (begun, ended, due))
-    return fake({"records-backup-check.service": service(InactiveExitTimestamp=begun, InactiveEnterTimestamp=ended, **state),
-                 "records-backup-check.timer": timer(LastTriggerUSec=due)})
 
 
 class HealthPage(Panel):
@@ -33,7 +25,7 @@ class HealthPage(Panel):
         self.alerts.mkdir(parents=True)
         self.report_path = str(self.target / "run-report.json")
 
-    def start_health(self, *, export=False, system=False, backups="", systemd=backup_unit()):
+    def start_health(self, *, export=False, system=False, backups=""):
         if backups == "":  # a fresh, whole backup, so that a test about something else meets no other problem
             backups = self.backup_log(self.row())
         server = admin_panel.build_server(project=None if export else str(self.live),
@@ -41,7 +33,6 @@ class HealthPage(Panel):
                                           run_id="auto" if export else "run_1", actor="operator", system=system,
                                           as_of="2026-11-12", run_report_path=self.report_path, backup_alerts_dir=backups)
         self.server = server
-        server.jobs_hooks = {"runner": systemd}
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join()))
@@ -430,8 +421,12 @@ class HealthPage(Panel):
                     sqlite_snapshots=3, skipped={"outside": 10, "lock": 2})
         return json.dumps({**(full if code in ("BACKUP_OK", "BACKUP_GAPS", "BACKUP_IMPORTED") else {}), "code": code, "at": at, **more})
 
-    def backup_log(self, *lines, end="\n"):
+    def backup_log(self, *lines, end="\n", began="2026-11-10T11:00:00+00:00"):
+        """The folder with the log; ``began``: when the unit last began a run (by default before every row here), None for never."""
         path = Path(tempfile.mkdtemp(prefix="backup-alerts-", dir=self.tmp))
+        if began:
+            (path / "began").touch()
+            os.utime(path / "began", (datetime.fromisoformat(began).timestamp(),) * 2)
         if lines:
             (path / "backup-digests.jsonl").write_text("\n".join(lines) + end)
         return str(path)
@@ -497,63 +492,45 @@ class HealthPage(Panel):
                 for canary in ("canary", "d1" * 7, "backup-digests", str(self.tmp)):
                     self.assertNotIn(canary, html)
 
-    # Owner: a backup that failed outside its own job, so without a row in the log (review of #2673). Fails if the good row
-    # before it still counts, if a run with a row of its own is told twice, or if "not known" looks good.
+    # Owner: a backup that failed outside its own job, so without a row in the log (reviews of #2673). Fails if the good row
+    # before it still counts, if a run with a row of its own is told twice, or if "not known" looks good. The time of ``began`` is
+    # on the disk, so a restart of the machine changes no case.
     def test_a_backup_that_left_no_row_is_not_hidden_by_the_good_one_before(self):
         good, by_hand = self.row(), self.row(at="2026-11-11T22:40:00+00:00")  # 1:00 PM and 2:40 PM; the page's clock is 4:00 PM
-        failed = dict(begun="14:10:00", ended="14:10:01", due="14:10:00", ActiveState="failed", Result="exit-code")
-        lost = ("stop", "backup_no_result", "Stopped. The last backup failed and left no result. The last result is from Nov 11 at "
-                                            "1:00 PM Pacific time (3 hours ago).")
+        last = "The last result is from Nov 11 at 1:00 PM Pacific time (3 hours ago)."
+        lost = ("stop", "backup_no_result", "Stopped. The last backup failed and left no result. " + last)
+        going = ("unknown", "backup_open", "Could not be read. A backup has begun and has no result yet. " + last)
         unsure = ("unknown", "backup_unconfirmed", "Could not be read. The last result is good, but we cannot tell whether a later "
-                  "backup failed. The last result is from Nov 11 at 1:00 PM Pacific time (3 hours ago).")
+                  "backup failed. " + last)
         whole = "The last backup is whole and was checked. It ended on Nov 11 at "
         cases = (
-            ("Docker did not start", [good], backup_unit(**failed, ExecMainStatus="125"), *lost),
-            ("ended at the time limit", [good], backup_unit(**{**failed, "ended": "14:55:00", "Result": "timeout"}), *lost),
-            ("killed", [good], backup_unit(**{**failed, "Result": "signal", "ExecMainStatus": "9"}), *lost),
-            ("failed by hand, after the timer's good one", [good], backup_unit(**{**failed, "due": "12:50:00"}), *lost),
-            ("failed after one with gaps", [self.row("BACKUP_GAPS", gaps=2)], backup_unit(**failed), *lost),
-            ("the next one runs", [good], backup_unit("15:30:00", "14:10:01", "14:10:00", ActiveState="activating"), *lost),
-            ("the machine started again", [good], backup_unit(due="14:10:00"), *unsure),
-            ("the same, and the next one runs", [good], backup_unit("15:30:00", due="14:10:00", ActiveState="activating"), *unsure),
-            ("by hand after it", [good, by_hand], backup_unit("14:30:00", "14:40:02", "14:10:00"), "ok", "backup_ok", whole + "2:40 PM"),
-            ("whole, then its container hung until the time limit", [good, by_hand], backup_unit(
-                "14:30:00", "15:15:00", "14:30:00", ActiveState="failed", Result="timeout"), "ok", "backup_ok", whole + "2:40 PM"),
-            ("by hand without the unit", [good, by_hand], backup_unit(**failed), "ok", "backup_ok", whole + "2:40 PM"),
-            ("a row of its own", [good, self.row("BACKUP_FAILED:disk_low", at="2026-11-11T22:10:01+00:00")], backup_unit(**failed),
+            ("began more than an hour ago", [good], "22:59:59", *lost),
+            ("the same after one with gaps", [self.row("BACKUP_GAPS", gaps=2)], "22:59:59", *lost),
+            ("goes on, or failed within the hour", [good], "23:00:00", *going),
+            ("a quick retry after a failed one", [self.row(at="2026-11-11T23:58:00+00:00")], "23:58:40", "unknown", "backup_open",
+             "Could not be read. A backup has begun and has no result yet. The last result is from Nov 11 at 3:58 PM"),
+            ("goes on after a failed one", [self.row("BACKUP_FAILED:disk_low")], "23:30:00", "stop", "backup_failed",
+             "Stopped. The last backup failed. It ended on Nov 11 at 1:00 PM"),
+            ("a row of its own", [good, by_hand], "22:30:00", "ok", "backup_ok", whole + "2:40 PM"),
+            ("a failed row of its own", [good, self.row("BACKUP_FAILED:disk_low", at="2026-11-11T22:10:01+00:00")], "22:10:00",
              "stop", "backup_failed", "Stopped. The last backup failed. It ended on Nov 11 at 2:10 PM"),
-            ("today's runs", [good], backup_unit("15:30:00", "13:00:02", "15:30:00", ActiveState="activating"), "ok", "backup_ok", whole + "1:00 PM"),
-            ("the machine was off at the hour", [good], backup_unit(due="12:50:00"), "ok", "backup_ok", whole + "1:00 PM"),
-            ("systemd does not answer", [good], mock.Mock(side_effect=OSError), *unsure),
-            ("--no-system", [good], None, *unsure),
-            ("no unit here", [good], fake({"records-backup-check.service": dict(  # as systemctl answers for a unit it does not know
-                LoadState="not-found", ActiveState="inactive", InactiveExitTimestamp="", InactiveEnterTimestamp="")}), *unsure),
-            ("a time nobody can read", [good], fake({"records-backup-check.service": service(InactiveExitTimestamp="?", InactiveEnterTimestamp=""),
-                                                     "records-backup-check.timer": timer(LastTriggerUSec="")}), *unsure),
-            ("no answer, but the log is enough", [self.row("BACKUP_FAILED:disk_low")], None, "stop", "backup_failed",
+            ("never by the unit", [good], None, *unsure),
+            ("a time this user could not set", [good], "20:50:00", *unsure),
+            ("never by the unit, but the log is enough", [self.row("BACKUP_FAILED:disk_low")], None, "stop", "backup_failed",
              "Stopped. The last backup failed. It ended on Nov 11 at 1:00 PM"))
         fine = [dict(check="notify", state="ok", reason_code="notify_ok", since=None)]
-        for name, rows, systemd, state, reason, words in cases:
+        real_access = os.access
+        for name, rows, began, state, reason, words in cases:
             with self.subTest(name), mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=fine)), \
-                    mock.patch.object(subprocess, "run", side_effect=AssertionError("no systemctl")):
-                self.start_health(backups=self.backup_log(*rows), systemd=systemd)
+                    mock.patch.object(os, "access", side_effect=lambda path, mode: (
+                        real_access(path, mode) and not (name == "a time this user could not set" and mode == os.W_OK))):
+                self.start_health(backups=self.backup_log(*rows, began=began and "2026-11-11T%s+00:00" % began))
                 html = self.get("/health")
                 shown = visible_text(html).split("Technical details")[0]
                 self.assertIn("Backups " + words, shown)
                 self.assertEqual(("Everything is working" in shown, "What is wrong" in shown), (state == "ok", state != "ok"))
-                self.assertIn("Backup: %s (%s)<br>%sCode: " % (state, reason, "Last row: " * (words in (lost[2], unsure[2]))), html)
+                self.assertIn("Backup: %s (%s)<br>%sCode: " % (state, reason, "Last row: " * ("The last result is from" in words)), html)
                 self.assertEqual(banned_words(html), [])
-
-    # Owner: the moment a run ends. Fails if the log is read before systemd is asked: a good run would read as a lost one.
-    def test_a_backup_that_ends_while_the_page_opens_is_not_a_lost_one(self):
-        folder, ended = self.backup_log(self.row()), backup_unit("15:30:00", "15:40:02", "15:30:00")
-
-        def systemd(args):
-            Path(folder, "backup-digests.jsonl").write_text(self.row(at="2026-11-11T23:40:00+00:00") + "\n")
-            return ended(args)
-
-        self.start_health(backups=folder, systemd=systemd)
-        self.assertIn("Backup: ok (backup_ok)", self.get("/health"))
 
     # Owner: the summary with other problems beside the backup (AGE-3184 #2304 review). Fails if a missing assessment hides
     # the backup, or if the box leaves one of two problems out.

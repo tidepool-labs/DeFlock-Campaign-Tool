@@ -88,12 +88,6 @@ def system_runner(args):
     return done.returncode, done.stdout
 
 
-def runner_of(handler):
-    """How this console asks systemd: a test's stand-in, systemctl, or with --no-system not at all."""
-    return getattr(handler.server, "jobs_hooks", {}).get("runner") or (
-        system_runner if handler.server.options.get("system", True) else _disabled)
-
-
 def _show(runner, unit, props):
     """Parsed property dict, or None when systemctl is unavailable or its output is not usable."""
     try:
@@ -355,6 +349,7 @@ def serve(handler):
         return False
     hooks = getattr(handler.server, "jobs_hooks", {})
     options = handler.server.options
+    runner = hooks.get("runner") or (system_runner if options.get("system", True) else _disabled)
     github = github_runs(hooks.get("environ"), hooks.get("github_fetch", default_fetch))
-    handler._send(200, render(discover(extra=options.get("timers", ())), runner_of(handler), github, options.get("run_report_path")))
+    handler._send(200, render(discover(extra=options.get("timers", ())), runner, github, options.get("run_report_path")))
     return True

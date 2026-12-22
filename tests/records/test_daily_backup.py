@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -718,7 +719,8 @@ class DailyBackup(unittest.TestCase):
             "DECISIONS_DIR": str(decisions), "BACKUP_HOST_DIR": str(self.into), "MIN_FREE_BYTES": "67108864", "BACKUP_ROOTS": "/srv/r1:/c/r1"})
         unit = (self.base / "units/records-backup-check.service").read_text().replace("\\\n", " ")
         line = next(line for line in unit.splitlines() if line.startswith("ExecStart=")).removeprefix("ExecStart=")
-        self.assertNotRegex(line.replace("$$", ""), "[$%]")  # systemd would put something else in their place
+        first = next(line for line in unit.splitlines() if line.startswith("ExecStartPre=")).removeprefix("ExecStartPre=-")
+        self.assertNotRegex(first + line.replace("$$", ""), "[$%]")  # systemd would put something else in their place
 
         def state():
             return {str(p): (i.st_mode, i.st_size, i.st_mtime_ns, i.st_ctime_ns, p.is_file() and sha(p.read_bytes()))
@@ -727,10 +729,13 @@ class DailyBackup(unittest.TestCase):
         def run(harm=""):
             (self.base / "harm").write_text(harm)
             before = state()
+            subprocess.run(shlex.split(first), check=True, timeout=120)
             done = subprocess.run([word.replace("$$", "$") for word in shlex.split(line)], cwd="/", capture_output=True, text=True, timeout=120)
             self.assertEqual(state(), before)
             row = json.loads(done.stdout)
             self.assertEqual(done.returncode, int(row["code"] != "BACKUP_OK"))
+            ends = [datetime.fromisoformat(row["at"]).timestamp() for row in self.rows()]  # Health: a run has its row after its start
+            self.assertTrue((ends[-2:-1] or [0])[0] < (self.log.parent / daily.BEGAN).stat().st_mtime < ends[-1])
             self.body = json.loads((self.into / "sets" / row["set"]).read_bytes())
             self.assertIn(str(self.original.relative_to(self.project)), self.body["files"])
             return row["code"], {Path(key).name: code for key, code in self.body["gaps"].items()}
