@@ -43,8 +43,8 @@ class EvidenceScopeTests(base.CanonicalCatalogTests):
         self.assertEqual(sorted(p.name for p in self.output.iterdir()), exports)
 
     def test_source_vocabulary_is_pinned(self):
-        self.assertEqual(module.EXCLUDED_SCOPES, frozenset({"excluded", "out_of_scope"}))
-        self.assertEqual(module.EXCLUDED_ROLE, "excluded_unrelated_personal")
+        self.assertEqual(store.EXCLUDED_SCOPES, frozenset({"excluded", "out_of_scope"}))
+        self.assertEqual(store.EXCLUDED_ROLE, "excluded_unrelated_personal")
 
     def test_typed_join_rejects_excluded_evidence_source(self):
         for scope, role in EXCLUDED_KINDS:
