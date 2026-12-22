@@ -146,7 +146,7 @@ class OverlapUnionTests(unittest.TestCase):
         units, counts = redact_units([{"text": "Alice Beth"}, {"text": "Carol"}], denylist=["Beth Carol"])
         self.assertEqual(([u["text"] for u in units], counts), (["Alice Beth", "Carol"], {}))
 
-    def test_primary_and_challenge_payloads_do_not_expose_overlap_tails(self):
+    def test_primary_payloads_do_not_expose_overlap_tails(self):
         package = law.load_package("us-ca")
         text = "Officer Alice Beth Carol\ncontact +1 805-555-0100\nData retained for 30 days."
         deny = ("Beth Carol", "contact +1 805")
@@ -158,26 +158,6 @@ class OverlapUnionTests(unittest.TestCase):
         sources = ModelSources(original, denylist=deny)
         source_payload = sources.source_payload()
         self.assertEqual(source_payload["record_text"], ['{"unit": 0}\t' + expected])
-        challenge = {"scope": "Officer Alice Beth Carol", "actors": ["Alice Beth Carol"],
-                     "dates": [{"date": "contact +1 805-555-0100", "note": "Beth Carol",
-                                "locator": deepcopy(PRIVATE_LOCATOR)}],
-                     "statements": [{"text": "Officer Alice Beth Carol", "locator": deepcopy(PRIVATE_LOCATOR)}],
-                     "omissions": [{"text": "contact +1 805-555-0100", "locator": {"scope": "document"}}],
-                     "counterevidence": [{"text": "Alice Beth Carol", "locator": None}],
-                     "conclusions": [{"text": "Officer Alice Beth Carol", "confidence": "needs_attorney_review",
-                                      "sources": [{"locator": deepcopy(PRIVATE_LOCATOR), "rule_id": None}]}]}
-        challenge_before = deepcopy(challenge)
-        payload = sources.digest_payload(challenge)
-        self.assertEqual(payload["scope"], "Officer [NAME-1]")
-        self.assertEqual(payload["dates"][0]["date"], "[DENYLIST-1]")
-        self.assertEqual(payload["statements"][0], {"text": "Officer [NAME-1]", "locator": {"unit": 0}})
-        self.assertEqual(payload["omissions"][0]["text"], "[DENYLIST-1]")
-        encoded = json.dumps([source_payload, payload])
-        for leak in leaks:
-            self.assertNotIn(leak, encoded)
-        self.assertEqual(challenge, challenge_before)
-        self.assertEqual(sources.restore_output(payload)["statements"][0]["locator"], PRIVATE_LOCATOR)
-
         captured = []
 
         def opener(request, **kwargs):

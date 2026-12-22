@@ -58,15 +58,6 @@ def check(root=None):
     return report
 
 
-def require(root=None):
-    report = check(root)
-    if not report["supported"]:
-        # Stable reason codes only; do not print private paths or OS error text.
-        print(json.dumps({"status": "failed", "exit_code": 2, **report}, sort_keys=True))
-        return False
-    return True
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", help="planned records root; probe nearest existing parent without creating the root")

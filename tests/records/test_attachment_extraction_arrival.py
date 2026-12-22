@@ -2,7 +2,7 @@
 
 Synthetic fixtures only (nothing here is a copy of a real record). The 25-page scan uses the real
 local Tesseract/pdftoppm through the existing per-page OCR route and is skipped where they are not
-installed, like ``test_run_pdf_ocr``.
+installed.
 """
 import hashlib
 import json

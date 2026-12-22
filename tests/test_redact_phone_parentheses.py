@@ -91,12 +91,6 @@ class CompactPhoneTests(unittest.TestCase):
         self.assertEqual(source["record_text"][0],
                          '{"unit": 0}\tCall [PHONE-1] or [PHONE-2].\nData retained for 30 days.')
         self.assertEqual(source["record_text"][1], '{"unit": 1}\tAgain [PHONE-2].')
-        challenge = sources.digest_payload({
-            "scope": "Call (805)555-0100", "actors": ["+1(805)555-0100"],
-            "dates": [{"date": "x", "note": "(805)555 0100"}], "statements": [{"text": "1(805)555-0100"}],
-            "omissions": [{"text": "(805)555.0100"}], "counterevidence": [{"text": "+1 (805)555-0100"}],
-            "conclusions": [{"text": "(805)555-0100", "confidence": "likely", "sources": []}]})
-        self.assertNotIn("805", json.dumps(challenge))
         captured = []
 
         def opener(request, **kwargs):

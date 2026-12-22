@@ -1,6 +1,6 @@
 # Records runtime
 
-The portable `campaign_tool` starter and the full `records run` extraction engine
+The portable `campaign_tool` starter and the full records engine
 have different requirements. Full intake is supported on **Linux with Python
 3.11 or newer**, on a filesystem supporting descriptor-relative no-follow opens,
 directory fsync and atomic `renameat2(RENAME_NOREPLACE)` publication. macOS and
@@ -13,7 +13,6 @@ On an isolated Linux host, from a checkout pinned to the desired commit:
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-records-parsers.txt
 .venv/bin/python -B -m campaign_tool.records doctor --root /private-work/records
-.venv/bin/python -B -m campaign_tool.records run --root /private-work/records --inbox /private-work/inbox
 ```
 
 Use an existing private work filesystem outside the software checkout. The doctor
@@ -23,10 +22,7 @@ inspect credentials, contact a service or send data. It tests initial publicatio
 refusal to replace a published directory, preservation of the original contents,
 and cleanup. A symlink ancestor or unsupported filesystem fails with a stable
 reason code. If the missing root will later be a new mount, rerun doctor after
-mounting it. Every manual and unattended `records run` also probes before creating
-its root, ledger or intake outputs. Library callers constructing `Pipeline` directly
-must call `runtime.require(root)` themselves; this is not a cross-platform library
-compatibility layer.
+mounting it.
 
 Exit 0 means the supported platform and tested filesystem primitives passed;
 exit 2 means unsupported or unavailable. Parser package versions are reported
@@ -37,11 +33,39 @@ Tesseract and Poppler; their existing extraction doctor checks those executables
 
 The `Records run slice` CI uses disposable Ubuntu 24.04 hosts, Python 3.11/3.12/3.13,
 pinned parser packages and synthetic fixtures. It runs the real filesystem probes
-and the end-to-end intake/publication/OCR suite with **zero skips**. This is the
+and the publication, context and extraction suites with **zero skips**. This is the
 supported validation path when developing on macOS. CI does not read a live
 campaign or reuse development/production services. The runner container is a
 separate scheduler runtime; building it alone is not validation of full records
 intake.
+
+## Host preflight
+
+```sh
+python3 tools/records_host_check.py --target RUNTIME_DIR --wrapper RUNTIME_DIR/run-records.sh [--json-out NEWFILE]
+```
+
+Read-only and stdlib only. One row per requirement, in this order, each `pass`,
+`fail` or `unknown` with the measured value, the requirement and the attended
+remedy: `os-kernel` (Linux, kernel 5.11+), `user-namespaces`, `cgroup-v2`,
+`container-runtime` (Docker 20.10+), `rootless-ok` (daemon reports rootless),
+`image-pin` (a local image equal to the wrapper's `EXPECTED_IMAGE`, the run's own
+pin; no pull, no registry call), `parsers` (`requirements-records-parsers.txt`),
+`ocr-engine` (tesseract 5.3), `disk-headroom` (free bytes on `--target` against the
+wrapper's `MIN_FREE_BYTES`, else 2 GiB), `tmp-space`, `locale-utf8`. Blocking rows are
+`os-kernel` to `image-pin` and `disk-headroom`: `host ready` (exit 0) needs each `pass`;
+otherwise `not ready — <first blocking fail>` or `not ready — unverified:
+<row>` (exit 1). `unknown` means not measured and is never a pass. On a non-Linux
+host (macOS) `os-kernel` fails and `user-namespaces`, `cgroup-v2`, `rootless-ok` are
+`unknown`, not `fail`: the answer is that this machine cannot be the records host.
+Version probes are fixed argv with a timeout and byte cap; empty, failed or
+oversized output is `unknown`. `--json-out` writes a `records-host-check-v1` file
+(0600, new, outside the checkout) or prints `NEWFILE: not written` and exits 1.
+
+It cannot establish: that a rootless container actually starts (no container is
+started), seccomp/mount UID access, egress restrictions, or any acceptance.
+It installs, pulls, starts, restarts, loads and changes nothing; every remedy is
+an attended operator step, and where the pipeline runs is G's decision.
 
 ## Unmatched agency mail
 
@@ -105,7 +129,7 @@ Check the last inbox time alongside the count and investigate stale or missing c
 | `run_report_missing` | unknown | No run report yet. |
 | `repeated_failures` | stop | The last 3 run reports all ended `fail`. `latest_run_failed` (warn): only the latest did. |
 | `notify_failed` | warn | A `notify-failed-*` alert is newer than the last successful report. |
-| `schedule_missed`, `schedule_failed`, `schedule_stalled`, `schedule_gaps`, `schedule_held` | stop | The slot health from `records health`; `schedule_degraded` is warn, `schedule_never` unknown. |
+| `schedule_missed`, `schedule_failed`, `schedule_stalled`, `schedule_gaps`, `schedule_held` | stop | The slot health from the calendar; `schedule_degraded` is warn, `schedule_never` unknown. |
 | `lane_off` | ok | `--analysis-root` has no `.analysis/LANE-ON`: the analysis lane is switched off, so nothing is expected of it. `analysis_ticking` (ok): on and recent. |
 | `analysis_stale` | stop | LANE-ON exists but `.analysis/cycle.log` (appended by `run-analysis.sh` every cycle it holds the lock; LANE-ON's own time until the first cycle) is older than `--analysis-max-minutes` (60): check `records-analysis.timer`, a lock held by a dead process, docker. |
 | `analysis_error` | warn | In `.analysis/analysis-ledger.jsonl` (read whole), the newest entry of some agency tick, packet, received run or run x agency pair failed (`ERROR ...` other than `ERROR LOCKED`, `EXPORT_INVALID`, `EXPORT_CONFLICT`) or left its sync pending (any sync outcome but `SYNCED`, `UNCHANGED`, `NO_AGENCIES`, `ANALYSIS_READY_MISSING`, for example `PROFILE_MISSING`); it clears when that pair syncs: read `cycle.log`, `records analysis-sync --pending`. |

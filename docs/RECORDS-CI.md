@@ -22,11 +22,10 @@ python3 -B tools/ci_affected.py --self-test
 | records-queue.yml runner step | mail_delta, runner, export_proof, runner_wp1_overlay, runner_reliability |
 | records-extraction.yml | extraction_routes, extraction_ledger, extraction_validation, ocr_closed_cas, workbook_policy, extraction_inherited_budget, reconciliation_crash_composition |
 | records-queue.yml detectors step | detectors, detector_persistence |
-| records-imap.yml | imap_intake, imap_config_sources, imap_failure_codes |
+| records-imap.yml | imap_config_sources, imap_failure_codes |
 | records-native-msg.yml | mail_wire_intake, native_completion, rfc822_consumer; native dependency contract remains required |
-| records-controller-kernel-faults.yml | controller_kernel_faults; actual flock/subprocess environment retained |
 | records-queue.yml portal step | eight portal modules listed in SOURCE_OWNERS, including six top-level test_records_portal modules |
-| records-run.yml | sixteen runtime/publish/context/OCR modules listed in OWNERS; separate actual retirement_boundary launcher is not discovery |
+| records-run.yml | the runtime, publish, context and extraction modules listed in OWNERS |
 | campaign-install.yml | test_campaign_install_resources, test_campaign_wheel_harness, test_cli, test_discovery, test_kit, test_law; public-resource parity and example build reproducibility |
 | offline.yml | Node tests/*.test.mjs only; no Python discovery or duplicate example build |
 

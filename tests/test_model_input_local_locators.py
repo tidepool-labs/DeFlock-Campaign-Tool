@@ -8,7 +8,7 @@ from unittest import mock
 
 from campaign_tool.digest import model_input
 from campaign_tool.digest.build import restore_locators
-from campaign_tool.digest.model import ModelError, build_user_message
+from campaign_tool.digest.model import ModelError, narrative
 from campaign_tool.digest.model_input import ModelInputError, ModelSources
 
 FIXED = "model input or locator references failed validation"
@@ -71,7 +71,7 @@ class LocalLocatorRecursionTests(unittest.TestCase):
     def test_wrappers_translate_to_existing_model_errors(self):
         units = [unit(deep_locator())]
         with self.assertRaises(ModelError) as ctx:
-            build_user_message(units, [], [])
+            narrative(None, units, [], [])  # refused before a model is asked
         self.assertEqual(str(ctx.exception), FIXED)
         self.assertNotIn(SENTINEL, formatted(ctx.exception))
         with self.assertRaises(ModelError) as ctx:

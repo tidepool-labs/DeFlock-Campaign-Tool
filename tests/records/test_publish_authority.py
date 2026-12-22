@@ -62,14 +62,14 @@ class PublicationFixture(unittest.TestCase):
 
 
 class AuthorityRegressionTests(PublicationFixture):
-    def test_reopen_cannot_interleave_after_authority_check(self):
+    def test_no_authority_change_can_interleave_after_the_check(self):
         self.approve()
         original = publish._privacy_current
         attempts = []
         def interleave(con, root, proposal):
             result = original(con, root, proposal)
             try:
-                # Deterministic authority-clear interleave uses reopen's root-lock contract.
+                # Every writer of approvals takes the root lock first.
                 with root_lock(root.path), store.ledger(root.ledger) as other:
                     other.execute("UPDATE proposals SET owner_approval='none',approved_content_sha256=NULL WHERE id=?", (proposal["id"],))
                     other.commit()
@@ -82,6 +82,39 @@ class AuthorityRegressionTests(PublicationFixture):
         self.assertEqual(set(attempts), {"root_locked"})
         with store.ledger(self.root.ledger) as con:
             self.assertEqual(con.execute("SELECT owner_approval FROM proposals").fetchone()[0], "approved")
+
+    def review_hold(self, value):
+        with store.ledger(self.root.ledger) as con:
+            con.execute("INSERT INTO ledger_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (publish.KEY, value))
+            con.commit()
+
+    def refused_by_review_hold(self, reason):
+        for action in (self.approve, self.stage, self.rollback):
+            with self.subTest(action=action.__name__), self.assertRaisesRegex(publish.PublishError, "^" + reason + "$"):
+                action()
+
+    def test_pending_review_hold_blocks_every_authority_change_without_touching_staged_bytes(self):
+        self.approve()
+        self.stage()
+        before = self.current_bytes()
+        self.review_hold(publish.PENDING)
+        self.refused_by_review_hold("review_authority_retirement_pending")
+        self.assertEqual(self.current_bytes(), before)
+        self.review_hold(publish.COMPLETE)
+        self.assertTrue(self.rollback()["withdrawn"])
+
+    def test_malformed_review_hold_is_refused_and_stays_as_it_is(self):
+        self.approve()
+        self.stage()
+        before = self.current_bytes()
+        reordered = '{"state": "pending", "schema": "' + publish.KEY + '"}'
+        for value in ("invalid", publish.PENDING.replace("pending", "Pending"), reordered):
+            self.review_hold(value)
+            self.refused_by_review_hold("review_authority_retirement_state_invalid")
+            with store.ledger(self.root.ledger, readonly=True) as con:
+                self.assertEqual(con.execute("SELECT value FROM ledger_meta WHERE key=?", (publish.KEY,)).fetchone()[0], value)
+        self.assertEqual(self.current_bytes(), before)
 
     def test_rollback_refuses_modified_historical_bytes_before_output_change(self):
         first, _ = self.two_releases()
@@ -172,8 +205,7 @@ class AuthorityRegressionTests(PublicationFixture):
         self.approve()
         self.stage()
         with root_lock(self.root.path):
-            for operation in (self.approve, self.stage, self.rollback,
-                              lambda: publish.reopen(self.root.path, self.proposal, reason="synthetic")):
+            for operation in (self.approve, self.stage, self.rollback):
                 with self.subTest(operation=operation), self.assertRaisesRegex(RunError, "root_locked"):
                     operation()
 

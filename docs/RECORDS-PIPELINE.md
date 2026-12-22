@@ -26,7 +26,7 @@ are newly authored regressions, not recovered historical tests. They caught a
 python3 -B -m unittest discover -v
 python3 -B tools/check_public_tree.py
 python3 -m campaign_tool.records --help
-# New county: records project for an existing campaign (private tree, campaign.json, .campaign-root, empty ledger and queue, disabled follow-up starters: followup-settings.json, agency-retention.csv header, README-only agency-asks/ and followup-coverage/)
+# New county: records project for an existing campaign (private tree, campaign.json, .campaign-root, empty records root and queue, disabled follow-up starters: followup-settings.json, agency-retention.csv header, README-only agency-asks/ and followup-coverage/)
 python3 -m campaign_tool.records project-init --project "$PROJECT" --campaign-root "$CAMPAIGN" [--campaign-id ID]
 ```
 
@@ -74,8 +74,8 @@ is different from the full records gate; do not convert approvals implicitly.
 | M0b | Port intake v3.2, its repair/quarantine helpers and tests; replace host paths, agency regexes and exclusions with private config; retain bounded subprocess parsing. |
 | M1 | Import the existing ledger and accepted snapshot without discarding later receipts; one catalog card per exact hash, prior-review provenance, private board and reconciled counts. |
 | M2 | Owner-approved local OCR tools; page-level OCR/fidelity receipts and explicit blocked pages. **Status: not started.** |
-| M3 | Deterministic, versioned detectors with exact locators, synthetic cases and private policy overlays. Hits are not findings. **Status: partly done.** `campaign_tool/digest/detectors.py` (`DETECTOR_VERSION`) runs rule-bound regex detectors over redacted units with page/line/cell locators, tested on the synthetic county policy; hits feed digests whose conclusions are `needs_attorney_review` without a model. Private policy overlays and the catalog-side detector ledger are not built. |
-| M4 | Three independently checked, privacy-scanned factual drafts awaiting owner and tier approval; no publication. **Status: not started.** Digests exist per original (see [CONTRACTS.md](CONTRACTS.md#privacy-tiers)); no draft, no independent check and no publication path has been produced from them. |
+| M3 | Deterministic, versioned detectors with exact locators, synthetic cases and private policy overlays. Hits are not findings. **Status: partly done.** `campaign_tool/digest/detectors.py` (`DETECTOR_VERSION`) runs rule-bound regex detectors over redacted units with page/line/cell locators, tested on the synthetic county policy. Private policy overlays and the catalog-side detector ledger are not built. |
+| M4 | Three independently checked, privacy-scanned factual drafts awaiting owner and tier approval; no publication. **Status: not started.** No command makes digests now (see [CONTRACTS.md](CONTRACTS.md#privacy-tiers)); no draft, no independent check and no publication path has been produced from them. |
 | M5 | One lock-protected job absorbs the exporter; exact existing-to-proposed schedule diff and owner approval before activation. **Status: not started for the pilot.** The outbox ([OUTBOX.md](OUTBOX.md)) journals sends. The pilot's existing exporter, its unit and checkpoint state have not been inventoried, no schedule diff exists and nothing has been activated. |
 
 The intended schedule is Mon..Fri 07:00 and 15:00 America/Los_Angeles by default (configurable per deployment), not every

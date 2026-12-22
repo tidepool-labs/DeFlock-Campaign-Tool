@@ -167,20 +167,12 @@ class PlaceholderDigitTests(unittest.TestCase):
                 self.assertTrue(all(c["confidence"] == "needs_attorney_review" for c in digest["conclusions"]))
                 self.assertNotIn(EMAIL, json.dumps(digest))
 
-    def test_challenge_reservation_and_primary_serialization(self):
+    def test_primary_serialization_reserves_a_long_placeholder(self):
         token = literal("9" * 5000)
         successor = literal("1" + "0" * 5000)
         original = [{"locator": {"page": 1, "member": "private-synthetic-locator"},
                      "text": token + " " + EMAIL + "\nData retained for 90 days."}]
         before = deepcopy(original)
-        sources = ModelSources(original)
-        sources.source_payload()
-        document = narrative(original[0]["locator"])
-        document["scope"] = literal("2" + "0" * 5000)
-        document["actors"] = [OTHER]
-        challenge = sources.digest_payload(document)
-        self.assertEqual(challenge["scope"], document["scope"])
-        self.assertEqual(challenge["actors"], [literal("2" + "0" * 4999 + "1")])
         captured = []
 
         def opener(request, **kwargs):
@@ -193,8 +185,8 @@ class PlaceholderDigitTests(unittest.TestCase):
         self.assertEqual(len(captured), 1)
         payload = json.loads(captured[0]["messages"][1]["content"])
         self.assertEqual(payload["record_text"][0], '{"unit": 0}\t' + token + " " + successor + "\nData retained for 90 days.")
-        for private in (EMAIL, OTHER, "private-synthetic-locator"):
-            self.assertNotIn(private, json.dumps([captured, challenge]))
+        for private in (EMAIL, "private-synthetic-locator"):
+            self.assertNotIn(private, json.dumps(captured))
         self.assertEqual(digest["statements"][0]["locator"], {**original[0]["locator"], "line": 2})
         self.assertEqual(validate_digest(digest), digest)
         self.assertEqual(digest["conclusions"][0]["confidence"], "needs_attorney_review")

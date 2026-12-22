@@ -16,7 +16,7 @@ The portable offline starter below requires Python 3.11 or newer and no third-pa
 Python packages. Full records intake/extraction has a separate Linux runtime and
 parser requirements; see [Records runtime](docs/RECORDS-RUNTIME.md). The starter
 running on macOS does not make it a records host: `python3 tools/records_host_check.py
---target RUNTIME_DIR` answers row by row which requirement a machine fails ([host check](docs/RECORDS-CONTAINER-HOST.md#host-preflight)).
+--target RUNTIME_DIR` answers row by row which requirement a machine fails ([host check](docs/RECORDS-RUNTIME.md#host-preflight)).
 
 ```sh
 git clone https://github.com/Grahammmm/DeFlock-Campaign-Tool.git
@@ -76,47 +76,28 @@ An offline test suite (synthetic fixtures only, no network) runs in GitHub Actio
 
 ## Digest and outbox (tested offline)
 
-`campaign_tool/digest` does deterministic redaction with stable placeholders, versioned detectors with exact locators and an optional model over redacted text only (`strict_local` refuses non-local model hosts); every conclusion without a model is `needs_attorney_review`. `campaign_tool/outbox.py` is the only code that sends records requests: a journal with idempotent keys, approval and identity requirements, per-agency daily and fee caps, MuckRock 402 → blocked, and ambiguous failures that block resends until reconciled. See [docs/CONTRACTS.md](docs/CONTRACTS.md#privacy-tiers) and [docs/OUTBOX.md](docs/OUTBOX.md). No live send has been made.
+`campaign_tool/digest` does deterministic redaction with stable placeholders, versioned detectors with exact locators and an optional model over redacted text only (`strict_local` refuses non-local model hosts); no command calls the model part; every conclusion without a model is `needs_attorney_review`. `campaign_tool/outbox.py` is the only code that sends records requests: a journal with idempotent keys, approval and identity requirements, per-agency daily and fee caps, MuckRock 402 → blocked, and ambiguous failures that block resends until reconciled. See [docs/CONTRACTS.md](docs/CONTRACTS.md#privacy-tiers) and [docs/OUTBOX.md](docs/OUTBOX.md). No live send has been made.
 
 ## Run the records pipeline
 
-`python3 -m campaign_tool.records run --root ../records-root --inbox ../inbox` preserves every
-`.eml` in the inbox and advances each original through extract, catalog, detect, review
-(with an independent challenge pass), compare and privacy in one ledger. `records status --root`
-prints the counts, blocked items and proposals awaiting the owner. Model calls are optional
-(`MODEL_BASE_URL`, `CHALLENGE_MODEL_BASE_URL`) and only ever receive locally redacted text.
-Nothing is published or sent by this command. `records approve --root R --proposal ID --owner YOU`
-binds your decision to the exact public bytes; `records publish --root R --proposal ID --staging DIR`
-copies only approved bytes to a staging directory with versioned releases, and `--rollback`
-restores the previous release. There is no live target in the engine. `records reopen --root R
---proposal ID --reason "..."` is the correction path: it reopens review (or an earlier stage with
-`--stage`) for that record, clears the approval, and the next `records run` regenerates the public
-content for re-approval; `publish` then records a correction against the previous release.
-`records status` lists `drifted_proposals` whenever a public file on disk no longer matches the
-reviewed hash in the ledger; such a file can never be published.
+The daily run works through a stage plan; [deploy/records-runtime](deploy/records-runtime/README.md) sets it up. It publishes
+and sends nothing. Without that setup, a group takes records in by hand, on Linux:
 
-`records run` holds an exclusive lock on the root (`run.lock`), so a second run on the same
-root fails at once with `root_locked` instead of racing for stage leases. Under that lock it
-first finalises any run a dead process left open (`interrupted`) and frees that process's
-abandoned stage leases, so a crash between a lease and its promotion is recovered on the next
-run rather than after a 300-second TTL; both are recorded as keyed alerts. The intake report
-separates `preserved` (new occurrences) from `replayed` (bytes and occurrence already held).
+```sh
+python3 -m campaign_tool.records project-init --project PROJECT --campaign-root CAMPAIGN
+python3 -m campaign_tool.records mail-poll --config MAIL.json --store STORE
+python3 -m campaign_tool.records adopt-mail --root PROJECT/processing-v1 --mail-history STORE/mail-poll/mail --config ADOPT.json --apply
+```
 
-`records run --root R --mail-config /path/mail.json` fetches new messages over IMAP before
-advancing stages. `mail.json` is an owner-only (0600) file naming `host`, `username`,
-`account_id`, optional `folders` and either `password_file` (0600) or `password_env`; the
-password never appears in reports, run rows or checkpoints. An existing owner-only
-flat JSON credential file can instead be reused through a generic `password_source`
-mapping; see [private IMAP configuration](docs/IMAP-CONFIG.md). The global
-`max_messages_per_run` defaults to 200 and accepts integers from 1 through 200;
-failed fetches and replays consume the same budget across all folders, with
-deferred counts reported and deferred UIDs left checkpoint-safe. Messages are fetched with
-`BODY.PEEK[]`, so fetching never touches read flags or uses them as state (marking saved mail read is the
-separate, opt-in [`mail-seen`](docs/IMAP-CONFIG.md) command). A per-folder
-`(uidvalidity, highest_uid)` checkpoint in the ledger advances only past fully preserved
-messages; a UIDVALIDITY change re-enumerates the folder and byte identity keeps the replay
-free of duplicate originals. Folders the account exposes but the config omits, and configured
-folders the server lacks, raise keyed alerts visible in `records status`.
+`mail-poll` downloads new mail and `adopt-mail` saves it into the project; repeat both for new mail. A mail that `mail-poll` cannot
+take in stops it every time until you move that mail to another folder; `adopt-mail` still saves what came before it. The two files
+are described in [IMAP-CONFIG.md](docs/IMAP-CONFIG.md) and [RECORDS-MAIL-ADOPTION.md](docs/RECORDS-MAIL-ADOPTION.md); standalone documents go in with
+[`document-import`](docs/RECORDS-DOCUMENT-DROP.md). Mail that `mail-poll` holds in quarantine is not saved, and the daily run
+reads `PROJECT/mail-history` only, not `STORE`.
+
+`records publish --root R --proposal ID --staging DIR` copies only approved bytes to a staging directory with versioned
+releases, and `--rollback` restores the previous release. There is no live target in the engine. Every writer holds the root's
+`run.lock`, so a second one fails at once with `root_locked`.
 
 ### Seed request candidates from a reviewed tracker
 

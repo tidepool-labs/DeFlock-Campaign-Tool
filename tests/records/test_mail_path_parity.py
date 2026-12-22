@@ -354,8 +354,8 @@ class MailPathParityTests(unittest.TestCase):
                 self.assertEqual(set(words) - REPORT_WORDS, set())
 
     def test_the_kept_adoption_tests_load_without_the_old_writer(self):
-        """Later pull requests delete records/runner/ and export_bridge.py. What these two files test stays."""
-        gone = {"campaign_tool.records.runner": None, "campaign_tool.records.export_bridge": None}
+        """A later pull request deletes records/runner/. What these two files test stays."""
+        gone = {"campaign_tool.records.runner": None}
         with mock.patch.dict(sys.modules, gone):
             for name in [name for name in sys.modules if name.split(".")[0] in ("campaign_tool", "tests") and name not in gone]:
                 del sys.modules[name]

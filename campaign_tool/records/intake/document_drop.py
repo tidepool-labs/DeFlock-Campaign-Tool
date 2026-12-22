@@ -18,9 +18,6 @@ from . import folder
 
 CSV_LIMIT = 2 * 1024 * 1024
 RELEASE_FILE = "public-releases.json"
-MAX_REPLY = 256 * 1024
-MAX_BOARD = 64 * 1024 * 1024
-JOB = re.compile(r"[0-9a-f]{32}")
 
 
 class Rejected(Exception):
@@ -48,7 +45,7 @@ def _pairs(items):
     return result
 
 
-def decoded(raw, limit=MAX_REPLY):
+def decoded(raw, limit):
     require(len(raw) <= limit)
     return json.loads(raw, object_pairs_hook=_pairs,
                       parse_constant=lambda _: (_ for _ in ()).throw(Rejected()))
@@ -68,12 +65,11 @@ def _fingerprint(value):
 
 class PrivateDir:
     """No symlinks, trusted non-writable parents, pinned owner-only final directory."""
-    def __init__(self, path, *, private=True):
+    def __init__(self, path):
         self.path = os.fspath(path)
-        parts = [] if self.path == "/" and not private else _absolute(self.path)
+        parts = _absolute(self.path)
         fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
-            value = os.fstat(fd)
             for part in parts:
                 new = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
                               dir_fd=fd)
@@ -81,10 +77,8 @@ class PrivateDir:
                 fd = new
                 value = os.fstat(fd)
                 require(value.st_uid in (0, os.getuid()) and not value.st_mode & 0o022)
-            value = os.fstat(fd)
-            if private:
-                require(value.st_uid == os.getuid() and stat.S_IMODE(value.st_mode) == 0o700)
-            self.fd, self.private = fd, private
+            require(value.st_uid == os.getuid() and stat.S_IMODE(value.st_mode) == 0o700)
+            self.fd = fd
             self.inode = (value.st_dev, value.st_ino)
         except BaseException:
             os.close(fd)
@@ -94,18 +88,12 @@ class PrivateDir:
         value = os.fstat(self.fd)
         named = os.stat(self.path, follow_symlinks=False)
         require(stat.S_ISDIR(named.st_mode) and (named.st_dev, named.st_ino) == self.inode
-                and value.st_uid in (0, os.getuid()) and not value.st_mode & 0o022)
-        if self.private:
-            require(value.st_uid == os.getuid() and stat.S_IMODE(value.st_mode) == 0o700)
+                and value.st_uid == os.getuid() and stat.S_IMODE(value.st_mode) == 0o700)
 
-    def open_file(self, name, *, create=False):
+    def open_file(self, name):
         self.check()
         require("/" not in name and name not in ("", ".", ".."))
-        flags = os.O_RDWR if create else os.O_RDONLY
-        flags |= os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
-        if create:
-            flags |= os.O_CREAT
-        fd = os.open(name, flags, 0o600, dir_fd=self.fd)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=self.fd)
         try:
             value = os.fstat(fd)
             require(stat.S_ISREG(value.st_mode) and value.st_uid == os.getuid()
@@ -115,7 +103,7 @@ class PrivateDir:
             os.close(fd)
             raise
 
-    def read(self, name, limit=MAX_REPLY):
+    def read(self, name, limit):
         fd = self.open_file(name)
         try:
             before = os.fstat(fd)
@@ -125,47 +113,6 @@ class PrivateDir:
             return raw, _fingerprint(before)
         finally:
             os.close(fd)
-
-    def write(self, name, raw, *, fresh=False):
-        self.check()
-        require("/" not in name and name not in ("", ".", "..") and len(raw) <= MAX_BOARD)
-        temporary = ".atomic-" + os.urandom(16).hex()
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                     0o600, dir_fd=self.fd)
-        try:
-            os.fchmod(fd, 0o600)
-            view = memoryview(raw)
-            while view:
-                written = os.write(fd, view)
-                require(written > 0)
-                view = view[written:]
-            os.fsync(fd)
-            if fresh:
-                os.link(temporary, name, src_dir_fd=self.fd, dst_dir_fd=self.fd, follow_symlinks=False)
-            else:
-                # Refuse non-owner, symlink, hardlinked or malformed replacement targets.
-                try:
-                    old = self.open_file(name)
-                except FileNotFoundError:
-                    os.link(temporary, name, src_dir_fd=self.fd, dst_dir_fd=self.fd, follow_symlinks=False)
-                else:
-                    os.close(old)
-                    os.replace(temporary, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
-            os.fsync(self.fd)
-        finally:
-            os.close(fd)
-            try:
-                os.unlink(temporary, dir_fd=self.fd)
-            except FileNotFoundError:
-                pass  # os.replace already consumed this temporary name.
-
-    def child(self, name, *, fresh=False):
-        require(JOB.fullmatch(name) is not None)
-        if fresh:
-            self.check()
-            os.mkdir(name, 0o700, dir_fd=self.fd)
-            os.fsync(self.fd)
-        return PrivateDir(self.path + "/" + name)
 
     def close(self):
         os.close(self.fd)
@@ -199,7 +146,7 @@ def _validate_public_release(value):
         raise Rejected() from None
 
 
-def snapshot(path, *, expected=None, readonly=False, prior=None):
+def snapshot(path, *, expected=None, readonly=False):
     """Bounded flat owner-only document snapshot; no format parsing or callbacks."""
     entries, signatures, total, metadata_size = [], [], 0, 0
     releases = {}
@@ -226,7 +173,7 @@ def snapshot(path, *, expected=None, readonly=False, prior=None):
                 if readonly:
                     require(bool(os.fstatvfs(fd).f_flag & os.ST_RDONLY))
                 signatures.append((name, _fingerprint(value)))
-                if prior is None and metadata:
+                if metadata:
                     raw = os.read(fd, value.st_size + 1)
                     require(len(raw) == value.st_size)
                     try:
@@ -236,7 +183,7 @@ def snapshot(path, *, expected=None, readonly=False, prior=None):
                     require(type(releases) is dict and set(releases) <= set(names) - {RELEASE_FILE})
                     for release in releases.values():
                         _validate_public_release(release)
-                elif prior is None:
+                else:
                     hasher, consumed = hashlib.sha256(), 0
                     while True:
                         chunk = os.read(fd, min(1024 * 1024, value.st_size - consumed + 1))
@@ -252,19 +199,13 @@ def snapshot(path, *, expected=None, readonly=False, prior=None):
                 os.close(fd)
         directory.check()
         require(before == _fingerprint(os.fstat(directory.fd)))
-    signature = (before, tuple(signatures))
-    if prior is not None:
-        require(signature == prior["signature"])
-        result = prior
-    else:
-        for entry in entries:
-            if entry["name"] in releases:
-                entry["public_release"] = releases[entry["name"]]
-        result = {"sha256": digest(encoded(entries)), "documents": len(entries), "entries": entries,
-                  "bytes": total, "signature": signature}
+    for entry in entries:
+        if entry["name"] in releases:
+            entry["public_release"] = releases[entry["name"]]
+    result = {"sha256": digest(encoded(entries)), "documents": len(entries), "entries": entries,
+              "bytes": total, "signature": (before, tuple(signatures))}
     require(expected is None or result["sha256"] == expected)
     return result
-
 
 
 def read_entry(path, manifest, entry):
@@ -486,13 +427,10 @@ def _save_progress(database, key, manifest, cursor):
         con.commit()
 
 
-def ingest(pipeline, path, expected):
+def ingest(pipeline, path, expected, safety):
     from ..runner.canonical_documents import CanonicalDocumentsBackend
     require(pipeline.model is None and pipeline.challenge is None)
     manifest = snapshot(path, expected=expected, readonly=True)
-    safety = getattr(pipeline, "safety", None)
-    if safety is None:
-        safety = pipeline._document_safety()
     progress_key, cursor = _progress(pipeline.root.ledger, pipeline.account, path, manifest, safety)
     report = {"cursor_start": cursor, "cursor_next": cursor, "input_mode": "documents", "manifest_sha256": manifest["sha256"],
               "messages": 0, "documents": manifest["documents"], "preserved": [],

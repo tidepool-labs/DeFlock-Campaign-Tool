@@ -21,7 +21,7 @@ from campaign_tool.records.recovery import backup as b
 from campaign_tool.records.recovery import backup_v2 as v2
 from campaign_tool.records.recovery import records_profile as rp
 from tests.records.test_records_backup_profile import PACKET, tree_state
-from tests.records.test_run_slice import synthetic_email
+from tests.records.mail_fixture import synthetic_email
 
 SHA = "ab" * 32
 RUN = "run_20261101T060000Z_0a1b2c3d"

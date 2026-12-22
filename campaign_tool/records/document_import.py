@@ -5,10 +5,7 @@ canonical documents backend, docs/RECORDS-DOCUMENT-DROP.md), then stops: no stag
 OCR. Each new original gets its stage rows (preserve done, the rest pending), so the scheduled ``run_stages``
 pipeline extracts it on its next run, as it does for every other preserved original.
 
-``records run --unattended --documents`` cannot serve a live project whose persistent unattended-safety state
-(``ledger_meta`` ``unattended-safety-v1``) holds: every entry is deferred and nothing is preserved. That hold guards
-the unattended stage advance, which this command never starts. This command neither reads nor writes that state: a
-run-scoped safety stops at the first fault (no further entry is attempted) and persists nothing. Bounds, read-only
+A run-scoped safety stops at the first fault (no further entry is attempted) and persists nothing. Bounds, read-only
 input, exact manifest, owner checks, receipts, progress cursor and root lock are the document route's own.
 
 Exit 0: every manifest entry preserved or replayed. 3: incomplete (a failure or deferral; nothing is retried here).
@@ -59,9 +56,8 @@ def run_import(root, documents, manifest_sha256, *, account="local"):
         raise RunError("root_ledger_missing")  # never create a fresh root by mistake
     pipeline = Pipeline(root, account=account)
     safety = RunScopedSafety()
-    setattr(pipeline, "safety", safety)  # ingest() uses pipeline.safety when present
     with root_lock(pipeline.root.path):
-        intake = ingest(pipeline, documents, manifest_sha256)
+        intake = ingest(pipeline, documents, manifest_sha256, safety)
     complete = (not intake["failures"] and intake["deferred"] == 0
                 and len(intake["preserved"]) + len(intake["replayed"]) == intake["documents"] - intake["cursor_start"])
     return {"schema": SCHEMA, "status": "completed" if complete else "incomplete", "run_id": pipeline.run_id,

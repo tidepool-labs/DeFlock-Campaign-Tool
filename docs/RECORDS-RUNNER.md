@@ -99,43 +99,12 @@ folders[{name,uidvalidity,messages[{uid,receipt}]}]. No flags/read-state filters
 CLI stage hooks and the canonical adapter are unavailable, so preserved input
 will be visibly blocked rather than falsely reported cataloged.
 
-## Scheduler, activation and rollback
+## Schedule
 
-`records schedule render --root R --engine-root E [--python P] [--mail-config M] [--environment-file F] [--ocr] [--days D] [--times T] [--timezone Z]`
-writes fully resolved user-systemd units and two scripts into `R/ops/`:
-
-- `records-run.timer`: `OnCalendar` `Mon..Fri` 07:00 and 15:00 `America/Los_Angeles` by default (`--days`, `--times`, `--timezone` choose another calendar), `Persistent=true`
-  (a run missed while the host was down is made up at boot), validated with `systemd-analyze calendar`.
-- `records-run.service`: `Type=oneshot`, `UMask=0077`, `NoNewPrivileges`, `PrivateTmp`; `ExecStart` runs
-  `records run` and `ExecStartPost` runs `records health --record`.
-- `activate.sh [--dry-run] [--retire legacy-mail.timer ...]`: records each retired timer's enabled/active
-  state in `ops/activation-state.txt`, disables it, installs the two units, `daemon-reload`, enables the timer.
-  One intake owner: retire the legacy exporter timer in the same step.
-- `rollback.sh [--dry-run]`: disables and removes the new units and re-enables every retired timer that
-  was enabled before. Originals, ledger and checkpoints are never touched.
-
-Both scripts are tested against a fake `systemctl` (`tests/records/test_schedule_health.py`). Rendering is
-not activation: running `activate.sh` without `--dry-run` on the host is the owner's one-time step and
-requires explicit approval. Nothing in the engine enables a timer by itself.
-
-`records health --root R [--now ISO] [--record] [--json] [--days D] [--times T] [--timezone Z]` derives health from the configured calendar (default Mon..Fri 07:00 and 15:00; a weekend has no slot, so it is never late or missed) and the
-ledger's `runs` rows, not from file timestamps or an hours-since threshold: per due slot `ok`, `late` (inside
-the 45-minute grace), `missed`, `failed`, `stalled` (started, never finalised) or `before_first_run`; overall
-`ok`, `late`, `degraded` (latest fine, an earlier slot in the lookback missed), `missed`, `failed`, `stalled`
-or `never`. Exit code 0 for `ok`/`late`, 1 otherwise, 2 when the root has no ledger. `--record` writes
-keyed `schedule:<status>:<slot>` alerts so `records status` shows them.
-
-`records health --console-export-root DIR` additionally reads `approval_anchor.state` from the manifest of the export
-that DIR's `current` pins (read-only: no trust file, keys, signatures or verification) and adds
-`approval_anchor: {state}` and `alerts` to the report (`  approval anchor: STATE` in text). Only the exact states `ok` and
-`unavailable` are recognised; a missing field, an old export, an omitted flag or an unreadable export is `unknown`, never ok.
-Any non-ok state adds the fixed, content-free alert `APPROVAL_ANCHOR_UNAVAILABLE` and raises the exit code to at least 1
-(a stronger calendar code is kept; calendar `status` is unchanged). This alert is report-only: even with `--record` it is
-never written to the ledger. The state is the exported observation, not live verification; verification still happens when
-decisions are applied. The console shows the same state on Home and Settings.
-
-The legacy `.service.in`/`.timer.in` templates under `campaign_tool/records/runner/templates/` remain as
-the unresolved historical form; the rendered units above supersede them for operation.
+`deploy/records-runtime/render.py` writes the systemd units of the daily run (deploy/records-runtime/README.md).
+`campaign_tool/records/schedule.py` holds the calendar (default Mon..Fri 07:00 and 15:00 `America/Los_Angeles`; a weekend has no
+slot) and derives health from it and the ledger's `runs` rows: per due slot `ok`, `late` (inside the 45-minute grace), `missed`,
+`failed`, `stalled` (started, never finalised), `gaps`, `held` or `before_first_run`.
 
 ## Test scope and remaining gates
 

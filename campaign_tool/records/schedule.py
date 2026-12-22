@@ -1,6 +1,6 @@
-"""Schedule rendering and health for the records pipeline.
+"""The calendar of the records pipeline and the health derived from it.
 
-The default service promise is two ``records run`` invocations per weekday at
+The default service promise is two daily runs per weekday at
 07:00 and 15:00 America/Los_Angeles (DST follows the zone). Records requests do
 not arrive on weekends, so no weekend slot exists and a weekend with no run is
 never a miss. The calendar is data: a ``Schedule`` (weekdays, times, zone) that
@@ -21,20 +21,11 @@ and the ledger's ``runs`` rows, never from directory timestamps or from a fixed
 Slots that fell before the first recorded run are ``before_first_run`` and are
 never counted as misses; ``degraded`` means the latest slot is fine but an
 earlier slot in the lookback was missed, failed or stalled.
-
-``records schedule render`` writes fully resolved user-systemd units plus an
-activation and a rollback script into ``<root>/ops``. Nothing here enables,
-starts or stops anything on the host: activation is the owner's one-time step,
-and both scripts take ``--dry-run`` so the exact commands can be reviewed first.
 """
-import argparse
 from datetime import datetime, timedelta
-import json
 import os
 from pathlib import Path
 import re
-import shlex
-import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .ledger import store
@@ -117,9 +108,6 @@ class Schedule:
         prefix = "" if self.days_spec == "daily" or len(self.weekdays) == 7 else self.days_spec + " "
         return [f"{prefix}*-*-* {h:02d}:{m:02d}:00 {self.timezone}" for h, m in self.slots]
 
-    def label(self):
-        return f"{self.days_spec} {self.times_spec} {self.timezone}"
-
     def runs_per_week(self):
         return len(self.weekdays) * len(self.slots)
 
@@ -142,8 +130,6 @@ TIMEZONE = DEFAULT_SCHEDULE.timezone
 SLOTS = DEFAULT_SCHEDULE.slots
 GRACE = timedelta(minutes=45)
 RUN_KINDS = ("stage-runner",)
-TIMER_NAME = "records-run.timer"
-SERVICE_NAME = "records-run.service"
 VERSION = "records-schedule-v1"
 
 
@@ -307,145 +293,6 @@ def health_from_runs(runs, open_alerts, blocked, *, now, lookback=3, spec=None):
     return report
 
 
-def record_health(root, report):
-    """Persist missed/failed/stalled slots as keyed alerts so `records status` shows them."""
-    database = Path(root) / "ledger.sqlite"
-    if not database.exists():
-        return 0
-    stamp = datetime.now(ZoneInfo("UTC")).isoformat()
-    written = 0
-    with store.ledger(database) as con:
-        for slot in report.get("slots", []):
-            if slot["status"] not in ("missed", "failed", "stalled", "gaps", "held"):
-                continue
-            key = f"schedule:{slot['status']}:{slot['slot']}"
-            con.execute("INSERT INTO alerts(id,key,first_seen,last_seen,count,owner,state) VALUES(?,?,?,?,1,'owner','open') "
-                        "ON CONFLICT(key) DO UPDATE SET last_seen=excluded.last_seen,count=alerts.count+1,state='open'",
-                        ("alert-" + key, key, stamp, stamp))
-            written += 1
-        con.commit()
-    return written
-
-
-# ----- unit rendering -------------------------------------------------------------------------
-
-TIMER = """# Rendered by `records schedule render` ({version}). Review, then activate with ops/activate.sh.
-[Unit]
-Description=DeFlock records pipeline schedule ({label})
-
-[Timer]
-{on_calendar}Persistent=true
-AccuracySec=1min
-Unit={service}
-
-[Install]
-WantedBy=timers.target
-"""
-
-SERVICE = """# Rendered by `records schedule render` ({version}). One intake owner; no second timer.
-[Unit]
-Description=DeFlock records pipeline run
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-WorkingDirectory={engine_root}
-UMask=0077
-NoNewPrivileges=true
-PrivateTmp=true
-TimeoutStartSec=2760
-TimeoutStopSec=60
-{environment}ExecStart={python} -m campaign_tool.records run --unattended --max-originals-per-run 200 --root {root}{mail}{ocr} --json
-ExecStartPost={python} -m campaign_tool.records health --root {root}{calendar_flags} --record
-"""
-
-ACTIVATE = """#!/bin/sh
-# Activate the records schedule as the ONLY intake owner. Review first with --dry-run.
-# Usage: ops/activate.sh [--dry-run] [--retire LEGACY_TIMER ...]
-set -eu
-OPS="$(cd "$(dirname "$0")" && pwd)"
-UNITS="${{XDG_CONFIG_HOME:-$HOME/.config}}/systemd/user"
-DRY=0; RETIRE=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --dry-run) DRY=1 ;;
-    --retire) shift; RETIRE="$RETIRE $1" ;;
-    *) echo "unknown argument: $1" >&2; exit 64 ;;
-  esac
-  shift
-done
-run() {{ if [ "$DRY" = 1 ]; then echo "+ $*"; else echo "+ $*"; "$@"; fi; }}
-STATE="$OPS/activation-state.txt"
-run mkdir -p "$UNITS"
-if [ "$DRY" = 0 ]; then : > "$STATE"; fi
-for legacy in $RETIRE; do
-  enabled="$(systemctl --user is-enabled "$legacy" 2>/dev/null || true)"
-  active="$(systemctl --user is-active "$legacy" 2>/dev/null || true)"
-  if [ "$DRY" = 0 ]; then echo "$legacy enabled=$enabled active=$active" >> "$STATE"; fi
-  run systemctl --user disable --now "$legacy"
-done
-run cp "$OPS/{service}" "$UNITS/{service}"
-run cp "$OPS/{timer}" "$UNITS/{timer}"
-run systemctl --user daemon-reload
-run systemctl --user enable --now "{timer}"
-run systemctl --user list-timers "{timer}" --no-pager
-echo "activated {timer}; next run per list-timers above; health: {python} -m campaign_tool.records health --root {root}"
-"""
-
-ROLLBACK = """#!/bin/sh
-# Roll back the records schedule: stop/disable the new timer, restore retired legacy timers.
-# Usage: ops/rollback.sh [--dry-run]
-set -eu
-OPS="$(cd "$(dirname "$0")" && pwd)"
-UNITS="${{XDG_CONFIG_HOME:-$HOME/.config}}/systemd/user"
-DRY=0
-[ "${{1:-}}" = "--dry-run" ] && DRY=1
-run() {{ if [ "$DRY" = 1 ]; then echo "+ $*"; else echo "+ $*"; "$@"; fi; }}
-STATE="$OPS/activation-state.txt"
-run systemctl --user disable --now "{timer}"
-run rm -f "$UNITS/{timer}" "$UNITS/{service}"
-run systemctl --user daemon-reload
-if [ -f "$STATE" ]; then
-  while read -r unit flags; do
-    [ -n "$unit" ] || continue
-    case "$flags" in
-      *enabled=enabled*) run systemctl --user enable --now "$unit" ;;
-      *) echo "leaving $unit as it was ($flags)" ;;
-    esac
-  done < "$STATE"
-fi
-echo "rolled back {timer}; originals, ledger and checkpoints are untouched"
-"""
-
-
-def render(root, *, engine_root, python=None, mail_config=None, ocr=False, environment_file=None,
-           spec=None):
-    """Write resolved units and scripts into ``<root>/ops``; return their paths."""
-    spec = spec or DEFAULT_SCHEDULE
-    root = Path(os.path.abspath(root))
-    ops = root / "ops"
-    ops.mkdir(mode=0o700, parents=True, exist_ok=True)
-    python = python or sys.executable
-    values = {"version": VERSION, "label": spec.label(), "service": SERVICE_NAME, "timer": TIMER_NAME,
-              "engine_root": shlex.quote(str(Path(engine_root).resolve())), "python": shlex.quote(python),
-              "root": shlex.quote(str(root)),
-              "mail": (" --mail-config " + shlex.quote(str(Path(mail_config).resolve()))) if mail_config else "",
-              "ocr": " --ocr" if ocr else "",
-              "on_calendar": "".join(f"OnCalendar={line}\n" for line in spec.on_calendar()),
-              "calendar_flags": (f" --days {spec.days_spec} --times {spec.times_spec} --timezone {spec.timezone}"
-                                 if spec != DEFAULT_SCHEDULE else ""),
-              "environment": ("EnvironmentFile=" + shlex.quote(str(Path(environment_file).resolve())) + "\n") if environment_file else ""}
-    files = {SERVICE_NAME: SERVICE, TIMER_NAME: TIMER, "activate.sh": ACTIVATE, "rollback.sh": ROLLBACK}
-    written = {}
-    for name, template in files.items():
-        path = ops / name
-        path.write_text(template.format(**values))
-        os.chmod(path, 0o700 if name.endswith(".sh") else 0o600)
-        written[name] = str(path)
-    return written
-
-
 # ----- CLI --------------------------------------------------------------------------------------
 
 def _add_calendar_flags(parser):
@@ -460,71 +307,3 @@ def _spec_from(parser, args):
         return Schedule(args.days or base.days_spec, args.times or base.times_spec, args.timezone or base.timezone)
     except ScheduleError as error:
         parser.error(str(error))
-
-
-def health_main(argv=None):
-    parser = argparse.ArgumentParser(prog="records health", description="Schedule-derived health of a records root.")
-    parser.add_argument("--root", required=True)
-    parser.add_argument("--now", help="ISO-8601 clock override for tests and reviews")
-    parser.add_argument("--record", action="store_true", help="write missed/failed/stalled slots as ledger alerts")
-    parser.add_argument("--json", action="store_true")
-    parser.add_argument("--console-export-root", dest="console_export_root",
-                        help="console export root whose pinned export's approval-anchor state is reported (read-only)")
-    _add_calendar_flags(parser)
-    args = parser.parse_args(argv)
-    now = datetime.fromisoformat(args.now) if args.now else None
-    report = health(args.root, now=now, spec=_spec_from(parser, args))
-    if args.record:
-        report["alerts_recorded"] = record_health(args.root, report)
-    anchor = "unknown"
-    if args.console_export_root:
-        from . import approval_anchor_status
-        anchor = approval_anchor_status.from_export_root(args.console_export_root)
-    report["approval_anchor"] = {"state": anchor}
-    report["alerts"] = [] if anchor == "ok" else [{"code": "APPROVAL_ANCHOR_UNAVAILABLE"}]  # report-only, never recorded
-    exit_code = report["exit_code"] if anchor == "ok" else max(report["exit_code"], 1)
-    if args.json:
-        print(json.dumps(report, sort_keys=True))
-    else:
-        print(f"records health: {report['status']} (next slot {report['next_slot']})")
-        for slot in report.get("slots", []):
-            print(f"  {slot['slot']}  {slot['status']}  {slot['run_id'] or ''}")
-        if report.get("last_run"):
-            print(f"  last run {report['last_run']['run_id']} {report['last_run']['status']} started {report['last_run']['started_at']}")
-        print(f"  open alerts: {report.get('open_alerts', 0)}; blocked stages: {report.get('blocked_stages', 0)}")
-        print(f"  approval anchor: {anchor}")
-        if anchor != "ok":
-            print("  alert: APPROVAL_ANCHOR_UNAVAILABLE")
-    return exit_code
-
-
-def schedule_main(argv=None):
-    parser = argparse.ArgumentParser(prog="records schedule", description="Render schedule units; never activates.")
-    sub = parser.add_subparsers(dest="command", required=True)
-    render_ = sub.add_parser("render")
-    render_.add_argument("--root", required=True)
-    render_.add_argument("--engine-root", dest="engine_root", required=True, help="checkout or install root containing campaign_tool")
-    render_.add_argument("--python", help="interpreter to run the engine with (default: this one)")
-    render_.add_argument("--mail-config", dest="mail_config")
-    render_.add_argument("--environment-file", dest="environment_file", help="owner-only env file for MODEL_* settings")
-    render_.add_argument("--ocr", action="store_true")
-    _add_calendar_flags(render_)
-    show = sub.add_parser("show")
-    show.add_argument("--now")
-    _add_calendar_flags(show)
-    args = parser.parse_args(argv)
-    if args.command == "render":
-        written = render(args.root, engine_root=args.engine_root, python=args.python, mail_config=args.mail_config,
-                         ocr=args.ocr, environment_file=args.environment_file, spec=_spec_from(parser, args))
-        print(json.dumps({"rendered": written, "activation": "ops/activate.sh --dry-run first; owner approval required",
-                          "rollback": "ops/rollback.sh"}, sort_keys=True, indent=1))
-        return 0
-    now = datetime.fromisoformat(args.now) if args.now else datetime.now(ZoneInfo("UTC"))
-    spec = _spec_from(parser, args)
-    print(json.dumps({"timezone": spec.timezone, "days": spec.days_spec, "slots": [f"{h:02d}:{m:02d}" for h, m in spec.slots],
-                      "due": [s.isoformat() for s in due_slots(now, 3, spec)], "next": next_slot(now, spec).isoformat()}, indent=1))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(health_main())
