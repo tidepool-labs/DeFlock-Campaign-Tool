@@ -197,9 +197,8 @@ class Pages(unittest.TestCase):
 
 
 class LetterPage(ServerCase):
-    on_project = "test"
-
     """The served letter page (live mode): its heading and the office history beside the letter."""
+    on_project = "test"
 
     def test_heading_and_history_name_the_office_as_the_list_does(self):
         row = aq.add_draft(self.project, item_id="%064x" % 91, kind="reply-extension", agency_id="alpha-pd",
