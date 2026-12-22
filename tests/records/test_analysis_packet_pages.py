@@ -1,11 +1,12 @@
 """DF2007-04: the packet step never cites a record page the synced record does not have (synthetic roots)."""
 import contextlib
 import csv
+import hashlib
 import json
 import unittest
 from unittest.mock import patch
 
-from campaign_tool.records import analysis_bridge as bridge
+from campaign_tool.records import analysis_bridge as bridge, finding_review as fr
 from tests.records import test_analysis_packet_outbox as to
 from tests.records import test_analysis_tick as tt
 
@@ -35,7 +36,7 @@ class PacketPageTests(unittest.TestCase):
         self.fixture.review("N1")
         return self.fixture
 
-    def sources(self, pages):
+    def sources(self, pages, **fields):
         """What sync writes for a record whose TEXTS.csv row says `pages`."""
         path = self.fixture.out / "inputs" / "SOURCES.csv"
         with open(path, newline="") as handle:
@@ -43,7 +44,7 @@ class PacketPageTests(unittest.TestCase):
         with open(path, "w", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(rows[0]), lineterminator="\n")
             writer.writeheader()
-            writer.writerows(dict(r, pages=pages) for r in rows)
+            writer.writerows(dict(r, pages=pages, **fields) for r in rows)
 
     def packets(self):
         fx = self.fixture
@@ -94,6 +95,31 @@ class PacketPageTests(unittest.TestCase):
         self.assertEqual(bridge._page_hold(["F1"], facts, sources), OUT)  # N + 1 refused
         facts["F1"]["page"] = 2  # a genuine int is accepted
         self.assertIsNone(bridge._page_hold(["F1"], facts, sources))
+
+    def row_record(self, data):
+        """What sync writes for a row/line record: its text, an empty `pages` and that text's hash."""
+        (self.fixture.out / "inputs" / "records" / (self.fixture.digest + ".txt")).write_bytes(data)
+        self.sources("", text_sha256=hashlib.sha256(data).hexdigest())
+
+    def test_a_row_record_is_bounded_by_its_locators_and_cited_by_sheet_and_row(self):
+        fx = self.staged()
+        data = b'[[SHEET "Log" ROW 1]]\nhead\n[[SHEET "Log" ROW 2]]\nrow\n'
+        self.row_record(data)
+        with patch.object(bridge, "_current_flags", lambda *a: {}):  # the retained runs still hold the paged fixture text
+            with fact_page("2"):
+                outcome, _, _, _, write = self.packets()
+                (found,) = [r for r in fr.list_findings(fx.root, agency=tt.SLUG) if r["finding_id"] == "N1"]
+            self.assertEqual(outcome, "PACKET_STAGED")
+            (entry,) = json.loads(write[2])["packets"]
+            self.assertTrue(entry["packet"]["citations"][0]["ref"].startswith('record %s sheet "Log" row 2 (' % fx.digest[:12]))
+            self.assertEqual([f["where"] for f in found["facts"]], ['sheet "Log" row 2'] * len(found["facts"]))
+            with fact_page("3"):  # past the last locator
+                self.assertIn(" %s=1" % OUT, self.packets()[3])
+            path = fx.out / "inputs" / "records" / (fx.digest + ".txt")
+            for change in (lambda: path.write_bytes(data + b"[[SHEET \"Log\" ROW 3]]\nlater\n"), path.unlink):
+                change()  # not the bytes the SOURCES row names: nothing is counted
+                with fact_page("2"):
+                    self.assertIn(" %s=1" % UNKNOWN, self.packets()[3])
 
     def test_unknown_count_has_its_own_producer_code(self):
         fx = self.staged()
