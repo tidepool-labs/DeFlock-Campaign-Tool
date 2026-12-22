@@ -138,6 +138,15 @@ class HealthTests(unittest.TestCase):
         report = schedule.health(self.root, now=now)
         return report["status"], [s["status"] for s in report["slots"]], report
 
+    def test_only_known_terminal_statuses_count_as_a_run(self):
+        slot = la(2026, 10, 1, 7, 0)
+        for status, expected in {"completed": "ok", "completed_with_gaps": "gaps", "partial": "gaps", "held": "held",
+                                 "failed": "failed", "interrupted": "failed", "unknown": "failed"}.items():
+            with self.subTest(status=status):
+                rows = [{"run_id": "r1", "started_at": (slot + timedelta(minutes=1)).isoformat(),
+                         "ended_at": (slot + timedelta(minutes=2)).isoformat(), "status": status}]
+                self.assertEqual(schedule.classify_slot(slot, rows, slot + timedelta(minutes=5)), (expected, "r1"))
+
     def test_never_and_missing_ledger(self):
         status, slots, report = self.statuses(la(2026, 10, 1, 9, 0))
         self.assertEqual((status, slots, report["exit_code"]), ("never", [], 1))

@@ -828,6 +828,34 @@ class DocumentDropTests(unittest.TestCase):
         with self.assertRaises(Exception):
             drop.snapshot(str(child))
 
+    def test_private_directory_refuses_open_shared_linked_and_root_paths(self):
+        shared, readable, link = self.base / "shared", self.base / "readable", self.base / "link"
+        for path, mode in ((shared, 0o777), (readable, 0o755)):
+            path.mkdir(mode=0o700)
+            path.chmod(mode)
+        link.symlink_to(self.input, target_is_directory=True)
+        for path in (shared, readable, "/", "relative", str(self.base) + "/../" + self.base.name):
+            with self.subTest(path=str(path)), self.assertRaises(drop.Rejected):
+                drop.PrivateDir(path)
+        with self.assertRaises(OSError):
+            drop.PrivateDir(link)
+
+    def test_private_directory_notices_a_swap_and_refuses_unsafe_files(self):
+        path = self.add()
+        with drop.PrivateDir(self.input) as directory:
+            os.link(path, self.input / "second-name.pdf")
+            with self.assertRaises(drop.Rejected):
+                directory.open_file(path.name)
+            os.unlink(self.input / "second-name.pdf")
+            os.close(directory.open_file(path.name))
+            path.chmod(0o640)
+            with self.assertRaises(drop.Rejected):
+                directory.open_file(path.name)
+            self.input.rename(self.base / "moved-away")
+            self.input.mkdir(mode=0o700)
+            with self.assertRaises(drop.Rejected):
+                directory.check()
+
     def test_symlink_synthetic_ancestor_still_rejected(self):
         alias = self.base / "parent-alias"
         alias.symlink_to(self.base, target_is_directory=True)

@@ -191,6 +191,25 @@ class PortalTests(unittest.TestCase):
                 self.assertEqual(self.reason(),"login_page")
                 self.assertEqual(self.queue.status()["versions"],0)
 
+    def test_an_html_page_in_place_of_a_document_leaves_no_version(self):
+        for number,mime in enumerate(("text/html","text/plain")):
+            with self.subTest(mime=mime):
+                key=self.queue.inventory(HOST,"26-001","page-%d"%number,"https://portal.example.test/documents/page-%d"%number,SOURCE)
+                self.queue.db.execute("UPDATE portal_items SET state='blocked' WHERE id<>?",(key,))
+                result=self.run_fetch(FakeTransport(response(b"<html>not a document",mime)))
+                self.assertEqual((result["blocked"],self.item(key)["reason"]),(1,"login_page"))
+        self.assertEqual(self.queue.db.execute("SELECT count(*) FROM portal_versions").fetchone()[0],0)
+
+    def test_pdf_with_script_markup_is_kept_and_waits_for_the_ledger(self):
+        raw=b"%PDF-1.4\n<script>synthetic inert PDF bytes</script>\n%%EOF"
+        self.assertEqual(self.run_fetch(FakeTransport(response(raw)))["received"],1)
+        self.assertEqual((self.queue.objects/hashlib.sha256(raw).hexdigest()).read_bytes(),raw)
+        self.assertEqual([r[0] for r in self.queue.db.execute("SELECT ledger_state FROM portal_versions")],["pending"])
+
+    def test_compressed_body_is_refused(self):
+        self.run_fetch(FakeTransport(response(headers={"Content-Encoding":"gzip"})))
+        self.assertEqual((self.item()["state"],self.reason()),("blocked","encoded_body_unsupported"))
+
     def test_pdf_with_form_markup_is_not_login_page(self):
         body=b"%PDF-1.7\n1 0 obj <</XFA (<form><script>synthetic</script></form>)>>\n%%EOF"
         for chunks in ([body],[b"%P",b"DF-1.7 <fo",b"rm><script>x</script>\n%%EOF"]):
