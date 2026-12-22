@@ -337,8 +337,6 @@ class CanonicalMailBackend(LegacyIntakeBackend):
             with self.store.ledger(self.database,readonly=True) as c:
                 effective=self.store.effective_original(c,sha)
             if effective.get('resolution_sha256'):envelope['resolution_sha256']=effective['resolution_sha256']
-            context={'receipt':{'subject_sha256':sha,'stage':'preserve'},'content':js(envelope).encode(),
-                'content_kind':'preservation_evidence','preservation_evidence':envelope}
             if state and state['status']=='done':
                 if not self._validator(self._existing_preservation_context(sha)):raise ValueError('preservation_replay_domain_failed')
                 continue
