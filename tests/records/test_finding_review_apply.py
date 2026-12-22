@@ -6,15 +6,16 @@ Synthetic only; the approver is a throwaway SSH key trusted in-process.
 import json
 import os
 import stat
+import tempfile
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from campaign_tool import approval
-from campaign_tool.records import console_apply, console_journal as cj, finding_review as fr, finding_review_apply as fa
+from campaign_tool.records import analysis_bridge as ab, console_apply, console_journal as cj, finding_review as fr, finding_review_apply as fa
 from tests.approval_signing import Signer
-from tests.records import test_console_findings as cf
+from tests.records import test_analysis_runtime as cycle, test_console_findings as cf
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_model import RUN
 
@@ -63,6 +64,71 @@ class FindingApply(cf.FindingConsole):
         self.assertEqual((code, self.lines_of(out)), (0, ["finding_approve ALREADY"]))
         self.assertIn("PACKET_UNCHANGED", self.packet_line(out))
         self.assertEqual((len(self.review_events()), len(self.receipts()), self.o.outbox()), (1, 1, [path]))
+
+    def rendered_cycle(self, decisions):
+        """The real rendered run-analysis.sh over this analysis root -> its exit code and stdout."""
+        c, b = cycle.AnalysisCycleTests("test_lane_off_is_a_no_op_without_docker_and_the_records_lock_is_never_made"), self.o.t.b
+        c.root, c.project, c.tmp = self.ar, b.project, Path(tempfile.mkdtemp(dir=b.tmp))
+        c.log, c.runtime = c.tmp / "docker.log", c.tmp / "runtime"
+        os.chmod(self.ar, 0o700)
+        c.runtime.mkdir()
+        c.render(decisions=decisions)
+        return c.cycle()
+
+    def test_the_rendered_analysis_cycle_applies_a_console_decision(self):
+        self.start()
+        self.assertFalse(self.journal.exists())
+        code, out = self.rendered_cycle(self.j)  # no decision recorded yet: an ordinary cycle
+        self.assertEqual((code, self.receipts()), (0, []), out)
+        self.post("reject", reason="Overstates what the log shows.")
+        (entry,) = self.lines()
+        code, out = self.rendered_cycle(None)  # a kit rendered without the journal leaves the decision waiting
+        self.assertEqual((code, self.receipts()), (0, []), out)
+        for _ in range(2):  # the second cycle changes nothing
+            code, out = self.rendered_cycle(self.j)
+            self.assertEqual(code, 0, out)
+            self.assertEqual([(r["entry_id"], r["outcome"]) for r in self.receipts()], [(entry["entry_id"], "APPLIED")])
+        self.assertEqual(self.frow()["review_state"], "rejected")
+        self.assertEqual(self.o.outbox(), [])
+        self.journal.write_text("not json\n")  # an unusable journal is reported, never skipped
+        self.assertEqual(self.rendered_cycle(self.j)[0], 22)
+
+    def test_the_rendered_analysis_cycle_stops_when_the_journal_path_is_unusable(self):
+        """Only an absent journal in a searchable directory is "no decision yet"; the saved rejection is never passed over."""
+        self.start()
+        self.post("reject", reason="Overstates what the log shows.")
+        saved = self.journal.with_name("saved.jsonl")
+        self.journal.rename(saved)
+
+        def stopped(decisions=self.j):
+            ticks = [e for e in ab._ledger(self.ar) if e["kind"] == "tick"]
+            self.assertEqual(self.rendered_cycle(decisions)[0], 22)
+            self.assertEqual([e for e in ab._ledger(self.ar) if e["kind"] == "tick"], ticks)
+            self.assertEqual((self.receipts(), self.o.outbox()), ([], []))
+
+        with self.subTest("missing directory"):
+            stopped(self.j.with_name("no-such-directory"))
+        with self.subTest("directory in place of the journal"):
+            self.journal.mkdir()
+            stopped()
+            self.journal.rmdir()
+        with self.subTest("dangling symlink"):
+            self.journal.symlink_to("gone.jsonl")
+            stopped()
+            self.journal.unlink()
+        with self.subTest("unreadable journal"):
+            saved.rename(self.journal)
+            self.journal.chmod(0)
+            stopped()
+        with self.subTest("unsearchable directory"):
+            self.j.chmod(0)
+            try:
+                stopped()
+            finally:
+                self.j.chmod(0o700)
+        self.journal.chmod(0o600)  # usable again: the same rejection is applied once
+        self.assertEqual(self.rendered_cycle(self.j)[0], 0)
+        self.assertEqual([r["outcome"] for r in self.receipts()], ["APPLIED"])
 
     def test_reject_applies_private_reason_and_never_stages(self):
         self.start()

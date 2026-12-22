@@ -8,7 +8,8 @@
 # the records run lock, so a records arrival can never be stranded by it.
 #   1 export new settled runs after the receipt cursor (container, read-only)
 #   2 receive them into .analysis/runs, then replay every pending run x agency pair
-#   3 tick every agency review DAG (this also resumes after a model card's mark)
+#   3 apply the console's finding decisions, then tick every agency review DAG
+#     (this also resumes after a model card's mark)
 #   4 import staged packet-outbox files as pending packets, then move them to sent/
 # A failed step logs its code and the cycle continues; the first failure code is
 # the exit status. Step output goes to ANALYSIS_ROOT/.analysis/cycle.log (0600);
@@ -134,7 +135,17 @@ else
 fi
 
 # 3 tick every review DAG.
-if host "$TICK_TIMEOUT" analysis-tick --root "$ANALYSIS_ROOT" >>"$CYCLE_LOG" 2>&1; then
+set --
+# FINDING-DECISIONS-BEGIN (rendered only when DECISIONS_DIR is given)
+# The tick first applies the finding decisions recorded on the console. No journal yet is normal, but only in a
+# directory this cycle can search; any other path goes to the tick, which refuses what it cannot read (exit 22).
+DECISIONS_DIR=@DECISIONS_DIR@
+JOURNAL="$DECISIONS_DIR/decisions.jsonl"
+if [ ! -d "$DECISIONS_DIR" ] || [ ! -x "$DECISIONS_DIR" ] || [ -e "$JOURNAL" ] || [ -L "$JOURNAL" ]; then
+  set -- --from-journal "$JOURNAL"
+fi
+# FINDING-DECISIONS-END
+if host "$TICK_TIMEOUT" analysis-tick --root "$ANALYSIS_ROOT" "$@" >>"$CYCLE_LOG" 2>&1; then
   S_TICK=0
 else
   S_TICK=$?; fail 22

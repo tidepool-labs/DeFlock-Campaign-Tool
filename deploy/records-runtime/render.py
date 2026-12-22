@@ -69,6 +69,8 @@ MAIL_ARRIVAL_TEMPLATES = (("mail-arrival-stamp.sh.in", "mail-arrival-stamp.sh", 
 CONSOLE_BLOCK = re.compile(r"^# CONSOLE-EXPORT-BEGIN.*?^# CONSOLE-EXPORT-END\n", re.MULTILINE | re.DOTALL)
 # Nested inside it: rendered only when DECISIONS_DIR (the host journal directory of `records panel --decisions-dir`) is given too.
 DECISIONS_BLOCK = re.compile(r"^# DECISIONS-APPLY-BEGIN.*?^# DECISIONS-APPLY-END\n", re.MULTILINE | re.DOTALL)
+# The same journal in run-analysis.sh.in: analysis-tick applies the finding decisions that decisions-apply leaves alone.
+FINDING_DECISIONS_BLOCK = re.compile(r"^# FINDING-DECISIONS-BEGIN.*?^# FINDING-DECISIONS-END\n", re.MULTILINE | re.DOTALL)
 # DF-1618: the worker-side writer lease in run-records.sh.in, rendered only when WRITER_LEASE (host path of the lease
 # file) and CONTAINER_WRITER_LEASE (the same file inside the records container) are both given.
 WRITER_LEASE_BLOCK = re.compile(r"^# WRITER-LEASE-BEGIN.*?^# WRITER-LEASE-END\n", re.MULTILINE | re.DOTALL)
@@ -478,6 +480,8 @@ def render(values, targets, out, *, analysis_findings_only=False):
             text = before + ("S_IMPORT=disabled\n" if analysis_findings_only else block) + after
             if analysis_findings_only and "analysis-packets-import" in text:
                 raise RenderError(f"{template}: packet import outside its block")
+            if "DECISIONS_DIR" not in values:
+                text = FINDING_DECISIONS_BLOCK.sub("", text)
         used.update(PLACEHOLDER.findall(text))
         sh = str(PurePosixPath(values["RUN_RECORDS_SH"]).with_name("run-analysis.sh"))
         files.append((output, substitute(text, {**values, "RUN_ANALYSIS_SH": sh}, template), mode))
