@@ -16,6 +16,7 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap, approval_queue
 from campaign_tool.records import console_board as cb
 from campaign_tool.records.outcomes import timeline as tl
+from tests.records.export_console import serve_export
 from tests.records.reviewed_mail import reviewed_mail
 
 RUN = "run_1"
@@ -308,7 +309,7 @@ class Boards(unittest.TestCase):
         undated = summaries(cb.render_agency(model, "alpha-pd", today=TODAY))
         self.assertIn('<strong class="overdue">Past due</strong>', undated.values())
         # Served: the agency page and the Agencies list count from the same day (the route passes today).
-        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        server = serve_export(self.project, RUN, actor="op", system=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -933,7 +934,7 @@ class Boards(unittest.TestCase):
                 row["status"] = "approved"
             return dict(state, mail_offices={draft["id"]: ("alpha-pd", "Alpha Police")})
 
-        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        server = serve_export(self.project, RUN, actor="op", system=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -1185,7 +1186,7 @@ class Boards(unittest.TestCase):
                 self.assertIn("the request timeline: unavailable", cb.render_agency(m, "alpha-pd"))
 
     def test_panel_routes(self):
-        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        server = serve_export(self.project, RUN, actor="op", system=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -1230,7 +1231,7 @@ class Boards(unittest.TestCase):
                                          agency_id="new-pd", request_id="R-1", body="New request fixture",
                                          evidence={"why": "Request records"}, source_run_id=RUN)
         reviewed_mail(self, self.project)
-        before = approval_queue.load_queue(self.project)
+        before = server.kept()
         _, page = get("/agency?agency=new-pd")
         target, = re.findall(r'class="task-primary" href="([^"]+)"', page)
         self.assertEqual(target, "/approve?id=" + draft["id"])
@@ -1240,7 +1241,7 @@ class Boards(unittest.TestCase):
         self.assertEqual(get("/drafts?agency=new-pd")[0], 200)
         self.assertEqual(get("/drafts?agency=alpha-pd")[0], 400)
         self.assertIn('href="/drafts">Check draft history', get("/agency?agency=alpha-pd")[1])
-        self.assertEqual(approval_queue.load_queue(self.project), before)
+        self.assertEqual(server.kept(), before)
 
 
 class AgencySections(unittest.TestCase):
@@ -1481,7 +1482,7 @@ class _FixedNow(cb.datetime):
 
 
 def served_agency(project, agency):
-    server = ap.build_server(project, RUN, actor="op", system=False)
+    server = serve_export(project, RUN, actor="op", system=False)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         with closing(http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)) as conn:
@@ -1583,11 +1584,12 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertEqual(self.section(), self.golden("alpha-pd", "could not be loaded", "could not be loaded"))
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "f6a2555380dfc86ad2b838358a52cd1a5e62f7a5bf636e1f34d179b3d803bbaa", TRACKER: "cc2fa25d8bc52d4a7fb6bfd8c0ca308f914fa2aae8e3a9db02d748870abc5a38"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a hand-added event reads "From a note added by G", not "From added by hand by G"; a draft event reads "Draft not decided at the last update: <kind>"; the bottom box reads "About this data", not "Run details and caveats"; that box says the due-date limit in words and folds the run, code legend and agency reference under Technical details; each request's three checking boxes are one Technical details box after its events, same lines; a past-due request says its days, "16 days past due" with the route's today fixed at TODAY, not "Past due on our records"; a step on record for G with nothing to approve reads "Nothing to approve now. The request below may show an older step, so check the draft history first.", not "A draft appears in the timeline. Check its latest status first.")
+        digests = {"alpha-pd": "ccb4c5999c2b950c6b3fd8e26f6f574458602ab84115bfc8c97c103108dc0139", TRACKER: "51b75e1706e58fbabc2e2b6daa7b0e8be6889d70c1f7b8912eba34e16cbdf9d2"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a hand-added event reads "From a note added by G", not "From added by hand by G"; a draft event reads "Draft not decided at the last update: <kind>"; the bottom box reads "About this data", not "Run details and caveats"; that box says the due-date limit in words and folds the run, code legend and agency reference under Technical details; each request's three checking boxes are one Technical details box after its events, same lines; a past-due request says its days, "16 days past due" with the route's today fixed at TODAY, not "Past due on our records"; a step on record for G with nothing to approve reads "Nothing to approve now. The request below may show an older step, so check the draft history first.", not "A draft appears in the timeline. Check its latest status first.")
         for agency, digest in digests.items():
             with mock.patch.object(cb, "datetime", _FixedNow):
                 _, body = served_agency(self.project, agency)
             body = re.sub(r'<(?:style|nav)\b.*?</(?:style|nav)>', '', body, flags=re.S)
+            body = re.sub(r'export taken [^<]+|export \S+, exported \S+|Last updated [^<]+', '', body)  # when this copy was made
             start = body.index('<section aria-label="Facts and policy">')
             end = body.index("</section>\n", start) + len("</section>\n")
             self.assertEqual(hashlib.sha256((body[:start] + body[end:]).encode()).hexdigest(), digest)

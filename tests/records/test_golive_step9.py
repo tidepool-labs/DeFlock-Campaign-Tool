@@ -7,7 +7,7 @@ import tempfile
 import threading
 import http.client
 import urllib.parse
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -20,6 +20,7 @@ from campaign_tool.records import golive_phone_check_packet as packet
 from campaign_tool.records import golive_step9 as step9
 from tests.records import test_mail_drafts as tmd
 from tests.records import test_golive_ledger as tgl
+from tests.records.export_console import install_export
 
 RUN1, RUN2, RUN3 = "run_20261125T070000Z_0000d521", "run_20261125T071000Z_0000d522", "run_20261125T072000Z_0000d523"
 HEAD = "a" * 40
@@ -47,15 +48,9 @@ class Step9(tmd.Base):
         (self.project / "run-outputs" / run / "text-state.json").write_text("{}\n")
         dest = self.base / ("build-" + run)
         dest.mkdir(mode=0o700)
-        if anchor_unavailable:
-            with mock.patch.object(approval, "_require_root", side_effect=approval.TrustUnavailable("missing")):
-                console_export.build(str(self.project), run, str(dest))
-        else:
-            console_export.build(str(self.project), run, str(dest))
-        stream = io.BytesIO()
-        console_export.write_tar(str(dest), stream)
-        stream.seek(0)
-        name = console_export.install(str(self.console), stream)
+        with mock.patch.object(approval, "_require_root", side_effect=approval.TrustUnavailable("missing")) \
+                if anchor_unavailable else nullcontext():
+            name = install_export(self.project, run, dest, self.console)
         top = self.console / "exports" / name
         return name, (top / console_export.MANIFEST).read_bytes(), (top / console_export.MODEL_DIR / "queue.json").read_bytes()
 

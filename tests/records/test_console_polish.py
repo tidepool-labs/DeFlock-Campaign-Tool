@@ -18,6 +18,8 @@ TYPED = '<b>typed</b> & "quoted"'
 
 
 class RefusedReviewFormTests(ServerCase):
+    on_project = "test"
+
     def post(self, action, **fields):
         base = {"csrf_token": self.tok, "id": self.draft_row["id"], "return": "review"}
         base.update(fields)
@@ -163,6 +165,8 @@ class RefusedReviewFormTests(ServerCase):
 
 
 class LandmarkAndNavTests(ServerCase):
+    on_project = ("test_banner", "test_phone")
+
     def get(self, path):
         return self.http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})
 

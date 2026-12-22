@@ -2,9 +2,10 @@
 import threading
 from html.parser import HTMLParser
 
-from campaign_tool.records import admin_panel as ap, console_layout as layout
+from campaign_tool.records import console_layout as layout
 from campaign_tool.records.outcomes.reading import BANNER
-from tests.records.test_admin_panel import Base, Http, RUN, AS_OF, tree_state
+from tests.records.export_console import serve_export
+from tests.records.test_admin_panel import Base, Http, RUN, AS_OF
 
 # Pages already in the approved task shell (AGE-3184): grouped System menu, icon tabs. Each redesign adds its path.
 TASK_SHELL = ("/findings", "/board", "/findings/review", "/facts", "/ocr-review", "/runs", "/packets", "/drafts",
@@ -61,31 +62,18 @@ class LayoutTests(Base):
 
     def test_every_page_and_nav_destination_is_read_only(self):
         # Missing/stale optional inputs must still render the shared shell.
+        self.outputs.mkdir(parents=True)
         for populated in (False, True):
             if populated:
                 self.full()
-            server = ap.build_server(self.project, RUN, actor='operator-1', as_of=AS_OF,
-                                     system=False, run_report_path=self.project / 'report.json')
+            server = serve_export(self.project, RUN, actor='operator-1', as_of=AS_OF,
+                                  system=False, run_report_path=self.project / 'report.json')
             thread = threading.Thread(target=server.serve_forever,
                                       kwargs={'poll_interval': 0.01}, daemon=True)
             thread.start()
             try:
                 client = Http(server.server_address[1])
-                # The existing packets reader initializes its synchronization lock.
-                self.assertEqual(client.send('GET', '/packets')[0], 200)
-                # SQLite readers may create WAL/SHM sidecars; compare logical rows
-                # separately from non-database evidence bytes.
-                def snapshot():
-                    import sqlite3
-                    from contextlib import closing
-                    files = {p: digest for p, digest in tree_state(self.project).items()
-                             if not p.endswith(('ledger.sqlite-shm', 'ledger.sqlite-wal'))}
-                    rows = None
-                    if self.ledger.exists():
-                        with closing(sqlite3.connect(self.ledger)) as con:
-                            rows = list(con.iterdump())
-                    return files, rows
-                before = snapshot()
+                before = server.kept()
                 nav_urls = [u for _, u in layout.LINKS + layout.more_links()]
                 registered = set(nav_urls[len(layout.LINKS + layout.MORE):])
                 paths = dict.fromkeys(url.split('#')[0] for url in nav_urls)
@@ -126,7 +114,7 @@ class LayoutTests(Base):
                             self.assertTrue({'decide', 'more'} <= set(parsed.ids))
                         if path == '/calendar':
                             self.assertIn('/calendar.ics', parsed.links)
-                self.assertEqual(snapshot(), before)
+                self.assertEqual(server.kept(), before)
             finally:
                 server.shutdown()
                 thread.join(5)

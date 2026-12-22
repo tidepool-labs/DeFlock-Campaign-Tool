@@ -7,11 +7,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool.records import admin_panel as ap, approval_queue as aq, run_stages
+from campaign_tool.records import approval_queue as aq, run_stages
 from campaign_tool.records.ledger import store
 from campaign_tool.records.outcomes import received_items as ri, unmatched
 from tests.approval_signing import Signer
 from tests.records import test_outcome_received_items as _ri
+from tests.records.export_console import console_for
 from tests.records.test_admin_panel import Http
 
 CALTRANS = ["Caltrans District 5\nWe have received your public records request.\n"]
@@ -19,6 +20,7 @@ SUBJECT, SENDER = "SECRET-SUBJECT-LINE", "clerk-local@caltrans.example"
 
 
 class UnmatchedTests(unittest.TestCase):
+    on_project = ("test_console", "test_reject", "test_choice", "test_approval")
     database: Path
     processing: Path
     project: Path
@@ -60,8 +62,8 @@ class UnmatchedTests(unittest.TestCase):
         return code, json.loads(out.getvalue())
 
     def server(self):
-        server = ap.build_server(self.project, "test-run", actor="operator-1", as_of="2041-02-04", system=False,
-                                 run_report_path=self.project / "report.json")
+        server = console_for(self)(self.project, "test-run", actor="operator-1", as_of="2041-02-04", system=False,
+                                   run_report_path=self.project / "report.json")
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
 

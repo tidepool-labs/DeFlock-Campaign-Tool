@@ -11,8 +11,9 @@ from pathlib import Path
 from unittest import mock
 
 from campaign_tool.records import admin_panel as ap, console_page_runs as page, console_runs_model as model
+from tests.records.export_console import serve_export
 from tests.records.test_console_copy import banned_words, visible_text
-from tests.records.test_console_snapshot import Panel
+from tests.records.test_console_snapshot import RUN, Panel
 from tests.records.test_pipeline_health import NOW, report_for
 
 BASE = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
@@ -286,7 +287,7 @@ class RunHistoryPages(Panel):
         self.assertEqual(pages[0][0].count("<tr>"), 4)  # header row + 3 valid rows
         self.assertEqual(pages[0], pages[1])
         self.assertIn("Reports not shown: 1", pages[0])
-        unconfigured = ap.build_server(str(self.live), "run_1", actor="operator", system=False)
+        unconfigured = serve_export(self.live, RUN, actor="operator", system=False)
         thread = threading.Thread(target=unconfigured.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(lambda: (unconfigured.shutdown(), unconfigured.server_close(), thread.join()))

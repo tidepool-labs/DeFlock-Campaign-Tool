@@ -11,10 +11,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import console_board as cb
 from campaign_tool.records import console_manual_events as cm
 from campaign_tool.records.outcomes import timeline as tl
+from tests.records.export_console import console_for, serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 
 RUN = "run_1"
@@ -43,17 +43,24 @@ def setup(project, agency="agency-one", request="REF-1"):
 
 
 class ManualEvents(unittest.TestCase):
+    on_project = ("test_three", "test_corr", "test_dup", "test_exp", "test_inv", "test_ref", "test_uns")
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.project = Path(self.tmp.name)
         setup(self.project)
-        self.server = ap.build_server(self.project, RUN, actor="Operator <one>", system=False)
+        self.journal = self.project / "manual-events.jsonl"
+        options = {}
+        if console_for(self) is serve_export:  # it takes a note only with a folder for notes
+            options["manual_events_dir"] = self.project / "notes"
+            options["manual_events_dir"].mkdir(mode=0o700)
+            self.journal = options["manual_events_dir"] / "manual-events.jsonl"
+        self.server = console_for(self)(self.project, RUN, actor="Operator <one>", system=False, **options)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.addCleanup(self.close_server)
         self.origin = "http://127.0.0.1:%d" % self.server.server_port
-        self.journal = self.project / "manual-events.jsonl"
 
     def close_server(self):
         self.server.shutdown()

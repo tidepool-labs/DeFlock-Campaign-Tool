@@ -17,6 +17,8 @@ VISIBLE = ("Old overview page This page used to show everything at once. Each pa
 
 
 class RetiredDashboard(ServerCase):
+    on_project = ("test_one", "test_an_unreadable")
+
     def get(self, path):
         return self.http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})
 

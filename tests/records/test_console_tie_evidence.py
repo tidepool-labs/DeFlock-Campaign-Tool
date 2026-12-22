@@ -39,11 +39,11 @@ def fictional(ident, sha=SHA, **extra):
 
 class Live(unittest.TestCase):
     """The live console: the evidence is computed from the ledger and the queue, read-only, for this decision."""
-    setUp0, private, document, enroll, tree, stage = (_b.Binding.setUp0, _b.Binding.private, _b.Binding.document,
-                                                      _b.Binding.enroll, _b.Binding.tree, _b.Binding.stage)
+    setUp0, private, document, enroll, stage = (_b.Binding.setUp0, _b.Binding.private, _b.Binding.document,
+                                                _b.Binding.enroll, _b.Binding.stage)
     setUp, outcomes, run_outputs, server, row = (_b.Binding.setUp, _b.Binding.outcomes, _b.Binding.run_outputs,
                                                  _b.Binding.server, _b.Binding.row)
-    tie, links = _b.Binding.tie, _b.Binding.links
+    tie = _b.Binding.tie
 
     def test_the_review_page_shows_the_computed_evidence_and_writes_nothing(self):
         ident = self.tie()
@@ -52,8 +52,8 @@ class Live(unittest.TestCase):
             con.commit()
         expected = {r["decision_id"]: r for r in link_evidence.load(self.project)["messages"]}[ident]
         self.assertEqual((expected["verdict"], expected["sender_kind"]), ("SEVERAL", "agency_portal"))
-        before = self.tree()
-        _server, http = self.server()
+        server, http = self.server()
+        before = server.kept()
         for path in ("/review?id=" + ident, "/review?id=%s&choice=req-a" % ident):
             page = http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})[2]
             shown = section(page)
@@ -65,13 +65,12 @@ class Live(unittest.TestCase):
             self.assertEqual(shown.count("Caltrans, request"), len(expected["candidates"]))
             self.assertIn("Nothing changes until you choose a request and sign", shown)
             self.assertLess(page.index('id="tie-evidence"'), page.index("<h2>Approve</h2>"))
-        self.assertEqual(self.tree(), before)
-        self.assertFalse(self.links.exists())
+        self.assertEqual(server.kept(), before)
 
     def test_unreadable_evidence_says_unavailable_and_the_choice_still_works(self):
         ident = self.tie()
-        _server, http = self.server()
         with mock.patch.object(link_evidence, "load", side_effect=ValueError("link_evidence_ledger_busy")):
+            _server, http = self.server()
             code, _headers, page = http.send("GET", "/review?id=" + ident, headers={"Content-Length": None, "Content-Type": None})
         self.assertEqual(code, 200)
         self.assertIn("We cannot show what we know about this message yet", section(page))

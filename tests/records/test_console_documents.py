@@ -15,6 +15,7 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap, console_layout
 from campaign_tool.records import console_documents as cd, console_export, console_ocr, finding_review
 from campaign_tool.records import console_cited_pages, console_snapshot
+from tests.records.export_console import console_for, serve_export
 
 RUN = "run_1"
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
@@ -350,7 +351,7 @@ class ScreenC(unittest.TestCase):
             {"agency_key": "alpha-pd", "request_id": "R-1", "flags": [], "asks": [
                 {"ask_id": "a1", "text": "First request ask", "rating": "missing", "evidence": [], "flags": []}]}]})
         self.assertEqual(cb.request_numbers(cb.agency_view(cb.load(self.project, RUN), "alpha-pd"))["R-2"], 2)
-        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        server = serve_export(self.project, RUN, actor="op", system=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         pages = {}
         try:
@@ -513,8 +514,10 @@ class ScreenC(unittest.TestCase):
         self.assertIn("alpha-pd", target.read_text())
         self.assertEqual(cd.main(["--project", str(self.project), "--run-id", RUN, "--html", str(target)]), 2)  # no overwrite
 
+    on_project = ("test_document_detail_pin", "test_cited_page_viewer")  # they compare the project with its export
+
     def panel(self, *args, **kwargs):
-        server = ap.build_server(*args, actor="op", system=False, **kwargs)
+        server = (console_for(self) if args else ap.build_server)(*args, actor="op", system=False, **kwargs)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)

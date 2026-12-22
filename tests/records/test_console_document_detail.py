@@ -15,12 +15,17 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import admin_panel as ap, console_export, console_page_document as doc
+from campaign_tool.records import console_export, console_journal, console_ocr, console_page_document as doc
+from campaign_tool.records.extraction_ledger import ensure_schema
+from campaign_tool.records.ledger import store
+from tests.records.export_console import console_for
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_documents import H1, H2, RUN, build, put
 
 
 class DocumentPlainWords(unittest.TestCase):
+    on_project = "test_scanned_document_without"  # on an export the page says nothing of a missing page list
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -33,13 +38,13 @@ class DocumentPlainWords(unittest.TestCase):
              "sources": [{"original_sha256": H1, "item_id": "i-a"}], "expiry": {"date": "2026-11-01"},
              "expiry_state": "stated"}]})
         ledger = self.project / console_export.LEDGER
-        ledger.parent.mkdir()
+        store.initialize(ledger)
         with closing(sqlite3.connect(ledger)) as db, db:
-            db.execute("CREATE TABLE page_state(original_sha256, page_no, method, status, reason, needs_visual_review, "
-                       "confidence, derivative_sha256)")
-            db.executemany("INSERT INTO page_state VALUES (?, ?, ?, ?, NULL, 1, ?, ?)", [
+            ensure_schema(db)  # without its tables the export has no list of scanned pages
+            db.executemany("INSERT INTO page_state(original_sha256, page_no, method, status, needs_visual_review, "
+                           "confidence, derivative_sha256) VALUES (?, ?, ?, ?, 1, ?, ?)", [
                 (H1, 1, "local-ocr-3", "partial", 47, H1), (H1, 2, "local-ocr-3", "partial", 93, H1)])
-        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        server = console_for(self)(self.project, RUN, actor="op", system=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -158,7 +163,7 @@ class DocumentPlainWords(unittest.TestCase):
         self.assertNotIn("task-primary", native)
         self.assertNotIn("scanned pages", visible_text(native))
         # Served: the review list cannot be read, so the page says so, keeps the button and the technical note.
-        with mock.patch.object(doc, "_live_ocr_rows", side_effect=OSError("unreadable")):
+        with mock.patch.object(console_journal.JournalSource, "ocr_pages", side_effect=console_ocr.OcrPagesError("unreadable")):
             status, page = self.get("/document?id=" + H1[:12])
         self.assertEqual(status, 200)
         self.assertIn("We could not read which scanned pages still need checking.", visible_text(page))

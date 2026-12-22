@@ -14,6 +14,7 @@ from campaign_tool.records import admin_panel as ap, console_automation as ca
 from tests.records.test_console_jobs import fake, timer, service
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records import test_console_manual_events as http_fixture
+from tests.records.export_console import serve_export
 from tests.records.test_admin_panel import Base as HttpBase
 from tests.records.test_pipeline_health import NOW, report_for
 from tests.records.test_console_snapshot import Panel, tree_state, OpenSpy
@@ -603,10 +604,11 @@ class AutomationHttp(HttpBase):
     # link would 404); once it is saved, the one button opens that update.
     def test_last_update_button_opens_the_update_only_when_it_is_saved(self):
         root = Path(self.tmp.name)
+        (self.project / "run-outputs" / "run_1").mkdir(parents=True)
         data = report_for(NOW - timedelta(minutes=5))
         (root / "run-report.json").write_text(json.dumps(data))
-        server = ap.build_server(self.project, "run_1", actor="Operator", system=False,
-                                 run_report_path=str(root / "run-report.json"))
+        server = serve_export(self.project, "run_1", actor="Operator", system=False,
+                              run_report_path=str(root / "run-report.json"))
         self.server = server
         self.thread = threading.Thread(target=server.serve_forever, daemon=True)
         self.thread.start()

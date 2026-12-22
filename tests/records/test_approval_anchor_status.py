@@ -1,5 +1,4 @@
 """FLK-CON-1: the pinned export's approval-anchor state is shown on Home and Settings, read-only."""
-import io
 import json
 import os
 import subprocess
@@ -9,7 +8,8 @@ from pathlib import Path
 from unittest import mock
 
 from campaign_tool import approval
-from campaign_tool.records import approval_anchor_status as status, console_export, console_snapshot
+from campaign_tool.records import approval_anchor_status as status, console_snapshot
+from tests.records.export_console import install_export
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import OpenSpy, Panel, RUN2, RUN3
@@ -74,16 +74,14 @@ class Served(Panel):
         """Build a real export of the synthetic live project whose manifest records ``anchor``."""
         dest = self.tmp / ("dest%d" % len(list(self.tmp.glob("dest*"))))
         dest.mkdir(mode=0o700)
-        console_export.build(str(self.live), run, str(dest))
-        manifest = json.loads((dest / "EXPORT.json").read_text())
-        manifest.pop("approval_anchor")
-        if anchor is not ABSENT:
-            manifest["approval_anchor"] = anchor
-        (dest / "EXPORT.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n")
-        buf = io.BytesIO()
-        console_export.write_tar(str(dest), buf)
-        buf.seek(0)
-        return console_export.install(str(self.root), buf)
+
+        def change(dest):
+            manifest = json.loads((dest / "EXPORT.json").read_text())
+            manifest.pop("approval_anchor")
+            if anchor is not ABSENT:
+                manifest["approval_anchor"] = anchor
+            (dest / "EXPORT.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n")
+        return install_export(self.live, run, dest, self.root, change)
 
     def test_home_and_settings_snapshots_for_ok_unavailable_and_old_exports(self):
         self.export_with({"state": "ok"})

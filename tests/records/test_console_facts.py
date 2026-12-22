@@ -5,9 +5,10 @@ import threading
 import unittest
 from unittest import mock
 
-from campaign_tool.records import admin_panel as ap, console_page_facts as page
+from campaign_tool.records import console_page_facts as page
 from campaign_tool.records.outcomes import factsheets as fs
 from campaign_tool.records.outcomes.reading import esc
+from tests.records.export_console import console_for
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_runs import fetch
 from tests.records.test_console_snapshot import RUN, Panel
@@ -46,6 +47,8 @@ def main_html(html):
 
 
 class Facts(Panel):
+    on_project = "test_facts_live"  # compares the project with its export
+
     def put(self, data, project=None):
         path = (project or self.live) / "run-outputs" / RUN / "agency-factsheets.json"
         path.unlink(missing_ok=True)
@@ -53,10 +56,10 @@ class Facts(Panel):
 
     def live_get(self, path, status=200):
         if not hasattr(self, "live_server"):
-            self.live_server = ap.build_server(str(self.live), RUN, actor="operator", system=False)
+            self.live_server = console_for(self)(str(self.live), RUN, actor="operator", system=False)
             thread = threading.Thread(target=self.live_server.serve_forever, daemon=True)
             thread.start()
-            self.addCleanup(lambda: (self.live_server.shutdown(), self.live_server.server_close(), thread.join()))
+            self.addCleanup(lambda server=self.live_server: (server.shutdown(), server.server_close(), thread.join()))
         code, html = fetch(self.live_server, path)
         self.assertEqual(code, status, (path, html[:300]))
         return html
@@ -215,6 +218,8 @@ class Facts(Panel):
         elsewhere = self.tmp / "elsewhere.json"
         elsewhere.write_text(json.dumps(doc()))
         path.symlink_to(elsewhere)
+        self.on_project = "test"  # an export with a link in it is refused, so only the project can show this
+        del self.live_server
         html = self.live_get("/facts")
         self.assertIn("unavailable: unsafe_or_unreadable", html)
         self.assertNotIn(str(elsewhere), html)
