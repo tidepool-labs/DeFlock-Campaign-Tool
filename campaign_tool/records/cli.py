@@ -45,7 +45,6 @@ COMMANDS = {
     "rehearse": ("rehearse", "main"),
     "project-init": ("project_init", "main"),
     "mail-drafts": ("mail_drafts", "main"),
-    "mail-send": ("mail_send", "main"),
     "publish": ("publish", "publish_main"),
     "pipeline-health": ("pipeline_health", "main"),
     "console-check": "console_check",

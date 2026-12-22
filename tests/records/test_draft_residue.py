@@ -1,12 +1,11 @@
-"""Synthetic residue checks and send/placement refusals; never contacts a server."""
+"""Synthetic residue checks and placement refusals; never contacts a server."""
 import unittest
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, draft_residue as dr
 from campaign_tool.records import draft_templates as dt, followup_drafter as fd
-from campaign_tool.records import mail_drafts as md, mail_send as ms
-from tests.records.test_mail_drafts import Base, CANARY, NOW
-from tests.records.test_mail_send import SendBase
+from campaign_tool.records import mail_drafts as md
+from tests.records.test_mail_drafts import Base, CANARY
 
 
 TRIGGERS = (
@@ -65,32 +64,6 @@ class PlacementTests(Base):
         self.assertFalse(self.journal_path().exists())
         self.assertEqual(md.place(self.project, self.config, factory=factory)["failed"], 1)
         factory.assert_not_called()
-
-
-class SendTests(SendBase):
-    def test_preexisting_placement_with_each_residue_refuses_before_imap(self):
-        self.on()
-        for text, _ in TRIGGERS:
-            with self.subTest(text=text):
-                aq.edit(self.project, self.draft_row["id"], "op", text + "\n" + CANARY)
-                row = self.approve(self.draft_row["id"])
-                # Simulate an authentic legacy placement, made before the new gate existed.
-                raw = md.build_message(row, None, self.config["from_addr"], now=NOW)
-                with md._Journal(self.project, True) as journal:
-                    journal.append([md._row(row, "placed", NOW, message_id="<legacy@example.test>",
-                                            folder="Drafts", fingerprint=md.fingerprint(raw))])
-                factory = mock.Mock(side_effect=AssertionError("unexpected IMAP"))
-                info = ms.prepare(self.project, self.send_path, row["id"], imap_factory=factory, now=NOW)
-                self.assertEqual(info["code"], "body_has_draft_residue")
-                for fingerprint in (md.fingerprint(raw), "stale"):
-                    result = ms.send_one(self.project, self.send_path, row["id"], actor="op",
-                                         page_fingerprint=fingerprint, signature="synthetic-signature",
-                                         imap_factory=factory, smtp_factory=self.smtp, now=NOW)
-                    self.assertEqual(result, {"state": "refused", "code": "body_has_draft_residue"})
-                factory.assert_not_called()
-        self.assertEqual(self.smtp.connections, 0)
-        self.assertFalse(self.outbox_path.exists())
-        self.assertNotIn(CANARY, (self.project / "approvals" / ms.RESULTS).read_text())
 
 
 if __name__ == "__main__":

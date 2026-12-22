@@ -66,8 +66,8 @@ file-scope grant to the following two additions to the frozen owned-file list:
 
 - `campaign_tool/records/mail_preview.py`: the review-copy-only preview avoids
   mail lookup/configuration and shows no mail recipient, sender or subject.
-- `campaign_tool/records/mail_send.py`: the explicit `review_copy_not_mail`
-  refusal prevents either review-copy kind from entering send preparation.
+- `campaign_tool/records/mail_send.py`: a refusal of both review-copy kinds in the
+  console's own send path. That path is gone; neither kind is ever placed in Drafts.
 
 These narrowly scoped additions implement the existing requirement that agency
 summaries and corrections are not email, including after copy approval. This
@@ -108,7 +108,7 @@ handling is unchanged: identical imports do not duplicate or reopen rejection;
 changed body/evidence under the same identity refuses for operator resolution.
 
 **Approve copy (draft-copy decision only; nothing is posted, sent or published)**
-records only the copy decision, even when sending is enabled. Both kinds are
+records only the copy decision. Both kinds are
 explicitly non-mail before admission: they cannot be placed or sent, and cannot be
 converted by `public_packets.from_queue` or automatically become `next-site-update`.
 Copy approval never makes an eligible public packet or supplies human/legal/source
@@ -154,7 +154,7 @@ not rewritten/recalled here. Review-copy and next-step revision changes only the
 copy decision; it does not undo prior mail/site use or authorize publication.
 Message ties, rejected rows and packet pages gain no Revise action. Packet key
 recovery stays **cancel → re-propose → new signature**, not queue-style pending
-recovery. Exact-revision placement/send checks remain unchanged.
+recovery. Exact-revision placement checks remain unchanged.
 
 ## Proposed-only promotion of approved review copy (CONDRAFT-06)
 
@@ -267,7 +267,7 @@ plain text; no document-supplied link is clickable. The panel reads no raw `.eml
 
 Use **Edit** to remove draft banners, `# Draft (` headings, `[EDIT ME]` placeholders,
 reviewer notes, `BEFORE SENDING` instructions and template footers before approving.
-Placement and sending refuse remaining residue with `body_has_draft_residue`;
+Placement refuses remaining residue with `body_has_draft_residue`;
 approval alone does not make a working draft ready to send.
 
 - **Approve** follows the approval queue: the form shows the exact `approval_payload` bytes; sign them elsewhere
@@ -341,8 +341,7 @@ not editable `To:`/`Subject:` body lines or guessed tracker labels. Use one bare
 email address, not a display name or recipient list. Only a new letter (no
 thread, `custodian` basis) may instead give `"to"` as a JSON list of 2 to 3
 distinct bare addresses; it is placed as one `To:` header (`a@x, b@y`, no Cc),
-and the console send path still refuses it (`recipient_ambiguous`), so G sends
-it from the Drafts folder. All envelope values reject
+and G sends it from the Drafts folder. All envelope values reject
 CR/LF and control characters; subject is at most 998 UTF-8 bytes. The basis has
 exactly those four keys, requires actual `true`, and source ID/locator are nonblank,
 control-free, at most 1024 UTF-8 bytes. With no thread, basis must be `custodian`;
@@ -369,21 +368,15 @@ missing fields, nonregular/multiply-linked input, symlink leaves or ancestors,
 and input over 128 KiB are refused. Reading is bounded and nonblocking.
 
 Review the full draft and edit it in the console before approval. Pending rows
-cannot be placed or sent. Queue approval still only enables the existing separate
-placement step; later sending still requires G's **separate recipient/text outbox
-signature**, every send switch, kill file and cap. Import grants none of those.
+cannot be placed or sent. Queue approval only enables the separate placement
+step; it sends nothing. G sends the letter himself from the Drafts folder.
 
 ## Sending an approved draft
 
-With `--send-config`, the separate `/send` review and human POST send one approved,
-placed draft; draft approval alone never sends it. `records mail-send init` writes
-`enabled: false`, `live: false` and the SEND-STOP file; `--test-recipient ADDR`
-sets the only allowed recipient in test mode. Omitted `live` also means test mode.
-Other recipients are refused `test_mode_recipient`; without a test recipient,
-sending is refused `test_recipient_missing`. The draft stays approved, not sent.
-Only G may set `"live": true` in owner-only `approvals/send.json`; there is no
-console switch or CLI flag for that. Every existing switch, kill file, cap,
-fingerprint, typed-confirmation and outbox-signature check still applies.
+The console sends nothing. An approved letter is placed in the Drafts folder, and G
+sends it from there himself. `approvals/mail-send.jsonl` holds the attempts of an
+earlier send path of the console, which is gone. The pages still read it, so a letter
+that went out, or may have gone out, says so.
 
 ## Local-only model
 
@@ -543,7 +536,7 @@ notify/backstop reserve inside the unit timeout; a run or arrival follow-up that
 ### Serving an export (DFGL-16A)
 
 `records panel --export-root DIR --run-id auto --actor NAME` serves the export `DIR/current` points at; `--project` is not given.
-It is refused (`export_mode_invalid`, exit 2) with `--project`, `--run-id` other than `auto`, `--send-config`, `--mail-drafts-config` or
+It is refused (`export_mode_invalid`, exit 2) with `--project`, `--run-id` other than `auto`, `--mail-drafts-config` or
 `--render`, and when `DIR` is not absolute, not owner-only 0700 or not its own `realpath` (a symlink). `--manual-events DIR2` is allowed
 only when `DIR2` is disjoint from `DIR`; without it the manual-event POST is refused like every other POST.
 

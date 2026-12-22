@@ -73,7 +73,7 @@ class EngineTests(Base):
         self.assertEqual(ev["planned_send_date"], DAY)
         self.assertGreater(ev["unfilled"], 0)
         model = {"now": datetime(2027, 1, 1, tzinfo=timezone.utc), "queue": {"rows": [row]},
-                 "sends": {"rows": [], "configured": False}, "public": {"lines": []}, "packets": {"rows": []},
+                 "sends": {"rows": []}, "public": {"lines": []}, "packets": {"rows": []},
                  "timeline": {"doc": {"requests": []}}}
         home = console_home.decision_rows(model, model["now"].date())
         self.assertEqual(home[0]["kind_group"], "follow-up")
