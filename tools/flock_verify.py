@@ -3,8 +3,8 @@
   start RUNDIR --provider P --model M  |  --check RUNDIR  |  finish RUNDIR [--golden CSV]  |  current RUNDIR [--golden CSV]
   current RUNDIR [--golden CSV] --json  (one flock-verify-current-v1 document: per-output state, symlink, rows; counts; errors)
   diff OLD NEW [--json]  (two runs of one agency: added/removed/changed findings, public-ok lost/gained; read-only)
-  matrix RUNDIR... --out DIR  (one finished run per agency -> COMPARE-MATRIX.csv, topic x agency ratings for flock_report.py region)
-Exit 1 = errors, 2 = usage, 3 = family refusal (equal, missing or unknown); for diff, 3 = a public-ok row was lost.
+  matrix RUNDIR... --out DIR  (each agency's latest run, finished -> COMPARE-MATRIX.csv, topic x agency ratings for flock_report.py region)
+Exit 1 = errors, 2 = usage, 3 = family refusal (equal, missing or unknown); for diff, 3 = a public-ok row was lost; matrix: 1 for every refusal.
 Prints ids, labels and counts only.
 start/finish RUNDIR must lie outside the repository."""
 import argparse, contextlib, csv, importlib.util, io, json, os, re, sys, tempfile
@@ -215,8 +215,6 @@ def diff(olddir, newdir, as_json=False):  # ids and labels only; refusals stay o
     return code
 
 def finished(run):  # -> (why this run may not be rated, or None; its findings; its verdicts); names and counts only
-    if (run.parent.name, run.parent.parent.parent.name) != ("runs", "agencies"):
-        return "is not a run folder", [], {}
     if refusal := family(run):
         return refusal, [], {}
     if any(p.is_dir() and compare.facts_tool.valid_date(p.name) and p.name > run.name for p in run.parent.iterdir()):
@@ -228,8 +226,10 @@ def finished(run):  # -> (why this run may not be rated, or None; its findings; 
         return "is not finished", [], {}
     return None, findings, verify
 
-def matrix(dirs, out):  # the latest finished run of each agency -> COMPARE-MATRIX.csv for flock_report.py region; any refusal writes nothing
+def matrix(dirs, out):  # each agency's latest run -> COMPARE-MATRIX.csv for flock_report.py region; one that is not finished refuses them all
     runs, out, cells, rank = [Path(d).resolve() for d in dirs], Path(out).resolve(), {}, dict(compare.RANK, rejected=-1)
+    if not all((r.parent.name, r.parent.parent.parent.name) == ("runs", "agencies") and compare.facts_tool.valid_date(r.name) for r in runs):
+        return print("matrix: RUNDIR must be <store>/agencies/<slug>/runs/<date>") or 1
     slugs = [run.parent.parent.name for run in runs]
     errs = ["give one run per agency"] if len(set(slugs)) < len(slugs) else []
     for slug, run in zip(slugs, runs):
@@ -252,7 +252,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["matrix"]:
         parser = argparse.ArgumentParser(prog="flock_verify.py matrix", description="matrix RUNDIR... --out DIR: ratings of several agencies")
-        parser.add_argument("rundir", nargs="+", help="the latest finished run of an agency, one per agency")
+        parser.add_argument("rundir", nargs="+", help="the latest run of an agency; it must be finished")
         parser.add_argument("--out", required=True, help="folder for COMPARE-MATRIX.csv, outside the repository and the stores")
         args = parser.parse_args(argv[1:])
         try:

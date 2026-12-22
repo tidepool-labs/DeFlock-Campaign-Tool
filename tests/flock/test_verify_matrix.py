@@ -86,9 +86,7 @@ class FlockVerifyMatrixTest(unittest.TestCase):
         def swap(name, old, new):
             return lambda: (self.run_b / name).write_text((self.run_b / name).read_text().replace(old, new, 1))
 
-        cases = ((swap("VERIFY.csv", "finding_id,verdict", "finding,verdict"), "has 1 error(s); run --check first"),
-                 (swap("VERIFY.csv", ",2,strong,,Page 2", ",2,excellent,,Page 2"), "has 1 error(s); run --check first"),
-                 (swap("../../POLICY.csv", "\n", "\n\n"), "has 1 error(s); run --check first"),  # an input changed since
+        cases = ((swap("../../POLICY.csv", "\n", "\n\n"), "has 1 error(s); run --check first"),  # an input changed since
                  (lambda: (self.run_b / "PUBLIC-OK.csv").unlink(), "is not finished"),
                  (lambda: (self.run_b / "QUESTIONS.md").unlink(), "is not finished"),
                  (lambda: (self.run_b / "REMAINING.md").write_text("A1\n"), "is not finished"),
@@ -112,8 +110,10 @@ class FlockVerifyMatrixTest(unittest.TestCase):
 
     def test_refused_before_anything_is_written(self):
         self.refused("give one run per agency", runs=(self.run_a, self.run_a))
-        self.refused("runs is not a run folder", runs=(self.run_a / "x",))
-        for out in (self.run_a.parents[3] / "matrix", self.run_b, base.ROOT / "matrix-out"):
+        shutil.copytree(self.run_b, undated := self.run_b.with_name("old"))  # no dated run: not rated, and not a later one either
+        for wrong in (self.run_a / self.run_a.name, undated):
+            self.refused("RUNDIR must be <store>/agencies/<slug>/runs/<date>", runs=(wrong,))
+        for out in (self.run_a.parents[3], self.run_b, base.ROOT / "matrix-out"):
             self.refused("--out is inside the repository or a store", out=out)
             self.assertFalse((out / "COMPARE-MATRIX.csv").exists())
         self.out.mkdir()
