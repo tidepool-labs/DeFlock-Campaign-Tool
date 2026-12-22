@@ -76,7 +76,7 @@ An offline test suite (synthetic fixtures only, no network) runs in GitHub Actio
 
 ## Digest and outbox (tested offline)
 
-`campaign_tool/digest` does deterministic redaction with stable placeholders, versioned detectors with exact locators and an optional model over redacted text only (`strict_local` refuses non-local model hosts); every conclusion without a model is `needs_attorney_review`. `campaign_tool/outbox.py` is the only code that sends records requests: a journal with idempotent keys, approval and identity requirements, per-agency daily and fee caps, MuckRock 402 → blocked, and ambiguous failures that block resends until reconciled. See [docs/CONTRACTS.md](docs/CONTRACTS.md#privacy-tiers) and [docs/OUTBOX.md](docs/OUTBOX.md). No live send has been made.
+`campaign_tool/digest` does deterministic redaction with stable placeholders, versioned detectors with exact locators and an optional model over redacted text only (`strict_local` refuses non-local model hosts); no command calls the model part; every conclusion without a model is `needs_attorney_review`. `campaign_tool/outbox.py` is the only code that sends records requests: a journal with idempotent keys, approval and identity requirements, per-agency daily and fee caps, MuckRock 402 → blocked, and ambiguous failures that block resends until reconciled. See [docs/CONTRACTS.md](docs/CONTRACTS.md#privacy-tiers) and [docs/OUTBOX.md](docs/OUTBOX.md). No live send has been made.
 
 ## Run the records pipeline
 

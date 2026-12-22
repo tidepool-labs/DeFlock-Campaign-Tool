@@ -81,16 +81,19 @@ Python: `campaign_tool.discovery.locate(query) -> Location` (county_fips, county
 
 ## Privacy tiers
 
+No command makes a digest or calls a digest model any more, and none reads `REDACTION_DENYLIST`,
+`PRIVACY_TIER` or `MODEL_BASE_URL`. These are the rules of the library `campaign_tool/digest`:
+
 `redacted_cloud` (default): records stay on the box; `campaign_tool/digest/redact.py` replaces plates, e-mail
 addresses, phone numbers, street addresses, SSN-like numbers, dates of birth after a label,
 names after a rank title or a name-like label (`Name:`, `Requester:`, `Sincerely,` ...) and
-every `REDACTION_DENYLIST` phrase with stable placeholders before any text reaches the
+every phrase of the caller's `denylist` with stable placeholders before any text reaches the
 model; attachment member names and sheet titles are never sent (the model sees unit numbers
 and page numbers only). **A bare personal name in running text is not recognised by any
 regex**, so every name the organizers know of (requesters, clerks, officers named in earlier
-records) belongs in `REDACTION_DENYLIST`. Over-redaction is harmless; the digest records
+records) belongs in that list. Over-redaction is harmless; the digest records
 counts, never the mapping. `strict_local`: text never leaves the box; a model, if any, must
-be loopback or on the tailnet, and any other `MODEL_BASE_URL` is refused before a request is made.
+be loopback or on the tailnet, and any other model address is refused before a request is made.
 
 Model calls require a direct response from the configured endpoint. With `redacted_cloud`,
 remote endpoints require HTTPS. For development, HTTP is supported on a literal loopback
