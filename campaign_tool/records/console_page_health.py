@@ -7,8 +7,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import console_automation as automation, console_data_age, console_layout, console_runs_model, daily_backup
-from . import pipeline_health as health
+from . import console_automation as automation, console_data_age, console_jobs as jobs, console_layout, console_runs_model
+from . import daily_backup, pipeline_health as health
 from .outcomes.reading import esc
 
 PATHS = ("/health",)
@@ -441,12 +441,12 @@ def _backup_runs(runner):
     """(a run is going, when the last one started, when the last one that ended did, when the timer last fired), or None when
     systemd cannot tell. A restart of the machine leaves NEVER for all but the timer."""
     # The timer first, so that a run that starts between the two questions is seen as going.
-    timer = automation.jobs._show(runner, "records-backup-check.timer", ("LoadState", "LastTriggerUSec"))
-    service = automation.jobs._show(runner, "records-backup-check.service", (
+    timer = jobs._show(runner, "records-backup-check.timer", ("LoadState", "LastTriggerUSec"))
+    service = jobs._show(runner, "records-backup-check.service", (
         "LoadState", "ActiveState", "InactiveExitTimestamp", "InactiveEnterTimestamp"))
     if not service or not timer or service["LoadState"] != "loaded":
         return None
-    times = [NEVER if automation.jobs._stamp(text) == "never" else automation._systemd_time(text) for text in (
+    times = [NEVER if jobs._stamp(text) == "never" else automation._systemd_time(text) for text in (
         service.get("InactiveExitTimestamp"), service.get("InactiveEnterTimestamp"), timer.get("LastTriggerUSec", ""))]
     return None if None in times else (service.get("ActiveState") not in ("inactive", "failed"), *times)
 
@@ -560,7 +560,7 @@ def serve(handler):
     places = dict(PLACES, records_root="This console's copy") if pin else PLACES
     report, fault = assessment(options, pin, handler.server.analysis_root, now)
     checks = report.get("checks", [])
-    backup, ended, details = _backup(handler.server.backup_alerts_dir, now, automation.jobs.runner_of(handler))
+    backup, ended, details = _backup(handler.server.backup_alerts_dir, now, jobs.runner_of(handler))
     rolled = list(checks or [UNREAD]) + [backup]
     others = (("Backups", ended),
               ("Storage space", _plain_space(system, ((places["runtime"], runtime), (places["records_root"], root)))),
