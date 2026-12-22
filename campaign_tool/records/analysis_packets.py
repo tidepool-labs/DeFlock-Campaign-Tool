@@ -16,7 +16,9 @@ from .outcomes import received_items as ri
 from .run_stages import LedgerBusy, snapshot_ro
 
 SCHEMA, MEMBER, LIMIT, RECEIPT = "records-analysis-packet-v2", re.compile(r"[a-z0-9-]+-[0-9a-f]{12}\.json"), 1 << 20, "analysis-packets-imported.jsonl"
-CITE = re.compile(r"record ([0-9a-f]{12}) page ([1-9][0-9]{0,8}) \(([^()\s]+)\)", re.ASCII)  # the one shape analysis_bridge writes
+# the shapes analysis_bridge writes: a page, or the line, record or sheet row of a record that has no pages
+CITE = re.compile(r"record ([0-9a-f]{12}) (page [1-9][0-9]{0,8}|line [1-9][0-9]{0,8}|record [1-9][0-9]{0,8}|"
+                  r'sheet "(?:[^"\\]|\\.)*" row [1-9][0-9]{0,8}) \(([^()\s]+)\)', re.ASCII)
 
 
 def _members(args):
@@ -85,8 +87,28 @@ def _count(project, sha, cache):
     return cache[key]
 
 
+def _places(project, sha, cache):
+    """-> the line/record/sheet-row locators of one received record from its read-only current extraction; empty when the
+    record is paged or they cannot be established. Built exactly as analysis_export renders them."""
+    key = ("places", sha)
+    if key not in cache:
+        processing = Path(os.path.abspath(project)) / "processing-v1"
+        try:
+            with snapshot_ro(processing / "ledger.sqlite") as db:
+                db.row_factory = sqlite3.Row
+                units, diagnostics, _ = ri._current_units(db, processing, sha, locators=True)
+            body = ae._row_blocks(units) if diagnostics == ["page_locator_unavailable"] else None
+            cache[key] = frozenset(ae.row_places(body or b""))
+        except LedgerBusy:
+            raise
+        except (ae.Refusal, sqlite3.Error, ValueError, OSError, KeyError, TypeError, RecursionError):
+            cache[key] = frozenset()
+    return cache[key]
+
+
 def _pages(project, packet, cache):
-    """-> PACKET_PAGE_OUT_OF_RANGE unless every generated `record <12 hex> page <n> (<fact>)` citation names a page its document has, else None."""
+    """-> PACKET_PAGE_OUT_OF_RANGE unless every generated `record <12 hex> <page n | row locator> (<fact>)` citation names a
+    page or row its document has, else None."""
     docs, cites = {d["sha256"] for d in packet["documents"]}, []
     for cite in packet.get("citations") or []:
         ref = cite.get("ref") if isinstance(cite, dict) else None
@@ -94,12 +116,16 @@ def _pages(project, packet, cache):
             continue  # a legal citation: opaque, no grammar of its own
         match = CITE.fullmatch(ref)
         full = {s for s in docs if match and s.startswith(match[1])}
-        if len(full) != 1:
+        if not match or len(full) != 1:
             return "PACKET_PAGE_OUT_OF_RANGE"
-        cites.append((full.pop(), int(match[2])))
-    for sha, page in cites:
+        cites.append((full.pop(), match[2]))
+    for sha, where in cites:
+        if not where.startswith("page "):
+            if where not in _places(project, sha, cache):
+                return "PACKET_PAGE_OUT_OF_RANGE"
+            continue
         count = _count(project, sha, cache)
-        if count is None or page > count:
+        if count is None or int(where[5:]) > count:
             return "PACKET_PAGE_OUT_OF_RANGE"
     return None
 

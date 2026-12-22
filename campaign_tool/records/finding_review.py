@@ -302,6 +302,17 @@ def _verdicts(ev):
     return {r.get("finding_id"): r.get("verdict") for r in bridge._table(ev["run"] / "VERIFY.csv")}
 
 
+def _cited(ev, ident):
+    """One cited fact for review; a row/line record also says which sheet row, record or line it is (`where`)."""
+    from . import analysis_bridge as bridge
+    fact = ev["facts"].get(ident, {})
+    cited = {"fact_id": ident, "source_sha256": fact.get("source_sha256"), "page": fact.get("page"), "quote": fact.get("verbatim_quote")}
+    rows, at = ev["places"].get(fact.get("source_sha256"), []), bridge._whole(fact.get("page"))
+    if at and at <= len(rows):
+        cited["where"] = rows[at - 1]
+    return cited
+
+
 def list_findings(root, *, agency=None):
     """Read-only rows for the current PUBLIC-OK findings, in agency / finding_id order; each carries the exact payload to sign."""
     root = _admit(root)
@@ -328,9 +339,7 @@ def list_findings(root, *, agency=None):
                     digest = payload = None
                 row_out.update(topic=found["topic"], claim=found["claim"], fact_ids=found["fact_ids"], rule_ids=found["rule_ids"],
                                finding_sha256=digest, payload=payload, review_state=state["state"], reason=state.get("reason"),
-                               facts=[{"fact_id": i, "source_sha256": ev["facts"].get(i, {}).get("source_sha256"), "page": ev["facts"].get(i, {}).get("page"),
-                                       "quote": ev["facts"].get(i, {}).get("verbatim_quote")}
-                                      for i in found["fact_ids"].split(";") if i])
+                               facts=[_cited(ev, i) for i in found["fact_ids"].split(";") if i])
             rows.append(row_out)
     return sorted(rows, key=lambda r: (r["agency"], r["finding_id"]))
 
