@@ -1,0 +1,569 @@
+all, 1 dry run: databases written []
+all, 1 dry run: exit code 3
+all, 1 dry run: message .msg as an attachment, sha256 9a096964: not saved
+all, 1 dry run: message .msg as the message, sha256 f603ed20: not saved
+all, 1 dry run: message bounce of our letter, listed, sha256 d448e8b0: not saved
+all, 1 dry run: message bounce of our letter, not listed, sha256 5cd996fd: not saved
+all, 1 dry run: message nested mail, attached file, sha256 cbed2a41: not saved
+all, 1 dry run: message nested mail, forwarded, sha256 2c3ee7e7: not saved
+all, 1 dry run: message nested mail, plain receipt, sha256 40eaec8c: not saved
+all, 1 dry run: message our letter in Sent, sha256 e5f6a6ca: not saved
+all, 1 dry run: message plain mail, sha256 661d00ff: not saved
+all, 1 dry run: message same bytes twice in one mail, first folder, sha256 3c6e4aae: not saved
+all, 1 dry run: message same bytes twice in one mail, second folder, sha256 3c6e4aae: not saved
+all, 1 dry run: message two attachments, sha256 690d88d7: not saved
+all, 1 dry run: message unresolved attachment, sha256 bfd823a6: not saved
+all, 1 dry run: message unresolved original, sha256 09eb320a: not saved
+all, 1 dry run: report adopted_attachments 0
+all, 1 dry run: report adopted_messages 0
+all, 1 dry run: report already_adopted 0
+all, 1 dry run: report attachments 17
+all, 1 dry run: report coded_gap_attachments 2
+all, 1 dry run: report coded_gap_messages 5
+all, 1 dry run: report coded_gaps {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}
+all, 1 dry run: report eligible_new_messages 9
+all, 1 dry run: report failures {}
+all, 1 dry run: report gaps {"duplicate_receipt_identity": 1, "incomplete_receipt": 1, "invalid_receipt_file": 1}
+all, 1 dry run: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
+all, 1 dry run: report identity_conflicts {}
+all, 1 dry run: report incomplete_messages 0
+all, 1 dry run: report mode "dry-run"
+all, 1 dry run: report new_attachments 17
+all, 1 dry run: report new_messages 14
+all, 1 dry run: report pending_attachments 15
+all, 1 dry run: report pending_messages 9
+all, 1 dry run: report receipts 14
+all, 1 dry run: report resumed_messages 0
+all, 1 dry run: report source "mail-history"
+all, 1 dry run: report unaccepted_coded_gaps {"ambiguous_inline_body_part": 1}
+all, 1 dry run: report unfinalized_runs 0
+all, 1 dry run: rows in intake.sqlite {"meta": 1, "runs": 1}
+all, 2 first apply: + 13 x stage_attempts {"created_at": "<created_at>", "id": "<id>", "outcome": "accepted", "reason": "validated", "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "subject_sha256": "<subject_sha256>"}
+all, 2 first apply: + 13 x stage_claims {"claim_id": "<claim_id>", "content_sha256": "<content_sha256>", "expires_at": "<expires_at>", "input_receipts": {"original": "<original>"}, "leased_at": "<leased_at>", "owner": "runner-preserver", "profile_sha256": "<profile_sha256>", "revision": 1, "run_id": "<run_id>", "stage": "preserve", "subject_sha256": "<subject_sha256>"}
+all, 2 first apply: + 13 x stage_content {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "created_at": "<created_at>", "revision": 1, "run_id": "<run_id>", "stage": "preserve", "subject_sha256": "<subject_sha256>", "tier": "A"}
+all, 2 first apply: + 13 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "extract", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "preserve", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "sequence": "<sequence>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner-preserver", "reason": null, "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "preserve", "status": "in_progress", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "extract", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+all, 2 first apply: + 13 x stage_transitions {"event_sequence": "<event_sequence>", "input_receipts": {"original": "<original>"}, "receipt_sha256": "<receipt_sha256>", "revision": 1, "run_id": "<run_id>", "stage": "preserve", "status": "done", "subject_sha256": "<subject_sha256>", "validator_id": "wp2-mail-cas-preserver-v3:<folders>"}
+all, 2 first apply: + 13 x stage_validation_authority {"claim_id": "<claim_id>", "owner": "runner-preserver", "profile_sha256": "<profile_sha256>", "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "test_only": 0, "validator_id": "wp2-mail-cas-preserver-v3:<folders>"}
+all, 2 first apply: + file intake/blobs/26794d23, mode 400, 548 bytes, sha256 26794d23
+all, 2 first apply: + file intake/blobs/2c3ee7e7, mode 400, 977 bytes, sha256 2c3ee7e7
+all, 2 first apply: + file intake/blobs/3c6e4aae, mode 400, 730 bytes, sha256 3c6e4aae
+all, 2 first apply: + file intake/blobs/57f99bf1, mode 400, 36 bytes, sha256 57f99bf1
+all, 2 first apply: + file intake/blobs/661d00ff, mode 400, 341 bytes, sha256 661d00ff
+all, 2 first apply: + file intake/blobs/690d88d7, mode 400, 719 bytes, sha256 690d88d7
+all, 2 first apply: + file intake/blobs/6b010d7b, mode 400, 36 bytes, sha256 6b010d7b
+all, 2 first apply: + file intake/blobs/7abb944e, mode 400, 36 bytes, sha256 7abb944e
+all, 2 first apply: + file intake/blobs/9a096964, mode 400, 8677 bytes, sha256 9a096964
+all, 2 first apply: + file intake/blobs/cbed2a41, mode 400, 1241 bytes, sha256 cbed2a41
+all, 2 first apply: + file intake/blobs/d6055f63, mode 400, 36 bytes, sha256 d6055f63
+all, 2 first apply: + file intake/blobs/e5f6a6ca, mode 400, 362 bytes, sha256 e5f6a6ca
+all, 2 first apply: + file intake/blobs/f603ed20, mode 400, 6144 bytes, sha256 f603ed20
+all, 2 first apply: + file intake/native-items/57825ba7, mode 600, 1659 bytes, sha256 57825ba7
+all, 2 first apply: + file intake/native-streams/26794d23, mode 600, 548 bytes, sha256 26794d23
+all, 2 first apply: + file intake/native-streams/97a8d6db, mode 600, 56 bytes, sha256 97a8d6db
+all, 2 first apply: + file intake/native-streams/af56c626, mode 600, 36 bytes, sha256 af56c626
+all, 2 first apply: + file intake/native-streams/bf4da28b, mode 600, 20 bytes, sha256 bf4da28b
+all, 2 first apply: + file intake/native-streams/d3456ca7, mode 600, 16 bytes, sha256 d3456ca7
+all, 2 first apply: + file intake/native-streams/f42886a8, mode 600, 42 bytes, sha256 f42886a8
+all, 2 first apply: + file intake/native-streams/fba43144, mode 600, 88 bytes, sha256 fba43144
+all, 2 first apply: + file intake/verification-receipts/06ab07a3, mode 400, 945 bytes, sha256 06ab07a3
+all, 2 first apply: + file intake/verification-receipts/3e3b9b54, mode 400, 371 bytes, sha256 3e3b9b54
+all, 2 first apply: + file intake/verification-receipts/50342232, mode 400, 1969 bytes, sha256 50342232
+all, 2 first apply: + file intake/verification-receipts/70244799, mode 400, 6686 bytes, sha256 70244799
+all, 2 first apply: + file intake/verification-receipts/79f37b71, mode 400, 1935 bytes, sha256 79f37b71
+all, 2 first apply: + file intake/verification-receipts/b921045b, mode 400, 5999 bytes, sha256 b921045b
+all, 2 first apply: + file intake/verification-receipts/d92d2ef8, mode 400, 944 bytes, sha256 d92d2ef8
+all, 2 first apply: + file intake/verification-receipts/dd3621c9, mode 400, 945 bytes, sha256 dd3621c9
+all, 2 first apply: + file intake/verification-receipts/fd113c4d, mode 400, 373 bytes, sha256 fd113c4d
+all, 2 first apply: + file intake/writer.lock, mode 600, 0 bytes, sha256 e3b0c442
+all, 2 first apply: + folder intake/native-items, mode 700
+all, 2 first apply: + folder intake/native-streams, mode 700
+all, 2 first apply: + folder intake/verification-receipts, mode 700
+all, 2 first apply: + ledger_meta {"key": "extension:stage_authority_v1", "value": "0d61d412"}
+all, 2 first apply: + ledger_meta {"key": "extension:stage_controller_v1", "value": "45ebf80a"}
+all, 2 first apply: + mail_messages 14b159db headers {"fields": [["From", "clerk.roe@agency.example.invalid"], ["To", "organizer@campaign.example.invalid"], ["Subject", "Synthetic nested forward"], ["Date", "Fri, 02 Jan 2026 03:04:05 +0000"], ["Message-ID", "<nested-forward@parity.example.invalid>"], ["MIME-Version", "1.0"], ["Content-Type", "multipart/mixed; boundary=\"nested-forward\""]], "message_id_status": "single_declared_header", "parser_defects": [], "provider_attested": false, "received_at_source": "absent_or_unparsed", "schema": "verified-eml-headers-v1", "source_original_sha256": "2c3ee7e7"}
+all, 2 first apply: + mail_messages 14b159db {"account": "fixture-account", "account_provenance_status": "configured_namespace_unattested", "eml_sha256": "2c3ee7e7", "folder": "Records", "id": "14b159db", "message_id": "<nested-forward@parity.example.invalid>", "received_at": null, "uid": 6, "uidvalidity": 900}
+all, 2 first apply: + mail_messages 225d3f34 headers {"fields": [["From", "clerk.roe@agency.example.invalid"], ["To", "organizer@campaign.example.invalid"], ["Subject", "Synthetic two files"], ["Date", "Fri, 02 Jan 2026 03:04:05 +0000"], ["Message-ID", "<two-files@parity.example.invalid>"], ["MIME-Version", "1.0"], ["Content-Type", "multipart/mixed; boundary=\"two-files\""]], "message_id_status": "single_declared_header", "parser_defects": [], "provider_attested": false, "received_at_source": "absent_or_unparsed", "schema": "verified-eml-headers-v1", "source_original_sha256": "690d88d7"}
+all, 2 first apply: + mail_messages 225d3f34 {"account": "fixture-account", "account_provenance_status": "configured_namespace_unattested", "eml_sha256": "690d88d7", "folder": "Records", "id": "225d3f34", "message_id": "<two-files@parity.example.invalid>", "received_at": null, "uid": 2, "uidvalidity": 900}
+all, 2 first apply: + mail_messages 309fabbc headers {"fields": [["From", "clerk.roe@agency.example.invalid"], ["To", "organizer@campaign.example.invalid"], ["Subject", "Synthetic plain"], ["Date", "Fri, 02 Jan 2026 03:04:05 +0000"], ["Message-ID", "<plain@parity.example.invalid>"], ["MIME-Version", "1.0"], ["Content-Type", "multipart/mixed; boundary=\"plain\""]], "message_id_status": "single_declared_header", "parser_defects": [], "provider_attested": false, "received_at_source": "exporter_declared_internaldate", "schema": "verified-eml-headers-v1", "source_original_sha256": "661d00ff"}
+all, 2 first apply: + mail_messages 309fabbc {"account": "fixture-account", "account_provenance_status": "configured_namespace_unattested", "eml_sha256": "661d00ff", "folder": "Records", "id": "309fabbc", "message_id": "<plain@parity.example.invalid>", "received_at": "2026-01-02T03:04:05Z", "uid": 1, "uidvalidity": 900}
+all, 2 first apply: + mail_messages 511dd082 headers {"fields": [["From", "clerk.roe@agency.example.invalid"], ["To", "organizer@campaign.example.invalid"], ["Subject", "Synthetic same bytes"], ["Date", "Fri, 02 Jan 2026 03:04:05 +0000"], ["Message-ID", "<same-bytes@parity.example.invalid>"], ["MIME-Version", "1.0"], ["Content-Type", "multipart/mixed; boundary=\"same-bytes\""]], "message_id_status": "single_declared_header", "parser_defects": [], "provider_attested": false, "received_at_source": "exporter_declared_internaldate", "schema": "verified-eml-headers-v1", "source_original_sha256": "3c6e4aae"}
+all, 2 first apply: + mail_messages 511dd082 {"account": "fixture-account", "account_provenance_status": "configured_namespace_unattested", "eml_sha256": "3c6e4aae", "folder": "Records", "id": "511dd082", "message_id": "<same-bytes@parity.example.invalid>", "received_at": "2026-01-02T03:04:05Z", "uid": 3, "uidvalidity": 900}
+all, 2 first apply: + mail_messages 957aee13 headers {"fields": [["From", "organizer@campaign.example.invalid"], ["To", "gone@agency.example.invalid"], ["Subject", "Synthetic own letter"], ["Date", "Fri, 02 Jan 2026 03:04:05 +0000"], ["Message-ID", "<own-letter@parity.example.invalid>"], ["MIME-Version", "1.0"], ["Content-Type", "multipart/mixed; boundary=\"own-letter\""]], "message_id_status": "single_declared_header", "parser_defects": [], "provider_attested": false, "received_at_source": "exporter_declared_internaldate", "schema": "verified-eml-headers-v1", "source_original_sha256": "e5f6a6ca"}
+all, 2 first apply: + mail_messages 957aee13 {"account": "fixture-account", "account_provenance_status": "configured_namespace_unattested", "eml_sha256": "e5f6a6ca", "folder": "Sent", "id": "957aee13", "message_id": "<own-letter@parity.example.invalid>", "received_at": "2026-01-02T03:04:05Z", "uid": 10, "uidvalidity": 900}
+all, 2 first apply: + mail_messages 9634a9ef headers {"fields": [["From", "clerk.roe@agency.example.invalid"], ["To", "organizer@campaign.example.invalid"], ["Subject", "Synthetic nested file"], ["Date", "Fri, 02 Jan 2026 03:04:05 +0000"], ["Message-ID", "<nested-file@parity.example.invalid>"], ["MIME-Version", "1.0"], ["Content-Type", "multipart/mixed; boundary=\"nested-file\""]], "message_id_status": "single_declared_header", "parser_defects": [], "provider_attested": false, "received_at_source": "absent_or_unparsed", "schema": "verified-eml-headers-v1", "source_original_sha256": "cbed2a41"}
+all, 2 first apply: + mail_messages 9634a9ef {"account": "fixture-account", "account_provenance_status": "configured_namespace_unattested", "eml_sha256": "cbed2a41", "folder": "Records", "id": "9634a9ef", "message_id": "<nested-file@parity.example.invalid>", "received_at": null, "uid": 5, "uidvalidity": 900}
+all, 2 first apply: + mail_messages b6c4ace7 headers {"fields": [["From", "clerk.roe@agency.example.invalid"], ["To", "organizer@campaign.example.invalid"], ["Subject", "Synthetic outlook"], ["Date", "Fri, 02 Jan 2026 03:04:05 +0000"], ["Message-ID", "<outlook@parity.example.invalid>"], ["MIME-Version", "1.0"], ["Content-Type", "multipart/mixed; boundary=\"outlook\""]], "message_id_status": "single_declared_header", "parser_defects": [], "provider_attested": false, "received_at_source": "absent_or_unparsed", "schema": "verified-eml-headers-v1", "source_original_sha256": "9a096964"}
+all, 2 first apply: + mail_messages b6c4ace7 {"account": "fixture-account", "account_provenance_status": "configured_namespace_unattested", "eml_sha256": "9a096964", "folder": "Records", "id": "b6c4ace7", "message_id": "<outlook@parity.example.invalid>", "received_at": null, "uid": 9, "uidvalidity": 900}
+all, 2 first apply: + mail_messages f005c28a headers {"fields": [["From", "clerk.roe@agency.example.invalid"], ["To", "organizer@campaign.example.invalid"], ["Subject", "Synthetic same bytes"], ["Date", "Fri, 02 Jan 2026 03:04:05 +0000"], ["Message-ID", "<same-bytes@parity.example.invalid>"], ["MIME-Version", "1.0"], ["Content-Type", "multipart/mixed; boundary=\"same-bytes\""]], "message_id_status": "single_declared_header", "parser_defects": [], "provider_attested": false, "received_at_source": "exporter_declared_internaldate", "schema": "verified-eml-headers-v1", "source_original_sha256": "3c6e4aae"}
+all, 2 first apply: + mail_messages f005c28a {"account": "fixture-account", "account_provenance_status": "configured_namespace_unattested", "eml_sha256": "3c6e4aae", "folder": "Archive", "id": "f005c28a", "message_id": "<same-bytes@parity.example.invalid>", "received_at": "2026-01-02T03:04:05Z", "uid": 4, "uidvalidity": 900}
+all, 2 first apply: + mail_messages {"account": "fixture-account", "account_provenance_status": "configured_namespace_unattested", "eml_sha256": "f603ed20", "folder": "Records", "headers": {"properties": {"headers": {"cc": "", "date": "", "sender": "", "subject": "Synthetic outer", "to": ""}, "representation": "derived_msg_properties", "source_original_sha256": "f603ed20"}, "provider_attested": false, "schema": "verified-msg-properties-v1", "source_original_sha256": "f603ed20"}, "id": "c796cf04", "message_id": null, "received_at": null, "uid": 8, "uidvalidity": 900}
+all, 2 first apply: + occurrences 0511edc5 evidence {"bytes": 548, "cas_sha256": "26794d23", "export_receipt_path": "<base>/saved mail/receipts/wire-8.json", "receipt_sha256": "b921045b", "verification_receipt_path": "<base>/processing/intake/verification-receipts/b921045b"}
+all, 2 first apply: + occurrences 0511edc5 source_ref {"account": "fixture-account", "folder": "Records", "mime_path": "0|msg:__attach_version1.0_#00000000/__substg1.0_3701000D/__attach_version1.0_#00000000", "uid": 8, "uidvalidity": 900}
+all, 2 first apply: + occurrences 0511edc5 {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "id": "0511edc5", "kind": "attachment", "original_sha256": "26794d23", "parent_occurrence_id": "f1c94e8f"}
+all, 2 first apply: + occurrences 44f74ea6 evidence {"bytes": 36, "cas_sha256": "6b010d7b", "export_receipt_path": "<base>/saved mail/receipts/wire-9.json", "receipt_sha256": "70244799", "verification_receipt_path": "<base>/processing/intake/verification-receipts/70244799"}
+all, 2 first apply: + occurrences 44f74ea6 source_ref {"account": "fixture-account", "folder": "Records", "mime_path": "1.2|msg:__attach_version1.0_#00000000/__substg1.0_3701000D/__attach_version1.0_#00000000|mime:1.2", "uid": 9, "uidvalidity": 900}
+all, 2 first apply: + occurrences 44f74ea6 {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "id": "44f74ea6", "kind": "attachment", "original_sha256": "6b010d7b", "parent_occurrence_id": "6e37e5f7"}
+all, 2 first apply: + occurrences 6e37e5f7 evidence {"bytes": 548, "cas_sha256": "26794d23", "export_receipt_path": "<base>/saved mail/receipts/wire-9.json", "receipt_sha256": "70244799", "verification_receipt_path": "<base>/processing/intake/verification-receipts/70244799"}
+all, 2 first apply: + occurrences 6e37e5f7 source_ref {"account": "fixture-account", "folder": "Records", "mime_path": "1.2|msg:__attach_version1.0_#00000000/__substg1.0_3701000D/__attach_version1.0_#00000000", "uid": 9, "uidvalidity": 900}
+all, 2 first apply: + occurrences 6e37e5f7 {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "id": "6e37e5f7", "kind": "attachment", "original_sha256": "26794d23", "parent_occurrence_id": "ec088936"}
+all, 2 first apply: + occurrences c552e175 evidence {"bytes": 36, "cas_sha256": "6b010d7b", "export_receipt_path": "<base>/saved mail/receipts/wire-8.json", "receipt_sha256": "b921045b", "verification_receipt_path": "<base>/processing/intake/verification-receipts/b921045b"}
+all, 2 first apply: + occurrences c552e175 source_ref {"account": "fixture-account", "folder": "Records", "mime_path": "0|msg:__attach_version1.0_#00000000/__substg1.0_3701000D/__attach_version1.0_#00000000|mime:1.2", "uid": 8, "uidvalidity": 900}
+all, 2 first apply: + occurrences c552e175 {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "id": "c552e175", "kind": "attachment", "original_sha256": "6b010d7b", "parent_occurrence_id": "0511edc5"}
+all, 2 first apply: + occurrences ec088936 evidence {"bytes": 6144, "cas_sha256": "f603ed20", "export_receipt_path": "<base>/saved mail/receipts/wire-9.json", "native_item": {"ole_storage_locator": ["__attach_version1.0_#00000000", "__substg1.0_3701000D"], "outer_original_part": "1.2", "parent_part": "1.2", "part": "1.2|native-msg:__attach_version1.0_#00000000/__substg1.0_3701000D", "received_standalone_original": false, "representation": "derived_embedded_msg_item", "schema": "native-msg-item-v1", "source_original_sha256": "f603ed20", "stream_manifest_bytes": 1659, "stream_manifest_sha256": "57825ba7"}, "receipt_sha256": "70244799", "verification_receipt_path": "<base>/processing/intake/verification-receipts/70244799"}
+all, 2 first apply: + occurrences ec088936 source_ref {"account": "fixture-account", "folder": "Records", "mime_path": "1.2|native-msg:__attach_version1.0_#00000000/__substg1.0_3701000D", "uid": 9, "uidvalidity": 900}
+all, 2 first apply: + occurrences ec088936 {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "id": "ec088936", "kind": "attachment", "original_sha256": "f603ed20", "parent_occurrence_id": "69bdbc11"}
+all, 2 first apply: + occurrences f1c94e8f evidence {"bytes": 6144, "cas_sha256": "f603ed20", "export_receipt_path": "<base>/saved mail/receipts/wire-8.json", "native_item": {"ole_storage_locator": ["__attach_version1.0_#00000000", "__substg1.0_3701000D"], "outer_original_part": "0", "parent_part": "0", "part": "0|native-msg:__attach_version1.0_#00000000/__substg1.0_3701000D", "received_standalone_original": false, "representation": "derived_embedded_msg_item", "schema": "native-msg-item-v1", "source_original_sha256": "f603ed20", "stream_manifest_bytes": 1659, "stream_manifest_sha256": "57825ba7"}, "receipt_sha256": "b921045b", "verification_receipt_path": "<base>/processing/intake/verification-receipts/b921045b"}
+all, 2 first apply: + occurrences f1c94e8f source_ref {"account": "fixture-account", "folder": "Records", "mime_path": "0|native-msg:__attach_version1.0_#00000000/__substg1.0_3701000D", "uid": 8, "uidvalidity": 900}
+all, 2 first apply: + occurrences f1c94e8f {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "id": "f1c94e8f", "kind": "attachment", "original_sha256": "f603ed20", "parent_occurrence_id": "c796cf04"}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 1241, "cas_sha256": "cbed2a41", "export_receipt_path": "<base>/saved mail/receipts/wire-5.json", "receipt_sha256": "79f37b71", "verification_receipt_path": "<base>/processing/intake/verification-receipts/79f37b71"}, "id": "9634a9ef", "kind": "mail", "original_sha256": "cbed2a41", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": null, "uid": 5, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 341, "cas_sha256": "661d00ff", "export_receipt_path": "<base>/saved mail/receipts/5ac96ff0.json", "receipt_sha256": "fd113c4d", "verification_receipt_path": "<base>/processing/intake/verification-receipts/fd113c4d"}, "id": "309fabbc", "kind": "mail", "original_sha256": "661d00ff", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": null, "uid": 1, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 36, "cas_sha256": "57f99bf1", "export_receipt_path": "<base>/saved mail/receipts/995c6a32.json", "receipt_sha256": "dd3621c9", "verification_receipt_path": "<base>/processing/intake/verification-receipts/dd3621c9"}, "id": "86c4cf40", "kind": "attachment", "original_sha256": "57f99bf1", "parent_occurrence_id": "f005c28a", "source_ref": {"account": "fixture-account", "folder": "Archive", "mime_path": "1.3", "uid": 4, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 36, "cas_sha256": "57f99bf1", "export_receipt_path": "<base>/saved mail/receipts/995c6a32.json", "receipt_sha256": "dd3621c9", "verification_receipt_path": "<base>/processing/intake/verification-receipts/dd3621c9"}, "id": "92f60435", "kind": "attachment", "original_sha256": "57f99bf1", "parent_occurrence_id": "f005c28a", "source_ref": {"account": "fixture-account", "folder": "Archive", "mime_path": "1.2", "uid": 4, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 36, "cas_sha256": "57f99bf1", "export_receipt_path": "<base>/saved mail/receipts/b7731099.json", "receipt_sha256": "06ab07a3", "verification_receipt_path": "<base>/processing/intake/verification-receipts/06ab07a3"}, "id": "167e3df0", "kind": "attachment", "original_sha256": "57f99bf1", "parent_occurrence_id": "511dd082", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.3", "uid": 3, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 36, "cas_sha256": "57f99bf1", "export_receipt_path": "<base>/saved mail/receipts/b7731099.json", "receipt_sha256": "06ab07a3", "verification_receipt_path": "<base>/processing/intake/verification-receipts/06ab07a3"}, "id": "c3a04008", "kind": "attachment", "original_sha256": "57f99bf1", "parent_occurrence_id": "511dd082", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.2", "uid": 3, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 36, "cas_sha256": "6b010d7b", "export_receipt_path": "<base>/saved mail/receipts/wire-5.json", "receipt_sha256": "79f37b71", "verification_receipt_path": "<base>/processing/intake/verification-receipts/79f37b71"}, "id": "a8490ac9", "kind": "attachment", "original_sha256": "6b010d7b", "parent_occurrence_id": "a5b990ba", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.2|mime:1.2", "uid": 5, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 36, "cas_sha256": "6b010d7b", "export_receipt_path": "<base>/saved mail/receipts/wire-6.json", "receipt_sha256": "50342232", "verification_receipt_path": "<base>/processing/intake/verification-receipts/50342232"}, "id": "c2e5da69", "kind": "attachment", "original_sha256": "6b010d7b", "parent_occurrence_id": "3ead60bf", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "mime:1.2/1.2", "uid": 6, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 36, "cas_sha256": "7abb944e", "export_receipt_path": "<base>/saved mail/receipts/828b7208.json", "receipt_sha256": "d92d2ef8", "verification_receipt_path": "<base>/processing/intake/verification-receipts/d92d2ef8"}, "id": "5776b75e", "kind": "attachment", "original_sha256": "7abb944e", "parent_occurrence_id": "225d3f34", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.3", "uid": 2, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 36, "cas_sha256": "d6055f63", "export_receipt_path": "<base>/saved mail/receipts/828b7208.json", "receipt_sha256": "d92d2ef8", "verification_receipt_path": "<base>/processing/intake/verification-receipts/d92d2ef8"}, "id": "b119fea6", "kind": "attachment", "original_sha256": "d6055f63", "parent_occurrence_id": "225d3f34", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.2", "uid": 2, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 362, "cas_sha256": "e5f6a6ca", "export_receipt_path": "<base>/saved mail/receipts/b09d2178.json", "receipt_sha256": "3e3b9b54", "verification_receipt_path": "<base>/processing/intake/verification-receipts/3e3b9b54"}, "id": "957aee13", "kind": "mail", "original_sha256": "e5f6a6ca", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Sent", "mime_path": null, "uid": 10, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 548, "cas_sha256": "26794d23", "export_receipt_path": "<base>/saved mail/receipts/wire-5.json", "receipt_sha256": "79f37b71", "verification_receipt_path": "<base>/processing/intake/verification-receipts/79f37b71"}, "id": "a5b990ba", "kind": "attachment", "original_sha256": "26794d23", "parent_occurrence_id": "9634a9ef", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.2", "uid": 5, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 548, "cas_sha256": "26794d23", "export_receipt_path": "<base>/saved mail/receipts/wire-6.json", "receipt_sha256": "50342232", "verification_receipt_path": "<base>/processing/intake/verification-receipts/50342232"}, "id": "3ead60bf", "kind": "attachment", "original_sha256": "26794d23", "parent_occurrence_id": "14b159db", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "rfc822:1.2", "uid": 6, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 6144, "cas_sha256": "f603ed20", "export_receipt_path": "<base>/saved mail/receipts/wire-8.json", "receipt_sha256": "b921045b", "verification_receipt_path": "<base>/processing/intake/verification-receipts/b921045b"}, "id": "c796cf04", "kind": "mail", "original_sha256": "f603ed20", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": null, "uid": 8, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 6144, "cas_sha256": "f603ed20", "export_receipt_path": "<base>/saved mail/receipts/wire-9.json", "receipt_sha256": "70244799", "verification_receipt_path": "<base>/processing/intake/verification-receipts/70244799"}, "id": "69bdbc11", "kind": "attachment", "original_sha256": "f603ed20", "parent_occurrence_id": "b6c4ace7", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.2", "uid": 9, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 719, "cas_sha256": "690d88d7", "export_receipt_path": "<base>/saved mail/receipts/828b7208.json", "receipt_sha256": "d92d2ef8", "verification_receipt_path": "<base>/processing/intake/verification-receipts/d92d2ef8"}, "id": "225d3f34", "kind": "mail", "original_sha256": "690d88d7", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": null, "uid": 2, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 730, "cas_sha256": "3c6e4aae", "export_receipt_path": "<base>/saved mail/receipts/995c6a32.json", "receipt_sha256": "dd3621c9", "verification_receipt_path": "<base>/processing/intake/verification-receipts/dd3621c9"}, "id": "f005c28a", "kind": "mail", "original_sha256": "3c6e4aae", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Archive", "mime_path": null, "uid": 4, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 730, "cas_sha256": "3c6e4aae", "export_receipt_path": "<base>/saved mail/receipts/b7731099.json", "receipt_sha256": "06ab07a3", "verification_receipt_path": "<base>/processing/intake/verification-receipts/06ab07a3"}, "id": "511dd082", "kind": "mail", "original_sha256": "3c6e4aae", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": null, "uid": 3, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 8677, "cas_sha256": "9a096964", "export_receipt_path": "<base>/saved mail/receipts/wire-9.json", "receipt_sha256": "70244799", "verification_receipt_path": "<base>/processing/intake/verification-receipts/70244799"}, "id": "b6c4ace7", "kind": "mail", "original_sha256": "9a096964", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": null, "uid": 9, "uidvalidity": 900}}
+all, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 977, "cas_sha256": "2c3ee7e7", "export_receipt_path": "<base>/saved mail/receipts/wire-6.json", "receipt_sha256": "50342232", "verification_receipt_path": "<base>/processing/intake/verification-receipts/50342232"}, "id": "14b159db", "kind": "mail", "original_sha256": "2c3ee7e7", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": null, "uid": 6, "uidvalidity": 900}}
+all, 2 first apply: + originals {"bytes": 1241, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "79f37b71"}, "role": "original", "scope": "in_scope", "sha256": "cbed2a41", "storage_path": "<base>/processing/intake/blobs/cbed2a41"}
+all, 2 first apply: + originals {"bytes": 341, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "fd113c4d"}, "role": "original", "scope": "in_scope", "sha256": "661d00ff", "storage_path": "<base>/processing/intake/blobs/661d00ff"}
+all, 2 first apply: + originals {"bytes": 36, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": null, "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "79f37b71"}, "role": "original", "scope": "in_scope", "sha256": "6b010d7b", "storage_path": "<base>/processing/intake/blobs/6b010d7b"}
+all, 2 first apply: + originals {"bytes": 36, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": null, "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "d92d2ef8"}, "role": "original", "scope": "in_scope", "sha256": "7abb944e", "storage_path": "<base>/processing/intake/blobs/7abb944e"}
+all, 2 first apply: + originals {"bytes": 36, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": null, "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "d92d2ef8"}, "role": "original", "scope": "in_scope", "sha256": "d6055f63", "storage_path": "<base>/processing/intake/blobs/d6055f63"}
+all, 2 first apply: + originals {"bytes": 36, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": null, "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "dd3621c9"}, "role": "original", "scope": "in_scope", "sha256": "57f99bf1", "storage_path": "<base>/processing/intake/blobs/57f99bf1"}
+all, 2 first apply: + originals {"bytes": 362, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "3e3b9b54"}, "role": "original", "scope": "in_scope", "sha256": "e5f6a6ca", "storage_path": "<base>/processing/intake/blobs/e5f6a6ca"}
+all, 2 first apply: + originals {"bytes": 548, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "79f37b71"}, "role": "original", "scope": "in_scope", "sha256": "26794d23", "storage_path": "<base>/processing/intake/blobs/26794d23"}
+all, 2 first apply: + originals {"bytes": 6144, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "application/vnd.ms-outlook", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "b921045b"}, "role": "original", "scope": "in_scope", "sha256": "f603ed20", "storage_path": "<base>/processing/intake/blobs/f603ed20"}
+all, 2 first apply: + originals {"bytes": 719, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "d92d2ef8"}, "role": "original", "scope": "in_scope", "sha256": "690d88d7", "storage_path": "<base>/processing/intake/blobs/690d88d7"}
+all, 2 first apply: + originals {"bytes": 730, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "dd3621c9"}, "role": "original", "scope": "in_scope", "sha256": "3c6e4aae", "storage_path": "<base>/processing/intake/blobs/3c6e4aae"}
+all, 2 first apply: + originals {"bytes": 8677, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "70244799"}, "role": "original", "scope": "in_scope", "sha256": "9a096964", "storage_path": "<base>/processing/intake/blobs/9a096964"}
+all, 2 first apply: + originals {"bytes": 977, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "50342232"}, "role": "original", "scope": "in_scope", "sha256": "2c3ee7e7", "storage_path": "<base>/processing/intake/blobs/2c3ee7e7"}
+all, 2 first apply: + receipts {"coverage": {"covered": 1241, "denominator": {"kind": "bytes", "total": 1241}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "cbed2a41"}, "locators": ["cas:cbed2a41"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "cbed2a41", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + receipts {"coverage": {"covered": 341, "denominator": {"kind": "bytes", "total": 341}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "661d00ff"}, "locators": ["cas:661d00ff"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "661d00ff", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + receipts {"coverage": {"covered": 36, "denominator": {"kind": "bytes", "total": 36}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "57f99bf1"}, "locators": ["cas:57f99bf1"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "57f99bf1", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + receipts {"coverage": {"covered": 36, "denominator": {"kind": "bytes", "total": 36}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "6b010d7b"}, "locators": ["cas:6b010d7b"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "6b010d7b", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + receipts {"coverage": {"covered": 36, "denominator": {"kind": "bytes", "total": 36}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "7abb944e"}, "locators": ["cas:7abb944e"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "7abb944e", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + receipts {"coverage": {"covered": 36, "denominator": {"kind": "bytes", "total": 36}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "d6055f63"}, "locators": ["cas:d6055f63"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "d6055f63", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + receipts {"coverage": {"covered": 362, "denominator": {"kind": "bytes", "total": 362}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "e5f6a6ca"}, "locators": ["cas:e5f6a6ca"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "e5f6a6ca", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + receipts {"coverage": {"covered": 548, "denominator": {"kind": "bytes", "total": 548}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "26794d23"}, "locators": ["cas:26794d23"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "26794d23", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + receipts {"coverage": {"covered": 6144, "denominator": {"kind": "bytes", "total": 6144}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "f603ed20"}, "locators": ["cas:f603ed20"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "f603ed20", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + receipts {"coverage": {"covered": 719, "denominator": {"kind": "bytes", "total": 719}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "690d88d7"}, "locators": ["cas:690d88d7"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "690d88d7", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + receipts {"coverage": {"covered": 730, "denominator": {"kind": "bytes", "total": 730}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "3c6e4aae"}, "locators": ["cas:3c6e4aae"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "3c6e4aae", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + receipts {"coverage": {"covered": 8677, "denominator": {"kind": "bytes", "total": 8677}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "9a096964"}, "locators": ["cas:9a096964"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "9a096964", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + receipts {"coverage": {"covered": 977, "denominator": {"kind": "bytes", "total": 977}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "2c3ee7e7"}, "locators": ["cas:2c3ee7e7"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "2c3ee7e7", "supersedes": null, "verdict": "pass"}
+all, 2 first apply: + runs - summary {"account_provenance_status": "configured_namespace_unattested", "candidate": true, "image_verification": "caller_declared_not_host_verified", "runner_binding": {"code_sha256": "<code_sha256>", "config_sha256": "c7cd7ed2", "coverage_cutoff": null, "engine_version": "<engine_version>", "export_proof_sha256": null, "image_digest": "local:linux", "mode": "preparation", "run_id": "<run_id>"}, "runner_outcome": "completed_with_gaps", "runner_summary": {"adopted": 9, "attachments": 15, "coded_gap_messages": 5, "coded_gaps": {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}, "failures": 0, "incomplete": 0, "new": 14, "pending": 9, "receipts": 14, "resumed": 0, "source": "mail-history"}}
+all, 2 first apply: + runs - {"config_sha256": "c7cd7ed2", "coverage_cutoff": null, "ended_at": "<ended_at>", "engine_version": "<engine_version>", "image_digest": "local:linux", "kind": "records-runner", "run_id": "<run_id>", "started_at": "<started_at>", "status": "completed_with_gaps"}
+all, 2 first apply: + sqlite_sequence {"name": "stage_events", "seq": 117}
+all, 2 first apply: + stage_artifacts 26794d23 payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 548, "denominator": {"kind": "bytes", "total": 548}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "26794d23"}, "locators": ["cas:26794d23"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "26794d23", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts 26794d23 {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts 2c3ee7e7 payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 977, "denominator": {"kind": "bytes", "total": 977}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "2c3ee7e7"}, "locators": ["cas:2c3ee7e7"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "2c3ee7e7", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts 2c3ee7e7 {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts 3c6e4aae payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 730, "denominator": {"kind": "bytes", "total": 730}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "3c6e4aae"}, "locators": ["cas:3c6e4aae"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "3c6e4aae", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts 3c6e4aae {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts 57f99bf1 payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 36, "denominator": {"kind": "bytes", "total": 36}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "57f99bf1"}, "locators": ["cas:57f99bf1"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "57f99bf1", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts 57f99bf1 {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts 661d00ff payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 341, "denominator": {"kind": "bytes", "total": 341}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "661d00ff"}, "locators": ["cas:661d00ff"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "661d00ff", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts 661d00ff {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts 690d88d7 payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 719, "denominator": {"kind": "bytes", "total": 719}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "690d88d7"}, "locators": ["cas:690d88d7"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "690d88d7", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts 690d88d7 {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts 6b010d7b payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 36, "denominator": {"kind": "bytes", "total": 36}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "6b010d7b"}, "locators": ["cas:6b010d7b"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "6b010d7b", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts 6b010d7b {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts 7abb944e payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 36, "denominator": {"kind": "bytes", "total": 36}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "7abb944e"}, "locators": ["cas:7abb944e"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "7abb944e", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts 7abb944e {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts 9a096964 payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 8677, "denominator": {"kind": "bytes", "total": 8677}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "9a096964"}, "locators": ["cas:9a096964"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "9a096964", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts 9a096964 {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts cbed2a41 payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 1241, "denominator": {"kind": "bytes", "total": 1241}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "cbed2a41"}, "locators": ["cas:cbed2a41"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "cbed2a41", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts cbed2a41 {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts d6055f63 payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 36, "denominator": {"kind": "bytes", "total": 36}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "d6055f63"}, "locators": ["cas:d6055f63"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "d6055f63", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts d6055f63 {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts e5f6a6ca payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 362, "denominator": {"kind": "bytes", "total": 362}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "e5f6a6ca"}, "locators": ["cas:e5f6a6ca"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "e5f6a6ca", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts e5f6a6ca {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts f603ed20 payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 6144, "denominator": {"kind": "bytes", "total": 6144}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "f603ed20"}, "locators": ["cas:f603ed20"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "f603ed20", "tier": "A", "verdict": "pass"}}
+all, 2 first apply: + stage_artifacts f603ed20 {"sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 1241, "occurrence_ids": ["9634a9ef"], "original_sha256": "cbed2a41", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/cbed2a41", "verification_receipt_sha256": "79f37b71"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 341, "occurrence_ids": ["309fabbc"], "original_sha256": "661d00ff", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/661d00ff", "verification_receipt_sha256": "fd113c4d"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 36, "occurrence_ids": ["5776b75e"], "original_sha256": "7abb944e", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/7abb944e", "verification_receipt_sha256": "d92d2ef8"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 36, "occurrence_ids": ["86c4cf40", "92f60435"], "original_sha256": "57f99bf1", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/57f99bf1", "verification_receipt_sha256": "dd3621c9"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 36, "occurrence_ids": ["a8490ac9"], "original_sha256": "6b010d7b", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/6b010d7b", "verification_receipt_sha256": "79f37b71"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 36, "occurrence_ids": ["b119fea6"], "original_sha256": "d6055f63", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/d6055f63", "verification_receipt_sha256": "d92d2ef8"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 362, "occurrence_ids": ["957aee13"], "original_sha256": "e5f6a6ca", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/e5f6a6ca", "verification_receipt_sha256": "3e3b9b54"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 548, "occurrence_ids": ["a5b990ba"], "original_sha256": "26794d23", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/26794d23", "verification_receipt_sha256": "79f37b71"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 6144, "occurrence_ids": ["c796cf04", "f1c94e8f"], "original_sha256": "f603ed20", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/f603ed20", "verification_receipt_sha256": "b921045b"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 719, "occurrence_ids": ["225d3f34"], "original_sha256": "690d88d7", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/690d88d7", "verification_receipt_sha256": "d92d2ef8"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 730, "occurrence_ids": ["f005c28a"], "original_sha256": "3c6e4aae", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/3c6e4aae", "verification_receipt_sha256": "dd3621c9"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 8677, "occurrence_ids": ["b6c4ace7"], "original_sha256": "9a096964", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/9a096964", "verification_receipt_sha256": "70244799"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 977, "occurrence_ids": ["14b159db"], "original_sha256": "2c3ee7e7", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/2c3ee7e7", "verification_receipt_sha256": "50342232"}, "sha256": "<sha256>"}
+all, 2 first apply: + stage_runner_bindings {"config_sha256": "c7cd7ed2", "created_at": "<created_at>", "engine_version": "<engine_version>", "profile_id": "<profile_id>", "profile_sha256": "<profile_sha256>", "run_id": "<run_id>", "test_only": 0}
+all, 2 first apply: databases written ["ledger.sqlite", "intake/intake.sqlite"]
+all, 2 first apply: exit code 3
+all, 2 first apply: message .msg as an attachment, sha256 9a096964: saved
+all, 2 first apply: message .msg as the message, sha256 f603ed20: saved
+all, 2 first apply: message nested mail, attached file, sha256 cbed2a41: saved
+all, 2 first apply: message nested mail, forwarded, sha256 2c3ee7e7: saved
+all, 2 first apply: message our letter in Sent, sha256 e5f6a6ca: saved
+all, 2 first apply: message plain mail, sha256 661d00ff: saved
+all, 2 first apply: message same bytes twice in one mail, first folder, sha256 3c6e4aae: saved
+all, 2 first apply: message same bytes twice in one mail, second folder, sha256 3c6e4aae: saved
+all, 2 first apply: message two attachments, sha256 690d88d7: saved
+all, 2 first apply: report adopted_attachments 15
+all, 2 first apply: report adopted_messages 9
+all, 2 first apply: report after {"already_adopted": 9, "coded_gap_messages": 5, "coded_gaps": {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 5, "pending_messages": 0, "unaccepted_coded_gaps": {"ambiguous_inline_body_part": 1}, "unfinalized_runs": 0}
+all, 2 first apply: report already_adopted 0
+all, 2 first apply: report attachments 17
+all, 2 first apply: report coded_gap_attachments 2
+all, 2 first apply: report coded_gap_messages 5
+all, 2 first apply: report coded_gaps {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}
+all, 2 first apply: report eligible_new_messages 9
+all, 2 first apply: report failures {}
+all, 2 first apply: report gaps {"duplicate_receipt_identity": 1, "incomplete_receipt": 1, "invalid_receipt_file": 1}
+all, 2 first apply: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
+all, 2 first apply: report identity_conflicts {}
+all, 2 first apply: report incomplete_messages 0
+all, 2 first apply: report mode "apply"
+all, 2 first apply: report new_attachments 17
+all, 2 first apply: report new_messages 14
+all, 2 first apply: report pending_attachments 15
+all, 2 first apply: report pending_messages 9
+all, 2 first apply: report receipts 14
+all, 2 first apply: report resumed_messages 0
+all, 2 first apply: report run_id "<run_id>"
+all, 2 first apply: report source "mail-history"
+all, 2 first apply: report unaccepted_coded_gaps {"ambiguous_inline_body_part": 1}
+all, 2 first apply: report unfinalized_runs 0
+all, 2 first apply: rows in intake.sqlite {"docs": 13, "edges": 13, "meta": 1, "occurrences": 24, "preservations": 13, "runs": 10, "seen": 106}
+all, 3 apply without news: databases written []
+all, 3 apply without news: exit code 3
+all, 3 apply without news: report adopted_attachments 0
+all, 3 apply without news: report adopted_messages 0
+all, 3 apply without news: report after {"already_adopted": 9, "coded_gap_messages": 5, "coded_gaps": {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 5, "pending_messages": 0, "unaccepted_coded_gaps": {"ambiguous_inline_body_part": 1}, "unfinalized_runs": 0}
+all, 3 apply without news: report already_adopted 9
+all, 3 apply without news: report attachments 17
+all, 3 apply without news: report coded_gap_attachments 2
+all, 3 apply without news: report coded_gap_messages 5
+all, 3 apply without news: report coded_gaps {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}
+all, 3 apply without news: report eligible_new_messages 0
+all, 3 apply without news: report failures {}
+all, 3 apply without news: report gaps {"duplicate_receipt_identity": 1, "incomplete_receipt": 1, "invalid_receipt_file": 1}
+all, 3 apply without news: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
+all, 3 apply without news: report identity_conflicts {}
+all, 3 apply without news: report incomplete_messages 0
+all, 3 apply without news: report mode "apply"
+all, 3 apply without news: report new_attachments 2
+all, 3 apply without news: report new_messages 5
+all, 3 apply without news: report pending_attachments 0
+all, 3 apply without news: report pending_messages 0
+all, 3 apply without news: report receipts 14
+all, 3 apply without news: report resumed_messages 0
+all, 3 apply without news: report source "mail-history"
+all, 3 apply without news: report unaccepted_coded_gaps {"ambiguous_inline_body_part": 1}
+all, 3 apply without news: report unfinalized_runs 0
+all, 3 apply without news: rows in intake.sqlite {"docs": 13, "edges": 13, "meta": 1, "occurrences": 24, "preservations": 13, "runs": 10, "seen": 106}
+all, 4 apply with one more: + file intake/blobs/2a8fe3ac, mode 400, 510 bytes, sha256 2a8fe3ac
+all, 4 apply with one more: + file intake/verification-receipts/81050366, mode 400, 659 bytes, sha256 81050366
+all, 4 apply with one more: + mail_messages 4516987d headers {"fields": [["From", "clerk.roe@agency.example.invalid"], ["To", "organizer@campaign.example.invalid"], ["Subject", "Synthetic late"], ["Date", "Fri, 02 Jan 2026 03:04:05 +0000"], ["Message-ID", "<late@parity.example.invalid>"], ["MIME-Version", "1.0"], ["Content-Type", "multipart/mixed; boundary=\"late\""]], "message_id_status": "single_declared_header", "parser_defects": [], "provider_attested": false, "received_at_source": "exporter_declared_internaldate", "schema": "verified-eml-headers-v1", "source_original_sha256": "2a8fe3ac"}
+all, 4 apply with one more: + mail_messages 4516987d {"account": "fixture-account", "account_provenance_status": "configured_namespace_unattested", "eml_sha256": "2a8fe3ac", "folder": "Records", "id": "4516987d", "message_id": "<late@parity.example.invalid>", "received_at": "2026-01-02T03:04:05Z", "uid": 15, "uidvalidity": 900}
+all, 4 apply with one more: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 36, "cas_sha256": "d6055f63", "export_receipt_path": "<base>/saved mail/receipts/e39dffb5.json", "receipt_sha256": "81050366", "verification_receipt_path": "<base>/processing/intake/verification-receipts/81050366"}, "id": "4c762945", "kind": "attachment", "original_sha256": "d6055f63", "parent_occurrence_id": "4516987d", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.2", "uid": 15, "uidvalidity": 900}}
+all, 4 apply with one more: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 510, "cas_sha256": "2a8fe3ac", "export_receipt_path": "<base>/saved mail/receipts/e39dffb5.json", "receipt_sha256": "81050366", "verification_receipt_path": "<base>/processing/intake/verification-receipts/81050366"}, "id": "4516987d", "kind": "mail", "original_sha256": "2a8fe3ac", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": null, "uid": 15, "uidvalidity": 900}}
+all, 4 apply with one more: + originals {"bytes": 510, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "81050366"}, "role": "original", "scope": "in_scope", "sha256": "2a8fe3ac", "storage_path": "<base>/processing/intake/blobs/2a8fe3ac"}
+all, 4 apply with one more: + receipts {"coverage": {"covered": 510, "denominator": {"kind": "bytes", "total": 510}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "2a8fe3ac"}, "locators": ["cas:2a8fe3ac"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "2a8fe3ac", "supersedes": null, "verdict": "pass"}
+all, 4 apply with one more: + runs - summary {"account_provenance_status": "configured_namespace_unattested", "candidate": true, "image_verification": "caller_declared_not_host_verified", "runner_binding": {"code_sha256": "<code_sha256>", "config_sha256": "c7cd7ed2", "coverage_cutoff": null, "engine_version": "<engine_version>", "export_proof_sha256": null, "image_digest": "local:linux", "mode": "preparation", "run_id": "<run_id>"}, "runner_outcome": "completed_with_gaps", "runner_summary": {"adopted": 1, "attachments": 1, "coded_gap_messages": 5, "coded_gaps": {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}, "failures": 0, "incomplete": 0, "new": 6, "pending": 1, "receipts": 15, "resumed": 0, "source": "mail-history"}}
+all, 4 apply with one more: + runs - {"config_sha256": "c7cd7ed2", "coverage_cutoff": null, "ended_at": "<ended_at>", "engine_version": "<engine_version>", "image_digest": "local:linux", "kind": "records-runner", "run_id": "<run_id>", "started_at": "<started_at>", "status": "completed_with_gaps"}
+all, 4 apply with one more: + sqlite_sequence {"name": "stage_events", "seq": 126}
+all, 4 apply with one more: + stage_artifacts 2a8fe3ac payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 510, "denominator": {"kind": "bytes", "total": 510}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "2a8fe3ac"}, "locators": ["cas:2a8fe3ac"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "2a8fe3ac", "tier": "A", "verdict": "pass"}}
+all, 4 apply with one more: + stage_artifacts 2a8fe3ac {"sha256": "<sha256>"}
+all, 4 apply with one more: + stage_artifacts {"payload": {"byte_length": 510, "occurrence_ids": ["4516987d"], "original_sha256": "2a8fe3ac", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/2a8fe3ac", "verification_receipt_sha256": "81050366"}, "sha256": "<sha256>"}
+all, 4 apply with one more: + stage_attempts {"created_at": "<created_at>", "id": "<id>", "outcome": "accepted", "reason": "validated", "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "subject_sha256": "<subject_sha256>"}
+all, 4 apply with one more: + stage_claims {"claim_id": "<claim_id>", "content_sha256": "<content_sha256>", "expires_at": "<expires_at>", "input_receipts": {"original": "<original>"}, "leased_at": "<leased_at>", "owner": "runner-preserver", "profile_sha256": "<profile_sha256>", "revision": 1, "run_id": "<run_id>", "stage": "preserve", "subject_sha256": "<subject_sha256>"}
+all, 4 apply with one more: + stage_content {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "created_at": "<created_at>", "revision": 1, "run_id": "<run_id>", "stage": "preserve", "subject_sha256": "<subject_sha256>", "tier": "A"}
+all, 4 apply with one more: + stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "extract", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "preserve", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_events {"original_sha256": "<original_sha256>", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "sequence": "<sequence>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_events {"original_sha256": "<original_sha256>", "owner": "runner-preserver", "reason": null, "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "preserve", "status": "in_progress", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_runner_bindings {"config_sha256": "c7cd7ed2", "created_at": "<created_at>", "engine_version": "<engine_version>", "profile_id": "<profile_id>", "profile_sha256": "<profile_sha256>", "run_id": "<run_id>", "test_only": 0}
+all, 4 apply with one more: + stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "extract", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_state {"original_sha256": "<original_sha256>", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+all, 4 apply with one more: + stage_transitions {"event_sequence": "<event_sequence>", "input_receipts": {"original": "<original>"}, "receipt_sha256": "<receipt_sha256>", "revision": 1, "run_id": "<run_id>", "stage": "preserve", "status": "done", "subject_sha256": "<subject_sha256>", "validator_id": "wp2-mail-cas-preserver-v3:<folders>"}
+all, 4 apply with one more: + stage_validation_authority {"claim_id": "<claim_id>", "owner": "runner-preserver", "profile_sha256": "<profile_sha256>", "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "test_only": 0, "validator_id": "wp2-mail-cas-preserver-v3:<folders>"}
+all, 4 apply with one more: - sqlite_sequence {"name": "stage_events", "seq": 117}
+all, 4 apply with one more: databases written ["ledger.sqlite", "intake/intake.sqlite"]
+all, 4 apply with one more: exit code 3
+all, 4 apply with one more: message one more message, sha256 2a8fe3ac: saved
+all, 4 apply with one more: report adopted_attachments 1
+all, 4 apply with one more: report adopted_messages 1
+all, 4 apply with one more: report after {"already_adopted": 10, "coded_gap_messages": 5, "coded_gaps": {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 5, "pending_messages": 0, "unaccepted_coded_gaps": {"ambiguous_inline_body_part": 1}, "unfinalized_runs": 0}
+all, 4 apply with one more: report already_adopted 9
+all, 4 apply with one more: report attachments 18
+all, 4 apply with one more: report coded_gap_attachments 2
+all, 4 apply with one more: report coded_gap_messages 5
+all, 4 apply with one more: report coded_gaps {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}
+all, 4 apply with one more: report eligible_new_messages 1
+all, 4 apply with one more: report failures {}
+all, 4 apply with one more: report gaps {"duplicate_receipt_identity": 1, "incomplete_receipt": 1, "invalid_receipt_file": 1}
+all, 4 apply with one more: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
+all, 4 apply with one more: report identity_conflicts {}
+all, 4 apply with one more: report incomplete_messages 0
+all, 4 apply with one more: report mode "apply"
+all, 4 apply with one more: report new_attachments 3
+all, 4 apply with one more: report new_messages 6
+all, 4 apply with one more: report pending_attachments 1
+all, 4 apply with one more: report pending_messages 1
+all, 4 apply with one more: report receipts 15
+all, 4 apply with one more: report resumed_messages 0
+all, 4 apply with one more: report run_id "<run_id>"
+all, 4 apply with one more: report source "mail-history"
+all, 4 apply with one more: report unaccepted_coded_gaps {"ambiguous_inline_body_part": 1}
+all, 4 apply with one more: report unfinalized_runs 0
+all, 4 apply with one more: rows in intake.sqlite {"docs": 14, "edges": 14, "meta": 1, "occurrences": 26, "preservations": 14, "runs": 11, "seen": 132}
+all, 5 dry run without the bounce that is not listed: databases written []
+all, 5 dry run without the bounce that is not listed: exit code 3
+all, 5 dry run without the bounce that is not listed: report adopted_attachments 0
+all, 5 dry run without the bounce that is not listed: report adopted_messages 0
+all, 5 dry run without the bounce that is not listed: report already_adopted 10
+all, 5 dry run without the bounce that is not listed: report attachments 18
+all, 5 dry run without the bounce that is not listed: report coded_gap_attachments 2
+all, 5 dry run without the bounce that is not listed: report coded_gap_messages 4
+all, 5 dry run without the bounce that is not listed: report coded_gaps {"delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}
+all, 5 dry run without the bounce that is not listed: report eligible_new_messages 0
+all, 5 dry run without the bounce that is not listed: report failures {}
+all, 5 dry run without the bounce that is not listed: report gaps {"duplicate_receipt_identity": 1, "incomplete_receipt": 1, "invalid_receipt_file": 1}
+all, 5 dry run without the bounce that is not listed: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
+all, 5 dry run without the bounce that is not listed: report identity_conflicts {}
+all, 5 dry run without the bounce that is not listed: report incomplete_messages 0
+all, 5 dry run without the bounce that is not listed: report mode "dry-run"
+all, 5 dry run without the bounce that is not listed: report new_attachments 2
+all, 5 dry run without the bounce that is not listed: report new_messages 4
+all, 5 dry run without the bounce that is not listed: report pending_attachments 0
+all, 5 dry run without the bounce that is not listed: report pending_messages 0
+all, 5 dry run without the bounce that is not listed: report receipts 14
+all, 5 dry run without the bounce that is not listed: report resumed_messages 0
+all, 5 dry run without the bounce that is not listed: report source "mail-history"
+all, 5 dry run without the bounce that is not listed: report unaccepted_coded_gaps {}
+all, 5 dry run without the bounce that is not listed: report unfinalized_runs 0
+all, 5 dry run without the bounce that is not listed: rows in intake.sqlite {"docs": 14, "edges": 14, "meta": 1, "occurrences": 26, "preservations": 14, "runs": 11, "seen": 132}
+all, 6 dry run with accepted gaps only: databases written []
+all, 6 dry run with accepted gaps only: exit code 0
+all, 6 dry run with accepted gaps only: report adopted_attachments 0
+all, 6 dry run with accepted gaps only: report adopted_messages 0
+all, 6 dry run with accepted gaps only: report already_adopted 10
+all, 6 dry run with accepted gaps only: report attachments 18
+all, 6 dry run with accepted gaps only: report coded_gap_attachments 2
+all, 6 dry run with accepted gaps only: report coded_gap_messages 4
+all, 6 dry run with accepted gaps only: report coded_gaps {"delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}
+all, 6 dry run with accepted gaps only: report eligible_new_messages 0
+all, 6 dry run with accepted gaps only: report failures {}
+all, 6 dry run with accepted gaps only: report gaps {}
+all, 6 dry run with accepted gaps only: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
+all, 6 dry run with accepted gaps only: report identity_conflicts {}
+all, 6 dry run with accepted gaps only: report incomplete_messages 0
+all, 6 dry run with accepted gaps only: report mode "dry-run"
+all, 6 dry run with accepted gaps only: report new_attachments 2
+all, 6 dry run with accepted gaps only: report new_messages 4
+all, 6 dry run with accepted gaps only: report pending_attachments 0
+all, 6 dry run with accepted gaps only: report pending_messages 0
+all, 6 dry run with accepted gaps only: report receipts 14
+all, 6 dry run with accepted gaps only: report resumed_messages 0
+all, 6 dry run with accepted gaps only: report source "mail-history"
+all, 6 dry run with accepted gaps only: report unaccepted_coded_gaps {}
+all, 6 dry run with accepted gaps only: report unfinalized_runs 0
+all, 6 dry run with accepted gaps only: rows in intake.sqlite {"docs": 14, "edges": 14, "meta": 1, "occurrences": 26, "preservations": 14, "runs": 11, "seen": 132}
+refused, 1 dry run: databases written []
+refused, 1 dry run: exit code 3
+refused, 1 dry run: message changed attachment file, sha256 f57bf8e4: not saved
+refused, 1 dry run: message changed message file, sha256 c8b3bea9: not saved
+refused, 1 dry run: message good mail, sha256 0e4de91a: not saved
+refused, 1 dry run: message quarantined hash, sha256 f16c4b32: not saved
+refused, 1 dry run: message quarantined path, sha256 078b7f8c: not saved
+refused, 1 dry run: message quarantined relative path, sha256 023851c1: not saved
+refused, 1 dry run: message receipt without a part of the attached mail, sha256 8e0530b4: not saved
+refused, 1 dry run: message receipt without a part of the forwarded mail, sha256 078e717e: not saved
+refused, 1 dry run: message receipt without the attachment, sha256 39ab2b0e: not saved
+refused, 1 dry run: report adopted_attachments 0
+refused, 1 dry run: report adopted_messages 0
+refused, 1 dry run: report already_adopted 0
+refused, 1 dry run: report attachments 8
+refused, 1 dry run: report coded_gap_attachments 1
+refused, 1 dry run: report coded_gap_messages 1
+refused, 1 dry run: report coded_gaps {"source_hash_mismatch": 1}
+refused, 1 dry run: report eligible_new_messages 8
+refused, 1 dry run: report failures {}
+refused, 1 dry run: report gaps {}
+refused, 1 dry run: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
+refused, 1 dry run: report identity_conflicts {}
+refused, 1 dry run: report incomplete_messages 0
+refused, 1 dry run: report mode "dry-run"
+refused, 1 dry run: report new_attachments 8
+refused, 1 dry run: report new_messages 9
+refused, 1 dry run: report pending_attachments 7
+refused, 1 dry run: report pending_messages 8
+refused, 1 dry run: report receipts 9
+refused, 1 dry run: report resumed_messages 0
+refused, 1 dry run: report source "mail-history"
+refused, 1 dry run: report unaccepted_coded_gaps {"source_hash_mismatch": 1}
+refused, 1 dry run: report unfinalized_runs 0
+refused, 1 dry run: rows in intake.sqlite {"meta": 1, "runs": 1, "scope_exclusions": 3}
+refused, 2 first apply: + 2 x stage_attempts {"created_at": "<created_at>", "id": "<id>", "outcome": "accepted", "reason": "validated", "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "subject_sha256": "<subject_sha256>"}
+refused, 2 first apply: + 2 x stage_claims {"claim_id": "<claim_id>", "content_sha256": "<content_sha256>", "expires_at": "<expires_at>", "input_receipts": {"original": "<original>"}, "leased_at": "<leased_at>", "owner": "runner-preserver", "profile_sha256": "<profile_sha256>", "revision": 1, "run_id": "<run_id>", "stage": "preserve", "subject_sha256": "<subject_sha256>"}
+refused, 2 first apply: + 2 x stage_content {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "created_at": "<created_at>", "revision": 1, "run_id": "<run_id>", "stage": "preserve", "subject_sha256": "<subject_sha256>", "tier": "A"}
+refused, 2 first apply: + 2 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "extract", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "preserve", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "sequence": "<sequence>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_events {"original_sha256": "<original_sha256>", "owner": "runner-preserver", "reason": null, "receipt_sha256": null, "run_id": "<run_id>", "sequence": "<sequence>", "stage": "preserve", "status": "in_progress", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "extract", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+refused, 2 first apply: + 2 x stage_transitions {"event_sequence": "<event_sequence>", "input_receipts": {"original": "<original>"}, "receipt_sha256": "<receipt_sha256>", "revision": 1, "run_id": "<run_id>", "stage": "preserve", "status": "done", "subject_sha256": "<subject_sha256>", "validator_id": "wp2-mail-cas-preserver-v3:<folders>"}
+refused, 2 first apply: + 2 x stage_validation_authority {"claim_id": "<claim_id>", "owner": "runner-preserver", "profile_sha256": "<profile_sha256>", "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "test_only": 0, "validator_id": "wp2-mail-cas-preserver-v3:<folders>"}
+refused, 2 first apply: + file intake/blobs/0e4de91a, mode 400, 539 bytes, sha256 0e4de91a
+refused, 2 first apply: + file intake/blobs/d6055f63, mode 400, 36 bytes, sha256 d6055f63
+refused, 2 first apply: + file intake/verification-receipts/8623e451, mode 400, 658 bytes, sha256 8623e451
+refused, 2 first apply: + file intake/writer.lock, mode 600, 0 bytes, sha256 e3b0c442
+refused, 2 first apply: + folder intake/verification-receipts, mode 700
+refused, 2 first apply: + ledger_meta {"key": "extension:stage_authority_v1", "value": "0d61d412"}
+refused, 2 first apply: + ledger_meta {"key": "extension:stage_controller_v1", "value": "45ebf80a"}
+refused, 2 first apply: + mail_messages 309fabbc headers {"fields": [["From", "clerk.roe@agency.example.invalid"], ["To", "organizer@campaign.example.invalid"], ["Subject", "Synthetic good mail"], ["Date", "Fri, 02 Jan 2026 03:04:05 +0000"], ["Message-ID", "<good-mail@parity.example.invalid>"], ["MIME-Version", "1.0"], ["Content-Type", "multipart/mixed; boundary=\"good-mail\""]], "message_id_status": "single_declared_header", "parser_defects": [], "provider_attested": false, "received_at_source": "exporter_declared_internaldate", "schema": "verified-eml-headers-v1", "source_original_sha256": "0e4de91a"}
+refused, 2 first apply: + mail_messages 309fabbc {"account": "fixture-account", "account_provenance_status": "configured_namespace_unattested", "eml_sha256": "0e4de91a", "folder": "Records", "id": "309fabbc", "message_id": "<good-mail@parity.example.invalid>", "received_at": "2026-01-02T03:04:05Z", "uid": 1, "uidvalidity": 900}
+refused, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 36, "cas_sha256": "d6055f63", "export_receipt_path": "<base>/saved mail/receipts/5ac96ff0.json", "receipt_sha256": "8623e451", "verification_receipt_path": "<base>/processing/intake/verification-receipts/8623e451"}, "id": "1dc19aa5", "kind": "attachment", "original_sha256": "d6055f63", "parent_occurrence_id": "309fabbc", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.2", "uid": 1, "uidvalidity": 900}}
+refused, 2 first apply: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 539, "cas_sha256": "0e4de91a", "export_receipt_path": "<base>/saved mail/receipts/5ac96ff0.json", "receipt_sha256": "8623e451", "verification_receipt_path": "<base>/processing/intake/verification-receipts/8623e451"}, "id": "309fabbc", "kind": "mail", "original_sha256": "0e4de91a", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": null, "uid": 1, "uidvalidity": 900}}
+refused, 2 first apply: + originals {"bytes": 36, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": null, "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "8623e451"}, "role": "original", "scope": "in_scope", "sha256": "d6055f63", "storage_path": "<base>/processing/intake/blobs/d6055f63"}
+refused, 2 first apply: + originals {"bytes": 539, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "8623e451"}, "role": "original", "scope": "in_scope", "sha256": "0e4de91a", "storage_path": "<base>/processing/intake/blobs/0e4de91a"}
+refused, 2 first apply: + receipts {"coverage": {"covered": 36, "denominator": {"kind": "bytes", "total": 36}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "d6055f63"}, "locators": ["cas:d6055f63"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "d6055f63", "supersedes": null, "verdict": "pass"}
+refused, 2 first apply: + receipts {"coverage": {"covered": 539, "denominator": {"kind": "bytes", "total": 539}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "0e4de91a"}, "locators": ["cas:0e4de91a"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "0e4de91a", "supersedes": null, "verdict": "pass"}
+refused, 2 first apply: + runs - summary {"account_provenance_status": "configured_namespace_unattested", "candidate": true, "image_verification": "caller_declared_not_host_verified", "runner_binding": {"code_sha256": "<code_sha256>", "config_sha256": "c7cd7ed2", "coverage_cutoff": null, "engine_version": "<engine_version>", "export_proof_sha256": null, "image_digest": "local:linux", "mode": "preparation", "run_id": "<run_id>"}, "runner_outcome": "completed_with_gaps", "runner_summary": {"adopted": 1, "attachments": 1, "coded_gap_messages": 1, "coded_gaps": {"source_hash_mismatch": 1}, "failures": 7, "incomplete": 0, "new": 9, "pending": 8, "receipts": 9, "resumed": 0, "source": "mail-history"}}
+refused, 2 first apply: + runs - {"config_sha256": "c7cd7ed2", "coverage_cutoff": null, "ended_at": "<ended_at>", "engine_version": "<engine_version>", "image_digest": "local:linux", "kind": "records-runner", "run_id": "<run_id>", "started_at": "<started_at>", "status": "completed_with_gaps"}
+refused, 2 first apply: + sqlite_sequence {"name": "stage_events", "seq": 18}
+refused, 2 first apply: + stage_artifacts 0e4de91a payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 539, "denominator": {"kind": "bytes", "total": 539}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "0e4de91a"}, "locators": ["cas:0e4de91a"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "0e4de91a", "tier": "A", "verdict": "pass"}}
+refused, 2 first apply: + stage_artifacts 0e4de91a {"sha256": "<sha256>"}
+refused, 2 first apply: + stage_artifacts d6055f63 payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 36, "denominator": {"kind": "bytes", "total": 36}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "d6055f63"}, "locators": ["cas:d6055f63"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "d6055f63", "tier": "A", "verdict": "pass"}}
+refused, 2 first apply: + stage_artifacts d6055f63 {"sha256": "<sha256>"}
+refused, 2 first apply: + stage_artifacts {"payload": {"byte_length": 36, "occurrence_ids": ["1dc19aa5"], "original_sha256": "d6055f63", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/d6055f63", "verification_receipt_sha256": "8623e451"}, "sha256": "<sha256>"}
+refused, 2 first apply: + stage_artifacts {"payload": {"byte_length": 539, "occurrence_ids": ["309fabbc"], "original_sha256": "0e4de91a", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/0e4de91a", "verification_receipt_sha256": "8623e451"}, "sha256": "<sha256>"}
+refused, 2 first apply: + stage_runner_bindings {"config_sha256": "c7cd7ed2", "created_at": "<created_at>", "engine_version": "<engine_version>", "profile_id": "<profile_id>", "profile_sha256": "<profile_sha256>", "run_id": "<run_id>", "test_only": 0}
+refused, 2 first apply: databases written ["ledger.sqlite", "intake/intake.sqlite"]
+refused, 2 first apply: exit code 3
+refused, 2 first apply: message good mail, sha256 0e4de91a: saved
+refused, 2 first apply: report adopted_attachments 1
+refused, 2 first apply: report adopted_messages 1
+refused, 2 first apply: report after {"already_adopted": 1, "coded_gap_messages": 1, "coded_gaps": {"source_hash_mismatch": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 8, "pending_messages": 7, "unaccepted_coded_gaps": {"source_hash_mismatch": 1}, "unfinalized_runs": 0}
+refused, 2 first apply: report already_adopted 0
+refused, 2 first apply: report attachments 8
+refused, 2 first apply: report coded_gap_attachments 1
+refused, 2 first apply: report coded_gap_messages 1
+refused, 2 first apply: report coded_gaps {"source_hash_mismatch": 1}
+refused, 2 first apply: report eligible_new_messages 8
+refused, 2 first apply: report failures {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "source_hash_mismatch": 1, "stage_or_input_rejected": 1, "unlisted_mime_attachment": 1}
+refused, 2 first apply: report gaps {}
+refused, 2 first apply: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
+refused, 2 first apply: report identity_conflicts {}
+refused, 2 first apply: report incomplete_messages 0
+refused, 2 first apply: report mode "apply"
+refused, 2 first apply: report new_attachments 8
+refused, 2 first apply: report new_messages 9
+refused, 2 first apply: report pending_attachments 7
+refused, 2 first apply: report pending_messages 8
+refused, 2 first apply: report receipts 9
+refused, 2 first apply: report resumed_messages 0
+refused, 2 first apply: report run_id "<run_id>"
+refused, 2 first apply: report source "mail-history"
+refused, 2 first apply: report unaccepted_coded_gaps {"source_hash_mismatch": 1}
+refused, 2 first apply: report unfinalized_runs 0
+refused, 2 first apply: rows in intake.sqlite {"docs": 2, "edges": 1, "meta": 1, "occurrences": 2, "preservations": 2, "runs": 2, "scope_exclusions": 3, "seen": 2}
+refused, 3 apply after the saved mail was quarantined: + runs - summary {"account_provenance_status": "configured_namespace_unattested", "candidate": true, "image_verification": "caller_declared_not_host_verified", "runner_binding": {"code_sha256": "<code_sha256>", "config_sha256": "c7cd7ed2", "coverage_cutoff": null, "engine_version": "<engine_version>", "export_proof_sha256": null, "image_digest": "local:linux", "mode": "preparation", "run_id": "<run_id>"}, "runner_outcome": "completed_with_gaps", "runner_summary": {"adopted": 0, "attachments": 0, "coded_gap_messages": 1, "coded_gaps": {"source_hash_mismatch": 1}, "failures": 7, "incomplete": 0, "new": 8, "pending": 7, "receipts": 9, "resumed": 0, "source": "mail-history"}}
+refused, 3 apply after the saved mail was quarantined: + runs - {"config_sha256": "c7cd7ed2", "coverage_cutoff": null, "ended_at": "<ended_at>", "engine_version": "<engine_version>", "image_digest": "local:linux", "kind": "records-runner", "run_id": "<run_id>", "started_at": "<started_at>", "status": "completed_with_gaps"}
+refused, 3 apply after the saved mail was quarantined: databases written ["ledger.sqlite"]
+refused, 3 apply after the saved mail was quarantined: exit code 3
+refused, 3 apply after the saved mail was quarantined: report adopted_attachments 0
+refused, 3 apply after the saved mail was quarantined: report adopted_messages 0
+refused, 3 apply after the saved mail was quarantined: report after {"already_adopted": 1, "coded_gap_messages": 1, "coded_gaps": {"source_hash_mismatch": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 8, "pending_messages": 7, "unaccepted_coded_gaps": {"source_hash_mismatch": 1}, "unfinalized_runs": 0}
+refused, 3 apply after the saved mail was quarantined: report already_adopted 1
+refused, 3 apply after the saved mail was quarantined: report attachments 8
+refused, 3 apply after the saved mail was quarantined: report coded_gap_attachments 1
+refused, 3 apply after the saved mail was quarantined: report coded_gap_messages 1
+refused, 3 apply after the saved mail was quarantined: report coded_gaps {"source_hash_mismatch": 1}
+refused, 3 apply after the saved mail was quarantined: report eligible_new_messages 7
+refused, 3 apply after the saved mail was quarantined: report failures {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "source_hash_mismatch": 1, "stage_or_input_rejected": 1, "unlisted_mime_attachment": 1}
+refused, 3 apply after the saved mail was quarantined: report gaps {}
+refused, 3 apply after the saved mail was quarantined: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
+refused, 3 apply after the saved mail was quarantined: report identity_conflicts {}
+refused, 3 apply after the saved mail was quarantined: report incomplete_messages 0
+refused, 3 apply after the saved mail was quarantined: report mode "apply"
+refused, 3 apply after the saved mail was quarantined: report new_attachments 7
+refused, 3 apply after the saved mail was quarantined: report new_messages 8
+refused, 3 apply after the saved mail was quarantined: report pending_attachments 6
+refused, 3 apply after the saved mail was quarantined: report pending_messages 7
+refused, 3 apply after the saved mail was quarantined: report receipts 9
+refused, 3 apply after the saved mail was quarantined: report resumed_messages 0
+refused, 3 apply after the saved mail was quarantined: report run_id "<run_id>"
+refused, 3 apply after the saved mail was quarantined: report source "mail-history"
+refused, 3 apply after the saved mail was quarantined: report unaccepted_coded_gaps {"source_hash_mismatch": 1}
+refused, 3 apply after the saved mail was quarantined: report unfinalized_runs 0
+refused, 3 apply after the saved mail was quarantined: rows in intake.sqlite {"docs": 2, "edges": 1, "meta": 1, "occurrences": 2, "preservations": 2, "runs": 2, "scope_exclusions": 4, "seen": 2}
+refused, 4 dry run after a stored copy was changed: databases written []
+refused, 4 dry run after a stored copy was changed: exit code 3
+refused, 4 dry run after a stored copy was changed: report adopted_attachments 0
+refused, 4 dry run after a stored copy was changed: report adopted_messages 0
+refused, 4 dry run after a stored copy was changed: report already_adopted 0
+refused, 4 dry run after a stored copy was changed: report attachments 8
+refused, 4 dry run after a stored copy was changed: report coded_gap_attachments 1
+refused, 4 dry run after a stored copy was changed: report coded_gap_messages 1
+refused, 4 dry run after a stored copy was changed: report coded_gaps {"source_hash_mismatch": 1}
+refused, 4 dry run after a stored copy was changed: report eligible_new_messages 7
+refused, 4 dry run after a stored copy was changed: report failures {}
+refused, 4 dry run after a stored copy was changed: report gaps {}
+refused, 4 dry run after a stored copy was changed: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
+refused, 4 dry run after a stored copy was changed: report identity_conflicts {"identity_original_blob_changed": 1}
+refused, 4 dry run after a stored copy was changed: report incomplete_messages 0
+refused, 4 dry run after a stored copy was changed: report mode "dry-run"
+refused, 4 dry run after a stored copy was changed: report new_attachments 7
+refused, 4 dry run after a stored copy was changed: report new_messages 8
+refused, 4 dry run after a stored copy was changed: report pending_attachments 6
+refused, 4 dry run after a stored copy was changed: report pending_messages 7
+refused, 4 dry run after a stored copy was changed: report receipts 9
+refused, 4 dry run after a stored copy was changed: report resumed_messages 0
+refused, 4 dry run after a stored copy was changed: report source "mail-history"
+refused, 4 dry run after a stored copy was changed: report unaccepted_coded_gaps {"source_hash_mismatch": 1}
+refused, 4 dry run after a stored copy was changed: report unfinalized_runs 0
+refused, 4 dry run after a stored copy was changed: rows in intake.sqlite {"docs": 2, "edges": 1, "meta": 1, "occurrences": 2, "preservations": 2, "runs": 2, "scope_exclusions": 4, "seen": 2}

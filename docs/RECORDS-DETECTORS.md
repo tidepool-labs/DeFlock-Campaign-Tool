@@ -8,8 +8,8 @@ This package includes no verified statute text or current legal rule defaults.
 
 ## APIs
 
-Each underscore-named module exposes detect(units, joins, rules, config) -> hits.
-The runner should use campaign_tool.records.detectors.evaluate(detector_id, units,
+Call one detector with
+campaign_tool.records.detectors.evaluate(detector_id, units,
 joins, rules, config) -> {hits, manifest}, since an empty hit list alone cannot
 distinguish a clean evaluation from missing context. run_all returns these results
 keyed by the seven detector IDs. Database persistence belongs to a later adapter.

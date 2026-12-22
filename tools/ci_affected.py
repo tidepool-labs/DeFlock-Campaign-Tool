@@ -28,7 +28,6 @@ OWNERS = {
     'records-runner': 'mail_delta runner export_proof runner_wp1_overlay runner_reliability',
     'records-extraction': 'extraction_routes extraction_ledger extraction_validation ocr_closed_cas workbook_policy extraction_inherited_budget reconciliation_crash_composition',
     'records-detectors': 'detectors detector_persistence',
-    'records-queue': 'queue_runtime queue queue_scope queue_integration',
     'records-imap': 'imap_intake imap_config_sources imap_failure_codes',
     'records-native-msg': 'mail_wire_intake native_completion rfc822_consumer',
     'records-controller-kernel-faults': 'controller_kernel_faults',
@@ -42,7 +41,7 @@ SOURCE_OWNERS = {
 }
 SOURCE_OWNERS.update({
     'tests.test_records_portal' + suffix: 'records-portal'
-    for suffix in ('', '_https', '_repairs', '_runner_contract', '_wp1', '_fetch_plan', '_clock_contract')
+    for suffix in ('', '_https', '_repairs', '_wp1', '_fetch_plan', '_clock_contract')
 })
 SOURCE_OWNERS.update({
     'tests.test_' + suffix: 'campaign-install'
@@ -467,8 +466,8 @@ def self_test():
         assert select([path], graph, modules) == modules
     assert select([], graph, modules) == modules
     assert select(['app/alpha.py', 'unknown'], graph, modules) == modules
-    assert owner('tests.records.test_queue', 'full') == 'records-queue'
-    assert owner('tests.records.test_queue', 'pr') == 'offline'
+    assert owner('tests.records.test_detectors', 'full') == 'records-detectors'
+    assert owner('tests.records.test_detectors', 'pr') == 'offline'
     assert owner('tests.records.test_recovery', 'pr') == 'records-recovery'
     with tempfile.TemporaryDirectory() as directory:
         paths = {}

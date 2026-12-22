@@ -172,8 +172,8 @@ class ModuleFixtureTest(unittest.TestCase):
 class SkipFullTierTest(unittest.TestCase):
     """--skip-full-tier on synthetic modules: the PR tier leaves the full tier's modules to it and drops nothing else."""
     SMOKE = 'tests.test_comprehension_contract'
-    QUEUE, RUNTIME = 'tests.records.test_queue', 'tests.records.test_runtime'  # other workflows own these off PRs
-    NAMES = ('tests.test_a', 'tests.test_b', 'tests.test_c', QUEUE, RUNTIME, 'tests.records.test_recovery', SMOKE)
+    DETECTORS, RUNTIME = 'tests.records.test_detectors', 'tests.records.test_runtime'  # other workflows own these off PRs
+    NAMES = ('tests.test_a', 'tests.test_b', 'tests.test_c', DETECTORS, RUNTIME, 'tests.records.test_recovery', SMOKE)
 
     def plan(self, tier, shards, chosen, *flags):
         with tempfile.TemporaryDirectory() as directory:
@@ -199,18 +199,18 @@ class SkipFullTierTest(unittest.TestCase):
         after = {name for shard in shards for name in shard}
         self.assertEqual(full, {'tests.test_a', 'tests.test_b', 'tests.test_c', self.SMOKE})
         # Bug caught: subtracting the PR-tier inventory instead would drop the two modules only this tier runs.
-        self.assertEqual(after, {self.QUEUE, self.RUNTIME, self.SMOKE})
+        self.assertEqual(after, {self.DETECTORS, self.RUNTIME, self.SMOKE})
         self.assertEqual(after | full, before | full)
         self.assertNotIn('tests.records.test_recovery', before | after | full)  # its own launcher on both tiers
-        self.assertEqual(sorted(shards), [[self.QUEUE], [self.RUNTIME], [self.SMOKE], [self.SMOKE], [self.SMOKE]])
+        self.assertEqual(sorted(shards), [[self.DETECTORS], [self.RUNTIME], [self.SMOKE], [self.SMOKE], [self.SMOKE]])
 
     def test_narrow_selection_inside_the_full_tier_is_not_widened_and_no_shard_is_empty(self):
         # Without the flag a selection smaller than the shard count widens to the whole PR tier (unchanged).
         self.assertEqual({name for shard in self.plan('pr', 5, ['tests.test_a']) for name in shard},
                          set(self.NAMES) - {'tests.records.test_recovery'})
         self.assertEqual(self.plan('pr', 5, ['tests.test_a'], '--skip-full-tier'), [[self.SMOKE]] * 5)
-        self.assertEqual(sorted(self.plan('pr', 5, ['tests.test_a', self.QUEUE], '--skip-full-tier')),
-                         [[self.QUEUE]] + [[self.SMOKE]] * 4)
+        self.assertEqual(sorted(self.plan('pr', 5, ['tests.test_a', self.DETECTORS], '--skip-full-tier')),
+                         [[self.DETECTORS]] + [[self.SMOKE]] * 4)
 
     def test_the_flag_is_refused_on_the_full_tier(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

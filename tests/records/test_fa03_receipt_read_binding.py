@@ -25,10 +25,8 @@ from unittest import mock
 
 from campaign_tool.records import mail_adoption
 from campaign_tool.records.intake import eml_export, folder as intake_folder, mail_delta
-from campaign_tool.records.run import Pipeline
 
-from tests.records.test_export_bridge import legacy_export
-from tests.records.test_mail_wire_intake import chain
+from tests.records.mail_fixture import legacy_export
 
 REAL_LOAD = mail_delta.load_receipt
 REAL_OPEN = intake_folder.secure_open
@@ -74,6 +72,7 @@ def tree(base):
 
 class _Base(unittest.TestCase):
     def setUp(self):
+        from campaign_tool.records.run import Pipeline  # here, because it still imports the old writer (runner/)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name).resolve()
@@ -88,6 +87,7 @@ class _Base(unittest.TestCase):
         return path, receipt
 
     def wire(self, uid, name=None):
+        from tests.records.test_mail_wire_intake import chain  # here for the same reason
         raw, _, _, _ = chain()
         produced = eml_export.export_message(raw, mail_root=self.export, account="synthetic-fa03-account",
                                              mailbox="FA03", uidvalidity=900, uid=uid)

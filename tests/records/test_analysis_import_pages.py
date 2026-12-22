@@ -101,6 +101,24 @@ class ImportPageTests(unittest.TestCase):
         code, out = self.run_main((name, data), (self.name, self.data))
         self.assertEqual((code, "ALREADY=2" in out, len(self.receipts())), (0, True, 2))
 
+    def test_a_row_citation_must_name_a_locator_of_the_current_extraction(self):
+        real = ri._current_units
+        units = [{"kind": "workbook_row", "locator": {"sheet": "Log", "row": n}, "page": None, "text": "row"} for n in (1, 2)]
+
+        def current(db, processing, sha, *args, **kwargs):
+            if sha == self.unpaged:  # a spreadsheet's extraction; the export tests drive the real one
+                return units, ["page_locator_unavailable"], None
+            return real(db, processing, sha, *args, **kwargs)
+
+        def cite(where):
+            return "record %s %s (F-0123456789ab)" % (self.unpaged[:12], where)
+
+        with patch.object(ri, "_current_units", current):
+            for where in ('sheet "Log" row 3', 'sheet "Other" row 1', "record 1", "page 1"):
+                self.refused(cite(where), docs=[self.unpaged])
+            code, out = self.run_main(self.packet([cite('sheet "Log" row 2')], docs=[self.unpaged], source="fr-row"))
+        self.assertEqual((code, "proposed=1" in out), (0, True), out)
+
     def test_relative_project_path_counts_pages_like_an_absolute_one(self):
         self.assertEqual(ap._count(os.path.relpath(self.project), self.three, {}), 3)  # relative to the working directory
         self.assertEqual(ap._count(os.path.relpath(self.project), self.three, {}), ap._count(str(self.project), self.three, {}))

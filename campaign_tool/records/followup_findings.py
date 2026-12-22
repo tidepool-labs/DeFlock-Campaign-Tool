@@ -54,6 +54,8 @@ def _facts(row):
         seen.add(fact["fact_id"])
         facts.append({"fact_id": fact["fact_id"], "source_sha256": fact["source_sha256"], "page": int(page),
                       "quote": fact["quote"]})
+        if fact.get("where"):  # a row/line record has no pages: a draft names the sheet row, record or line
+            facts[-1]["where"] = fact["where"]
     return facts or None
 
 

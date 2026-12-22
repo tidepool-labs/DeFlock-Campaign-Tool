@@ -15,7 +15,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import pipeline_health
+from . import daily_backup, pipeline_health
 from .recovery import backup_v2 as v2
 from .recovery.backup import RecoveryError
 from .recovery.records_profile import ProfileIncomplete, backup_roots, build_profile
@@ -164,10 +164,13 @@ def backup_main(argv=None):
 
 
 def verify_main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if any(argument.split("=")[0] == "--into" for argument in argv):  # a set of records backup-daily
+        return daily_backup.verify_main(argv)
     parser = argparse.ArgumentParser(prog="records backup-verify", description="Verify a set against the trusted list.")
     parser.add_argument("--set", required=True)
     parser.add_argument("--digests", required=True, help="the separately kept backup-digests.jsonl")
-    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(argv)
     source = os.path.abspath(args.set)
     try:
         entries = [json.loads(line) for line in _read(args.digests, MAX_LIST).decode().splitlines() if line.strip()]

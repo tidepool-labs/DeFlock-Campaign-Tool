@@ -1,7 +1,7 @@
 {
   "schema": "fc16-structured-support-types/v1",
   "provenance": {
-    "source": "tests/records/test_structured_detector_pipeline.py:14-56 and tests/records/test_detectors.py:15-68",
+    "source": "tests/records/test_structured_detector_pipeline.py:14-56 and tests/records/test_detectors.py:14-67",
     "shape": "Synthetic normalized record/source envelopes, supplied reviewed rule fields, and in-memory joins/agencies/requests SQL columns. Independently constructed; no operational content.",
     "authority": "Supplied-evidence triage only; synthetic review flags are not legal acceptance."
   },
