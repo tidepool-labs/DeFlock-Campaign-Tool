@@ -6,7 +6,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from campaign_tool.records import analysis_bridge as bridge, finding_review as fr
+from campaign_tool.records import analysis_bridge as bridge, analysis_export as ae, finding_review as fr
 from tests.records import test_analysis_packet_outbox as to
 from tests.records import test_analysis_tick as tt
 
@@ -120,6 +120,11 @@ class PacketPageTests(unittest.TestCase):
                 change()  # not the bytes the SOURCES row names: nothing is counted
                 with fact_page("2"):
                     self.assertIn(" %s=1" % UNKNOWN, self.packets()[3])
+
+    def test_a_header_only_universal_newlines_would_see_leaves_the_count_unknown(self):
+        self.assertEqual(ae.row_places(b"[[LINE 1]]\nkept\rin one line\n[[LINE 2]]\nb\n"), ["line 1", "line 2"])
+        for data in (b"[[LINE 1]]\na\r[[LINE 7]]\n[[LINE 2]]\nb\n", b"[[LINE 1]]\na\n[[LINE 7]]\r\n[[LINE 2]]\nb\n"):
+            self.assertEqual(ae.row_places(data), [])
 
     def test_unknown_count_has_its_own_producer_code(self):
         fx = self.staged()

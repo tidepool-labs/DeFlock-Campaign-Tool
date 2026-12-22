@@ -221,12 +221,15 @@ def _row_blocks(units):
 
 def row_places(data):
     """-> the citation words of every locator of one row/line text in text order (`sheet "x" row 5`, `record 2`, `line 9`);
-    [] when the bytes are not such a text. A fact's page n is the n-th of them: the facts inventory splits at these headers."""
+    [] when the bytes are not such a text. A fact's page n is the n-th of them: the facts inventory splits at these headers.
+    It reads with universal newlines, so a text where a bare CR makes one more header for it than for us is [] too."""
     try:
-        lines = data.decode("utf-8").split("\n")
+        text = data.decode("utf-8")
     except UnicodeDecodeError:
         return []
-    if not ROW_HEADER.fullmatch(lines[0]):
+    lines = text.split("\n")
+    seen = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if not ROW_HEADER.fullmatch(lines[0]) or sum(map(bool, map(ROW_HEADER.fullmatch, seen))) != sum(map(bool, map(ROW_HEADER.fullmatch, lines))):
         return []
     places = []
     for line in lines:
