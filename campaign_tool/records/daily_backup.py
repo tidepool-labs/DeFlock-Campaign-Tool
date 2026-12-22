@@ -487,6 +487,8 @@ def daily_main(argv=None):
         if (os.path.realpath(args.project) != args.project  # rows name files by the project's real path
                 or any("/" + os.path.normpath(key).lstrip("/") != key for key in args.also)):
             raise BackupError("path_unsafe")
+        if any(map(is_database, args.also)):  # nothing looks for its log: the set would say OK without the last commits
+            raise BackupError("also_database")
         listed = state / OUTSIDE
         outside = frozenset(listed.read_text(errors="surrogateescape").split("\n")) - {""} if listed.exists() else frozenset()
         store = Store(args.into, args.floor)

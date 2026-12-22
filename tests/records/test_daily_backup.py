@@ -393,6 +393,15 @@ class DailyBackup(unittest.TestCase):
                 self.assertEqual(bool(daily.CREDENTIAL.search(rel)), backup_v2._credential(Path(rel)), rel)
 
     @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_a_database_given_with_also_is_refused(self):
+        """Nothing looks for its log, so the set would say OK without the last commits."""
+        side = self.base / "side.sqlite"
+        with closing(sqlite3.connect(side)) as con:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("CREATE TABLE only_in_the_log(x)")
+            self.assertEqual(self.run_daily("--also", side)["code"], "BACKUP_FAILED:also_database")
+        self.assertFalse(self.into.exists())
+
     def test_a_link_an_unreadable_file_and_an_unreadable_folder_are_gaps(self):
         os.symlink(self.project / "approvals/queue.jsonl", self.project / "link")
         os.symlink(self.project / "approvals", self.project / "folder-link")

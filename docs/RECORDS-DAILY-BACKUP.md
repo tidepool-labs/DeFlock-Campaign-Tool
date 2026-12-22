@@ -40,6 +40,7 @@ Empty folders are not kept.
 | `BACKUP_FAILED:disk_low` | too little space above BYTES. Nothing new is stored, older sets are whole |
 | `BACKUP_FAILED:project_never_quiet` | no moment without a change in 30 minutes. The next run tries again |
 | `...:object_damaged:<12 characters>` | that object rotted. Move it out of `DIR/objects`; the next run stores it again from the project |
+| `...:also_database` | `--also` names a `*.sqlite`. Its log would stay behind; only plain files can come in this way |
 | `...:folders_overlap`, `...:path_unsafe` | DIR or NEW lies in the project (or the other way round), or a path is not absolute and plain |
 
 Gap codes: `missing`, `unreadable`, `changed` (the hash is not the one a name or a row gives), `not_a_file` (a link or special
