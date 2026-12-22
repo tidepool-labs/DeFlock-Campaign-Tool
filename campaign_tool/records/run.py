@@ -507,11 +507,6 @@ class Pipeline:
         from .intake.document_drop import ingest
         return ingest(self, documents, manifest_sha256)
 
-    def _document_safety(self):
-        """``document_drop.ingest`` asks for this when the pipeline carries no safety of its own."""
-        from .run_safety import RunSafety, RunSafetyPolicy
-        return RunSafety(self.root.ledger, RunSafetyPolicy())
-
     def _form(self, subject, original):
         from .ledger.occurrence_classification import validate_declarations
         with store.ledger(self.root.ledger, readonly=True) as con:
