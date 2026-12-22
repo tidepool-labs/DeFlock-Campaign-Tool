@@ -63,7 +63,7 @@ class CredentialSourceTests(unittest.TestCase):
         secret = self.base / "pw"
         secret.write_text("from-file\n")
         secret.chmod(0o600)
-        write({**settings, "password_file": "pw"})
+        write({**settings, "password_file": secret.name})
         self.assertEqual(imap.load_config(self.config_path)["password"], "from-file")
 
     def test_owner_only_modes(self):
