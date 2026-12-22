@@ -367,6 +367,23 @@ class StageTests(unittest.TestCase):
             with self.assertRaisesRegex(stages.StageError,"lease_expired"):
                 self.runner.promote(self.subject,"preserve",json.dumps(self.packet("preserve")).encode(),claim_id=claim["claim_id"])
 
+    def test_expired_claim_is_taken_again_with_the_next_attempt(self):
+        self.prepare("preserve")
+        old=self.runner.claim(self.subject,"preserve",ttl_seconds=1)
+        real=stages.datetime
+        class Future(real):
+            @classmethod
+            def now(cls,tz=None):
+                return real.now(tz)+stages.timedelta(seconds=10)
+        with mock.patch.object(stages,"datetime",Future):
+            new=self.runner.claim(self.subject,"preserve")
+        self.assertNotEqual(new["claim_id"],old["claim_id"])
+        self.assertEqual(self.rows("work_leases")[0]["attempts"],2)
+
+    def test_claim_without_prepared_content_is_refused_by_name(self):
+        with self.assertRaisesRegex(stages.StageError,"current_content_required"):
+            self.runner.claim(self.subject,"preserve")
+
     def test_changed_content_revision_stales_claim(self):
         self.advance("preserve")
         self.prepare("extract")
