@@ -3,7 +3,6 @@ from contextlib import closing
 import hashlib
 import json
 import sqlite3
-import tempfile
 import unittest
 from unittest import mock
 
