@@ -442,39 +442,6 @@ class Relink(unittest.TestCase):
         self.assertEqual((self.links.read_bytes(), self.tree()), (kept, tree))
         self.assertEqual(console_apply.outcome(self.project, self.relink_entry(row, "req-b", "t", sig)), "APPLIED")
 
-    def test_direct_console_wrong_tie_post_queues_and_stale_is_409(self):
-        self.tie_first("req-a")
-        server, http = self.server()
-        h1 = unmatched.current_link_rows(self.project)[0][self.message]["line_sha256"]
-        post = lambda **fields: http.post("/message-links/relink", {"csrf_token": server.csrf_token, "message_sha256": self.message,
-                                                                     "supersedes": h1, **fields})
-        before = server.kept()
-        for fields, code in (({"csrf_token": "bad"}, 403), ({"supersedes": "ab" * 32}, 409), ({"supersedes": "short"}, 400),
-                             ({"message_sha256": "x"}, 400), ({"extra": "1"}, 400), ({"message_sha256": "cd" * 32}, 409)):
-            self.assertEqual(post(**fields)[0], code, fields)
-        self.assertEqual(server.kept(), before)
-        self.assertEqual(post()[0], 200)
-        self.assertEqual(server.saved(), [("message_link_relink", self.message, None, "operator-1", h1)])
-        self.assertEqual(server.apply(), ["APPLIED"])
-        ident = aq.draft_id(self.message, "message_link", supersedes=h1)
-        page = http.send("GET", "/review?id=" + ident, headers={"Content-Length": None, "Content-Type": None})[2]
-        self.assertIn("Is this message under the right request?", page)
-        self.assertIn("It is under <strong>Caltrans, request with no sent date (choice 1)</strong> now", page)
-        self.assertIn("<dd>req-a (agency caltrans)</dd>", page)  # the codes stay in Technical details
-
-    def test_direct_console_approves_the_replacement_with_the_signed_fingerprint(self):
-        self.tie_first("req-a")
-        server, http = self.server()
-        row, h1 = self.wrong()
-        sig = self.sign(row["id"], "req-b")
-        self.assertEqual(http.post("/approvals/approve", {"csrf_token": server.csrf_token, "id": row["id"], "signature": sig,
-                                                          "choice": "req-b"})[0], 303)
-        self.assertEqual(server.saved(), [("approve", row["id"], 0, "operator-1", sig, "req-b")])
-        self.assertEqual(server.apply(), ["APPLIED"])
-        old, new = self.lines()
-        self.assertEqual(json.loads(new)["supersedes"], line_hash(old))
-        self.assertEqual(h1, line_hash(old))
-
 
 class JournalRelink(Apply):
     """The hosted journal: 'This tie is wrong' is a queue-only entry; applying it queues the decision and moves no link."""
@@ -511,6 +478,10 @@ class JournalRelink(Apply):
         row = self.row(aq.draft_id(self.message, "message_link", supersedes=self.h1))
         self.assertEqual((row["status"], row["evidence"]["replaces"]["request_id"]), ("pending", "req-a"))
         self.assertEqual(self.apply(), ["ALREADY"])
+        self.make_export(RUN2)
+        page = self.get("/review?id=" + row["id"])
+        self.assertIn("It is under <strong>Caltrans, request with no sent date</strong> now", page)
+        self.assertIn("<dd>req-a (agency caltrans)</dd>", page)  # the codes stay in Technical details
         again = {**entry_, "entry_id": "9" * 64}  # asked a second time: the same decision comes back, nothing is reopened
         self.assertEqual(console_apply.outcome(self.live, again), "APPLIED")
         self.assertEqual(len([r for r in aq.load_queue(self.live) if r["kind"] == "message_link"]), 1)
@@ -520,7 +491,7 @@ class JournalRelink(Apply):
         self.make_export()
         self.up()
         for fields, code in (({"supersedes": "cd" * 32}, 409), ({"message_sha256": "cd" * 32}, 409), ({"supersedes": "short"}, 400),
-                             ({"csrf_token": "bad"}, 403), ({"extra": "1"}, 400)):
+                             ({"message_sha256": "x"}, 400), ({"csrf_token": "bad"}, 403), ({"extra": "1"}, 400)):
             self.assertEqual(self.wrong(**fields)[0], code, fields)
         self.assertEqual(self.lines(), [])
 

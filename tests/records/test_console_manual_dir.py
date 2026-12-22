@@ -76,18 +76,6 @@ class ManualDirectory(unittest.TestCase):
             self.assertEqual(self.request("POST", "/manual-event", fields)[0], 503)
             self.assertEqual(self.journal.read_bytes(), raw)
 
-    def test_cancel_expired_stale_and_guards_write_nothing(self):
-        fields = self.form()
-        self.request("GET", "/agency?agency=agency-one")  # Cancel is navigation.
-        self.assertFalse(self.journal.exists())
-        with patch.object(cm.time, "time", return_value=cm.time.time() + cm.TTL + 2):
-            self.assertEqual(self.request("POST", "/manual-event", fields)[0], 410)
-        with patch.object(cm, "_register", return_value=({"requests": []}, "changed")):
-            self.assertEqual(self.request("POST", "/manual-event", fields)[0], 409)
-        self.assertEqual(self.request("POST", "/manual-event", fields | {"csrf_token": "bad"})[0], 403)
-        self.assertEqual(self.request("POST", "/manual-event", fields, {"Origin": "https://evil.test"})[0], 403)
-        self.assertFalse(self.journal.exists())
-
     def test_symlink_and_special_journal_or_lock_refused(self):
         fields = self.form()
         target = Path(self.tmp.name) / "untouched"

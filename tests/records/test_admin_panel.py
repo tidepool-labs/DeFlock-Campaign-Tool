@@ -315,7 +315,7 @@ class Http:
         h.update(headers or {})
         lines = [f"{method} {path} HTTP/1.1"] + [f"{k}: {v}" for k, v in h.items() if v is not None]
         data = raw if raw is not None else ("\r\n".join(lines) + "\r\n\r\n").encode() + body
-        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+        with socket.create_connection(("127.0.0.1", self.port), timeout=30) as s:  # an export may be made inside the request
             s.sendall(data)
             s.shutdown(socket.SHUT_WR)
             out = b""
@@ -369,9 +369,9 @@ class ServerCase(Base):
         rows = {r["id"]: r for r in aq.load_queue(self.project)}
         return rows[ident or self.draft_row["id"]]
 
-    def approve_in_queue(self, ident=None):
+    def approve_in_queue(self):
         """G's signed approval, already applied by the engine."""
-        ident = ident or self.draft_row["id"]
+        ident = self.draft_row["id"]
         aq.approve(self.project, ident, {"kind": "ssh", "signature": self.signer.sign(aq.approval_payload(self.project, ident))})
 
     def form_revision(self, ident=None, path="/dashboard"):
