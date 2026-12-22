@@ -3,7 +3,7 @@
 
 Mail the ledger has already saved cannot be taken out yet. Naming its message or
 an attachment refuses with exit 2 and changes nothing."""
-import argparse, collections, contextlib, fcntl, json, os, pathlib, shutil, sqlite3, sys
+import argparse, collections, contextlib, fcntl, os, pathlib, shutil, sqlite3, sys
 if __package__:
     from . import folder as intake
 else:
