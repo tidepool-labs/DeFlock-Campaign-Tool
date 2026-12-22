@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from campaign_tool import approval
-from campaign_tool.records import golive_catalog
+from campaign_tool.records import golive_catalog, public_updates
 from tests.records.export_console import serve_export
 from tests.records.test_admin_panel import AS_OF, Base, Http
 from tests.records.test_console_home import RUN, fixture
@@ -22,6 +22,7 @@ class HomeGoLiveTests(Base):
         self.project = Path(folder.name) / "project"
         self.project.mkdir(mode=0o700)
         fixture(self.project)
+        public_updates.init(self.project)  # a readable (OFF) switch: otherwise an export leaves the two public updates out
         self.target = Path(folder.name) / "synthetic-target"
         self.reports = self.target / "reports"
         self.evidence = self.target / "golive-evidence"
