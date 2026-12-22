@@ -5,12 +5,11 @@ import re
 import shutil
 import subprocess
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
 from campaign_tool.records import admin_panel, pipeline_health as ph
-from tests.records.export_console import serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import Panel
@@ -26,11 +25,10 @@ class HealthPage(Panel):
         self.report_path = str(self.target / "run-report.json")
 
     def start_health(self, *, export=False, system=False, backups=None):
-        options = dict(actor="operator", system=system, as_of="2026-11-12", run_report_path=self.report_path,
-                       backup_alerts_dir=backups)
-        with mock.patch("time.time", return_value=datetime(2026, 11, 11, 23, tzinfo=timezone.utc).timestamp()):
-            server = (admin_panel.build_server(export_root=str(self.root), run_id="auto", **options) if export
-                      else serve_export(self.live, RUN, **options))
+        server = admin_panel.build_server(project=None if export else str(self.live),
+                                          export_root=str(self.root) if export else None,
+                                          run_id="auto" if export else "run_1", actor="operator", system=system,
+                                          as_of="2026-11-12", run_report_path=self.report_path, backup_alerts_dir=backups)
         self.server = server
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -225,10 +223,10 @@ class HealthPage(Panel):
         for fragment in ("Mail poll: stop", "Notify: warn", "First seen: 2026-07-01 15:00 PDT",
                          "Last seen: 2026-11-04 14:30 PST", "6 entries not shown"):
             self.assertIn(fragment, alerts)
-        for fragment in ("alert-body-canary", "analysis_stale", str(self.tmp), self.server.options["project"], "<form"):
+        for fragment in ("alert-body-canary", "analysis_stale", str(self.tmp), "<form"):
             self.assertNotIn(fragment, html)
         self.assertIn("Disk checks are disabled", html)
-        self.assertIn("Console export: run %s, exported 2026-11-11 15:00 PST (1 h ago)." % RUN, html)
+        self.assertIn("Console export: unavailable: this console is serving live project data.", html)
         self.assertEqual({path: path.read_bytes() for path in self.alerts.iterdir() if path.is_file()}, before)
 
     # Owner: the freshness comparison as served, including the real engine's check from the pin.
@@ -318,8 +316,7 @@ class HealthPage(Panel):
         self.assertIn("Working or not set up · 3 New documents No new documents are waiting. Document analysis "
                       "Document analysis is not set up here. Backups Backup warnings are not set up on this console. "
                       "Other checks Storage space Storage is not checked on this console. This console's data This "
-                      "console shows data copied Nov 11, 3:00 PM (1 hour ago). We could not compare it with the newest "
-                      "update.", shown)
+                      "console shows live data.", shown)
         self.assertEqual(banned_words(html), [])
         self.assertIn("later_reason", html)  # the code stays, under Technical details
         from campaign_tool.records import console_page_health as page
@@ -333,15 +330,12 @@ class HealthPage(Panel):
     # and again under Other checks). Fails if a check's extra line is said twice or lost, whether the check works or not.
     def test_a_check_says_its_extra_line_once(self):
         self.start_health()
-        (self.target / "reports").mkdir()
-        (self.target / "reports" / (RUN + ".json")).write_text(json.dumps(dict(report_for(NOW + timedelta(days=7)), run_id=RUN)))
-        data = "This console's data This console shows data copied Nov 11, 3:00 PM (1 hour ago). It is the newest update."
         fine = [dict(check="disk", state="ok", reason_code="disk_ok", since=None),
                 dict(check="console_export", state="ok", reason_code="console_export_current", since=None)]
         with mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=fine, waiting=0)):
             shown = visible_text(self.get("/health"))
         self.assertIn("Working or not set up · 3 Storage space There is enough storage space. Storage is not checked "
-                      "on this console. " + data, shown)
+                      "on this console. This console's data This console shows live data.", shown)
         self.assertNotIn("Other checks", shown)
         for name in ("Storage space", "This console's data"):
             self.assertEqual(shown.split("Technical details")[0].count(name), 1, name)
@@ -350,13 +344,14 @@ class HealthPage(Panel):
             html = self.get("/health")
         shown = visible_text(html)
         self.assertIn("What is wrong Storage space Stopped. Storage is almost full. Storage is not checked on this "
-                      "console. Working or not set up · 2 " + data, shown)
+                      "console. Working or not set up · 2 This console's data This console shows live data.", shown)
         self.assertNotIn("Other checks", shown)
         self.assertEqual(shown.split("Technical details")[0].count("Storage space"), 1)  # the row only
         # Only extra lines no check names stay under Other checks (no system checks read: both do).
         with mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=[], waiting=0)):
             shown = visible_text(self.get("/health"))
-        self.assertIn("Other checks Storage space Storage is not checked on this console. " + data, shown)
+        self.assertIn("Other checks Storage space Storage is not checked on this console. This console's data This "
+                      "console shows live data.", shown)
         self.assertEqual(banned_words(html), [])
 
     # Owner: the Agency mail row says the mail facts in the words the rest of the console uses (AGE-3184 live 12-17:
@@ -540,7 +535,7 @@ class HealthPage(Panel):
                 self.assertNotRegex(section, r"(?i)no open backup alert|backup (passed|is ok)")
                 self.assertRegex(visible_text(html), r"What is wrong Backups Stopped since [^.]+\. " + re.escape(plain))
                 self.assertNotIn("No backup warning", html)
-                for canary in ("set-path-canary", "d1gest", "not-an-alert-canary", str(self.tmp), self.server.options["project"], "<form"):
+                for canary in ("set-path-canary", "d1gest", "not-an-alert-canary", str(self.tmp), "<form"):
                     self.assertNotIn(canary, html)
                 self.assertEqual(self.snapshot(directory), before)
 
@@ -563,7 +558,7 @@ class HealthPage(Panel):
     # starts a server, or if the refusal comes after bind.
     def test_backup_alert_option_refuses_invalid_roots(self):
         good = self.backup_dir()
-        server = serve_export(self.live, RUN, actor="operator", backup_alerts_dir=str(good))
+        server = admin_panel.build_server(project=str(self.live), run_id="run_1", actor="operator", backup_alerts_dir=str(good))
         self.addCleanup(server.server_close)
         self.assertEqual(server.backup_alerts_dir, str(good))
         link = self.tmp / "link"
