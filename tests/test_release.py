@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -44,12 +45,24 @@ COMMITS = {'old': ({}, {}), 'plain': ({}, {}), 'unit': ({}, {HEALTH: FILES[HEALT
            'worse': (dict(checks={'schedule': 'unknown'}), {}), 'silent': (dict(schema=None), {}), 'extra': (dict(checks={'new': 'warn'}), {}),
            'extra-stop': (dict(checks={'new': 'stop'}), {}), 'states': (dict(states={'1': 'LIVE', '2': 'LIVE'}), {}),
            'blind': (dict(served={'1': 'BLOCKED'}), {}), 'no-helper': (dict(preswitch=False), {}), 'no-target': (dict(target=False), {}),
-           'stamp': ({}, {STAMP: FILES[STAMP].replace('--runtime-dir', '--into')})}      # a call that no other engine knows
+           'stamp': ({}, {STAMP: FILES[STAMP].replace('--runtime-dir', '--into')}),      # a call that no other engine knows
+           'call': ({}, {}), 'record': ({}, {})}
+# These two have code of their own for an unchanged stamp: a new name in its call, and in what it records.
+CODE = {'call': ('mail_arrival', '"--runtime-dir"', '"--into"'), 'record': ('arrival', '"seen_at"', '"at"')}
 BASE, ID, SERVER = Path(), {}, 0
 
 
 def git(*args, cwd=None):
     return real_run(['git', *args], cwd=cwd or BASE / 'clone', check=True, capture_output=True, text=True).stdout.strip()
+
+
+def own_code(package, module, ours, theirs):
+    """An engine that can do nothing but stamp and claim, with our code but for one word."""
+    shutil.rmtree(package) if package.is_dir() and not package.is_symlink() else package.unlink()
+    (package / 'records').mkdir(parents=True)
+    for name in ('__init__', 'records/__init__', 'records/__main__', 'records/cli', 'records/arrival', 'records/mail_arrival'):
+        text = (DR.parents[1] / 'campaign_tool' / (name + '.py')).read_text()
+        (package / (name + '.py')).write_text(text.replace(ours, theirs) if name.endswith('/' + module) else text)
 
 
 def setUpModule():
@@ -68,6 +81,8 @@ def setUpModule():
     (work / 'tool.sh').chmod(0o755)
     os.symlink(DR.parents[1] / 'campaign_tool', work / 'campaign_tool')     # what the mail stamp runs
     for name, (reader, changed) in COMMITS.items():
+        if name in CODE:                                        # the last commits, so no other world gets their code
+            own_code(work / 'campaign_tool', *CODE[name])
         (work / 'engine.json').write_text(json.dumps({**READER, 'name': name, 'files': {**FILES, **changed}, **reader}))
         git('add', '-A', cwd=work)
         git('commit', '-q', '-m', 'Release ' + name, cwd=work)
@@ -103,7 +118,7 @@ def setUpModule():
 
 class World:
     """One made-up host. `state.json` is what systemd would remember."""
-    port = 0
+    port, real = 0, False
 
     @classmethod
     def at(cls, root):
@@ -150,10 +165,17 @@ class World:
 
     def run(self, args, **kw):
         name = Path(args[0]).name
-        if name not in ('systemctl', 'docker', 'python-of-host'):
+        if name not in ('systemctl', 'docker', 'python-of-host', 'sh'):
             return real_run(args, **kw)
         code, out = getattr(self, name.replace('-', '_'))(args[1:], kw)
         return subprocess.CompletedProcess(args, code, out.encode(), b'private words ' + str(self.root).encode())
+
+    def sh(self, args, _kw):
+        """The mail stamp on trial. Its processes would double the time of this file: only a `real` world starts them."""
+        if self.real:
+            return real_run(['sh', '-c', args[1].replace('/planted/python-of-host', sys.executable), *args[2:]]).returncode, ''
+        Path(re.search("--runtime-dir '(.+)'", args[1])[1], 'recorded').touch()
+        return 0, ''
 
     def systemctl(self, args, _kw):
         verb, args, state = args[1], args[2:], self.state()
@@ -237,6 +259,11 @@ class World:
         commit = Path(kw['cwd']).name[7:]
         module, words = args[2], args[3:]
         assert kw['env']['PYTHONPATH'] == str(kw['cwd'])
+        if module.endswith('records.arrival'):
+            if self.real:
+                return real_run([sys.executable, *args], **kw).returncode, ''
+            Path(flag['--out']).write_text(json.dumps([1] * Path(flag['--runtime-dir'], 'recorded').exists()))
+            return 0, ''
         if module.endswith('golive_ledger'):
             assert flag['--reports'] == str(self.runtime / 'LIVE/reports') and flag['--evidence'].endswith('LIVE/golive-evidence')
             return 0, json.dumps(dict(rows=[dict(stage=s, state=t) for s, t in self.states(commit).items()]))
@@ -1023,6 +1050,24 @@ class Release(Case):
         self.assertEqual(sync(*go, syncs=11, crash=12), (-signal.SIGKILL, None))
         self.event('start mark')
         self.assertEqual(sync('undo', syncs=4), (4, 'files'))
+
+    def test_no_switch_between_engines_of_which_one_would_lose_mail(self):
+        """The real script, unchanged, and real engine code. The first engine does not know its call. The second one works alone,
+        but ours cannot take its record. Nothing is written, so there is never a switch between them to recover."""
+        self.w.real = True
+        for name in CODE:
+            self.assertEqual(self.run_tool('go', ID[name]), 2, self.out + self.err)
+            self.says('MAIL_STAMP')
+            self.assertEqual((self.entries(), self.whole(), arrival.has_work(self.w.runtime)), ([], 'old', False))
+        self.assertEqual((self.run_tool('go', ID['plain']), self.whole()), (0, 'plain'), self.out + self.err)
+        stamp = self.w.path(STAMP)
+        installed = stamp.read_text()
+        for by_hand in (installed.replace('--runtime-dir', '--into'), installed.replace(str(self.w.runtime), '/somewhere/else')):
+            stamp.write_text(by_hand)
+            self.assertEqual((self.run_tool('undo'), self.w.serving()), (2, ID['plain']), self.out + self.err)
+            self.says('MAIL_STAMP')
+        stamp.write_text(installed)
+        self.assertEqual((self.run_tool('undo'), self.whole()), (0, 'old'), self.out + self.err)
 
     def test_a_missing_start_mark_before_and_after_is_no_change(self):
         (self.w.runtime / 'last-start').unlink()

@@ -35,8 +35,8 @@ CUT_OFF = 'RUN_UNDO_FIRST', 'the last switch was cut off, or another one is stil
 RANK = {'ok': 0, 'warn': 1, 'unknown': 2, 'stop': 3}        # EXIT in campaign_tool/records/pipeline_health.py
 CONSOLE, HEALTH, ANALYSIS = 'records-console.service', 'records-health.service', 'records-analysis.service'
 MAIL = 'deflockslo-daily-mail.service'                      # the mail sync; it ends with our mail-arrival-stamp.sh
-VALUES = ('RUNTIME_DIR', 'RUN_RECORDS_SH', 'DECISIONS_DIR', 'CONSOLE_EXPORT_DIR', 'WRITER_LEASE', 'CONTAINER_WRITER_LEASE',
-          'HOST_PYTHON', 'DOCKER', 'CONTAINER', 'CONTAINER_USER', 'CONTAINER_PYTHON', 'console_check_port')
+VALUES = ('ENGINE_DIR', 'RUNTIME_DIR', 'RUN_RECORDS_SH', 'DECISIONS_DIR', 'CONSOLE_EXPORT_DIR', 'WRITER_LEASE',
+          'CONTAINER_WRITER_LEASE', 'HOST_PYTHON', 'DOCKER', 'CONTAINER', 'CONTAINER_USER', 'CONTAINER_PYTHON', 'console_check_port')
 
 
 class Stop(Exception):
@@ -244,7 +244,7 @@ def failed(h):
 
 def quiet(h, minutes, skip=(CONSOLE,)):
     """Nothing of records runs, is queued or is due, and no mail sync runs or is queued. A sync that starts later needs no
-    fence: no switch changes its stamp, so both engines know the call. Its record stays until a run that has the lease takes it."""
+    fence: see try_stamp. Its record stays until a run that has the lease takes it."""
     for name, u in {**units(h), **show([MAIL], 'ActiveState')}.items():
         need(not name.endswith('.service') or name in skip or u['ActiveState'] in ('inactive', 'failed'), 'BUSY:' + name, 'is running', 75)
     for job in re.findall(rf'\b(?:records-[\w-]+\.(?:service|timer|path)|{re.escape(MAIL)})\b', systemctl('list-jobs', '--no-legend', '--no-pager')):
@@ -494,6 +494,23 @@ def preswitch(h, commit, target):
 
 # ---- the switch ----
 
+def try_stamp(h, *pair):
+    """A mail sync takes none of our locks. At any step it may run the installed stamp in one engine, and a run of the other may
+    have to take what it recorded. The stamp ends with 0 even when it fails, so both are done here first, with made-up mail in a
+    folder of its own."""
+    for maker, taker in (pair, pair[::-1]) if h.mail_stamp else ():
+        with tempfile.TemporaryDirectory() as tmp:
+            script, mail = read(h.mail_stamp)[1], Path(tmp) / 'mail.json'
+            for live, here in ((h.values['ENGINE_DIR'], copies(h, maker)[0]), (h.values['RUNTIME_DIR'], tmp)):
+                need(f"'{live}'" in script, 'MAIL_STAMP', 'the installed script does not have the paths of host.json')
+                script = script.replace(f"'{live}'", f"'{here}'")
+            mail.write_text(json.dumps(dict(run_id='release', new_messages=1, failures=0)))
+            call(['/bin/sh', '-c', script, 'stamp', mail], 'MAIL_STAMP')
+            engine(h, taker, 'records.arrival', 'claim', '--runtime-dir', tmp, '--run-id', 'run_20000101T000000Z_00000000',
+                   '--out', mail, code='MAIL_STAMP')
+            need(len(json.loads(mail.read_text())) == 1, 'MAIL_STAMP', f'the installed script records nothing with {maker}')
+
+
 def switch(h, want, new, who, still, strict):
     """want: files first, then the container link, the host link last."""
     with quiet_locks(h):
@@ -504,6 +521,7 @@ def switch(h, want, new, who, still, strict):
         need(lease['code'] == 'WRITER_LEASE_HELD', 'CONTAINER_LEASE', 'the container does not see the writer lease as held')
         same_as_git(h, new)
         still()
+        try_stamp(h, old, new)
         before, facts = {p: read(p) for p in want}, dict(history=history(h), timers=timers(h), failed=failed(h))
         quiet(h, 10, skip=(CONSOLE, ANALYSIS))              # we hold the analysis lock: a cycle that starts now only skips
         body = dict(old=old, new=new, by=who, history=facts['history'], before=before, after=want)
