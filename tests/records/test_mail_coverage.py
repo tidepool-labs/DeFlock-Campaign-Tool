@@ -382,22 +382,24 @@ class Sealed(panel.Panel):
         runtime = self.poll_runtime(125)
         self.assertEqual(self.mail_check(runtime), self.confirmed())
         self.assertEqual(self.mail_check(None), self.SEALED)
-        # The poll that found the mail this export holds: its sync followed the poll before it.
-        holds = self.poll_runtime(125, 125)
-        self.poll(holds, 115, new=2)
-        self.quiet(holds, 105)
+        # The export synced after the poll that found mail had finished, so it holds that mail.
+        holds = self.poll_runtime()
+        self.poll(holds, 125, new=2)
+        self.quiet(holds, 115)
         self.assertEqual(self.mail_check(holds), self.confirmed())
 
     def test_new_mail_after_the_export_keeps_the_sealed_time_through_later_empty_polls(self):
         self.synced_two_hours_ago()
-        for stamped in (True, False):
-            with self.subTest(stamped=stamped):
-                runtime = self.poll_runtime(125, 65)
+        # 115: the export synced between the last empty poll and the poll that found the mail, so the message may
+        # have arrived after that sync.
+        for found, stamped in ((55, True), (55, False), (115, True), (115, False)):
+            with self.subTest(found=found, stamped=stamped):
+                runtime = self.poll_runtime(125, found + 10)
                 during = []  # a health run while the poll is still writing its arrival stamp
-                self.poll(runtime, 55, new=1, stamped=stamped,
+                self.poll(runtime, found, new=1, stamped=stamped,
                           at_stamp=lambda: during.append(self.mail_check(runtime)))
                 self.assertEqual(during, [self.SEALED])
-                self.quiet(runtime, 45)
+                self.quiet(runtime, found - 10)
                 self.assertEqual(self.mail_check(runtime), self.SEALED)
 
     def test_the_sealed_time_stands_when_a_poll_cannot_vouch_for_it(self):

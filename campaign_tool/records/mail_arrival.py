@@ -67,9 +67,9 @@ def write_state(runtime):
 def write_quiet(runtime, new_messages, failed):
     """Record which mailbox syncs still hold all mail: any sync later than `since`, as of `through` (AGE-893).
 
-    One atomic record, written for every poll before anything else says the poll happened. A poll that found mail
-    moves `since` up to the previous poll, so only its own or a later sync counts. A failed or unreadable poll, or a
-    silence longer than QUIET_GAP, starts again from now.
+    One atomic record, written for every poll before anything else says the poll happened. A poll that found mail, a
+    failed or unreadable poll, or a silence longer than QUIET_GAP starts again from now: no earlier sync counts, since
+    one taken before this poll may miss what it found.
     """
     path = arrival._paths(runtime)[0] / "mail-poll" / "quiet.json"
     arrival._check_dir(path.parent, False)  # never read or unlink through a linked directory
@@ -82,7 +82,7 @@ def write_quiet(runtime, new_messages, failed):
     except (OSError, ValueError, KeyError, TypeError, arrival.ArrivalError):
         since = through = None
     if new_messages or failed:
-        since = None if failed else through
+        since = None
         path.unlink(missing_ok=True)  # if the write below fails, nothing older may stand in for this poll
     _replace(runtime, "quiet.json", {"since": (since or now).isoformat(), "through": now.isoformat()})
 
