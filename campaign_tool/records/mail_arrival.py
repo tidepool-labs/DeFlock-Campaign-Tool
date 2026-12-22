@@ -19,7 +19,7 @@ from pathlib import Path
 from . import arrival
 
 MAX_STATUS_BYTES = 4096
-QUIET_GAP = timedelta(minutes=15)  # the host mail job runs every ten minutes; a longer silence is a missed poll
+QUIET_GAP = timedelta(minutes=18)  # the host mail job runs every ten minutes; a longer silence is a missed poll
 
 
 def read_status(path):
