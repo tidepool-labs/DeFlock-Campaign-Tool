@@ -118,8 +118,6 @@ own guard lines add the warnings alongside their old lines and change nothing el
 |---|---|
 | `tools/flock_deadlines.py` | stderr, after the old `review-required: generated text N` lines, same `generated text N` labels |
 | `tools/collection_triage.py` | `triage-notes.json` notes, after the old notes, same `sentence:N` / `member:ID` labels |
-| `tools/rehearse_agency.py` | `REHEARSAL.md` and `rehearsal.json` `wording_warnings` (key present only when a warning fired), labels `finding N`; stages, verdict, withholding and exit code are unchanged |
-| `tools/custody_report.py` | stdout after the `custody | ...` line, label `custody page`; the generated files, verdict and return code are unchanged |
 
 Tests: `tests/test_legal_claim_advisories.py` (patterns, quotes, negation, capability wording, dates, API and fault contract, the
 unchanged legal corpus) and `tests/flock/test_legal_advisory_surfaces.py` (every reporting surface: advisory-only input keeps its

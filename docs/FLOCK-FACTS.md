@@ -54,27 +54,6 @@ and `reversals` (facts changed into both checked and disputed). No log: zero cou
 
 **Unreadable pages** (`unreadable --store DIR --out FILE.csv [--agency SLUG]`): writes a new private 0600 CSV `agency,source_sha256,page,fact_rows` (distinct pages with an `UNREADABLE` row; header only when none) outside the repo and `DIR/agencies`; stdout counts agencies checked, pages, documents and rows only.
 
-## Store check
-
-`python3 tools/flock_store_check.py STORE [--backups DIR --max-backup-age-days N] [--today YYYY-MM-DD]` runs the facts,
-law/policy, requests, contact, watch list and publish checkers in-process, then `slugs` (a ROSTER slug or WATCHLIST agency
-with no agency folder is an error; a folder in no ROSTER is a note; linked folders are named, never followed) and `backup`
-(the newest `DIR/*.tar` whose first member is a `flock-store` manifest, by `created_at`; hashes are not re-verified, use
-`flock_backup.py verify`). One `<section> | ` block each, at most 20 error lines; exit 0 only with no errors. `--json` prints the same lines as one `flock-store-check-v1` document; `--json-out NEWFILE` also writes it to a new 0600 file outside STORE, backups and the repo, its only write.
-`--section NAME` (repeatable, no repeats) runs only those checks, in the order above, and the summary reads `sections=K of 8 (<names>)`; `--json` then lists only those sections plus `"selected"`.
-A linked `agencies` folder blocks the facts, law-policy, requests, contacts, publish and slugs sections, and a linked `regions` folder blocks watchlists and slugs, each with `agencies is a link; not followed` (or `regions ...`) and exit 1. A linked agency folder inside a real `agencies` blocks the whole facts or requests section (one error per link, sorted by name), so healthy sibling agencies are not validated by that section until the link is removed. This holds for persistent links at dispatch time only; it is not a defence against a directory swapped during the run.
-An agency folder with no `CONTACT.csv` adds nothing to `contacts`; with none in any folder it reads `contacts | none`.
-
-## Starting a new store
-
-`python3 tools/flock_store_init.py STORE --agency SLUG [--agency SLUG ...]` creates an empty private store: `STORE/LAW.csv`
-and, per agency, `agencies/<slug>/FACTS.csv` (v2) and `POLICY.csv`, header rows only (folders 0700, files 0600). STORE
-must be outside the repository, missing or an empty folder, not a link, with an existing parent; slugs match
-`[a-z0-9]+(-[a-z0-9]+)*`, at most 64 characters, no repeats. Every refusal is named before any write and nothing is
-written (exit 1); the tree is built in `STORE.tmp-<pid>` and renamed into place. Stdout names slugs, never the path. The
-store check passes on the result; import facts with `flock_facts.py import` and back it up with `flock_backup.py`.
-`flock_store_init.py add STORE --agency SLUG [...]` adds empty `agencies/<slug>/` folders to an existing store (each built as `.<slug>.tmp-<pid>`, renamed in); every existing file keeps its bytes and mode. A slug already there (folder, file or link) or a store check exit 2 refuses it, nothing written; check errors are only counted (`errors=E`). A bare `STORE --agency …` is `init`.
-
 ## Report text state
 
 `tools/flock_report.py` reads an optional `review.text_state_file` (absolute path outside the repository to the extraction run's
