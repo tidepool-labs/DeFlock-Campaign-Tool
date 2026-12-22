@@ -65,16 +65,6 @@ with no agency folder is an error; a folder in no ROSTER is a note; linked folde
 A linked `agencies` folder blocks the facts, law-policy, requests, contacts, publish and slugs sections, and a linked `regions` folder blocks watchlists and slugs, each with `agencies is a link; not followed` (or `regions ...`) and exit 1. A linked agency folder inside a real `agencies` blocks the whole facts or requests section (one error per link, sorted by name), so healthy sibling agencies are not validated by that section until the link is removed. This holds for persistent links at dispatch time only; it is not a defence against a directory swapped during the run.
 An agency folder with no `CONTACT.csv` adds nothing to `contacts`; with none in any folder it reads `contacts | none`.
 
-## Starting a new store
-
-`python3 tools/flock_store_init.py STORE --agency SLUG [--agency SLUG ...]` creates an empty private store: `STORE/LAW.csv`
-and, per agency, `agencies/<slug>/FACTS.csv` (v2) and `POLICY.csv`, header rows only (folders 0700, files 0600). STORE
-must be outside the repository, missing or an empty folder, not a link, with an existing parent; slugs match
-`[a-z0-9]+(-[a-z0-9]+)*`, at most 64 characters, no repeats. Every refusal is named before any write and nothing is
-written (exit 1); the tree is built in `STORE.tmp-<pid>` and renamed into place. Stdout names slugs, never the path. The
-store check passes on the result; import facts with `flock_facts.py import` and back it up with `flock_backup.py`.
-`flock_store_init.py add STORE --agency SLUG [...]` adds empty `agencies/<slug>/` folders to an existing store (each built as `.<slug>.tmp-<pid>`, renamed in); every existing file keeps its bytes and mode. A slug already there (folder, file or link) or a store check exit 2 refuses it, nothing written; check errors are only counted (`errors=E`). A bare `STORE --agency …` is `init`.
-
 ## Report text state
 
 `tools/flock_report.py` reads an optional `review.text_state_file` (absolute path outside the repository to the extraction run's

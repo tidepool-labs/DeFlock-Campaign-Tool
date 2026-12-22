@@ -79,6 +79,7 @@ class FlockVerifyTest(unittest.TestCase):
         self.assertEqual(self.start("openai")[0], 0)
         cases = [
             (2, {"reread_page": "3"}, "row 2: reread_page"),
+            (2, {"verdict": "maybe"}, "row 2: verdict is invalid"),
             (4, {"new_rating": "medium", "records_sought": "Existing outside-agency access log"}, "row 4: new_rating"),
             (7, {"new_rating": "strong"}, "row 7: new_rating"),
             (3, {"records_sought": "Existing records showing why searches lack a purpose"}, "row 3: records_sought"),
@@ -93,6 +94,9 @@ class FlockVerifyTest(unittest.TestCase):
                 self.assertTrue(out.endswith("errors=1\n"), out)
                 self.assertEqual(run("flock_verify.py", "finish", self.rd)[0], 1)
         self.assertFalse((self.run_dir / "QUESTIONS.md").exists())
+        table = self.run_dir / "VERIFY.csv"
+        table.write_text(table.read_text().replace("verdict", "result", 1))
+        self.assertIn("row 1: VERIFY.csv header is missing or wrong\n", run("flock_verify.py", "--check", self.rd)[1])
 
     def test_write_ignores_planted_fixed_temp(self):
         import importlib.util, os

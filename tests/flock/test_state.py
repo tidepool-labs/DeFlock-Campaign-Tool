@@ -105,7 +105,7 @@ class StateTests(unittest.TestCase):
         self.email("2026-10-06", sent="Opname Zedward 2026-10-06", field=False)
         self.email("2026-10-07", field=False, forged=True)
         self.email("2026-10-08", sent="Opname Zedward 2026-10-08", field=False, forged=True)
-        (self.folder / "runs" / "2026-10-09").symlink_to(self.folder / "runs" / "2026-10-01", target_is_directory=True)
+        (self.folder / "runs" / "2026-10-09").symlink_to(self.tmp / "missing")
         self.requests()
         code, out, _ = self.state()
         want = ["follow-up-drafted", "email-drafted", "approved-not-sent", "sent-recorded", "run-malformed", "run-inconsistent",

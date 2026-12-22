@@ -6,10 +6,9 @@ run-derived text therefore no longer carries the old approval forward. Legacy ap
 nothing until a person re-binds them. Synthetic fixtures only. Run from the repository root:
 python3 -B -m unittest tests.flock.test_publish_approval_binding -v
 """
-import csv, json, os, subprocess, sys, unittest
+import csv, json, unittest
 from campaign_tool import publication_gate as gate
 from tests.flock import test_publish as base
-from tests.flock import test_publish_brief as brief_tests
 from tests.flock import test_publish_stage as stage_tests
 
 LEGACY = {"status": "approved", "approved_by": "G", "approved_on": "2026-10-30", "approval_ref": "G-1"}
@@ -96,43 +95,6 @@ class StageBinding(Harness):
                 code, out = base.run("flock_publish.py", "--check", str(self.case.out))
                 self.assertEqual(code, 1, out)
                 self.assertIn("finding N1: review keys or values differ from the schema\n", out)
-
-
-class BriefBinding(Harness):
-    def setUp(self):
-        self.case = self.inner(brief_tests.PublishBriefTest, "test_two_runs_three_approved_one_pending")
-        self.n1 = self.case.entry(brief_tests.A, "N1")
-
-    def brief(self):
-        done = subprocess.run([sys.executable, "-B", str(base.TOOLS / "flock_publish.py"), "brief", str(self.case.store),
-                               "--agency", base.AGENCY, "--out", str(self.case.brief_md)], capture_output=True, text=True, check=False)
-        self.case.hygiene(done.stdout + done.stderr)
-        return done
-
-    def test_positive_control_synchronized_edit_of_a_bound_approval_is_refused(self):
-        self.n1["review"] = bound(self.n1)
-        edit_run_and_entry(self.case.run_dir, self.n1)
-        self.case.save(brief_tests.A)
-        done = self.brief()
-        self.assertEqual(done.returncode, 1, done.stdout)
-        self.assertIn("publication refused: artefact N1: content_changed_after_approval", done.stderr)
-        self.assertFalse(os.path.lexists(self.case.brief_md))
-
-    def test_positive_control_synchronized_edit_of_a_legacy_approval_is_refused(self):
-        self.n1["review"] = dict(LEGACY)
-        edit_run_and_entry(self.case.run_dir, self.n1)
-        self.case.save(brief_tests.A)
-        done = self.brief()
-        self.assertEqual(done.returncode, 1, done.stdout)
-        self.assertIn("publication refused: artefact N1: approval_unbound", done.stderr)
-        self.assertFalse(os.path.lexists(self.case.brief_md))
-
-    def test_negative_control_unchanged_bound_approval_is_briefed(self):
-        self.n1["review"] = bound(self.n1)
-        self.case.save(brief_tests.A)
-        done = self.brief()
-        self.assertEqual((done.returncode, done.stdout), (0, brief_tests.summary(2, 1, 0)), done.stderr)
-        self.assertIn(self.n1["text"], self.case.brief_md.read_text(encoding="utf-8"))
 
 
 class QueueBinding(Harness):

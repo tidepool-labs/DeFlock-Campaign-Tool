@@ -1,6 +1,6 @@
 """DF1537-11: `withdraw` / `correct` move an approved PUBLISH.json entry to withdrawn / superseded with a dated change-log row;
 `--check --run` (and so `stage`) refuses an approved text that was withdrawn or superseded in any run of the same agency."""
-import csv, importlib.util, io, json, os, shutil, contextlib, unittest
+import importlib.util, io, json, os, shutil, contextlib, unittest
 from unittest import mock
 from tests.flock import test_publish as base
 
@@ -159,6 +159,18 @@ class PublishWithdrawTest(base.FlockPublishTest):  # setUp: verified run A expor
         self.assertEqual(code, 1)
         self.assertIn("finding N1: text was withdrawn in run 2026-10-30\n", out)
         self.assertEqual(((later / "PUBLISH.json").read_bytes(), (later / "PUBLISH-CHANGES.csv").exists()), (before, False))
+
+    def test_path5_a_linked_run_or_file_is_never_followed(self):
+        later, real, clean = self.copy_run(), self.tmp / "real", (0, "findings=4 approved=2 errors=0 drift=0\n")
+        self.assertEqual(self.withdraw("N1")[0], 0)  # read, run A would refuse N1 in the later run
+        self.assertEqual(self.checked(later)[0], 1)
+        os.rename(self.run_dir, real)
+        self.run_dir.symlink_to(real)
+        self.assertEqual(self.checked(later), clean)
+        self.run_dir.unlink()
+        self.run_dir.mkdir()
+        self.out.symlink_to(real / "PUBLISH.json")
+        self.assertEqual(self.checked(later), clean)
 
     def test_path5_another_agency_withdrawal_does_not_block(self):
         other = self.copy_run(agency=OTHER)

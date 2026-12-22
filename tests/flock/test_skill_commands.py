@@ -60,14 +60,14 @@ class SkillCommandsTest(unittest.TestCase):
         self.assertEqual(coverage(commands, TOOLS, NOT_IN_SKILLS), [])
 
     def test_missing_tool_and_unknown_verb_report_skill_line(self):
-        p = self.skill("`python3 tools/flock_nope.py status`", "prose", "```", "python3 tools/flock_sweep.py frobnicate", "```")
-        self.assertEqual(problems(collect(p.parents[1]), TOOLS), [f"{p}:1: flock_nope.py status", f"{p}:4: flock_sweep.py frobnicate"])
+        p = self.skill("`python3 tools/flock_nope.py status`", "prose", "```", "python3 tools/flock_monitor.py frobnicate", "```")
+        self.assertEqual(problems(collect(p.parents[1]), TOOLS), [f"{p}:1: flock_nope.py status", f"{p}:4: flock_monitor.py frobnicate"])
 
     def test_check_bare_and_dash_b_forms(self):
-        p = self.skill("python3 tools/flock_facts.py --check X", "`python3 tools/flock_review_golden.py`",
+        p = self.skill("python3 tools/flock_facts.py --check X", "`python3 tools/flock_review_queue.py`",
                        "python3 -B tools/flock_requests.py --check P")
         commands = collect(p.parents[1])
-        self.assertEqual([c[1:] for c in commands], [(1, "flock_facts.py", "--check"), (2, "flock_review_golden.py", None),
+        self.assertEqual([c[1:] for c in commands], [(1, "flock_facts.py", "--check"), (2, "flock_review_queue.py", None),
                                                      (3, "flock_requests.py", "--check")])
         self.assertEqual(problems(commands, TOOLS), [])
         tools = self.skill().parents[2]  # a bare command checks only that the tool exists and --help exits 0
