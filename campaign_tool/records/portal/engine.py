@@ -253,7 +253,7 @@ def _attempt_item(queue, item, *, approval_loader, egress, transport, limits,
     outcome["attempted"] += 1
     try:
         approval_loader()  # and again before every hop
-        digest,size=_download(queue,item,approval_loader,egress,transport,limits,evidence,wall,mono,budget)
+        digest,size=_download(queue,item,approval_loader,egress,transport,limits,evidence,wall,mono,budget=budget)
         if fault:
             fault("after_object")
         with queue.db:
