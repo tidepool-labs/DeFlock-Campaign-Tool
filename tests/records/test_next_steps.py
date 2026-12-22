@@ -125,7 +125,7 @@ class GeneratorTests(Base):
     def test_social_is_short_and_has_no_quote_name_of_person_or_contact(self):
         self.run_ns()
         text = self.rows()[ns.SOCIAL]["body"]
-        self.assertLessEqual(ns.post_length(text, "x"), 280)
+        self.assertLessEqual(ns.post_length(text), 280)
         self.assertIn("Caltrans", text)
         self.assertIn(pid(101)[:12], text)  # the source record id
         self.assertNotIn("Camera logs", text)
@@ -135,7 +135,7 @@ class GeneratorTests(Base):
         self.write_proposals(doc(("ca-caltrans", "req-1", props)))
         self.run_ns()
         text = self.rows()[ns.SOCIAL]["body"]
-        self.assertLessEqual(ns.post_length(text, "x"), 280)
+        self.assertLessEqual(ns.post_length(text), 280)
         self.assertIn("29 questions", text)
 
     def test_privacy_and_legal_claim_refusals_name_category_not_text(self):
@@ -327,11 +327,11 @@ class ProbeWordingTests(Base):
 
 
 class PostLengthTests(unittest.TestCase):
-    def test_links_and_wide_letters_count_as_each_platform_counts_them(self):
+    def test_links_and_wide_letters_count_as_x_counts_them(self):
         link = "https://example.org/" + "x" * 100
-        self.assertEqual([ns.post_length("a " + link, name) for name in ("x", "mastodon", "bluesky")], [25, 25, 122])
-        self.assertEqual([ns.post_length("\u6f22", name) for name in ("x", "mastodon", "bluesky")], [2, 1, 1])
-        self.assertEqual(ns.post_length("\u2014\u2019\u2032", "x"), 3)  # dash, curly quote and prime weigh one
+        self.assertEqual(ns.post_length("a " + link + " " + link), 49)
+        self.assertEqual(ns.post_length("\u6f22"), 2)
+        self.assertEqual(ns.post_length("a\u2003\u2014\u2019\u2032"), 5)  # em space, dash, curly quote and prime weigh one
 
 
 if __name__ == "__main__":

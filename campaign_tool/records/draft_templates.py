@@ -19,24 +19,22 @@ DRAFT — NOT SENT. Review before sending it yourself.
 
 To: {name}, records custodian
 
-{first}On {sent_on} we sent a records request by {channel} to {name}. On {denied_on} we recorded the agency's response
+On {sent_on} we sent a records request by {channel} to {name}. On {denied_on} we recorded the agency's response
 as a denial. We asked for: [EDIT ME: what you asked for]
 
-{stated}{former_note}Please:
-1. {first_ask}
+{stated}Please:
+1. For each record or category withheld that the reasons above do not cover, tell us which exemption or other legal basis the agency relied on.
 2. Send the parts of the requested records that are not exempt, with only the exempt portions redacted.
 3. Explain the denial in writing.
-{current_ask}{citations}
+
 Thank you,
 
 {signoff}
 
 ---
 Draft only. Not legal advice.
-law package: {status}
+law package: draft
 """
-ASK_REST = ("For each record or category withheld that the reasons above do not cover, tell us which exemption or "
-            "other legal basis the agency relied on.")
 
 NEXT_STEP_KINDS = ("next-social-post", "next-site-update", "next-followup-probe")  # REC-AUTO-10 recommendations
 MESSAGE_LINK = "message_link"  # DFGL-04: a decision, never a mail draft
@@ -224,11 +222,11 @@ def render(item, *, signoff=SIGNOFF):
         why = "the agency recorded a denial; this is a draft request for reconsideration, not a filed appeal."
         quoted = _block(item["kind_basis"]["quote"])
         body = DENIAL_TEMPLATE.format(
-            name=item["agency_id"], subject=f" ({item['request_id']})", first="",
+            name=item["agency_id"], subject=f" ({item['request_id']})",
             sent_on=EDIT.format("date the request was sent"), channel=EDIT.format("channel"),
-            denied_on=item.get("received_at") or EDIT.format("received date not recorded"), status="draft",
+            denied_on=item.get("received_at") or EDIT.format("received date not recorded"),
             stated=f"The agency wrote, as quoted from {_where(item['kind_basis'])}:\n{quoted}\n\n",
-            first_ask=ASK_REST, former_note="", current_ask="", citations="", signoff=signoff)
+            signoff=signoff)
         refs = _references(findings)
         text = (_header(item, kind, why) + body
                 + ("\nReferences supplied with the item (review required):\n" + "\n".join(refs) + "\n" if refs else "")
