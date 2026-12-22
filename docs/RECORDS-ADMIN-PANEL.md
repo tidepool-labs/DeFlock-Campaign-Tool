@@ -666,9 +666,9 @@ DOCUMENT stays explicit (a proposal carries no original location). Each processe
 (APPLIED, STALE_PROPOSAL, SIGNATURE_REFUSED, INVALID_ENTRY or SIGNOFF_CONFLICT); a second run prints ALREADY. If the trust anchor is unavailable the
 entry is DEFERRED with no receipt and a rerun retries. `records decisions-apply` skips these entries (`SIGNOFF_APPLY_REQUIRED`).
 
-### Backup alarms on System health (DFCON17-06)
+### The backup on System health (DFCON17-06)
 
-`--backup-alerts-dir DIR` (absolute, an existing real directory, not a symlink and disjoint from the project, `--export-root`, `--decisions-dir` and the other console directories, else `backup_alerts_dir_invalid`) is the host path where the operator makes the `records backup-check` alerts directory (`<into>-alerts`) visible to the console. `GET /health` then has a Backups section listing each open `backup` alert (reason in plain words, first and last seen in Pacific time); DIR is read-only and nothing in it is created or written, and no set path or digest is shown. With no open alert it says "No open backup alert" with the directory's last change time, which is not evidence that a backup exists or was verified (a clean check clears the alert and a missing check leaves nothing); an unreadable DIR is "unavailable", and without the option the section says "not configured on this console".
+`--backup-alerts-dir DIR` (absolute, an existing real directory, not a symlink and disjoint from the project, `--export-root`, `--decisions-dir` and the other console directories, else `backup_alerts_dir_invalid`) is the host path of the folder with the log of `records backup-daily` (`<into>-alerts`). `GET /health` reads the last daily row of `backup-digests.jsonl` in it and shows how that run went and its age; Technical details has the code, the counts and the first 12 characters of the set's digest, never a path or a name. Only a `BACKUP_OK` that is at most 36 hours old counts as working. No run yet, an older one, a failed one, one with gaps, a log that cannot be read or whose last line is cut, and a console without the option all stand under "What is wrong". Rows of the one-time import (`"imported": true` or `BACKUP_IMPORTED`) are passed over. DIR is read-only and nothing in it is created or written.
 
 ### Hosted decisions behind Access (DFB-11)
 

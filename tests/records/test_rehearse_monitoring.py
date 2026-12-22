@@ -17,9 +17,10 @@ from unittest.mock import patch
 from campaign_tool.records import pipeline_health, rehearse_monitoring as driver
 from campaign_tool.records import run_orchestrator, run_report, run_stages
 
-UNITS = ["mail-arrival-stamp.sh", "records-arrival.path", "records-arrival.service", "records-backup-check.service",
+UNITS = ["mail-arrival-stamp.sh", "records-analysis.service", "records-analysis.timer", "records-arrival.path",
+         "records-arrival.service", "records-backup-check.service",
          "records-backup-check.timer", "records-health.service", "records-health.timer",
-         "records-run.service", "records-run.timer", "run-records.sh", "targets/TEST.json"]
+         "records-run.service", "records-run.timer", "run-analysis.sh", "run-records.sh", "targets/TEST.json"]
 STALE = "health-last_run-no_recent_run"
 OUTPUTS = "health-outputs-outputs_degraded"
 MAIL = "health-mail_poll-mail_poll_stale"

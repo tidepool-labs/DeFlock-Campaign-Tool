@@ -771,12 +771,36 @@ daemon-reload` and `restart records-run.timer` on the host.
 
 Setting `BACKUP_DIR` (an absolute path, the backup directory as mounted in the container) in VALUES.json also renders
 `records-backup-check.service` and a daily `records-backup-check.timer` (`OnCalendar=*-*-* 06:10`, `Persistent=true`). Without
-it neither is rendered and the other units are unchanged. The unit runs `records backup-check --into BACKUP_DIR`: it verifies
-the newest set listed in `backup-digests.jsonl` against its trusted manifest digest and prints one code (`BACKUP_OK`,
-`BACKUP_NONE`, `BACKUP_STALE` when no verified set is under 8 days old, `BACKUP_VERIFY_FAILED`, `DIGESTS_INVALID`); anything
-but `BACKUP_OK` exits 1 and writes a codes-only alert in `BACKUP_DIR-alerts` beside the backup directory. The check never
-takes the records run lock, never backs up and never writes into the project or the backup directory. Making a backup is the
-operator's attended procedure in `docs/RECORDS-BACKUP-OPERATIONS.md`. Installing the timer is a separate approved step.
+it neither is rendered and the other units are unchanged. The unit takes one set with `records backup-daily`, checks it and
+prints one row of codes and counts (`docs/RECORDS-DAILY-BACKUP.md`); anything but `BACKUP_OK` exits 1. It runs in a container of
+its own from `EXPECTED_IMAGE`, beside the running engine: no network, the project read-only, `CONTAINER_USER`, no run lock and no
+writer lease. The container's user cannot read `ANALYSIS_ROOT/.analysis/finding-reviews.jsonl` and `DECISIONS_DIR/decisions.jsonl`
+(0600), so the host side sends both through stdin. One that is missing or did not arrive whole gives `BACKUP_GAPS`; if one of them
+is written in that same instant, both are gaps that day.
+
+With `BACKUP_DIR` these values are required, and one that is missing or does not fit is refused by its name:
+
+| Value | Meaning |
+| --- | --- |
+| `BACKUP_HOST_DIR` | the backup folder on the host. The log is in `BACKUP_HOST_DIR-alerts`; a rendered console gets that folder as `--backup-alerts-dir` |
+| `RECORDS_ROOT` | must end in `processing-v1`; the folder that holds it is the project, mounted at `CONTAINER_PROJECT_DIR` |
+| `ANALYSIS_ROOT` (`--analysis-root`), `DECISIONS_DIR` | the two decision files |
+| `BACKUP_ROOTS` (optional) | `HOST:CONTAINER[,HOST:CONTAINER...]`: the folders outside the project that database rows name |
+
+**ATTENDED first use** (operator), in this order. Steps 1 to 3 come before the new unit is installed: on a host whose timer already
+runs, the next 06:10 would otherwise copy the whole legacy tree.
+
+1. Both folders, `BACKUP_HOST_DIR` and `BACKUP_HOST_DIR-alerts`, exist, belong to `CONTAINER_USER` and are closed to others (0700). One
+   exception: the console's user must be able to read the log in the second one (codes and counts only), for example through an ACL.
+   A console does not start without that folder, and says "Could not be read" when it cannot open the log.
+2. Import the newest old set (`docs/RECORDS-DAILY-BACKUP.md`, "In a container of the engine image"). Expect `BACKUP_IMPORTED`.
+3. Read `outside.txt` in the second folder: every folder named there stays out of every set. Take out a name that holds records.
+4. Render, compare and install the unit; `systemctl --user daemon-reload`.
+5. Take the first set by hand: `systemctl --user start records-backup-check.service`, then
+   `journalctl --user -u records-backup-check.service -n 3`. Expect `BACKUP_OK` and, under `skipped`, the number of folders left out.
+   For `BACKUP_GAPS` the paths are in the private list of the set.
+6. Then the timer: `systemctl --user enable --now records-backup-check.timer`. System health shows the last run and its age, and is red
+   when it failed, has gaps or is older than 36 hours.
 
 ## Hosted console units (DFCON17-15, opt-in)
 

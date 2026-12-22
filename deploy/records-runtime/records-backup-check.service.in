@@ -1,11 +1,25 @@
 [Unit]
-Description=Daily read-only check of the newest records backup set
+Description=Daily verified backup of the records project
 
 [Service]
 Type=oneshot
 UMask=0077
-# Read-only: never takes the records run lock and never makes a backup. A failed check exits 1 and writes an alert record.
-ExecStart=@DOCKER@ exec -u @CONTAINER_USER@ @CONTAINER@ env PYTHONPATH=@CONTAINER_ENGINE_DIR@ @CONTAINER_PYTHON@ -B -m campaign_tool.records backup-check --into @BACKUP_DIR@
-TimeoutStartSec=10min
+# Takes and checks one set beside the running engine (docs/RECORDS-DAILY-BACKUP.md). It stops nothing, takes no run lock and
+# no writer lease, has no network, and can write only into the two backup folders. Only BACKUP_OK exits 0.
+# The container's user cannot read the two decision files (0600, the host user's own). This side reads them and hands them over
+# as a tar through stdin, into a tmpfs under their own paths. Each side hashes what it holds, the host first. When the two
+# answers differ, the container drops both files and the set says BACKUP_GAPS; a file that is missing here is a gap as well.
+ExecStart=/bin/sh -c 'F="@ANALYSIS_ROOT@/.analysis/finding-reviews.jsonl @DECISIONS_DIR@/decisions.jsonl"; H=$$(sha256sum $$F); tar -cf - $$F | "$$@" "$$H"' sh \
+  @DOCKER@ run --rm -i --init --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  --user @CONTAINER_USER@ --workdir /engine --entrypoint /bin/sh \
+  --tmpfs @ANALYSIS_ROOT@/.analysis:mode=1777 --tmpfs @DECISIONS_DIR@:mode=1777 \
+  --mount type=bind,src=@ENGINE_DIR@,dst=/engine,readonly \
+  --mount type=bind,src=@BACKUP_PROJECT@,dst=@CONTAINER_PROJECT_DIR@,readonly@BACKUP_ROOT_MOUNTS@ \
+  --mount type=bind,src=@BACKUP_HOST_DIR@,dst=@BACKUP_DIR@ \
+  --mount type=bind,src=@BACKUP_HOST_DIR@-alerts,dst=@BACKUP_DIR@-alerts \
+  @EXPECTED_IMAGE@ -c 'set -- @ANALYSIS_ROOT@/.analysis/finding-reviews.jsonl @DECISIONS_DIR@/decisions.jsonl; tar -xf - -C /; \
+  [ "$$(sha256sum "$$@")" = "$$0" ] || rm -f "$$@" && exec @CONTAINER_PYTHON@ -B -m campaign_tool.records backup-daily \
+  --project @CONTAINER_PROJECT_DIR@ --into @BACKUP_DIR@ --also "$$1" --also "$$2" --floor @BACKUP_FLOOR@'
+TimeoutStartSec=45min
 StandardOutput=journal
 StandardError=null

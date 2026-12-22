@@ -423,9 +423,9 @@ def row_of(store, name, trusted):
             "new_kinds": len(body["new_kinds"]), "skipped": Counter(rule for rule, _ in body["skipped"].values())}
 
 
-def logged(into, work, project=None):
+def logged(into, work, project=None, **mark):
     """One run, one row, good or bad: ``work(DIR-alerts)`` runs under the lock of the digest log, its row is appended and
-    printed. Returns the row."""
+    printed. Returns the row. ``mark`` goes into every row, so that the Health page can pass over those of the import."""
     os.umask(0o077)
     state = into.with_name(into.name + "-alerts")
     try:
@@ -442,7 +442,7 @@ def logged(into, work, project=None):
             except Exception as error:  # noqa: BLE001 - a run always ends in a row, and no message is printed
                 row = {"code": "BACKUP_FAILED:" + code_of(error)}
             shutil.rmtree(into / "stage", ignore_errors=True)
-            row["at"] = datetime.now(timezone.utc).isoformat()
+            row.update(mark, at=datetime.now(timezone.utc).isoformat())
             log.seek(max(log.seek(0, os.SEEK_END) - 1, 0))
             cut = log.read(1) not in (b"", b"\n")  # a run that died inside its row: keep this row on a line of its own
             line = b"\n" * cut + json.dumps(row, sort_keys=True).encode() + b"\n"

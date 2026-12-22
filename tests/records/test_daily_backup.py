@@ -7,6 +7,7 @@ import json
 import multiprocessing
 import os
 import random
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -86,6 +87,44 @@ def deliver(project, pipe):
         count += 1
         time.sleep(0.04 if count % 15 else 3.5)  # a quiet moment: two looks a second apart, no file younger than a second
     pipe.send(locked)
+
+
+# Stands in for docker: keeps what it was asked, then runs the inner command. Every path of the container that the command
+# names is put in its place: a bind mount becomes its source, a tmpfs a new folder under BASE/inside.
+STAND_IN = """#!%(python)s -B
+import json, os, re, shutil, subprocess, sys
+base, inside = %(base)r, %(base)r + "/inside"
+bare, pairs, rest = [], [], sys.argv[2:]
+while rest[0].startswith("-"):
+    name = rest.pop(0)
+    if name in ("--rm", "-i", "--init", "--read-only"):
+        bare.append(name)
+    else:
+        pairs.append((name, rest.pop(0)))
+image, dash_c, inner, hashes = rest
+with open(base + "/asked", "w") as out:
+    json.dump({"bare": bare, "pairs": pairs, "image": image, "inner": inner}, out)
+shutil.rmtree(inside, ignore_errors=True)
+place = {}
+for name, value in pairs:
+    if name == "--mount":
+        parts = dict(part.split("=") for part in value.split(",") if "=" in part)
+        place[parts["dst"]] = parts["src"]
+    elif name == "--tmpfs" and value != "/tmp":
+        path = value.split(":")[0]
+        place[path] = inside + path
+        os.makedirs(place[path])
+names = "|".join(re.escape(path) for path in sorted(place, key=len, reverse=True))
+there = lambda text: re.sub(names, lambda found: place[found[0]], text)
+inner, hashes = there(inner).replace("-C /;", "-C %%s;" %% inside), there(hashes)
+stream, harm = sys.stdin.buffer.read(), open(base + "/harm").read()
+end = stream.rindex(b"decision\\n") + 9 if harm else 0
+if harm == "cut":
+    stream = stream[:end - 900]
+elif harm == "zeros":
+    stream = stream[:end - 900] + bytes(900) + stream[end:]
+sys.exit(subprocess.run(["/bin/sh", dash_c, inner, hashes], cwd=place["/engine"], input=stream).returncode)
+"""
 
 
 class DailyBackup(unittest.TestCase):
@@ -654,6 +693,73 @@ class DailyBackup(unittest.TestCase):
         self.assertEqual(line, {"code": "BACKUP_FAILED:log_ENOSPC"})
         self.assertEqual((self.verify(row), self.verify(self.run_daily())), ("VERIFY_OK", "VERIFY_OK"))
 
+    # --- the rendered unit -----------------------------------------------------------------------------------------------
+
+    def test_the_rendered_line_hands_over_both_decision_files_or_says_gaps(self):
+        """The unit's own line, with a stand-in for docker that keeps the arguments and runs the inner command in place."""
+        from tests import test_records_runtime as runtime
+
+        kit = runtime.RendererTests("setUp")
+        kit.setUp()
+        self.addCleanup(kit.doCleanups)
+        analysis, decisions, docker = self.base / "analysis", self.base / "decisions", self.base / "docker"
+        reviews, journal = analysis / ".analysis/finding-reviews.jsonl", decisions / "decisions.jsonl"
+        for path, data in ((reviews, b"review\n" * 3000), (journal, b"decision\n" * 3000)):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(data)
+            path.chmod(0o600)
+        self.into.mkdir()
+        self.log.parent.mkdir()
+        docker.write_text(STAND_IN % {"python": sys.executable, "base": str(self.base)})
+        docker.chmod(0o700)
+        kit.do_render(out=self.base / "units", values={
+            **kit.backup_values, "DOCKER": str(docker), "ENGINE_DIR": str(ROOT), "RECORDS_ROOT": str(self.project / "processing-v1"),
+            "CONTAINER_PROJECT_DIR": str(self.project), "CONTAINER_PYTHON": sys.executable, "ANALYSIS_ROOT": str(analysis),
+            "DECISIONS_DIR": str(decisions), "BACKUP_HOST_DIR": str(self.into), "MIN_FREE_BYTES": "67108864", "BACKUP_ROOTS": "/srv/r1:/c/r1"})
+        unit = (self.base / "units/records-backup-check.service").read_text().replace("\\\n", " ")
+        line = next(line for line in unit.splitlines() if line.startswith("ExecStart=")).removeprefix("ExecStart=")
+        self.assertNotRegex(line.replace("$$", ""), "[$%]")  # systemd would put something else in their place
+
+        def state():
+            return {str(p): (i.st_mode, i.st_size, i.st_mtime_ns, i.st_ctime_ns, p.is_file() and sha(p.read_bytes()))
+                    for top in (self.project, analysis, decisions, self.base / "units") for p in [top, *top.rglob("*")] for i in [p.lstat()]}
+
+        def run(harm=""):
+            (self.base / "harm").write_text(harm)
+            before = state()
+            done = subprocess.run([word.replace("$$", "$") for word in shlex.split(line)], cwd="/", capture_output=True, text=True, timeout=120)
+            self.assertEqual(state(), before)
+            row = json.loads(done.stdout)
+            self.assertEqual(done.returncode, int(row["code"] != "BACKUP_OK"))
+            self.body = json.loads((self.into / "sets" / row["set"]).read_bytes())
+            self.assertIn(str(self.original.relative_to(self.project)), self.body["files"])
+            return row["code"], {Path(key).name: code for key, code in self.body["gaps"].items()}
+
+        def arrived(path):  # inside: the stand-in's root before the file's own path
+            return self.body["files"].get(str(self.base / "inside") + str(path))
+
+        self.assertEqual(run(), ("BACKUP_OK", {}))
+        for path in (reviews, journal):
+            self.assertEqual(arrived(path), [sha(path.read_bytes()), path.stat().st_size, 0o600])
+        asked = json.loads((self.base / "asked").read_text())
+        self.assertEqual(asked["bare"], ["--rm", "-i", "--init", "--read-only"])
+        self.assertEqual(asked["image"], runtime.FAKE_IMAGE)
+        bind = lambda src, dst, more="": ["--mount", "type=bind,src=%s,dst=%s%s" % (src, dst, more)]  # noqa: E731
+        self.assertEqual(asked["pairs"], [
+            ["--network", "none"], ["--tmpfs", "/tmp"], ["--cap-drop", "ALL"], ["--security-opt", "no-new-privileges"], ["--user", "records"],
+            ["--workdir", "/engine"], ["--entrypoint", "/bin/sh"], ["--tmpfs", "%s:mode=1777" % reviews.parent], ["--tmpfs", "%s:mode=1777" % decisions],
+            bind(ROOT, "/engine", ",readonly"), bind(self.project, self.project, ",readonly"), bind("/srv/r1", "/c/r1", ",readonly"),
+            bind(self.into, "/c/backups"), bind(self.log.parent, "/c/backups-alerts")])
+        self.assertIn("--floor 134217728", asked["inner"])  # twice MIN_FREE_BYTES
+        # Not whole: the stream ends inside the second file, or a read error on the host left zeros where its end was.
+        for harm in ("cut", "zeros"):
+            self.assertEqual(run(harm), ("BACKUP_GAPS", {reviews.name: "missing", journal.name: "missing"}), harm)
+        for gone, kept in ((journal, reviews), (reviews, journal)):
+            away = gone.rename(self.base / "away")
+            self.assertEqual(run(), ("BACKUP_GAPS", {gone.name: "missing"}))
+            self.assertEqual(arrived(kept)[0], sha(kept.read_bytes()))
+            away.rename(gone)
+
     # --- nothing private is printed --------------------------------------------------------------------------------------
 
     def test_no_name_path_or_text_is_printed_or_logged(self):
@@ -727,7 +833,9 @@ class DailyBackup(unittest.TestCase):
         self.assertEqual((self.log.parent / daily.OUTSIDE).read_text(), "legacy-1\n")
         self.assertEqual((bring(older)["code"], (self.log.parent / daily.OUTSIDE).read_text()), ("BACKUP_IMPORTED", "legacy-1\n"))
         self.assertEqual(bring(newest)["code"], "BACKUP_IMPORTED")  # again, as after a run that died before its row
+        self.assertEqual([row.get("imported") for row in self.rows()], [True] * 4)  # the failed one as well: Health passes over them
         self.assertEqual(self.run_daily()["code"], "BACKUP_OK")
+        self.assertNotIn("imported", self.rows()[-1])
         self.assertLessEqual({"ocr-review-v1/reviews.jsonl", "analysis-packets-imported.jsonl", "mail-history/m"}, set(self.body["files"]))
         self.assertEqual(self.body["skipped"]["legacy-1/"], ["outside", 1])
         self.assertEqual(self.restore(first, self.base / "new"), "RESTORE_OK")
