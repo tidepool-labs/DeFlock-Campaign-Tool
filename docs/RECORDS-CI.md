@@ -28,9 +28,7 @@ python3 -B tools/ci_affected.py --self-test
 | records-controller-kernel-faults.yml | controller_kernel_faults; actual flock/subprocess environment retained |
 | records-queue.yml portal step | nine portal modules listed in SOURCE_OWNERS, including seven top-level test_records_portal modules |
 | records-run.yml | sixteen runtime/publish/context/OCR modules listed in OWNERS; separate actual retirement_boundary launcher is not discovery |
-| runner.yml | tests.runner.*, test_outbox, test_outbox_gateway, test_redact; fake-workspace smoke is a separate CLI contract |
 | campaign-install.yml | test_campaign_install_resources, test_campaign_wheel_harness, test_cli, test_discovery, test_kit, test_law; public-resource parity and example build reproducibility |
-| workers.yml (unchanged) | test_review_fixture plus Worker TypeScript/interoperability checks |
 | offline.yml | Node tests/*.test.mjs only; no Python discovery or duplicate example build |
 
 Names without a package prefix in records-owner rows mean
@@ -42,8 +40,8 @@ zero-skip checks, exact composition counts, pinned dependency identities and
 source-origin validation. PR execution delegates their ordinary source modules
 to the affected shards, except WP5 and recovery, whose special launchers remain
 their only owners. Their integration environments are not replaced by a green
-ordinary unittest run. Runner, campaign-install and Workers own their source
-modules on both tiers and are excluded from offline selection.
+ordinary unittest run. Campaign-install owns its source modules on both tiers and
+is excluded from offline selection.
 
 ## Fast tier: PR and merge group
 
@@ -96,7 +94,7 @@ opened. A connection the running test opened itself, or one opened outside any
 test (import, a class or module fixture), is printed where Python prints it, so
 a test that captures stderr around its own leak still fails on 3.13.
 
-WP5/recovery/runner source checks run for unknown paths too. Existing required
+WP5/recovery source checks run for unknown paths too. Existing required
 package/image check names still report on PRs, but artifact steps do not run.
 There are no PR wheel builds, Docker image builds or rootless daemon rehearsals.
 The Python rootless driver regressions remain ordinary affected source tests.

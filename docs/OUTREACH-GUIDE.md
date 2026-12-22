@@ -2,7 +2,7 @@
 
 This guide is for the volunteer who handles press, social media and the newsletter. It goes from a finding that is already published to private drafts, then to a record of coverage you actually received, in the order you do the work. Every step names its command as it exists today and links the reference section in [PUBLICATION.md](PUBLICATION.md), [NEWSLETTER.md](NEWSLETTER.md), [MEETINGS.md](MEETINGS.md) or [SITE-CONTENT.md](SITE-CONTENT.md), which stay the reference; nothing is moved out of them. Writing and reviewing findings is somebody else's job: see the [findings guide](FINDINGS-GUIDE.md) and the [review guide](REVIEW-GUIDE.md).
 
-**These offline commands post, send and publish nothing. A draft is not approval to use it.** That sentence is about the commands in this guide. The project also contains separate hosted outbound executors (for example the newsletter send in [NEWSLETTER.md](NEWSLETTER.md#approve--send) and the per-post social posting in [PUBLICATION.md](PUBLICATION.md), section "Posting one approved social draft"); this guide does not run them, and nothing here authorises them.
+**These offline commands post, send and publish nothing. A draft is not approval to use it.** That sentence is about the commands in this guide; nothing here authorises any other send or post.
 
 ## Before you start
 
@@ -13,7 +13,7 @@ This guide is for the volunteer who handles press, social media and the newslett
 - Drafts are written only under the campaign's private `kit/` folder. Nothing is written to `content/` or `public/`.
 - Putting anything on the internet, mailing it, printing it or handing it out is a separate decision for a person, outside this tool.
 
-Task checklist: read the finding, social posts, a thread, meeting, outcome and event posts, press release and letter to the editor, flyer, newsletter draft, the newsletter approval card (described only), record coverage, final review.
+Task checklist: read the finding, social posts, a thread, meeting, outcome and event posts, press release and letter to the editor, flyer, newsletter draft, how the newsletter is sent (described only), record coverage, final review.
 
 ### Instagram review cards (offline)
 
@@ -153,9 +153,9 @@ Do not reuse a draft made earlier as it is. The draft is built only from the cam
 
 `python3 -m campaign_tool.newsletter --directory "$CAMPAIGN" --check` is only an alert for some changes since a draft was made ([draft provenance and `--check`](NEWSLETTER.md#draft-provenance-and---check-df1622-13)), not a check that a draft can be reused. It takes no other flag except `--json` and writes nothing. It does not read the rendered draft or the official agenda, and it compares only these facts saved with the draft. For each finding in the draft: whether it is still published, its slug, its publication date and its corrections; plus any finding published or corrected in the draft's date window that the draft leaves out. For each meeting in the draft: whether it was removed or cancelled, its start time, its agenda link and whether it has already started; plus any upcoming meeting the draft leaves out. Nothing else is compared: not a finding's title, summary, classification or confidence, not a meeting's body, agenda item or participation instructions (in person, remote, written comment and its deadline, speaker time), and not campaign events, requests, records, the map or decisions, even though the draft can list events. The match line's own words "findings, corrections and meetings" mean only the facts listed here, so a changed written-comment deadline, event venue or event time still prints the match line. Exit 0 prints `draft matches current content ...`; exit 3 lists each difference with the command to rebuild. A draft made without `--from-content` cannot be checked and also exits 3.
 
-## 8. The newsletter approval card (described, not run)
+## 8. Sending the newsletter (described, not run)
 
-There is no command here that creates a card, and the draft above creates none. In the hosted workspace a person with access can propose a done draft; that creates a `send_newsletter` card carrying the subject, HTML, text and list for explicit human approval ([approve and send](NEWSLETTER.md#approve--send)). Approval and execution are different steps, and delivery can be ambiguous ([ambiguous delivery and recovery](NEWSLETTER.md#ambiguous-delivery-and-recovery), [status](STATUS.md)). That is hosted work outside this guide: it needs no credentials, provider or list ids or subscriber export from you, and neither a generated draft nor a passing test is authorisation to send.
+There is no command here that sends, and the draft above sends nothing. The organizer sends an approved draft by hand with the newsletter provider and records it afterwards ([offline sends](NEWSLETTER.md#offline-sends)). That is outside this guide: it needs no credentials, provider or list ids or subscriber export from you, and neither a generated draft nor a passing test is authorisation to send.
 
 ## 9. Record coverage you received
 

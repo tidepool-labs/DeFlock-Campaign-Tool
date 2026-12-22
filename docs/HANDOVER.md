@@ -14,7 +14,7 @@ Names used below, all synthetic: `D` is the existing external campaign directory
 | `private/` | originals, the receipt ledger, finding drafts, review receipts, the reviewer roster, review assignments | private; only part of it is in a backup (task 3) |
 | `public/` | rebuildable site output | not a backup: rebuild it, do not carry it |
 
-"Never leaves the machine" means never public, never in source control and never in outreach. A custody transfer is a separate, intentional step: it goes only to the incoming organizer, over a channel both organizers have agreed, and the archive is encrypted. It is not permission to email an unencrypted archive or to send private notes. This guide has no bulk-copy, git-add, upload or hosted-export step, on purpose.
+"Never leaves the machine" means never public, never in source control and never in outreach. A custody transfer is a separate, intentional step: it goes only to the incoming organizer, over a channel both organizers have agreed, and the archive is encrypted. It is not permission to email an unencrypted archive or to send private notes. This guide has no bulk-copy, git-add or upload step, on purpose.
 
 Read first: [keep the campaign directory outside the repository](FORK-AND-RUN.md#2-keep-the-campaign-directory-outside-the-repository), [never commit these](FORK-AND-RUN.md#6-never-commit-these) and [data handling](DATA-HANDLING.md).
 

@@ -54,5 +54,5 @@ production deployment, provider changes or subscriber operations are part of it.
 
 `python3 -m unittest discover -s tests -v` adds 12 new offline checks. They are not
 the missing historical suite and do not constitute an independent legal/security
-audit. Browser acceptance, Worker behavior, signup, traffic capacity and subsequent
+audit. Browser acceptance, hosting behavior, signup, traffic capacity and subsequent
 component extraction are separate gates.

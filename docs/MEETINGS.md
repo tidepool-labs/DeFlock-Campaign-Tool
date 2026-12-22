@@ -1,8 +1,7 @@
 # Meetings
 
 Find upcoming public meetings with license plate reader agenda items, record them, and build
-a public-comment kit from published findings. Code: `campaign_tool/meetings.py`,
-`workers/workspace/src/comment_kit.ts`, the Meetings screen in `views/screens.ts`.
+a public-comment kit from published findings. Code: `campaign_tool/meetings.py`.
 For the task order (find, stage, verify, comment, record, outcome) see the [meetings guide](MEETINGS-GUIDE.md); this file stays the reference.
 
 ## Optional agenda PDF scan
@@ -99,8 +98,7 @@ keywords are kept, newest `intro_date` first, with `id`, `file`, `title`, `type`
 `LegislationDetail.aspx` link, or `null` without a valid `MatterGuid`) and `matched_terms`. These
 are keyword leads, not confirmation of ALPR use: verify on the official Legistar page before citing.
 
-The CLI does not write to the hosted workspace. Organizers add the meetings they verified
-on the Meetings screen, or stage one verified entry for the offline site build
+Organizers stage a meeting they verified for the site build
 ([SITE-CONTENT.md](SITE-CONTENT.md)) with
 `python3 -m campaign_tool meetings-stage --directory D --id <meeting id> [--agency-id ID] [--finding ID ...] [--location TEXT] [--participation FILE] [--ask T ...] [--elsewhere N ...] [--replace]`,
 which writes `content/meetings/<id>.json` with a comment kit that cites published findings only;
@@ -239,50 +237,20 @@ address (any named in `how` appears only on the `How:` line) and never sends the
 The four keyword alternatives live only in `data/meeting-keywords.json`
 (`{"schema_version": 1, "flags": "i", "alternatives": [...]}`). `campaign_tool/meetings.py` builds
 `KEYWORDS` from it at import (joined with `|`, case-insensitive); a missing or malformed file raises
-`MeetingsError` naming the file, with no built-in fallback. `workers/scripts/sync-data.mjs` generates
-`workers/shared/src/generated/meeting-keywords.ts` (`MEETING_KEYWORDS_SOURCE`, `MEETING_KEYWORDS`,
-`matchesMeetingKeywords`) for the Workers; nothing imports it yet.
+`MeetingsError` naming the file, with no built-in fallback.
 
 The installed package reads its byte-equal mirror `campaign_tool/_resources/data/meeting-keywords.json`
 (shipped in the wheel; `python3 tools/sync_campaign_resources.py` fails while the two differ).
 
-To change a keyword: edit the JSON, run `npm run sync` in `workers/` and
-`python3 tools/sync_campaign_resources.py --write`, commit all three files, and add the
-new case to `tests/fixtures/meeting-keyword-parity.json`. `npm run sync:check` fails naming
-`meeting-keywords.ts` while they disagree. Alternatives may use only literal text, `[ -]`-style classes
-of literals, `\b` and `?`; the generator refuses anything else (`(?i)`, groups, `\p{..}`, backreferences)
-by name and writes nothing. The generated matcher spells out Python's Unicode `\b` and its `i`/`İ`/`ı`
-case rule so both sides give the same verdict (`tests/test_meeting_keywords.py`,
-`workers/shared/test/meeting-keywords.test.ts`).
-
-## Workspace Meetings screen
-
-`POST /meetings` adds a meeting manually: `body_name`, `starts_at` (ISO-8601), optional
-https `agenda_url`, `agenda_item`, `agency_id` and `relevance`
-(`alpr_item | budget | consent_calendar | none`); `source` is `manual`. Meetings appear in the
-content manifest and therefore on the public meetings page after the next build and deploy,
-and in newsletter drafts as "Upcoming meetings".
-
-### Row shape (migration `0004_meeting_identity.sql`)
-
-A `meeting` row adds `date_state` (`known | unknown`), `source_url`, `item_id`, `title_sha256`,
-`fetched_at`, `revision` (from 1) and `supersedes`. `starts_at` is NULL exactly when
-`date_state = 'unknown'`; the schema refuses any other combination. Manual rows have no
-`source_url`/`item_id`. A polled meeting is filed by `Repo.fileMeeting` once per
-`(campaign, source_url, item_id, revision)` (a re-file of an unchanged item writes nothing and
-returns `inserted: false`; a changed title is refused there). A changed title goes through
-`Repo.fileMeetingRevision`, which inserts `revision + 1` with `supersedes` set to the previous
-head and never edits or deletes the previous row; a stale (non-head) or unchanged revision is
-refused. No method changes an identity column on an existing row. The screen lists undated
-meetings first as `date unknown` (no comment kit until dated), shows a chain only by its head
-with `revision N of <source_url> item <item_id>`, and newest first after that.
+To change a keyword: edit the JSON, run `python3 tools/sync_campaign_resources.py --write`, commit both
+files, and add the new case to `tests/fixtures/meeting-keyword-parity.json` (`tests/test_meeting_keywords.py`).
+Keep to literal text, `[ -]`-style classes of literals, `\b` and `?`.
 
 ## Comment kit
 
-`POST /meetings/:id/comment-kit` generates Markdown from published findings only (each with
-its publication path and source hashes) and stores it on the meeting row
-(`comment_kit_md`). The Python twin `campaign_tool.meetings.comment_kit_md(meeting, findings,
-campaign_name, base_url)` produces the same structure for the offline kit:
+`campaign_tool.meetings.comment_kit_md(meeting, findings, campaign_name, base_url)` generates Markdown from
+published findings only (each with its publication path and source hashes); `meetings-stage` stores it in the
+staged meeting:
 
 - a header with body and date,
 - a two-minute comment with `[name]` and `[city]` placeholders and up to three findings
@@ -618,41 +586,9 @@ It is Atom, not iCalendar: there is no `.ics` file and no RSVP.
   `application/atom+xml` alternate, the head of the meetings page and each meeting page. It is not in the sitemap.
   Feed text stays English like the findings feed; the link labels `meeting.feed` and `title.meetings_feed` follow `labels.json`.
 
-## Worker Legistar poll (inline, authored, undeployed)
-
-`runScheduled` (`workers/workspace/src/cron.ts`) polls Legistar inline on the existing cron slots
-through `pollLegistar` (`workers/workspace/src/legistar_poll.ts`). There is no second scheduler and no
-job row, so the runner is not involved. The optional `LEGISTAR_FEEDS` setting accepts https
-events feed URLs separated by spaces or commas, but a supported expanded collection source has
-**not been established**. If the setting is absent, nothing is
-fetched, the run summary records `not_configured`, and the dashboard shows
-`legistar_poll: not configured`.
-- Each feed gets one GET with no redirect followed, no credential and no cookie. Limits match the CLI:
-  20 s, 4 MiB and at most 60 events. A feed that breaks a limit, is not https, has credentials in its
-  URL, redirects, returns bad status/JSON, or has missing/null/non-array `EventItems` files nothing. It raises one deduplicated
-  incident naming the feed by host and path, with no response body, and the slot's outcome becomes
-  `partial`. The other feeds still run.
-- An expanded event is kept only when an agenda item matches `matchesMeetingKeywords`, the generated
-  copy of `data/meeting-keywords.json`. Only evaluated non-matches are counted as `discarded`.
-- A kept event is filed through `fileMeeting`, using the source URL `<feed path>/<EventId>` and the
-  item id `EventId`. A re-poll files nothing. Changed bytes file one revision, and the previous row is
-  left unchanged. Only the body name, date, ids, URL and hash are stored. Item text, comments and
-  attendee fields are not.
-- An event with no usable date or time is filed `date_state: unknown` with `starts_at` NULL and is never
-  guessed. A meeting already in the past is filed with its real date and counted `past`.
-
-**Source-contract hold:** Legistar documents `EventItems=1` on the
-[single-event endpoint](https://webapi.legistar.com/Help/Api/GET-v1-Client-Events-EventId_EventItems_AgendaNote_MinutesNote_EventItemAttachments),
-not the [events collection](https://webapi.legistar.com/Help/Api/GET-v1-Client-Events).
-The frozen one-request-per-feed design cannot discover events and then fetch their items.
-The spec owner must authorize bounded detail requests or establish an expanded collection source
-before this can be considered a supported live poll. No detail requests or new source are authorized here.
-
-
 ## Not done
 
-No RSVP collection (the `rsvp_count` column is
-reserved), and no other agenda platforms (PrimeGov). Each of those should keep the same keyword-lead, human-verify rule.
+No RSVP collection, and no other agenda platforms (PrimeGov). Each of those should keep the same keyword-lead, human-verify rule.
 
 ## CivicClerk import (CLI)
 
@@ -731,7 +667,7 @@ A built site publishes `/meetings.ics` (RFC 5545), linked from the meetings page
 upcoming, not cancelled meetings only (same split as the page: the build day counts as upcoming); past and cancelled ones are
 omitted. Each event has `UID:meeting-<id>@<host of base_url>`, a UTC `DTSTART` converted from the meeting's offset, the
 agenda URL, location and agenda item when set, and a link back to the meeting on the page. The feed has no `DTEND`, and for
-one build day it is byte-identical. The `.ics` extension is on the runner's upload allowlist (`text/calendar`).
+one build day it is byte-identical.
 
 ## Private speaker plan
 

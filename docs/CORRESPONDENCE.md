@@ -65,7 +65,6 @@ The projection uses the existing authority rather than copying its schema:
 | Same schema, `portal_items` | Lists unresolved retrievals. Its `request_id` is an external portal reference without a foreign key to canonical `requests.id`; it must not be interpreted as an accepted request join. |
 | [`runner/canonical_mail.py`](../campaign_tool/records/runner/canonical_mail.py) | Produces bound header projections such as `verified-eml-headers-v1`, records missing/ambiguous Message-ID and exporter-declared received time, and preserves the account's provenance status. Parsing headers does not attest the provider. |
 | [`ledger_catalog.py`](../campaign_tool/records/ledger_catalog.py) | Existing read projection over canonical requests and typed joins. Correspondence adds a focused report without replacing catalog or stage authority. |
-| [`workers/schema/d1.sql`](../workers/schema/d1.sql) | A separate Worker schema with singular `request`, `correspondence`, and `receipt_occurrence` tables. Unsupported as input to this command; no implicit D1 adapter or registry merge exists. |
 | [`intake/folder.py`](../campaign_tool/records/intake/folder.py) | Legacy filesystem intake has `docs` and `(oid, sha)` occurrences. Unsupported as direct correspondence input; captured legacy declarations are not canonical acceptance. |
 
 The offline starter's document receipt ledger and operational pipeline stores
