@@ -110,6 +110,8 @@ class RequestsSummaryTests(unittest.TestCase):
         self.csv(row("2", "Beta County Sheriff", "2026-01-02"), row("3", "Beta County Sheriff", "2026-01-03", "pending"),
                  path=root / "agencies" / "beta-county-sheriff" / "REQUESTS.csv")
         self.refused(root, "beta-county-sheriff: row 3: status must be one of")
+        (root / "agencies" / "beta-county-sheriff" / "REQUESTS.csv").write_bytes(b"\xff\xfe\x00bad")
+        self.refused(root, "beta-county-sheriff: row 1: file unreadable (UnicodeDecodeError)")
         self.refused(self.csv(row("1", "Alpha City Police", "2026-01-02", "pending"), row("2", "Alpha City Police", "2026-01-03")),
                      "row 2: status must be one of")
 

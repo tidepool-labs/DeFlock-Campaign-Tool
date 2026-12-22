@@ -94,6 +94,9 @@ class FlockVerifyTest(unittest.TestCase):
                 self.assertTrue(out.endswith("errors=1\n"), out)
                 self.assertEqual(run("flock_verify.py", "finish", self.rd)[0], 1)
         self.assertFalse((self.run_dir / "QUESTIONS.md").exists())
+        table = self.run_dir / "VERIFY.csv"
+        table.write_text(table.read_text().replace("verdict", "result", 1))
+        self.assertIn("row 1: VERIFY.csv header is missing or wrong\n", run("flock_verify.py", "--check", self.rd)[1])
 
     def test_write_ignores_planted_fixed_temp(self):
         import importlib.util, os
