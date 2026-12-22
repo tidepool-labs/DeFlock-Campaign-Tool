@@ -158,9 +158,11 @@ def within(child, parent):
 CONTAINER_ENGINE_RE = re.compile(r"/workspace(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*/engine-([0-9a-f]{7,40})")
 RELEASE_COMMIT_LINE_RE = re.compile(r"^RELEASE_COMMIT=['\"]?([0-9a-f]{40})['\"]?$", re.M)
 PYTHONPATH_RE = re.compile(r"PYTHONPATH=(\S+)")
+# The second form (deploy/records-runtime/release.py): no RELEASE_COMMIT line, and one link that a release moves.
+CONTAINER_LINK_RE = re.compile(r"/workspace(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*/engine-current")
 
 
-def wrapper_engine(text):
+def wrapper_engine(text, readlink=None):
     """The single in-container engine directory of a rendered run-records.sh, or ValueError.
 
     A rendered wrapper's ENGINE_DIR is the HOST source tree (records-engine/source-<sha>); it reaches
@@ -168,10 +170,11 @@ def wrapper_engine(text):
     the wrapper's `docker exec ... env PYTHONPATH=<dir>` lines. Every literal value must be one and the
     same /workspace/.../engine-<sha> directory, and <sha> must be a prefix of the wrapper's single
     RELEASE_COMMIT: zero values, two distinct values, another shape or another commit refuse.
+
+    A wrapper without a RELEASE_COMMIT line may name /workspace/.../engine-current instead. `readlink`
+    reads that link in the container; its text must be exactly engine-<40 hex>, the engine returned here.
     """
     commits = RELEASE_COMMIT_LINE_RE.findall(text)
-    if len(commits) != 1:
-        raise ValueError("the wrapper has no single 40-hex RELEASE_COMMIT line")
     values = set()
     for line in text.splitlines():
         if line.lstrip().startswith("#"):
@@ -180,6 +183,14 @@ def wrapper_engine(text):
             value = raw.strip("'\"")
             if not value.startswith("$"):  # "$ENGINE_DIR" is the host engine
                 values.add(value)
+    link = min(values, default="")
+    if readlink and len(values) == 1 and "RELEASE_COMMIT=" not in text and CONTAINER_LINK_RE.fullmatch(link):
+        target = readlink(link)
+        if not re.fullmatch(r"engine-[0-9a-f]{40}", target):
+            raise ValueError(f"the wrapper's in-container link {link} does not name one engine-<40 hex> directory")
+        return os.path.join(os.path.dirname(link), target)
+    if len(commits) != 1:
+        raise ValueError("the wrapper has no single 40-hex RELEASE_COMMIT line")
     if not values:
         raise ValueError("the wrapper names no in-container engine (no literal PYTHONPATH value)")
     if len(values) != 1:
@@ -1083,7 +1094,7 @@ class Swap:
         except (OSError, UnicodeDecodeError) as error:
             self.fail(f"cannot read the records wrapper: {error}")
         try:
-            engine = wrapper_engine(text)
+            engine = wrapper_engine(text, self.container_link)
         except ValueError as error:
             self.fail(f"cannot identify the wrapper's single engine pin: {error}")
         self.state["engine_dir"] = engine
@@ -1116,6 +1127,11 @@ class Swap:
             if within(item["destination"], work):
                 self.fail(f"excluded mount {item['type']}:{item['destination']} lies inside the wrapper's work tree "
                           f"{work} ({item['reason']}); a recreate would lose it")
+
+    def container_link(self, path):
+        """The text of a link as the container's user reads it; empty when it is none."""
+        code, out, _ = self.sh(["docker", "exec", "-u", "coder", self.state["container"], "readlink", path], check=False)
+        return out.removesuffix("\n") if code == 0 else ""
 
     def check_anchor_engine(self, engine):
         code, out, _ = self.sh(["docker", "exec", "-u", "coder", "-w", engine, self.state["container"],
