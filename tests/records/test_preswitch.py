@@ -162,6 +162,34 @@ class FlagAndOutputTests(unittest.TestCase):
             (package / "safe.py").write_text('import argparse\np=argparse.ArgumentParser()\np.add_argument("--safe")\np.parse_args()\nraise RuntimeError("STAGE_EXECUTED")\n')
             self.assertEqual(p.stage_flags(root, [("extract", "campaign_tool.safe", [], ["--safe"])], root)["status"], "PASS")
 
+    def test_workbook_helper_adds_a_refusal_and_nothing_else(self):
+        stage = dict(name="extract", argv=["docker", "exec", "box", "python", "-m", "campaign_tool.records.run_stages", "extract",
+                                           "--project", "/private/project", "--timeout", "60"])
+        helper = "/private/helper.py"
+
+        def report(argv, **loader):
+            out = io.StringIO()
+            with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(out), \
+                    mock.patch("campaign_tool.records.workbook_policy.load_native_workbook_policy", **loader) as load:
+                plan = Path(directory) / "plan.json"
+                plan.write_text(json.dumps(dict(target_config_version=1, stages=[dict(stage, argv=stage["argv"] + argv)])))
+                code = p.main(["--plan", str(plan), "--json"])
+            self.assertNotIn("/private", out.getvalue())
+            return code, json.loads(out.getvalue()), [call.args for call in load.call_args_list]
+        plain = report([])
+        self.assertEqual((plain[0], plain[2]), (0, []))
+        for argv in (["--workbook-policy", helper], ["--workbook-policy=" + helper]):
+            self.assertEqual(report(argv), (0, plain[1], [(helper,)]))  # what today's callers read does not change
+            code, refused, _ = report(argv, side_effect=ValueError(helper))
+            self.assertEqual((code, refused["overall"], refused["checks"]["B"]["status"]), (1, "FAIL", "FAIL"))
+            self.assertEqual(refused["checks"]["B"]["rows"][:-1], plain[1]["checks"]["B"]["rows"])
+            row = refused["checks"]["B"]["rows"][-1]
+            self.assertEqual((row["stage"], row["flag"], row["status"]), ("extract", "--workbook-policy", "WORKBOOK_HELPER_REFUSED"))
+        with tempfile.TemporaryDirectory() as directory:  # the real loader, on a file that is not the pinned helper
+            wrong = Path(directory) / "helper.py"
+            wrong.write_text("pass\n")
+            self.assertEqual(len(p.workbook_helpers(dict(stages=[dict(stage, argv=stage["argv"] + ["--workbook-policy", str(wrong)])]))), 1)
+
     def test_json_schema_privacy_usage_and_foreign_skip(self):
         with mock.patch.dict(sys.modules, BLOCKED), contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(p.main(["--json"]), 0)

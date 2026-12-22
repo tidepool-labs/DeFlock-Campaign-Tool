@@ -3,7 +3,6 @@
 G-facing text is plain English (AGE-3184). File names, commands, the time zone and the approval-check wording
 stay in the collapsed "Technical details" and "About this data" boxes.
 """
-import os
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -45,66 +44,6 @@ def _tech(*paragraphs):
     """Collapsed debugging box; each paragraph is trusted HTML (record text already escaped)."""
     return ('<details class="tech"><summary>Technical details</summary>%s</details>'
             % ''.join('<p>%s</p>' % p for p in paragraphs))
-
-
-def _yes(value):
-    return 'Yes' if value else 'No'
-
-
-def _headline(send_config, config, state):
-    if send_config is None:
-        return 'Sending is not set up. Nothing can be sent from here.'
-    if config is None:
-        return 'We could not read the send settings, so nothing can be sent.'
-    if state['can_send']:
-        return ('Sending is on. An email goes out only after you approve it.' if config['live'] else
-                'Sending is on in test mode. Emails go only to the test address.')
-    return {'send_disabled': 'Sending is off. Nothing can be sent now.',
-            'kill_switch': 'The emergency stop is on. Nothing can be sent now.',
-            'daily_cap_reached': 'Today\u2019s limit is reached. Nothing more can be sent today.'}.get(
-        state.get('reason'), 'We could not check sending, so nothing can be sent now.')
-
-
-def _sending(project, send_config, copy=False):
-    """(headline, <dt>/<dd> rows, technical paragraphs) for the Sending section. ``copy``: a console copy never holds
-    the stop files, so nothing is said about the emergency stop."""
-    config = state = None
-    rows, tech = [], []
-    if send_config is not None:
-        try:
-            config = mail_send.load_config(send_config)
-        except mail_send.MailSendError:
-            rows.append(_row('Send settings', 'Could not be read'))
-    if config is not None:
-        state = mail_send.switch_state(project, send_config)
-        known = state['count'] is not None
-        rows.extend((_row('Turned on', _yes(config['enabled'])),
-                     _row('Can send now', _yes(state['can_send'])),
-                     _row('Daily limit', state['cap'] if state['cap'] is not None else 'Not known'),
-                     _row('Sent today', state['count'] if known else 'Not known'),
-                     _row('Sending mode', 'Real emails' if config['live'] else 'Test only'),
-                     _row('Test address', config['test_recipient'] or 'None set'),
-                     _row('Email password', 'Saved')))
-        tech.append('Today is counted in %s time and includes emails still going out.' % esc(state['timezone'])
-                    if known and state.get('timezone') else
-                    'Today\u2019s count is not known: the campaign time zone or the sent-mail record could not be read.')
-    present = []
-    for index, path in enumerate([] if copy else mail_send.kill_files(project, config)):
-        if os.path.lexists(path):
-            present.append(('approvals/SEND-STOP', 'modes/RECORDS-SEND-STOP')[index]
-                           if index < 2 else os.path.basename(path))
-    unread = send_config is not None and config is None  # its own stop file cannot be checked
-    # AGE-3184 census 12-16: "Emergency stop: Off" read as if sending were off. Say whether the stop is in use.
-    if not copy:
-        rows.append(_row('Emergency stop', 'In use: nothing can be sent' if present else 'Not known' if unread
-                         else 'Not in use'))
-        tech.append('Stop files present: %s%s.' % (esc(', '.join(present) or 'none'),
-                                                   '; the settings file\u2019s own stop file is unknown' if unread else ''))
-    tech.append('Send settings file: %s. <code>records mail-send init ...</code> writes it switched off; only G edits '
-                '<code>enabled</code>, <code>live</code>, <code>daily_cap</code> and <code>test_recipient</code>; '
-                'removing a stop file is G\u2019s step.' % ('not given to the console' if send_config is None else
-                                                            'invalid or unavailable' if unread else 'given'))
-    return _headline(send_config, config, state), rows, tech
 
 
 def _reminder(effective):
@@ -210,17 +149,17 @@ def _drafts_text(drafts, source):
     return "%s A later try on %s did not work." % (text, console_layout.day(tried, year=tried.year != now.year))
 
 
-def render(project, send_config=None, drafts_config=None, source=None):
+def render(project, drafts_config=None, source=None):
     source = source or console_snapshot.LiveSource(project)
-    headline, sending_rows, sending_tech = _sending(project, send_config, getattr(source, 'snapshot', False))
     anchor, pinned = approval_anchor_status.from_source(source), approval_anchor_status.pinned(source)
     switch_rows, switch_tech = _switches(source)
     drafts = _drafts_readable(drafts_config)
     out = [console_layout.start('Settings', 'Settings', task=True, page_style=STYLE),
            '<h1>Settings</h1><p class="purpose">%s</p>' % esc(PURPOSE),
-           '<section class="task"><h2>Right now</h2><p role="status">%s</p></section>' % esc(headline),
-           '<section class="task-list settings"><h2>Sending</h2>%s%s</section>' % (
-               '<dl>%s</dl>' % ''.join(sending_rows) if sending_rows else '', _tech(*sending_tech)),
+           '<section class="task"><h2>Right now</h2><p role="status">Sending is not set up. Nothing can be sent from '
+           'here.</p></section>',
+           '<section class="task-list settings"><h2>Sending</h2>%s</section>' % _tech(
+               'Send settings file: not given to the console.'),
            '<section class="task-list settings"><h2>Your approvals</h2><p>%s</p></section>' % esc(
                _APPROVALS[anchor] if pinned else _UNPINNED),
            '<section class="task-list settings"><h2>Email drafts folder</h2><p>%s</p>%s</section>' % (
@@ -250,6 +189,5 @@ def serve(handler):
     if handler.path != '/settings':
         return False
     options = handler.options
-    handler._send(200, render(options['project'], options.get('send_config'), handler.server.mail_drafts_config,
-                              options['source']))
+    handler._send(200, render(options['project'], handler.server.mail_drafts_config, options['source']))
     return True

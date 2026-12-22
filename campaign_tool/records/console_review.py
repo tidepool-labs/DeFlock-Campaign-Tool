@@ -205,26 +205,21 @@ def _ahead(request, today, day):
 RESIDUE = {"edit_placeholder": "[EDIT ME] placeholder left", "draft_heading": "Draft heading left",
            "draft_banner": "Draft banner left", "reviewer_notes": "Notes for the reviewer left",
            "before_sending": "BEFORE SENDING instructions left", "draft_footer": "Template footer left"}
-NOT_SENT = {"not_configured": "Sending is not set up on this console."}
-# Never point at Sent mail: our sends leave no copy there, so an empty Sent folder proves nothing (mail_send).
+NOT_SENT = "Sending is not set up on this console."
+# Never point at Sent mail: letters the console sent left no copy there, so an empty Sent folder proves nothing.
 UNRESOLVED = "We cannot tell if it went out. Do not send it again or change it until someone checks what happened."
 
 
-def approval_label(row, switches):
+def approval_label(row):
     if row["kind"] in draft_templates.REVIEW_COPY_KINDS:
         return "Approve this copy. Nothing is posted, sent or published."
     if row["kind"] in draft_templates.NEXT_STEP_KINDS:
         return "Approve. Nothing is posted or sent."
-    if switches["can_send"]:
-        return "Approve and send"
-    # AGE-3184: the button says what happens and why it is not sent, in words (the console's own start-up option
-    # is not named).
-    reason = switches["reason"]
-    why = NOT_SENT.get(reason) or mail_send.REASONS.get(reason, reason)
-    return "Approve. It is not sent. %s" % why
+    # AGE-3184: the button says what happens and why it is not sent, in words.
+    return "Approve. It is not sent. " + NOT_SENT
 
 
-def approval_status(project, row, switches, source=None, delivery_block=None):
+def approval_status(project, row, source=None, delivery_block=None):
     if row["kind"] in draft_templates.REVIEW_COPY_KINDS:
         return esc("Approved. Nothing is posted, sent or published.")
     source = source or console_snapshot.LiveSource(project)
@@ -247,15 +242,9 @@ def approval_status(project, row, switches, source=None, delivery_block=None):
     if placement.get("state") not in ("placed", "found_existing"):
         return esc("Approved, not sent. It is not in your Drafts folder yet (%s)." % console_layout.words(
             placement.get("code") or placement.get("state") or "not placed").lower())
-    if switches["can_send"]:
-        return ('Approved. Next: <a href="/send?id=%s">open the send check</a>. It checks the copy in your '
-                'mailbox again and asks for your signature to send.') % esc(row["id"])
-    reason = switches["reason"]
     # AGE-3184 census 12-16: "Approved, not sent. Sending is off: Sending is not set up on this console." said
-    # sending twice, called a daily limit or test mode "off", and left out the one thing G can use: the copy is in
-    # his Drafts folder. The reason is said once, in its own words.
-    return esc("Approved, not sent. A copy went to your Drafts folder. %s"
-               % (NOT_SENT.get(reason) or mail_send.REASONS.get(reason, reason)))
+    # sending twice and left out the one thing G can use: the copy is in his Drafts folder.
+    return esc("Approved, not sent. A copy went to your Drafts folder. " + NOT_SENT)
 
 
 def _tech(pairs):
@@ -352,7 +341,7 @@ def delivery_context(source, row):
     """All revisions of this identity; unavailable history must not mean unsent."""
     results = [r for r in source.send_results() if r["queue_id"] == row["id"]]
     placements = [r for r in source.mail_drafts() if r["queue_id"] == row["id"]]
-    # send_one logs pre-delivery refusals before it has a revision. These
+    # A refusal logged before the letter was read has no revision. It
     # cannot establish delivery, nor resolve an attempt on a known revision.
     for entry in results:
         if "revision" not in entry and entry.get("state") == "refused":
@@ -378,10 +367,10 @@ def delivery_context(source, row):
 
 
 def waiting_in_drafts(rows, source):
-    """The approved letters whose own page says "Approved, not sent. A copy went to your Drafts folder." when the
-    console cannot send (AGE-3184 census 12-17: three such letters, none named on Home). The same checks, in the same
-    order, as the page's status line: delivery_context first, then this revision's send result and its copy in
-    Drafts. Unreadable results or copies raise, so the caller says it cannot tell, never "nothing to send"."""
+    """The approved letters whose own page says "Approved, not sent. A copy went to your Drafts folder."
+    (AGE-3184 census 12-17: three such letters, none named on Home). The same checks, in the same order, as the
+    page's status line: delivery_context first, then this revision's send result and its copy in Drafts. Unreadable
+    results or copies raise, so the caller says it cannot tell, never "nothing to send"."""
     results, placements = source.send_results(), source.mail_drafts()
 
     class Rows:
@@ -788,7 +777,7 @@ def approval_queue_line(row, choice):
         return None
 
 
-def render(project, row, history, preview, token, payload, send_config=None, *, run_id=None, refusal=None, source=None,
+def render(project, row, history, preview, token, payload, *, run_id=None, refusal=None, source=None,
            export=None, journal=False, context=None, pending_rows=(), phone="", queue_header=None,
            review_model=None, today=None, click_available=False):
     from . import admin_panel as ap
@@ -819,10 +808,9 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         title = ("Follow-up to " if kind else "Letter to ") + agency
     pending = row["status"] == "pending"
     unverified = row.get("approval_unverified")
-    switches = mail_send.switch_state(project, send_config)
     decisions = pending and not unverified and ask_gate.eligible(prior, row) and payload is not None
     unsent, delivery = delivery_context(source, row) if row["status"] == "approved" or unverified else (True, "")
-    status = approval_status(project, row, switches, source, None if unsent else delivery) if row["status"] == "approved" else esc(
+    status = approval_status(project, row, source, None if unsent else delivery) if row["status"] == "approved" else esc(
         "Waiting for you." if pending else "Turned down: " + str(row.get("reason") or ""))
     held = pending and row["kind"] in MAIL_KINDS and not ask_gate.eligible(prior, row)
     if held:
@@ -964,7 +952,6 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
     # The journal can know about a revision before the served export does.
     manual_handoff = (row["status"] == "approved" and not unverified and unsent and row["kind"] in MAIL_KINDS
                       and not row.get("edit_pending")
-                      and switches["reason"] == "not_configured"
                       and not any(r["queue_id"] == row["id"] and r["state"] in ("placed", "found_existing")
                                   for r in source.mail_drafts()))
     if manual_handoff:
@@ -1115,11 +1102,9 @@ def render(project, row, history, preview, token, payload, send_config=None, *, 
         out.append('<h2>Approve</h2>' + sign_box % (esc(payload.decode("utf-8")), command))
         if journal:
             out.append("<p>%s</p>" % esc(console_journal.NOTE))
-        out.append("<p>Approving does not send or publish anything. "
-                   + ("It decides this copy only.</p>" if copy else
-                      "Check Drafts after you approve.</p>" if in_queue else
-                      "For email, the send check comes next.</p>"))
-        approve = ("Approve with pasted signature" if phone else "Approve") if in_queue else approval_label(row, switches)
+        out.append("<p>Approving does not send or publish anything.%s</p>" % (
+            " It decides this copy only." if copy else " Check Drafts after you approve." if in_queue else ""))
+        approve = ("Approve with pasted signature" if phone else "Approve") if in_queue else approval_label(row)
         out.append('<label for="signature">Your signature over the words in "Text to sign"</label>'
                    '<textarea id="signature" name="signature">%s</textarea>'
                    '<button type="submit" formaction="/approvals/approve">%s</button></form>' %
@@ -1253,7 +1238,7 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
             review_model = console_board.load(project, options["run_id"], source)
             today = ap.parse_as_of(options.get("as_of"))[0].astimezone(ZoneInfo(mail_send.TZ)).date()
         page = render(project, row, history, preview, handler.csrf_token(), payload,
-                      options.get("send_config"), run_id=options["run_id"], refusal=refusal, source=source, export=pin,
+                      run_id=options["run_id"], refusal=refusal, source=source, export=pin,
                       journal=journal, context=context, pending_rows=rows.values(), phone=phone, queue_header=queue_header,
                       review_model=review_model, today=today,
                       click_available=journal and handler.server.access_keys is not None)

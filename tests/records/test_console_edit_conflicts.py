@@ -56,7 +56,7 @@ class EditConflictTests(ServerCase):
         approved, rejected, before = self.row(), self.row(other["id"]), journal(self.project)
         self.assertEqual((approved["status"], rejected["status"]), ("approved", "rejected"))
         payload = aq.approval_payload(self.project, self.draft_row["id"])
-        with mock.patch.object(ap, "_place_after_approve") as place, mock.patch.object(ap.mail_send, "send_one") as send:
+        with mock.patch.object(ap, "_place_after_approve") as place, mock.patch("smtplib.SMTP") as send:
             self.assert_conflict(self.save(approved_tab, STALE_MARK + " reopen approved"))
             self.assert_conflict(self.save(rejected_tab, STALE_MARK + " reopen rejected", ident=other["id"],
                                            review=False), other["id"])
@@ -73,7 +73,7 @@ class EditConflictTests(ServerCase):
         aq.approve(self.project, ident, {"kind": "ssh", "signature": self.signer.sign(aq.approval_payload(self.project, ident))})
         revision = self.form_revision(path=self.review())
         self.assertEqual(revision, "1")
-        with mock.patch.object(ap, "_place_after_approve") as place, mock.patch.object(ap.mail_send, "send_one") as send:
+        with mock.patch.object(ap, "_place_after_approve") as place, mock.patch("smtplib.SMTP") as send:
             self.assertEqual(self.save(revision, "Current approved revision intentionally revised")[0], 303)
             before = journal(self.project)
             for _ in range(2):
@@ -90,7 +90,7 @@ class EditConflictTests(ServerCase):
         aq.approve(self.project, ident, {"kind": "ssh", "signature": self.signer.sign(aq.approval_payload(self.project, ident))})
         revision = self.form_revision(path=self.review())
         calls = []
-        with mock.patch.object(ap, "_place_after_approve") as place, mock.patch.object(ap.mail_send, "send_one") as send, \
+        with mock.patch.object(ap, "_place_after_approve") as place, mock.patch("smtplib.SMTP") as send, \
                 dir_sync_fails_after_rename(calls):
             status, headers, page = self.save(revision, "Corrected approved letter")
         self.assertEqual(calls, ["dir"])

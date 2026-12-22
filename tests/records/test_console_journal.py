@@ -6,6 +6,7 @@ import http.client
 import io
 import json
 import os
+import smtplib
 import stat
 import unittest
 import urllib.parse
@@ -15,7 +16,7 @@ from unittest import mock
 from campaign_tool import approval
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import approval_queue as aq
-from campaign_tool.records import ask_gate, console_journal, console_manual_events, console_snapshot, mail_send
+from campaign_tool.records import ask_gate, console_journal, console_manual_events, console_snapshot
 from campaign_tool.records import public_packets as pp
 from campaign_tool.records import public_updates as pu
 from tests.records.test_console_export import tree_state
@@ -250,7 +251,7 @@ class Decisions(Journal):
         targets = [(aq, n) for n in ("approve", "reject", "edit", "load_queue", "approval_payload")]
         targets += [(pp, n) for n in ("approve", "decide", "payload", "pending", "status")]
         targets += [(pu, n) for n in ("retract", "turn_off", "kill")]
-        targets += [(approval, "verify"), (mail_send, "send_one"), (console_manual_events, "append")]
+        targets += [(approval, "verify"), (smtplib, "SMTP"), (console_manual_events, "append")]
         for module, name in targets:
             patch = mock.patch.object(module, name, side_effect=boom)
             patch.start()

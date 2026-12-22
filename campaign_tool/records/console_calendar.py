@@ -51,27 +51,26 @@ def _row_ok(r):
     return all(r.get(k) is None or isinstance(r.get(k), dict) for k in ("deadline", "promised"))
 
 
-def sends_model(source, send_config=None):
-    """The sent-mail model. Live reads results only when send transport is configured; a snapshot source
-    (export mode, which refuses send_config) always reads its sends document so an unavailable one propagates."""
-    model = {"state": "ok", "rows": [], "configured": send_config is not None}
-    if send_config is not None or getattr(source, "snapshot", False):
-        try:
-            model["rows"] = source.send_results()
-        except mail_send.MailSendError as error:
-            # the export's own code (console_model_missing/_invalid/_mismatch, send_results_invalid, ...) says why
-            return co._unavailable(error.code if getattr(source, "snapshot", False) and error.code else "sends_unreadable")
-        except (OSError, ValueError, KeyError, TypeError):
-            return co._unavailable("sends_unreadable")
-    return model
+def sends_model(source):
+    """The record of sent letters, read for a live project and for a copy alike, so a letter that went out, or may
+    have gone out, is never shown as one still to send. A record that cannot be read is unavailable, never empty."""
+    try:
+        return {"state": "ok", "rows": source.send_results()}
+    except mail_send.MailSendError as error:
+        if error.code == "approvals_missing":  # a project without approvals/ has never logged a send
+            return {"state": "ok", "rows": []}
+        # the reader's own code (console_model_missing/_invalid/_mismatch, send_results_invalid, ...) says why
+        return co._unavailable(error.code or "sends_unreadable")
+    except (OSError, ValueError, KeyError, TypeError):
+        return co._unavailable("sends_unreadable")
 
 
-def load(project, run_id, now=None, *, send_config=None, meetings_dir=None, source=None):
+def load(project, run_id, now=None, *, meetings_dir=None, source=None):
     source = source or console_snapshot.LiveSource(project)
     model = co.load(project, run_id, None, now, source=source)
     model["deadlines"] = cb.computed_dates(project, run_id)
     model["meetings"] = _load_meetings(meetings_dir)
-    model["sends"] = sends_model(source, send_config)
+    model["sends"] = sends_model(source)
     try:
         model["packets"] = {"state": "ok", "rows": source.packets_pending(model["now"].timestamp())}
     except public_packets.PacketError as error:
@@ -327,10 +326,10 @@ def build(model, today, horizon_days=90, since=None):
             if sends.get("state") == "unavailable":
                 continue  # cannot establish whether this revision was sent
             state = "approved; sending is yours"
-            if not sends.get("configured"):
-                state += " (send not tracked)"
-            elif result.get("state") in ("unknown", "attempt"):
+            if result.get("state") in ("unknown", "attempt"):
                 state += " (delivery unresolved; reconcile in the outbox before any retry)"
+            else:
+                state += " (send not tracked)"
         add(day, "followup_planned_send", q["agency_id"], None, q["request_id"],
             "%s follow-up: %s" % (evidence.get("pattern", "unknown"), state), "INFERRED",
             "follow-up engine route (run %s)" % q["source_run_id"])
@@ -502,12 +501,9 @@ def _status(e):
             return "Waiting for your approval."
         if "delivery unresolved" in label:  # an earlier send may have gone out: never prompt a plain resend
             return ("Approved, but we cannot tell if it already went out. Do not send it again until someone checks "
-                    "what happened.")  # our sends leave no copy in Sent mail, so never point there (mail_send)
-        if "send not tracked" in label:  # RETURN #2530: sends are not tracked here, so an earlier send is unseen
-            return ("Approved. You send it yourself. This console does not track sending, so it cannot tell if it "
-                    "already went out. Check before you send.")
-        if "sending is yours" in label:
-            return "Approved. You send it yourself."
+                    "what happened.")  # letters the console sent left no copy in Sent mail: never point there
+        if "send not tracked" in label:  # RETURN #2530: G's own sends are not tracked here, so one is unseen
+            return "Approved. You send it yourself. We cannot tell here if it already went out. Check before you send."
         return "Only a draft. Nothing goes out without your approval."
     if e["kind"] == "meeting":
         flags = [text for flag, text in (("(cancelled)", "Cancelled."), ("(time unknown)", "Time not known."),
@@ -747,7 +743,7 @@ def serve(handler):
         return True
     options = handler.options
     try:
-        model = load(options["project"], options["run_id"], now, send_config=options.get("send_config"),
+        model = load(options["project"], options["run_id"], now,
                      meetings_dir=getattr(handler.server, "meetings_dir", None), source=options.get("source"))
     except ValueError:
         handler._fail(503)

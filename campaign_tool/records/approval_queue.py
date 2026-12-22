@@ -65,8 +65,8 @@ CORRESPONDENCE = "correspondence-draft"  # draft_import.KIND (draft_import impor
 # AGE-746: the exact correspondence drafts G approved in one chat message to be placed as UNSENT Drafts, pinned by an
 # independently reviewed change (never added at run time, never removed): G's approving message -> the sha256 of each
 # draft's approval payload, the very bytes his signature would sign (project, queue id, revision, agency, request,
-# item, kind, body and evidence with the envelope). Any edit is another digest. Placement only: a send still needs his
-# outbox signature (mail_send); G sends from the Drafts folder himself.
+# item, kind, body and evidence with the envelope). Any edit is another digest. Placement only: G sends from
+# the Drafts folder himself.
 APPROVED_DRAFTS = {
     # G 12-10 08:18 PST "1. Approve all. You can create drafts in the outboumd folder and ill send when ready" to the
     # six letters of AGE-2095#1ee26e03; these five at revision 0 (Pismo 987ba8f4 follows separately: G asked for a
@@ -984,8 +984,8 @@ def delegate_drafts(root, reference, actor):
     correspondence draft at its current revision that is either still pending and never approved, or already approved by
     this reference; otherwise (an edit, a rejection, a missing or duplicate row) nothing is written. Each approval is an
     ``approve`` event with an empty signature and a proof naming the reference and the payload digest, which the fold
-    re-derives from the row (an older reader sees an unverified approval). Nothing is sent: mail_send still needs G's
-    outbox signature. An exact replay approves nothing. Returns the number approved now; a failed directory sync after
+    re-derives from the row (an older reader sees an unverified approval). Nothing is sent: G sends from the Drafts
+    folder himself. An exact replay approves nothing. Returns the number approved now; a failed directory sync after
     the batch is committed raises ``queue_unsynced`` (approved and visible, not yet durable: place nothing yet)."""
     label = _label(actor)
     pinned = APPROVED_DRAFTS.get(reference) if isinstance(reference, str) else None

@@ -6,7 +6,7 @@ from html import unescape
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, console_review as cr, draft_import as di
-from campaign_tool.records import draft_templates as dt, mail_drafts as md, mail_preview, mail_send as ms, public_packets
+from campaign_tool.records import draft_templates as dt, mail_drafts as md, mail_preview, public_packets
 from tests.records.test_draft_import import document, tree
 from tests.records.test_mail_drafts import Base
 from tests.records.test_admin_panel import ServerCase, journal
@@ -118,15 +118,10 @@ class CopyImportTests(Base):
             row = self.approve(self.intake(document_copy(n))["id"])
             self.assertIn(row["kind"], dt.NON_MAIL_KINDS)
             self.assertNotIn(row["kind"], dt.NEXT_STEP_KINDS)
-            for can_send in (False, True):
-                self.assertEqual(cr.approval_label(row, {"can_send": can_send}),
-                                 "Approve this copy. Nothing is posted, sent or published.")
-                self.assertIn("Approved. Nothing is posted, sent or published.", cr.approval_status(self.project, row, {"can_send": can_send}))
+            self.assertEqual(cr.approval_label(row), "Approve this copy. Nothing is posted, sent or published.")
+            self.assertIn("Approved. Nothing is posted, sent or published.", cr.approval_status(self.project, row))
             with mock.patch.object(md, "_thread_for", side_effect=AssertionError("mail lookup")):
                 self.assertIsNone(mail_preview.preview(self.project, row)["to"])
-            with self.assertRaises(ms.MailSendError) as error:
-                ms._context(self.project, {}, row["id"], page_fingerprint=None, form_to=None, imap_factory=None)
-            self.assertEqual(error.exception.code, "review_copy_not_mail")
             with self.assertRaisesRegex(public_packets.PacketError, "queue_row_invalid"):
                 public_packets.from_queue(self.project, row)
         self.assertEqual(self.place()["placed"], 0)
@@ -178,6 +173,5 @@ class CopyReviewTests(ServerCase):
         page = self.http.send("GET", path)[2]
         self.assertIn("Approved. Nothing is posted, sent or published.", page)
         self.assertNotIn('href="/send', page)
-        self.assertEqual(cr.approval_label(self.draft_row, {"can_send": True}),
-                         "Approve this copy. Nothing is posted, sent or published.")
-        self.assertIn("Approved. Nothing is posted, sent or published.", cr.approval_status(self.project, self.row(), {"can_send": True}))
+        self.assertEqual(cr.approval_label(self.draft_row), "Approve this copy. Nothing is posted, sent or published.")
+        self.assertIn("Approved. Nothing is posted, sent or published.", cr.approval_status(self.project, self.row()))
