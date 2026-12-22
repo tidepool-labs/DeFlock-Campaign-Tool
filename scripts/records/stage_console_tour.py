@@ -406,7 +406,7 @@ def _answers(base):
     from unittest import mock
     from campaign_tool import approval
     from campaign_tool.records import (approval_queue, console_redactions, finding_review_apply, public_packets,
-                                       public_updates)
+                                       public_updates, site_prs)
     from tests.approval_signing import Signer
     from tests.records import test_console_export_reads as reads, test_console_routes as routes
 
@@ -420,14 +420,18 @@ def _answers(base):
     # The test's throwaway key signs differently every time; what a signature is worth is not the console's to say.
     mock.patch.object(Signer, "sign", lambda *_: routes.redactions.SIGNATURE).start()
     mock.patch.object(approval, "verify", return_value="owner@example.invalid").start()
-    case, saved, measured, held = routes.Console(), {}, [], None
+    case, saved, measured, held, lines = routes.Console(), {}, [], None, ""
     try:
         case.setUp()  # makes the earlier copy that What changed compares with
         case.pages = (*sorted({*case.targets().values(), *case.pages} - {*routes.GET_PATHS}),
                       *(path for method, path, _ in routes.REFUSED if method == "GET"))
-        for state, run, change in (("healthy", reads.RUN2, case.fill), ("absent", reads.RUN3, reads.every(Path.unlink)),
-                                   ("invalid", reads.RUN4, reads.every(lambda path: path.write_text("{not json")))):
-            copy = case.root / "exports" / case.make_export(run, change)
+        for state, run, harm in (("healthy", reads.RUN2, None), ("waiting", None, None), ("absent", reads.RUN3, Path.unlink),
+                                 ("invalid", reads.RUN4, lambda path: path.write_text("{not json"))):
+            if run is None:  # the same copy, now with every choice saved and not used yet
+                case.journal.write_text(lines)
+            else:
+                copy = case.root / "exports" / case.make_export(run, reads.every(harm) if harm else case.fill)
+                (harm or bool)(case.root / site_prs.NAME)
             if held is None:
                 held = case.held(copy)
                 case.up()
@@ -441,19 +445,22 @@ def _answers(base):
                 case.ask = kept
                 case.walk(watch)
                 case.ask, pages = ask, list(found)
-                for path, fields, older, _, _ in case.buttons():
+                for path, fields, older, _, _ in case.buttons() if run else ():
                     good = {"csrf_token": case.server.csrf_token, **fields}
                     posts = {"good": good, "token": {**good, "csrf_token": "x" * 43}, **({"older": {**good, **older}} if older else {})}
                     for kind, sent in posts.items():
                         watch.page = "%s%s.%s" % (path, "?choice" if "choice" in fields else "", kind)
                         answer = ask("POST", path, sent)
-                        text = _told(answer) + "--- saved\n" + (case.journal.read_text() if case.journal.exists() else "")
+                        line = case.journal.read_text() if case.journal.exists() else ""
+                        lines += line if state == "healthy" else ""
+                        text = "%s--- saved\n%s" % (_told(answer), line)
                         address = dict(answer[1]).get("Location")
                         if address:
                             text += "--- then %s\n%s" % (address, _told(ask("GET", address)))
                         found[watch.page] = text
                         case.journal.unlink(missing_ok=True)
                 watch.page = None
+                case.journal.unlink(missing_ok=True)
             looked = {(request, case.looked_for(name)) for (name, _), requests in watch.seen.items() for request in requests}
             for request, name in sorted(pair for pair in looked if pair[1] is not None and pair[1] not in held):
                 found[request] += "--- looked for, in no copy: %s\n" % name
@@ -474,7 +481,8 @@ def _answers(base):
 
 def dump(out):
     """answers/STATE/: every page, and per button a good post, one with a wrong token and one from an older page, each with
-    the line it saved and the page it leads to. A name that was looked for and that no copy holds stands below the answer.
+    the line it saved and the page it leads to; in "waiting" every page with all these choices saved. A name that was
+    looked for and that no copy holds stands below the answer.
     measured.txt, beside them: milliseconds, and opens of files and folders. They differ from run to run."""
     with tempfile.TemporaryDirectory(prefix="console-dump-") as base:
         _fix_inputs(base)

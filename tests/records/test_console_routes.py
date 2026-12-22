@@ -14,13 +14,14 @@ from pathlib import Path
 from unittest import mock
 
 from campaign_tool import phone_approval
-from campaign_tool.records import approval_queue as aq, console_journal, finding_review
+from campaign_tool.records import approval_queue as aq, console_journal, finding_review, site_prs
 from campaign_tool.records.outcomes import unmatched
 from tests.records import test_console_export_reads as reads, test_console_findings_list as findings
 from tests.records import test_console_hosted_decisions as hosted, test_console_redactions as redactions
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_journal import LINE
 from tests.records.test_console_snapshot import OpenSpy
+from tests.records.test_site_prs import REPO, pr
 
 GET_PATHS = (
     "/", "/board", "/agency", "/approve", "/review", "/findings", "/findings/review", "/drafts", "/next-steps",
@@ -62,6 +63,8 @@ class Console(redactions.Redactions, reads.CopyReads):
             (self.analysis / "agencies" / slug).mkdir(parents=True)
             (self.analysis / "agencies" / slug / "review-config.json").write_text("{}")
         mock.patch.object(finding_review, "list_findings", findings.fake_list).start()
+        (self.tmp / "captured.json").write_text(json.dumps([pr(7, title="Name ALPHA <i>PD</i>")]))
+        site_prs.snapshot(str(self.tmp / "captured.json"), str(self.root), REPO)  # the one optional file beside the copies
 
     def fill(self, dest):
         """Also: a public line that can be signed, and an agency whose name is markup, wherever the copy names it."""

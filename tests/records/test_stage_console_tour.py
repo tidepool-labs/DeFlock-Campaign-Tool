@@ -507,9 +507,9 @@ class DumpTests(unittest.TestCase):
             out = Path(tmp) / "dump"
             done = subprocess.run([sys.executable, "-B", str(SCRIPT), "--dump", str(out)], capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
-            for state in ("healthy", "absent", "invalid"):
+            for state in ("healthy", "waiting", "absent", "invalid"):
                 answers = {path.name: path.read_text() for path in (out / "answers" / state).iterdir()}
-                self.assertLessEqual({name.replace("/", "_") for name in wanted}, set(answers))
+                self.assertLessEqual({name.replace("/", "_") for name in wanted if state != "waiting" or name[:3] == "GET"}, set(answers))
                 self.assertNotIn("--- looked for, in no copy", "".join(answers.values()))
                 for name, text in answers.items() if state == "healthy" else ():
                     saved = text.partition("--- saved\n")[2].partition("--- then")[0]
