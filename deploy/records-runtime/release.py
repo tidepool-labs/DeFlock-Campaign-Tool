@@ -34,6 +34,7 @@ ENDS = {2: 'REFUSED', 3: 'NEEDS_REVIEW', 4: 'PUT_BACK', 5: 'NOT_VERIFIED', 75: '
 CUT_OFF = 'RUN_UNDO_FIRST', 'the last switch was cut off, or another one is still running'
 RANK = {'ok': 0, 'warn': 1, 'unknown': 2, 'stop': 3}        # EXIT in campaign_tool/records/pipeline_health.py
 CONSOLE, HEALTH, ANALYSIS = 'records-console.service', 'records-health.service', 'records-analysis.service'
+MAIL = 'deflockslo-daily-mail.service'                      # the mail sync; it ends with our mail-arrival-stamp.sh
 VALUES = ('RUNTIME_DIR', 'RUN_RECORDS_SH', 'DECISIONS_DIR', 'CONSOLE_EXPORT_DIR', 'WRITER_LEASE', 'CONTAINER_WRITER_LEASE',
           'HOST_PYTHON', 'DOCKER', 'CONTAINER', 'CONTAINER_USER', 'CONTAINER_PYTHON', 'console_check_port')
 
@@ -242,10 +243,10 @@ def failed(h):
 
 
 def quiet(h, minutes, skip=(CONSOLE,)):
-    """Nothing of records runs, is queued or is due."""
-    for name, u in units(h).items():
+    """Nothing of records runs, is queued or is due, and no mail sync runs or is queued."""
+    for name, u in {**units(h), **show([MAIL], 'ActiveState')}.items():
         need(not name.endswith('.service') or name in skip or u['ActiveState'] in ('inactive', 'failed'), 'BUSY:' + name, 'is running', 75)
-    for job in re.findall(r'\brecords-[\w-]+\.(?:service|timer|path)\b', systemctl('list-jobs', '--no-legend', '--no-pager')):
+    for job in re.findall(rf'\b(?:records-[\w-]+\.(?:service|timer|path)|{re.escape(MAIL)})\b', systemctl('list-jobs', '--no-legend', '--no-pager')):
         need(job in skip, 'BUSY:' + job, 'is queued', 75)
     soon = (time.time() + minutes * 60) * 1e6
     for name, (state, _, due) in timers(h).items():

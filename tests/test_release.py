@@ -27,6 +27,7 @@ spec.loader.exec_module(release)
 real_run, real_replace = subprocess.run, os.replace
 
 CONSOLE, HEALTH, TARGET = release.CONSOLE, release.HEALTH, 'targets/LIVE.json'
+MAIL = 'deflockslo-daily-mail.service'
 STAGES = {'1': 'LIVE', '2': 'READY'}
 FILES = {'run-records.sh': 'run in @ENGINE_DIR@\n', 'run-analysis.sh': 'analyse\n', 'mail-arrival-stamp.sh': 'stamp\n',
          TARGET: '{"stages": [{"name": "sync"}, {"name": "extract"}]}\n',
@@ -159,6 +160,9 @@ class World:
             fields, blocks = ['Id', *args[0][2:].split(',')], []
             for unit in dict.fromkeys([*loaded, *args[2:]] if args[2] == 'records-*' else args[2:]):
                 if unit == 'records-*':
+                    continue
+                if unit == MAIL:                            # systemd answers for it even where it is not installed
+                    blocks.append(f"Id={unit}\nActiveState={state.get('mail_sync', 'inactive')}\n")
                     continue
                 row = loaded.setdefault(unit, dict(text=self.path(unit).read_text())) if self.path(unit).exists() else loaded[unit]
                 stale = not self.path(unit).exists() or self.path(unit).read_text() != row['text']
@@ -899,7 +903,9 @@ class Release(Case):
         def due(timer):
             self.w.state(timers=dict(self.w.state()['timers'], **{timer: [5, int(time.time() + 500) * 10**6]}))
         for plant, code in ((running, 75), (lambda: self.w.state(jobs=['records-run.service start waiting']), 75), (lambda: due('records-run.timer'), 75),
-                            (lambda: due('records-analysis.timer'), 0), (lambda: self.w.state(jobs=['other.service start waiting']), 0)):
+                            (lambda: due('records-analysis.timer'), 0), (lambda: self.w.state(jobs=['other.service start waiting']), 0),
+                            (lambda: self.w.state(mail_sync='activating'), 75), (lambda: self.w.state(jobs=[MAIL + ' start waiting']), 75),
+                            (lambda: self.w.state(mail_sync='failed'), 0)):
             self.world()
             plant()
             self.assertEqual((self.run_tool('go', ID['plain']), self.whole()), (code, 'plain' if code == 0 else 'old'))
