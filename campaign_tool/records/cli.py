@@ -97,6 +97,8 @@ COMMANDS = {
     "backup": ("records_backup", "backup_main"),
     "backup-verify": ("records_backup", "verify_main"),
     "backup-check": ("records_backup", "check_main"),
+    "backup-daily": ("daily_backup", "daily_main"),
+    "backup-restore": ("daily_backup", "restore_main"),
     "campaign-readiness": ("campaign_readiness", "main"),
     "comparison-worksheet": ("comparison_worksheet", "main"),
     "comparison-input": ("comparison_input", "main"),
