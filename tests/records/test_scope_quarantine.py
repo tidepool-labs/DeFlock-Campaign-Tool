@@ -339,7 +339,13 @@ class ScopeQuarantineTests(unittest.TestCase):
         # Same file name in another folder, and a folder name that only ends in the same letters.
         for near in ('/mail-export/acct/INBOX/7/other/message.eml', '/mail-export/xacct/INBOX/7/ab12/message.eml'):
             self.assertEqual(self.quarantine(near)['unmatched_paths'], 1)
-        self.assertEqual(self.quarantine(path)['quarantined_hashes'], 1)
+        with closing(sqlite3.connect(self.base / 'ledger.sqlite')) as db, db:  # as the old import writes it: no receipt, no path
+            db.execute("INSERT INTO occurrences VALUES('m2',?,'mail','{\"uid\": 1}',NULL,NULL,'captured_legacy_mail','{\"projection_id\": \"p\"}')",
+                       (sha(b'mail'),))
+        self.assertIn('path_held_by_ledger', self.refused(self.MESSAGE))
+        proc = self.cli(QUARANTINE_SCRIPT, '--output', self.out, path)
+        self.assertEqual(json.loads(proc.stdout.splitlines()[-1])['quarantined_hashes'], 1)
+        self.assertIn('note: 1 older mail rows name no receipt; their paths were not compared', proc.stderr)
         self.assert_quarantined(b'synthetic personal note')
 
     def test_unreadable_or_busy_ledger_refuses(self):

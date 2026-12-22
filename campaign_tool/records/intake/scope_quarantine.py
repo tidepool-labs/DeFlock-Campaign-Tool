@@ -13,44 +13,40 @@ class Refused(ValueError):
     """Nothing was written; the message holds codes and positions, never a path."""
 
 
-def receipt_paths(value):
-    """Every file a mail receipt declares: message, attachments, native items and streams."""
-    if isinstance(value,dict):
-        for key,item in value.items():
-            if key in ("path","manifest_path") and isinstance(item,str): yield item
-            else: yield from receipt_paths(item)
-    elif isinstance(value,list):
-        for item in value: yield from receipt_paths(item)
-
-
 def refuse_saved_mail(out, paths):
     """Refuse named paths of mail that the ledger beside this intake already holds.
 
     Receipts keep paths relative to the export root, so a named path is compared by
     its trailing components: too wide a match can only refuse. A ledger or receipt
-    that cannot be read refuses too, because then the answer is unknown. Like
-    ``run_stages.snapshot_ro`` this creates no file beside the ledger: it reads a
-    settled one as immutable and refuses while a writer is active.
+    that cannot be read refuses too, because then the answer is unknown. Mail rows
+    of the old import name no receipt and so no path: they are counted, not compared.
+    Like ``run_stages.snapshot_ro`` this creates no file beside the ledger: it reads
+    a settled one as immutable and refuses while writes are unfinished.
     """
     ledger=out.parent/"ledger.sqlite"
     if not ledger.exists(): return
     def state():
         files=[pathlib.Path(str(ledger)+end) for end in ("","-wal","-journal")]
         return [(f.stat().st_ino,f.stat().st_size,f.stat().st_mtime_ns) if f.exists() else None for f in files]
-    held=set(); before=state(); busy=before[2] or before[1] and before[1][1]
+    held=set(); old=0; before=state(); busy=before[2] or before[1] and before[1][1]
+    def note(pairs):  # every object of a receipt: message, attachments, native items and streams
+        held.update(pathlib.PurePath(v).parts for k,v in pairs if k in ("path","manifest_path") and isinstance(v,str))
     try:
         with contextlib.closing(sqlite3.connect(ledger.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
-            for (evidence,) in () if busy else db.execute("SELECT evidence FROM occurrences WHERE kind='mail'"):
+            for method,evidence in () if busy else db.execute("SELECT acquisition_method,evidence FROM occurrences WHERE kind='mail'"):
+                if method!="verified_mail_export": old+=1; continue
                 receipt=out/"verification-receipts"/json.loads(evidence)["receipt_sha256"]
-                held.update(pathlib.PurePath(item).parts for item in receipt_paths(json.loads(receipt.read_bytes())))
+                json.loads(receipt.read_bytes(),object_pairs_hook=note)
     except (OSError,ValueError,KeyError,TypeError,RecursionError,sqlite3.Error) as error:
         raise Refused("ledger_mail_unreadable (%s); nothing changed"%type(error).__name__) from None
-    if busy or state()!=before: raise Refused("ledger_busy: a records run is writing; nothing changed. Run again when it has ended")
+    if busy or state()!=before:
+        raise Refused("ledger_busy: the ledger has unfinished writes, a records run is writing or stopped midway; nothing changed. Run again after the next run has ended")
     named=[pathlib.PurePath(path).parts for path in paths]
     found=[n for n,parts in enumerate(named,1) if any(parts[i:] in held for i in range(len(parts)))]
     if found:
         raise Refused("path_held_by_ledger: %d of %d named paths belong to saved mail (argument %s); nothing changed. Run again without them to quarantine the rest"
                       %(len(found),len(paths),", ".join(map(str,found))))
+    if old: print("note: %d older mail rows name no receipt; their paths were not compared"%old,file=sys.stderr)
 
 
 def quarantine_hashes(named, edges, outside_uses=()):
