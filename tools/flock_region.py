@@ -146,8 +146,7 @@ def put(path, header=None, rows=(), body=""):  # atomic 0600 write; an unchanged
         monitor.write_atomic(path, body)
 
 def plan(cfg, store, rdir):
-    w, r, t = rdir / "WATCHLIST.csv", rdir / "ROSTER.csv", "python3 tools/"
-    lists = "--watchlist %s --roster %s --store %s" % (w, r, store)
+    w, t = rdir / "WATCHLIST.csv", "python3 tools/"
     lines = [HEAD % cfg["region"]]
     for a in cfg["agencies"]:
         slug, folder, site = a["slug"], store / "agencies" / a["slug"], a["site_slug"]
@@ -163,8 +162,8 @@ def plan(cfg, store, rdir):
                   "4. REQUESTS rows: %sflock_requests.py due %s" % (t, folder / "REQUESTS.csv"),
                   "5. anyone, no network: %sflock_monitor.py check %s; then operator only (fetches official index pages): "
                   "%sflock_monitor.py scan %s --store %s" % (t, w, t, w, store),
-                  "6. %sflock_sweep.py status %s" % (t, lists),
-                  "7. [RUN] compare/verify cards per %sflock_sweep.py plan %s" % (t, lists),
+                  "6. %sflock_facts.py status --store %s --agency %s" % (t, store, slug),
+                  "7. [RUN] compare card per skills/flock-compare, then verify card per skills/flock-verify",
                   "8. F9 export, then a site location card data/locations/%s.json" % site if site
                   else "8. F9 export (no site_slug, so no site location card)"]
         if a["in_scope"] == "hold":
@@ -226,7 +225,7 @@ def cmd_init(args):
 def clean(name):  # seed names are public agency names; control/format characters dropped, cut at 120 chars
     return "".join(c for c in name if unicodedata.category(c) not in ("Cc", "Cf", "Zl", "Zp"))[:120]
 
-def json_target(value):  # flock_alerts rules: absolute, new, parent an existing link-free folder, outside the repository
+def json_target(value):  # absolute, new, parent an existing link-free folder, outside the repository
     path = Path(value)
     why = ("must be an absolute path" if not path.is_absolute() else "already exists" if os.path.lexists(path) else
            "parent is a symlink" if any(os.path.islink(p) for p in [path.parent, *path.parent.parents]) else

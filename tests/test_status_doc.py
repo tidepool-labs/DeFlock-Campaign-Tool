@@ -54,8 +54,7 @@ class RealPageTest(unittest.TestCase):
         text = (ROOT / 'docs' / 'STATUS.md').read_text(encoding='utf-8')
         self.assertEqual(path_failures(text, ROOT) + link_failures(text, ROOT)
                          + coverage_failures(text, ROOT), [])
-        for name in ('verify', 'golden', 'batch'):
-            self.assertIn(f'`tools/flock_review_{name}.py`', text)
+        self.assertIn('`tools/flock_review_verify.py`', text)
 
 
 class SyntheticTreeTest(unittest.TestCase):

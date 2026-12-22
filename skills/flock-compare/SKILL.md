@@ -23,6 +23,7 @@ or legal acceptance. The verify step (flock-verify) is a separate run by a diffe
 
 ## Model run
 - Model run per `skills/flock-compare/PROMPT.md`, writing only inside the run folder.
+- Cap per compare or verify run: 40 turns / 2 h, chunked by document. At most 2 compare runs at once; Morro Bay (golden) first.
 
 ## Check
 - `python3 tools/flock_compare.py --check RUNDIR`; exit 0 only (`findings=F errors=K`).

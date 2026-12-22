@@ -26,7 +26,7 @@ EXPECTED_EXCEPTIONS = [
     ("campaign_tool/newsletter/draft.py", "phone"), ("campaign_tool/digest/redact.py", "email"), ("campaign_tool/digest/redact.py", "phone"),
     ("campaign_tool/digest/redact.py", "plate"), ("tools/flock_email.py", "email"), ("campaign_tool/kit.py", "email")]
 # Older wording BLOCKERS (review-status / state tools) that predate the alert-only guard; pinned, reviewed, not new copies.
-CLAIM_WORDING_BLOCKERS = {"campaign_tool/review.py", "tools/flock_dashboard.py", "tools/flock_state.py", "tools/run_report_review.py"}
+CLAIM_WORDING_BLOCKERS = {"campaign_tool/review.py", "tools/flock_state.py", "tools/run_report_review.py"}
 # Modules the walk below flags that were read and emit nothing a member of the public could read (reason each).
 REVIEWED_NOT_PUBLISHING = {
     "campaign_tool/body_schedule_cmd.py": "writes staged organizer schedule content only; explicit build retains the publication/privacy boundary",
@@ -57,9 +57,9 @@ REVIEWED_NOT_PUBLISHING = {
                                    "linted by the site build's privacy gate",
     "tools/flock_facts.py": "private fact tables", "tools/flock_monitor.py": "private monitor output",
     "tools/flock_region.py": "private region tables", "tools/records_search.py": "private search index",
-    "tools/rehearse_localities.py": "rehearsal into a temp tree", "tools/rehearse_agency.py": "rehearsal into a temp tree",
+    "tools/rehearse_localities.py": "rehearsal into a temp tree",
     "tools/flock_deadlines.py": "private deadline report, linted by the shared patterns", "tools/collection_triage.py": "private triage report",
-    "tools/custody_report.py": "private custody report", "tools/agency_verify.py": "private verification report",
+    "tools/agency_verify.py": "private verification report",
     "tools/flock_redaction_record.py": "private redaction record", "tools/flock_privacy_scan.py": "the scanner itself",
     "tools/store_inventory.py": "private inventory", "tools/flock_privacy.py": "re-exports the shared patterns",
 }
@@ -82,7 +82,7 @@ PROBES = {"site-pages": ("finding.summary", "site.tagline", "source.title", "age
           "events-calendar": ("event.title", "event.venue"), "agency-feeds": ("finding.summary",), "agency-meetings-calendars": ("agency.name",), "corrections-feed": ("finding.summary",), "open-graph-meta": ("finding.title",),
           "agency-cards": ("site.county_profile.summary", "agency.profile.summary"), "data-exports": ("source.title", "agency.name"),
           "map-geojson": ("map.cameras.geojson", "map.city-boundaries.geojson", "map.county.geojson")}
-TEXT_ONLY = {"flock-page", "flock-publish-brief", "flock-publish-stage"}  # these tools refuse without printing the category per value
+TEXT_ONLY = {"flock-page", "flock-publish-stage"}  # these tools refuse without printing the category per value
 
 
 def modules(root):
@@ -341,13 +341,6 @@ class Drivers:
         code, out = case.stage()
         return out if code == 1 else None
 
-    def drive_brief(self, entry, value, probe):
-        module = importlib.import_module("tests.flock.test_publish_brief")
-        case = self.borrowed("test_publish_brief", "PublishBriefTest", "test_contact_details_never_in_the_brief")
-        case.approve(module.A, "N1", ref="ask " + value)
-        code, out = case.brief()
-        return out if code == 1 and not case.brief_md.exists() else None
-
     def drive_agency_brief(self, entry, value, probe):
         from datetime import datetime, timezone
         from campaign_tool.agency_brief import build_brief
@@ -565,15 +558,6 @@ class SeededFailureControls(unittest.TestCase):
                 mock.patch.object(content, "comment_text_problems", lambda text: []):
             problems = lint_problems(Drivers(self), entries)
         self.assertTrue(len(problems) >= 3 and all(p.startswith("meeting-comment-publish (campaign_tool/meeting_comment_publish.py)") for p in problems), problems)
-
-    def test_control_1b_removing_one_category_check_from_a_tool_fails_a_naming_it(self):
-        entry = next(e for e in publish_paths.PUBLISH_PATHS if e["id"] == "flock-publish-brief")
-        folder = self.tree()
-        text = (ROOT / entry["module"]).read_text(encoding="utf-8")
-        (folder / entry["module"]).write_text(text.replace("publish.privacy.EMAIL.search(body)", "False"), encoding="utf-8")
-        self.assertEqual(source_problem(entry, folder), "flock-publish-brief: tools/flock_publish_brief.py lost its lint call "
-                         "publish.privacy.EMAIL.search(body)")
-        self.assertIsNone(source_problem(entry))
 
     def test_control_2_a_new_unregistered_emitter_fails_b_naming_the_file(self):
         folder = self.tree()
