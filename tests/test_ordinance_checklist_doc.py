@@ -126,7 +126,6 @@ class OrdinanceChecklistTests(unittest.TestCase):
         self.assertEqual(check_document(self.text), [])
         self.assertEqual(local_link_problems(self.text), [])
         self.assertIn("(LAW-PACKAGES.md", self.text)
-        self.assertIn("(REVIEW-GUIDE.md)", self.text)
 
     def mutated(self, old, new, count=1):
         self.assertIn(old, self.text)

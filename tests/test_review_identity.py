@@ -1,17 +1,11 @@
 """review_blockers compares identities after casefold + whitespace collapse and
 blocks (never raises) on malformed JSON-shaped findings or receipts. Synthetic only."""
 import hashlib
-import json
-import shutil
-import tempfile
 import unittest
 from datetime import date
-from pathlib import Path
 
 from campaign_tool import review
-from campaign_tool.content import ContentError, load_content
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "fictional-campaign"
 ROLE_BLOCKERS = {"missing_factual_review", "missing_legal_review", "missing_privacy_review",
                  "need_two_independent_reviewers"}
 
@@ -136,26 +130,6 @@ class MalformedInputTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 item = {**finding(), "classification": bad}
                 self.assertEqual(review.review_blockers(item, receipts(item)), ["unknown_classification"])
-
-
-class ContentPathTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="synthetic-content-")
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name) / "campaign"
-        shutil.copytree(EXAMPLE, self.root, ignore=shutil.ignore_patterns("public"))
-        self.path = self.root / "content" / "findings" / "cedar-policy-posted.json"
-
-    def test_nan_in_content_finding_is_content_error(self):
-        self.assertIsNotNone(load_content(self.root))
-        original = json.loads(self.path.read_text())
-        for key in ("limitations", "counterevidence"):
-            with self.subTest(key=key):
-                document = {**original, key: [float("nan")]}
-                self.path.write_text(json.dumps(document))
-                self.assertIn("NaN", self.path.read_text())
-                with self.assertRaisesRegex(ContentError, r"review blockers \['unhashable_finding'\]"):
-                    load_content(self.root)
 
 
 class RetiredRoleGateTests(unittest.TestCase):

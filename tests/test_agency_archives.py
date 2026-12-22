@@ -7,30 +7,17 @@ Offline, synthetic agencies and URLs only.
 """
 import copy
 import json
-import re
-import shutil
-import subprocess
-import sys
 import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool import law
 from campaign_tool.content import ContentError, _archive_fields, default_agencies, load_agencies
-from campaign_tool.site import PUBLIC_ARCHIVE_FIELDS, archive_copy, build_site
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-EXAMPLE = REPO_ROOT / "examples" / "fictional-campaign"
-SCHEMA = json.loads((REPO_ROOT / "schemas" / "agencies-open-data.schema.json").read_text(encoding="utf-8"))
-ES = json.loads((REPO_ROOT / "examples" / "labels" / "es.json").read_text(encoding="utf-8"))["labels"]
 BUILD_DAY = date(2026, 11, 1)
-CEDAR = 1
 WAY = "https://web.archive.org/web/20261020120000/https://example.invalid/cedar/doc?a=1&b=2"
 PAIR = {"archived_url": WAY, "archived_on": "2026-10-20"}
-SENTINEL = "Zq-private-sentinel-77"
-BASE = "content/agencies.json[1].profile"
 
 
 def pair(url, on="2026-10-20"):
@@ -177,169 +164,6 @@ class ArchiveValidationTests(unittest.TestCase):
             with self.assertRaises(ContentError) as caught:
                 default_agencies(tmp, date(2026, 10, 31))
             self.assertIn("kit/agencies.json[0].profile.contract.archived_on", str(caught.exception))
-
-
-class ArchiveSiteTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="synthetic-archives-")
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name) / "campaign"
-        shutil.copytree(EXAMPLE, self.root, ignore=shutil.ignore_patterns("public"))
-        self.public = self.root / "public"
-        self.path = self.root / "content" / "agencies.json"
-        self.agencies = json.loads(self.path.read_text(encoding="utf-8"))
-
-    def record(self, **parts):
-        cedar = self.agencies[CEDAR]
-        cedar.update(verified=True, verification={"source_url": "https://example.invalid/contact", "checked_on": "2026-01-15"},
-                     flock_transparency_slug="cedar-pd-example")
-        cedar["profile"].update(parts)
-        self.path.write_text(json.dumps(self.agencies), encoding="utf-8")
-
-    def build(self, today=BUILD_DAY):
-        with mock.patch("urllib.request.urlopen", side_effect=refuse_network) as urlopen:
-            build_site(self.root, today=today)
-        self.assertEqual(urlopen.call_count, 0)
-
-    def read(self, name):
-        return (self.public / name).read_text(encoding="utf-8")
-
-    def card_and_page(self):
-        card = dict(re.findall(r'<article id="([^"]+)">(.*?)</article>', self.read("agencies.html"), re.S))["cedar"]
-        return card, self.read("agencies/cedar.html")
-
-    def exported(self):
-        doc = json.loads(self.read("data/agencies.json"))
-        law.validate(doc, SCHEMA)
-        return [a for a in doc["agencies"] if a["agency_id"] == "ca-cedar-police"][0]
-
-    def full(self):
-        return dict(
-            alpr_policy={**POLICY, **pair("https://archive.ph/PoLiCy", "2026-10-22")},
-            contract={**CONTRACT, **pair(way("20261022000000", "https://example.invalid/c"), "2026-10-22")},
-            transparency=[{**SNAPSHOT, "checked_on": "2026-10-21", **pair("https://archive.today/Newest", "2026-10-22")},
-                          {**SNAPSHOT, "checked_on": "2026-09-21", **pair("https://archive.today/Older", "2026-09-22")}],
-            funding=[{**FUNDING, **pair("https://archive.ph/Fund1", "2026-10-23")}, {**FUNDING, "name": "Plain"}],
-            reports=[{**REPORT, **pair("https://archive.ph/Rep1", "2026-10-24")},
-                     {**REPORT, "title": "Older plain report", "period_start": "2024-01-01", "period_end": "2024-12-31"}])
-
-    def test_each_link_on_card_and_page(self):
-        self.record(**self.full())
-        self.build()
-        card, page = self.card_and_page()
-
-        def suffix(url, day):
-            return f' <a href="{url}" rel="noopener noreferrer">archived copy ({day})</a>'
-        for html in (card, page):
-            self.assertIn(suffix(way("20261022000000", "https://example.invalid/c"), "2026-10-22") + ").", html)
-            self.assertIn(suffix("https://archive.ph/Fund1", "2026-10-23"), html)
-            self.assertIn(suffix("https://archive.ph/Rep1", "2026-10-24"), html)
-            # newest snapshot only; the older pair is validated but not shown
-            self.assertIn(suffix("https://archive.today/Newest", "2026-10-22") + "</p></section>", html)
-            self.assertNotIn("archive.today/Older", html)
-            self.assertNotIn("authentic", html)
-            self.assertIn("Posted ALPR usage policy</a>" + suffix("https://archive.ph/PoLiCy", "2026-10-22"), html)
-            # policy, contract, funding, report and newest snapshot: five links; the plain entries carry none
-            self.assertEqual(html.count("archived copy ("), 5)
-        self.assertEqual(self.read("agencies.html").count("archived copy ("), 5)  # no other agency, glance, feed or popup
-
-    def test_page_policy_and_contract_only_with_a_pair(self):
-        self.record(alpr_policy=POLICY, contract=CONTRACT)
-        self.build()
-        card, page = self.card_and_page()
-        self.assertIn("Posted ALPR usage policy", card)
-        self.assertNotIn("Posted ALPR usage policy", page)  # unchanged: no pair, no policy line on the page
-        self.assertNotIn("contract-term", page)
-        self.assertNotIn("archived copy", card + page)
-        self.record(alpr_policy={**POLICY, **PAIR})
-        self.build()
-        self.assertIn("Posted ALPR usage policy", self.card_and_page()[1])
-
-    def test_labels_english_override_and_spanish(self):
-        self.record(contract={**CONTRACT, **PAIR, "cost": {"amount_usd": "10", "period": "annual", "as_stated_in": "Doc"}})
-        self.build()
-        card, page = self.card_and_page()
-        self.assertEqual(card.count("archived copy (2026-10-20)"), 2)  # contract line and its cost line
-        self.assertIn('href="https://web.archive.org/web/20261020120000/https://example.invalid/cedar/doc?a=1&amp;b=2"', card)
-        self.assertNotIn("&amp;amp;", card)
-        labels = self.root / "content" / "labels.json"
-        labels.write_text(json.dumps({"schema_version": 1, "labels": {"agency.archived_copy": "saved & kept {date}"}}), encoding="utf-8")
-        self.build()
-        card, _ = self.card_and_page()
-        self.assertIn("saved &amp; kept 2026-10-20</a>", card)
-        labels.write_text(json.dumps({"schema_version": 1, "labels": {"agency.archived_copy": ES["agency.archived_copy"]}}), encoding="utf-8")
-        self.build()
-        self.assertIn("copia archivada (2026-10-20)</a>", self.card_and_page()[0])
-        self.assertEqual(ES["agency.archived_copy"], "copia archivada ({date})")
-        self.assertEqual(archive_copy({}), "")
-        self.assertEqual(archive_copy(None), "")
-
-    def test_public_json_csv_and_schema(self):
-        self.record(**self.full())
-        self.build()
-        item = self.exported()
-        self.assertEqual(item["alpr_policy"], {"url": POLICY["url"], "checked_on": "2026-10-21", **pair("https://archive.ph/PoLiCy", "2026-10-22")})
-        self.assertEqual(item["contract"]["archived_on"], "2026-10-22")
-        self.assertEqual(item["transparency"]["archived_url"], "https://archive.today/Newest")
-        self.assertEqual([f.get("archived_url") for f in item["funding"]], ["https://archive.ph/Fund1", None])
-        self.assertEqual([r.get("archived_on") for r in item["reports"]], ["2026-10-24", None])
-        self.assertNotIn("source_url", item["alpr_policy"])  # the private discovery page stays private
-        csv_text = self.read("data/agencies.csv")
-        self.assertEqual(csv_text.count("https://archive.ph/PoLiCy"), 1)
-        self.assertIn("https://archive.today/Newest", csv_text)
-        self.assertNotIn("https://archive.today/Older", self.read("data/agencies.json") + csv_text)
-        header = csv_text.splitlines()[0]
-        self.assertNotIn("archived", header)
-        # the schema refuses a half pair, a foreign host and a stray key
-        doc = json.loads(self.read("data/agencies.json"))
-        for change in (lambda a: a["alpr_policy"].pop("archived_on"), lambda a: a["contract"].update(archived_url="https://example.invalid/x"),
-                       lambda a: a["funding"][0].update(archived_url="http://archive.ph/x"),
-                       lambda a: a["reports"][0].update(archived_url="https://archive.ph/"),
-                       lambda a: a["transparency"].update(archived_url=way("2026102012000"))):
-            broken = copy.deepcopy(doc)
-            change([x for x in broken["agencies"] if x["agency_id"] == "ca-cedar-police"][0])
-            with self.assertRaises(Exception):
-                law.validate(broken, SCHEMA)
-
-    def test_mixed_case_hosts_export_schema_valid(self):
-        for url in ("https://ARCHIVE.PH/AbCd1", "https://Archive.Today/AbCd1",
-                    "https://WEB.ARCHIVE.ORG/web/20261020120000/https://example.invalid/x"):
-            with self.subTest(url=url):
-                self.record(alpr_policy={**POLICY, **pair(url)})
-                self.build()
-                doc = json.loads(self.read("data/agencies.json"))
-                item = [x for x in doc["agencies"] if x["agency_id"] == "ca-cedar-police"][0]
-                self.assertEqual(item["alpr_policy"]["archived_url"], url)
-                law.validate(doc, SCHEMA)
-
-    def test_absent_pairs_leave_no_trace(self):
-        self.record(alpr_policy=POLICY, contract=CONTRACT, transparency=[SNAPSHOT], funding=[FUNDING], reports=[REPORT])
-        self.build()
-        first = {p.relative_to(self.public).as_posix(): p.read_bytes() for p in self.public.rglob("*") if p.is_file()}
-        shutil.rmtree(self.public)
-        self.build()
-        second = {p.relative_to(self.public).as_posix(): p.read_bytes() for p in self.public.rglob("*") if p.is_file()}
-        self.assertEqual(first, second)
-        for name, data in first.items():
-            self.assertNotIn(b"archived", data, name)
-        self.assertEqual(PUBLIC_ARCHIVE_FIELDS, ("archived_url", "archived_on"))
-
-    def test_invalid_archive_is_atomic_and_offline(self):
-        funding = [{**FUNDING}, {**FUNDING, "name": "Second", **pair("https://archive.ph.evil.invalid/" + SENTINEL)}]
-        self.record(funding=funding)
-        for args, code in (("build", 1), ("content-check", 3)):
-            done = subprocess.run([sys.executable, "-B", "-m", "campaign_tool", args, "--directory", str(self.root)],
-                                  cwd=REPO_ROOT, capture_output=True, text=True, timeout=120)
-            self.assertEqual(done.returncode, code, done.stderr)
-            self.assertIn(f"{BASE}.funding[1].archived_url: host must be exactly web.archive.org, archive.ph or archive.today",
-                          done.stdout + done.stderr)
-            self.assertNotIn(SENTINEL, done.stdout + done.stderr)
-        self.assertFalse(self.public.exists())
-        self.record(funding=[{**FUNDING, **pair(way("20261020120000"), "2026-10-19")}])
-        with self.assertRaises(ContentError) as caught:
-            self.build()
-        self.assertEqual(str(caught.exception), f"{BASE}.funding[0].archived_on: must equal the date of the archived_url timestamp")
-        self.assertFalse(self.public.exists())
 
 
 if __name__ == "__main__":

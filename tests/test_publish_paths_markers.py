@@ -59,7 +59,7 @@ class MarkerAdmissionTests(unittest.TestCase):
             (root / "campaign_tool").mkdir()
             (root / "campaign_tool/synthetic_sender.py").write_text("def send():\n    pass\n", encoding="utf-8")
             # The path itself refuses every value, so what is left is the static half: the marker.
-            drivers = SimpleNamespace(root=root, feed=lambda entry, value, probe: "privacy lint: email, phone, plate")
+            drivers = SimpleNamespace(root=root, feed=lambda entry, value: "privacy lint: email, phone, plate")
             control = make("sender.send(")
             problems = lint_problems(drivers, [control])
             self.assertEqual(problems, ["synthetic: campaign_tool/synthetic_sender.py lost its lint call sender.send("])

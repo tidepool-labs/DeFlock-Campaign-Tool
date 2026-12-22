@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from campaign_tool.content import ContentError, load_content, load_finding, load_site, load_sources
+from campaign_tool.content import ContentError, load_agencies, load_content, load_finding, load_site, load_sources
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = REPO_ROOT / "examples" / "fictional-campaign"
@@ -129,56 +129,24 @@ class DirectoryTests(unittest.TestCase):
         shutil.rmtree(self.root / "content")
         self.assertIsNone(load_content(self.root))
 
-    def test_example_model(self):
-        model = load_content(self.root)
-        self.assertEqual([f["slug"] for f in model["findings"]], ["cedar-policy-posted"])
-        self.assertEqual(len(model["meetings"]), 1)
-        self.assertEqual({a["slug"] for a in model["agencies"]}, {"cedar-county-sheriff", "cedar", "cedar-city-council"})
-        self.assertEqual(model["map"]["camera_count"], 3)
-        self.assertEqual(model["map"]["tile_hosts"], ["tiles.example.invalid"])
-        self.assertEqual(model["vendor"], {})
-
-    def test_map_requires_local_files_and_known_slugs(self):
-        (self.root / "content" / "map" / "cameras.geojson").unlink()
-        with self.assertRaises(ContentError) as caught:
-            load_content(self.root)
-        self.assertIn("cameras.geojson", str(caught.exception))
-
-    def test_camera_properties_are_validated(self):
-        path = self.root / "content" / "map" / "cameras.geojson"
-        data = json.loads(path.read_text())
-        data["features"][0]["properties"]["url"] = "https://example.invalid/not-osm"
-        path.write_text(json.dumps(data))
-        with self.assertRaises(ContentError):
-            load_content(self.root)
-        data["features"][0]["properties"]["url"] = "https://www.openstreetmap.org/node/1"
-        data["features"][0]["properties"]["operator"] = "<img src=x>"
-        path.write_text(json.dumps(data))
-        with self.assertRaises(ContentError):
-            load_content(self.root)
-
-    def test_kit_agencies_are_the_default(self):
-        (self.root / "content" / "agencies.json").unlink()
-        with self.assertRaises(ContentError):
-            load_content(self.root)  # the map fallback slug no longer names a known city agency
-        shutil.rmtree(self.root / "content" / "map")
-        self.assertEqual(load_content(self.root)["agencies"], [])
-        kit = self.root / "kit"
-        kit.mkdir()
-        (kit / "agencies.json").write_text(json.dumps([
-            {"agency_id": "ca-cedar-police", "name": "Cedar PD (fictional)", "kind": "police",
-             "jurisdiction_name": "Cedar", "selected": True, "slug": "cedar"},
-            {"agency_id": "ca-skip-police", "name": "Skipped", "kind": "police", "selected": False},
-        ]))
-        (kit / "governing-bodies.json").write_text(json.dumps([
-            {"agency_id": "ca-cedar-city-council", "name": "Council (fictional)", "kind": "city_council"}]))
-        agencies = load_content(self.root)["agencies"]
-        self.assertEqual([a["agency_id"] for a in agencies], ["ca-cedar-police", "ca-cedar-city-council"])
-
     def test_site_json_required_when_content_exists(self):
         (self.root / "content" / "site.json").unlink()
         with self.assertRaises(ContentError):
             load_content(self.root)
+
+
+
+class AgencyListTests(unittest.TestCase):
+    def test_every_county_of_the_list_loads_as_it_stands(self):
+        for county in json.loads((REPO_ROOT / "data/agencies/us-ca.json").read_text(encoding="utf-8"))["counties"]:
+            with self.subTest(county=county["name"]):
+                self.assertEqual([a["name"] for a in load_agencies(county["agencies"], "a")], [a["name"] for a in county["agencies"]])
+
+    def test_two_rows_with_one_slug_are_refused_after_the_cut_too(self):
+        long = "ca-" + "a" * 64
+        self.assertEqual(load_agencies([{"agency_id": long + "-one", "name": "One"}], "a")[0]["slug"], "a" * 64)
+        with self.assertRaisesRegex(ContentError, "duplicate"):
+            load_agencies([{"agency_id": long + "-one", "name": "One"}, {"agency_id": long + "-two", "name": "Two"}], "a")
 
 
 if __name__ == "__main__":

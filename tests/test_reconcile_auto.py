@@ -6,7 +6,6 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import sqlite3
 import subprocess
 import sys
@@ -38,10 +37,19 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def ingest(self, name, data):
-        path = self.base / name
-        path.write_bytes(data)
-        self.run_cli('ingest', '--file', str(path), '--source-id', 'synthetic')
-        return hashlib.sha256(data).hexdigest()
+        digest = hashlib.sha256(data).hexdigest()
+        self.objects.mkdir(mode=0o700, exist_ok=True)
+        (self.objects / digest).write_bytes(data)
+        (self.objects / digest).chmod(0o600)
+        ledger = self.campaign / 'private' / 'ledger.sqlite'
+        with contextlib.closing(sqlite3.connect(ledger)) as db, db:
+            for table in ('objects (sha256, byte_count, stored_at)', 'contains (container_sha256, member_sha256, member_path)',
+                          'receipts (receipt_id, object_sha256, source_id, received_at, original_name)'):
+                db.execute('CREATE TABLE IF NOT EXISTS ' + table)
+            db.execute('INSERT INTO objects VALUES (?, ?, ?)', (digest, len(data), '2026-01-01T00:00:00+00:00'))
+            db.execute('INSERT INTO receipts VALUES (?, ?, ?, ?, ?)', (name, digest, 'synthetic', '2026-01-01T00:00:00+00:00', name))
+        ledger.chmod(0o600)
+        return digest
 
     def check(self, *args):
         out = io.StringIO()

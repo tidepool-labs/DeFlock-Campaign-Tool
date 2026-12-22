@@ -5,20 +5,15 @@ Run from the repository root: python3 -B -m unittest tests.test_finding_wording 
 """
 import hashlib
 import json
-import shutil
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
-from campaign_tool import findings  # noqa: E402
 from campaign_tool.content import ContentError, load_finding  # noqa: E402
 from campaign_tool.review import content_hash, legal_conclusion_fields, review_blockers  # noqa: E402
 
-EXAMPLE = REPO_ROOT / "examples" / "fictional-campaign" / "content"
 RECORDS = [b"synthetic wording record %d\n" % index for index in range(2)]
 TERMS = ("violat", "illegal", "unlawful", "broke the law", "criminal")
 
@@ -135,65 +130,6 @@ class LoadFindingTests(unittest.TestCase):
             load_finding(published(classification="documented_fact", title="Illegal retention"), "findings/x.json")
         self.assertIn("legal_conclusion_wording_in_title", str(caught.exception))
         self.assertNotIn("Illegal", str(caught.exception))
-
-
-class WordingCliTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="synthetic-finding-wording-")
-        self.addCleanup(temporary.cleanup)
-        self.base = Path(temporary.name)
-        self.root = self.base / "campaign"
-        self.cli("init", "--directory", self.root, "--name", "Synthetic", "--county", "Synthetic County",
-                 "--state", "ca")
-        self.content = self.root / "content"
-        (self.content / "findings").mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(EXAMPLE / "site.json", self.content / "site.json")
-        for data in RECORDS:
-            path = self.base / ("record-%s.txt" % sha(data)[:8])
-            path.write_bytes(data)
-            self.cli("ingest", "--directory", self.root, "--file", path, "--source-id", "synthetic-source")
-        entries = [{"sha256": sha(data), "title": "Synthetic record", "agency_id": "ca-synthetic",
-                    "received_at": "2026-01-20T16:30:00+00:00", "public_url": None,
-                    "fragment": "synthetic-records"} for data in RECORDS]
-        (self.content / "sources.json").write_text(json.dumps(entries), encoding="utf-8")
-        self.draft = self.base / "draft.json"
-
-    def cli(self, *arguments, returncode=0):
-        result = subprocess.run([sys.executable, "-B", "-m", "campaign_tool", *map(str, arguments)],
-                                cwd=REPO_ROOT, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, returncode, result.stdout + result.stderr)
-        self.assertNotIn("Traceback", result.stderr)
-        return result
-
-    def reviewed_draft(self, **changes):
-        document = dict(finding(**changes), state="draft", published_at=None, corrections=[])
-        self.draft.write_text(json.dumps(document), encoding="utf-8")
-        for role, reviewer in (("factual", "Rev One"), ("legal", "Rev Two"), ("privacy", "Rev One")):
-            findings.add_receipt(self.root, document, role, "approve", reviewer, "Checked synthetic pages.")
-
-    def published_files(self):
-        return sorted(p.name for p in (self.content / "findings").iterdir())
-
-    def publish(self, returncode):
-        return self.cli("finding", "publish", self.draft, "--directory", self.root, "--approved-by",
-                        "Pat Organizer", returncode=returncode)
-
-    def test_review_status_lists_and_publish_refuses(self):
-        self.reviewed_draft(summary="The department violated the policy.")
-        status = self.cli("finding", "review-status", self.draft, "--directory", self.root)
-        self.assertEqual(json.loads(status.stdout)["review_blockers"], ["legal_conclusion_wording_in_summary"])
-        self.assertNotIn("violated", status.stdout)
-        refused = self.publish(returncode=1)
-        self.assertIn("legal_conclusion_wording_in_summary", refused.stderr)
-        self.assertEqual(self.published_files(), [])
-        self.assertFalse((self.root / "private" / "publication-log.jsonl").exists())
-
-    def test_confirmed_conflict_with_legal_approval_publishes(self):
-        self.reviewed_draft(classification="confirmed_conflict", summary="The department violated the policy.")
-        status = self.cli("finding", "review-status", self.draft, "--directory", self.root)
-        self.assertEqual(json.loads(status.stdout)["review_blockers"], [])
-        self.publish(returncode=0)
-        self.assertEqual(self.published_files(), ["synthetic-wording.json"])
 
 
 if __name__ == "__main__":

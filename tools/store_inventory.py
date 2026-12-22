@@ -33,7 +33,6 @@ EXTENSIONS = {'.csv', '.json', '.md', '.txt', '.pdf', '.sqlite', '.eml', '.mbox'
 PROTECTIONS = [
     {'file': 'campaign_tool/cli.py', 'symbol': 'main', 'protection': 'restrictive CLI umask'},
     {'file': 'campaign_tool/store_check.py', 'symbol': 'check_store', 'protection': 'object integrity and mode checks'},
-    {'file': 'campaign_tool/store_check.py', 'symbol': 'fix_modes', 'protection': 'explicit mode repair without following links'},
     {'file': 'tools/flock_store_check.py', 'symbol': 'collect', 'protection': 'structural checks'},
     {'file': 'tools/flock_privacy_scan.py', 'symbol': 'Scan', 'protection': 'pattern counts without matched text'},
     {'file': 'tools/flock_privacy_scan.py', 'symbol': 'write_receipt', 'protection': 'exclusive owner-only scan receipt'},

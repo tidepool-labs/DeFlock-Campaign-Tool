@@ -33,7 +33,7 @@ OWNERS = {
     'records-run': 'runtime publish publish_authority proposal_provenance context_revision context_runtime native_extract rehearse_ocr t12_harness_strictness t13_receipt_tooling runtime_disk_preflight',
     'records-portal': 'portal_intake portal_legacy_approval',
 }
-PERMANENT = {'records-wp5', 'records-recovery', 'campaign-install'}
+PERMANENT = {'records-wp5', 'records-recovery'}
 SOURCE_OWNERS = {
     'tests.records.test_' + suffix: owner
     for owner, suffixes in OWNERS.items() for suffix in suffixes.split()
@@ -41,10 +41,6 @@ SOURCE_OWNERS = {
 SOURCE_OWNERS.update({
     'tests.test_records_portal' + suffix: 'records-portal'
     for suffix in ('', '_https', '_repairs', '_wp1', '_fetch_plan', '_clock_contract')
-})
-SOURCE_OWNERS.update({
-    'tests.test_' + suffix: 'campaign-install'
-    for suffix in ('campaign_install_resources', 'campaign_wheel_harness', 'cli', 'discovery', 'kit', 'law')
 })
 
 

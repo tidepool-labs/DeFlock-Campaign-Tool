@@ -1,7 +1,6 @@
 """BF-df-pii-everywhere: every registered publishing path runs the shared privacy lint, no emitting module or function is
 unregistered, and the email, phone and plate patterns have one copy. Synthetic values only; no assertion or message prints one."""
 import ast
-import copy
 import importlib.util
 import json
 import re
@@ -9,65 +8,33 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from campaign_tool import privacy_patterns, publish_paths, social
+from campaign_tool import privacy_patterns, publish_paths
 from campaign_tool.content import ContentError
-from campaign_tool.newsletter import build_draft
-from campaign_tool.newsletter.draft import DraftError
-from campaign_tool.site import _privacy_gate, build_site
-from tests.test_newsletter import MANIFEST, NOW
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples" / "fictional-campaign"
 VALUES = {"email": "jane.doe@example.invalid", "phone": "805-555-0142", "plate": "7ABC123"}
 EXPECTED_EXCEPTIONS = [
     ("campaign_tool/content.py", "email"),
-    ("campaign_tool/newsletter/draft.py", "phone"), ("campaign_tool/digest/redact.py", "email"), ("campaign_tool/digest/redact.py", "phone"),
+    ("campaign_tool/digest/redact.py", "email"), ("campaign_tool/digest/redact.py", "phone"),
     ("campaign_tool/digest/redact.py", "plate"), ("tools/flock_email.py", "email"), ("campaign_tool/kit.py", "email")]
 # Older wording BLOCKERS (review-status / state tools) that predate the alert-only guard; pinned, reviewed, not new copies.
 CLAIM_WORDING_BLOCKERS = {"campaign_tool/review.py", "tools/flock_state.py", "tools/run_report_review.py"}
 # Modules the walk below flags that were read and emit nothing a member of the public could read (reason each).
 REVIEWED_NOT_PUBLISHING = {
-    "campaign_tool/body_schedule_cmd.py": "writes staged organizer schedule content only; explicit build retains the publication/privacy boundary",
-    "campaign_tool/launch_check.py": "doctor --launch rehearsal build into a temp tree, removed in finally; nothing published",
     "campaign_tool/content.py": "loads and validates content; its only writes are the scaffold helpers",
     "campaign_tool/content_events.py": "validates content/events.json (shared privacy lint on every text field); it writes nothing",
-    "campaign_tool/content_suspected.py": "validates document predictions with shared privacy lint and returns public JSON text; it writes nothing (site.py retains the publication gate)",
-    "campaign_tool/content_init.py": "writes the starter content/ templates for the organizer to edit",
-    "campaign_tool/content_profile.py": "organizer content writer for content/agencies.json (shared lint on the new document and "
-                                        "the site's privacy gate over the whole file before the write); only the next "
-                                        "explicit site build publishes it",
-    "campaign_tool/content_statements.py": "reads and validates content/statements.json (its lint runs in the build); it writes nothing",
-    "campaign_tool/finding_packet.py": "private reviewer packet; refuses to write inside public/ or content/",
-    "campaign_tool/image_meta.py": "reads image metadata; the writer is the copy step in site.py",
-    "campaign_tool/kit_calendar.py": "private .ics under kit/, refused inside public/",
-    "campaign_tool/recent.py": "private recent-activity report under kit/",
-    "campaign_tool/finding_search_log.py": "composes a private draft from a verified summary; the only write is findings._write_draft into private/drafts",
-    "campaign_tool/search_log.py": "read-only private stdout aggregates of a local search log; writes nothing",
-    "campaign_tool/setup_cmd.py": "writes the starter config",
-    "campaign_tool/site_check.py": "reads the built tree",
-    "campaign_tool/correction_requests.py": "private log; the site build never reads it",
-    "campaign_tool/officials_cmd.py": "stages the organizer's content/officials.json roster (shared lint on admitted fields); only the "
-                                      "next explicit site build publishes it, through the build's strict officials loader",
-    "campaign_tool/elsewhere_cmd.py": "maintains the organizer's content/elsewhere.json only (build loader and shared privacy lint "
-                                      "on every field before storage); only the next explicit site build publishes it, gated in site.py",
-    "campaign_tool/newsletter/archive.py": "reads sent newsletters; the lint is draft.py's",
-    "campaign_tool/supporters.py": "writes the organizer's content/supporters.json and a private consent record; the public rows are "
-                                   "linted by the site build's privacy gate",
     "tools/flock_facts.py": "private fact tables", "tools/flock_monitor.py": "private monitor output",
     "tools/flock_region.py": "private region tables", "tools/records_search.py": "private search index",
-    "tools/rehearse_localities.py": "rehearsal into a temp tree",
     "tools/flock_deadlines.py": "private deadline report, linted by the shared patterns", "tools/collection_triage.py": "private triage report",
     "tools/agency_verify.py": "private verification report",
     "tools/flock_redaction_record.py": "private redaction record", "tools/flock_privacy_scan.py": "the scanner itself",
     "tools/store_inventory.py": "private inventory", "tools/flock_privacy.py": "re-exports the shared patterns",
 }
 # (module, function) writers inside a REGISTERED module that were read and publish nothing (reason each).
-REVIEWED_FUNCTIONS = {
-    ("campaign_tool/cli.py", "_store_bytes"): "private originals store", ("campaign_tool/cli.py", "backup_drill_cmd"): "private backup drill",
-    ("campaign_tool/cli.py", "finding_preview"): "private draft preview, marked not published", ("campaign_tool/cli.py", "initialize"): "starter config",
-    ("campaign_tool/site.py", "build_starter"): "starter content for the organizer to edit, never built into public/"}
 MODULE_WRITE = {"write_text", "write_bytes", "replace", "copyfile", "copy", "copy2", "copytree", "move", "rename", "write", "_write",
                 "_write_text", "_write_json", "_write_private", "_write_atomic"}
 FILE_WRITE = {"write_text", "write_bytes", "_write", "_write_text", "_write_json", "_write_private", "_write_atomic"}
@@ -75,13 +42,6 @@ PAIR_WRITE = {"copyfile", "copy", "copy2", "copytree", "move"}  # two arguments;
 MARK = re.compile(r"^(public|feed\.xml|agency-cards\.js|social|briefs|cards)$|^(kit/social|public/)")
 USES = ("privacy_patterns", "flock_privacy")
 SKIP = re.compile(r"tools/(accept_|fc\d)|^campaign_tool/records/|^campaign_tool/(privacy_patterns|publish_paths)\.py$|^tools/(check_public_tree|ci_affected)")
-# What each site-driven entry is fed: the published field that reaches its artefact.
-PROBES = {"site-pages": ("finding.summary", "site.tagline", "source.title", "agency.name", "statement.quote", "statement.context_note",
-                          "elsewhere.place", "elsewhere.body", "elsewhere.as_stated",
-                          "event.title", "event.venue", "event.description_md", "event.accessibility_note"), "atom-feed": ("finding.summary",),
-          "events-calendar": ("event.title", "event.venue"), "agency-feeds": ("finding.summary",), "agency-meetings-calendars": ("agency.name",), "corrections-feed": ("finding.summary",), "open-graph-meta": ("finding.title",),
-          "agency-cards": ("site.county_profile.summary", "agency.profile.summary"), "data-exports": ("source.title", "agency.name"),
-          "map-geojson": ("map.cameras.geojson", "map.city-boundaries.geojson", "map.county.geojson")}
 TEXT_ONLY = {"flock-page", "flock-publish-stage"}  # these tools refuse without printing the category per value
 
 
@@ -162,8 +122,7 @@ def function_problems(root):
         if not (root / module).is_file():
             continue
         found = set(writers(ast.parse((root / module).read_text(encoding="utf-8"))))
-        reviewed = {f for m, f in REVIEWED_FUNCTIONS if m == module}
-        problems += ["%s:%s writes a file and is not bound to a registry entry" % (module, f) for f in sorted(found - bound.get(module, set()) - reviewed)]
+        problems += ["%s:%s writes a file and is not bound to a registry entry" % (module, f) for f in sorted(found - bound.get(module, set()))]
         problems += ["%s:%s is bound but writes nothing now" % (module, f) for f in sorted(bound.get(module, set()) - found)]
     return problems
 
@@ -214,7 +173,7 @@ def tool(name):
 
 
 class Drivers:
-    """feed(entry, value, probe) -> the refusal text the path produced for a synthetic artefact holding value, or None when it did not."""
+    """feed(entry, value) -> the refusal text the path produced for a synthetic artefact holding value, or None when it did not."""
     def __init__(self, case, root=ROOT):
         self.case, self.root = case, root
 
@@ -224,77 +183,13 @@ class Drivers:
         shutil.copytree(EXAMPLE, folder / "c", ignore=shutil.ignore_patterns("public"))
         return folder / "c"
 
-    def edit(self, root, probe, value):
-        """Put value into the published field named by probe: finding.<key>, site.<dotted key>, source.title or agency.<dotted key>."""
-        kind, _, key = probe.partition(".")
-        if kind == "map":
-            path = root / "content" / "map" / key
-            original = path if path.exists() else path.with_name("city-boundaries.geojson")
-            document = json.loads(original.read_text(encoding="utf-8"))
-            document["features"][0].setdefault("properties", {})["how"] = value
-            path.write_text(json.dumps(document), encoding="utf-8")
-            return
-        if kind == "elsewhere":  # DF1107-04: a one-entry content/elsewhere.json whose one field holds the value
-            entry = {"place": "Fictional City", "state": "ZZ", "body": "Fictional City Council", "decided_on": "2026-01-02",
-                     "kind": "paused", "as_stated": "Fictional statement.", "source_url": "https://records.example.test/item",
-                     "checked_on": "2026-01-03", key: "Text %s end (fictional)" % value}
-            (root / "content" / "elsewhere.json").write_text(json.dumps([entry]), encoding="utf-8")
-            return
-        if kind == "statement":  # DF1107-07: a roster body plus one statement whose public field carries the value
-            from datetime import date
-            day = date.today().isoformat()
-            row = {"agency_id": "ca-cedar-city-council", "official": "Rowan Example", "said_on": day, "quote": "Plain words.",
-                   "context": "meeting", "source_url": "https://cedar.example/minutes", "checked_on": day}
-            row[key] = "Text %s end" % value
-            (root / "content" / "officials.json").write_text(json.dumps({"schema_version": 1, "bodies": [{
-                "agency_id": "ca-cedar-city-council", "officials": [{
-                    "name": "Rowan Example", "role": "Member", "source_url": "https://cedar.example/council", "checked_on": day}]}]}),
-                encoding="utf-8")
-            (root / "content" / "statements.json").write_text(json.dumps([row]), encoding="utf-8")
-            return
-        if kind == "event":  # DF1107-08: one synthetic campaign event with the probed field replaced
-            event = {"id": "forum", "title": "Teach-in", "starts_at": "2026-10-10T18:00:00Z", "ends_at": "2026-10-10T19:00:00Z",
-                     "venue": "Cedar Library", "description_md": "A synthetic gathering."}
-            event[key] = "Text %s end (fictional)" % value
-            (root / "content" / "events.json").write_text(json.dumps([event]), encoding="utf-8")
-            return
-        path = {"finding": next((root / "content" / "findings").glob("*.json")), "site": root / "content" / "site.json",
-                "source": root / "content" / "sources.json", "agency": root / "content" / "agencies.json"}[kind]
-        document = json.loads(path.read_text(encoding="utf-8"))
-        target = document[0] if kind == "source" else document[1] if kind == "agency" else document
-        *parents, last = key.split(".")
-        for part in parents:
-            target = target[part]
-        target[last] = "Text %s end (fictional)" % value if last != "name" else "Agency %s (fictional)" % value
-        path.write_text(json.dumps(document), encoding="utf-8")
-
-    def feed(self, entry, value, probe=None):
+    def feed(self, entry, value):
         try:
-            return getattr(self, "drive_" + entry["driver"])(entry, value, probe)
-        except (ContentError, DraftError, ValueError) as exc:
+            return getattr(self, "drive_" + entry["driver"])(entry, value)
+        except (ContentError, ValueError) as exc:
             return str(exc)
 
-    def drive_site(self, entry, value, probe):
-        root = self.campaign()
-        self.edit(root, probe, value)
-        try:
-            build_site(root)
-        finally:
-            self.case.assertFalse((root / "public").exists(), "a refused build must write nothing")
-
-    def drive_newsletter(self, entry, value, probe):
-        manifest = copy.deepcopy(MANIFEST)
-        manifest["findings"][0]["summary"] = "Policy text " + value + " end."
-        build_draft(manifest, now=NOW)
-
-    def drive_social(self, entry, value, probe):
-        root = self.campaign()
-        site = json.loads((root / "content" / "site.json").read_text(encoding="utf-8"))
-        (root / "content" / "site.json").write_text(json.dumps({**site, "base_url": "https://x.example.invalid"}), encoding="utf-8")
-        self.edit(root, "finding.title", value)
-        social.build_social(root)
-
-    def drive_instagram(self, entry, value, probe):
+    def drive_instagram(self, entry, value):
         from campaign_tool.social_instagram import build_instagram
         root = self.campaign()
         source = root / "instagram.json"
@@ -307,13 +202,13 @@ class Drivers:
         finally:
             self.case.assertFalse((root / "kit/instagram").exists(), "a refused draft must write nothing")
 
-    def drive_publish(self, entry, value, probe):
+    def drive_publish(self, entry, value):
         mod = tool("flock_publish")
         finding = {"finding_id": "N1", "topic": "retention", "claim_class": next(iter(mod.compare.CLASSES)), "rating": "strong",
                    "text": "Reads are kept. " + value, "cites": [], "review": {"status": "pending"}}
         return "; ".join(mod.finding_errors(finding)) or None
 
-    def drive_report(self, entry, value, probe):
+    def drive_report(self, entry, value):
         errs = []
         tool("flock_report").lint({"deny": []}, "Basis. " + value, "", {}, 0, [], {}, [], errs)
         return "; ".join(errs) or None
@@ -325,14 +220,14 @@ class Drivers:
         self.case.addCleanup(case.doCleanups)
         return case
 
-    def drive_page(self, entry, value, probe):
+    def drive_page(self, entry, value):
         case = self.borrowed("test_page", "FlockPageTest", "test_lint_rejects_common_phone_formats_without_echoing_them")
         story = json.loads(json.dumps(case.story))
         story["dek"] += " Note " + value
         code, out = case.lint(story)
         return out if code == 1 else None
 
-    def drive_stage(self, entry, value, probe):
+    def drive_stage(self, entry, value):
         module = importlib.import_module("tests.flock.test_publish_stage")
         case = self.borrowed("test_publish_stage", "PublishStageTest", "test_copy_refusals_are_named")
         case.approve("O1")
@@ -341,51 +236,11 @@ class Drivers:
         code, out = case.stage()
         return out if code == 1 else None
 
-    def drive_agency_brief(self, entry, value, probe):
-        from datetime import datetime, timezone
-        from campaign_tool.agency_brief import build_brief
-        root = self.campaign()
-        path = root / "content" / "agencies.json"
-        agencies = json.loads(path.read_text(encoding="utf-8"))
-        agencies[1].update(verified=True, verification={"source_url": "https://example.invalid/verified", "checked_on": "2026-10-30"})
-        agencies[1]["profile"]["contract"] = {"vendor": "Synthetic vendor", "start": "2026-01-01", "end": "2027-01-01",
-                                              "renewal_note": "Note %s end" % value, "source_url": "https://example.invalid/c",
-                                              "checked_on": "2026-10-30"}
-        path.write_text(json.dumps(agencies), encoding="utf-8")
-        try:
-            build_brief(root, agencies[1]["agency_id"], now=datetime(2026, 11, 4, tzinfo=timezone.utc))
-        finally:
-            self.case.assertFalse((root / "kit").exists(), "a refused brief must write nothing")
-
-    def drive_meeting_comment(self, entry, value, probe):
-        """DF1407-06: the SAME tainted file's runtime digest is recorded first, so only the lint can refuse it."""
-        from datetime import date
-        from campaign_tool import meeting_comment_publish, meeting_comments
-        root = self.campaign()
-        folder = root / "content" / "meetings"
-        (folder / "2026-10-cedar-council.json").rename(path := folder / "cedar-council-2026-10.json")
-        letter = root.parent / "letter.txt"
-        letter.write_text("Please note %s end" % value, encoding="utf-8")
-        day = date(2026, 10, 20)
-        meeting_comments.record(root, "cedar-council-2026-10", "2026-10-10", "email", letter, today=day)
-        before = path.read_bytes()
-        try:
-            meeting_comment_publish.publish(root, "cedar-council-2026-10", letter, signer_public=True, today=day)
-        except ValueError:
-            self.case.assertEqual(path.read_bytes(), before, "a refused comment must write nothing")
-            raise
-
-    def drive_email(self, entry, value, probe):
+    def drive_email(self, entry, value):
         case = self.borrowed("test_email_lint", "EmailLintTests", "test_private_patterns_named_never_printed")
         case.edit("Please reference", value + " Please reference")
         rules = case.rules(case.lint())
         return "; ".join(rules) if any(rule.startswith("private") for rule in rules) else None
-
-    def drive_readiness(self, entry, value, probe):
-        from campaign_tool import cli
-        with mock.patch.object(cli, "doctor_report", return_value={"next_actions": ["Check " + value]}):
-            cli.readiness(Path("unused"), campaign_id="synthetic")
-
 
 def source_problem(entry, root=ROOT):
     """The static half of assertion (a): the module still names its entry point and still carries every lint call."""
@@ -393,7 +248,7 @@ def source_problem(entry, root=ROOT):
         publish_paths.check_marker(entry["marker"])
     except ValueError:
         return "%s: invalid lint marker" % entry["id"]
-    path = root / ("campaign_tool/site.py" if entry["driver"] == "site" else entry["module"])
+    path = root / entry["module"]
     if not path.is_file():
         return "%s: %s is gone" % (entry["id"], entry["module"])
     text = path.read_text(encoding="utf-8")
@@ -411,13 +266,12 @@ def lint_problems(drivers, entries):
     for entry in entries:
         if problem := source_problem(entry, drivers.root):
             problems.append(problem)
-        for probe in PROBES.get(entry["id"], (None,)):
-            for category, value in VALUES.items():
-                refusal = drivers.feed(entry, value, probe)
-                if refusal is None:
-                    problems.append("%s (%s): %s not refused%s" % (entry["id"], entry["module"], category, " via " + probe if probe else ""))
-                elif value in refusal or (entry["id"] not in TEXT_ONLY and category not in refusal.lower()):
-                    problems.append("%s (%s): refusal does not name %s alone" % (entry["id"], entry["module"], category))
+        for category, value in VALUES.items():
+            refusal = drivers.feed(entry, value)
+            if refusal is None:
+                problems.append("%s (%s): %s not refused" % (entry["id"], entry["module"], category))
+            elif value in refusal or (entry["id"] not in TEXT_ONLY and category not in refusal.lower()):
+                problems.append("%s (%s): refusal does not name %s alone" % (entry["id"], entry["module"], category))
     return problems
 
 
@@ -444,91 +298,12 @@ class RegistryTests(unittest.TestCase):
             self.assertIn(entry["audience"], ("public", "pre-public"))
             self.assertIn(entry["lint"], ("privacy", "privacy+legal"))
             self.assertTrue(hasattr(Drivers, "drive_" + entry["driver"]), entry["id"])
-        by_id = {entry["id"]: entry for entry in publish_paths.PUBLISH_PATHS}
-        for named in ("atom-feed", "agency-cards", "open-graph-meta", "newsletter-draft", "social-drafts"):
-            self.assertIn(named, by_id)
-        self.assertEqual(by_id["newsletter-draft"]["audience"], "pre-public")
-        self.assertEqual(by_id["social-drafts"]["audience"], "pre-public")
-
-    def test_public_artefacts_are_planned_under_the_gate(self):
-        planned = Drivers(self).campaign()
-        build_site(planned)
-        names = {p.relative_to(planned / "public").as_posix() for p in (planned / "public").rglob("*") if p.is_file()}
-        self.assertTrue({"feed.xml", "corrections.xml", "agency-cards.js", "data/findings.json"} <= names)
-        self.assertTrue(any(n.startswith("findings/agency/") and n.endswith(".xml") for n in names))
-        self.assertIn('property="og:', (next((planned / "public" / "findings").glob("cedar-*.html"))).read_text(encoding="utf-8"))
-
-    def test_empty_and_clean_artefacts_are_still_linted(self):
-        with mock.patch.object(social, "refusal", wraps=social.refusal) as spy:
-            root = Drivers(self).campaign()
-            site = json.loads((root / "content" / "site.json").read_text(encoding="utf-8"))
-            (root / "content" / "site.json").write_text(json.dumps({**site, "base_url": "https://x.example.invalid"}), encoding="utf-8")
-            social.build_social(root)
-        self.assertTrue(spy.call_count >= 1)
-        self.assertIsNone(privacy_patterns.refusal("x", ""))
-        with mock.patch.object(social, "refusal", wraps=social.refusal) as spy:
-            social._write_drafts(Path(tempfile.mkdtemp(dir=Drivers(self).campaign().parent)) / "s", Path("unused"), {"empty": ""})
-        spy.assert_called_once()
-
-    def test_legal_flag_never_refuses(self):
-        manifest = copy.deepcopy(MANIFEST)
-        manifest["findings"][0]["summary"] = "This policy violates state law and is unlawful."
-        draft = build_draft(manifest, now=NOW)  # flagged, recorded and returned for the human gate; never a refusal
-        self.assertTrue(draft["review_flags"])
-        self.assertIsNone(privacy_patterns.refusal("x", manifest["findings"][0]["summary"]))
 
     def test_refusals_name_category_and_place_never_the_value(self):
         for category, value in VALUES.items():
             note = privacy_patterns.refusal("findings[0].summary", "x " + value)
             self.assertEqual(note, "privacy lint: findings[0].summary: " + category)
             self.assertNotIn(value, note)
-
-    def test_meeting_contact_how_text_is_not_scanned(self):
-        _privacy_gate({"meetings": [{"participation": {"remote": {"how": VALUES["phone"]}}}]})
-        with self.assertRaisesRegex(ContentError, "meetings.*phone"):
-            _privacy_gate({"meetings": [{"title": VALUES["phone"]}]})
-
-    def test_gate_covers_sources_agencies_site_and_campaign_fields(self):
-        for category, value in VALUES.items():
-            for model, cfg, where in [({"sources": [{"title": "T " + value}]}, None, "sources[0].title"),
-                                      ({"sources": [{"public_url": "https://x.example/" + value}]}, None, "sources[0].public_url"),
-                                      ({"agencies": [{"name": value}]}, None, "agencies[0].name"),
-                                      ({"agencies": [{"profile": {"facts": ["x", value]}}]}, None, "agencies[0].profile.facts[1]"),
-                                      ({"site": {"tagline": value}}, None, "site.tagline"),
-                                      ({"site": {"county_profile": {"summary": value}}}, None, "site.county_profile.summary"),
-                                      ({}, {"name": value}, "campaign.name"),
-                                      ({"supporters": [{"name": value}]}, None, "supporters[0].name"),
-                                      ({"events": [{"venue": value}]}, None, "events[0].venue")]:
-                with self.assertRaises(ContentError) as raised:
-                    _privacy_gate(model, cfg)
-                self.assertEqual(str(raised.exception), "privacy lint: %s: %s" % (where, category))
-
-    def test_label_overrides_are_refused_before_writing(self):
-        for key in ("signup.placeholder", "signup.email"):
-            for category, value in VALUES.items():
-                with self.subTest(key=key, category=category):
-                    root = Drivers(self).campaign()
-                    (root / "content" / "labels.json").write_text(json.dumps({"schema_version": 1, "labels": {key: value}}), encoding="utf-8")
-                    with self.assertRaisesRegex(ContentError, "labels.*" + category):
-                        build_site(root)
-                    self.assertFalse((root / "public").exists())
-
-    def test_gate_leaves_intentional_contacts_and_private_fields_alone(self):
-        email, phone, plate = VALUES["email"], VALUES["phone"], VALUES["plate"]
-        _privacy_gate({"findings": [{"summary": "clean", "reviewer_email": email}]})  # an undeclared model key is never published
-        _privacy_gate({"site": {"contact_email": email, "privacy_contact": email},
-                       "agencies": [{"records_email": email, "notes": phone, "asked": [{"request": plate}]}],
-                       "sources": [{"title": "t", "note": phone, "fragment": plate, "sha256": "a" * 64}]}, {"name": "Cedar"})
-
-    def test_clean_build_is_byte_identical(self):
-        first, second = Drivers(self).campaign(), Drivers(self).campaign()
-        build_site(first)
-        with mock.patch("campaign_tool.site._privacy_gate"):
-            build_site(second)
-        for path in sorted((first / "public").rglob("*")):
-            if path.is_file():
-                self.assertEqual(path.read_bytes(), (second / "public" / path.relative_to(first / "public")).read_bytes())
-
 
 class SeededFailureControls(unittest.TestCase):
     def tree(self, *parts):
@@ -541,23 +316,12 @@ class SeededFailureControls(unittest.TestCase):
         return folder
 
     def test_control_1_a_registered_path_without_its_lint_fails_a_naming_it(self):
-        entries = [e for e in publish_paths.PUBLISH_PATHS if e["id"] == "social-drafts"]
-        with mock.patch.object(social, "refusal", lambda where, text: None):
-            problems = lint_problems(Drivers(self), entries)
-        self.assertTrue(problems and all(p.startswith("social-drafts (campaign_tool/social.py)") for p in problems))
-        stripped = copy.deepcopy(entries[0])
-        stripped["marker"] = "no_such_lint_call("
-        self.assertIn("lost its lint call", source_problem(stripped))
-
-    def test_control_1a_the_meeting_comment_path_without_its_lint_fails_a_naming_it(self):
-        from campaign_tool import meeting_comment_publish
-        entries = [e for e in publish_paths.PUBLISH_PATHS if e["id"] == "meeting-comment-publish"]
-        self.assertEqual(lint_problems(Drivers(self), entries), [])
-        from campaign_tool import content  # the loader re-checks the staged file, so both copies of the call are disabled
-        with mock.patch.object(meeting_comment_publish, "comment_text_problems", lambda text: []), \
-                mock.patch.object(content, "comment_text_problems", lambda text: []):
-            problems = lint_problems(Drivers(self), entries)
-        self.assertTrue(len(problems) >= 3 and all(p.startswith("meeting-comment-publish (campaign_tool/meeting_comment_publish.py)") for p in problems), problems)
+        entries = [e for e in publish_paths.PUBLISH_PATHS if e["id"] == "instagram-drafts"]
+        case = SimpleNamespace(addCleanup=self.addCleanup, assertFalse=lambda *a: None)  # with the lint off the driver's batch is written
+        with mock.patch("campaign_tool.social_instagram.refusal", lambda where, text: None):
+            problems = lint_problems(Drivers(case), entries)
+        self.assertEqual(problems, ["instagram-drafts (campaign_tool/social_instagram.py): %s not refused" % c for c in VALUES])
+        self.assertIn("lost its lint call", source_problem({**entries[0], "marker": "no_such_lint_call("}))
 
     def test_control_2_a_new_unregistered_emitter_fails_b_naming_the_file(self):
         folder = self.tree()
@@ -566,10 +330,10 @@ class SeededFailureControls(unittest.TestCase):
         self.assertEqual(unregistered(folder), ["campaign_tool/new_page.py"])
 
     def test_control_2b_a_new_unguarded_output_in_a_registered_module_fails_b_naming_the_function(self):
-        folder = self.tree("campaign_tool/social.py")
-        text = (ROOT / "campaign_tool/social.py").read_text(encoding="utf-8")
-        (folder / "campaign_tool/social.py").write_text(text + '\n\ndef leak(path, text):\n    path.write_text(text)\n', encoding="utf-8")
-        self.assertEqual(function_problems(folder), ["campaign_tool/social.py:leak writes a file and is not bound to a registry entry"])
+        folder = self.tree("campaign_tool/social_instagram.py")
+        text = (ROOT / "campaign_tool/social_instagram.py").read_text(encoding="utf-8")
+        (folder / "campaign_tool/social_instagram.py").write_text(text + '\n\ndef leak(path, text):\n    path.write_text(text)\n', encoding="utf-8")
+        self.assertEqual(function_problems(folder), ["campaign_tool/social_instagram.py:leak writes a file and is not bound to a registry entry"])
 
     def test_control_3_a_second_email_regex_fails_c_naming_the_module(self):
         folder = self.tree()

@@ -684,7 +684,7 @@ SHEET_COLUMNS = tuple("rule_id citation actor activity duty exceptions remedy ef
 LEGACY_SHEET_COLUMNS = tuple(column for column in SHEET_COLUMNS if column != "package_sha256")
 REVIEW_LABELS = ("verified", "likely", "needs_attorney_review")
 SHEET_MAX_BYTES = 2 * 1024 * 1024
-REGENERATE = "regenerate review-sheet or review-packet, nothing written"
+REGENERATE = "regenerate the review-sheet, nothing written"
 
 
 def package_sha256(package):
@@ -735,7 +735,7 @@ def _write_private(out, write, prefix):
 
 
 def write_sheet(stream, rows):
-    """review-sheet's exact CSV text into any text stream; law review-packet reuses it unchanged."""
+    """review-sheet's exact CSV text into any text stream."""
     writer = csv.DictWriter(stream, fieldnames=SHEET_COLUMNS)
     writer.writeheader()
     writer.writerows(rows)
@@ -1007,11 +1007,6 @@ def main(argv=None):
     apply = commands.add_parser("apply-sheet", help="Write a private proposed package from a filled worksheet")
     apply.add_argument("--sheet", required=True, help="Worksheet CSV filled in by a human reviewer")
     apply.add_argument("--out", required=True, help="New JSON path outside the repository")
-    impact = commands.add_parser("impact", help="Rules two package versions change and the findings they touch (read-only)")
-    impact.add_argument("old", metavar="OLD.json")
-    impact.add_argument("new", metavar="NEW.json")
-    impact.add_argument("--directory", required=True, help="Campaign folder holding the findings and drafts")
-    impact.add_argument("--json", dest="as_json", action="store_true", help="Print the report as JSON")
     check = commands.add_parser("check", help="Validate the campaign's optional law/local-rules.json (read-only)")
     check.add_argument("--directory", required=True, help="Campaign folder")
     matrix = commands.add_parser("support-matrix", help="Print every shipped package's rules and scopes (read-only)")
@@ -1035,9 +1030,6 @@ def main(argv=None):
             stream.write(text.encode("utf-8"))
             stream.flush()
         return 0
-    if args.command == "impact":
-        from .law_impact import run_cli
-        return run_cli(args.old, args.new, args.directory, args.as_json)
     try:
         if args.command == "check":
             print(json.dumps(_check_output(args.directory), indent=2, ensure_ascii=False))

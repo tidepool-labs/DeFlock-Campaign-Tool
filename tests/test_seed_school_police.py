@@ -6,7 +6,6 @@ import copy
 import json
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 import build_agency_seed  # noqa: E402
-from campaign_tool import discovery, kit, law  # noqa: E402
+from campaign_tool import discovery, law  # noqa: E402
 
 KERN_HIGH = "Kern High School District Police Department"
 SEED_FILES = (REPO_ROOT / "data" / "agencies" / "us-ca.json",
@@ -27,19 +26,6 @@ NOT_LISTED = ("San Jose Unified School District", "Oakland Unified School Distri
               "Sweetwater Union High School District", "Perris Union High School District",
               "West Contra Costa Unified School District", "Bakersfield City School District",
               "Colton Joint Unified School District")
-
-
-def init(root, county):
-    args = [sys.executable, "-B", "-m", "campaign_tool", "init", "--directory", str(root),
-            "--name", "Synthetic Campaign", "--county", county, "--state", "CA"]
-    result = subprocess.run(args, cwd=REPO_ROOT, capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
-    return root
-
-
-def kit_files(root):
-    base = root / "kit"
-    return {str(p.relative_to(base)): p.read_bytes() for p in sorted(base.rglob("*")) if p.is_file()}
 
 
 def school(entries):
@@ -131,7 +117,6 @@ class SeedTests(unittest.TestCase):
     def test_doc_names_the_sro_rule_count_and_opt_in(self):
         doc = (REPO_ROOT / "docs" / "AGENCY-DISCOVERY.md").read_text(encoding="utf-8")
         self.assertIn(f"({len(build_agency_seed.SCHOOL_POLICE)}, from the\n`SCHOOL_POLICE` table)", doc)
-        self.assertIn("`--include school_police`", doc)
         self.assertIn("school resource officers from a city police department or\nthe county sheriff is not listed", doc)
         self.assertNotIn("school police are not seeded", " ".join(doc.split()).lower())
 
@@ -175,67 +160,6 @@ class DiscoveryTests(unittest.TestCase):
                 discovery.agencies_for(location, self.seed, ("sheriff", typo))
             self.assertIn(f"Unknown agency kind(s) ['{typo}']", str(caught.exception))
             self.assertIn("'school_police'", str(caught.exception))
-
-
-class KitTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="synthetic-school-kit-")
-        self.addCleanup(temporary.cleanup)
-        self.tmp = Path(temporary.name)
-
-    def run_kit(self, root, *include):
-        args = [sys.executable, "-B", "-m", "campaign_tool", "kit", "--directory", str(root)]
-        for kind in include:
-            args += ["--include", kind]
-        return subprocess.run(args, cwd=REPO_ROOT, capture_output=True, text=True, timeout=60)
-
-    def test_default_kit_byte_identical_to_seed_without_school_rows(self):
-        with mock.patch.object(build_agency_seed, "SCHOOL_POLICE", []):
-            main_like = build_agency_seed.build(build_agency_seed.load_overlay())
-        branch = discovery.load_seed("us-ca")
-        stripped = json.loads(json.dumps(branch))
-        for county in stripped["counties"]:
-            county["agencies"] = [a for a in county["agencies"] if a["kind"] != "school_police"]
-        self.assertEqual(stripped, main_like)  # school rows are the only seed change
-        outputs = []
-        for name, seed in (("main", main_like), ("branch", None)):
-            root = init(self.tmp / name / "campaign", "Kern")
-            summary = kit.build_kit(root, seed=seed)
-            outputs.append((summary, kit_files(root)))
-        (main_summary, main_files), (summary, files) = outputs
-        self.assertEqual(summary, main_summary)
-        self.assertEqual(sorted(files), sorted(main_files))
-        self.assertGreater(len(files), 5)
-        self.assertEqual([p for p in files if files[p] != main_files[p]], [])
-        self.assertNotIn(b"kern high school district", b"".join(files.values()).lower())
-
-    def test_cli_include_school_police_lists_unverified_after_other_opt_ins(self):
-        root = init(self.tmp / "campaign", "San Bernardino")
-        result = self.run_kit(root, "campus_police", "ccd_police", "school_police")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        agencies = json.loads((root / "kit" / "agencies.json").read_text(encoding="utf-8"))
-        kinds = [a["kind"] for a in agencies]
-        self.assertEqual(kinds, sorted(kinds, key=("campus_police", "ccd_police", "school_police").index))
-        self.assertEqual(kinds.count("school_police"), 6)
-        for entry in agencies:
-            self.assertIs(entry["verified"], False)
-            self.assertIsNone(entry["records_email"])
-        requests = {p.name for p in (root / "kit" / "requests").glob("*.md")}
-        self.assertIn("ca-fontana-unified-school-district-school-police.md", requests)
-
-    def test_cli_include_only_school_police_and_unknown_kind_refused(self):
-        root = init(self.tmp / "campaign", "Kern")
-        result = self.run_kit(root, "school_police")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        agencies = json.loads((root / "kit" / "agencies.json").read_text(encoding="utf-8"))
-        self.assertEqual([a["name"] for a in agencies], [KERN_HIGH])
-        refused = self.run_kit(root, "school")
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("school_police", refused.stdout + refused.stderr)
-        self.assertNotIn("Traceback", refused.stderr)
-        helped = subprocess.run([sys.executable, "-B", "-m", "campaign_tool", "kit", "--help"], cwd=REPO_ROOT,
-                                capture_output=True, text=True, timeout=30)
-        self.assertRegex(" ".join(helped.stdout.split()), r"school_police \(opt-in\)")
 
 
 if __name__ == "__main__":

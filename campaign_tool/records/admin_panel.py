@@ -1,7 +1,7 @@
 """Private local records dashboard with draft decisions. Nothing here publishes, sends or runs anything.
 
-Read model over the canonical ledger, an explicit run report, one run's received items, an optional kit
-root and the approval queue; see docs/RECORDS-ADMIN-PANEL.md. Stdlib only, loopback only.
+Read model over the canonical ledger, an explicit run report, one run's received items
+and the approval queue; see docs/RECORDS-ADMIN-PANEL.md. Stdlib only, loopback only.
 """
 import argparse
 import hmac
@@ -246,16 +246,6 @@ def _load_received(project, run_id):
         return _diag("received_" + error.code)
 
 
-def _load_kit(kit_root, day):
-    if kit_root is None:
-        return {"state": "not_configured"}
-    try:
-        from .. import kit_track
-        return {"state": "ok", "due": kit_track.due(kit_root, as_of=day.isoformat())}
-    except (ValueError, OSError, KeyError, TypeError):
-        return _diag("kit_unreadable")
-
-
 def _load_queue(project, source=None):
     source = source or console_snapshot.LiveSource(project)
     try:
@@ -341,7 +331,7 @@ def _check_stale_hours(value):
         raise PanelError("stale_hours_invalid")
 
 
-def load_dashboard(project, run_id, *, run_report_path=None, kit_root=None, as_of=None, timers=DEFAULT_TIMERS,
+def load_dashboard(project, run_id, *, run_report_path=None, as_of=None, timers=DEFAULT_TIMERS,
                    system=True, source=None):
     """Read-only. Every source fails independently; nothing is created or written."""
     check_run_id(run_id)
@@ -357,7 +347,7 @@ def load_dashboard(project, run_id, *, run_report_path=None, kit_root=None, as_o
              "run_outputs_present": present,
              "ledger": _load_ledger(processing / "ledger.sqlite"),
              "report": _load_report(run_report_path, run_id), "received": _load_received(project, run_id),
-             "kit": _load_kit(kit_root, day), "queue": _load_queue(project, source),
+             "queue": _load_queue(project, source),
              "mail_drafts": _load_mail_drafts(project, source),
              "sends": console_calendar.sends_model(source or console_snapshot.LiveSource(project)),
              "health": _load_health(processing, now),
@@ -508,26 +498,8 @@ def _days(value, day):
 
 def _deadlines_section(model):
     day = date.fromisoformat(model["as_of"])
-    kit = model["kit"]
     out = ["<p>As of %s. Provisional dates only; not a legal calculation and no gap proves a violation.</p>"
            % esc(model["as_of"])]
-    if kit["state"] == "not_configured":
-        out.append('<p class="diag">Campaign deadlines not configured.</p>')
-    else:
-        out.append(_source_note("Campaign deadlines", kit))
-    if kit["state"] == "ok":
-        due = kit["due"]
-        # stated_passed rows carry the agency's stated date ("stated") and a positive count of days past it;
-        # show the date and a negative (overdue) day count so they sort and render as overdue, not as future days.
-        rows = [(r.get("days"), r.get("due"), r.get("state"), r.get("agency_id"), r.get("request"), r.get("note"))
-                for r in due["open"]]
-        rows += [(-abs(r["days"]) if isinstance(r.get("days"), int) else None, r.get("stated"), r.get("state"),
-                  r.get("agency_id"), r.get("request"), r.get("note")) for r in due["stated_passed"]]
-        rows.sort(key=lambda r: (r[0] is None, r[0] if r[0] is not None else 0))
-        out.append("<p>Law package: %s. %s</p>" % (esc(due["law_package_status"]), esc(due["note"])))
-        out.append(_table(("Days (negative is overdue)", "Due", "State", "Agency", "Request", "Note"),
-                          [(_Raw('<span class="overdue">%s</span>' % esc(r[0])) if isinstance(r[0], int) and r[0] < 0
-                            else r[0], *r[1:]) for r in rows], "Campaign deadlines, overdue first"))
     rec = model["received"]
     stated = []
     if rec["state"] == "ok":
@@ -1533,7 +1505,7 @@ def _check_backup_alerts_dir(path, *write_locations):
     return real
 
 
-def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=None, kit_root=None, as_of=None,
+def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=None, as_of=None,
                  timers=DEFAULT_TIMERS, system=True, mail_drafts_config=None, public_origin=None,
                  access_config=None, access_clock=None, manual_events_dir=None, meetings_dir=None, export_root=None,
                  decisions_dir=None, access_keys=None, analysis_root=None, flock_store=None, backup_alerts_dir=None,
@@ -1619,7 +1591,7 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
     server.mail_drafts_config = mail_drafts_config
     server.meetings_dir = meetings_dir
     server.options = {"project": os.path.abspath(project), "run_id": run_id, "run_report_path": run_report_path,
-                      "kit_root": kit_root, "as_of": as_of, "timers": tuple(timers), "system": system,
+                      "as_of": as_of, "timers": tuple(timers), "system": system,
                       "source": console_snapshot.LiveSource(os.path.abspath(project))}
     server.pinner = console_snapshot.Pinner(os.path.abspath(project)) if export_root is not None else None
     setattr(server, "stale_hours", stale_hours)
@@ -1653,7 +1625,6 @@ def panel_parser():
     parser.add_argument("--run-report")
     parser.add_argument("--stale-hours", type=int, default=console_data_age.DEFAULT_STALE_HOURS,
                         help="warn when an export exceeds this age in hours (1..168; default: %(default)s)")
-    parser.add_argument("--kit-root")
     parser.add_argument("--meetings-dir", metavar="DIR", help="read-only campaign directory for calendar meetings")
     parser.add_argument("--as-of", help="YYYY-MM-DD; fixes the deadline day and health clock (UTC midnight)")
     parser.add_argument("--port", type=int, default=8765)
@@ -1704,7 +1675,7 @@ def main(argv=None):
         except ValueError:
             raise PanelError("manual_events_dir_invalid") from None
         if args.render:
-            model = load_dashboard(args.project, args.run_id, run_report_path=args.run_report, kit_root=args.kit_root,
+            model = load_dashboard(args.project, args.run_id, run_report_path=args.run_report,
                                    as_of=args.as_of, timers=timers, system=not args.no_system)
             project = Path(os.path.abspath(args.project))
             protected = [project / "processing-v1" / "ledger.sqlite", project / "approvals" / "queue.jsonl",
@@ -1739,7 +1710,7 @@ def main(argv=None):
         if not 1 <= args.port <= 65535:
             raise PanelError("port_invalid")
         server = build_server(args.project, args.run_id, actor=args.actor, port=args.port,
-                              run_report_path=args.run_report, kit_root=args.kit_root, as_of=args.as_of,
+                              run_report_path=args.run_report, as_of=args.as_of,
                               timers=timers, system=not args.no_system, mail_drafts_config=args.mail_drafts_config,
                               public_origin=args.public_origin,
                               access_config=access, manual_events_dir=args.manual_events, meetings_dir=args.meetings_dir,

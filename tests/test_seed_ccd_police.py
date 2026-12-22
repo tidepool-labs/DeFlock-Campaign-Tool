@@ -7,7 +7,6 @@ import json
 import re
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,26 +15,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 import build_agency_seed  # noqa: E402
-from campaign_tool import discovery, kit, law  # noqa: E402
+from campaign_tool import discovery, law  # noqa: E402
 
 OHLONE = "Ohlone Community College District Police Department"
 BERKELEY = "University of California, Berkeley Police Department"
 EAST_BAY = "California State University, East Bay University Police Department"
 SEED_FILES = (REPO_ROOT / "data" / "agencies" / "us-ca.json",
               REPO_ROOT / "campaign_tool" / "_resources" / "data" / "agencies" / "us-ca.json")
-
-
-def init(root, county):
-    args = [sys.executable, "-B", "-m", "campaign_tool", "init", "--directory", str(root),
-            "--name", "Synthetic Campaign", "--county", county, "--state", "CA"]
-    result = subprocess.run(args, cwd=REPO_ROOT, capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
-    return root
-
-
-def kit_files(root):
-    base = root / "kit"
-    return {str(p.relative_to(base)): p.read_bytes() for p in sorted(base.rglob("*")) if p.is_file()}
 
 
 def ccd(entries):
@@ -172,69 +158,6 @@ class DiscoveryTests(unittest.TestCase):
             self.assertIn(f"Unknown agency kind(s) ['{typo}']", str(caught.exception))
             self.assertIn("'ccd_police'", str(caught.exception))
             self.assertIn("'campus_police'", str(caught.exception))
-
-
-class KitTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="synthetic-ccd-kit-")
-        self.addCleanup(temporary.cleanup)
-        self.tmp = Path(temporary.name)
-
-    def run_kit(self, root, *include):
-        args = [sys.executable, "-B", "-m", "campaign_tool", "kit", "--directory", str(root)]
-        for kind in include:
-            args += ["--include", kind]
-        return subprocess.run(args, cwd=REPO_ROOT, capture_output=True, text=True, timeout=60)
-
-    def test_default_kit_byte_identical_to_seed_without_ccd_rows(self):
-        with mock.patch.object(build_agency_seed, "CCD_POLICE", []):
-            main_like = build_agency_seed.build(build_agency_seed.load_overlay())
-        branch = discovery.load_seed("us-ca")
-        stripped = json.loads(json.dumps(branch))
-        for county in stripped["counties"]:
-            county["agencies"] = [a for a in county["agencies"] if a["kind"] != "ccd_police"]
-        self.assertEqual(stripped, main_like)  # ccd rows are the only seed change
-        outputs = []
-        for name, seed in (("main", main_like), ("branch", None)):
-            root = init(self.tmp / name / "campaign", "Alameda")
-            summary = kit.build_kit(root, seed=seed)
-            outputs.append((summary, kit_files(root)))
-        (main_summary, main_files), (summary, files) = outputs
-        self.assertEqual(summary, main_summary)
-        self.assertEqual(sorted(files), sorted(main_files))
-        self.assertGreater(len(files), 5)
-        self.assertEqual([p for p in files if files[p] != main_files[p]], [])
-        joined = b"".join(files.values()).lower()
-        self.assertNotIn(b"community college district", joined)
-
-    def test_cli_include_ccd_police_lists_after_campus_police_unverified(self):
-        root = init(self.tmp / "campaign", "Alameda")
-        result = self.run_kit(root, "sheriff", "campus_police", "ccd_police")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        agencies = json.loads((root / "kit" / "agencies.json").read_text(encoding="utf-8"))
-        self.assertEqual([a["name"] for a in agencies],
-                         ["Alameda County Sheriff's Office", BERKELEY, EAST_BAY, OHLONE])
-        for entry in agencies[1:]:
-            self.assertIs(entry["verified"], False)
-            self.assertIsNone(entry["records_email"])
-        requests = sorted(p.name for p in (root / "kit" / "requests").glob("*.md"))
-        self.assertEqual(requests, ["ca-alameda-county-sheriff.md", "ca-csu-east-bay-campus-police.md",
-                                    "ca-ohlone-community-college-district-ccd-police.md",
-                                    "ca-uc-berkeley-campus-police.md"])
-
-    def test_cli_include_only_ccd_police_and_unknown_kind_refused(self):
-        root = init(self.tmp / "campaign", "Alameda")
-        result = self.run_kit(root, "ccd_police")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        agencies = json.loads((root / "kit" / "agencies.json").read_text(encoding="utf-8"))
-        self.assertEqual([a["name"] for a in agencies], [OHLONE])
-        refused = self.run_kit(root, "ccd")
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("ccd_police", refused.stdout + refused.stderr)
-        self.assertNotIn("Traceback", refused.stderr)
-        helped = subprocess.run([sys.executable, "-B", "-m", "campaign_tool", "kit", "--help"], cwd=REPO_ROOT,
-                                capture_output=True, text=True, timeout=30)
-        self.assertRegex(" ".join(helped.stdout.split()), r"ccd_police \(opt-in\)")
 
 
 if __name__ == "__main__":

@@ -51,9 +51,6 @@ NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update
          "records-health.timer": "System health check", "records-console-check.timer": "Console health check",
          "records-backup-check.timer": "Records backup", "records-console.service": "This console",
          "deflock-console-hosted.service": "Online console", "deflock-admin-tunnel.service": "Online console connection",
-         "deflock-backup.timer": "Daily backup", "deflock-deadlines.timer": "Deadline check",
-         "deflock-reconcile.timer": "Matching records to requests", "deflock-run-report-review.timer": "Update review",
-         "deflock-site-build.timer": "Website build", "deflock-stale-check.timer": "Old data check",
          "deflockslo-daily-mail.timer": "Mail check", "flock-daily.timer": "Daily campaign tasks",
          "inbox-watch.timer": "Inbox watch", "deflock-analysis-cards.timer": "Analysis summaries",
          "deflock-console-health.timer": "Online console health check"}

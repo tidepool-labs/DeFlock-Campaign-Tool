@@ -1,7 +1,7 @@
 """The one copy of the email, phone and plate privacy patterns (moved here from tools/flock_privacy.py, G decision 2026-11-04).
 
 It lives in the campaign_tool package because the package ships in the wheel and tools/ does not. tools/flock_privacy.py re-exports
-these names for the report, page and publish lints; the newsletter, site build and social drafts import them directly. Lints
+these names for the report, page and publish lints; the Instagram cards and the console's drafts import them directly. Lints
 only refuse: callers report the category name and a locator, never the matched text.
   EMAIL  local@domain.tld (tld 2+ letters, any case); `user@localhost` and `@handle` are not emails. Also the bracketed
          spelled-out forms `jdoe [at] slo [dot] gov`, `jdoe(at)slo(dot)gov`, `jdoe {at} slo.gov`, `jdoe@slo[dot]gov` (any case,
@@ -36,7 +36,6 @@ PATTERNS = (("email", EMAIL), ("phone", PHONE), ("plate", PLATE))
 
 PATTERN_EXCEPTIONS = (
     ("campaign_tool/content.py", "email", "_email fullmatch validates intentional contact addresses with length bounds, not a privacy lint"),
-    ("campaign_tool/newsletter/draft.py", "phone", "newsletter gate: also refuses a bare 10-digit run and unseparated groups, stricter than the shared phone"),
     ("campaign_tool/digest/redact.py", "email", "digest redaction: replaces with placeholders and over-redacts on purpose, a different job from a refusal lint"),
     ("campaign_tool/digest/redact.py", "phone", "digest redaction: also matches a bare 10-digit run"),
     ("campaign_tool/digest/redact.py", "plate", "digest redaction: also matches lower case and any 7-character letter-digit run"),

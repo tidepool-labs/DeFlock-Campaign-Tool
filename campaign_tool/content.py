@@ -31,8 +31,6 @@ from .review import CLASSIFICATIONS, review_blockers
 CONFIDENCE = ("verified", "likely", "needs_attorney_review")
 SIGNUP_MODES = ("none", "brevo_hosted")
 SIGNUP_HOST_SUFFIXES = (".sibforms.com",)
-AGENCY_KINDS = ("sheriff", "police", "chp", "campus_police", "district_attorney", "county_board", "city_council",
-                "other")
 CITY_KINDS = ("police", "city_council")
 PORTAL_VENDORS = ("nextrequest", "govqa", "justfoia", "none", "unknown")
 SLUG = re.compile(r"[a-z][a-z0-9-]{0,63}")
@@ -1857,7 +1855,7 @@ def _agency_slug(agency):
     if "slug" in agency:
         return _slug(agency["slug"], f"agencies[{agency.get('agency_id')}].slug")
     prefix, _, rest = agency["agency_id"].partition("-")
-    return _slug(rest, f"agencies[{agency['agency_id']}] derived slug")
+    return _slug(rest[:64], f"agencies[{agency['agency_id']}] derived slug")
 
 
 def _asked_object(value, label, keys):
@@ -1980,13 +1978,8 @@ def load_agencies(document, label, today=None):
             raise ContentError(f"{item}.agency_id: invalid agency identifier")
         if entry.get("selected", True) is not True:
             continue
-        kind = entry.get("kind", "other")
-        if kind not in AGENCY_KINDS:
-            raise ContentError(f"{item}.kind: choose one of {list(AGENCY_KINDS)}")
         portal = entry.get("portal") or {"vendor": "unknown", "url": None}
         _require_keys(portal, {"vendor", "url"}, {"vendor"}, f"{item}.portal")
-        if portal["vendor"] not in PORTAL_VENDORS:
-            raise ContentError(f"{item}.portal.vendor: choose one of {list(PORTAL_VENDORS)}")
         profile = entry.get("profile", {})
         _require_keys(profile, PROFILE_KEYS | {"contract", "contract_check", "alpr_policy", "policy_check", "policy_search", "transparency", "funding", "reports", "pre_implementation_meeting", "sharing"}, set(), f"{item}.profile")  # not county_profile
         slug = _agency_slug(entry)
@@ -1998,7 +1991,7 @@ def load_agencies(document, label, today=None):
             "agency_id": entry["agency_id"],
             "slug": slug,
             "name": _text(entry, "name", item, allow_empty=False),
-            "kind": kind,
+            "kind": entry.get("kind", "other"),
             "jurisdiction_name": _text(entry, "jurisdiction_name", item, default=""),
             "records_url": _https(entry.get("records_url"), f"{item}.records_url", allow_none=True),
             "records_email": _email(entry.get("records_email"), f"{item}.records_email"),

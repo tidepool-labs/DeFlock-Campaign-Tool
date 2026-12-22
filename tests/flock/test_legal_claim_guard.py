@@ -1,7 +1,7 @@
 """DF-4: the legal-claim wording guard is alert-only. It flags text that ASSERTS a violation (corpus: tests/fixtures/flock/
 legal_claim_corpus.json, boundary explained there), and every generated surface reports a flag as a review-required note
 while build, export and exit codes carry on unchanged."""
-import csv, importlib.util, json, shutil, subprocess, sys, tempfile, unittest
+import csv, importlib.util, json, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 from tests.flock import test_publish as _tp, test_report as _tr  # modules only: their TestCases are not re-collected here
@@ -126,91 +126,6 @@ class NewsletterAndSiteSurfaceTest(unittest.TestCase):
                               "classification": "documented_fact", "confidence": "verified", "path": "/findings/a.html",
                               "published_at": "2026-02-01T18:00:00+00:00", "corrected": False}]}
 
-    def test_newsletter_flag_travels_with_the_draft_and_does_not_block_it(self):
-        from campaign_tool.newsletter.draft import build_draft
-        draft = build_draft(self.MANIFEST)
-        self.assertEqual(draft["counts"]["findings"], 1)  # built, not refused
-        self.assertIn("{{ unsubscribe }}", draft["html"])
-        self.assertTrue(draft["review_flags"] and all("legal-claim wording (violation-verb)" in f for f in draft["review_flags"]))
-        self.assertFalse(any("Zed" in f for f in draft["review_flags"]))
-        manifest = json.loads(json.dumps(self.MANIFEST))
-        manifest["findings"][0]["summary"] = "The agency declined to answer. SB 34 requires a published policy."
-        self.assertNotIn("review_flags", build_draft(manifest))  # absent when clean: unflagged drafts stay byte-identical
-
-    def test_social_post_flag_is_a_note_and_the_draft_is_still_written(self):
-        from campaign_tool import social
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "campaign"
-            shutil.copytree(ROOT / "examples" / "fictional-campaign", root, ignore=shutil.ignore_patterns("public"))
-            path = next((root / "content" / "findings").glob("*.json"))
-            doc = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(social.review_notes(root), [])  # the shipped example reads as fact
-            # Wording outside DF2037-02's separately owned review blocker (campaign_tool/review.py LEGAL_TERMS), so this exercises
-            # DF-4's own advisory path; DF2037Retained below pins what that older blocker still does.
-            doc["title"] = "Cedar Police is out of compliance with SB 34 (fictional)"
-            path.write_text(json.dumps(doc), encoding="utf-8")
-            self.assertEqual(social.review_notes(root), ["review-required: social/%s: legal-claim wording (non-compliant)" % doc["slug"]])
-            self.assertEqual(social.build_social(root)["written"], [doc["slug"]])  # still drafted
-
-    def test_site_build_scan_flags_findings_and_never_raises(self):
-        from campaign_tool import cli
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "content" / "findings").mkdir(parents=True)
-            (root / "content" / "site.json").write_text("{}")
-            self.assertEqual(len(cli._site_claim_notes(root)), 1)  # an unreadable model: one note asking for a manual read, no raise
-            self.assertIn("review-required", cli._site_claim_notes(root)[0])
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "campaign"
-            shutil.copytree(ROOT / "examples" / "fictional-campaign", root, ignore=shutil.ignore_patterns("public"))
-            self.assertEqual(cli._site_claim_notes(root), [])
-            path = next((root / "content" / "findings").glob("*.json"))
-            doc = json.loads(path.read_text(encoding="utf-8"))
-            doc["summary"] = "The department is out of compliance with SB 34 (fictional)."
-            path.write_text(json.dumps(doc), encoding="utf-8")
-            self.assertEqual(cli._site_claim_notes(root), ["review-required: findings/%s: legal-claim wording (non-compliant)" % doc["slug"]])
-
-    def test_site_build_scan_flags_configured_comment_asks_by_position(self):  # DF2207-07
-        from campaign_tool import cli
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "campaign"
-            shutil.copytree(ROOT / "examples" / "fictional-campaign", root, ignore=shutil.ignore_patterns("public"))
-            path = root / "content" / "site.json"
-            site = json.loads(path.read_text(encoding="utf-8"))
-            site["comment_asks"] = ["Publish the policy before any renewal.", "The department is out of compliance with SB 34."]
-            path.write_text(json.dumps(site), encoding="utf-8")
-            self.assertEqual(cli._site_claim_notes(root), ["review-required: site.json.comment_asks[2]: legal-claim wording (non-compliant)"])
-
-    def test_site_build_scan_flags_stored_meeting_directions_by_raw_text(self):  # DF0022-08
-        from campaign_tool import cli
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "campaign"
-            shutil.copytree(ROOT / "examples" / "fictional-campaign", root, ignore=shutil.ignore_patterns("public"))
-            path = next((root / "content" / "meetings").glob("*.json"))
-            doc = json.loads(path.read_text(encoding="utf-8"))
-            doc["outcome"] = {"result": "approved", "on": "2026-10-14", "source_url": "https://example.invalid/minutes",
-                              "verified_by": "Synthetic Organizer", "verified_at": "2026-10-14",
-                              "direction": "Return with a draft usage policy", "return_by": "2026-11-01",
-                              "direction_source": "https://example.invalid/minutes"}
-            path.write_text(json.dumps(doc), encoding="utf-8")
-            self.assertEqual(cli._site_claim_notes(root), [])  # neutral wording is silent
-            doc["outcome"]["direction"] = "Staff violated SB 34 and must report"
-            path.write_text(json.dumps(doc), encoding="utf-8")
-            self.assertEqual(cli._site_claim_notes(root), [
-                "review-required: meetings/%s.outcome.direction: legal-claim wording (violation-verb)" % doc["id"]])
-
-
-def _fictional_with(field, text):
-    tmp = tempfile.TemporaryDirectory()
-    root = Path(tmp.name) / "campaign"
-    shutil.copytree(ROOT / "examples" / "fictional-campaign", root, ignore=shutil.ignore_patterns("public"))
-    path = next((root / "content" / "findings").glob("*.json"))
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    doc[field] = text
-    path.write_text(json.dumps(doc), encoding="utf-8")
-    return tmp, root
-
-
 class ExplicitExampleTest(unittest.TestCase):
     """'Agency X violated SB 34.' driven through the real report, publish and page commands, the newsletter draft, and the site and
     social scans. DF-4 ruling 1 (operator, 2026-11-02): the older compare.GATED word ban no longer refuses; it and this guard
@@ -258,33 +173,6 @@ class ExplicitExampleTest(unittest.TestCase):
         self.assertIn("review-required: dek 0: legal-claim wording (violation-verb)\n", done.stdout)
         self.assertIn("quote-gated wording", done.stdout)
         self.assertNotIn("violated", done.stdout.lower())
-
-    def test_newsletter_draft_notes_it(self):
-        from campaign_tool.newsletter.draft import legal_claim_notes
-        self.assertEqual(legal_claim_notes([("subject", self.EXAMPLE)]), ["review-required: subject: legal-claim wording (violation-verb)"])
-
-
-class DF2037RetainedTest(unittest.TestCase):
-    """NOT changed by DF-4: DF2037-02 (campaign_tool/review.py LEGAL_TERMS) is a separately owned, merged review blocker that
-    refuses legal-conclusion words in a site finding's title/summary/body_md. Ruling 1 covered compare.GATED only, so this pins
-    the retained behaviour: the site and social scans still never raise and still give the human a review-required note."""
-    EXAMPLE = ExplicitExampleTest.EXAMPLE
-
-    def test_site_scan_notes_unscannable_content_without_raising(self):
-        from campaign_tool import cli
-        tmp, root = _fictional_with("summary", self.EXAMPLE)
-        with tmp:
-            notes = cli._site_claim_notes(root)
-        self.assertEqual(len(notes), 1)
-        self.assertTrue(notes[0].startswith("review-required: "), notes)
-
-    def test_social_scan_notes_unscannable_content_without_raising(self):
-        from campaign_tool import social
-        tmp, root = _fictional_with("title", self.EXAMPLE)
-        with tmp:
-            self.assertEqual(social.review_notes(root),
-                             ["review-required: social: legal-claim wording (posts could not be scanned; read them before use)"])
-
 
 if __name__ == "__main__":
     unittest.main()

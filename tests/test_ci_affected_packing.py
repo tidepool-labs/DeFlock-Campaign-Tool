@@ -117,7 +117,6 @@ class PackingTest(unittest.TestCase):
         _, modules = ci.inventory()
         self.assertIn(gate, modules)
         self.assertEqual(ci.owner(gate, 'full'), 'offline')
-        self.assertNotIn('tools.test_campaign_wheel', modules)  # a script named test_*, outside any tests directory
         listed = []
         for shard in range(5):
             out = io.StringIO()

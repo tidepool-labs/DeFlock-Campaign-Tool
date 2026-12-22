@@ -3,10 +3,8 @@
 Synthetic temporary campaigns only; no network; nothing is sent.
 """
 import json
-import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,26 +13,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 import build_agency_seed  # noqa: E402
-from campaign_tool import discovery, kit  # noqa: E402
-from campaign_tool.content import ContentError  # noqa: E402
-from campaign_tool.site import build_site  # noqa: E402
+from campaign_tool import discovery  # noqa: E402
 
 BERKELEY = "University of California, Berkeley Police Department"
 EAST_BAY = "California State University, East Bay University Police Department"
-EXAMPLE = REPO_ROOT / "examples" / "fictional-campaign"
-
-
-def init(root, county):
-    args = [sys.executable, "-B", "-m", "campaign_tool", "init", "--directory", str(root),
-            "--name", "Synthetic Campaign", "--county", county, "--state", "CA"]
-    result = subprocess.run(args, cwd=REPO_ROOT, capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
-    return root
-
-
-def kit_files(root):
-    base = root / "kit"
-    return {str(p.relative_to(base)): p.read_bytes() for p in sorted(base.rglob("*")) if p.is_file()}
 
 
 def campus(entries):
@@ -111,80 +93,6 @@ class DiscoveryTests(unittest.TestCase):
             self.assertIn(f"Unknown agency kind(s) ['{typo}']", str(caught.exception))
             self.assertIn("'campus_police'", str(caught.exception))
             self.assertIn("'chp'", str(caught.exception))
-
-
-class KitTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="synthetic-campus-kit-")
-        self.addCleanup(temporary.cleanup)
-        self.tmp = Path(temporary.name)
-
-    def test_default_kit_byte_identical_to_seed_without_campuses(self):
-        with mock.patch.object(build_agency_seed, "CAMPUSES", []):
-            main_like = build_agency_seed.build(build_agency_seed.load_overlay())
-        branch = discovery.load_seed("us-ca")
-        stripped = json.loads(json.dumps(branch))
-        for county in stripped["counties"]:
-            county["agencies"] = [a for a in county["agencies"] if a["kind"] != "campus_police"]
-        self.assertEqual(stripped, main_like)  # campus rows are the only seed change
-        outputs = []
-        for name, seed in (("main", main_like), ("branch", None)):
-            root = init(self.tmp / name / "campaign", "Alameda")
-            summary = kit.build_kit(root, seed=seed)
-            outputs.append((summary, kit_files(root)))
-        (main_summary, main_files), (summary, files) = outputs
-        self.assertEqual(summary, main_summary)
-        self.assertEqual(sorted(files), sorted(main_files))
-        self.assertGreater(len(files), 5)
-        self.assertEqual([p for p in files if files[p] != main_files[p]], [])
-        self.assertNotIn(b"campus", b"".join(files.values()).lower())
-
-    def test_cli_include_campus_police_drafts_both_unverified(self):
-        root = init(self.tmp / "campaign", "Alameda")
-        result = subprocess.run([sys.executable, "-B", "-m", "campaign_tool", "kit", "--directory", str(root),
-                                 "--include", "sheriff", "--include", "campus_police"],
-                                cwd=REPO_ROOT, capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        agencies = json.loads((root / "kit" / "agencies.json").read_text(encoding="utf-8"))
-        self.assertEqual([a["name"] for a in agencies], ["Alameda County Sheriff's Office", BERKELEY, EAST_BAY])
-        for entry in agencies[1:]:
-            self.assertIs(entry["verified"], False)
-            self.assertIsNone(entry["records_email"])
-        requests = sorted(p.name for p in (root / "kit" / "requests").glob("*.md"))
-        self.assertEqual(requests, ["ca-alameda-county-sheriff.md", "ca-csu-east-bay-campus-police.md",
-                                    "ca-uc-berkeley-campus-police.md"])
-        refused = subprocess.run([sys.executable, "-B", "-m", "campaign_tool", "kit", "--directory", str(root),
-                                  "--include", "campus"], cwd=REPO_ROOT, capture_output=True, text=True, timeout=60)
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("campus_police", refused.stdout + refused.stderr)
-        self.assertNotIn("Traceback", refused.stderr)
-
-
-class SiteKindTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="synthetic-campus-site-")
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name) / "campaign"
-        shutil.copytree(EXAMPLE, self.root, ignore=shutil.ignore_patterns("public"))
-
-    def write_agency(self, kind):
-        path = self.root / "content" / "agencies.json"
-        agencies = json.loads((EXAMPLE / "content" / "agencies.json").read_text(encoding="utf-8"))
-        agencies.append({"agency_id": "ca-uc-example-campus-police", "slug": "uc-example",
-                         "name": "Example Campus PD (fictional)", "kind": kind, "jurisdiction_name": "UC (Example)"})
-        path.write_text(json.dumps(agencies), encoding="utf-8")
-
-    def test_campus_police_label_and_unknown_kind_refused(self):
-        self.write_agency("campus_police")
-        build_site(self.root)
-        page = (self.root / "public" / "agencies.html").read_text(encoding="utf-8")
-        article = page.split('<article id="uc-example">', 1)[1].split("</article>", 1)[0]
-        self.assertIn('<p class="eyebrow">Campus police</p>', article)
-        for bad in ("campus", "Campus police"):
-            with self.subTest(kind=bad):
-                self.write_agency(bad)
-                with self.assertRaisesRegex(ContentError, r"kind: choose one of .*'campus_police'"):
-                    build_site(self.root)
 
 
 if __name__ == "__main__":

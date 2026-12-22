@@ -15,9 +15,6 @@ RESOURCES = (
     "jurisdictions/us-ca/policy-checklist.json",
     "templates/records-request.md",
     "checklists/contract-checklist.json",
-    "examples/faq.json",
-    "examples/pages/background.json",
-    "examples/pages/help-map.json",
     "playbooks/records-alpr-v1.json",
 )
 

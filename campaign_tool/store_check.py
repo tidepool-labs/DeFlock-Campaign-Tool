@@ -144,8 +144,8 @@ def _lstat(path):
     return os.stat(path, follow_symlinks=False)
 
 
-def _mode_entries(root):
-    """(path, file type, problem) for private dirs/files with a group or other bit; symlinks never followed."""
+def mode_problems(root):
+    """The private dirs and files with a group or other bit; symlinks never followed."""
     private = root / "private"
     names = [".", "objects"] + ["ledger.sqlite" + suffix for suffix in ("", "-journal", "-wal", "-shm")]
     objects = private / "objects"
@@ -161,57 +161,6 @@ def _mode_entries(root):
         kind = stat.S_IFMT(info.st_mode)
         if kind in (stat.S_IFDIR, stat.S_IFREG) and info.st_mode & 0o077:
             shown = "objects/" + name[8:20] if name.startswith("objects/") else name
-            found.append((private / name, kind, {"name": shown, "problem": "loose_mode",
-                                                 "mode": "0o%o" % stat.S_IMODE(info.st_mode)}))
+            found.append({"name": shown, "problem": "loose_mode",
+                          "mode": "0o%o" % stat.S_IMODE(info.st_mode)})
     return found
-
-
-def mode_problems(root):
-    return [problem for _, _, problem in _mode_entries(root)]
-
-
-MODE_FIX_UNSUPPORTED = "Private mode repair needs no-follow descriptor support"
-SUBSTITUTED = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.ENXIO)
-
-
-def _repair_one(path, kind, expected):
-    """True if the admitted inode was tightened; False if the entry was substituted. Other OSErrors propagate."""
-    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
-    try:
-        fd = os.open(path, flags)
-    except OSError as error:
-        if error.errno in SUBSTITUTED:
-            return False
-        raise
-    try:
-        info = os.fstat(fd)
-        if stat.S_IFMT(info.st_mode) != kind or (info.st_dev, info.st_ino) != (expected.st_dev, expected.st_ino):
-            return False
-        os.fchmod(fd, 0o700 if kind == stat.S_IFDIR else 0o600)
-        return True
-    finally:
-        os.close(fd)
-
-
-def fix_modes(root):
-    """Tighten each loose_mode entry to 0700/0600 through one read-only, no-follow descriptor.
-
-    A fresh lstat must show the same kind; the entry is then opened without following links and
-    fchmod'ed only if that descriptor is the same regular file/directory (device and inode) the
-    lstat saw. A replaced entry is skipped, never repaired by pathname. Parent directories are
-    trusted and stationary; no rollback of earlier repairs. Needs O_NOFOLLOW and fchmod and a
-    readable candidate, otherwise it refuses rather than fall back to a pathname chmod.
-    """
-    if (root / "private").is_symlink() or (root / "private" / "objects").is_symlink():
-        raise ValueError("private/objects must not be a symlink")
-    if not getattr(os, "O_NOFOLLOW", 0) or getattr(os, "fchmod", None) is None:
-        raise ValueError(MODE_FIX_UNSUPPORTED)
-    fixed, skipped = [], []
-    for path, kind, problem in _mode_entries(root):
-        try:
-            expected = _lstat(path)
-        except OSError:
-            expected = None
-        same = expected is not None and stat.S_IFMT(expected.st_mode) == kind and _repair_one(path, kind, expected)
-        (fixed if same else skipped).append(problem["name"])
-    return {"fixed": fixed, "skipped": skipped}

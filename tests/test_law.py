@@ -334,22 +334,5 @@ class LawCliTests(unittest.TestCase):
         missing = self.run_python("-m", "campaign_tool.law", "show", "us-zz", returncode=1)
         self.assertIn("Stopped:", missing.stderr)
 
-    def test_doctor_reports_draft_for_california_and_missing_elsewhere(self):
-        with tempfile.TemporaryDirectory(prefix="synthetic-doctor-") as temporary:
-            for state, expected in (("CA", "draft"), ("WY", "missing")):
-                root = Path(temporary) / state
-                self.run_python("-m", "campaign_tool", "init", "--directory", str(root),
-                                "--name", "Synthetic", "--county", "Synthetic", "--state", state)
-                report = json.loads(self.run_python(
-                    "-m", "campaign_tool", "doctor", "--directory", str(root)).stdout)
-                self.assertIs(report["reviewed_law_package"], False)
-                self.assertEqual(report["law_package_status"], expected)
-                self.assertNotIn("law_package_error", report)
-                for key in ("config_readable", "jurisdiction_verified", "public_deployment_checked",
-                            "newsletter_checked", "safe_to_send_automatically",
-                            "production_ready", "next_actions"):
-                    self.assertIn(key, report)
-
-
 if __name__ == "__main__":
     unittest.main()

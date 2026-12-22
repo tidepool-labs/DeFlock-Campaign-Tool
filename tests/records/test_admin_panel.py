@@ -151,7 +151,7 @@ class ReadTests(Base):
         html = ap.render_dashboard(self.load())
         self.assertEqual({"mail", "documents", "stages", "findings", "deadlines", "drafts"} - parse(html).ids, set())
         for needle in ("msg-1", "EXTRACT_ERROR", "AWAITING_OCR", "Camera logs are not enclosed.", "caltrans",
-                       "GATE_REVIEW_REQUIRED", "Campaign deadlines not configured", "2026-11-30", RUN,
+                       "GATE_REVIEW_REQUIRED", "2026-11-30", RUN,
                        "reply-extension draft"):
             self.assertIn(needle, html)
         # one message, one attachment, three originals: counts are not conflated
@@ -255,33 +255,9 @@ class ReadTests(Base):
 
     def test_deadlines_use_existing_semantics(self):
         self.full()
-        due = {"as_of": AS_OF, "law_package_status": "missing", "past_due": 1, "note": "KITNOTE no law package.",
-               "open": [{"agency_id": "a2", "request": "r2", "due": "2026-12-01", "days": 26, "state": "upcoming"},
-                        {"agency_id": "a1", "request": "r1", "due": "2026-11-01", "days": -4, "state": "past_due"},
-                        {"agency_id": "a3", "request": "r3", "due": None, "days": None, "state": "no_law_package"}],
-               "stated_passed": [{"agency_id": "a4", "request": "r4", "stated": "2026-10-01", "days": 35,
-                                  "state": "stated_date_passed"}]}
-        with mock.patch("campaign_tool.kit_track.due", return_value=due) as fake:
-            model = self.load(kit_root=self.project)
-        self.assertEqual(fake.call_args.kwargs["as_of"], AS_OF)
-        html = ap.render_dashboard(model)
-        self.assertIn("KITNOTE no law package.", html)
-        self.assertLess(html.index(">a1<"), html.index(">a2<"))  # overdue first, undated last
-        self.assertGreater(html.index(">a3<"), html.index(">a2<"))
-        self.assertIn("a4", html)
-        # a stated production date that has passed shows its date and a negative (overdue) day count, ahead of upcoming rows
-        self.assertIn("2026-10-01", html)
-        self.assertIn('<span class="overdue">-35</span>', html)
-        self.assertNotIn(">35<", html)
-        self.assertLess(html.index(">a4<"), html.index(">a2<"))
-        self.assertNotIn("Campaign deadlines not configured", html)
-        self.assertNotIn("legal clock is paused", html)
+        html = ap.render_dashboard(self.load())
         # dates stated in received mail: passed first, never a legal deadline
         self.assertLess(html.index("Earlier date."), html.index("We will reply by November 30."))
-        with mock.patch("campaign_tool.kit_track.due", side_effect=ValueError("secret path /x")):
-            html = ap.render_dashboard(self.load(kit_root=self.project))
-        self.assertIn("kit_unreadable", html)
-        self.assertNotIn("/x", html)
 
     def test_untrusted_plaintext_and_accessibility(self):
         self.full()

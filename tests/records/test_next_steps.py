@@ -331,6 +331,7 @@ class PostLengthTests(unittest.TestCase):
         link = "https://example.org/" + "x" * 100
         self.assertEqual([ns.post_length("a " + link, name) for name in ("x", "mastodon", "bluesky")], [25, 25, 122])
         self.assertEqual([ns.post_length("\u6f22", name) for name in ("x", "mastodon", "bluesky")], [2, 1, 1])
+        self.assertEqual(ns.post_length("\u2014\u2019\u2032", "x"), 3)  # dash, curly quote and prime weigh one
 
 
 if __name__ == "__main__":

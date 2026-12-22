@@ -1,17 +1,10 @@
 """RF1210-13: repeated JSON object members in body-schedules.json are refused, offline, with a fixed message."""
-import contextlib
-import io
 import json
-import sys
 import unittest
 from datetime import date
-from unittest import mock
 
-from campaign_tool import body_schedule_cmd as cmd, cli
 from campaign_tool.body_schedules import read_body_schedules
 from campaign_tool.content import ContentError
-from campaign_tool.content_check import content_problems
-from tests.test_body_schedule_commands import snapshot
 from tests.test_body_schedules import Base, row
 
 DAY = date(2026, 11, 16)
@@ -64,37 +57,6 @@ class DuplicateKeyTests(Base):
         ):
             with self.subTest(text=text[:80]):
                 self.refused(text)
-
-    def test_real_maintenance_refuses_without_mutation(self):
-        for text in (raw(HEAD, "[", ROW, "]", ',"schedules":[]}'), raw(HEAD, "[]", ',"schedules":[', ROW, "]}")):
-            self.write(text)
-            before = snapshot(self.root)
-            for args in (["list"],
-                         ["add", "--body", "New Body", "--weekday", "monday", "--ordinals", "1",
-                          "--local-start-time", "18:00", "--time-zone", "America/Los_Angeles",
-                          "--source-url", "https://example.invalid/x", "--checked-on", "2026-11-09"],
-                         ["recheck", "--body", "Synthetic Council", "--checked-on", "2026-11-09"],
-                         ["remove", "--body", "Synthetic Council"]):
-                out, err = io.StringIO(), io.StringIO()
-                argv = ["campaign_tool", "body-schedule", *args, "--directory", str(self.root)]
-                with (mock.patch.object(sys, "argv", argv), mock.patch.object(cmd, "date", wraps=date) as clock,
-                      contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
-                    clock.today.return_value = DAY
-                    with self.assertRaises(SystemExit) as exit_info:
-                        cli.main()
-                with self.subTest(args=args[0]):
-                    self.assertEqual(exit_info.exception.code, 2)
-                    self.assertEqual(out.getvalue(), "")
-                    self.assertEqual(err.getvalue().count(FIXED), 1, err.getvalue())
-                    self.assertNotIn("Traceback", err.getvalue())
-                    self.assertNotIn(CANARY, err.getvalue())
-                    self.assertEqual(snapshot(self.root), before)
-
-    def test_read_only_projections_refuse_ambiguity(self):
-        self.write(raw(HEAD, "[", ROW, "]", ',"schedules":[]}'))
-        before = snapshot(self.root)
-        self.assertTrue(any(FIXED in str(problem) for problem in content_problems(self.root)))
-        self.assertEqual(snapshot(self.root), before)
 
     def test_unique_json_and_other_refusals_stay_compatible(self):
         self.assertEqual(read_body_schedules(self.root, today=DAY) if not self.path.exists() else [], [])

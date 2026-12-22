@@ -5,7 +5,6 @@ import unittest
 from pathlib import Path
 
 from campaign_tool import discovery, law
-from campaign_tool.cli import check_public_tree
 from tools.sync_campaign_resources import RESOURCES, sync
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,14 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 class CampaignResourceTests(unittest.TestCase):
     def test_bundled_inputs_match_canonical_bytes(self):
         self.assertEqual(sync(ROOT), [])
-        self.assertEqual(len(RESOURCES), 12)
+        self.assertEqual(len(RESOURCES), 9)
 
     def test_packaging_declares_exact_resource_paths(self):
         config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         declared = config["tool"]["setuptools"]["package-data"]["campaign_tool"]
         resources = [name for name in declared if name.startswith("_resources/")]
         self.assertCountEqual(resources, ["_resources/" + name for name in RESOURCES])
-        self.assertEqual(len(resources), 12)
+        self.assertEqual(len(resources), 9)
 
     def make_synthetic_bundle(self, root):
         for name in RESOURCES:
@@ -74,15 +73,6 @@ class CampaignResourceTests(unittest.TestCase):
         self.assertEqual(package["reviewed_by"], [])
         seed = discovery.load_seed("us-ca")
         self.assertEqual(len(seed["counties"]), 58)
-
-    def test_scanner_does_not_need_repository_tools_on_import_path(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / "index.html").write_text("<p>Synthetic public page.</p>", encoding="utf-8")
-            self.assertEqual(check_public_tree(root), [])
-            (root / "private").mkdir()
-            (root / "private" / "example.txt").write_text("Synthetic private fixture.", encoding="utf-8")
-            self.assertTrue(check_public_tree(root))
 
     def test_hardlinked_target_blocks_all_writes(self):
         with tempfile.TemporaryDirectory() as folder:
