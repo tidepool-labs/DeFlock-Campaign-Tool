@@ -12,6 +12,8 @@ import zipfile
 from email.message import EmailMessage
 from contextlib import closing
 
+from campaign_tool.records.ledger import store
+
 REPO = Path(__file__).resolve().parents[2]
 INTAKE_SCRIPT = REPO / 'campaign_tool/records/intake/folder.py'
 QUARANTINE_SCRIPT = INTAKE_SCRIPT.with_name('scope_quarantine.py')
@@ -289,6 +291,69 @@ class ScopeQuarantineTests(unittest.TestCase):
         self.assertIn('exact absolute source paths required', proc.stderr)
         self.assert_retained(raw, before)
         self.assertEqual(self.rows('SELECT path,sha FROM scope_exclusions'), [(str(self.root / 'missing.txt'), '')])
+
+    MESSAGE = 'acct/INBOX/7/ab12/message.eml'
+    ATTACHMENT = 'acct/INBOX/7/ab12/cd34-lease.pdf'
+
+    def saved_mail(self):
+        """One local file in the intake, one saved message in the ledger beside it."""
+        path = self.add('personal.txt', b'synthetic personal note')
+        self.intake()
+        raw = json.dumps({'complete': True, 'original_eml': {'path': self.MESSAGE},
+                          'attachments': [{'part': '2', 'path': self.ATTACHMENT}],
+                          'native_items': [{'manifest_path': 'n/native-1', 'streams': [{'path': 'n/stream-1'}]}]}).encode()
+        receipt = self.out / 'verification-receipts' / sha(raw)
+        receipt.parent.mkdir()
+        receipt.write_bytes(raw)
+        store.initialize(self.base / 'ledger.sqlite')
+        with closing(sqlite3.connect(self.base / 'ledger.sqlite')) as db, db:
+            db.execute('INSERT INTO originals(sha256,bytes,role,scope,preservation_status,provenance_json) '
+                       "VALUES(?,1,'mail','in_scope','preserved','{}')", (sha(b'mail'),))
+            db.execute("INSERT INTO occurrences VALUES('m1',?,'mail','{}',NULL,NULL,'verified_mail_export',?)",
+                       (sha(b'mail'), json.dumps({'receipt_sha256': receipt.name})))
+        return path, receipt
+
+    def tree(self):
+        return {str(p.relative_to(self.base)): p.read_bytes() for p in self.base.rglob('*') if p.is_file()}
+
+    def refused(self, *paths):
+        before = self.tree()
+        proc = subprocess.run([sys.executable, '-B', str(QUARANTINE_SCRIPT), '--output', str(self.out), *map(str, paths)],
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual((proc.returncode, proc.stdout), (2, ''), proc.stderr)
+        self.assertEqual(self.tree(), before)
+        for path in paths:
+            self.assertNotIn(str(path), proc.stderr)
+        return proc.stderr
+
+    def test_saved_message_attachment_and_native_files_refuse_and_change_nothing(self):
+        path, _ = self.saved_mail()
+        for held in (self.MESSAGE, self.ATTACHMENT, 'n/native-1', 'n/stream-1'):
+            for named in (Path('/mail-export') / held, Path('/elsewhere/copy') / held, Path(held)):
+                with self.subTest(named=str(named)):
+                    self.assertIn('path_held_by_ledger: 1 of 2 named paths belong to saved mail (argument 2)',
+                                  self.refused(path, named))
+
+    def test_other_paths_still_quarantine_beside_a_ledger(self):
+        path, _ = self.saved_mail()
+        # Same file name in another folder, and a folder name that only ends in the same letters.
+        for near in ('/mail-export/acct/INBOX/7/other/message.eml', '/mail-export/xacct/INBOX/7/ab12/message.eml'):
+            self.assertEqual(self.quarantine(near)['unmatched_paths'], 1)
+        self.assertEqual(self.quarantine(path)['quarantined_hashes'], 1)
+        self.assert_quarantined(b'synthetic personal note')
+
+    def test_unreadable_or_busy_ledger_refuses(self):
+        path, receipt = self.saved_mail()
+        with closing(sqlite3.connect(self.base / 'ledger.sqlite')) as writer:
+            writer.execute("UPDATE occurrences SET source_ref='{\"changed\": 1}'")
+            writer.commit()
+            self.assertIn('ledger_busy', self.refused(path))
+        receipt.write_bytes(b'{')
+        self.assertIn('ledger_mail_unreadable', self.refused(path))
+        receipt.unlink()
+        self.assertIn('ledger_mail_unreadable', self.refused(path))
+        (self.base / 'ledger.sqlite').write_bytes(b'not a database, but long enough to be read as one')
+        self.assertIn('ledger_mail_unreadable', self.refused(path))
 
 
 if __name__ == '__main__':

@@ -1,10 +1,57 @@
 #!/usr/bin/env python3
-"""Quarantine only derived/private copies by exact source path. Never read originals."""
-import argparse, collections, fcntl, json, os, pathlib, shutil, sqlite3, sys
+"""Quarantine only derived/private copies by exact source path. Never read originals.
+
+Mail the ledger has already saved cannot be taken out yet. Naming its message or
+an attachment refuses with exit 2 and changes nothing."""
+import argparse, collections, contextlib, fcntl, json, os, pathlib, shutil, sqlite3, sys
 if __package__:
     from . import folder as intake
 else:
     import folder as intake
+
+class Refused(ValueError):
+    """Nothing was written; the message holds codes and positions, never a path."""
+
+
+def receipt_paths(value):
+    """Every file a mail receipt declares: message, attachments, native items and streams."""
+    if isinstance(value,dict):
+        for key,item in value.items():
+            if key in ("path","manifest_path") and isinstance(item,str): yield item
+            else: yield from receipt_paths(item)
+    elif isinstance(value,list):
+        for item in value: yield from receipt_paths(item)
+
+
+def refuse_saved_mail(out, paths):
+    """Refuse named paths of mail that the ledger beside this intake already holds.
+
+    Receipts keep paths relative to the export root, so a named path is compared by
+    its trailing components: too wide a match can only refuse. A ledger or receipt
+    that cannot be read refuses too, because then the answer is unknown. Like
+    ``run_stages.snapshot_ro`` this creates no file beside the ledger: it reads a
+    settled one as immutable and refuses while a writer is active.
+    """
+    ledger=out.parent/"ledger.sqlite"
+    if not ledger.exists(): return
+    def state():
+        files=[pathlib.Path(str(ledger)+end) for end in ("","-wal","-journal")]
+        return [(f.stat().st_ino,f.stat().st_size,f.stat().st_mtime_ns) if f.exists() else None for f in files]
+    held=set(); before=state(); busy=before[2] or before[1] and before[1][1]
+    try:
+        with contextlib.closing(sqlite3.connect(ledger.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+            for (evidence,) in () if busy else db.execute("SELECT evidence FROM occurrences WHERE kind='mail'"):
+                receipt=out/"verification-receipts"/json.loads(evidence)["receipt_sha256"]
+                held.update(pathlib.PurePath(item).parts for item in receipt_paths(json.loads(receipt.read_bytes())))
+    except (OSError,ValueError,KeyError,TypeError,RecursionError,sqlite3.Error) as error:
+        raise Refused("ledger_mail_unreadable (%s); nothing changed"%type(error).__name__) from None
+    if busy or state()!=before: raise Refused("ledger_busy: a records run is writing; nothing changed. Run again when it has ended")
+    named=[pathlib.PurePath(path).parts for path in paths]
+    found=[n for n,parts in enumerate(named,1) if any(parts[i:] in held for i in range(len(parts)))]
+    if found:
+        raise Refused("path_held_by_ledger: %d of %d named paths belong to saved mail (argument %s); nothing changed. Run again without them to quarantine the rest"
+                      %(len(found),len(paths),", ".join(map(str,found))))
+
 
 def quarantine_hashes(named, edges, outside_uses=()):
     """Select downward scope without taking bytes still used by another parent.
@@ -46,6 +93,7 @@ def quarantine(out, paths, config=None):
     os.umask(0o077); out=pathlib.Path(out).absolute()
     with (out/"writer.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        refuse_saved_mail(out,paths)
         db=sqlite3.connect(out/"intake.sqlite"); db.row_factory=sqlite3.Row; db.executescript(intake.SCHEMA)
         named=set(); matches={}; stamp=intake.now()
         for path in paths:
@@ -112,4 +160,5 @@ if __name__=="__main__":
         config=intake.load_config(a.config,output=a.output)
         intake.validate_config(config,"report")
     except (OSError,ValueError,TypeError) as error: p.error(str(error))
-    quarantine(config["output"],a.paths,config)
+    try: quarantine(config["output"],a.paths,config)
+    except Refused as refusal: p.exit(2,"refused: %s\n"%refusal)

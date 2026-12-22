@@ -91,6 +91,9 @@ Repair and scope-quarantine remain explicit administrative commands on private
 outputs, not automatic intake stages. They can change derived material and must
 not be run against the live corpus merely to test installation. Use a private
 copy and keep receipts. Scope quarantine moves derived copies, not originals.
+Agency mail that the ledger has already saved cannot be taken out yet: naming its
+message or an attachment refuses with exit 2 (`path_held_by_ledger`, with the
+argument position, never the path) and changes nothing.
 
 ## Tests and baseline truth
 
