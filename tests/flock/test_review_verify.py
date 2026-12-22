@@ -190,7 +190,7 @@ class FlockReviewVerifyTest(unittest.TestCase):
         state = (p["out"] / "REVIEW-STATE.json").read_bytes()
         self.assertEqual(tool("mark", config, "f4", "--provider", "xai", "--model", "m")[0], 3)
         self.assertEqual((p["out"] / "REVIEW-STATE.json").read_bytes(), state)
-        spec, ids = self.plan(p), self.plan(p)["priority_ids"] + self.plan(p)["sample_ids"]
+        ids = self.plan(p)["priority_ids"] + self.plan(p)["sample_ids"]
         args = (plan, p["CO"] / "FINDINGS.csv", p["CO"] / "VERIFY.csv", "--not-posted", "99999999", "--md", md)
         for ids_in, result, expected in ((ids[:-1], "agree", "missing=1"), (ids + ["R999"], "agree", "extra=1"), (ids, "maybe", "row 2: result")):
             self.write_verify(p, ids_in, result)

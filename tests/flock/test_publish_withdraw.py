@@ -1,6 +1,6 @@
 """DF1537-11: `withdraw` / `correct` move an approved PUBLISH.json entry to withdrawn / superseded with a dated change-log row;
 `--check --run` (and so `stage`) refuses an approved text that was withdrawn or superseded in any run of the same agency."""
-import csv, importlib.util, io, json, os, shutil, contextlib, unittest
+import importlib.util, io, json, os, shutil, contextlib, unittest
 from unittest import mock
 from tests.flock import test_publish as base
 
