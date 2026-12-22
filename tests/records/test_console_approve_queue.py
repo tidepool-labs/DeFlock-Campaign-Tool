@@ -1,16 +1,25 @@
 """The approval tab is not a second signing or delivery workflow."""
+from contextlib import contextmanager
 from datetime import date
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, console_journal
+from campaign_tool.records import approval_queue as aq, ask_ledger, console_journal, console_snapshot
 from tests.records.test_admin_panel import ServerCase
 
 
 class ApproveQueue(ServerCase):
-    on_project = ("test_single", "test_approved", "test_oversight")
-
     def get(self, route):
         return self.http.send('GET', route, headers={'Content-Length': None, 'Content-Type': None})
+
+    @contextmanager
+    def letters(self, rows):
+        """The console's reader gives the pages these letters, each with its reading."""
+        with mock.patch.object(aq, 'load_queue', return_value=rows):
+            asks = ask_ledger.model(self.project)
+        answers = {'queue_rows': rows, 'ask_history': asks, 'queue_payload': b'Exact text',
+                   'queue_history': aq.history(self.project, self.draft_row['id'])}
+        with mock.patch.multiple(console_snapshot.SnapshotSource, **{k: mock.Mock(return_value=v) for k, v in answers.items()}):
+            yield
 
     def test_single_item_escapes_reply_and_skip_does_not_write(self):
         base = self.draft_row
@@ -18,16 +27,13 @@ class ApproveQueue(ServerCase):
         reply = base | {'kind': 'reply-extension', 'request_id': 'R-1', 'body': 'Fresh reply'}
         link = base | {'id': 'c' * 64, 'kind': 'message_link', 'body': 'Never show the match'}
         withheld = base | {'id': 'b' * 64, 'approval_unverified': 'untrusted'}
-        project = self.project
         timeline = {'timeline': {'doc': {'requests': [{'agency_key': old['agency_id'], 'request_id': 'R-2',
                       'overdue_marks': [{'kind': 'statutory_date_passed', 'date': '2020-01-01'}]}]}},
                     'received': {'doc': {'items': [{'item_id': reply['item_id'], 'agency_id': reply['agency_id'],
                        'request_id': 'R-1', 'text': 'Hello <office>\nSecond line\nThird line'}]}}}
-        before = aq.load_queue(project)
+        before = self.server.kept()
         with (mock.patch('campaign_tool.records.console_page_approve.console_board.load', return_value=timeline),
-              mock.patch.object(aq, 'load_queue', return_value=[reply, withheld, link, old]),
-              mock.patch.object(aq, 'history', return_value=aq.history(project, base['id'])),
-              mock.patch('campaign_tool.records.console_snapshot.LiveSource.queue_payload', return_value=b'Exact signing text')):
+              self.letters([reply, withheld, link, old])):
             status, _, page = self.get('/approve')
             self.assertEqual(status, 200)
             self.assertIn('1 of 2', page)
@@ -37,7 +43,7 @@ class ApproveQueue(ServerCase):
             self.assertNotIn('Never show the match', page)
             self.assertNotIn('They wrote', page)
             self.assertIn('action="/approvals/edit"', page)
-            self.assertIn('formaction="/approvals/approve">Approve</button>', page)
+            self.assertIn('formaction="/approvals/approve">Approve with pasted signature</button>', page)
             self.assertNotIn('action="/send"', page)
             skip = '/approve?id=' + reply['id']
             self.assertIn(f'href="{skip}">Skip</a>', page)
@@ -49,7 +55,7 @@ class ApproveQueue(ServerCase):
             self.assertIn('Read all', page)
             self.assertNotIn('Old overdue follow-up', page)
             self.assertEqual(self.get('/approve?id=' + link['id'])[0], 404)
-        self.assertEqual(aq.load_queue(project), before)
+        self.assertEqual(self.server.kept(), before)
 
     def test_approve_copy_speaks_plain_words(self):
         # Contract (AGE-3184, G 12-12): the Approve page's own sentences (guide, send-it-yourself box, hold note,
@@ -138,7 +144,7 @@ class ApproveQueue(ServerCase):
         context = {'mail_offices': {}, 'ready_mail': set(),
                    'held_mail': {held['id']: 'Some files still need to be checked.',
                                  first['id']: '1 message from this office still to check.'}}
-        with (mock.patch.object(aq, 'load_queue', return_value=[held, first, second]),
+        with (mock.patch.object(console_snapshot.SnapshotSource, 'queue_rows', return_value=[held, first, second]),
               mock.patch.object(ask_ledger, 'mail_context', return_value=context)):
             page = self.get('/approve')[2]
             done = self.get('/approve?done=' + first['id'])[2]
@@ -157,9 +163,9 @@ class ApproveQueue(ServerCase):
         self.assertIn('Open the letter you just approved', done)
         # A letter to approve: the page stays on it.
         context['ready_mail'] = {held['id']}
-        with (mock.patch.object(aq, 'load_queue', return_value=[held, first, second]),
+        with (mock.patch.object(console_snapshot.SnapshotSource, 'queue_rows', return_value=[held, first, second]),
               mock.patch.object(ask_ledger, 'mail_context', return_value=context),
-              mock.patch('campaign_tool.records.console_snapshot.LiveSource.queue_payload', return_value=b'Text')):
+              mock.patch.object(console_snapshot.SnapshotSource, 'queue_payload', return_value=b'Text')):
             self.assertNotIn('approved-waiting', self.get('/approve')[2])
         self.assertEqual(cpa.saved_note([held]), '')
         # The letter's own status line.
@@ -364,10 +370,7 @@ class ApproveQueue(ServerCase):
 
     def check_oversight_letters(self, rows, ready, refused):
         import re
-        base = self.draft_row
-        with (mock.patch.object(aq, 'load_queue', return_value=rows),
-              mock.patch.object(aq, 'history', return_value=aq.history(self.project, base['id'])),
-              mock.patch('campaign_tool.records.console_snapshot.LiveSource.queue_payload', return_value=b'Exact text')):
+        with self.letters(rows):
             status, _, page = self.get('/oversight')
             self.assertEqual(status, 200)
             self.assertEqual(re.findall(r'href="/approve\?id=([0-9a-f]{64})"', page), [ready['id']])

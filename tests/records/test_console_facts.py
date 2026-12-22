@@ -8,7 +8,7 @@ from unittest import mock
 from campaign_tool.records import console_page_facts as page
 from campaign_tool.records.outcomes import factsheets as fs
 from campaign_tool.records.outcomes.reading import esc
-from tests.records.export_console import console_for
+from tests.records.export_console import serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_runs import fetch
 from tests.records.test_console_snapshot import RUN, Panel
@@ -47,8 +47,6 @@ def main_html(html):
 
 
 class Facts(Panel):
-    on_project = "test_facts_live"  # compares the project with its export
-
     def put(self, data, project=None):
         path = (project or self.live) / "run-outputs" / RUN / "agency-factsheets.json"
         path.unlink(missing_ok=True)
@@ -56,7 +54,7 @@ class Facts(Panel):
 
     def live_get(self, path, status=200):
         if not hasattr(self, "live_server"):
-            self.live_server = console_for(self)(str(self.live), RUN, actor="operator", system=False)
+            self.live_server = serve_export(str(self.live), RUN, actor="operator", system=False)
             thread = threading.Thread(target=self.live_server.serve_forever, daemon=True)
             thread.start()
             self.addCleanup(lambda server=self.live_server: (server.shutdown(), server.server_close(), thread.join()))
@@ -218,9 +216,7 @@ class Facts(Panel):
         elsewhere = self.tmp / "elsewhere.json"
         elsewhere.write_text(json.dumps(doc()))
         path.symlink_to(elsewhere)
-        self.on_project = "test"  # an export with a link in it is refused, so only the project can show this
-        del self.live_server
-        html = self.live_get("/facts")
+        _, html = page.render(page.load_facts(self.live, RUN))  # an export with a link in it is refused
         self.assertIn("unavailable: unsafe_or_unreadable", html)
         self.assertNotIn(str(elsewhere), html)
         self.put(doc())
@@ -228,20 +224,18 @@ class Facts(Panel):
             self.assertEqual(page.load_facts(self.live, RUN)["code"], "oversize")
         self.assertEqual(page.load_facts(self.live, RUN)["state"], "ok")
 
-    # Owner: export parity. Fails if the pinned export and the live panel render different feature content, or the export
-    # reads the live file after install instead of its pinned copy.
+    # Owner: the pinned copy. Fails if the export reads the project's file after install instead of its own.
     def test_facts_live_and_export_render_same_pinned_content(self):
         self.put(doc())
         self.make_export()
         self.up()
-        for route in ("/facts", "/facts?agency=" + AGENCIES[0], "/facts?agency=" + AGENCIES[2]):
-            self.assertEqual(main_html(self.get(route)), main_html(self.live_get(route)), route)
-        self.assertEqual(main_html(self.get("/facts?agency=nobody", 404)), main_html(self.live_get("/facts?agency=nobody", 404)))
+        routes = ("/facts", "/facts?agency=" + AGENCIES[0], "/facts?agency=" + AGENCIES[2])
+        pinned = [main_html(self.get(route)) for route in routes]
+        self.get("/facts?agency=nobody", 404)
         self.get("/facts?extra=1", 400)
         self.assertIn('<a href="/facts" aria-current="page">Agency fact sheets</a>', self.get("/facts"))
-        pinned = main_html(self.get("/facts"))
         self.put(doc(agencies=[sheet("changed-later")]))
-        self.assertEqual(main_html(self.get("/facts")), pinned)
+        self.assertEqual([main_html(self.get(route)) for route in routes], pinned)
         self.assertIn("changed-later", self.live_get("/facts"))
 
 

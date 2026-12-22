@@ -22,6 +22,7 @@ from campaign_tool.records.outcomes import received_items
 from tests.records import test_console_board as board, test_console_comparison as comparison, test_console_facts as facts
 from tests.records import test_outcome_factsheets as _fs
 from tests.records.test_console_board import put
+from tests.records.test_console_calendar import with_settings
 from tests.records.test_console_copy import visible_text
 from tests.records.test_console_journal import Journal, holding_line
 from tests.records.test_console_model import SEND_ROW
@@ -341,17 +342,18 @@ class TrueStatuses(CopyReads):
         self.assertIn("A reply arrived. Record it first.", visible_text(self.get("/")))
 
     def test_home_does_not_call_a_week_without_the_reminders_complete(self):
-        """The project knows of a reminder due in the week, the copy cannot. Home says so once, at the count."""
+        """With the settings a reminder is due in the week; the copy cannot know. Home says so once, at the count."""
         self.make_export()
         now = datetime(2026, 11, 5, 12, tzinfo=timezone.utc)
         copy = console_snapshot.SnapshotSource(console_snapshot.Pinner(str(self.root)).pin())
-        project, copied = (console_home.load(root, RUN, str(self.report), now, source=source)
-                           for root, source in ((self.live, None), (copy.pin.path, copy)))
-        due = [[e["kind"] for e in m["calendar"]["rows"]].count("followup_draft_due") for m in (project, copied)]
+        copied = console_home.load(copy.pin.path, RUN, str(self.report), now, source=copy)
+        with with_settings(self.live):
+            known = console_home.load(copy.pin.path, RUN, str(self.report), now, source=copy)
+        due = [[e["kind"] for e in m["calendar"]["rows"]].count("followup_draft_due") for m in (known, copied)]
         self.assertGreater(due[0], 0)
         self.assertEqual(due[1], 0)
         words = "We do not know the reminder plans here, so "
-        self.assertNotIn(words, visible_text(console_home.render_home(project, "")))
+        self.assertNotIn(words, visible_text(console_home.render_home(known, "")))
         for rows in (copied["calendar"]["rows"], []):
             copied["calendar"]["rows"] = rows
             page = visible_text(console_home.render_home(copied, ""))

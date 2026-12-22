@@ -638,7 +638,7 @@ class Timeline(unittest.TestCase):
         self.assertEqual(sorted(link), ["actor", "agency_id", "at", "line_sha256", "request_id"])
         self.assertEqual(link["actor"], "t")
         pin = console_snapshot.Pin(str(dest), tm.RUN, aq._project_id(base.live), "export", "2026-11-14T10:00:00Z")
-        self.assertEqual(console_snapshot.SnapshotSource(pin).message_links(), console_snapshot.LiveSource(base.live).message_links())
+        self.assertEqual(console_snapshot.SnapshotSource(pin).message_links(), unmatched.link_fingerprints(base.live))
         queue_path = dest / "console-model" / "queue.json"
         doc = json.loads(queue_path.read_text())
         # An older export with links but without decision metadata must still expose the fingerprint.

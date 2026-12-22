@@ -1,15 +1,13 @@
 """GET /drafts: the read-only draft history over the existing queue reader (synthetic rows only)."""
 import re
-import threading
 import unittest
 from html import unescape
 from unittest import mock
 from urllib.parse import urlencode
 
-from campaign_tool.records import admin_panel as ap, approval_queue as aq, console_page_drafts as drafts
+from campaign_tool.records import approval_queue as aq, console_page_drafts as drafts
 from campaign_tool.records import ask_gate, ask_ledger, console_oversight, console_page_approve
 from campaign_tool.records.console_home import PLAIN_KINDS
-from tests.records.test_admin_panel import AS_OF, Http
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import Panel, RUN3, RUN4
@@ -554,7 +552,7 @@ class DraftHistory(unittest.TestCase):
 
 
 class DraftHistoryServed(Panel):
-    """The same queue through a real pinned export and through the live reader."""
+    """The queue through a real pinned export."""
 
     def setUp(self):
         super().setUp()
@@ -564,26 +562,15 @@ class DraftHistoryServed(Panel):
         rejected = next(r for r in aq.load_queue(self.live) if r["kind"] == "appeal-denial")
         aq.reject(self.live, rejected["id"], "operator-1", "no")
 
-    def live_get(self, path):
-        server = ap.build_server(self.live, RUN, actor="operator-1", as_of=AS_OF, system=False)
-        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
-        thread.start()
-        self.addCleanup(lambda: (server.shutdown(), thread.join(5), server.server_close()))
-        return Http(server.server_address[1]).send("GET", path, headers={"Content-Length": None, "Content-Type": None})
-
     def test_drafts_export_and_live_match_and_unavailable_is_not_empty(self):
-        # Contract: export mode and live mode show the same rows from the same queue (no hosted live fallback);
-        # a missing export queue is unavailable, not an empty list.
+        # Contract: the export shows the rows of the queue it was made from, under each filter; a missing export queue
+        # is unavailable, not an empty list.
         self.make_export()
         self.up()
-        for query in ("", "?state=pending", "?kind=fee-reply", "?agency=caltrans&state=approved"):
-            status, _, live = self.live_get("/drafts" + query)
-            self.assertEqual(status, 200)
-            exported = self.get("/drafts" + query)
-            # the export's footer line (run and export names) may sit inside the section's last Technical details fold
-            cut = lambda page: re.sub(r'<footer class="muted">.*?</footer>', "",
-                                      re.search(r'<section id="drafts">.*?</section>', page, re.S)[0], flags=re.S)
-            self.assertEqual(cut(exported), cut(live), query)
+        for query, want in (("", {}), ("?state=pending", {"status": "pending"}), ("?kind=fee-reply", {"kind": "fee-reply"}),
+                            ("?agency=caltrans&state=approved", {"agency_id": "caltrans", "status": "approved"})):
+            self.assertEqual({(r[0], r[6]) for r in table(self.get("/drafts" + query))},
+                             {(r["status"], "/review?id=" + r["id"]) for r in aq.load_queue(self.live) if want.items() <= r.items()}, query)
         rows = table(self.get("/drafts"))
         self.assertEqual(sorted(r[0] for r in rows), sorted(r["status"] for r in aq.load_queue(self.live)))
         self.assertEqual({r[0] for r in rows}, {"pending", "approved", "rejected"})

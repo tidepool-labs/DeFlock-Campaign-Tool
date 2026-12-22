@@ -14,8 +14,8 @@ from unittest import mock
 
 from campaign_tool.records import admin_panel as ap, console_layout
 from campaign_tool.records import console_documents as cd, console_export, console_ocr, finding_review
-from campaign_tool.records import console_cited_pages, console_snapshot
-from tests.records.export_console import console_for, serve_export
+from campaign_tool.records import console_cited_pages
+from tests.records.export_console import serve_export
 
 RUN = "run_1"
 NOW = datetime(2026, 11, 5, tzinfo=timezone.utc)
@@ -514,10 +514,8 @@ class ScreenC(unittest.TestCase):
         self.assertIn("alpha-pd", target.read_text())
         self.assertEqual(cd.main(["--project", str(self.project), "--run-id", RUN, "--html", str(target)]), 2)  # no overwrite
 
-    on_project = ("test_document_detail_pin", "test_cited_page_viewer")  # they compare the project with its export
-
     def panel(self, *args, **kwargs):
-        server = (console_for(self) if args else ap.build_server)(*args, actor="op", system=False, **kwargs)
+        server = (serve_export if args else ap.build_server)(*args, actor="op", system=False, **kwargs)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
@@ -630,8 +628,7 @@ class ScreenC(unittest.TestCase):
         (root / "current").symlink_to(Path("exports") / name)
         analysis = self.project / "analysis"
         analysis.mkdir()
-        live = self.panel(self.project, RUN)
-        # Analysis cannot overlap the live project; enable it only on the export console.
+        plain = self.panel(export_root=str(root), run_id="auto")  # the same export, without the analysis folder
         exported = self.panel(export_root=str(root), run_id="auto", analysis_root=str(analysis.resolve()))
 
         def findings(_root, *, agency):
@@ -650,9 +647,9 @@ class ScreenC(unittest.TestCase):
                 (image, ("<dd>Awaiting OCR</dd>", "<dd>Unknown</dd>")), (failed, ("<dd>Read error</dd>",))):
                 with self.subTest(digest=digest[:12]):
                     path = "/document?id=" + digest[:12]
-                    status, local = live(path)
+                    status, local = plain(path)
                     self.assertEqual(status, 200)
-                    # Change a live run fact after the export. Export cannot borrow it or read another run.
+                    # Change a run fact of the project after the export. Export cannot borrow it or read another run.
                     if digest == H1:
                         self.edit("text-state.json", lambda doc: doc["records"][0].update(state="waiting"))
                     status, pinned_page = exported(path)
@@ -691,70 +688,69 @@ class ScreenC(unittest.TestCase):
         pinned = root / "exports" / name
         root.mkdir(mode=0o700)
         pinned.mkdir(parents=True, mode=0o700)
-        shutil.copytree(self.project / "run-outputs", pinned / "run-outputs")
         (pinned / "console-model").mkdir()
         (pinned / "console-model" / "cited-pages.json").write_bytes(console_cited_pages.encode(cited))
 
         def seal():
+            shutil.copytree(self.project / "run-outputs", pinned / "run-outputs", dirs_exist_ok=True)
             names = {str(p.relative_to(pinned)): hashlib.sha256(p.read_bytes()).hexdigest()
                      for p in pinned.rglob("*") if p.is_file() and p.name != "EXPORT.json"}
             put(pinned / "EXPORT.json", {"schema": console_export.SCHEMA, "run_id": RUN, "source_project_id": "1" * 16,
                                          "exported_at": "2026-11-05T00:00:00Z", "files": names})
         seal()
         (root / "current").symlink_to(Path("exports") / name)
-        exported = self.panel(export_root=str(root), run_id="auto")
-        with mock.patch.object(console_snapshot.LiveSource, "cited_pages", return_value=cited):
-            live = self.panel(self.project, RUN)
-            documents = live("/documents?agency=alpha-pd")[1]
-            self.assertEqual(documents.count('href="/page?doc='), 1)  # only the document-backed proposal row
-            self.assertIn(f'href="/page?doc={H1[:12]}&amp;p=2"', documents)
-            self.assertEqual(documents.count('href="/document?id='), 1)
-            for get in (live, exported):
-                status, body = get(f"/page?doc={H1[:12]}&p=2")
-                self.assertEqual(status, 200)
-                for marker in ("Private; source text, review required; not for publication", "alpha-pd", "2026-08-31 23:30 PDT",
-                               "<dd>Native</dd>", "<pre>Native line one\nline two</pre>", "Fact statement: retention",
-                               "Gap proposal: policy_gap", "Deadline: 2026-11-30"):
-                    self.assertIn(marker, body)
-                # AGE-3184 census 12-16: the heading named the office by its key read as words ("Pasorobles") while
-                # the Documents list used its name. Same names as the list; unreadable sheets keep the old words.
-                with mock.patch("campaign_tool.records.console_page_facts.agency_names",
-                                return_value={"alpha-pd": "Alpha Police Department", "beta-so": "Beta Sheriff"}):
-                    named = get(f"/page?doc={H1[:12]}&p=2")[1]
-                self.assertIn("<h1>Page 2 of a document from Alpha Police Department</h1>", named)
-                with mock.patch("campaign_tool.records.console_page_facts.agency_names",
-                                side_effect=OSError("unreadable")):
-                    status, kept = get(f"/page?doc={H1[:12]}&p=2")
-                self.assertEqual(status, 200)
-                self.assertIn("<h1>Page 2 of a document from Alpha pd</h1>", kept)
-                status, body = get(f"/page?doc={H1[:12]}&p=3")
-                self.assertEqual(status, 200)
-                for marker in ("<dd>OCR</dd>", "Below 80", "Awaiting review", "&lt;script&gt;alert(1)&lt;/script&gt; &amp;"):
-                    self.assertIn(marker, body)
-                self.assertNotIn("<script>", body)
-                self.assertNotRegex(body, r"[0-9a-fA-F]{64}")
-                self.assertNotIn("/home/user", body)
-                self.assertNotIn("<form", body)
-                status, body = get(f"/page?doc={H1[:12]}&p=5")
-                self.assertEqual(status, 200)
-                self.assertIn("larger than the export's per-page limit", body)
-                self.assertEqual(get(f"/page?doc={H1[:12]}&p=4")[0], 404)  # not cited
-                self.assertEqual(get("/page?doc=" + "f" * 12 + "&p=2")[0], 404)
-                for bad in ("/page", f"/page?doc={H1[:12]}", f"/page?doc={H1}&p=2", f"/page?doc={H1[:12]}&p=0",
-                            f"/page?doc={H1[:12]}&p=2&p=3", f"/page?doc={H1[:12]}&p=2&x=1", f"/page?doc={H1[:12]}&p=%d" % 10 ** 12):
-                    with self.subTest(bad=bad):
-                        self.assertEqual(get(bad)[0], 400)
-            # RETURN #2514: an alias resolves to the office the list names before the name lookup (live project).
-            (self.project / "agency-aliases.tsv").write_text("agency_key\talias\nalpha-police\talpha-pd\n")
-            with mock.patch("campaign_tool.records.console_page_facts.agency_names",
-                            return_value={"alpha-police": "Alpha Police Department"}):
-                aliased = live(f"/page?doc={H1[:12]}&p=2")[1]
-            self.assertIn("<h1>Page 2 of a document from Alpha Police Department</h1>", aliased)
-            (self.project / "agency-aliases.tsv").unlink()
-            # A second received document sharing the prefix, even one that cites no page, makes it ambiguous.
-            self.edit("outcomes/received-items.json", lambda doc: doc["items"].append(
-                {"item_id": "i-c", "original_sha256": H1[:12] + "a" * 52, "agency_id": "alpha-pd"}))
-            self.assertEqual(live(f"/page?doc={H1[:12]}&p=2")[0], 409)
+        get = self.panel(export_root=str(root), run_id="auto")
+        documents = get("/documents?agency=alpha-pd")[1]
+        self.assertEqual(documents.count('href="/page?doc='), 1)  # only the document-backed proposal row
+        self.assertIn(f'href="/page?doc={H1[:12]}&amp;p=2"', documents)
+        self.assertEqual(documents.count('href="/document?id='), 1)
+        status, body = get(f"/page?doc={H1[:12]}&p=2")
+        self.assertEqual(status, 200)
+        for marker in ("Private; source text, review required; not for publication", "alpha-pd", "2026-08-31 23:30 PDT",
+                       "<dd>Native</dd>", "<pre>Native line one\nline two</pre>", "Fact statement: retention",
+                       "Gap proposal: policy_gap", "Deadline: 2026-11-30"):
+            self.assertIn(marker, body)
+        # AGE-3184 census 12-16: the heading named the office by its key read as words ("Pasorobles") while
+        # the Documents list used its name. Same names as the list; unreadable sheets keep the old words.
+        with mock.patch("campaign_tool.records.console_page_facts.agency_names",
+                        return_value={"alpha-pd": "Alpha Police Department", "beta-so": "Beta Sheriff"}):
+            named = get(f"/page?doc={H1[:12]}&p=2")[1]
+        self.assertIn("<h1>Page 2 of a document from Alpha Police Department</h1>", named)
+        with mock.patch("campaign_tool.records.console_page_facts.agency_names",
+                        side_effect=OSError("unreadable")):
+            status, kept = get(f"/page?doc={H1[:12]}&p=2")
+        self.assertEqual(status, 200)
+        self.assertIn("<h1>Page 2 of a document from Alpha pd</h1>", kept)
+        status, body = get(f"/page?doc={H1[:12]}&p=3")
+        self.assertEqual(status, 200)
+        for marker in ("<dd>OCR</dd>", "Below 80", "Awaiting review", "&lt;script&gt;alert(1)&lt;/script&gt; &amp;"):
+            self.assertIn(marker, body)
+        self.assertNotIn("<script>", body)
+        self.assertNotRegex(body, r"[0-9a-fA-F]{64}")
+        self.assertNotIn("/home/user", body)
+        self.assertNotIn("<form", body)
+        status, body = get(f"/page?doc={H1[:12]}&p=5")
+        self.assertEqual(status, 200)
+        self.assertIn("larger than the export's per-page limit", body)
+        self.assertEqual(get(f"/page?doc={H1[:12]}&p=4")[0], 404)  # not cited
+        self.assertEqual(get("/page?doc=" + "f" * 12 + "&p=2")[0], 404)
+        for bad in ("/page", f"/page?doc={H1[:12]}", f"/page?doc={H1}&p=2", f"/page?doc={H1[:12]}&p=0",
+                    f"/page?doc={H1[:12]}&p=2&p=3", f"/page?doc={H1[:12]}&p=2&x=1", f"/page?doc={H1[:12]}&p=%d" % 10 ** 12):
+            with self.subTest(bad=bad):
+                self.assertEqual(get(bad)[0], 400)
+        # RETURN #2514: an alias resolves to the office the list names before the name lookup.
+        (pinned / "agency-aliases.tsv").write_text("agency_key\talias\nalpha-police\talpha-pd\n")
+        seal()
+        with mock.patch("campaign_tool.records.console_page_facts.agency_names",
+                        return_value={"alpha-police": "Alpha Police Department"}):
+            aliased = get(f"/page?doc={H1[:12]}&p=2")[1]
+        self.assertIn("<h1>Page 2 of a document from Alpha Police Department</h1>", aliased)
+        (pinned / "agency-aliases.tsv").unlink()
+        # A second received document sharing the prefix, even one that cites no page, makes it ambiguous.
+        self.edit("outcomes/received-items.json", lambda doc: doc["items"].append(
+            {"item_id": "i-c", "original_sha256": H1[:12] + "a" * 52, "agency_id": "alpha-pd"}))
+        seal()
+        self.assertEqual(get(f"/page?doc={H1[:12]}&p=2")[0], 409)
         # An older export without the model is unavailable, never "not cited".
         (pinned / "console-model" / "cited-pages.json").unlink()
         seal()

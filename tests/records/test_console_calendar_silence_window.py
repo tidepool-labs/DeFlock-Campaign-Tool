@@ -8,7 +8,8 @@ from pathlib import Path
 from campaign_tool.records import console_calendar as cc
 from campaign_tool.records import console_home
 from campaign_tool.records import followup_clock as fc
-from tests.records.test_console_calendar import NOW, RUN, TODAY, build, clock, put, register, row, stub
+from tests.records.export_console import exported
+from tests.records.test_console_calendar import NOW, RUN, TODAY, build, clock, put, register, row, stub, with_settings
 
 SOURCE = "2026-11-03"
 
@@ -109,12 +110,13 @@ class SilenceWindow(unittest.TestCase):
     def test_wait_projection_reaches_month_ics_and_home_readonly(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
+            self.enterContext(with_settings(project))
             build(project, [det(), prom()])
             put(project / fc.SETTINGS_FILE, {"schema": fc.SETTINGS_SCHEMA,
                                              "agencies": {"alpha-pd": {"autonomy": "draft", "silence_after_days": 5}}})
             files = {str(p): (p.read_bytes(), p.stat().st_mode) for p in project.rglob("*")
                      if p.is_file() and not p.name.endswith(".lock")}
-            model = cc.load(str(project), RUN, NOW)
+            model = cc.load(**exported(self, project, RUN, NOW))
             items = [e for e in cc.entries(model, TODAY) if e["kind"] == "followup_draft_due"]
             self.assertEqual(sorted((e["request"], e["date"].isoformat()) for e in items),
                              [("D", "2026-11-09"), ("P", "2026-11-09")])
@@ -125,7 +127,7 @@ class SilenceWindow(unittest.TestCase):
             self.assertIn("<p>A reminder about the reply they promised.</p>", page)
             self.assertNotIn("reminder-no-response", page)
             self.assertNotIn("reminder-promised-date", page)
-            home = console_home.load(project, RUN, now=NOW)
+            home = console_home.load(**exported(self, project, RUN, NOW))
             week = [(e["request"], e["date"].isoformat()) for e in home["calendar"]["rows"]
                     if e["kind"] == "followup_draft_due"]
             self.assertEqual(sorted(week), [("D", "2026-11-09"), ("P", "2026-11-09")])

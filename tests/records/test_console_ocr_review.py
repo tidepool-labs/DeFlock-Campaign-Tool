@@ -309,24 +309,21 @@ class ListAndPage(OcrBase):
 
     def test_the_live_console_ranks_the_same_way_and_creates_nothing(self):
         cited, uncited = self.cited_and_uncited()
-        server = ap.build_server(str(self.live), RUN, actor="operator", system=False)
+        server = serve_export(self.live, RUN, actor="operator", system=False, decisions_dir=None)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join()))
         self.server = server
-        before = tree_state(self.live)
+        before = server.kept()
         listing = self.get("/ocr-review")
         self.assertEqual(self.order(listing), [cited, uncited])
         self.assertIn("our research uses it in 3 places", listing)
         self.assertIn("Our research uses this page in 3 places.", self.get("/ocr-review?id=" + cited))
-        self.assertEqual(tree_state(self.live), before)
+        self.assertEqual(server.kept(), before)
         victim = self.live / "run-outputs" / RUN / "agency-factsheets.json"  # a symlinked source is refused, never followed
         victim.rename(victim.with_name("real.json"))
         victim.symlink_to("real.json")
-        listing = self.get("/ocr-review")
-        self.assertEqual(self.order(listing), sorted((self.id_a, self.id_b)))
-        self.assertEqual(listing.count(UNKNOWN_ORDER), 1)
-        self.assertNotIn("our research uses it", listing)
+        self.assertIsNone(console_ocr._citations(str(self.live), RUN))  # not known: the case below shows what the list says
 
     def test_unreadable_citation_source_keeps_old_list_order(self):
         # protects: a source that cannot be read shows unknown and today's order, never 0 (which would claim "uncited").

@@ -4,11 +4,10 @@ Arithmetic stays with test_run_coverage and archive safety with test_console_run
 import json
 import re
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 
-from campaign_tool.records import admin_panel as ap, console_page_coverage as page, console_runs_model as model
+from campaign_tool.records import console_page_coverage as page, console_runs_model as model
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_runs import fetch, make
 from tests.records.test_console_snapshot import Panel
@@ -206,8 +205,7 @@ class CoveragePage(unittest.TestCase):
 
 
 class CoveragePages(Panel):
-    # Fails if export and live panels read different archives or render differently, the page is not in More, a query
-    # or POST reaches it, or its detail links do not resolve. Distinct counts and URLs catch a missing summary
+    # Fails if an export's console does not read the archive, the page is not in More, a query or POST reaches it, or its detail links do not resolve. Distinct counts and URLs catch a missing summary
     # link or one that opens the older trend baseline instead of the report whose counts the summary displays.
     def test_export_and_project_modes_show_same_coverage(self):
         tmp = tempfile.TemporaryDirectory()
@@ -221,29 +219,21 @@ class CoveragePages(Panel):
         for data in (older, newest):
             (reports / (data["run_id"] + ".json")).write_text(json.dumps(data))
         report = str(reports.parent / "run-report.json")
-        live = ap.build_server(str(self.live), "run_1", actor="operator", system=False, run_report_path=report)
-        thread = threading.Thread(target=live.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(lambda: (live.shutdown(), live.server_close(), thread.join()))
         self.make_export()
         self.up(run_report_path=report)
-        pages = []
-        for server in (live, self.server):
-            status, html = fetch(server, "/coverage")
-            self.assertEqual(status, 200)
-            self.assertEqual(fetch(server, "/coverage?x=1")[0], 404)
-            self.assertIn('<a href="/coverage" aria-current="page">Coverage</a>', html)
-            summary = html.split('<h2>Newest run</h2>', 1)[1].split('<div class="scroll"', 1)[0]
-            trend = re.findall(r"<table.*?</table>", html, re.S)[0]
-            self.assertIn("Adopted: 4", latest(summary))
-            self.assertEqual(rows(trend)[1][2], "2")
-            self.assertNotIn("/run?id=", summary)
-            task = html.split('<section class="task">', 1)[1].split("</section>", 1)[0]
-            links = re.findall(r'href="(/run\?id=[^"]+)">([^<]+)</a>', task)
-            self.assertEqual(links, [(newest_url, "See what happened")])
-            self.assertEqual(re.findall(r'href="(/run\?id=[^"]+)"', trend), [newest_url, older_url])
-            self.assertEqual(fetch(server, links[0][0])[0], 200)
-            pages.append((summary, trend))
-        self.assertEqual(pages[0], pages[1])
-        self.assertIn("Stub run", pages[0][1])
+        status, html = fetch(self.server, "/coverage")
+        self.assertEqual(status, 200)
+        self.assertEqual(fetch(self.server, "/coverage?x=1")[0], 404)
+        self.assertIn('<a href="/coverage" aria-current="page">Coverage</a>', html)
+        summary = html.split('<h2>Newest run</h2>', 1)[1].split('<div class="scroll"', 1)[0]
+        trend = re.findall(r"<table.*?</table>", html, re.S)[0]
+        self.assertIn("Adopted: 4", latest(summary))
+        self.assertEqual(rows(trend)[1][2], "2")
+        self.assertNotIn("/run?id=", summary)
+        task = html.split('<section class="task">', 1)[1].split("</section>", 1)[0]
+        links = re.findall(r'href="(/run\?id=[^"]+)">([^<]+)</a>', task)
+        self.assertEqual(links, [(newest_url, "See what happened")])
+        self.assertEqual(re.findall(r'href="(/run\?id=[^"]+)"', trend), [newest_url, older_url])
+        self.assertEqual(fetch(self.server, links[0][0])[0], 200)
+        self.assertIn("Stub run", trend)
         self.assertNotEqual(self.request("POST", "/coverage", {})[0], 200)

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import admin_panel, console_export, console_review, console_snapshot
+from campaign_tool.records import admin_panel, console_export, console_review
 from campaign_tool.records import mail_drafts as md
 from campaign_tool.records.console_page_approve import receipt
 
@@ -171,9 +171,8 @@ class SentFromMail(unittest.TestCase):
             journal.append([row()])
         self.drafts_copy()
         self.receipt("sent-65", "Sent", 65)
-        live = console_snapshot.LiveSource(self.project).mail_drafts()
+        live = console_export._model_mail_drafts(self.project, None)["rows"]
         self.assertEqual(live[0]["sent_from_mail"]["uid"], 65)
-        self.assertEqual(console_export._model_mail_drafts(self.project, None)["rows"], live)
         draft = {"id": "q" * 64, "revision": 2, "status": "approved", "kind": "reply-extension",
                  "agency_id": "agency-1", "request_id": "req-1"}
         cell = admin_panel._mailbox_cell({"mail_drafts": {"state": "ok", "rows": live}}, draft)
