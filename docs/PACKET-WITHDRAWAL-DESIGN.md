@@ -22,7 +22,7 @@ Baseline checked: `origin/main` at `eb80a554` (merge of #1649, CONDRAFT-02).
 | Console packet actions are only `packet_approve` and `packet_reject`, revision-bound. | `console_journal.py`, `console_apply.py` |
 | **CONDRAFT-02 has landed** (the spec author saw it unlanded): `draft_templates.REVIEW_COPY_KINDS = ("draft-agency-summary", "draft-correction-notice")`; `draft_import.validate` requires `target = {website, page, section}` and `correction = {prior_statement, prior_version, linkage}` for the correction kind, with citations carrying a `verification` value. Correction rows live in the approval queue (scope `records-draft-review-v1`) and their approval is copy-review only. | `draft_templates.py`, `draft_import.py`, `approval_queue.py` |
 | Revoked-principal handling today: written packets stay written and exported; operators list them for the site-PR reviewer to exclude. | `docs/TRUST-ANCHOR-PLAN-A.md` |
-| `docs/PUBLICATION.md` has a separate Worker finding withdrawal lifecycle. It is a different workflow and the frozen `workers/`/`runner/` are not touched by this design. | `docs/PUBLICATION.md` |
+| `docs/PUBLICATION.md` has a separate finding withdrawal (`finding withdraw`). It is a different workflow and is not touched by this design. | `docs/PUBLICATION.md` |
 
 ## 1. Three distinct things "written" can mean
 

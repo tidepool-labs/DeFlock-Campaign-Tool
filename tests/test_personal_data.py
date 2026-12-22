@@ -1030,7 +1030,7 @@ MODULE_FUNCTIONS = {
     'approval': ('verify',),
     'backup': (
         '_RestoreTarget.write_file', '_publish_archive', '_restore_tar', '_verify_tar', 'export',
-        'export.write_tar', 'export_hosted', 'export_into'
+        'export.write_tar', 'export_into'
     ),
     'backup_crypt': ('decrypted', 'encrypt', 'gpg_path',),
     'cli': (

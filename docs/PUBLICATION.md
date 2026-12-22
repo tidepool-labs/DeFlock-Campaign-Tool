@@ -47,9 +47,10 @@ non-ok rows). With nothing to check it prints `No private press drafts found.` T
 rescheduled meeting, a changed summary or a newly published finding the draft does not cite, and it is not factual or
 legal review. After a problem, review the draft by hand or delete it and run `press draft` or `press letter` again.
 
-How a finding goes from draft to the public site in the workspace Worker, and how it is
-corrected or withdrawn afterwards. Code: `workers/workspace/src/review_state.ts`,
-`publication.ts`, `manifest.ts`, `executors/publish_finding.ts`, `executors/deploy_site.ts`.
+## From draft to the public site
+
+How a finding goes from draft to the public site, and how it is corrected or withdrawn
+afterwards. Code: `campaign_tool/findings.py`, `campaign_tool/review.py`, `campaign_tool/publication_gate.py`.
 Nothing here is a substitute for the independent review the gate records; the workflow only
 refuses to publish without it.
 
@@ -59,23 +60,14 @@ refuses to publish without it.
 | --- | --- |
 | `draft` | No review receipt is bound to the finding's current `content_sha256`. |
 | `in_review` | Receipts exist for the current content; only more reviews are missing. |
-| `blocked` | A `reject` or `changes_requested` receipt on the current content, or a structural blocker (missing evidence, invalid hash) after at least one approval. |
-| `ready` | `review_blockers()` (the shared port that mirrors `campaign_tool/review.py`) returns nothing. |
-| `published` | A `publication` row exists with the exact content hash and public path. |
-| `corrected` | A `correction` row exists; the finding stays on the site with the correction note. |
-| `withdrawn` | Removed from the content manifest; the site is rebuilt without it. |
+| `blocked` | A `reject` or `changes_requested` receipt on the current content, or a structural blocker (missing evidence, invalid hash) after at least one receipt on it. |
+| `ready` | `review_blockers()` (`campaign_tool/review.py`) returns nothing. |
+| `published` | The finding is in `content/findings/`. |
+| `corrected` | It carries a correction; the finding stays on the site with the correction note. |
+| `withdrawn` | Moved to `private/withdrawn/`; the next build leaves it out. |
 
-`published`, `corrected` and `withdrawn` are terminal for the recompute: review receipts
-posted after publication are rejected with 409. Editing a finding (no edit route exists yet; today a finding is replaced by a new one through a correction) would change its content hash,
-which unbinds every earlier receipt and returns it to `draft`.
-
-## Review receipts
-
-`POST /findings/:id/review` with `role` (`factual | legal | privacy`), `decision`
-(`approve | reject | changes_requested`) and a non-empty `rationale`. The reviewer identity is
-the verified Access JWT email, never a form field. Authors cannot review their own finding
-(403). Each receipt is bound to the content hash at submission time; the state is recomputed
-from all receipts after every submission.
+Changing the reviewed text of a published finding needs a correction with fresh review, because the
+change unbinds every earlier receipt.
 
 ## Offline review receipts (CLI)
 
@@ -103,8 +95,7 @@ Reviewers check the quote against the record by eye; the tool never does, and th
 `finding review` appends one receipt to `D/private/reviews/<finding id>.json` (directory 0700,
 file 0600, atomic write) under an exclusive lock on `D/private/reviews/.lock` (0600), so
 concurrent reviews never drop each other's receipts, and writes nothing else. Reviewer names
-are **self-asserted**: offline
-there is no identity check, unlike the hosted flow, where the identity is the Access JWT email.
+are **self-asserted**: there is no identity check.
 The tool only refuses a reviewer whose name matches the draft `author` (case and spacing
 ignored) and a duplicate receipt. Each receipt is bound to the hash of the draft without its
 publication fields (`state`, `published_at`, `updated_at`, `corrections`, `updates`), so changing those
@@ -321,39 +312,6 @@ then shows it under "Agency response" as plain text, and `data/findings.json` ca
 `status`, `asked_on`, `reply_by`, `on`, optional `text` and the 12-character `record_sha256_prefix`; a no-response
 shows as "asked on D; no response by D". A finding without a reply renders and exports as before.
 
-## Propose, approve, execute
-
-1. `POST /findings/:id/propose` (ready findings only, confidence not
-   `needs_attorney_review`) creates a `publish_finding` approval card, idempotent on
-   `finding_id + content_sha256`. The proposal records the hash, the public path and the
-   approving reviewers so the card shows what will be published.
-2. An organizer approves the card (`approved_by` = Access email). Approving and executing are
-   separate actions; a different person can execute.
-3. `publish_finding` re-checks everything at execution time: the finding exists, confidence is
-   not `needs_attorney_review`, the content hash still matches the proposal
-   (`content_changed` otherwise), the state is `ready`, and the review gate has no blockers.
-   It then writes the `publication` row, sets the state to `published`, enqueues one
-   `build_site` job whose inputs carry the full content manifest assembled from D1, proposes
-   the matching `deploy_site` card (proposed, never auto-approved) and enqueues a
-   `newsletter_draft` job (see [NEWSLETTER.md](NEWSLETTER.md)).
-4. The runner builds the site from the manifest (`campaign_tool build --check`) into
-   `sites/<site_version>/` in the public bucket and marks the job done.
-5. An organizer approves and executes `deploy_site`, which flips the `site_version` setting and
-   KV key the public-site Worker serves. It refuses while the build job is not `done`.
-
-Executing an already-executed card returns the existing receipt. Executing a `publish_finding`
-card for a finding that is already published with the same hash returns the existing
-publication (`already_published: true`) instead of writing a second row.
-
-## Content manifest
-
-`assembleManifest(repo)` produces everything `campaign_tool.content.load_content` reads from a
-`content/` directory: site document, published and corrected findings (only the keys
-`FINDING_KEYS` allows; anything else in `finding_json` stays private), meetings, sources,
-agencies and the optional map. Withdrawn findings never appear. `site_version` is the manifest
-hash, so an unchanged manifest re-uses the same build job and deploy card. The manifest carries
-no originals, correspondence, subscribers or credentials. `GET /api/manifest.json` returns it.
-
 ## Before publishing: evidence check
 
 `python3 -m campaign_tool evidence --directory D --check` reads `content/` and, read-only,
@@ -375,17 +333,9 @@ date plus the label "local rule, organizer-transcribed, not legally reviewed"; t
 
 ## Corrections and withdrawal
 
-- `POST /findings/:id/correct` with `reason` and optional `replacement_finding_id` (which must
-  be a different, already published finding). Writes a `correction` row on the publication,
-  sets the state to `corrected`, enqueues a rebuild and proposes a new `deploy_site` card.
-  The finding stays public with the correction text and date; the original is never silently
-  rewritten.
-- `POST /findings/:id/withdraw` with `reason`. Writes a correction row prefixed `withdrawn:`,
-  sets the state to `withdrawn`, enqueues a rebuild without the finding and proposes
-  `deploy_site`.
-
-Both require an authenticated identity and a non-empty reason; both are visible in the
-Approvals list as the rebuild they trigger.
+- `finding correct` (see [offline review receipts](#offline-review-receipts-cli)) adds a dated correction. The finding
+  stays public with the correction text and date; the original is never silently rewritten.
+- `finding withdraw ID --reason TEXT` takes the finding out of `content/findings/`; the next build leaves it out.
 
 In `feed.xml` (and each per-agency feed) a corrected finding's entry `updated` is the latest of
 `published_at`, `updated_at`, its correction dates and its update dates (a date counts as midnight UTC) and its summary
@@ -569,8 +519,7 @@ instead of it.
 ## Not done
 
 Offline review signatures are optional (see Signed receipts above) and only prove a receipt was made with a key in the
-organizer-held roster; there is no other identity check (roster names are self-asserted); the workspace Worker has
-no reviewer directory or role assignment beyond the Access policy; no automatic notification to
+organizer-held roster; there is no other identity check (roster names are self-asserted); no automatic notification to
 reviewers. `finding assign DRAFT --directory D --role R --reviewer NAME --on D [--replace]` only records, privately in
 `private/review-assignments/`, who was asked to review which role since which date (refused for the draft's author, and
 with a roster for an unlisted name or a role they do not hold); nothing is sent, an assignment is never a review and no
@@ -579,8 +528,7 @@ receipt_recorded, needs_reassignment (the assignee's role is retired) or unassig
 (default 7) lists assignments with no receipt after N days.
 `finding diff ID --directory D --from DRAFT` (or `OLD NEW`) prints a read-only field-level
 diff of the public fields (including `agency_id` and `also_agency_ids`; a reorder of the extra agencies prints the old and
-the new ordered list) before a correction; exit 3 when they differ. The runner that executes
-`build_site` is a separate component (see [ROADMAP.md](ROADMAP.md)).
+the new ordered list) before a correction; exit 3 when they differ.
 
 The offline starter has a page-level preview: `python3 -m campaign_tool build --directory D --preview`
 renders into memory and prints, as JSON, every `public/` file a rebuild would add, remove or change
@@ -717,48 +665,21 @@ events-page anchor, displayed time and venue or `Online`, and fit the platform c
 creates output, or changes file bytes or mtimes. Malformed source input retains the normal content-loader refusal.
 
 
-## Posting one approved social draft (Worker `post_social`)
-
-A social post is a message to the public and cannot be recalled, so the approval is **per post**.
-The CLI above still never posts. The workspace Worker posts only through a `post_social` approval
-card whose subject is the finding id and whose proposal names `finding_id`, `platform`, the exact
-`text` and its `content_sha256`. At execution the executor refuses by name, posting nothing, unless:
-
-- the card is approved by an Access identity, not yet used, and approved within 7 days
-  (`no_approval`, `approval_consumed`, `approval_expired`);
-- the card names this finding and the one configured platform (`approval_mismatch`);
-- sha256 of the exact text equals the approved hash, so an edited draft needs a new approval
-  (`content_hash_mismatch`);
-- the finding is `published` with a publication record for its current content, by field, never by
-  wording such as "APPROVED" in the draft (`finding_not_published`, `finding_not_approved`);
-- the text matches no email, phone or plate pattern (`privacy_lint`) and fits the platform.
-
-DF-4 legal-claim flags (`review_flags`) show on the card and are counted on the receipt
-(`legal_flag_count`); they never block. One adapter (Mastodon) is configured by `MASTODON_URL`
-and the `MASTODON_TOKEN` secret; without them every card fails `social_not_configured`
-(`social_posting: not configured`). `(finding, platform)` has one receipt slot taken before the
-call: a second card is `already_posted`. A timeout, 5xx or reply without a post id is recorded
-`post_uncertain`, raises one incident and is never retried; check the platform by hand. The receipt
-holds ids, hashes, counts and enums only, never post text, handle or personal data. There is no
-batch, schedule, edit, delete or recall path.
-
 ## Publishing paths and the shared privacy lint (BF-df-pii-everywhere)
 
 `campaign_tool/publish_paths.py` (`PUBLISH_PATHS`) names every path that emits, or feeds, something a member of the public could read:
 the site pages, Atom feed, agency feeds, Open Graph meta, agency cards and data exports (one gate, `_privacy_gate`, on the content model
-before anything renders), the newsletter draft, `kit/social/` drafts, the Worker's `post_social`, and the Flock report, page, publish,
+before anything renders), the newsletter draft, `kit/social/` drafts, and the Flock report, page, publish,
 brief, stage and email tools. The email, phone and plate patterns have one home, `campaign_tool/privacy_patterns.py`
 (`tools/flock_privacy.py` re-exports it); a lint refusal names the category and the place, never the matched text.
 The site gate scans the content parts, the source library's public fields (never `note`, `fragment` or the full hash), the agencies
 without their private contact and notes, `site.json` and the campaign name; the organizer's own contact and privacy-contact addresses
 and a meeting's `how` text are not scanned because they are contacts on purpose.
 `tests/test_publish_path_coverage.py` holds three assertions that fail on their own: (a) every registered path is driven with a
-synthetic email, phone and plate and refuses each (the Worker's post lint is checked through the patterns it ships and its call
-order, and its own vitest drives it for real; a path that only sends already-linted text, such as the Worker mail and upload code,
-names the path that lints it); (b) no module, no Python function that writes a file and no Worker file that sends, uploads or serves
-exists without a registry binding (`EMISSION_SITES`, `WORKER_EMISSIONS`), so a second output added to a registered module fails too;
+synthetic email, phone and plate and refuses each; (b) no module and no Python function that writes a file
+exists without a registry binding (`EMISSION_SITES`), so a second output added to a registered module fails too;
 (c) no other module defines an email, phone or plate pattern. The stricter patterns (the newsletter phone gate, the digest redaction
-patterns, the kit and email address validators, the Worker mirror) are the named `PATTERN_EXCEPTIONS`, pinned by that test.
+patterns, the kit and email address validators) are the named `PATTERN_EXCEPTIONS`, pinned by that test.
 
 What this does not prove: the patterns have blind spots (bare 10-digit runs and plain-word emails are not matched), so a path that passes
 can still carry personal data. A clean lint is not a substitute for the human publish gate or for redaction sign-off; the legal-claim guard

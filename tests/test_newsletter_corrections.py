@@ -38,7 +38,7 @@ def manifest(findings, since=SINCE):
                           "agenda_item": "ALPR item", "agenda_url": BASE + "/agenda", "relevance": None}]}
 
 
-# Worker-shaped manifest (no "corrections" key anywhere): one kept, one corrected but old.
+# Plain manifest (no "corrections" key anywhere): one kept, one corrected but old.
 WORKER = manifest([finding("kept", "2026-09-20T00:00:00Z", corrected=True),
                    finding("old", "2026-08-01T00:00:00Z", corrected=True)])
 # Content-shaped manifest with corrections, rendered without `since`.

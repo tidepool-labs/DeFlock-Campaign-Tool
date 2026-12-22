@@ -117,31 +117,18 @@ class ApprovalGateTests(unittest.TestCase):
                 self.box.approve(self.key, evidence)
         self.assertEqual(self.box.row(self.key)["state"], "proposed")
 
-    def test_gateway_attested_row_is_reverified_and_only_inside_the_gateway(self):
-        import json as _json
-        from runner.outbox_gateway import ApprovedOutboxGateway, signature
-        secret = "s" * 40
-        gw = ApprovedOutboxGateway("campaign", secret, self.journal, DRAFT["from_addr"], {})
-        fields = {k: v for k, v in DRAFT.items() if k != "from_addr"} | {"fee_cap_cents": 0, "kind": "send_request"}
-        raw = _json.dumps({"v": 1, "campaign_id": "campaign", "action_id": "a1", "approved_by": "owner@example.invalid",
-                           "approved_at": "2026-11-01T00:00:00Z", "issued_at": "2026-11-01T00:00:01Z",
-                           "canonical_key": self.key, "draft": fields}).encode()
-        evidence = {"kind": "gateway", "frame": raw.decode(), "mac": signature(secret, raw)}
-        hosted = ob.Outbox(self.journal, attestor=gw.attest)
-        self.addCleanup(hosted.close)
-        with self.assertRaises(ob.OutboxError):  # without the attestor (the CLI) a frame is not evidence
-            self.box.approve(self.key, evidence)
-        with self.assertRaises(ob.OutboxError):  # a frame whose MAC does not verify
-            hosted.approve(self.key, {**evidence, "mac": "0" * 64})
-        self.assertEqual(hosted.approve(self.key, evidence)["approved_by"], "owner@example.invalid")
-        with self.assertRaises(ob.Blocked) as ctx:  # the CLI cannot send a gateway-approved row
-            self.box.send(self.key, self.transport)
-        self.assertEqual(ctx.exception.reason, "not_approved")
-        hosted.db.execute("UPDATE outbox SET approval_evidence=? WHERE idempotency_key=?",
-                          (_json.dumps({**evidence, "mac": "0" * 64}), self.key))
-        with self.assertRaises(ob.Blocked):  # tampered stored evidence never sends, even in the gateway
-            hosted.send(self.key, self.transport)
-        self.assertEqual(self.sent, [])
+    def test_only_an_owner_signature_is_evidence(self):
+        """Evidence of another kind (once: a relay's signed frame) neither approves nor, written into the journal, sends."""
+        other = {"kind": "gateway", "frame": "{}", "mac": "0" * 64}
+        with self.owner.trust():
+            with self.assertRaises(ob.OutboxError):
+                self.box.approve(self.key, other)
+            self.assertEqual(self.box.row(self.key)["state"], "proposed")
+            self.box.db.execute("UPDATE outbox SET state='approved', approved_by='owner@example.invalid', approval_evidence=? "
+                                "WHERE idempotency_key=?", (json.dumps(other), self.key))
+            with self.assertRaises(ob.Blocked) as ctx:
+                self.box.send(self.key, self.transport)
+        self.assertEqual((ctx.exception.reason, self.sent), ("not_approved", []))
 
     def test_cli_owner_flow_payload_sign_approve(self):
         """How the owner approves: print the payload, read it, sign it, hand the signature to `approve`."""

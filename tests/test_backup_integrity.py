@@ -11,7 +11,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from campaign_tool import backup
-from tests.test_backup import FakeWorkspace
 
 
 class BackupIntegrityTests(unittest.TestCase):
@@ -207,6 +206,12 @@ class BackupIntegrityTests(unittest.TestCase):
                 with self.assertRaisesRegex(backup.BackupError, "invalid_object_metadata"):
                     backup.export(self.root, self.out)
 
+    def test_duplicate_object_metadata_refuses_export(self):
+        self.mutate_ledger("ALTER TABLE objects RENAME TO held")  # a ledger without the primary key can hold a row twice
+        self.mutate_ledger("CREATE TABLE objects AS SELECT * FROM held UNION ALL SELECT * FROM held")
+        with self.assertRaisesRegex(backup.BackupError, "duplicate_object_metadata"):
+            backup.export(self.root, self.out)
+
     def test_dangling_receipt_refuses_export(self):
         self.mutate_ledger("UPDATE receipts SET object_sha256=?", ("a" * 64,))
         with self.assertRaisesRegex(backup.BackupError, "dangling_object_reference"):
@@ -241,6 +246,9 @@ class BackupIntegrityTests(unittest.TestCase):
         backup.export(self.root, self.out)
         broken = self.rewrite(manifest_change=lambda m: m["files"].__setitem__("campaign.json", []))
         with self.assertRaisesRegex(backup.BackupError, "invalid_manifest"):
+            backup.verify(broken)
+        broken = self.rewrite(manifest_change=lambda m: m["source"].__setitem__("kind", "hosted"))
+        with self.assertRaisesRegex(backup.BackupError, "invalid_manifest: invalid source"):
             backup.verify(broken)
 
     def test_manifest_counts_are_checked(self):
@@ -295,101 +303,12 @@ class BackupIntegrityTests(unittest.TestCase):
         self.assertEqual((list(empty.iterdir()), empty.stat().st_ino, empty.stat().st_mode & 0o777),
                          ([], inode, 0o755))
 
-    def test_hosted_byte_count_must_match(self):
-        data = b"synthetic hosted"
-        client = FakeWorkspace({hashlib.sha256(data).hexdigest(): data})
-        client.export["rows"]["original"][0]["byte_count"] += 1
-        with self.assertRaisesRegex(backup.BackupError, "object_size_mismatch"):
-            backup.export_hosted(client, self.out)
-        self.assertFalse(self.out.exists())
-
-    def test_hosted_receipt_requires_original_metadata(self):
-        data = b"synthetic hosted"
-        client = FakeWorkspace({hashlib.sha256(data).hexdigest(): data})
-        client.export["rows"]["original"] = []
-        with self.assertRaisesRegex(backup.BackupError, "dangling_object_reference"):
-            backup.export_hosted(client, self.out)
-
-    def test_hosted_verify_checks_archived_metadata(self):
-        data = b"synthetic hosted"
-        sha = hashlib.sha256(data).hexdigest()
-        backup.export_hosted(FakeWorkspace({sha: data}), self.out)
-        broken = self.rewrite(drop="private/objects/" + sha,
-                              manifest_change=lambda m: m["source"].__setitem__("kind", "local"))
-        with self.assertRaisesRegex(backup.BackupError, "missing_object"):
-            backup.verify(broken)
-
-    def test_hosted_duplicate_original_and_invalid_sizes_refuse_export(self):
-        data = b"synthetic hosted"
-        client = FakeWorkspace({hashlib.sha256(data).hexdigest(): data})
-        row = client.export["rows"]["original"][0]
-        client.export["rows"]["original"].append(dict(row))
-        with self.assertRaisesRegex(backup.BackupError, "duplicate_object_metadata"):
-            backup.export_hosted(client, self.out)
-        client.export["rows"]["original"].pop()
-        for size in (True, -1, "17", None):
-            with self.subTest(byte_count=size):
-                row["byte_count"] = size
-                with self.assertRaisesRegex(backup.BackupError, "invalid_object_metadata"):
-                    backup.export_hosted(client, self.out)
-
-    def test_hosted_direct_original_references_are_checked(self):
-        data = b"synthetic hosted"
-        for table, row in (("correspondence", {"raw_sha256": "a" * 64}),
-                           ("extraction", {"sha256": "a" * 64}),
-                           ("digest", {"sha256": "a" * 64}),
-                           ("finding", {"finding_json": json.dumps({"sources": [{"sha256": "a" * 64}]})})):
-            with self.subTest(table=table):
-                client = FakeWorkspace({hashlib.sha256(data).hexdigest(): data})
-                client.export["tables"].append(table)
-                client.export["rows"][table] = [row]
-                with self.assertRaisesRegex(backup.BackupError, "dangling_object_reference"):
-                    backup.export_hosted(client, self.out)
-
-    def test_hosted_draft_without_sources_round_trips(self):
-        client = FakeWorkspace({})
-        tables = ("campaign", "setting", "agency", "request", "correspondence", "original",
-                  "receipt_occurrence", "extraction", "digest", "finding", "review_receipt",
-                  "publication", "correction", "subscriber_event", "meeting", "job",
-                  "external_action", "incident", "run_receipt")
-        client.export["tables"] = list(tables)
-        for table in tables:
-            client.export["rows"].setdefault(table, [])
-        client.export["rows"]["receipt_occurrence"] = []
-        finding = {"id": "synthetic-draft", "author": "synthetic", "classification": "documented_fact",
-                   "confidence": "needs_attorney_review", "summary": "Draft in progress"}
-        client.export["rows"]["finding"] = [{"finding_id": finding["id"], "state": "draft",
-                                             "finding_json": json.dumps(finding)}]
-        manifest = backup.export_hosted(client, self.out)
-        self.assertEqual(manifest["counts"]["objects"], 0)
-        self.assertTrue(backup.verify(self.out, manifest["manifest_sha256"])["ok"])
-        target = self.base / "restored"
-        backup.restore(self.out, target)
-        restored = json.loads((target / "private" / "d1-export.json").read_bytes())
-        self.assertEqual(restored, client.export)
-
-    def test_restored_hosted_archive_preserves_metadata_when_exported_locally(self):
-        data = b"synthetic hosted"
-        manifest = backup.export_hosted(FakeWorkspace({hashlib.sha256(data).hexdigest(): data}), self.out)
-        self.assertTrue(backup.verify(self.out, manifest["manifest_sha256"])["ok"])
-        target = self.base / "restored"
-        backup.restore(self.out, target)
-        result = backup.export(target, self.base / "again.tar")
-        self.assertIn("private/d1-export.json", result["files"])
-        self.assertEqual(result["counts"]["objects"], 1)
-
-    def test_hosted_reexport_refuses_symlinked_private_directory(self):
-        client = FakeWorkspace({})
-        client.export["rows"]["receipt_occurrence"] = []
+    def test_symlinked_private_directory_refuses_export(self):
         outside = self.base / "outside"
-        outside.mkdir()
-        (outside / "d1-export.json").write_text(json.dumps(client.export))
-        linked = self.base / "linked-campaign"
-        linked.mkdir()
-        (linked / "campaign.json").write_text("{}")
-        (linked / "private").symlink_to(outside, target_is_directory=True)
+        (self.root / "private").rename(outside)
+        (self.root / "private").symlink_to(outside, target_is_directory=True)
         with self.assertRaisesRegex(backup.BackupError, "unsafe_private_directory"):
-            backup.export(linked, self.out)
+            backup.export(self.root, self.out)
         self.assertFalse(self.out.exists())
 
 

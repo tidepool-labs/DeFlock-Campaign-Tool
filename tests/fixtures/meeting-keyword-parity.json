@@ -1,5 +1,5 @@
 {
-  "note": "Synthetic agenda-item strings only. match = verdict of the pre-move Python KEYWORDS regex; Python and Worker tests must both reproduce it.",
+  "note": "Synthetic agenda-item strings only. match = verdict of the pre-move Python KEYWORDS regex; tests/test_meeting_keywords.py must reproduce it.",
   "cases": [
     {"text": "Item 4: License plate reader contract renewal", "match": true},
     {"text": "LICENSE PLATE READER POLICY", "match": true},

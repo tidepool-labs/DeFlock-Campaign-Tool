@@ -1,8 +1,7 @@
 # Backup, verify and restore
 
 One verified tar per campaign that an organizer can keep outside any provider and restore
-into an empty directory. Code: `campaign_tool/backup.py`, `workers/workspace/src/export.ts`,
-the `backup` job kind, and the Settings > Backup button.
+into an empty directory. Code: `campaign_tool/backup.py`.
 
 ## Archive format
 
@@ -12,12 +11,12 @@ be encrypted by the organizer before it is stored anywhere shared). The first me
 
 ```json
 {"schema_version": 1, "engine_version": "0.1.0.dev0", "created_at": "...",
- "source": {"kind": "local", "root_name": "campaign"} | {"kind": "hosted", "campaign_id": "...", "exported_at": "..."},
+ "source": {"kind": "local", "root_name": "campaign"},
  "files": {"campaign.json": {"sha256": "...", "bytes": 123}, "...": {}},
  "counts": {"objects": 1, "receipts": 1, "files": 5, "bytes": 4096}}
 ```
 
-Members, in order, for a local campaign: `campaign.json`, `content/**`, `kit/**`,
+Members, in order: `campaign.json`, `content/**`, `kit/**`,
 `private/ledger.sqlite` (a consistent copy taken with the SQLite backup API),
 `private/objects/<sha256>`. Every member has mode `0600`, uid/gid 0 and no owner names.
 Symlinks, `public/` (rebuildable), `.env` and anything else are never archived. Export refuses
@@ -28,7 +27,7 @@ hash-named file (`intake integrity problem`), leaving nothing behind on failure.
 
 A manifest may list only these `files` names, matched as exact strings (no normalization, no
 prefix-only matching): `campaign.json`; any nonempty path below `content/` or `kit/` (organizer-authored,
-any safe nested name); `private/ledger.sqlite`; `private/d1-export.json`; and
+any safe nested name); `private/ledger.sqlite`; and
 `private/objects/<64 lowercase hex>`; and, only in an archive made with `--private-work` (see
 [private finding work](#private-finding-work---private-work)), `private/drafts/<id>.json`,
 `private/reviews/<id>.json`, `private/reviews/binding-log.jsonl`, `private/review-assignments/<id>.json`
@@ -42,7 +41,7 @@ archives that carry out-of-profile members are therefore now refused; there is n
 partial restore. This is a path profile, not an authenticity check: pass `--expect-manifest-sha256`
 to detect a rewritten manifest.
 
-A plain archive (local or hosted) is built in a private sibling staging directory
+A plain archive is built in a private sibling staging directory
 (`.deflock-archive-*`, mode 0700, payload `archive.partial`, mode 0600) in the same folder as the
 requested file, never under the requested name. Only after the complete archive passes the manifest,
 byte-hash and metadata-closure verification is it published under its final name with a same-filesystem
@@ -62,14 +61,6 @@ every receipt must reference an object in the snapshot. Missing originals, dangl
 references and unreadable or unsupported ledgers stop export. Both SQLite connections
 close before the standalone snapshot is hashed. Export verifies the completed archive
 before returning success, catching file changes between hashing and archive writing.
-
-For a hosted campaign the members are `campaign.json` (derived from the campaign row),
-`private/d1-export.json` (canonical JSON of `GET /api/runner/export.json`) and
-`private/objects/<sha256>` for every `original` row, each fetched by hash and verified
-before it is stored.
-The D1 table inventory, original byte counts and original references are validated.
-Re-exporting a restored hosted archive preserves its D1 metadata. A directory with
-both a local ledger and a D1 export is refused as ambiguous.
 
 ## Commands
 
@@ -94,7 +85,7 @@ as missing), `missing_member`, `not_in_manifest`, `unsafe_member_name` (absolute
 `manifest.json missing`. Any problem raises `BackupError`; the CLI exits 1 with
 `Stopped: ...` and no traceback.
 
-Verification also reads the archived ledger or D1 export and checks its required
+Verification also reads the archived ledger and checks its required
 originals against the manifest, including their hashes, lengths, references and
 counts. An older incomplete archive is rejected even when every listed member
 matches its checksum. Duplicate JSON keys or tar members, malformed entries and
@@ -125,8 +116,7 @@ files it already wrote; it protects data that is not its own.
 
 Python API: `backup.export(root, out_path) -> manifest` (with `manifest_sha256`),
 `backup.verify(path, expected_manifest_sha256=None) -> report`,
-`backup.restore(path, root) -> report`, `backup.export_hosted(client, out_path) -> manifest`
-where `client.get(path) -> bytes` is bound to the runner token.
+`backup.restore(path, root) -> report`.
 
 `python3 -m campaign_tool backup-diff --file backup.tar --directory D [--expect-manifest-sha256 <digest>] [--gnupg-home DIR]`
 answers "is my backup current?". It re-verifies the archive first (a damaged or rewritten
@@ -137,38 +127,6 @@ Names only, no hashes or content. Exit 0 when current, 3 on drift. The ledger is
 a temporary snapshot, as in `backup`; nothing is written in D or the archive. An encrypted
 archive (see Encrypted archives) is read too; its report adds `encrypted: true`.
 Python API: `backup.diff(archive, root, expected_manifest_sha256=None, gnupg_home=None) -> report`.
-
-## Hosted campaigns
-
-- `GET /api/export.json` (Access-protected) streams the campaign's exportable tables
-  as one JSON document (`schema_version`, `campaign_id`, `exported_at`, `tables`,
-  `rows`). Fetch originals separately by hash. The subscriber table stays private.
-  Subscriber webhook rows retain their replay key, time and recognized event kind.
-  The exporter omits legacy address and provider-event hashes from the payload,
-  using an empty object for unknown or unreadable payloads. This leaves stored
-  audit rows and earlier backups unchanged. Other event types keep their payloads.
-- `GET /api/runner/export.json` is the same document for the runner (bearer token), which
-  makes the runner token a whole-database credential (see WORKERS.md).
-- `POST /api/backup` (Settings > Queue backup job) enqueues one `backup` job per organizer
-  per day (idempotency key `backup:<day>:<email>`). The runner (not yet built, see
-  [ROADMAP.md](ROADMAP.md)) is expected to execute `export_hosted(client, out)` and store the
-  archive where the organizer configured, with the manifest counts and archive hash in the
-  job outputs. Until then the job sits queued. For a manual export, G runs the following
-  **on the runner host**, using its existing `WORKSPACE_URL` and `RUNNER_TOKEN` environment:
-
-  ```sh
-  python3 -m runner export-hosted --out /private-backups/hosted.tar
-  ```
-
-  No token argument is accepted, and the token and remote error bodies are never printed.
-  The command writes a new private (0600) archive, verifies it, then prints JSON with
-  `manifest_sha256` and `objects`. Record that digest separately and verify after copying:
-  `python3 -m campaign_tool verify --file /private-backups/hosted.tar --expect-manifest-sha256 <digest>`.
-  Existing output files are never overwritten. Fetch/hash/size failures stop with exit 1
-  and remove the incomplete new archive; missing environment/invalid arguments exit 2.
-  This command only reads the hosted API and writes locally: it does not enqueue jobs,
-  send mail, publish, encrypt, or upload the backup. Raw `mail/` originals are included
-  through their original rows, fetched by hash just like other originals.
 
 ## Flock store
 
@@ -201,15 +159,15 @@ and creates nothing. It never writes into a live store: copy the restored folder
 
 ## Limits and cautions
 
-Member limit 2 GiB and 200,000 members. The archive contains private records, the receipt
-ledger and the D1 export, so treat it as the most sensitive file the campaign produces:
+Member limit 2 GiB and 200,000 members. The archive contains private records and the receipt
+ledger, so treat it as the most sensitive file the campaign produces:
 encrypt it (`age` or GPG), store it off the provider, verify after copying, and test a
 restore into a scratch directory before relying on it. Backups are not a publication path
-and never reach the public bucket.
+and never go into the public site.
 
 These checks cover the archive's documented originals and metadata. They do not
 provide a transaction spanning mutable `content/` and `kit/` files, an inventory
-of the full records runtime, or recovery of hosted derived R2 text. The records
+of the full records runtime. The records
 recovery-v2 library has a separate declared-profile and caller-quiescence contract.
 
 ## Private finding work (`--private-work`)
@@ -332,9 +290,7 @@ retain. It covers `*.tar` and `*.tar.gpg` (encrypted archives need your GnuPG ke
 
 ## Not done
 
-Restore of a hosted
-campaign back into D1 and R2 (the export is readable JSON and hash-named objects, so a restore
-script is straightforward but not written), and retention deletion (`backup-list` only reports).
+Upload to off-machine storage, and retention deletion (`backup-list` only reports).
 
 ## Backup reminders in today
 

@@ -68,7 +68,7 @@ def declared_interest_agencies(finding, entry):
     if not isinstance(declared, list) or not isinstance(finding, dict):
         return []
     # Same membership as content.finding_agency_ids (primary, then extras); not imported, as content imports this
-    # module and the workers scope check pins review.py's import closure.
+    # module.
     extra = finding.get("also_agency_ids")
     members = [finding.get("agency_id"), *(extra if isinstance(extra, list) else ())]
     return [item for i, item in enumerate(members) if isinstance(item, str) and item in declared

@@ -4,8 +4,6 @@ __pycache__/
 .env
 .env.*
 !.env.example
-.dev.vars*
-.wrangler/
 private/
 /reports/
 campaigns/
@@ -22,5 +20,6 @@ build/
 dist/
 *.egg-info/
 
-# Real Cloudflare deploy config (account ids); the tracked template is wrangler.deploy.example.jsonc
-workers/workspace/wrangler.deploy.jsonc
+# The removed hosted version leaves private files in older checkouts (.dev.vars, .wrangler, node_modules): never
+# commit them, and do not let them make a release checkout dirty (release_manifest.source_manifest).
+/workers/

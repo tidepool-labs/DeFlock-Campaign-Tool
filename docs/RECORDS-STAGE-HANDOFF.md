@@ -203,8 +203,7 @@ with provider receipt; ambiguous sends and unresolved responses remain visible.
 
 `campaign_tool.outbox.Outbox.propose`, `approve`, `send` and `reconcile` provide
 journal/idempotency and agency/fee bounds. The identity key binds kind, request,
-scope version and intent. Verify that the deployed transport is configured;
-Workers executors can remain blocked. An approval declaration in a draft is not
+scope version and intent. Verify that the transport is configured. An approval declaration in a draft is not
 external sending authorization. Require item approval and verified recipient.
 Use existing caps; do not add recipients, providers or credentials to clear a hold.
 New messages enter capture, not a fabricated response receipt. An explicit no-action
