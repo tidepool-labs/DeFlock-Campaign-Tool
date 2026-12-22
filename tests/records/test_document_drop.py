@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from campaign_tool.records import analysis_export, approval_queue, console_documents, document_import, run, unattended
+from campaign_tool.records import analysis_export, approval_queue, console_documents, document_import, run
 from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter
 from campaign_tool.records.intake import document_drop as drop, eml_export
 from campaign_tool.records.ledger import store, stages
@@ -25,6 +25,7 @@ from campaign_tool.records.recovery import backup_v2
 from campaign_tool.records.runner.canonical_documents import CanonicalDocumentsBackend
 from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
 from campaign_tool.records.runner.contracts import Folder
+from tests.records.daily_steps import process
 from tests.records.ocr_fixtures import mixed_pdf
 from tests.records import test_ledger_occurrences
 from tests.records.test_outcome_factsheets import FactSheetsTests as _Facts
@@ -46,8 +47,7 @@ def xlsx_bytes():
 def fixture_parent():
     """Use a trusted fixture parent and require it to be owned by this user."""
     parent = private_fixture_parent()
-    with drop.PrivateDir(str(parent), private=False) as directory:
-        drop.require(os.fstat(directory.fd).st_uid == os.getuid())
+    drop.require(parent.stat().st_uid == os.getuid())
     return parent
 
 
@@ -633,45 +633,44 @@ class DocumentDropTests(unittest.TestCase):
         with store.ledger(pipeline.root.ledger, readonly=True) as con:
             self.assertEqual(con.execute("SELECT count(*) FROM originals").fetchone()[0], 0)
 
+    def ingest(self, manifest, *, safety=None, root=None):
+        pipeline = run.Pipeline(str(root or self.root))
+        safety = safety or document_import.RunScopedSafety(limit=1)
+        with self.readonly():
+            return drop.ingest(pipeline, str(self.input), manifest["sha256"], safety), safety
+
     def test_failed_attempt_consumes_budget(self):
         self.add("broken.pdf", b"not pdf")
-        manifest = self.manifest()
-        pipeline = unattended.UnattendedPipeline(str(self.root))
-        with self.readonly():
-            report = pipeline.run(documents=str(self.input), document_manifest_sha256=manifest["sha256"])
-        self.assertEqual(len(report["intake"]["failures"]), 1)
-        self.assertEqual(report["status"], "failed")
-        self.assertFalse(report["substantive_complete"])
-        self.assertEqual(pipeline.safety.phases["intake"]["attempted"], 1)
+        report, safety = self.ingest(self.manifest(), safety=document_import.RunScopedSafety())
+        self.assertEqual((len(report["failures"]), report["preserved"]), (1, []))
+        self.assertEqual((safety.attempted, safety.hold), (1, "fetch_or_preserve_failed"))
 
-    def test_genuine_cli_xlsx_extraction(self):
-        self.add()
-        manifest = self.manifest()
+    def extracted(self):
+        """Import the drop with the command, then extract it as the daily run does."""
         output = io.StringIO()
-        with self.readonly(), patch("campaign_tool.records.runtime.require", return_value=True), \
-                patch.dict(os.environ, {key: os.environ[key] for key in ("PYTHONPATH", "TMPDIR", "PATH")
-                                        if key in os.environ}, clear=True), contextlib.redirect_stdout(output):
-            code = run.main(["--root", str(self.root), "--documents", str(self.input),
-                             "--document-manifest-sha256", manifest["sha256"], "--unattended", "--json"])
+        with self.readonly(), contextlib.redirect_stdout(output):
+            run.Pipeline(str(self.root))
+            code = document_import.main(["--root", str(self.root), "--documents", str(self.input),
+                                         "--document-manifest-sha256", self.manifest()["sha256"], "--json"])
         report = json.loads(output.getvalue())
-        self.assertIn(code, (0, 3))
-        self.assertEqual(report["intake"]["documents"], 1)
-        self.assertEqual(report["intake"]["messages"], 0)
-        self.assertEqual(len(report["intake"]["preserved"]), 1)
-        self.assertFalse(report["substantive_complete"])
-        self.assertEqual(report["substantive_review_status"], "queued")
+        self.assertEqual((code, report["documents"], len(report["preserved"])), (0, 1, 1))
         with store.ledger(run.Root(str(self.root)).ledger, readonly=True) as con:
             self.assertEqual(con.execute("SELECT count(*) FROM originals").fetchone()[0], 1)
-            self.assertEqual(con.execute("SELECT status FROM stage_state WHERE stage='extract'").fetchone()[0], "pending")
-            self.assertEqual(con.execute("SELECT count(*) FROM units").fetchone()[0], 0)
-        self.assertEqual(code, 3)
-        self.assertEqual(report["subjects"][0]["stages"]["extract"], "blocked")
+            self.assertEqual(con.execute("SELECT count(*) FROM mail_messages").fetchone()[0], 0)
+        process(run.Pipeline(str(self.root)))
         receipts = list((self.root / "extract").glob("extract-*/extraction.json"))
         self.assertEqual(len(receipts), 1)
-        receipt = json.loads(receipts[0].read_text())
+        return json.loads(receipts[0].read_text())
+
+    def test_genuine_cli_xlsx_extraction(self):
+        path = self.add()
+        receipt = self.extracted()
+        with store.ledger(run.Root(str(self.root)).ledger, readonly=True) as con:
+            self.assertEqual(con.execute("SELECT status FROM stage_state WHERE stage='extract'").fetchone()[0], "pending")
+            self.assertEqual(con.execute("SELECT count(*) FROM units").fetchone()[0], 0)
         self.assertEqual(receipt["status"], "partial")
         self.assertEqual(receipt["parser"], "legacy-intake:xlsx")
-        self.assertEqual(receipt["original_sha256"], manifest["entries"][0]["sha256"])
+        self.assertEqual(receipt["original_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
         warnings = [issue for issue in receipt["issues"]
                     if issue["code"] == "workbook_cached_values_and_objects_not_reviewed"]
         self.assertEqual(len(warnings), 1)
@@ -684,38 +683,21 @@ class DocumentDropTests(unittest.TestCase):
 
     def test_csv_extraction_keeps_quoted_and_formula_like_values_literal(self):
         self.add("sample.csv", b'field,note\r\n"two, words",=1+2\r\n')
-        manifest = self.manifest()
-        pipeline = unattended.UnattendedPipeline(str(self.root))
-        with self.readonly():
-            report = pipeline.run(documents=str(self.input), document_manifest_sha256=manifest["sha256"])
-        self.assertEqual(len(report["intake"]["preserved"]), 1)
-        self.assertFalse(report["substantive_complete"])
-        receipts = list((self.root / "extract").glob("extract-*/extraction.json"))
-        self.assertEqual(len(receipts), 1)
-        receipt = json.loads(receipts[0].read_text())
+        receipt = self.extracted()
         self.assertEqual(receipt["parser"], "legacy-intake:csv")
         rows = [unit for unit in receipt["units"] if unit["kind"] == "csv_row"]
         self.assertEqual([r["data"]["values"] for r in rows], [["two, words", "=1+2"]])
 
     def test_pdf_partial_is_not_full_review(self):
         self.add("scan.pdf", mixed_pdf())
-        manifest = self.manifest()
-        pipeline = unattended.UnattendedPipeline(str(self.root))
-        with self.readonly():
-            report = pipeline.run(documents=str(self.input), document_manifest_sha256=manifest["sha256"])
-        self.assertEqual(len(report["intake"]["preserved"]), 1)
-        self.assertFalse(report["substantive_complete"])
-        self.assertNotEqual(report["counts"]["extract"]["done"], 1)
-
-    def test_ambiguous_cli_selectors_rejected(self):
-        with self.assertRaises(SystemExit):
-            unattended.main(["--root", str(self.root), "--documents", str(self.input),
-                             "--document-manifest-sha256", "a" * 64, "--inbox", str(self.input)])
+        self.assertNotEqual(self.extracted()["status"], "complete")
+        with store.ledger(run.Root(str(self.root)).ledger, readonly=True) as con:
+            self.assertNotEqual(con.execute("SELECT status FROM stage_state WHERE stage='extract'").fetchone()[0], "done")
 
     def test_missing_manifest_rejected(self):
-        pipeline = unattended.UnattendedPipeline(str(self.root))
-        with self.assertRaises(run.RunError):
-            pipeline.run(documents=str(self.input))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            document_import.main(["--root", str(self.root), "--documents", str(self.input)])
+        self.assertEqual(caught.exception.code, 2)
 
     def test_mixed_mail_and_local_shared_bytes_both_orders(self):
         raw = xlsx_bytes()
@@ -756,14 +738,9 @@ class DocumentDropTests(unittest.TestCase):
         self.add("first.xlsx")
         self.add("second.xlsx", xlsx_bytes() + b"synthetic ZIP trailing bytes")
         manifest = self.manifest()
-        from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy
-        policy = RunSafetyPolicy(max_fetches=1)
         def intake():
-            pipeline = unattended.UnattendedPipeline(str(self.root), policy=policy)
-            pipeline.safety = RunSafety(pipeline.root.ledger, policy)
-            with self.readonly():
-                report = pipeline.ingest_documents(str(self.input), manifest["sha256"])
-            self.assertEqual(pipeline.safety.phases["intake"]["attempted"], 1)
+            report, safety = self.ingest(manifest)
+            self.assertEqual((safety.attempted, safety.hold), (1, None))
             return report
         one, two = intake(), intake()
         self.assertEqual((one["cursor_start"], one["cursor_next"], one["deferred"]), (0, 1, 1))
@@ -781,35 +758,19 @@ class DocumentDropTests(unittest.TestCase):
     def test_progress_never_reused_for_changed_manifest(self):
         self.add("first.xlsx")
         self.add("second.xlsx", xlsx_bytes() + b"synthetic ZIP trailing bytes")
-        manifest = self.manifest()
-        from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy
-        policy = RunSafetyPolicy(max_fetches=1)
-        pipeline = unattended.UnattendedPipeline(str(self.root), policy=policy)
-        pipeline.safety = RunSafety(pipeline.root.ledger, policy)
-        with self.readonly():
-            first = pipeline.ingest_documents(str(self.input), manifest["sha256"])
-        self.assertEqual(first["cursor_next"], 1)
+        self.assertEqual(self.ingest(self.manifest())[0]["cursor_next"], 1)
         self.add("third.xlsx", xlsx_bytes() + b"another synthetic ZIP tail")
         changed = self.manifest()
-        pipeline = unattended.UnattendedPipeline(str(self.root), policy=policy)
-        pipeline.safety = RunSafety(pipeline.root.ledger, policy)
-        with self.readonly():
-            report = pipeline.ingest_documents(str(self.input), changed["sha256"])
+        report, safety = self.ingest(changed)
         self.assertEqual(report["cursor_start"], 0)
         self.assertEqual(report["manifest_sha256"], changed["sha256"])
-        self.assertEqual(pipeline.safety.phases["intake"]["attempted"], 1)
+        self.assertEqual(safety.attempted, 1)
 
     def test_failed_attempt_does_not_advance_progress(self):
         self.add("broken.xlsx", b"not a workbook")
-        manifest = self.manifest()
-        from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy
-        pipeline = unattended.UnattendedPipeline(str(self.root))
-        pipeline.safety = RunSafety(pipeline.root.ledger, RunSafetyPolicy(max_fetches=1))
-        with self.readonly():
-            report = pipeline.ingest_documents(str(self.input), manifest["sha256"])
+        report, safety = self.ingest(self.manifest())
         self.assertEqual((report["cursor_start"], report["cursor_next"]), (0, 0))
-        self.assertEqual(pipeline.safety.phases["intake"]["attempted"], 1)
-        self.assertEqual(pipeline.safety.phases["intake"]["failed"], 1)
+        self.assertEqual((safety.attempted, safety.hold), (1, "fetch_or_preserve_failed"))
 
     def test_fixture_root_passes_real_owner_and_ancestor_guards(self):
         self.assertEqual(self.base.parent, fixture_parent())
@@ -828,64 +789,75 @@ class DocumentDropTests(unittest.TestCase):
         with self.assertRaises(Exception):
             drop.snapshot(str(child))
 
+    def test_private_directory_refuses_open_shared_linked_and_root_paths(self):
+        shared, readable, link = self.base / "shared", self.base / "readable", self.base / "link"
+        for path, mode in ((shared, 0o777), (readable, 0o755)):
+            path.mkdir(mode=0o700)
+            path.chmod(mode)
+        link.symlink_to(self.input, target_is_directory=True)
+        for path in (shared, readable, "/", "relative", str(self.base) + "/../" + self.base.name):
+            with self.subTest(path=str(path)), self.assertRaises(drop.Rejected):
+                drop.PrivateDir(path)
+        with self.assertRaises(OSError):
+            drop.PrivateDir(link)
+
+    def test_private_directory_notices_a_swap_and_refuses_unsafe_files(self):
+        path = self.add()
+        with drop.PrivateDir(self.input) as directory:
+            os.link(path, self.input / "second-name.pdf")
+            with self.assertRaises(drop.Rejected):
+                directory.open_file(path.name)
+            os.unlink(self.input / "second-name.pdf")
+            os.close(directory.open_file(path.name))
+            path.chmod(0o640)
+            with self.assertRaises(drop.Rejected):
+                directory.open_file(path.name)
+            self.input.rename(self.base / "moved-away")
+            self.input.mkdir(mode=0o700)
+            with self.assertRaises(drop.Rejected):
+                directory.check()
+
     def test_symlink_synthetic_ancestor_still_rejected(self):
         alias = self.base / "parent-alias"
         alias.symlink_to(self.base, target_is_directory=True)
         with self.assertRaises(Exception):
             drop.snapshot(str(alias / "documents"))
 
+    def set_progress(self, manifest, cursor, root=None):
+        key = "document-drop-progress-v1:" + drop.identity_digest(["local", str(self.input.absolute())])
+        with store.ledger(run.Pipeline(str(root or self.root)).root.ledger) as con:
+            con.execute("INSERT INTO ledger_meta(key,value) VALUES(?,?)", (key, json.dumps({
+                "schema": "document-drop-progress-v1", "manifest_sha256": manifest["sha256"], "next": cursor})))
+            con.commit()
+
     def test_nonempty_end_or_overrun_cursor_rejected_across_fresh_instances(self):
         self.add()
         manifest = self.manifest()
-        from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy
-        key = "document-drop-progress-v1:" + drop.identity_digest(["local", str(self.input.absolute())])
         for bad in (manifest["documents"], manifest["documents"] + 1):
             with self.subTest(next=bad):
                 case_root = self.base / ("cursor-" + str(bad))
-                initial = unattended.UnattendedPipeline(str(case_root))
-                with store.ledger(initial.root.ledger) as con:
-                    con.execute("INSERT INTO ledger_meta(key,value) VALUES(?,?)", (key, json.dumps({
-                        "schema": "document-drop-progress-v1", "manifest_sha256": manifest["sha256"], "next": bad})))
-                    con.commit()
+                self.set_progress(manifest, bad, case_root)
                 for repeat in range(2):
-                    pipeline = unattended.UnattendedPipeline(str(case_root))
-                    pipeline.safety = RunSafety(pipeline.root.ledger, RunSafetyPolicy(max_fetches=1))
-                    with self.readonly(), self.assertRaisesRegex(ValueError, "invalid_safety_state"):
-                        pipeline.ingest_documents(str(self.input), manifest["sha256"])
-                    self.assertEqual(pipeline.safety.state["hold"], "invalid_safety_state")
-                    self.assertEqual(pipeline.safety.phases["intake"]["attempted"], 0)
-                    with store.ledger(pipeline.root.ledger, readonly=True) as con:
+                    safety = document_import.RunScopedSafety()
+                    with self.assertRaisesRegex(ValueError, "invalid_safety_state"):
+                        self.ingest(manifest, safety=safety, root=case_root)
+                    self.assertEqual((safety.hold, safety.attempted), ("invalid_safety_state", 0))
+                    with store.ledger(run.Root(str(case_root)).ledger, readonly=True) as con:
                         self.assertEqual(con.execute("SELECT count(*) FROM originals").fetchone()[0], 0)
 
     def test_empty_matching_zero_cursor_remains_valid(self):
         manifest = self.manifest()
-        from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy
-        pipeline = unattended.UnattendedPipeline(str(self.root))
-        key = "document-drop-progress-v1:" + drop.identity_digest(["local", str(self.input.absolute())])
-        with store.ledger(pipeline.root.ledger) as con:
-            con.execute("INSERT INTO ledger_meta(key,value) VALUES(?,?)", (key, json.dumps({
-                "schema": "document-drop-progress-v1", "manifest_sha256": manifest["sha256"], "next": 0})))
-            con.commit()
-        pipeline.safety = RunSafety(pipeline.root.ledger, RunSafetyPolicy(max_fetches=1))
-        with self.readonly():
-            report = pipeline.ingest_documents(str(self.input), manifest["sha256"])
+        self.set_progress(manifest, 0)
+        report, safety = self.ingest(manifest)
         self.assertEqual((report["documents"], report["cursor_start"], report["cursor_next"]), (0, 0, 0))
-        self.assertFalse(pipeline.safety.stopped)
-        self.assertEqual(pipeline.safety.phases["intake"]["attempted"], 0)
+        self.assertEqual((safety.stopped, safety.attempted), (False, 0))
 
     def test_invalid_cursor_never_clears_existing_hold(self):
         self.add()
         manifest = self.manifest()
-        from campaign_tool.records.run_safety import RunSafety, RunSafetyPolicy
-        pipeline = unattended.UnattendedPipeline(str(self.root))
-        key = "document-drop-progress-v1:" + drop.identity_digest(["local", str(self.input.absolute())])
-        with store.ledger(pipeline.root.ledger) as con:
-            con.execute("INSERT INTO ledger_meta(key,value) VALUES(?,?)", (key, json.dumps({
-                "schema": "document-drop-progress-v1", "manifest_sha256": manifest["sha256"], "next": manifest["documents"]})))
-            con.commit()
-        pipeline.safety = RunSafety(pipeline.root.ledger, RunSafetyPolicy())
-        pipeline.safety.stop("failure_rate_exceeded")
-        with self.readonly(), self.assertRaisesRegex(ValueError, "invalid_safety_state"):
-            pipeline.ingest_documents(str(self.input), manifest["sha256"])
-        self.assertEqual(pipeline.safety.state["hold"], "failure_rate_exceeded")
-        self.assertEqual(pipeline.safety.phases["intake"]["attempted"], 0)
+        self.set_progress(manifest, manifest["documents"])
+        safety = document_import.RunScopedSafety()
+        safety.stop("failure_rate_exceeded")
+        with self.assertRaisesRegex(ValueError, "invalid_safety_state"):
+            self.ingest(manifest, safety=safety)
+        self.assertEqual((safety.hold, safety.attempted), ("failure_rate_exceeded", 0))

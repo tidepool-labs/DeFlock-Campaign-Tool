@@ -1,25 +1,15 @@
-"""IMAP intake with owner-only credentials and a global attempted-fetch budget.
-
-Messages use BODY.PEEK[]; only fully preserved messages advance checkpoints.
-Failures stop their folder, not visibility of the remaining folders.
-"""
-from datetime import datetime, timezone
-import hashlib
+"""Owner-only mailbox settings, the IMAP connection and the fixed failure codes of mail intake."""
 import imaplib
 import json
 import os
 from pathlib import Path
-import re
 import ssl
 import stat
 
-from . import eml_export, mail_delta
+from . import mail_delta
 from .rfc822_adapter import RFC822AdapterError, RFC822_FAILURE_CODES
 from .rfc822_inventory import RFC822InventoryError
-from ..runner.contracts import Folder
 
-VERSION = "records-imap-intake-v1"
-MAX_MESSAGE = eml_export.MAX_MESSAGE
 DEFAULT_MAX_MESSAGES_PER_RUN = 200
 MAX_CREDENTIAL_BYTES = 64 * 1024
 CHECKPOINTS_SQL = """
@@ -80,10 +70,6 @@ def _failure_code(error):
         if type(code) is str and len(code) <= 64 and code in allowed:
             return code
     return "fetch_or_preserve_failed"
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _unique_object(pairs):
@@ -214,13 +200,6 @@ def load_config(path):
             "folders": folders, "timeout": timeout, "max_messages_per_run": limit}
 
 
-def redacted(config):
-    # Allowlist operational fields: neither credentials nor source documents/descriptors
-    # (including unknown nested fields) can enter run identity.
-    fields = ("host", "port", "ssl", "username", "account_id", "folders", "timeout", "max_messages_per_run")
-    return {key: config[key] for key in fields if key in config}
-
-
 def default_client_factory(config):
     """Implicit TLS with the certificate and host name checked; there is no plaintext or STARTTLS path.
 
@@ -234,178 +213,5 @@ def default_client_factory(config):
     return client
 
 
-_LIST = re.compile(rb'\((?P<flags>[^)]*)\)\s+(?P<delim>"[^"]*"|NIL)\s+(?P<name>"(?:[^"\\]|\\.)*"|\S+)')
-
-
-def parse_list_line(line):
-    """Mailbox name from one LIST response line; None for \\Noselect entries."""
-    if isinstance(line, tuple):
-        head, name = line
-        if b"\\Noselect" in head:
-            return None
-        return name.decode("utf-8", "replace")
-    match = _LIST.match(line)
-    if not match:
-        return None
-    if b"\\Noselect" in match.group("flags"):
-        return None
-    name = match.group("name")
-    if name.startswith(b'"'):
-        name = name[1:-1].replace(b'\\"', b'"').replace(b"\\\\", b"\\")
-    return name.decode("utf-8", "replace")
-
-
-def _ok(status, what):
-    if status != "OK":
-        raise IntakeError("imap_" + what + "_failed")
-
-
 def _quote(name):
     return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-class IMAPIntake:
-    def __init__(self, config, *, ledger, mail_root, backend, alert, client_factory=None):
-        self.config, self.ledger, self.mail_root = config, ledger, Path(mail_root)
-        self.backend, self.alert = backend, alert
-        self.client_factory = client_factory or default_client_factory
-
-    def _checkpoint(self, con, folder):
-        con.executescript(CHECKPOINTS_SQL)
-        row = con.execute("SELECT uidvalidity,highest_uid FROM mail_checkpoints WHERE account=? AND folder=?",
-                          (self.config["account_id"], folder)).fetchone()
-        return (row[0], row[1]) if row else None
-
-    def _save(self, con, folder, uidvalidity, highest_uid, success):
-        con.execute("INSERT INTO mail_checkpoints(account,folder,uidvalidity,highest_uid,last_success_at,updated_at) "
-                    "VALUES(?,?,?,?,?,?) ON CONFLICT(account,folder) DO UPDATE SET uidvalidity=excluded.uidvalidity,"
-                    "highest_uid=excluded.highest_uid,last_success_at=COALESCE(excluded.last_success_at,mail_checkpoints.last_success_at),"
-                    "updated_at=excluded.updated_at",
-                    (self.config["account_id"], folder, uidvalidity, highest_uid, now() if success else None, now()))
-        con.commit()
-
-    def list_folders(self, client):
-        status, lines = client.list()
-        _ok(status, "list")
-        names = [name for name in (parse_list_line(line) for line in lines or []) if name]
-        return sorted(set(names))
-
-    def select(self, client, folder):
-        status, data = client.select(_quote(folder), readonly=True)
-        _ok(status, "select")
-        status, validity = client.response("UIDVALIDITY")
-        values = [v for v in (validity or []) if v]
-        if not values:
-            raise IntakeError("imap_uidvalidity_missing")
-        return int(values[0])
-
-    def new_uids(self, client, after_uid):
-        status, data = client.uid("SEARCH", None, f"UID {after_uid + 1}:*")
-        _ok(status, "search")
-        uids = sorted({int(x) for x in (data[0] or b"").split()} if data else set())
-        return [uid for uid in uids if uid > after_uid]
-
-    def fetch(self, client, uid):
-        status, data = client.uid("FETCH", str(uid), "(BODY.PEEK[])")
-        _ok(status, "fetch")
-        for item in data or []:
-            if isinstance(item, tuple) and len(item) == 2 and isinstance(item[1], (bytes, bytearray)):
-                raw = bytes(item[1])
-                if len(raw) > MAX_MESSAGE:
-                    raise IntakeError("message_size_limit")
-                return raw
-        raise IntakeError("imap_fetch_empty")
-
-    def run(self):
-        from ..ledger import store
-        limit = _message_limit(self.config)
-        report = {"schema": "records-imap-intake-report-v1", "account": self.config["account_id"],
-                  "folders": [], "preserved": 0, "failures": 0, "unconfigured_folders": [],
-                  "max_messages_per_run": limit, "attempted": 0, "deferred": 0, "limit_reached": False}
-        try:
-            client = self.client_factory(self.config)
-        except Exception:
-            raise IntakeError("imap_connection_or_login_failed") from None
-        try:
-            available = self.list_folders(client)
-            wanted = self.config["folders"] if self.config["folders"] is not None else available
-            for name in available:
-                if name not in wanted:
-                    report["unconfigured_folders"].append(name)
-                    self.alert("mail:unconfigured_folder:" + name, owner="owner")
-            for folder in wanted:
-                entry = {"folder": folder, "new": 0, "preserved": 0, "failed": None, "uidvalidity_reset": False,
-                         "attempted": 0, "deferred": 0, "limit_reached": False}
-                report["folders"].append(entry)
-                if folder not in available:
-                    entry["failed"] = "folder_missing"
-                    self.alert("mail:missing_folder:" + folder, owner="owner")
-                    report["failures"] += 1
-                    continue
-                try:
-                    validity = self.select(client, folder)
-                except Exception:
-                    entry["failed"] = "imap_select_failed"
-                    report["failures"] += 1
-                    continue
-                with store.ledger(self.ledger) as con:
-                    checkpoint = self._checkpoint(con, folder)
-                    after = 0
-                    if checkpoint is not None:
-                        if checkpoint[0] != validity:
-                            entry["uidvalidity_reset"] = True
-                            self.alert("mail:uidvalidity_reset:" + folder, owner="runtime")
-                        else:
-                            after = checkpoint[1]
-                    if checkpoint is None or checkpoint[0] != validity:
-                        self._save(con, folder, validity, 0, success=False)
-                try:
-                    uids = self.new_uids(client, after)
-                except Exception:
-                    entry["failed"] = "imap_search_failed"
-                    report["failures"] += 1
-                    continue
-                entry["new"] = len(uids)
-                highest = after
-                for uid in uids:
-                    if report["attempted"] >= limit:
-                        break
-                    # Charge before FETCH, including failed fetches and replayed bytes.
-                    entry["attempted"] += 1
-                    report["attempted"] += 1
-                    try:
-                        raw = self.fetch(client, uid)
-                        receipt = eml_export.export_message(raw, mail_root=self.mail_root, account=self.config["account_id"],
-                                                            mailbox=folder, uidvalidity=validity, uid=uid)
-                        self.backend.preserve(receipt, self.config["account_id"], Folder(folder, validity), uid)
-                        with store.ledger(self.ledger) as con:
-                            self._save(con, folder, validity, uid, success=True)
-                        highest = uid
-                        entry["preserved"] += 1
-                        report["preserved"] += 1
-                    except Exception as error:
-                        code = _failure_code(error)
-                        entry["failed"] = f"uid {uid}: {code}"
-                        report["failures"] += 1
-                        self.alert(f"mail:preserve_failed:{folder}:{uid}", owner="runtime")
-                        break
-                else:
-                    with store.ledger(self.ledger) as con:
-                        self._save(con, folder, validity, highest, success=True)
-                entry["deferred"] = len(uids) - entry["attempted"]
-                report["deferred"] += entry["deferred"]
-                entry["limit_reached"] = report["attempted"] >= limit and entry["deferred"] > 0
-            report["limit_reached"] = report["attempted"] >= limit
-        except Exception:
-            raise IntakeError("imap_intake_failed") from None
-        finally:
-            try:
-                client.logout()
-            except Exception:
-                pass
-        return report
-
-
-def fingerprint(config):
-    """Non-secret identity of the mailbox configuration for run records."""
-    return hashlib.sha256(json.dumps(redacted(config), sort_keys=True).encode()).hexdigest()

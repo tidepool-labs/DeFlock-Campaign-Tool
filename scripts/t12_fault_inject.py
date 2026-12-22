@@ -115,10 +115,13 @@ def portal_404(project, approval_file):
             if item is None:
                 raise Refused("synthetic_item_not_enrolled")
             if item["state"] in ("pending", "retry"):
+                limits, started = engine.Limits(), time.monotonic()
                 engine._attempt_item(queue, item, approval_loader=loader,
                                      egress=lambda candidate: candidate == url,
-                                     transport=transport, limits=engine.Limits(), wall=time.time,
-                                     mono=time.monotonic, fault=None, outcome=outcome)
+                                     transport=transport, limits=limits, wall=time.time,
+                                     mono=time.monotonic, fault=None, outcome=outcome,
+                                     budget={"item_started": started, "deadline": started + limits.timeout,
+                                             "remaining": limits.max_bytes, "received": 0})
             item = queue.db.execute("SELECT state,reason FROM portal_items WHERE id=?",
                                     (item["id"],)).fetchone()
             last = queue.db.execute("SELECT a.evidence_json FROM portal_attempts a JOIN portal_items i "

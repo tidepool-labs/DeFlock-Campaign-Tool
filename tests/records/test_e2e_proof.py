@@ -16,7 +16,7 @@ from unittest import mock
 
 from campaign_tool import law
 from campaign_tool.records import approval_queue, e2e_proof, native_extract, notify_text, run_stages
-from tests.records.test_run_slice import synthetic_email
+from tests.records.mail_fixture import synthetic_email
 
 
 def png_scan():

@@ -24,7 +24,7 @@ from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
 from campaign_tool.records.runner.canonical_reconciliation import CanonicalOriginalReconciler
 from campaign_tool.records.runner.contracts import Folder
 from campaign_tool.records.runner.core import hid
-from tests.records.test_export_bridge import synthetic_message, PDFS
+from tests.records.mail_fixture import synthetic_message, PDFS
 from tests.records import test_ledger_occurrences as projection_fixtures
 from tests.records.test_mail_resolution_policy import approved, value
 from tests.records.test_original_reconciliation import fictional_policy

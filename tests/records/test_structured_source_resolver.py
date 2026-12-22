@@ -14,7 +14,8 @@ from campaign_tool.records.detectors.core import digest
 from campaign_tool.records.ledger import store
 from campaign_tool.records.run import Pipeline, sha
 from tests.records import test_structured_context_boundary as boundary
-from tests.records.test_run_slice import synthetic_email
+from tests.records.daily_steps import process
+from tests.records.mail_fixture import synthetic_email
 
 
 class SourceResolverTests(unittest.TestCase):
@@ -31,7 +32,7 @@ class SourceResolverTests(unittest.TestCase):
         raw = b"Synthetic supporting policy text; no verified legal dates or applicability."
         (self.inbox / "support.eml").write_bytes(synthetic_email(attachment=raw))
         self.pipeline = Pipeline(self.pipeline.root.path)
-        self.pipeline.run(self.inbox)
+        process(self.pipeline, self.inbox)
         return sha(raw)
 
     def test_complete_explicit_primary_support_inventory_and_no_mutation(self):

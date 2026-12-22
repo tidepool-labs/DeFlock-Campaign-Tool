@@ -1,7 +1,6 @@
 """Real synthetic-ledger contextual invalidation, dates and crash/replay."""
 import copy
 from datetime import date
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,8 +10,9 @@ from campaign_tool.digest import model
 from campaign_tool.records import context_runtime as runtime, publish
 from campaign_tool.records.ledger import store
 from campaign_tool.records.run import Pipeline, root_lock, sha
-from tests.records.test_run_slice import synthetic_email
-from tests.records.review_retirement_fixtures import independent_proposal
+from tests.records.daily_steps import process
+from tests.records.mail_fixture import synthetic_email
+from tests.records.preaccepted_publication import seed
 
 
 class ContextRuntimeTests(unittest.TestCase):
@@ -29,10 +29,14 @@ class ContextRuntimeTests(unittest.TestCase):
         inbox.mkdir(mode=0o700)
         (inbox / "synthetic.eml").write_bytes(synthetic_email(attachment=self.original))
         pipeline = Pipeline(self.root, **options)
-        report = pipeline.run(inbox)
-        self.assertEqual(report["counts"]["detect"]["done"], 2)
-        self.assertEqual(report["counts"]["review"]["blocked"], 2)
+        process(pipeline, inbox)
+        self.assertEqual(pipeline._states(self.subject)["catalog"]["status"], "done")
         return pipeline
+
+    def reviewed(self):
+        """The same original with every stage done and a proposal the owner can approve."""
+        self.initial()
+        return seed(Pipeline(self.root), self.original, "# Fictional policy\n\nThe synthetic policy describes 90-day retention.\n")
 
     def pointer(self):
         with store.ledger(self.root / "ledger.sqlite", readonly=True) as con:
@@ -42,7 +46,6 @@ class ContextRuntimeTests(unittest.TestCase):
     def test_receipt_and_cli_dates_never_become_conduct_or_retention(self):
         pipeline = self.initial(event_date=date(2040, 1, 1))
         current = runtime.snapshot(pipeline, self.subject)
-        self.assertIsNone(pipeline._event_date(self.subject))
         self.assertEqual(current["context"]["dates"], {role: [] for role in ("conduct", "receipt", "disclosure", "retention")})
         evidence = current["context"]["evidence_context"]
         self.assertTrue(evidence["receipt_declarations"])
@@ -51,7 +54,7 @@ class ContextRuntimeTests(unittest.TestCase):
         self.assertFalse(pipeline._content(self.subject, "catalog")["metadata"].get("date_from"))
 
     def test_changed_rule_text_reopens_analysis_but_keeps_original_extraction(self):
-        self.initial()
+        self.reviewed()
         pipeline = Pipeline(self.root)
         pipeline.package = copy.deepcopy(pipeline.package)
         pipeline.package["rules"][0]["duty"] += " Synthetic corrected wording."
@@ -67,7 +70,7 @@ class ContextRuntimeTests(unittest.TestCase):
         self.assertEqual(states["review"]["status"], "pending")
 
     def test_prompt_revision_reopens_review_without_reextracting_or_redetecting(self):
-        self.initial()
+        self.reviewed()
         pipeline = Pipeline(self.root)
         before = pipeline._states(self.subject)
         with root_lock(self.root), patch.object(model, "SYSTEM_PROMPT", model.SYSTEM_PROMPT + "\nSynthetic prompt revision."):
@@ -96,8 +99,7 @@ class ContextRuntimeTests(unittest.TestCase):
             self.assertEqual(con.execute("SELECT count(*) FROM originals WHERE sha256=?", (self.subject,)).fetchone()[0], 1)
 
     def test_revocation_commits_before_invalidation_crash_and_replay_retains_history(self):
-        subject, proposal = independent_proposal(self.root, self.base / "inbox", original=self.original)
-        self.assertEqual(subject, self.subject)
+        proposal = self.reviewed()
         publish.approve(self.root, proposal, owner_id="synthetic-owner")
         prior = self.pointer()
         with store.ledger(self.root / "ledger.sqlite", readonly=True) as con:
@@ -136,14 +138,18 @@ class ContextRuntimeTests(unittest.TestCase):
         self.assertEqual(self.pointer(), prior)
 
     def test_unchanged_context_reuses_immutable_snapshot(self):
-        pipeline = self.initial()
+        self.initial()
         prior = self.pointer()
-        again = Pipeline(self.root).run(None)
+        again = Pipeline(self.root)
+        with root_lock(self.root):
+            stage = again._open_stage_run()
+            _, plan = runtime.reconcile(again, self.subject, stage["runner"])
+            again._close_stage_run({"synthetic": True})
+        self.assertEqual(plan["stages"], [])
         self.assertEqual(self.pointer(), prior)
-        self.assertTrue(all(not item.get("context_invalidated") for item in again["subjects"]))
 
     def test_invalid_snapshot_pointer_revokes_approval_without_deleting_history(self):
-        _, proposal = independent_proposal(self.root, self.base / "inbox", original=self.original)
+        proposal = self.reviewed()
         publish.approve(self.root, proposal, owner_id="synthetic-owner")
         pipeline = Pipeline(self.root)
         with store.ledger(pipeline.root.ledger) as con:
@@ -160,17 +166,3 @@ class ContextRuntimeTests(unittest.TestCase):
         with store.ledger(pipeline.root.ledger, readonly=True) as con:
             self.assertEqual(con.execute("SELECT owner_approval FROM proposals WHERE id=?", (proposal,)).fetchone()[0], "none")
             self.assertGreater(con.execute("SELECT count(*) FROM receipts").fetchone()[0], 0)
-
-    def test_unresolved_comparison_is_denied_and_blocks_publication(self):
-        _, proposal = independent_proposal(self.root, self.base / "inbox", original=self.original)
-        publish.approve(self.root, proposal, owner_id="synthetic-owner")
-        pipeline = Pipeline(self.root)
-        with root_lock(self.root):
-            stage = pipeline._open_stage_run()
-            result = pipeline.stage_compare(self.subject, stage)
-            self.assertEqual(result["status"], "blocked")
-            pipeline._close_stage_run({"synthetic_unresolved": True})
-        self.assertEqual(pipeline._content(self.subject, "compare")["classification"],
-                         "VERSION_OR_APPLICABILITY_UNRESOLVED")
-        with self.assertRaises(publish.PublishError):
-            publish.publish(self.root, proposal, staging=self.base / "target")

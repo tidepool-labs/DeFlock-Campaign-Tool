@@ -112,7 +112,7 @@ class ProjectionTests(unittest.TestCase):
 
     def test_error_internal_is_validated_and_never_free_text(self):
         # BACKLOG-EXTRACT-1: an argument-less error keeps reason unlisted but is named by type and function.
-        good = {"type": "Rejected", "where": "campaign_tool.records.container_host.require"}
+        good = {"type": "Rejected", "where": "campaign_tool.records.intake.document_drop.require"}
         doc = ef.build_manifest(body(row("EXTRACT_ERROR", refusal_code="unlisted", refusal_source="form_resolution",
                                          internal=good)))["documents"][0]
         self.assertEqual((doc["internal"], doc["reason_code"]), (good, "unlisted"))

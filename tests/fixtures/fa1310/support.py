@@ -131,7 +131,5 @@ class Boundary(contextlib.ExitStack):
 def modules():
     # Full staged production modules, not copied AST slices or fake packages.
     from campaign_tool.records.portal.notice import Links, inventory_notice
-    from campaign_tool.records.portal.collections import BodyLinks, CollectionInventory, Scope
-    from campaign_tool.records.portal.store import Queue, digest_bytes
-    from campaign_tool.records.run import root_lock
-    return Links, inventory_notice, BodyLinks, CollectionInventory, Scope, Queue, digest_bytes, root_lock
+    from campaign_tool.records.portal.store import Queue
+    return Links, inventory_notice, Queue

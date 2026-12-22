@@ -19,7 +19,7 @@ The state law package for California remains draft, with three rules needing att
 
 ## What the project deliberately does not defend against
 
-- A well-resourced adversary with host access: this development tool is not a complete host security boundary, so host protection remains an operator responsibility (`SECURITY.md`, `docs/RECORDS-CONTAINER-HOST.md`).
+- A well-resourced adversary with host access: this development tool is not a complete host security boundary, so host protection remains an operator responsibility (`SECURITY.md`).
 - Lawful compelled disclosure: the tool cannot set aside a lawful demand; the response belongs to the operator and counsel.
 - An organizer who chooses to publish something they should not: review supports human judgment, but cannot replace or compel it (`docs/PUBLICATION.md`).
 

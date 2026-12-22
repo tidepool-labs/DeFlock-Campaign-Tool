@@ -6,12 +6,35 @@ cannot establish production stage completion. Production validators are unchange
 """
 import uuid
 from campaign_tool.records.ledger import store, stages
-from campaign_tool.records.run import encoded, root_lock, sha
+from campaign_tool.records.publish import _write
+from campaign_tool.records.run import REVISIONS_SQL, encoded, root_lock, sha
 
 
-def seed(pipeline, original, public_text, *, revision=1, until="privacy"):
-    if until not in store.STAGES:
-        raise ValueError("invalid synthetic fixture stage")
+def record_proposal(pipeline, subject, public_text, states):
+    """Files, proposal row and its revision; a changed binding takes an earlier approval back."""
+    proposal = "prop_" + subject[:16]
+    public = public_text.encode()
+    manifest = encoded({"schema": "records-proposal-manifest-v1", "original_sha256": subject, "tier": "A",
+                        "review_receipt_sha256": states["review"]["receipt_sha256"],
+                        "compare_receipt_sha256": states["compare"]["receipt_sha256"]})
+    bindings = (sha(public), sha(manifest), states["privacy"]["receipt_sha256"], states["review"]["receipt_sha256"])
+    _write(pipeline.root.sub("proposals/public") / (proposal + ".md"), public)
+    _write(pipeline.root.sub("proposals/private") / (proposal + ".manifest.json"), manifest)
+    with store.ledger(pipeline.root.ledger) as con:
+        for statement in REVISIONS_SQL:
+            con.execute(statement)
+        con.execute("INSERT INTO proposals(id,tier,public_content_sha256,manifest_sha256,privacy_receipt_sha256,"
+                    "independent_receipt_sha256,owner_approval) VALUES(?,'A',?,?,?,?,'none') ON CONFLICT(id) DO UPDATE SET "
+                    "public_content_sha256=excluded.public_content_sha256,manifest_sha256=excluded.manifest_sha256,"
+                    "privacy_receipt_sha256=excluded.privacy_receipt_sha256,owner_approval='none',approved_content_sha256=NULL,"
+                    "independent_receipt_sha256=excluded.independent_receipt_sha256", (proposal, *bindings))
+        con.execute("INSERT INTO proposal_revisions VALUES(?,?,?,?,?,?,?,?,'complete')",
+                    (sha(encoded([proposal, *bindings])), proposal, *bindings, public, manifest))
+        con.commit()
+    return proposal
+
+
+def seed(pipeline, original, public_text, *, revision=1):
     root, subject = pipeline.root, sha(original)
     stamp, run_id = store.now(), "publisher-fixture-" + uuid.uuid4().hex
     config = sha(b"synthetic publisher fixture configuration")
@@ -34,8 +57,9 @@ def seed(pipeline, original, public_text, *, revision=1, until="privacy"):
         runner = stages.testing_runner(root.ledger, run_id=run_id, owner="synthetic-fixture",
                                        engine_version="synthetic-fixture", config_sha256=config,
                                        validators={stage: lambda context: True for stage in store.STAGES})
+        done = {name for name, row in pipeline._states(subject).items() if row["status"] == "done"}
         for stage in store.STAGES:
-            if revision > 1 and stage in ("preserve", "extract", "catalog", "detect"):
+            if stage in done and stage in ("preserve", "extract", "catalog", "detect"):
                 continue
             payload = original if stage == "preserve" else encoded(["synthetic fixture", stage, revision])
             head = runner.set_content(subject, stage, payload, author_id="synthetic-author", tier="A")
@@ -62,17 +86,7 @@ def seed(pipeline, original, public_text, *, revision=1, until="privacy"):
             promoted = runner.promote(subject, stage, encoded(packet), claim_id=claim["claim_id"])
             if promoted["test_only"] is not True:
                 raise AssertionError("publisher fixture must not acquire production authority")
-            if stage == until:
-                break
-        if until != "privacy":
-            return subject
-        states = pipeline._states(subject)
-        manifest = {"schema": "records-proposal-manifest-v1", "original_sha256": subject, "tier": "A",
-                    "review_receipt_sha256": states["review"]["receipt_sha256"],
-                    "compare_receipt_sha256": states["compare"]["receipt_sha256"]}
-        content = {"public_markdown": public_text, "public_content_sha256": sha(public_text.encode()),
-                   "manifest": manifest, "manifest_sha256": sha(encoded(manifest))}
-        proposal = pipeline._record_proposal(subject, content, states)
+        proposal = record_proposal(pipeline, subject, public_text, pipeline._states(subject))
         with store.ledger(root.ledger) as con:
             con.execute("UPDATE runs SET status='completed',ended_at=? WHERE run_id=?", (store.now(), run_id))
             con.commit()

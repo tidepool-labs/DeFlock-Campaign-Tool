@@ -2,7 +2,7 @@
 
 The ``extract`` stage of the records run (``run_stages``) calls ``run`` here.
 It advances every original whose ledger ``extract`` stage is ``pending``
-through the engine's existing extraction path, the same one ``records run``
+through the engine's existing extraction path, the same one ``Pipeline``
 uses (``run.Pipeline.stage_extract``):
 
 1. ``extraction_routes.extract`` parses the pinned original in a bounded

@@ -63,7 +63,7 @@ class ImageStageTests(unittest.TestCase):
         from campaign_tool.records import native_extract
         from campaign_tool.records.run import Pipeline
         from tests.records import ocr_fixtures
-        from tests.records.test_run_slice import synthetic_email
+        from tests.records.mail_fixture import synthetic_email
         inbox = self.base / 'inbox'
         inbox.mkdir(mode=0o700)
         subjects = []
@@ -256,19 +256,9 @@ class ImageStageTests(unittest.TestCase):
         with self.assertRaisesRegex(ledger.ExtractionBindingError, '^ocr_receipts_binding$'):
             ledger.validate_bundle(path, digest, source, original)
 
-    def test_existing_image_only_pdf_case_unchanged_with_fake_tools(self):
-        from unittest import mock
-        from tests.records import test_run_pdf_ocr as pdf_case, ocr_fixtures
+    def test_image_only_pdf_is_read_without_a_derivative(self):
         from tests.records.test_native_extract import scanned_pdf
-        case = pdf_case.PdfOcrTests('test_image_only_pdf_is_ocr_read_and_disclosed')
-        case.setUp()
-        self.addCleanup(case.doCleanups)
-        original = routes.extract
-        runner = ocr_fixtures.FakeOCRRunner(text='Synthetic ALPR policy retained for 45 days.\n', confidence='91')
-        def injected(*args, **kwargs):
-            return original(*args, **dict(kwargs, ocr_runner=runner))
-        with mock.patch.object(pdf_case, 'image_only_pdf', return_value=scanned_pdf()), \
-                mock.patch.object(pdf_case, 'local_ocr_tools', return_value=(ocr_fixtures.TOOLS, 'stub-v1')), \
-                mock.patch.object(routes, 'extract', side_effect=injected):
-            method = pdf_case.PdfOcrTests.test_image_only_pdf_is_ocr_read_and_disclosed
-            getattr(method, '__wrapped__', method)(case)
+        _, _, result = self.extract_image(scanned_pdf(), 'pdf')
+        self.assertIsNone(result.get('derived'))
+        self.assertEqual([unit['locator'].get('page') for unit in result['units']], [1])
+        self.assertEqual([receipt['page'] for receipt in result['ocr_receipts']], [1])

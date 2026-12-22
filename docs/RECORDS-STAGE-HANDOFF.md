@@ -232,10 +232,9 @@ budget; inaccessible rules or uncertain adoption remain explicit holds.
 review bindings and item-specific owner approval. **Output v1:** staged journaled
 release and correction history, or separately verified live deployment receipt.
 
-`publish.approve`, `publish.publish(..., staging=...)`, `publish.rollback` and
-`publish.reopen` share the existing root lock; target locks and immutable journals
-bind publication dependencies. Run the upgraded pipeline before publisher use to
-establish cached-review retirement. Pending/malformed retirement holds refuse
+`publish.approve`, `publish.publish(..., staging=...)` and `publish.rollback`
+share the existing root lock; target locks and immutable journals
+bind publication dependencies. Pending/malformed retirement holds refuse
 approval, publication and rollback. Recovery aborts pending authority work rather
 than replaying stale approval. Same text with changed dependencies needs renewed
 approval. Engine staging is not website deployment; preserve the exact supported
