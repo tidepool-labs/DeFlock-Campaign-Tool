@@ -103,6 +103,7 @@ class MailPollAdoptionTests(unittest.TestCase):
                 raise KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt):
             mail_poll.poll(mail_poll.load_config(self.mail_config), self.store, factory=box.factory, crash_after_fetch=stop)
+        self.assertEqual(self.adopt()["adopted_messages"], 1)  # what came before the stop waits for nothing
         del box.messages[1]
         self.poll(box)
         self.adopt()
