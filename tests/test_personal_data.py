@@ -1156,7 +1156,7 @@ MODULE_FUNCTIONS = {
     'records.ledger_catalog_acceptance': ('_connect', '_locked',),
     'records.legacy_adoption': ('apply_batch', 'build_manifest', 'legacy_main', 'manifest_main', 'write_manifest', 'write_proposal',),  # build_manifest only serialises in memory, manifest_main calls write_manifest, legacy_main is the old main; write_manifest creates only the one explicit private 0600 inventory file (exclusive; never overwrites)
     'records.mail_adoption': ('_snapshot_db', 'main',),  # main --write-resolution-policy-proposal writes one new 0600 file via mail_resolution_proposal
-    'records.mail_arrival': ('main', 'write_state',),  # metadata-only arrival stamps and atomic 0600 mail-poll health state under the private runtime; no mail or project writes
+    'records.mail_arrival': ('_replace', 'main',),  # metadata-only arrival stamps and atomic 0600 mail-poll health state under the private runtime; no mail or project writes
     'records.mail_send': ('_Dir.append', 'init',),  # approvals/mail-send.jsonl attempt log + send.json/SEND-STOP at setup; 0600, owner-only
     'records.mail_poll': ('_poll_receipt', '_write_once', 'poll',),
     'records.mail_seen': ('_mark', '_undo',),  # AGE-6488: 0600 runs/mail-seen-*.json lists of message numbers only; no address, header or text
