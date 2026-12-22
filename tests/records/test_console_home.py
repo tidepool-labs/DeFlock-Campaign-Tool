@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, console_home as home, console_page_approve, mail_coverage, public_packets as pp
+from campaign_tool.records import approval_queue as aq, console_home as home, console_page_approve, mail_coverage, mail_send, public_packets as pp
 from campaign_tool.records.console_layout import plain, unavailable_note
 from campaign_tool.records import public_updates as pu, site_prs
 from tests.records import test_admin_panel as panel
@@ -552,14 +552,28 @@ class Home(unittest.TestCase):
         self.assertEqual(json.dumps(model["queue"]["rows"], sort_keys=True), before)
         self.assertNotIn("BODY-SENTINEL", home.render_home(model, ""))
 
-    def test_next_kinds_and_no_card_for_an_approved_letter(self):
+    def test_sends_revision_matching_next_kinds_and_unknown_outcome(self):
         model = self.model()
         approved = dict(model["queue"]["rows"][0], status="approved", revision=2)
         model["queue"]["rows"].append(approved | {"id": "approved"})
         for kind in home.NEXT:
             model["queue"]["rows"].append(approved | {"id": kind, "kind": kind, "status": "pending"})
+        for state, revision, count in (("sent", 2, 0), ("failed", 2, 0), ("unknown", 1, 0), ("unknown", 2, 1), ("attempt", 2, 1)):
+            with self.subTest(state=state, revision=revision):
+                model["sends"]["rows"] = [{"queue_id": "approved", "revision": revision, "state": state}]
+                cards = [r for r in home.decision_rows(model, NOW.date()) if r["id"] == "approved"]
+                self.assertEqual([(r["kind_group"], r["why"], r["link"]) for r in cards],
+                                 [("send", home.UNCLEAR_SEND, "/review?id=approved")] * count)
+                # AGE-3184: the warning is on the Home card itself, and never sends G to Sent mail (our sends leave
+                # no copy there).
+                shown = visible_text(home.render_home(model, ""))
+                self.assertEqual("We cannot tell if it went out. Do not send it again until someone checks what happened."
+                                 in shown, bool(count))
+                self.assertNotIn("Sent mail", shown)
+                self.assertNotIn("reconcile", shown)
+        model["sends"]["rows"] = []
         rows = home.decision_rows(model, NOW.date())
-        self.assertNotIn("approved", [r["id"] for r in rows])
+        self.assertNotIn("approved", [r["id"] for r in rows])  # an approved letter with no result has no card
         for kind, (group, _) in home.NEXT.items():
             row = next(r for r in rows if r["kind"] == kind)
             self.assertEqual((row["kind_group"], row["link"]), (group, "/review?id=" + kind))
@@ -739,6 +753,10 @@ class Home(unittest.TestCase):
             page = home.render_home(model, "")
             self.assertIn(plain([source])[0] + ": unavailable", page)
             self.assertIn("Needs you", page)
+        with mock.patch.object(mail_send, "results", side_effect=OSError):
+            self.assertEqual(self.model()["sends"]["state"], "unavailable")
+        (self.project / "approvals" / mail_send.RESULTS).write_bytes(b"invalid\n")
+        self.assertEqual(self.model()["sends"]["state"], "unavailable")
         (self.project / pu.JOURNAL).write_bytes(b"invalid\n")
         self.assertEqual(self.model()["public"]["state"], "unavailable")
         (self.project / "approvals" / "queue.jsonl").write_bytes(b"invalid\n")

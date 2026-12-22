@@ -359,6 +359,7 @@ def load_dashboard(project, run_id, *, run_report_path=None, kit_root=None, as_o
              "report": _load_report(run_report_path, run_id), "received": _load_received(project, run_id),
              "kit": _load_kit(kit_root, day), "queue": _load_queue(project, source),
              "mail_drafts": _load_mail_drafts(project, source),
+             "sends": console_calendar.sends_model(source or console_snapshot.LiveSource(project)),
              "health": _load_health(processing, now),
              "system": _load_system(project, timers) if system else None}
     return model
@@ -805,6 +806,24 @@ def _mailbox_cell(model, d):
     return "<dt>Mailbox</dt><dd>%s</dd>" % "<br>".join(lines)
 
 
+def _send_cell(model, d):
+    """What the record of sent letters says of this approved revision. Read only; the console sends nothing."""
+    sends = model["sends"]
+    if d["status"] != "approved":
+        return ""
+    if sends["state"] != "ok":
+        return "<dt>Send</dt><dd>Record of sent letters unavailable: %s</dd>" % esc(sends["code"])
+    last = next((r for r in sends["rows"] if (r["queue_id"], r.get("revision")) == (d["id"], d["revision"])), None)
+    if last is None:
+        return ""
+    if last.get("state") == "sent":
+        text = "Sent %s (message id <code>%s</code>)" % (esc(last.get("at")), esc(last.get("message_id") or ""))
+    else:
+        text = esc("Send refused: %s" % last.get("code") if last.get("state") in ("refused", "failed") else
+                   console_review.UNRESOLVED)
+    return "<dt>Send</dt><dd>%s</dd>" % text
+
+
 def _drafts_section(model, token):
     q = model["queue"]
     live = token is not None
@@ -832,6 +851,7 @@ def _drafts_section(model, token):
         from . import mail_preview
         out.append("</dl>" + mail_preview.context_html(d.get("review_context")) + "<dl>")
         out.append(_mailbox_cell(model, d))
+        out.append(_send_cell(model, d))
         out.append("<dt>Text</dt><dd><pre>%s</pre></dd></dl>" % esc(d["body"]))
         if live and d["status"] == "pending":
             out.append('<p><a href="/review?id=%s">Review</a></p>' % i)

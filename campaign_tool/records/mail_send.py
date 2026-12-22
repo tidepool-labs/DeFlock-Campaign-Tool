@@ -63,9 +63,9 @@ def results(project, *, strict=False):
                 raw = os.read(fd, MAX_RESULTS + 1)
             finally:
                 os.close(fd)
-    except (MailSendError, approval_queue.ApprovalQueueError, OSError):
-        if strict:
-            raise MailSendError("send_io") from None
+    except (MailSendError, approval_queue.ApprovalQueueError, OSError) as error:
+        if strict:  # approvals_missing keeps its name: a project without approvals/ has never logged a send
+            raise error if isinstance(error, MailSendError) else MailSendError("send_io") from None
         return []
     if strict and (len(raw) > MAX_RESULTS or (raw and not raw.endswith(b"\n"))):
         raise MailSendError("send_results_invalid")

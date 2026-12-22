@@ -52,18 +52,17 @@ def _row_ok(r):
 
 
 def sends_model(source):
-    """The sent-mail model. Only a snapshot source reads its sends document, so an unavailable one propagates; the
-    live project's log is not read here."""
-    model = {"state": "ok", "rows": []}
-    if getattr(source, "snapshot", False):
-        try:
-            model["rows"] = source.send_results()
-        except mail_send.MailSendError as error:
-            # the export's own code (console_model_missing/_invalid/_mismatch, send_results_invalid, ...) says why
-            return co._unavailable(error.code or "sends_unreadable")
-        except (OSError, ValueError, KeyError, TypeError):
-            return co._unavailable("sends_unreadable")
-    return model
+    """The record of sent letters, read for a live project and for a copy alike, so a letter that went out, or may
+    have gone out, is never shown as one still to send. A record that cannot be read is unavailable, never empty."""
+    try:
+        return {"state": "ok", "rows": source.send_results()}
+    except mail_send.MailSendError as error:
+        if error.code == "approvals_missing":  # a project without approvals/ has never logged a send
+            return {"state": "ok", "rows": []}
+        # the reader's own code (console_model_missing/_invalid/_mismatch, send_results_invalid, ...) says why
+        return co._unavailable(error.code or "sends_unreadable")
+    except (OSError, ValueError, KeyError, TypeError):
+        return co._unavailable("sends_unreadable")
 
 
 def load(project, run_id, now=None, *, meetings_dir=None, source=None):
@@ -326,7 +325,11 @@ def build(model, today, horizon_days=90, since=None):
         if q["status"] == "approved":
             if sends.get("state") == "unavailable":
                 continue  # cannot establish whether this revision was sent
-            state = "approved; sending is yours (send not tracked)"
+            state = "approved; sending is yours"
+            if result.get("state") in ("unknown", "attempt"):
+                state += " (delivery unresolved; reconcile in the outbox before any retry)"
+            else:
+                state += " (send not tracked)"
         add(day, "followup_planned_send", q["agency_id"], None, q["request_id"],
             "%s follow-up: %s" % (evidence.get("pattern", "unknown"), state), "INFERRED",
             "follow-up engine route (run %s)" % q["source_run_id"])
@@ -496,7 +499,10 @@ def _status(e):
     if e["kind"] in ("followup_draft_due", "followup_planned_send"):
         if "awaiting your approval" in label:
             return "Waiting for your approval."
-        if "send not tracked" in label:  # RETURN #2530: sends are not tracked here, so an earlier send is unseen
+        if "delivery unresolved" in label:  # an earlier send may have gone out: never prompt a plain resend
+            return ("Approved, but we cannot tell if it already went out. Do not send it again until someone checks "
+                    "what happened.")  # letters the console sent left no copy in Sent mail: never point there
+        if "send not tracked" in label:  # RETURN #2530: G's own sends are not tracked here, so one is unseen
             return "Approved. You send it yourself. We cannot tell here if it already went out. Check before you send."
         return "Only a draft. Nothing goes out without your approval."
     if e["kind"] == "meeting":

@@ -35,6 +35,8 @@ class ResultsTests(Base):
             self.assertEqual(ms.results(self.project, strict=strict), [sent, other, newer])
 
     def test_a_missing_log_is_empty_and_a_missing_project_is_refused_when_strict(self):
+        with self.assertRaisesRegex(ms.MailSendError, "^approvals_missing$"):
+            ms.results(self.project, strict=True)
         self.log.parent.mkdir(mode=0o700)
         self.assertEqual(ms.results(self.project, strict=True), [])
         self.assertEqual(ms.results(self.root / "nowhere"), [])

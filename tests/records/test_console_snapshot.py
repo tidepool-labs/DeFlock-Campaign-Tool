@@ -13,15 +13,18 @@ import threading
 import unittest
 import urllib.parse
 from contextlib import closing, redirect_stderr
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import approval_queue as aq
-from campaign_tool.records import console_export, console_holds, console_layout, console_manual_events, console_snapshot
+from campaign_tool.records import console_calendar, console_export, console_holds, console_home, console_layout
+from campaign_tool.records import console_manual_events, console_review, console_snapshot
 from campaign_tool.records import mail_send
 from campaign_tool.records import public_packets as pp
 from campaign_tool.records import public_updates as pu
 from campaign_tool.records.ledger import store
+from tests.records.test_console_calendar import put, register, tl
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_export import tree_state, unlock
 from tests.records.test_console_model import RUN, SEND_ROW, LiveBase
@@ -647,6 +650,94 @@ class SendResults(Panel):
         source = console_snapshot.SnapshotSource(console_snapshot.Pinner(str(self.root)).pin())
         self.assertEqual(source.send_results(), [])
         self.assertIn("Approved, not sent", self.get("/review?id=" + self.approved_id))
+
+
+class SentLetters(Panel):
+    """RETURN #2670: an approved follow-up that went out, or may have gone out, is never shown as one to send, on a
+    live project and in a copy of it alike: the log is a real file, read by each page's own load."""
+    PLAIN = "Approved. You send it yourself. We cannot tell here if it already went out. Check before you send."
+    WARNING = ("Approved, but we cannot tell if it already went out. Do not send it again until someone checks what "
+               "happened.")
+
+    def setUp(self):
+        super().setUp()
+        self.now = datetime.now(timezone.utc)
+        put(self.live / "run-outputs" / RUN / "outcomes" / "timeline.json",  # without one Home has no list of the next 7 days
+            tl.build_timeline(register([]), {"items": []}, [], [], [], run_id=RUN))
+        planned = (self.now + timedelta(days=5)).date().isoformat()
+        self.ident = aq.add_draft(self.live, item_id="c" * 64, kind="followup-playbook", agency_id="caltrans",
+                                  request_id="req-1", body="Synthetic follow-up.", source_run_id=RUN,
+                                  evidence={"pattern": "partial", "planned_send_date": planned})["id"]
+        aq.approve(self.live, self.ident, {"kind": "ssh", "signature": self.signer.sign(aq.approval_payload(self.live, self.ident))})
+        self.revision = next(r["revision"] for r in aq.load_queue(self.live) if r["id"] == self.ident)
+
+    def log(self, *states):
+        return "".join(json.dumps({"schema": mail_send.SCHEMA, "queue_id": self.ident, "revision": self.revision, "state": state,
+                                   "code": "kill_switch" if state == "refused" else None,
+                                   "at": "2026-11-10T15:00:00Z"}) + "\n" for state in states).encode()
+
+    def places(self, label):
+        """(name, project, run, source) of the live project and of a fresh export of it."""
+        self.root = self.tmp / ("root-" + label)
+        self.root.mkdir(mode=0o700)
+        self.addCleanup(unlock, self.root)
+        self.make_export()
+        pin = console_snapshot.Pinner(str(self.root)).pin()
+        return (("live", str(self.live), RUN, console_snapshot.LiveSource(str(self.live))),
+                ("copy", pin.path, pin.run_id, console_snapshot.SnapshotSource(pin)))
+
+    def shown(self, project, run, source):
+        """The follow-up's calendar labels, the calendar's notes, then the words on Calendar, Home and the old dashboard."""
+        today = self.now.date()
+        model = console_calendar.load(project, run, self.now, source=source)
+        items, notes = console_calendar.build(model, today)
+        pages = (console_calendar.render(model, today, today.replace(day=1)),
+                 console_home.render_home(console_home.load(project, run, now=self.now, source=source), ""),
+                 ap.render_dashboard(ap.load_dashboard(project, run, system=False, source=source)))
+        return ([e["label"] for e in items if e["kind"] == "followup_planned_send"], notes,
+                *(" ".join(html.unescape(page).split()) for page in pages))
+
+    def test_each_result_live_and_in_a_copy(self):
+        unresolved = "partial follow-up: approved; sending is yours (delivery unresolved; reconcile in the outbox before any retry)"
+        plain = "partial follow-up: approved; sending is yours (send not tracked)"
+        for name, data, label, sentence, dashboard in (
+                ("sent", self.log("attempt", "sent"), [], None, "Sent 2026-11-10T15:00:00Z"),
+                ("attempt", self.log("attempt"), [unresolved], self.WARNING, console_review.UNRESOLVED),
+                ("unknown", self.log("attempt", "unknown"), [unresolved], self.WARNING, console_review.UNRESOLVED),
+                ("refused", self.log("refused"), [plain], self.PLAIN, "Send refused: kill_switch"),
+                ("no-log", None, [plain], self.PLAIN, None)):
+            self.send_journal().unlink(missing_ok=True)
+            if data is not None:
+                self.write_sends(data)
+            for place, *where in self.places(name):
+                with self.subTest(result=name, place=place):
+                    labels, notes, calendar, home, old = self.shown(*where)
+                    self.assertEqual(labels, label)
+                    self.assertFalse([n for n in notes if "planned sends" in n])
+                    for text in (self.PLAIN, self.WARNING):
+                        self.assertEqual(text in calendar, text == sentence, text)
+                        self.assertEqual(text in home, text == sentence, text)  # its list of the next 7 days
+                    self.assertEqual(console_home.UNCLEAR_SEND in home, sentence == self.WARNING)
+                    self.assertEqual("<dt>Send</dt><dd>%s" % dashboard in old, dashboard is not None)
+                    self.assertEqual("<dt>Send</dt>" in old, dashboard is not None)
+
+    def test_a_log_that_cannot_be_read_lists_nothing_to_send_and_says_so(self):
+        sent = self.log("sent")
+        for name, data, mode, code in (("damaged", sent + b"not json\n", 0o600, "send_results_invalid"),
+                                       ("cut-short", sent[:-1], 0o600, "send_results_invalid"),
+                                       ("open-to-others", sent, 0o644, "send_io")):
+            self.write_sends(data, mode)
+            for place, *where in self.places(name):
+                with self.subTest(log=name, place=place):
+                    labels, notes, calendar, home, old = self.shown(*where)
+                    self.assertEqual(labels, [])
+                    self.assertIn("follow-up planned sends: unavailable (sends_unreadable)", notes)
+                    self.assertIn(console_layout.unavailable_note("follow-up planned sends", "sends_unreadable"), calendar)
+                    self.assertRegex(calendar, "We could not load the [^.]*sent emails")
+                    self.assertIn("the record of sent letters: unavailable. " + console_layout.reason(code), home)
+                    self.assertIn("Record of sent letters unavailable: " + code, old)
+                    for text in (self.PLAIN, self.WARNING):
+                        self.assertNotIn(text, calendar + home)
 
 
 class StartRefusals(Panel):
