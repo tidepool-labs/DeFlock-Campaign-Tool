@@ -67,8 +67,8 @@ It also accepts the metadata parts a SharePoint library adds beside the sheets
 part. None of these holds sheet rows. SpreadsheetML inside one, or a metadata
 part declared with a spreadsheet content type, holds as
 `workbook_metadata_part_unqualified`. A relationship or content-type declaration
-that names a leftover holds as `workbook_deleted_part_referenced`, and a repeated
-or unknown content-type declaration holds as `workbook_content_types_unqualified`. Its size
+that names a leftover holds as `workbook_deleted_part_referenced`, and a repeated,
+malformed or unknown content-type declaration holds as `workbook_content_types_unqualified`. Its size
 limits match the reader's: 80 MiB for worksheet XML, 16 MiB for any other part,
 96 MiB in total. It also stops parsing a part at 6,000,000 XML elements.
 
