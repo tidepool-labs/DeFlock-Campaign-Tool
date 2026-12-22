@@ -492,8 +492,7 @@ def ingest(pipeline, path, expected):
     manifest = snapshot(path, expected=expected, readonly=True)
     safety = getattr(pipeline, "safety", None)
     if safety is None:
-        from ..run_safety import RunSafety, RunSafetyPolicy
-        safety = RunSafety(pipeline.root.ledger, RunSafetyPolicy())
+        safety = pipeline._document_safety()
     progress_key, cursor = _progress(pipeline.root.ledger, pipeline.account, path, manifest, safety)
     report = {"cursor_start": cursor, "cursor_next": cursor, "input_mode": "documents", "manifest_sha256": manifest["sha256"],
               "messages": 0, "documents": manifest["documents"], "preserved": [],
