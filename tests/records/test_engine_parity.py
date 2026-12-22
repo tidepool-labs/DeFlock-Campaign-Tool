@@ -30,7 +30,7 @@ from unittest import mock
 from campaign_tool.records import mail_adoption, run_orchestrator, run_stages
 from campaign_tool.records.portal.https_transport import StdlibHTTPS
 from campaign_tool.records.run import Pipeline
-from tests.records import test_export_bridge
+from tests.records.mail_fixture import legacy_export
 from tests.records.ocr_stage_fixtures import _pdf, _stream, native_text_pdf
 from tests.records.test_mail_adoption import write_private
 from tests.test_records_portal import HOST, FakeTransport, response
@@ -86,9 +86,7 @@ class Project:
 
     def receive(self, number, html, files):
         raw = mail(number, html, files)
-        message = message_from_bytes(raw, policy=policy.default)
-        with mock.patch.object(test_export_bridge, "synthetic_message", lambda *_: (message, raw)):
-            test_export_bridge.legacy_export(self.export, uid=number)
+        legacy_export(self.export, uid=number, message=(message_from_bytes(raw, policy=policy.default), raw))
 
     def run(self, run_id):
         """One run through the orchestrator. The stages are the real ones, called in this process so that the portal
