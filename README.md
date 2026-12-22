@@ -116,6 +116,40 @@ reads `PROJECT/mail-history` only, not `STORE`.
 releases, and `--rollback` restores the previous release. There is no live target in the engine. Every writer holds the root's
 `run.lock`, so a second one fails at once with `root_locked`.
 
+### Seed request candidates from a reviewed tracker
+
+With the records runner stopped, preview the rows to add to an existing private project:
+
+```sh
+python3 -m campaign_tool.records requests-import --project PROJECT --tracker MASTER-REQUEST-TRACKER.csv
+```
+
+Add `--apply` to insert missing agencies and requests. The CSV must have an `agency`
+and `request_id` for each row, with unique request IDs; `submitted` (or `submitted_at`)
+and `status` are optional. The request ID becomes the reference used to suggest matches
+from mail subjects. Conflicting identities refuse the whole import, including a request ID
+the ledger already holds under another agency or spelling
+(`tracker_row_N:external_ref_conflict`; fix the tracker's agency name). Existing rows are
+never updated; rerunning with the same tracker adds zero rows. The import does not link
+mail, refresh pending decisions, or write approvals. The next outputs run can suggest
+candidates; each link still needs review.
+
+To seed a campaign that already has registry IDs, use a private reviewed tracker
+copy with a `Canonical agency ID` column and pass `--canonical-agency-ids` for
+both preview and apply. Every row needs an exact registry slug (lowercase letters,
+digits and single hyphens between groups, at most 60 characters). A name and ID
+must agree with each other throughout the file and with any existing ledger row;
+the importer does not guess aliases or rename agencies. Preview first. The
+ledger custodian should back up the stopped ledger before apply and restore that
+backup if the readback fails, before resuming the runner.
+
+Add `--portal-hosts` with a `Portal host` column (blank allowed) to record each new
+agency's own records-portal host, for example its NextRequest subdomain. A portal
+download from exactly that host then offers that agency's requests as link
+candidates. The host is set only on agencies the import creates; one that differs
+from an existing agency's host, or that another agency holds, refuses the file
+(`tracker_row_N:portal_host_conflict`).
+
 ## Planned, not yet implemented
 
 The current list of planned work, and of what is live, offline-only or frozen,

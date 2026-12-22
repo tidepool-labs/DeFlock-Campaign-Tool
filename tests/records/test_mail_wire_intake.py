@@ -2,14 +2,13 @@
 import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from campaign_tool.records.intake import eml_export, mail_delta, mail_wire
+from campaign_tool.records.intake import eml_export, mail_wire
 from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
 from campaign_tool.records.run import Pipeline
 from tests.records import native_msg_fixtures as native

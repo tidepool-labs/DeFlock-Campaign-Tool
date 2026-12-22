@@ -9,7 +9,6 @@ from unittest import mock
 
 
 def challenge(case, adapter, database, import_id, unit, proof):
-    from campaign_tool.records import extraction_validation as validation
     from campaign_tool.records import catalog_stage
     completed = []
 

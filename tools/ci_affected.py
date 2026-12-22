@@ -30,7 +30,7 @@ OWNERS = {
     'records-detectors': 'detectors detector_persistence',
     'records-imap': 'imap_config_sources imap_failure_codes',
     'records-native-msg': 'mail_wire_intake native_completion rfc822_consumer',
-    'records-run': 'runtime publish publish_authority proposal_provenance context_revision context_runtime native_extract t12_harness_strictness t13_receipt_tooling runtime_disk_preflight',
+    'records-run': 'runtime publish publish_authority proposal_provenance context_revision context_runtime native_extract rehearse_ocr t12_harness_strictness t13_receipt_tooling runtime_disk_preflight',
     'records-portal': 'portal_intake portal_legacy_approval',
 }
 PERMANENT = {'records-wp5', 'records-recovery', 'runner', 'campaign-install', 'workers'}

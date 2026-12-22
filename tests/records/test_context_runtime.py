@@ -1,7 +1,6 @@
 """Real synthetic-ledger contextual invalidation, dates and crash/replay."""
 import copy
 from datetime import date
-import json
 from pathlib import Path
 import tempfile
 import unittest

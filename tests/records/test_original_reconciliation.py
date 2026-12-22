@@ -6,7 +6,6 @@ failure, and Linux extraction uses the actual bounded native-text parser.
 import hashlib
 import json
 import os
-from pathlib import Path
 import sqlite3
 import sys
 from types import SimpleNamespace
@@ -14,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from campaign_tool.records.intake import local_capture
-from campaign_tool.records.ledger import store, stages, original_resolution
+from campaign_tool.records.ledger import store, stages
 from campaign_tool.records.ledger.occurrence_projection import project_occurrences
 from campaign_tool.records.run import Pipeline, root_lock
 from tests.records.daily_steps import process
