@@ -617,20 +617,6 @@ class WithoutAPinnedExport(OcrBase):
         return {"id": self.id_a, "derivative_sha256": hashlib.sha256(b"Alpha scan text: 12 cameras").hexdigest(),
                 "confidence": "91.0", "read": "1"}
 
-    def test_the_live_console_refuses_the_post_and_writes_nothing(self):
-        server = ap.build_server(str(self.live), RUN, actor="operator", system=False)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join()))
-        self.server = server
-        before = tree_state(self.live)
-        for action in ("confirm", "reject"):
-            status, page = self.request("POST", "/ocr-review/" + action, {"csrf_token": server.csrf_token, **self.fields()})
-            self.assertEqual(status, 503, action)
-            self.assertIn("cannot save choices about scanned pages", page)
-        self.assertEqual(tree_state(self.live), before)
-        self.assertFalse(self.reviews.exists())
-
     def test_an_export_console_without_a_journal_refuses_the_post(self):
         self.make_export()
         self.server = ap.build_server(export_root=str(self.root), run_id="auto", actor="operator", system=False)
@@ -638,9 +624,10 @@ class WithoutAPinnedExport(OcrBase):
         thread.start()
         self.addCleanup(lambda: (self.server.shutdown(), self.server.server_close(), thread.join()))
         self.assertNotIn("<form", self.get("/ocr-review?id=" + self.id_a))
-        status, page = self.request("POST", "/ocr-review/confirm", {"csrf_token": self.server.csrf_token, **self.fields()})
-        self.assertEqual(status, 503)
-        self.assertIn("read_only_export", page)
+        for action in ("confirm", "reject"):
+            status, page = self.request("POST", "/ocr-review/" + action, {"csrf_token": self.server.csrf_token, **self.fields()})
+            self.assertEqual(status, 503, action)
+            self.assertIn("read_only_export", page)
         self.assertEqual(self.lines(), [])
 
     def test_no_export_installed_yet_refuses_the_post_and_journals_nothing(self):

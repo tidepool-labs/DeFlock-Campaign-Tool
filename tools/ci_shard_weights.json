@@ -347,7 +347,7 @@
   "tests.records.test_console_public_origin": 2,
   "tests.records.test_console_redactions": 8,
   "tests.records.test_console_reply_reading": 1,
-  "tests.records.test_console_review": 5,
+  "tests.records.test_console_review": 7,
   "tests.records.test_console_review_context": 4,
   "tests.records.test_console_routes": 9,
   "tests.records.test_console_run": 1,

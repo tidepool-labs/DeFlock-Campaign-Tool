@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 
 from campaign_tool.records import admin_panel as ap
 from tests.records.export_console import serve_export
-from tests.records.test_admin_panel import ServerCase, RUN, journal
+from tests.records.test_admin_panel import ServerCase, RUN
 
 PUBLIC = "https://admin.example.test"
 HOST = "admin.example.test"
@@ -71,8 +71,6 @@ def signed_fixture(directory):
 
 
 class AccessTests(ServerCase):
-    on_project = ("test_good_and", "test_each", "test_identity", "test_gate")
-
     def setUp(self):
         super().setUp()
         tmp = tempfile.TemporaryDirectory()
@@ -90,11 +88,10 @@ class AccessTests(ServerCase):
         return raw_request(self.port, method, path, host, origin, [self.good] if tokens is None else tokens, fields, extra)
 
     def both_refused(self, tokens, **kw):
-        before = journal(self.project)
+        before = self.server.kept()
         self.assertEqual(self.req("GET", tokens=tokens, **kw)[0], 403)
         self.assertEqual(self.req("POST", "/approvals/reject", tokens=tokens, **kw)[0], 403)
-        self.assertEqual(journal(self.project), before)
-        self.assertEqual(self.row()["status"], "pending")
+        self.assertEqual(self.server.kept(), before)
 
     def test_good_and_loopback(self):
         loop = f"127.0.0.1:{self.port}"
@@ -102,7 +99,7 @@ class AccessTests(ServerCase):
         for tokens in ([], ["garbage"]):
             self.assertEqual(raw_request(self.port, "GET", "/board", loop, None, tokens)[0], 200)
         self.assertEqual(self.req("POST", "/approvals/reject")[0], 303)
-        self.assertEqual(self.row()["status"], "rejected")
+        self.assertEqual(self.server.saved(), [("reject", self.draft_row["id"], 0, ap.access_actor(EMAIL), "not needed")])
 
     def test_good_variants(self):
         for token in (self.positive(aud=[AUD, "x"]), self.positive(email=EMAIL.upper()),
@@ -145,12 +142,11 @@ class AccessTests(ServerCase):
             self.assertNotIn(secret, body)
 
     def test_gate_order(self):
-        before = journal(self.project)
+        before = self.server.kept()
         for kw in ({"origin": "https://other.example.test"}, {"csrf": "wrong"}, {"tokens": [make_token(aud="cd34" * 16)]}):
             with self.subTest(kw):
                 self.assertEqual(self.req("POST", "/approvals/reject", **kw)[0], 403)
-                self.assertEqual(journal(self.project), before)
-                self.assertEqual(self.row()["status"], "pending")
+                self.assertEqual(self.server.kept(), before)
 
 
 class StartupTests(ServerCase):

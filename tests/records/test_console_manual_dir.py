@@ -1,6 +1,5 @@
 """External manual journal: synthetic read-only snapshot, real loopback requests."""
 import contextlib
-import hashlib
 import io
 import json
 import os
@@ -13,6 +12,7 @@ from unittest.mock import patch
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import console_manual_events as cm
 from tests.records import test_console_manual_events as fixture
+from tests.records.export_console import serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_snapshot import RUN, Panel
 
@@ -30,27 +30,16 @@ class ManualDirectory(unittest.TestCase):
         self.directory.mkdir(mode=0o700)
         fixture.setup(self.project)
         self.journal = self.directory / "manual-events.jsonl"
-        self.server = ap.build_server(self.project, fixture.RUN, actor="Operator <one>", system=False,
-                                      manual_events_dir=self.directory)
+        self.server = serve_export(self.project, fixture.RUN, actor="Operator <one>", system=False,
+                                   manual_events_dir=self.directory)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.addCleanup(self.close_server)
         self.origin = "http://127.0.0.1:%d" % self.server.server_port
-        self.readonly(True)
-        self.addCleanup(self.readonly, False)
-        self.before = self.tree()
-
-    def readonly(self, enabled):
-        for path in [self.project, *self.project.rglob("*")]:
-            os.chmod(path, (0o500 if enabled else 0o700) if path.is_dir() else (0o400 if enabled else 0o600))
-
-    def tree(self):
-        return {str(p.relative_to(self.project)): (p.stat().st_mode,
-                hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None)
-                for p in [self.project, *self.project.rglob("*")]}
+        self.before = self.server.kept()
 
     def tearDown(self):
-        self.assertEqual(self.tree(), self.before)
+        self.assertEqual(self.server.kept(), self.before)  # a note goes into its own folder and nowhere else
 
     def test_record_duplicate_conflict_and_correction(self):
         fields = self.form()

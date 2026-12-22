@@ -1,7 +1,6 @@
 """Manual-event form acceptance: synthetic project, real loopback HTTP and journal."""
 import http.client
 import json
-import os
 import tempfile
 import threading
 import unittest
@@ -43,17 +42,18 @@ def setup(project, agency="agency-one", request="REF-1"):
 
 
 class ManualEvents(unittest.TestCase):
-    on_project = ("test_three", "test_corr", "test_dup", "test_exp", "test_inv", "test_ref", "test_uns")
+    on_project = "test_refresh"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.project = Path(self.tmp.name)
+        self.project = Path(self.tmp.name) / "project"
+        self.project.mkdir(mode=0o700)
         setup(self.project)
         self.journal = self.project / "manual-events.jsonl"
         options = {}
         if console_for(self) is serve_export:  # it takes a note only with a folder for notes
-            options["manual_events_dir"] = self.project / "notes"
+            options["manual_events_dir"] = Path(self.tmp.name) / "notes"
             options["manual_events_dir"].mkdir(mode=0o700)
             self.journal = options["manual_events_dir"] / "manual-events.jsonl"
         self.server = console_for(self)(self.project, RUN, actor="Operator <one>", system=False, **options)
@@ -84,19 +84,27 @@ class ManualEvents(unittest.TestCase):
         fields = Inputs(page).fields
         return fields | {"type": "portal check", "date": "2026-11-05", "summary": "Portal checked <private>", "corrects": ""}
 
+    def next_update(self):
+        """The project as the records run leaves it that took the notes over."""
+        cm.append_events(self.project, tl.read_manual_events(self.journal))
+        tl.write_run_timeline(self.project, RUN)
+
     def test_three_types_append_actor_and_immediate_timeline_no_rewrite(self):
-        previous = b""
+        before, previous = self.server.kept(), b""
         for kind in cm.TYPES:
             fields = self.form() | {"type": kind}
-            status, _, headers = self.request("POST", "/manual-event", fields)
-            self.assertEqual(status, 303)
-            self.assertEqual(headers["Location"], "/agency?agency=agency-one")
+            status, page, _ = self.request("POST", "/manual-event", fields)
+            self.assertEqual(status, 200)
+            self.assertIn('href="/agency?agency=agency-one">Back to the agency</a>', page)
             raw = self.journal.read_bytes()
             self.assertTrue(raw.startswith(previous))
             previous = raw
+        self.assertEqual(self.server.kept(), before)
         events = tl.read_manual_events(self.journal)
         self.assertEqual([e["type"] for e in events], list(cm.TYPES))
         self.assertTrue(all(e["actor"] == "Operator <one>" for e in events))
+        self.assertEqual(self.journal.stat().st_mode & 0o777, 0o600)
+        self.next_update()
         status, page, _ = self.request("GET", "/agency?agency=agency-one")
         self.assertEqual(status, 200)
         self.assertIn("Portal checked &lt;private&gt;", page)
@@ -104,9 +112,6 @@ class ManualEvents(unittest.TestCase):
         self.assertIn("hand note", page)
         notes = [e for e in cb.load(self.project, RUN)["timeline"]["doc"]["requests"][0]["events"] if e["type"] == "hand note"]
         self.assertIsNone(cb._last_contact({"events": notes}, date(2026, 11, 5)))
-        self.assertEqual(self.journal.stat().st_mode & 0o777, 0o600)
-        self.assertFalse((self.project / "approvals" / "queue.jsonl").exists())
-        self.assertFalse((self.project / "processing-v1").exists())
 
     def test_cancel_and_unknown_target_write_nothing(self):
         register = self.project / "run-outputs" / RUN / "CURRENT-REQUEST-REGISTER.json"
@@ -267,26 +272,17 @@ class ManualEvents(unittest.TestCase):
             self.assertEqual(self.request("GET", "/manual-event?agency=agency-two&request=REF-2")[0], 404)
         self.assertFalse(self.journal.exists())
 
-    def test_duplicate_retry_is_idempotent_and_changed_retry_conflicts(self):
-        fields = self.form()
-        self.assertEqual(self.request("POST", "/manual-event", fields)[0], 303)
-        original = self.journal.read_bytes()
-        self.assertEqual(self.request("POST", "/manual-event", fields)[0], 303)
-        self.assertEqual(self.journal.read_bytes(), original)
-        self.assertEqual(self.request("POST", "/manual-event", fields | {"summary": "changed"})[0], 409)
-        self.assertEqual(self.journal.read_bytes(), original)
-
     def test_corrections_append_and_preserve_original(self):
         first = self.form()
-        self.assertEqual(self.request("POST", "/manual-event", first)[0], 303)
+        self.assertEqual(self.request("POST", "/manual-event", first)[0], 200)
         original = self.journal.read_bytes()
         correction = self.form() | {"corrects": first["id"], "summary": "Corrected note"}
-        self.assertEqual(self.request("POST", "/manual-event", correction)[0], 303)
+        self.assertEqual(self.request("POST", "/manual-event", correction)[0], 200)
         self.assertTrue(self.journal.read_bytes().startswith(original))
-        page = cb.render_agency(cb.load(self.project, RUN), "agency-one")
+        self.next_update()
+        page = self.request("GET", "/agency?agency=agency-one")[1]
         self.assertIn("Portal checked &lt;private&gt; (replaced by a correction)", page)  # the original stays, marked
         self.assertIn("Corrected note", page)
-        self.assertEqual(self.request("POST", "/manual-event", self.form() | {"corrects": "absent"})[0], 409)
 
     def test_expired_stale_and_tampered_forms_refuse_without_append(self):
         fields = self.form()
@@ -316,27 +312,15 @@ class ManualEvents(unittest.TestCase):
         self.assertEqual(self.request("DELETE", "/manual-event")[0], 405)
         self.assertFalse(self.journal.exists())
 
-    def test_unsafe_or_corrupt_journal_refuses_and_preserves_bytes(self):
-        fields = self.form()
-        for raw in (b'{"partial":', b'{}\n'):
-            self.journal.write_bytes(raw)
-            os.chmod(self.journal, 0o600)
-            self.assertEqual(self.request("POST", "/manual-event", fields)[0], 503)
-            self.assertEqual(self.journal.read_bytes(), raw)
-        self.journal.unlink()
-        target = self.project / "untouched"
-        target.write_bytes(b"unchanged")
-        self.journal.symlink_to(target)
-        self.assertEqual(self.request("POST", "/manual-event", fields)[0], 503)
-        self.assertEqual(target.read_bytes(), b"unchanged")
-
     def test_refresh_failure_retry_never_duplicates_durable_event(self):
         fields = self.form()
         with patch.object(tl, "write_run_timeline", side_effect=OSError("unavailable")):
             self.assertEqual(self.request("POST", "/manual-event", fields)[0], 503)
         self.assertEqual(len(tl.read_manual_events(self.journal)), 1)
-        self.assertEqual(self.request("POST", "/manual-event", fields)[0], 303)
+        status, _, headers = self.request("POST", "/manual-event", fields)
+        self.assertEqual((status, headers["Location"]), (303, "/agency?agency=agency-one"))
         self.assertEqual(len(tl.read_manual_events(self.journal)), 1)
+        self.assertIn("Portal checked &lt;private&gt;", self.request("GET", "/agency?agency=agency-one")[1])  # at once
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ from campaign_tool.records import approval_queue as aq, console_review as cr, dr
 from campaign_tool.records import draft_templates as dt, mail_drafts as md, mail_preview, public_packets
 from tests.records.test_draft_import import document, tree
 from tests.records.test_mail_drafts import Base
-from tests.records.test_admin_panel import ServerCase, journal
+from tests.records.test_admin_panel import ServerCase
 
 
 def document_copy(n=0):
@@ -130,8 +130,6 @@ class CopyImportTests(Base):
 
 
 class CopyReviewTests(ServerCase):
-    on_project = "test"
-
     def draft(self, n=1, body=None):
         doc = document_copy(0)
         path = self.project.parent / "copy.json"
@@ -147,8 +145,8 @@ class CopyReviewTests(ServerCase):
                                                        "return": "review", **fields})
 
     def test_full_editor_copy_label_caveats_and_stale_expired_cancelled(self):
-        path = "/review?id=" + self.draft_row["id"]
-        before = journal(self.project)
+        ident = self.draft_row["id"]
+        path, before = "/review?id=" + ident, self.server.kept()
         status, _, page = self.http.send("GET", path)
         self.assertEqual(status, 200)
         self.assertEqual(unescape(re.search(r'<textarea id="body"[^>]*>\n(.*?)</textarea>', page, re.S)[1]),
@@ -158,20 +156,22 @@ class CopyReviewTests(ServerCase):
             self.assertIn(text, page)
         self.assertNotIn("Approve and send", page)
         self.http.send("GET", "/")
-        self.assertEqual(journal(self.project), before)
         # AGE-3184 P0: a token from before a console restart shows the letter page again (400), nothing recorded
         self.assertEqual(self.post("edit", body="Expired", expected_revision="0", csrf_token="old-start-token")[0], 400)
-        self.assertEqual(journal(self.project), before)
-        sig = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
+        self.assertEqual(self.server.kept(), before)
+        old = self.signer.sign(aq.approval_payload(self.project, ident))
         self.assertEqual(self.post("edit", body="New copy", expected_revision="0")[0], 303)
-        before = journal(self.project)
+        self.assertEqual(self.server.saved(), [("edit", ident, 0, "operator-1", "New copy")])
+        self.assertEqual(self.server.apply(), ["APPLIED"])
+        before = self.server.kept()
         self.assertEqual(self.post("edit", body="Stale", expected_revision="0")[0], 409)
-        self.assertEqual(self.post("approve", signature=sig)[0], 403)
-        self.assertEqual(journal(self.project), before)
-        sig = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
-        self.server.mail_drafts_config = self.project / "must-not-read-mail-config.json"
+        self.assertEqual(self.server.kept(), before)
+        sig = self.signer.sign(aq.approval_payload(self.project, ident))
         with mock.patch.object(md, "place", side_effect=AssertionError("placement")):
-            self.assertEqual(self.post("approve", signature=sig)[0], 303)
+            for signature in (old, sig):
+                self.assertEqual(self.post("approve", signature=signature)[0], 303)
+            self.assertEqual(self.server.saved()[1:], [("approve", ident, 1, "operator-1", s) for s in (old, sig)])
+            self.assertEqual(self.server.apply(), ["ALREADY", "SIGNATURE_REFUSED", "APPLIED"])
         page = self.http.send("GET", path)[2]
         self.assertIn("Approved. Nothing is posted, sent or published.", page)
         self.assertNotIn('href="/send', page)

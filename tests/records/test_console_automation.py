@@ -10,7 +10,7 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import admin_panel as ap, console_automation as ca
+from campaign_tool.records import console_automation as ca
 from tests.records.test_console_jobs import fake, timer, service
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records import test_console_manual_events as http_fixture
@@ -576,7 +576,8 @@ class AutomationHttp(HttpBase):
         path = Path(self.tmp.name) / "run-report.json"
         data = report_for(NOW)
         path.write_text(json.dumps(data))
-        server = ap.build_server(self.project, "run_1", actor="Operator", system=False, run_report_path=str(path))
+        (self.project / "run-outputs" / "run_1").mkdir(parents=True)
+        server = serve_export(self.project, "run_1", actor="Operator", system=False, run_report_path=str(path))
         self.server = server
         self.thread = threading.Thread(target=server.serve_forever, daemon=True)
         self.thread.start()
@@ -595,7 +596,7 @@ class AutomationHttp(HttpBase):
             self.assertIn("no-store", str(headers))
             path.write_text("invalid")
             self.assertIn("Run report unavailable", self.request("GET", "/automation")[1])
-            self.assertNotEqual(self.request("POST", "/automation", {"csrf_token": server.csrf_token})[0], 200)
+            self.assertEqual(self.request("POST", "/automation", {"csrf_token": server.csrf_token})[0], 404)
             self.assertEqual(self.request("GET", "/automation?ignored=1")[0], 404)
         server.jobs_hooks = {"environ": {}}
         self.assertIn('href="/automation"', self.request("GET", "/jobs")[1])

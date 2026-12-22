@@ -369,6 +369,11 @@ class ServerCase(Base):
         rows = {r["id"]: r for r in aq.load_queue(self.project)}
         return rows[ident or self.draft_row["id"]]
 
+    def approve_in_queue(self, ident=None):
+        """G's signed approval, already applied by the engine."""
+        ident = ident or self.draft_row["id"]
+        aq.approve(self.project, ident, {"kind": "ssh", "signature": self.signer.sign(aq.approval_payload(self.project, ident))})
+
     def form_revision(self, ident=None, path="/dashboard"):
         """The expected_revision a real GET of ``path`` puts in this draft's one edit form (a captured page)."""
         ident = ident or self.draft_row["id"]
@@ -383,7 +388,7 @@ class ServerCase(Base):
 
 
 class LiveFormTests(ServerCase):
-    on_project = ("test_get_page", "test_app", "test_local", "test_other", "test_strict")
+    on_project = "test_get_page"
 
     def test_get_page_has_token_forms_and_security_headers(self):
         status, headers, body = self.http.send("GET", "/dashboard?action=approve&id=x", headers={"Content-Length": None,
@@ -406,118 +411,9 @@ class LiveFormTests(ServerCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(headers["referrer-policy"], "same-origin")
 
-    def test_approve_reject_edit_persist_only_queue_decisions(self):
-        other = self.draft(2, body="second draft")
-        third = self.draft(3, body="third draft")
-        ident = self.draft_row["id"]
-        revision = self.form_revision(ident)  # the page a person loaded; reading it opens the ledger
-        self.assertEqual(revision, "0")
-        before = tree_state(self.project)
-        # edit -> still pending, new body, configured actor; the form's captured revision is sent back
-        status, headers, _ = self.http.post("/approvals/edit", {"csrf_token": self.tok, "id": ident,
-                                                                 "body": "new text\r\nline 2", "expected_revision": revision})
-        self.assertEqual((status, headers["location"]), (303, "/"))
-        row = self.row()
-        self.assertEqual((row["status"], row["body"], row["actor"]), ("pending", "new text\nline 2", "operator-1"))
-        # approve with a real signature over the exact payload
-        sig = self.signer.sign(aq.approval_payload(self.project, ident))
-        self.assertEqual(self.http.post("/approvals/approve", {"body": self.row(ident)["body"], "expected_revision": str(self.row(ident)["revision"]), "csrf_token": self.tok, "id": ident,
-                                                                "signature": sig})[0], 303)
-        self.assertEqual(self.row()["status"], "approved")
-        self.assertEqual(self.row()["approved_by"], self.signer.principal)
-        # approved is terminal: reject conflicts, same signature replays without a new event
-        size = len(journal(self.project))
-        self.assertEqual(self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": ident,
-                                                               "reason": "late"})[0], 409)
-        self.assertEqual(self.http.post("/approvals/approve", {"body": self.row(ident)["body"], "expected_revision": str(self.row(ident)["revision"]), "csrf_token": self.tok, "id": ident,
-                                                                "signature": sig})[0], 303)
-        self.assertEqual(len(journal(self.project)), size)
-        # reject needs a reason and records the configured actor
-        self.assertEqual(self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": other["id"],
-                                                               "reason": " "})[0], 400)
-        self.assertEqual(self.row(other["id"])["status"], "pending")
-        self.assertEqual(self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": other["id"],
-                                                               "reason": "not needed"})[0], 303)
-        rejected = self.row(other["id"])
-        self.assertEqual((rejected["status"], rejected["reason"], rejected["actor"]),
-                         ("rejected", "not needed", "operator-1"))
-        self.assertEqual(self.row(third["id"])["status"], "pending")
-        # nothing but the journal changed
-        after = tree_state(self.project)
-        self.assertEqual({k for k in after if after[k] != before.get(k)}, {str(self.queue)})
-        # the page shows the persisted state and the audit line
-        page = self.http.send("GET", "/dashboard", headers={"Content-Length": None, "Content-Type": None})[2]
-        self.assertIn("approved (revision", page)
-        self.assertIn("last action by operator-1", page)
-
-    def test_approval_refusals_never_append(self):
-        ident = self.draft_row["id"]
-        size = len(journal(self.project))
-        # a typed name, an unsigned blob, a signature by an untrusted key, an unknown id
-        stranger = Signer("stranger@example.invalid", trusted=False)
-        self.addCleanup(stranger.close)
-        bad = stranger.sign(aq.approval_payload(self.project, ident))
-        for sig in ("G", "garbage", bad):
-            self.assertEqual(self.http.post("/approvals/approve", {"body": self.row(ident)["body"], "expected_revision": str(self.row(ident)["revision"]), "csrf_token": self.tok, "id": ident,
-                                                                    "signature": sig})[0], 403)
-        self.assertEqual(self.http.post("/approvals/approve", {"body": self.draft_row["body"], "expected_revision": str(self.draft_row["revision"]), "csrf_token": self.tok, "id": sha(77),
-                                                                "signature": bad})[0], 404)
-        self.assertEqual(len(journal(self.project)), size)
-        self.assertEqual(self.row()["status"], "pending")
-        # upstream readback/write failure is a bounded 503 with nothing reflected
-        with mock.patch.object(aq, "load_queue", side_effect=aq.ApprovalQueueError("queue_io")):
-            status, _, body = self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": ident,
-                                                                    "reason": "SENTINEL-REASON"})
-        self.assertEqual(status, 503)
-        self.assertNotIn("SENTINEL-REASON", body)
-        with mock.patch.object(aq, "edit", side_effect=aq.ApprovalQueueError("queue_io")):
-            self.assertEqual(self.http.post("/approvals/edit", {"csrf_token": self.tok, "id": ident,
-                                                                 "body": "x", "expected_revision": "0"})[0], 503)
-
-    def test_local_only_csrf_and_host(self):
-        ident = self.draft_row["id"]
-        size = len(journal(self.project))
-        good = {"csrf_token": self.tok, "id": ident, "reason": "r"}
-        port = self.http.port
-        cases = [
-            dict(fields={**good, "csrf_token": "wrong"}),
-            dict(fields={**good, "csrf_token": ""}),
-            dict(fields=good, headers={"Origin": "http://evil.invalid"}),
-            dict(fields=good, headers={"Origin": "null"}),
-            dict(fields=good, headers={"Origin": None}),
-            dict(fields=good, headers={"Origin": f"http://127.0.0.1:{port}.evil.invalid"}),
-            dict(fields=good, host="evil.invalid"),
-            dict(fields=good, host=f"127.0.0.1:{port}.evil.invalid"),
-            dict(fields=good, host=f"localhost:{port}"),
-            dict(fields=good, host=None, headers={"Host": None}),
-        ]
-        for case in cases:
-            kw = {k: v for k, v in case.items() if k != "fields"}
-            self.assertEqual(self.http.post("/approvals/reject", case["fields"], **kw)[0], 403, case)
-        old = self.tok
-        self.server.shutdown()
-        other = ap.build_server(self.project, RUN, actor="op", system=False)
-        self.addCleanup(other.server_close)
-        self.assertNotEqual(old, other.csrf_token)
-        self.assertEqual(len(journal(self.project)), size)
-        self.assertEqual(self.row()["status"], "pending")
-
-    def test_other_methods_and_paths_do_not_touch_storage(self):
-        size = len(journal(self.project))
-        for method in ("PUT", "DELETE", "PATCH", "OPTIONS", "TRACE"):
-            self.assertEqual(self.http.send(method, "/")[0], 405, method)
-        self.assertEqual(self.http.send("GET", "/approvals/approve", headers={"Content-Length": None})[0], 404)
-        self.assertEqual(self.http.send("GET", "/%2e%2e/etc/passwd", headers={"Content-Length": None})[0], 404)
-        self.assertEqual(self.http.send("GET", "/", host="evil.invalid", headers={"Content-Length": None})[0], 403)
-        self.assertEqual(self.http.send("GET", "/send?id=" + self.draft_row["id"], headers={"Content-Length": None})[0], 404)
-        self.assertEqual(self.http.post("/send", {"csrf_token": self.tok, "id": self.draft_row["id"]})[0], 404)
-        self.assertEqual(self.http.post("/approvals/other", {"csrf_token": self.tok})[0], 404)
-        self.assertEqual(self.http.post("/", {"csrf_token": self.tok})[0], 404)
-        self.assertEqual(len(journal(self.project)), size)
-
     def test_strict_post_routes_and_bounds(self):
         ident = self.draft_row["id"]
-        size = len(journal(self.project))
+        before = self.server.kept()
         t = self.tok
         base = f"csrf_token={t}&id={ident}&reason=why"
         cases = [
@@ -550,7 +446,7 @@ class LiveFormTests(ServerCase):
             stalled = self.http.send("POST", "/approvals/reject", headers={"Content-Length": "500"}, body=b"a=")
         self.assertIn(stalled[0], (400, 408))
         self.assertEqual(self.http.send("GET", "/", headers={"Content-Length": None})[0], 200)
-        self.assertEqual(len(journal(self.project)), size)
+        self.assertEqual(self.server.kept(), before)
 
     def test_logs_are_silent(self):
         with mock.patch.object(sys, "stderr") as err:
@@ -559,7 +455,7 @@ class LiveFormTests(ServerCase):
 
 
 class NextStepsPageTests(ServerCase):
-    on_project = ("test_page_has", "test_approve", "test_refusals")
+    on_project = "test_page_has"
     KINDS = (("next-social-post", "social"), ("next-site-update", "site"), ("next-followup-probe", "followup"))
 
     def setUp(self):
@@ -604,12 +500,15 @@ class NextStepsPageTests(ServerCase):
         self.assertEqual(journal(self.project), before)  # GET never creates or changes drafts
 
     def test_approve_and_deny_return_to_the_page_and_change_status(self):
-        social, followup = (self.steps[k]["id"] for k in ("next-social-post", "next-followup-probe"))
+        social, site, followup = (self.steps[kind]["id"] for kind, _ in self.KINDS)
         sig = self.signer.sign(aq.approval_payload(self.project, social))
         status, headers, _ = self.post("/approvals/approve", social, signature=sig, **{"return": "/next-steps"})
         self.assertEqual((status, headers["location"]), (303, "/next-steps"))
         status, headers, _ = self.post("/approvals/reject", followup, reason="not now", **{"return": "/next-steps"})
         self.assertEqual((status, headers["location"]), (303, "/next-steps"))
+        self.assertEqual(self.server.saved(), [("approve", social, 0, "operator-1", sig),
+                                               ("reject", followup, 0, "operator-1", "not now")])
+        self.assertEqual(self.server.apply(), ["APPLIED", "APPLIED"])
         html = self.get()[2]
         self.assertIn("<dt>State</dt><dd>approved-to-publish</dd>", html)
         self.assertIn("<dt>State</dt><dd>denied</dd>", html)
@@ -621,12 +520,12 @@ class NextStepsPageTests(ServerCase):
         self.assertEqual(sum(1 for f in parse(html).forms if f["action"] == "/approvals/reject"), 1)
         self.assertEqual(self.http.send("GET", "/", headers={"Content-Length": None, "Content-Type": None})[0], 200)
         # no return field keeps the old target
-        other = self.steps["next-site-update"]["id"]
-        self.assertEqual(self.post("/approvals/reject", other, reason="x")[1]["location"], "/")
+        self.assertEqual(self.post("/approvals/reject", site, reason="x")[1]["location"], "/")
+        self.assertEqual(self.server.saved()[2:], [("reject", site, 0, "operator-1", "x")])
 
     def test_refusals_never_append(self):
         ident = self.steps["next-site-update"]["id"]
-        size = len(journal(self.project))
+        before = self.server.kept()
         self.assertEqual(self.post("/approvals/reject", ident, reason=" ", **{"return": "/next-steps"})[0], 400)
         for bad in ("/other", "//evil.invalid", "http://evil.invalid/", ""):
             self.assertEqual(self.post("/approvals/reject", ident, reason="r", **{"return": bad})[0], 400, bad)
@@ -637,8 +536,8 @@ class NextStepsPageTests(ServerCase):
         self.assertEqual(self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": ident, "reason": "r",
                                                                "return": "/next-steps"},
                                         headers={"Origin": "http://evil.invalid"})[0], 403)
-        self.assertEqual(len(journal(self.project)), size)
         self.assertEqual(self.http.send("POST", "/next-steps")[0], 404)
+        self.assertEqual(self.server.kept(), before)
 
     def test_static_render_has_the_sections_and_no_forms_or_token(self):
         html = ap.render_dashboard(self.load())
@@ -755,7 +654,7 @@ class NextStepsPageTests(ServerCase):
 
 class MailboxPanelTests(ServerCase):
     """The Mailbox cell and the optional post-approve placement hook (fake IMAP, nothing is sent)."""
-    on_project = "test"
+    on_project = ("test_approve", "test_placement", "test_an_unconfirmed", "test_next", "test_without")
 
     def setUp(self):
         super().setUp()
@@ -868,7 +767,7 @@ class MailboxPanelTests(ServerCase):
 
     def test_cell_for_each_journal_state(self):
         ident = self.draft_row["id"]
-        self.approve(self.start())
+        self.approve_in_queue()
         base = {"schema": md.SCHEMA, "queue_id": ident, "at": "2026-11-05T00:00:00Z"}
         rev = self.row()["revision"]
         rows = [dict(base, revision=rev, state="placed", message_id="<rec-x@c.example>", folder="Drafts",

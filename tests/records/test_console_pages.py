@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from campaign_tool.records import admin_panel as panel, console_layout as layout, console_pages as pages
 from campaign_tool.records import console_edge_smoke, console_findings, console_ocr, console_oversight
 from campaign_tool.records import console_packets, console_phone, console_redactions
+from tests.records.export_console import serve_export
 from tests.records.test_admin_panel import AS_OF, RUN, Base, Http
 from tests.records.test_console_layout import Markup
 
@@ -62,7 +63,8 @@ class ConsolePagesTests(Base):
         registry = self.load_registry(tail, tie, view, ahead, hidden, also_hidden)
         with mock.patch.object(panel, 'console_pages', registry), \
                 mock.patch.object(pages, '_NAV', registry.nav_links()):
-            server = panel.build_server(self.project, RUN, actor='operator-1', as_of=AS_OF, system=False)
+            self.outputs.mkdir(parents=True)
+            server = serve_export(self.project, RUN, actor='operator-1', as_of=AS_OF, system=False)
             thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
             with server:
                 thread.start()

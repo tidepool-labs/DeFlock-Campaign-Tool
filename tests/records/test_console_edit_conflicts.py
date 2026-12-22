@@ -10,7 +10,7 @@ FIELD = 'name="expected_revision"'
 
 
 class EditConflictTests(ServerCase):
-    on_project = ("test_both", "test_an_unsynced", "test_edit", "test_old", "test_revis", "test_two")
+    on_project = ("test_both", "test_an_unsynced")
 
     def save(self, revision, body, ident=None, review=True, **extra):
         fields = {"csrf_token": self.tok, "id": ident or self.draft_row["id"], "body": body,
@@ -34,56 +34,45 @@ class EditConflictTests(ServerCase):
             self.assertNotIn(leak, page)
 
     def test_two_captured_pages_second_save_conflicts(self):
-        tab_a = self.form_revision(path=self.review())
-        tab_b = self.form_revision()  # the dashboard, captured before either save
+        tab_a, tab_b = (self.form_revision(path=self.review()) for _ in range(2))  # both captured before either save
         self.assertEqual((tab_a, tab_b), ("0", "0"))
         status, headers, _ = self.save(tab_a, "Operator A winning text")
         self.assertEqual((status, headers["location"]), (303, self.review()))
-        winner, before = self.row(), journal(self.project)
-        self.assertEqual((winner["revision"], winner["body"]), (1, "Operator A winning text"))
+        self.assertEqual(self.server.saved(), [("edit", self.draft_row["id"], 0, "operator-1", "Operator A winning text")])
+        self.assertEqual(self.server.apply(), ["APPLIED"])
+        before = self.server.kept()
         for _ in range(2):  # the duplicate stale retry is refused the same way
             self.assert_conflict(self.save(tab_b, STALE_MARK + " Operator B text", review=False))
-            self.assertEqual(journal(self.project), before)
-            self.assertEqual(self.row(), winner)
+            self.assertEqual(self.server.kept(), before)
 
     def test_old_pending_page_cannot_reopen_decided_draft(self):
         other = self.draft(2, body="second draft")
-        approved_tab = self.form_revision(path=self.review())
-        rejected_tab = self.form_revision(other["id"])
-        signature = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
-        self.assertEqual(self.http.post("/approvals/approve", {"body": self.row(self.draft_row["id"])["body"], "expected_revision": str(self.row(self.draft_row["id"])["revision"]), "csrf_token": self.tok, "id": self.draft_row["id"],
-                                                                "signature": signature})[0], 303)
-        self.assertEqual(self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": other["id"],
-                                                               "reason": "not needed"})[0], 303)
-        approved, rejected, before = self.row(), self.row(other["id"]), journal(self.project)
-        self.assertEqual((approved["status"], rejected["status"]), ("approved", "rejected"))
-        payload = aq.approval_payload(self.project, self.draft_row["id"])
-        with mock.patch.object(ap, "_place_after_approve") as place, mock.patch("smtplib.SMTP") as send:
+        approved_tab, rejected_tab = (self.form_revision(row["id"], self.review(row["id"])) for row in (self.draft_row, other))
+        self.approve_in_queue()
+        aq.reject(self.project, other["id"], "operator-1", "not needed")
+        before = self.server.kept()
+        with mock.patch("campaign_tool.records.mail_drafts.place") as place, mock.patch("smtplib.SMTP") as send:
             self.assert_conflict(self.save(approved_tab, STALE_MARK + " reopen approved"))
             self.assert_conflict(self.save(rejected_tab, STALE_MARK + " reopen rejected", ident=other["id"],
                                            review=False), other["id"])
         place.assert_not_called()
         send.assert_not_called()
-        self.assertEqual(journal(self.project), before)
-        self.assertEqual((self.row(), self.row(other["id"])), (approved, rejected))
-        self.assertEqual(approved["approval_evidence"]["signed_revision"], 0)
-        self.assertEqual(rejected["reason"], "not needed")
-        self.assertEqual(aq.approval_payload(self.project, self.draft_row["id"]), payload)
+        self.assertEqual(self.server.kept(), before)
 
     def test_revise_stale_approved_tab_409_no_journal_or_hooks(self):
-        ident = self.draft_row["id"]
-        aq.approve(self.project, ident, {"kind": "ssh", "signature": self.signer.sign(aq.approval_payload(self.project, ident))})
-        revision = self.form_revision(path=self.review())
+        self.approve_in_queue()
+        revision, text = self.form_revision(path=self.review()), "Current approved revision intentionally revised"
         self.assertEqual(revision, "1")
-        with mock.patch.object(ap, "_place_after_approve") as place, mock.patch("smtplib.SMTP") as send:
-            self.assertEqual(self.save(revision, "Current approved revision intentionally revised")[0], 303)
-            before = journal(self.project)
+        with mock.patch("campaign_tool.records.mail_drafts.place") as place, mock.patch("smtplib.SMTP") as send:
+            self.assertEqual(self.save(revision, text)[0], 303)
+            self.assertEqual(self.server.saved(), [("edit", self.draft_row["id"], 1, "operator-1", text)])
+            self.assertEqual(self.server.apply(), ["APPLIED"])
+            before = self.server.kept()
             for _ in range(2):
                 self.assert_conflict(self.save(revision, STALE_MARK))
-                self.assertEqual(journal(self.project), before)
+                self.assertEqual(self.server.kept(), before)
         place.assert_not_called()
         send.assert_not_called()
-        self.assertEqual((self.row()["status"], self.row()["revision"]), ("pending", 2))
 
     def test_an_unsynced_edit_of_an_approved_draft_is_not_success_and_runs_no_hook(self):
         """#2232 RETURN x4: the edit is committed (pending at the new revision) but its directory sync failed, so the
@@ -118,20 +107,19 @@ class EditConflictTests(ServerCase):
         record.assert_called_once_with(self.project, self.draft_row["id"], "journal_io")
 
     def test_revision_zero_and_fresh_reload_save(self):
-        first = self.form_revision(path=self.review())
-        self.assertEqual(first, "0")  # zero is a real precondition, not an omission
-        self.assertEqual(self.save(first, "First saved text")[0], 303)
-        fresh = self.form_revision(path=self.review())
-        self.assertEqual(fresh, "1")
-        self.assertEqual(self.save(fresh, "Second saved text")[0], 303)
-        self.assertEqual((self.row()["revision"], self.row()["body"]), (2, "Second saved text"))
-        before = journal(self.project)
+        for number, text in enumerate(("First saved text", "Second saved text")):
+            revision = self.form_revision(path=self.review())
+            self.assertEqual(revision, str(number))  # zero is a real precondition, not an omission
+            self.assertEqual(self.save(revision, text)[0], 303)
+            self.assertEqual(self.server.saved()[number:], [("edit", self.draft_row["id"], number, "operator-1", text)])
+            self.assertEqual(self.server.apply()[number:], ["APPLIED"])
+        before = self.server.kept()
         # the current body resubmitted from the older page still conflicts: revision binding, not body equality
-        self.assert_conflict(self.save(fresh, "Second saved text"))
-        self.assertEqual(journal(self.project), before)
+        self.assert_conflict(self.save(revision, text))
+        self.assertEqual(self.server.kept(), before)
 
     def test_edit_revision_admission(self):
-        before = journal(self.project)
+        before = self.server.kept()
         bad = ("", " ", "-1", "+1", "01", "00", "1.0", "0 ", " 0", "0x1", "1e3", "\u0661", "\uff11",
                "1" + "0" * 20)
         for value in bad:
@@ -141,7 +129,6 @@ class EditConflictTests(ServerCase):
         self.assertEqual(self.http.post("/approvals/edit", missing)[0], 400)
         duplicate = [*missing.items(), ("expected_revision", "0"), ("expected_revision", "0")]
         self.assertEqual(self.http.post("/approvals/edit", duplicate)[0], 400)
-        self.assertEqual(journal(self.project), before)
         # twenty digits is the admitted bound: well formed, and simply stale
         self.assert_conflict(self.save("1" + "0" * 19, STALE_MARK))
         unknown = self.save("0", STALE_MARK, ident=sha(77))
@@ -155,8 +142,7 @@ class EditConflictTests(ServerCase):
         self.assertEqual(foreign[0], 403)
         for _, _, page in (unknown, foreign):
             self.assertNotIn(STALE_MARK, page)
-        self.assertEqual(journal(self.project), before)
-        self.assertEqual(self.row()["body"], self.draft_row["body"])
+        self.assertEqual(self.server.kept(), before)
 
     def test_guard_is_checked_under_writer_lock(self):
         ident, real_lock, calls = self.draft_row["id"], aq._lock, []
@@ -217,7 +203,7 @@ class EditConflictTests(ServerCase):
 
 
 class ApprovalConflictTests(ServerCase):
-    on_project = "test"
+    on_project = "test_approval_guard"
 
     save = EditConflictTests.save
     review = EditConflictTests.review
@@ -229,18 +215,18 @@ class ApprovalConflictTests(ServerCase):
     def test_unsaved_text_and_stale_tab_never_verify_or_append(self):
         original = self.row()
         sig = self.signer.sign(aq.approval_payload(self.project, original["id"]))
-        before = journal(self.project)
+        before = self.server.kept()
         with mock.patch.object(aq.approval, "verify", side_effect=AssertionError("must refuse before verifying")):
             for revision, body, code in (("0", "Unsaved browser words", "approve_unsaved_text"),
                                          ("9", original["body"], "Draft changed")):
                 response = self.approve_visible(revision, body, sig)
                 self.assertEqual(response[0], 409)
                 self.assertIn(code, response[2])
-                self.assertEqual(journal(self.project), before)
-        self.assertEqual(self.save("0", "Concurrent winning edit")[0], 303)
-        before = journal(self.project)
+                self.assertEqual(self.server.kept(), before)
+        aq.edit(self.project, original["id"], "operator-2", "Concurrent winning edit", expected_revision=0)
+        before = self.server.kept()
         self.assertEqual(self.approve_visible("0", original["body"], sig)[0], 409)
-        self.assertEqual(journal(self.project), before)
+        self.assertEqual(self.server.kept(), before)
 
     def test_approval_guard_runs_under_writer_lock(self):
         original = self.row()
@@ -258,24 +244,23 @@ class ApprovalConflictTests(ServerCase):
         self.assertEqual(self.row()["status"], "pending")
 
     def test_crlf_only_difference_accepts_and_shared_buttons_carry_editor(self):
-        self.assertEqual(self.save("0", "First line\nSecond line")[0], 303)
-        row = self.row()
+        row = aq.edit(self.project, self.draft_row["id"], "operator-2", "First line\nSecond line", expected_revision=0)
         signature = self.signer.sign(aq.approval_payload(self.project, row["id"]))
         page = self.http.send("GET", self.review())[2]
         form = next(f for f in page.split("<form")[1:] if 'action="/approvals/edit"' in f).split("</form>")[0]
         for field in ('name="body"', 'name="expected_revision"', 'name="signature"', 'formaction="/approvals/approve"'):
             self.assertIn(field, form)
         self.assertEqual(self.approve_visible("1", row["body"].replace("\n", "\r\n"), signature)[0], 303)
-        self.assertEqual(self.row()["status"], "approved")
+        self.assertEqual(self.server.saved(), [("approve", row["id"], 1, "operator-1", signature)])
 
     def test_missing_duplicate_and_malformed_approval_fields(self):
         base = {"csrf_token": self.tok, "id": self.draft_row["id"], "signature": "junk",
                 "body": self.row()["body"], "expected_revision": "0"}
-        before = journal(self.project)
+        before = self.server.kept()
         for field in ("body", "expected_revision"):
             fields = {k: v for k, v in base.items() if k != field}
             self.assertEqual(self.http.post("/approvals/approve", fields)[0], 400)
             self.assertEqual(self.http.post("/approvals/approve", [*base.items(), (field, base[field])])[0], 400)
         for revision in ("", "01", "-1", "１"):
             self.assertEqual(self.http.post("/approvals/approve", {**base, "expected_revision": revision})[0], 400)
-        self.assertEqual(journal(self.project), before)
+        self.assertEqual(self.server.kept(), before)

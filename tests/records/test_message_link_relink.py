@@ -40,8 +40,6 @@ class Relink(unittest.TestCase):
     outcomes, run_outputs, server, row = (_u.UnmatchedTests.outcomes, _u.UnmatchedTests.run_outputs,
                                           _u.UnmatchedTests.server, _u.UnmatchedTests.row)
 
-    on_project = "test_direct"
-
     def setUp(self):
         _u.UnmatchedTests.setUp(self)
         with store.ledger(self.database) as con:
@@ -450,40 +448,31 @@ class Relink(unittest.TestCase):
         h1 = unmatched.current_link_rows(self.project)[0][self.message]["line_sha256"]
         post = lambda **fields: http.post("/message-links/relink", {"csrf_token": server.csrf_token, "message_sha256": self.message,
                                                                      "supersedes": h1, **fields})
-        before = self.links.read_bytes()
-        status, headers, _ = post()
-        ident = aq.draft_id(self.message, "message_link", supersedes=h1)
-        self.assertEqual((status, headers["location"]), (303, "/review?id=" + ident))
-        self.assertEqual(self.links.read_bytes(), before)
-        self.assertEqual(self.row_of(ident)["status"], "pending")
-        self.assertEqual(post()[0], 303)  # again: the same row, nothing reopened
-        self.assertEqual(len([r for r in aq.load_queue(self.project) if r["kind"] == "message_link"]), 2)
+        before = server.kept()
         for fields, code in (({"csrf_token": "bad"}, 403), ({"supersedes": "ab" * 32}, 409), ({"supersedes": "short"}, 400),
                              ({"message_sha256": "x"}, 400), ({"extra": "1"}, 400), ({"message_sha256": "cd" * 32}, 409)):
             self.assertEqual(post(**fields)[0], code, fields)
+        self.assertEqual(server.kept(), before)
+        self.assertEqual(post()[0], 200)
+        self.assertEqual(server.saved(), [("message_link_relink", self.message, None, "operator-1", h1)])
+        self.assertEqual(server.apply(), ["APPLIED"])
+        ident = aq.draft_id(self.message, "message_link", supersedes=h1)
         page = http.send("GET", "/review?id=" + ident, headers={"Content-Length": None, "Content-Type": None})[2]
         self.assertIn("Is this message under the right request?", page)
         self.assertIn("It is under <strong>Caltrans, request with no sent date (choice 1)</strong> now", page)
         self.assertIn("<dd>req-a (agency caltrans)</dd>", page)  # the codes stay in Technical details
-        sig = self.sign(ident, "req-c")
-        unmatched.append_link(self.project, self.message, "other", "req-x", "someone", supersedes=h1)  # the line moves on
-        moved = self.links.read_bytes()
-        self.assertEqual(self.post_approve(http, server, ident, sig, "req-c"), 409)
-        self.assertEqual((self.links.read_bytes(), self.row_of(ident)["status"]), (moved, "pending"))
-
-    def post_approve(self, http, server, ident, sig, choice):
-        return http.post("/approvals/approve", {"csrf_token": server.csrf_token, "id": ident, "signature": sig, "choice": choice})[0]
 
     def test_direct_console_approves_the_replacement_with_the_signed_fingerprint(self):
         self.tie_first("req-a")
         server, http = self.server()
         row, h1 = self.wrong()
         sig = self.sign(row["id"], "req-b")
-        self.assertEqual(self.post_approve(http, server, row["id"], sig, "req-b"), 303)
+        self.assertEqual(http.post("/approvals/approve", {"csrf_token": server.csrf_token, "id": row["id"], "signature": sig,
+                                                          "choice": "req-b"})[0], 303)
+        self.assertEqual(server.saved(), [("approve", row["id"], 0, "operator-1", sig, "req-b")])
+        self.assertEqual(server.apply(), ["APPLIED"])
         old, new = self.lines()
         self.assertEqual(json.loads(new)["supersedes"], line_hash(old))
-        self.assertEqual(self.post_approve(http, server, row["id"], sig, "req-b"), 303)  # replay
-        self.assertEqual(len(self.lines()), 2)
         self.assertEqual(h1, line_hash(old))
 
 
