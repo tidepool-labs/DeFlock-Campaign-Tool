@@ -791,8 +791,10 @@ With `BACKUP_DIR` these values are required, and one that is missing or does not
 runs, the next 06:10 would otherwise copy the whole legacy tree.
 
 1. Both folders, `BACKUP_HOST_DIR` and `BACKUP_HOST_DIR-alerts`, exist, belong to `CONTAINER_USER` and are closed to others (0700). One
-   exception: the user of these units reads the log in the second one (codes and counts only) and sets the time of the file `began`
-   there, for example through an ACL that lets that user write in this folder.
+   exception: the user of these units (USER) reads the log in the second one (codes and counts only) and sets the time of the file
+   `began` there. The owner of the folder gives both with one ACL, before step 2:
+   `setfacl -m u:USER:rwx,d:u:USER:rw BACKUP_HOST_DIR-alerts`. Without the `d:` part USER cannot read the log that the job makes; a log
+   that is already there needs a `setfacl -m u:USER:r` of its own.
    A console does not start without that folder, and says "Could not be read" when it cannot open the log.
 2. Import the newest old set (`docs/RECORDS-DAILY-BACKUP.md`, "In a container of the engine image"). Expect `BACKUP_IMPORTED`.
 3. Read `outside.txt` in the second folder: every folder named there stays out of every set. Take out a name that holds records.
