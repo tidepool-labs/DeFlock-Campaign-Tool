@@ -231,9 +231,9 @@ class Decisions(Journal):
             self.assertEqual(self.decide(path, **fields)[0], code, (path, fields))
         with mock.patch.object(console_journal, "_now", return_value=2 ** 33):  # past the packet's expiry
             self.assertEqual(self.decide("/packets/approve", id=self.proposed, revision=rev, signature="SIG")[0], 409)
-        self.assertEqual([(e["action"], e["target_id"]) for e in self.lines()],
-                         [("packet_approve", self.proposed), ("packet_reject", self.approved_packet),
-                          ("retract", LINE), ("off", "switch"), ("kill", "switch")])
+        self.assertEqual([(e["action"], e["target_id"], e["value"]) for e in self.lines()],
+                         [("packet_approve", self.proposed, "SIG"), ("packet_reject", self.approved_packet, "no"),
+                          ("retract", LINE, ""), ("off", "switch", ""), ("kill", "switch", "")])
         packets, public = html.unescape(self.get("/packets")), html.unescape(self.get("/public-updates"))
         self.assertIn("pending apply: packet_approve", packets)
         self.assertIn("pending apply: packet_reject", packets)

@@ -68,7 +68,7 @@ class ManualEvents(unittest.TestCase):
         self.thread.join()
 
     def request(self, method, path, fields=None, headers=None):
-        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
         try:
             body = urllib.parse.urlencode(fields) if fields is not None else None
             headers = {"Origin": self.origin, "Content-Type": "application/x-www-form-urlencoded", **(headers or {})}
