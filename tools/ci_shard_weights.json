@@ -656,6 +656,7 @@
   "tests.records.test_mail_drafts_sent_from_mail": 1,
   "tests.records.test_mail_drafts_shared_target": 1,
   "tests.records.test_mail_drafts_thread_budget": 1,
+  "tests.records.test_mail_path_parity": 10,
   "tests.records.test_mail_poll": 1,
   "tests.records.test_mail_poll_nameless_attachment": 1,
   "tests.records.test_mail_poll_receipt_identity": 1,

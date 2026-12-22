@@ -1,7 +1,7 @@
 """Synthetic tests for mail-history receipt adoption (records adopt-mail).
 
 No live mailbox, private records, credentials or network. Fixtures reuse the
-independent legacy export builder from the export bridge suite.
+independent legacy export builder in mail_fixture.
 """
 import hashlib
 import json
@@ -13,9 +13,8 @@ import unittest
 
 from campaign_tool.records import mail_adoption
 from campaign_tool.records.intake import eml_export
-from campaign_tool.records.run import Pipeline
 
-from tests.records.test_export_bridge import legacy_export
+from tests.records.mail_fixture import legacy_export
 
 
 def write_private(path, data):
@@ -28,6 +27,7 @@ def write_private(path, data):
 
 class MailAdoptionTests(unittest.TestCase):
     def setUp(self):
+        from campaign_tool.records.run import Pipeline  # here, because it still imports the old writer (runner/)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name).resolve()
