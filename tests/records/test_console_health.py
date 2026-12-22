@@ -416,13 +416,13 @@ class HealthPage(Panel):
     AT = "2026-11-11T21:00:00+00:00"  # three hours before the page's clock
 
     def row(self, code="BACKUP_OK", at=AT, **more):
-        """One row as `records backup-daily` writes it; a failed one has a code and a time only."""
+        """One row as `records backup-daily` prints it; a failed one has a code and a time only."""
         full = dict(set="set-canary.json", manifest_sha256="d1" * 32, files=24430, gaps=0, new_kinds=3, new_bytes=1,
                     sqlite_snapshots=3, skipped={"outside": 10, "lock": 2})
-        return json.dumps({**(full if code in ("BACKUP_OK", "BACKUP_GAPS", "BACKUP_IMPORTED") else {}), "code": code, "at": at, **more})
+        return json.dumps({**(full if code in ("BACKUP_OK", "BACKUP_GAPS") else {}), "code": code, "at": at, **more})
 
     def backup_log(self, *lines, end="\n", run="success"):
-        """The folder with the log; ``run``: the unit's word for how its last run ended, None when it never wrote one."""
+        """The folder of the unit; ``run``: the unit's word for how its last run ended, None when it never wrote one."""
         path = Path(tempfile.mkdtemp(prefix="backup-alerts-", dir=self.tmp))
         if run is not None:
             (path / "last-run").write_text(run + "\n")
@@ -431,7 +431,7 @@ class HealthPage(Panel):
         return str(path)
 
     # Owner: the Backups line. Fails if a backup that failed, has gaps, is old, was never made or cannot be read looks good,
-    # if a row of the one-time import passes for a daily one, or if the page shows a path, a name or a whole digest.
+    # or if the page shows a path, a name or a whole digest.
     def test_backups_show_the_last_daily_run_and_its_age(self):
         ok, unread = self.row(), "Could not be read. We could not read how the last backup went."
         ended = " The last result is from Nov 11 at 1:00 PM Pacific time (3 hours ago)."
@@ -449,12 +449,6 @@ class HealthPage(Panel):
              "Stopped. The last backup failed." + ended),
             ("no log", self.backup_log(), "stop", "backup_none", never),
             ("empty", self.backup_log("", end=""), "stop", "backup_none", never),
-            ("only the import", self.backup_log(self.row("BACKUP_IMPORTED"), self.row("BACKUP_GAPS", imported=True),
-                                                self.row("BACKUP_FAILED:disk_low", imported=True)), "stop", "backup_none", never),
-            ("import after a good one", self.backup_log(ok, self.row("BACKUP_IMPORTED"), self.row("BACKUP_GAPS", imported=True)),
-             "ok", "backup_ok", "The last backup is whole and was checked." + ended),
-            ("import after a failed one", self.backup_log(self.row("BACKUP_FAILED:disk_low"), self.row("BACKUP_IMPORTED", imported=True)),
-             "stop", "backup_failed", "Stopped. The last backup failed." + ended),
             ("cut last line", self.backup_log(ok, ok[:40], end=""), "unknown", "backup_log_unreadable", unread),
             ("cut line before a good one", self.backup_log(ok[:40], ok), "ok", "backup_ok", "The last backup is whole and was checked." + ended),
             ("from the future", self.backup_log(self.row(at="2026-11-12T00:00:01+00:00")), "unknown", "backup_log_unreadable", unread),
@@ -494,7 +488,7 @@ class HealthPage(Panel):
                     self.assertNotIn(canary, html)
 
     # Owner: a run of the unit that failed outside the job, so without a row in the log (reviews of #2673). Fails if a good row
-    # hides it, an older one or that of a backup by hand that ended later, or if "not known" looks good. The word is on the disk,
+    # hides it, or if "not known" looks good. The word is on the disk,
     # so a restart of the machine changes no case.
     def test_a_run_that_failed_without_a_row_is_not_hidden_by_a_good_one(self):
         good, failed = self.row(), self.row("BACKUP_FAILED:disk_low")  # both of 1:00 PM; the page's clock is 4:00 PM
