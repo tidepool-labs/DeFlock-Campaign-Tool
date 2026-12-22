@@ -9,7 +9,7 @@ Type=simple
 UMask=0077
 WorkingDirectory=@ENGINE_DIR@
 Environment=PYTHONPATH=@ENGINE_DIR@
-ExecStart=@HOST_PYTHON@ -B -m campaign_tool.records panel --export-root @CONSOLE_EXPORT_ROOT@ --run-id auto --run-report @RUNTIME_DIR@/@SCHEDULED_TARGET@/run-report.json --port @CONSOLE_PORT@ --actor G@CONSOLE_DECISIONS_ARGS@
+ExecStart=@HOST_PYTHON@ -B -m campaign_tool.records panel --export-root @CONSOLE_EXPORT_ROOT@ --run-id auto --run-report @RUNTIME_DIR@/@SCHEDULED_TARGET@/run-report.json --port @CONSOLE_PORT@ --actor G@CONSOLE_DECISIONS_ARGS@@CONSOLE_BACKUP_ARGS@
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes

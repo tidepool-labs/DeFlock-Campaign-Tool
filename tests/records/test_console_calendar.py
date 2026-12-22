@@ -776,19 +776,16 @@ class Calendar(unittest.TestCase):
 
     def test_meetings_panel_option_and_route(self):
         from campaign_tool.records import admin_panel
-        from io import BytesIO
+        from tests.records.export_console import serve_export
+        from tests.records.test_console_copy import served
         campaign, _ = self.meetings_model([self.meeting()])
-        with admin_panel.build_server(str(self.project), RUN, actor="operator", system=False,
-                                      meetings_dir=campaign) as server:
+        with serve_export(self.project, RUN, actor="operator", system=False, meetings_dir=campaign) as server:
             self.assertEqual(server.meetings_dir, campaign)
-            # Pin the month the fixture meeting is in; the default month follows the wall clock.
-            handler = mock.Mock(path="/calendar?month=2026-11", server=server, options=server.options, command="GET",
-                                wfile=BytesIO())
-            self.assertTrue(cc.serve(handler))
-            self.assertIn("On the agenda: %s." % SENTINEL, handler._send.call_args.args[1])
-            handler.path = "/calendar.ics"
-            self.assertTrue(cc.serve(handler))
-            self.assertNotIn(SENTINEL.encode(), handler.wfile.getvalue())
+        # Pin the month the fixture meeting is in; the default month follows the wall clock.
+        pages = served(self.project, ["/calendar?month=2026-11", "/calendar.ics"], meetings_dir=campaign)
+        self.assertEqual([status for status, _ in pages.values()], [200, 200])
+        self.assertIn("On the agenda: %s." % SENTINEL, pages["/calendar?month=2026-11"][1])
+        self.assertNotIn(SENTINEL, pages["/calendar.ics"][1])
         with mock.patch.object(admin_panel, "build_server", side_effect=OSError) as build_server:
             self.assertEqual(admin_panel.main(["--project", str(self.project), "--run-id", RUN,
                                               "--actor", "operator", "--meetings-dir", str(campaign)]), 1)

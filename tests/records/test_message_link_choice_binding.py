@@ -34,6 +34,7 @@ def legacy_text(root, row):
 
 
 class Binding(unittest.TestCase):
+    on_project = "test_direct"
     setUp0 = _ri.ReceivedItemsTests.setUp
     private, document, enroll, tree, stage = (_ri.ReceivedItemsTests.private, _ri.ReceivedItemsTests.document,
                                               _ri.ReceivedItemsTests.enroll, _ri.ReceivedItemsTests.tree,

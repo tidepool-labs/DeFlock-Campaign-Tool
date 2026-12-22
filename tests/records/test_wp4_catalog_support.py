@@ -1,4 +1,4 @@
-"""Adversarial catalog-adapter probes; invoked by test_run_tamper (root built by `records run`)
+"""Adversarial catalog-adapter probes; invoked by test_run_tamper (root built by the steps of the daily run)
 
 No standalone mock acceptance. Every probe calls the WP5 adapter; its installed
 WP4 validator is the real one. Temporary malformed rows are rolled back and
@@ -9,7 +9,6 @@ from unittest import mock
 
 
 def challenge(case, adapter, database, import_id, unit, proof):
-    from campaign_tool.records import extraction_validation as validation
     from campaign_tool.records import catalog_stage
     completed = []
 

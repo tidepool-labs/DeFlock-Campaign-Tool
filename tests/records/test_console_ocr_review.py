@@ -25,6 +25,7 @@ from campaign_tool.records.ledger import store
 from campaign_tool.records.outcomes import received_items as ri
 from campaign_tool.records.outcomes import textstate as ts
 from tests.records import test_outcome_factsheets as _fs
+from tests.records.export_console import serve_export
 from tests.records.test_console_apply import Apply
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_export import tree_state
@@ -268,17 +269,17 @@ class ListAndPage(OcrBase):
         self.assertNotIn("0 awaiting", page)
 
     def test_the_live_console_lists_read_only_and_creates_nothing(self):
-        server = ap.build_server(str(self.live), RUN, actor="operator", system=False)
+        server = serve_export(self.live, RUN, actor="operator", system=False, decisions_dir=None)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join()))
         self.server = server
-        before = tree_state(self.live)
+        before = server.kept()
         page = self.get("/ocr-review")
         self.assertIn("<h2>Read-only copy</h2><p>2 pages waiting to be checked. Pages can be confirmed or rejected "
                       "only on the console that saves your decisions.</p>", page)
         self.assertNotIn("<form", self.get("/ocr-review?id=" + self.id_a))
-        self.assertEqual(tree_state(self.live), before)
+        self.assertEqual(server.kept(), before)
 
     def cited_and_uncited(self):
         """(cited, uncited) page ids: the cited page sorts second in today's hash order, so a pass proves the new order."""

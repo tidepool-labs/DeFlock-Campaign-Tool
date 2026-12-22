@@ -1,4 +1,4 @@
-"""Tamper probes against a root built by the real ``records run`` command.
+"""Tamper probes against a root built by the steps of the daily run.
 
 Replaces the previously env-gated composition test: the state under test is
 produced by the pipeline itself (preserve -> extract -> catalog on one ledger),
@@ -16,7 +16,8 @@ from campaign_tool.records import catalog_stage, extraction_ledger, ledger_catal
 from campaign_tool.records.ledger import stages, store
 from campaign_tool.records.run import Pipeline
 from tests.records import test_wp4_catalog_support as support_regressions
-from tests.records.test_run_slice import synthetic_email
+from tests.records.daily_steps import process
+from tests.records.mail_fixture import synthetic_email
 
 
 def digest(raw):
@@ -35,7 +36,7 @@ class RunTamperTests(unittest.TestCase):
         inbox.joinpath("m.eml").write_bytes(synthetic_email())
         self.root = self.base / "root"
         self.pipeline = Pipeline(self.root)
-        self.report = self.pipeline.run(inbox)
+        process(self.pipeline, inbox)
         self.database = self.root / "ledger.sqlite"
         # The completed run is closed; probes need a live runner on the same root.
         self.probe = Pipeline(self.root)

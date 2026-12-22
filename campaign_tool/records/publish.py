@@ -25,7 +25,8 @@ from .ledger import store
 from .run import Root, root_lock
 
 VERSION = "records-publish-v2"
-# The hold on publication while cached automated review is retired. review_retirement sets and clears it.
+# The hold on publication while cached automated review is retired. Nothing sets or clears it: a ledger that
+# has it pending stays refused until an attended repair.
 KEY = "review-authority-retirement-v1"
 PENDING = json.dumps({"schema": KEY, "state": "pending"}, sort_keys=True)
 COMPLETE = json.dumps({"schema": KEY, "state": "complete"}, sort_keys=True)
@@ -298,24 +299,6 @@ def _recover(con, target):
         con.execute("UPDATE staging_journal SET state='aborted' WHERE version=?", (row["version"],))
 
 
-def _recover_proposals(con, root):
-    """Repair an interrupted proposal projection from the immutable reviewed revision."""
-    if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='proposal_revisions'").fetchone() is None:
-        return
-    fields = ("public_content_sha256", "manifest_sha256", "privacy_receipt_sha256", "independent_receipt_sha256")
-    rows = con.execute("SELECT * FROM proposal_revisions WHERE state='pending' ORDER BY rowid").fetchall()
-    for row in rows:
-        proposal = _proposal(con, row["proposal_id"])
-        bindings = tuple(row[field] for field in fields)
-        require(tuple(proposal[field] for field in fields) == bindings and
-                row["revision_id"] == sha(encoded({"proposal_id": row["proposal_id"], "bindings": bindings})) and
-                sha(row["public_content"]) == row["public_content_sha256"] and
-                sha(row["manifest_content"]) == row["manifest_sha256"], "proposal_revision_changed")
-        _write(root.sub("proposals/public") / (row["proposal_id"] + ".md"), row["public_content"])
-        _write(root.sub("proposals/private") / (row["proposal_id"] + ".manifest.json"), row["manifest_content"])
-        con.execute("UPDATE proposal_revisions SET state='complete' WHERE revision_id=?", (row["revision_id"],))
-
-
 PUBLICATION_ROOT_KEY = "publication-recovery-root-v1"
 
 
@@ -350,7 +333,6 @@ def _authority(root):
             con.executescript(JOURNAL_SQL)
             con.execute("BEGIN IMMEDIATE")
             _publication_root_binding(con, root, enroll=True)
-            _recover_proposals(con, root)
             con.commit()
             pending = con.execute("SELECT DISTINCT target FROM staging_journal WHERE state='prepared'").fetchall()
             for row in pending:
@@ -515,42 +497,6 @@ def rollback(root, proposal_id, *, staging, reason=None):
             "version": manifest["version"], "withdrawn": content is None}
 
 
-REOPEN_STAGES = ("extract", "catalog", "detect", "review", "compare", "privacy")
-
-
-def reopen(root, proposal_id, *, stage="review", reason):
-    """Owner-initiated correction: invalidate ``stage`` (and everything after it) for the
-    proposal's original so the next ``records run`` regenerates the public content.
-
-    The proposal's approval is cleared at once (its bytes are about to change); the
-    staged publication, if any, stays as it is until a re-approved publish records
-    the correction or a rollback withdraws it. Original bytes are never touched.
-    """
-    from .run import OWNER, Pipeline
-    require(stage in REOPEN_STAGES, "reopen_stage_invalid")
-    require(isinstance(reason, str) and reason.strip(), "reopen_reason_required")
-    root_ = Root(root)
-    pipeline = Pipeline(root_.path)  # prepares the root (briefly takes the lock itself)
-    with _authority(root_.path):
-        with store.ledger(root_.ledger) as con:
-            proposal = _proposal(con, proposal_id)
-        subject = _subject(root_, proposal)
-        runner = pipeline._open_stage_run()["runner"]
-        try:
-            result = runner.invalidate(subject, stage, reason="owner_reopen:" + reason.strip()[:200])
-            with store.ledger(root_.ledger) as con:
-                con.execute("UPDATE proposals SET owner_approval='none',approved_content_sha256=NULL WHERE id=?", (proposal_id,))
-                con.commit()
-        finally:
-            pipeline._close_stage_run({"reopen": proposal_id, "stage": stage})
-    receipt = {"schema": "records-reopen-v1", "proposal_id": proposal_id, "original_sha256": subject, "stage": stage,
-               "reason": reason, "invalidated": result["invalidated"], "run_id": pipeline.run_id, "owner": OWNER,
-               "at": datetime.now(timezone.utc).isoformat()}
-    path = root_.sub("proposals/private") / (proposal_id + ".reopen." + pipeline.run_id + ".json")
-    _write(path, encoded(receipt))
-    return receipt
-
-
 def drifted_proposals(root):
     """Proposals whose public file on disk no longer matches the ledger's reviewed hash.
 
@@ -571,30 +517,6 @@ def drifted_proposals(root):
             drifted.append({"id": row["id"], "problem": "public_file_drifted", "ledger_sha256": row["public_content_sha256"],
                             "file_sha256": actual})
     return drifted
-
-
-def reopen_main(argv=None):
-    parser = argparse.ArgumentParser(prog="records reopen", description="Reopen a proposal's record for correction.")
-    parser.add_argument("--root", required=True)
-    parser.add_argument("--proposal", required=True)
-    parser.add_argument("--stage", default="review", choices=REOPEN_STAGES, help="first stage to redo (default review)")
-    parser.add_argument("--reason", required=True)
-    args = parser.parse_args(argv)
-    print(json.dumps(reopen(args.root, args.proposal, stage=args.stage, reason=args.reason), sort_keys=True))
-    return 0
-
-
-def approve_main(argv=None):
-    parser = argparse.ArgumentParser(prog="records approve", description="Bind the owner's decision to exact public bytes.")
-    parser.add_argument("--root", required=True)
-    parser.add_argument("--proposal", required=True)
-    parser.add_argument("--owner", required=True, help="owner identity recorded on the decision")
-    parser.add_argument("--reject", action="store_true")
-    parser.add_argument("--reason")
-    args = parser.parse_args(argv)
-    print(json.dumps(approve(args.root, args.proposal, owner_id=args.owner, reject=args.reject, reason=args.reason),
-                     sort_keys=True))
-    return 0
 
 
 def publish_main(argv=None):

@@ -5,7 +5,7 @@ import json
 import unittest
 
 from campaign_tool import law
-from campaign_tool.digest.model import ModelConfig, ModelError, build_user_message, narrative
+from campaign_tool.digest.model import ModelConfig, ModelError, narrative
 from campaign_tool.digest.model_input import ModelInputError, ModelSources
 
 
@@ -82,11 +82,6 @@ class FailedIssuanceTests(unittest.TestCase):
                 with self.subTest(reference=reference, field=field), self.assertRaises(ModelInputError) as caught:
                     sources.restore_output(output)
                 self.assertEqual(str(caught.exception), FIXED)
-        # Challenge serialization with original local locators also refuses.
-        for local in (DOCUMENT, LOCATOR, {**LOCATOR, "line": 2}):
-            with self.subTest(local=local), self.assertRaises(ModelInputError) as caught:
-                sources.digest_payload(document(local))
-            self.assertEqual(str(caught.exception), FIXED)
 
     def refuse(self, sources, hits, rules, max_chars=60000):
         with self.assertRaises(ModelInputError) as caught:
@@ -168,29 +163,6 @@ class FailedIssuanceTests(unittest.TestCase):
         sources.source_payload()
         self.assertEqual(view(sources), FULL)
 
-    def test_post_failure_challenge_and_every_citation_holder_refuse(self):
-        original = make_units()
-        before = deepcopy(original)
-        digest = document(LOCATOR)
-        digest_before = deepcopy(digest)
-        sources = ModelSources(original)
-        sources.source_payload()
-        self.assertEqual(sources.digest_payload(digest)["statements"][0]["locator"], {"unit": 0})
-        self.refuse(sources, [hit()], [rule(duty=None)])
-        with self.assertRaises(ModelInputError) as caught:
-            sources.digest_payload(digest)
-        self.assertEqual(str(caught.exception), FIXED)
-        # Omission-only document citations cannot slip through.
-        only_document = {"scope": "s", "actors": [], "dates": [], "statements": [], "counterevidence": [],
-                         "omissions": [{"text": "o", "locator": DOCUMENT}], "conclusions": []}
-        with self.assertRaises(ModelInputError):
-            sources.digest_payload(only_document)
-        with self.assertRaises(ModelInputError):
-            sources.restore_output(only_document)
-        self.assertEqual(original, before)
-        self.assertEqual(digest, digest_before)
-        self.assertEqual(sources._units[0]["locator"], LOCATOR)
-
     def test_successful_payload_contents_unchanged(self):
         sources = ModelSources(make_units(), denylist=("beta",))
         payload = sources.primary_payload([hit(line=1), hit(), hit(locator=DOCUMENT)], [rule()])
@@ -224,8 +196,6 @@ class FailedIssuanceTests(unittest.TestCase):
         units = [{"locator": deepcopy(LOCATOR), "text": "Secret Person wrote.\nData retained for 30 days."}]
         bad_hits = [hit(excerpt=None)]
         config = ModelConfig("https://model.example.invalid/v1")
-        with self.assertRaises(ModelError):
-            build_user_message(units, bad_hits, package["rules"], denylist=("Secret Person",))
         with self.assertRaises(ModelError):
             narrative(config, units, bad_hits, package["rules"], opener=opener, denylist=("Secret Person",))
         self.assertEqual(calls, [])

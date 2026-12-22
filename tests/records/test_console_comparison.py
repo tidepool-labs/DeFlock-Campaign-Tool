@@ -8,8 +8,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import admin_panel as ap, console_layout as layout, console_page_comparison as page
+from campaign_tool.records import console_layout as layout, console_page_comparison as page
 from campaign_tool.records.outcomes import comparison as cmp
+from tests.records.export_console import console_for
 from tests.records.test_console_copy import banned_words
 from tests.records.test_console_runs import fetch
 from tests.records.test_console_snapshot import RUN, Panel
@@ -39,6 +40,8 @@ def flat(html):
 
 
 class Comparison(Panel):
+    on_project = "test_export_and_live"  # compares the project with its export
+
     def put(self, data, project=None):
         path = (project or self.live) / "run-outputs" / RUN / "comparison.json"
         path.unlink(missing_ok=True)
@@ -46,10 +49,10 @@ class Comparison(Panel):
 
     def live_get(self, path, status=200):
         if not hasattr(self, "live_server"):
-            self.live_server = ap.build_server(str(self.live), RUN, actor="operator", system=False)
+            self.live_server = console_for(self)(str(self.live), RUN, actor="operator", system=False)
             thread = threading.Thread(target=self.live_server.serve_forever, daemon=True)
             thread.start()
-            self.addCleanup(lambda: (self.live_server.shutdown(), self.live_server.server_close(), thread.join()))
+            self.addCleanup(lambda server=self.live_server: (server.shutdown(), server.server_close(), thread.join()))
         code, html = fetch(self.live_server, path)
         self.assertEqual(code, status, (path, html[:300]))
         return html
@@ -347,6 +350,8 @@ class Comparison(Panel):
                 self.assertNotIn(HARBOR, html)
         path.unlink()
         path.symlink_to(elsewhere)
+        self.on_project = "test"  # an export with a link in it is refused, so only the project can show this
+        del self.live_server
         html = self.live_get("/comparison")
         self.assertIn("unavailable: unsafe_or_unreadable", html)
         self.assertNotIn(str(elsewhere), html)

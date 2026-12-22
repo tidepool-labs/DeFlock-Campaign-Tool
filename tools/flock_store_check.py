@@ -142,7 +142,7 @@ class Refused(Exception):
 def _inside(path, base):
     return path == base or base in path.parents
 
-def _json_target(value, store, backups_dir):  # tools/flock_alerts.py json_target(), plus STORE and --backups
+def _json_target(value, store, backups_dir):  # absolute, new, link-free parent, outside the repository, STORE and --backups
     path = Path(value)
     if not path.is_absolute():
         raise Refused("not an absolute path")
@@ -158,7 +158,7 @@ def _json_target(value, store, backups_dir):  # tools/flock_alerts.py json_targe
             raise Refused("inside " + where)
     return path
 
-def _write_new(path, data):  # tools/flock_alerts.py write_new(): O_EXCL|O_NOFOLLOW, 0600; a failed write leaves no file
+def _write_new(path, data):  # O_EXCL|O_NOFOLLOW, 0600; a failed write leaves no file
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         with os.fdopen(fd, "wb") as fh:

@@ -22,7 +22,6 @@ store (outside the repo). No model step: the tool validates, it does not read do
 - Whole-store check, read-only: `python3 tools/flock_store_check.py STORE [--backups DIR --max-backup-age-days N] [--json | --json-out NEWFILE]`; exit 0 only; `--json-out` (new 0600 file outside store, backups, repo) is its only write (docs/FLOCK-FACTS.md "Store check").
 
 ## Import
-- New store: `python3 tools/flock_store_init.py STORE --agency SLUG [...]` (empty, outside the repo; docs/FLOCK-FACTS.md "Starting a new store").
 - Import: `python3 tools/flock_facts.py import SRC.csv --store STORE --added-by NAME`.
 - Expect `imported=I duplicates=D errors=0`. Any error leaves the store untouched.
 - Re-import is safe: duplicates are skipped by the dedupe key.

@@ -17,8 +17,9 @@ from contextlib import closing
 from html.parser import HTMLParser
 from pathlib import Path
 
-from campaign_tool.records import admin_panel as ap, agency_retention
+from campaign_tool.records import agency_retention
 from campaign_tool.records.outcomes import unmatched
+from tests.records.export_console import serve_export
 from tests.records.test_console_board import RUN, build, put
 
 BANNED = re.compile(
@@ -177,7 +178,7 @@ class PlainWords(unittest.TestCase):
 
 def served(project, paths, **options):
     """GET each path from the real console over loopback: {path: (status, body)}."""
-    server = ap.build_server(project, RUN, actor="op", system=False, **options)
+    server = serve_export(project, RUN, actor="op", system=False, **options)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     out = {}
     try:

@@ -28,9 +28,7 @@ Only top-level sh fences below contain command templates. One command per line;
 no chaining, substitutions, redirects or credential editing. Work in the reviewed,
 pinned engine checkout. Angle-bracket tokens denote operator-supplied absolute
 private paths: replace the entire token with the actual path, safely quoted.
-Do not paste angle brackets into a shell. `EXPORT_MANIFEST_SHA256` is a literal
-replacement marker for the digest printed by the first S3e command, not a shell
-variable or a private path. Replace it manually; do not invent a digest.
+Do not paste angle brackets into a shell.
 
 The displayed commands document existing interfaces only. Do not execute even
 an offline command until the row's attended gates are supplied. The builder and
@@ -75,25 +73,12 @@ and an operator-owned later-window decision, never an agent retry.
 Credentials: G or custodian only; none should be needed for a local copy.
 Backup: live root untouched. Rollback: quarantine the copy, never delete it.
 
-## S3e — Selected preserved-export intake (W12)
+## S3e — Selected preserved-export intake
 Matrix row: S3e
 
-Purpose: bind exactly the selected preserved receipts to one export manifest.
-HELD pending the custodian's sanitized source contract, exact backup receipt,
-rollback rehearsal and separate G exact-action approval for this live intake.
-The operator would obtain the digest first, then substitute that printed digest
-for `EXPORT_MANIFEST_SHA256` in the second command. Neither is run by an agent.
-
-```sh
-python3 -B -m campaign_tool.records.container_host export-manifest --exports </private/selected-exports> --export-receipt </private/export-receipt.json>
-python3 -B -m campaign_tool.records run --unattended --root </private/admitted-records-root> --export-root </private/selected-exports> --export-receipt </private/export-receipt.json> --export-manifest-sha256 EXPORT_MANIFEST_SHA256
-```
-
-The empty collection-host scope is deliberate: no body-link retrieval is granted.
-Every body link stays a visible gap, not a silently satisfied receipt. STOP on
-unselected receipts, changed manifest, source identity mismatch or absent scope.
-Credentials: G or custodian only; no mailbox config is read for export mode.
-Backup: exact destination backup plus immutable selected source receipts.
+Purpose: take in exactly the selected preserved receipts. HELD: no command is supplied, and the custodian's sanitized source
+contract, exact backup receipt, rollback rehearsal and separate G exact-action approval are missing. The adoption of a whole
+export is S6. Credentials: G or custodian only. Backup: exact destination backup plus immutable selected source receipts.
 Rollback: custodian's rehearsed attended destination recovery; sources unchanged.
 
 ## S4 — Store verifier and comparator
@@ -116,19 +101,15 @@ custodian; do not use a comparison failure to authorize fallback F1.
 Matrix row: S4b
 
 Purpose: assess historical receipt coverage and separately attested analytical
-coverage. Tool status is mixed: the verdict checker exists, packet inventory
-is NON_EXECUTABLE here. HELD: custodian must supply M-26 pinned packet and
+coverage. Tool status: packet inventory is NON_EXECUTABLE here, and this
+repository has no verdict checker. HELD: custodian must supply M-26 pinned packet and
 provenance, plus M-29 frozen analytical baseline runtime attestations.
-
-```sh
-python3 -B tools/historical_coverage_check.py --diff </private/historical-diff.json> --attestation </private/historical-attestation.json> --output </private/new-coverage.json>
-```
 
 STOP on absent per-root producer statements, unbound diffs or missing runtime
 attestations. Do not relabel accepted historical runs. Preserve historical-only
 receipts and count unkeyed, changed, held-provenance and unprocessed groups.
 Credentials: G or custodian only; none needed offline. Backup: none, inputs are
-read-only. Rollback: retain the new report privately; historical roots unchanged.
+read-only. Rollback: none; historical roots unchanged.
 
 ## S5 — Decode inventory and portal reconciliation
 Matrix row: S5
@@ -194,20 +175,12 @@ and LIVE.pre-E.json. Rollback: custodian's attended plan and DATA restore, then
 baseline comparison. No automatic DATA restore exists. No timer or service
 commands are supplied or authorized by this runbook.
 
-## S7r — Contained one-item resume (W13)
+## S7r — Contained one-item resume
 Matrix row: S7r
 
-Purpose: inspect plan mode only. No adapter is admitted. Real adapter execution
-needs its own admission, scope, backup and rehearsed rollback; this row stays HELD.
-
-```sh
-python3 -B -m campaign_tool.records.contained_resume
-```
-
-STOP if any real adapter or side effect is requested. A plan-only response does
-not close source gaps or release a live hold. Credentials: G or custodian only;
-none needed for the empty plan. Backup and rollback: separately supplied by the
-custodian/operator for any future admitted adapter, never inherited from S7.
+Purpose: resume one held item through a separately admitted adapter. HELD: no adapter is admitted and no command is supplied.
+Credentials: G or custodian only. Backup and rollback: separately supplied by the custodian/operator for any future admitted
+adapter, never inherited from S7.
 
 ## S8 — Live legacy-resolution session
 Matrix row: S8

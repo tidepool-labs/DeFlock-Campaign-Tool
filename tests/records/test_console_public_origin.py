@@ -7,6 +7,7 @@ from unittest import mock
 from urllib.parse import urlencode
 
 from campaign_tool.records import admin_panel as ap
+from tests.records.export_console import serve_export
 from tests.records.test_admin_panel import ServerCase, RUN, journal
 from tests.records.test_console_access import HDR, NOW, signed_fixture, write_config
 
@@ -15,6 +16,8 @@ HOST = "admin.example.test"
 
 
 class PublicOriginTests(ServerCase):
+    on_project = ("test_def", "test_public_post", "test_post", "test_all", "test_ref")
+
     def setUp(self):
         super().setUp()
         tmp = tempfile.TemporaryDirectory()
@@ -125,7 +128,7 @@ class PublicOriginTests(ServerCase):
                 build.assert_not_called()
             with mock.patch.object(ap.http.server, "HTTPServer") as listener:
                 with self.assertRaises(ap.PanelError) as caught:
-                    ap.build_server(self.project, RUN, actor="op", public_origin=value, access_config=self.cfg)
+                    serve_export(self.project, RUN, actor="op", public_origin=value, access_config=self.cfg)
                 self.assertEqual(caught.exception.code, "public_origin_invalid")
                 listener.assert_not_called()
 

@@ -10,10 +10,10 @@ import unittest
 
 from campaign_tool.records import publish
 from campaign_tool.records.run import Pipeline, status
-from tests.records.test_run_slice import synthetic_email, REPO
 from tests.records import preaccepted_publication as accepted_fixture
 from campaign_tool.records.ledger import stages
 
+REPO = Path(__file__).resolve().parents[2]
 
 class PublishTests(unittest.TestCase):
     def setUp(self):
@@ -22,9 +22,6 @@ class PublishTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         os.chmod(self.base, 0o700)
-        self.inbox = self.base / "inbox"
-        self.inbox.mkdir(mode=0o700)
-        (self.inbox / "response.eml").write_bytes(synthetic_email())
         self.root = self.base / "root"
         self.staging = self.base / "staging"
         pipeline = Pipeline(self.root)
@@ -134,46 +131,6 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn(self.policy, current["proposals"])
         self.assertIn(self.policy, current["withdrawn"])
 
-    def test_reopen_is_the_owner_correction_path_through_the_cli(self):
-        publish.approve(self.root, self.policy, owner_id="owner")
-        first = publish.publish(self.root, self.policy, staging=self.staging)
-        before = self.ledger("SELECT owner_approval,public_content_sha256 FROM proposals WHERE id=?", (self.policy,))[0]
-        self.assertEqual(before[0], "approved")
-        result = subprocess.run([sys.executable, "-B", "-m", "campaign_tool.records", "reopen", "--root", str(self.root),
-                                 "--proposal", self.policy, "--reason", "agency sent a corrected page"],
-                                cwd=REPO, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        receipt = json.loads(result.stdout)
-        self.assertEqual(receipt["stage"], "review")
-        self.assertTrue(receipt["invalidated"])
-        # Approval cleared at once; review and everything after it reopened; staged release untouched.
-        row = self.ledger("SELECT owner_approval,approved_content_sha256 FROM proposals WHERE id=?", (self.policy,))[0]
-        self.assertEqual(tuple(row), ("none", None))
-        subject = receipt["original_sha256"]
-        states = dict(self.ledger("SELECT stage,status FROM stage_state WHERE original_sha256=?", (subject,)))
-        self.assertEqual(states["catalog"], "done")
-        self.assertNotEqual(states["review"], "done")
-        self.assertNotEqual(states["privacy"], "done")
-        self.assertTrue((self.staging / "content" / (self.policy + ".md")).exists())
-        with self.assertRaisesRegex(publish.PublishError, "owner_approval_required"):
-            publish.publish(self.root, self.policy, staging=self.staging)
-        receipts = list((self.root / "proposals/private").glob(self.policy + ".reopen.*.json"))
-        self.assertEqual(len(receipts), 1)
-        # Supply a new explicit preaccepted snapshot for this publisher unit test.
-        # Automatic review stays held in the separate real-pipeline tests.
-        accepted_fixture.policy(Pipeline(self.root), revision=2)
-        after = self.ledger("SELECT owner_approval,public_content_sha256,privacy_receipt_sha256 FROM proposals WHERE id=?",
-                            (self.policy,))[0]
-        self.assertEqual(after[0], "none")
-        self.assertNotEqual(after[1], before[1])
-        publish.approve(self.root, self.policy, owner_id="owner")
-        second = publish.publish(self.root, self.policy, staging=self.staging)
-        self.assertEqual((second["action"], second["previous_version"]), ("correct", first["version"]))
-        with self.assertRaisesRegex(publish.PublishError, "reopen_reason_required"):
-            publish.reopen(self.root, self.policy, reason="  ")
-        with self.assertRaisesRegex(publish.PublishError, "proposal_missing"):
-            publish.reopen(self.root, "prop_nope", reason="x")
-
     def test_hand_edited_public_file_is_reported_as_drifted_and_never_published(self):
         self.assertEqual(status(self.root)["drifted_proposals"], [])
         publish.approve(self.root, self.policy, owner_id="owner")
@@ -190,9 +147,7 @@ class PublishTests(unittest.TestCase):
         env = {**os.environ, "PYTHONPATH": str(REPO)}
         run = lambda *args: subprocess.run([sys.executable, "-B", "-m", "campaign_tool.records", *args], cwd=REPO,
                                            env=env, capture_output=True, text=True, timeout=120)
-        approved = run("approve", "--root", str(self.root), "--proposal", self.policy, "--owner", "owner")
-        self.assertEqual(approved.returncode, 0, approved.stderr[-1500:])
-        self.assertEqual(json.loads(approved.stdout)["decision"], "approved")
+        publish.approve(self.root, self.policy, owner_id="owner")
         published = run("publish", "--root", str(self.root), "--proposal", self.policy, "--staging", str(self.staging))
         self.assertEqual(published.returncode, 0, published.stderr[-1500:])
         self.assertEqual(json.loads(published.stdout)["action"], "publish")

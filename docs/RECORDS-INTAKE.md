@@ -64,7 +64,6 @@ python3 -m campaign_tool.records.intake.folder report --config "$RECORDS_CONFIG"
 ```
 
 `run` here means **filesystem inventory plus extraction**, matching legacy v3.2.
-It is not the future scheduled mailbox-to-board `campaign_tool.records run`.
 It does not contact IMAP or portals, run OCR/models/detectors, publish, or send mail.
 `inventory`/`run` require explicit input roots; all commands require private output.
 Root/output configuration is validated before creating intake output.

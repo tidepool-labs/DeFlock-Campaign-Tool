@@ -2,11 +2,13 @@
 from datetime import date
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq
+from campaign_tool.records import approval_queue as aq, console_journal
 from tests.records.test_admin_panel import ServerCase
 
 
 class ApproveQueue(ServerCase):
+    on_project = ("test_single", "test_approved", "test_oversight")
+
     def get(self, route):
         return self.http.send('GET', route, headers={'Content-Length': None, 'Content-Type': None})
 
@@ -92,7 +94,7 @@ class ApproveQueue(ServerCase):
             with self.subTest(text=text[:60]):
                 self.assertEqual(banned_words(text), [])
                 self.assertNotIn('R-1', visible_text(text))
-        with mock.patch.object(aq, 'load_queue', return_value=[]):
+        with mock.patch.object(console_journal.JournalSource, 'queue_rows', return_value=[]):
             page = self.get('/approve')[2]
             self.assertIn('All caught up. No letters wait for your approval.', page)
             self.assertNotIn('Nothing to approve', page)  # nothing on hold: the one plain line, no empty box
@@ -337,9 +339,9 @@ class ApproveQueue(ServerCase):
             self.assertNotIn('not in your mail Drafts', text)
         source.mail_drafts.side_effect = OSError
         self.assertEqual('Approved. We could not check whether it is in your mail Drafts.', receipt(source, row))
-        with mock.patch.object(aq, 'load_queue', return_value=[]):
+        with mock.patch.object(console_journal.JournalSource, 'queue_rows', return_value=[]):
             self.assertIn('All caught up', self.get('/approve')[2])
-        with mock.patch.object(aq, 'load_queue', side_effect=OSError):
+        with mock.patch.object(console_journal.JournalSource, 'queue_rows', side_effect=OSError):
             status, _, page = self.get('/approve')
             self.assertEqual(status, 503)
             self.assertNotIn('All caught up', page)

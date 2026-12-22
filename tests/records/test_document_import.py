@@ -1,4 +1,4 @@
-"""DOC-IMPORT-1: intake-only document drop on a root whose persistent unattended-safety state holds."""
+"""DOC-IMPORT-1: intake-only document drop."""
 from contextlib import redirect_stdout
 import hashlib
 import io
@@ -10,11 +10,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from campaign_tool.records import cli, document_import, unattended
+from campaign_tool.records import cli, document_import
 from campaign_tool.records.intake import document_drop as drop
 from campaign_tool.records.ledger import store
 from campaign_tool.records.run import Pipeline
-from campaign_tool.records.run_safety import STATE_KEY, RunSafety, RunSafetyPolicy
 from campaign_tool.records.runner.canonical_documents import CanonicalDocumentsBackend
 from tests.records.private_fixture import private_fixture_parent
 
@@ -46,17 +45,21 @@ class DocumentImportTests(unittest.TestCase):
             self.shas.append(hashlib.sha256(path.read_bytes()).hexdigest())
         self.manifest = drop.snapshot(str(self.input))["sha256"]
         Pipeline(str(self.root))  # an existing root with its ledger
-        # The live project's state: the unattended safety holds after an unexpected run fault.
-        RunSafety(self.root / "ledger.sqlite", RunSafetyPolicy()).stop("unexpected_run_fault")
-        self.hold_before = self.meta(STATE_KEY)
+        self.meta_before = self.meta()
 
     def readonly(self):
         return patch.object(drop.os, "fstatvfs", return_value=SimpleNamespace(f_flag=os.ST_RDONLY))
 
-    def meta(self, key):
+    def meta(self):
         with store.ledger(self.root / "ledger.sqlite", readonly=True) as con:
-            row = con.execute("SELECT value FROM ledger_meta WHERE key=?", (key,)).fetchone()
-        return row[0] if row else None
+            return dict(con.execute("SELECT key,value FROM ledger_meta").fetchall())
+
+    def check_meta(self):
+        """What the ledger already said stays; the import adds its own progress and nothing else."""
+        after = self.meta()
+        self.assertEqual({key: after.get(key) for key in self.meta_before}, self.meta_before)
+        self.assertLessEqual({key.split(":")[0] for key in set(after) - set(self.meta_before)},
+                             {"extension", "document-drop-progress-v1"})
 
     def stage(self, subject, name):
         with store.ledger(self.root / "ledger.sqlite", readonly=True) as con:
@@ -68,15 +71,7 @@ class DocumentImportTests(unittest.TestCase):
         with store.ledger(self.root / "ledger.sqlite", readonly=True) as con:
             return {r[0] for r in con.execute("SELECT sha256 FROM originals")}
 
-    def test_documented_unattended_route_preserves_nothing_while_held(self):
-        # Why the new command exists: the documented route defers every entry on a held root.
-        pipeline = unattended.UnattendedPipeline(str(self.root))
-        with self.readonly():
-            report = pipeline.run(documents=str(self.input), document_manifest_sha256=self.manifest)
-        self.assertNotEqual(report["status"], "completed")
-        self.assertEqual(self.originals(), set())
-
-    def test_imports_every_entry_without_touching_the_hold_or_advancing(self):
+    def test_imports_every_entry_and_keeps_only_its_own_progress(self):
         with self.readonly():
             report = document_import.run_import(str(self.root), str(self.input), self.manifest)
         self.assertEqual(report["status"], "completed")
@@ -86,7 +81,7 @@ class DocumentImportTests(unittest.TestCase):
         for subject in self.shas:
             self.assertEqual(self.stage(subject, "preserve"), "done")
             self.assertEqual(self.stage(subject, "extract"), "pending")  # left for the scheduled pipeline
-        self.assertEqual(self.meta(STATE_KEY), self.hold_before)
+        self.check_meta()
         # A second import of the same drop replays; nothing new, still complete.
         with self.readonly():
             again = document_import.run_import(str(self.root), str(self.input), self.manifest)
@@ -108,7 +103,7 @@ class DocumentImportTests(unittest.TestCase):
         self.assertEqual((len(calls), len(report["failures"]), report["deferred"]), (1, 1, 2))
         self.assertEqual((report["safety_hold"], report["failures"][0]["code"]), ("fetch_or_preserve_failed",) * 2)
         self.assertEqual(self.originals(), set())
-        self.assertEqual(self.meta(STATE_KEY), self.hold_before)
+        self.check_meta()
 
     def test_csv_original_reverifies_for_extraction_and_replays_without_mail(self):
         raw = b'\xef\xbb\xbfName,Note\r\n"One, Two","second\nline"\r\nThree,=1+2\r\n'
@@ -128,7 +123,7 @@ class DocumentImportTests(unittest.TestCase):
         self.assertEqual(Path(original["storage_path"]).read_bytes(), raw)
         self.assertEqual(pipeline._form(sha, original), "csv")
         self.assertEqual(self.stage(sha, "extract"), "pending")
-        self.assertEqual(self.meta(STATE_KEY), self.hold_before)
+        self.check_meta()
         with store.ledger(self.root / "ledger.sqlite", readonly=True) as con:
             self.assertEqual(con.execute("SELECT count(*) FROM mail_messages").fetchone()[0], 0)
 
@@ -141,14 +136,14 @@ class DocumentImportTests(unittest.TestCase):
             report = document_import.run_import(str(self.root), str(self.input), manifest)
         self.assertEqual((report["status"], len(report["failures"])), ("incomplete", 1))
         self.assertEqual(self.originals(), set())
-        self.assertEqual(self.meta(STATE_KEY), self.hold_before)
+        self.check_meta()
         path.rename(self.input / "z-last.csv")
         with self.readonly():
             manifest = drop.snapshot(str(self.input))["sha256"]
             report = document_import.run_import(str(self.root), str(self.input), manifest)
         self.assertEqual((report["status"], len(report["failures"])), ("incomplete", 1))
         self.assertEqual(self.originals(), set(self.shas))
-        self.assertEqual(self.meta(STATE_KEY), self.hold_before)
+        self.check_meta()
 
     def test_csv_bounds_and_invalid_shapes(self):
         for raw in (b"name\nvalue\n", b"a,b\n", b"a, A \n1,2\n", b",b\n1,2\n", b'a,b\n"open,2',
@@ -183,9 +178,7 @@ class DocumentImportTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(missing.exists())
 
-    def test_manifest_command_gives_the_bytes_and_refusals_of_the_old_one(self):
-        # AGE-6674: container_host and the comparison with it go in PR 5; the new command keeps the expected values.
-        from campaign_tool.records import container_host
+    def test_manifest_command_names_the_drop_or_gives_one_fixed_refusal(self):
         self.assertEqual(cli.COMMANDS["document-manifest"], ("document_import", "manifest_main"))
         for name in ("empty", "nested", "nested/inner.pdf", "Pr\u00fcfung und  Ma\u00df", "link", "closed"):
             (self.base / name).mkdir(mode=0o700)
@@ -202,18 +195,15 @@ class DocumentImportTests(unittest.TestCase):
                               (self.base / "link", None), (self.base / "linked-folder", None), (self.base / "closed", None),
                               (self.base / "missing", None), (os.path.relpath(self.input), None), ("", None)):
             with self.subTest(folder=str(folder)[-20:]):
-                given = []
-                for command, first in ((container_host.main, ["document-manifest"]), (document_import.manifest_main, [])):
-                    with redirect_stdout(io.StringIO()) as out:
-                        given.append((command([*first, "--documents", str(folder)]), out.getvalue()))
-                self.assertEqual(*given)
+                with redirect_stdout(io.StringIO()) as out:
+                    code = document_import.manifest_main(["--documents", str(folder)])
                 expected = refused
                 if count is not None:
                     drop_ = drop.snapshot(str(folder))
                     self.assertEqual(drop_["documents"], count)
                     expected = (0, {"schema": 1, "status": "document_manifest", "documents": count,
                                     "sha256": drop_["sha256"], "bytes": drop_["bytes"]})
-                self.assertEqual((given[1][0], json.loads(given[1][1])), expected)
+                self.assertEqual((code, out.getvalue()), (expected[0], json.dumps(expected[1], sort_keys=True) + "\n"))
 
     def test_cli_exit_codes_and_registration(self):
         self.assertEqual(cli.COMMANDS["document-import"], ("document_import", "main"))

@@ -136,8 +136,7 @@ file with exactly these keys:
               "transcribe-png", "--config", "<owner-only ocr-stage config>"],
      "engine": "qwen", "model": "qwen3.8:27b-thinkingcap-q6", "signature": "<operator pin>"}
 
-Use it with `records run --ocr --ocr-vision-config FILE`, or in a stage plan
-with `run_stages extract --ocr --ocr-vision-config FILE`. Both are off by
+Use it in a stage plan with `run_stages extract --ocr --ocr-vision-config FILE`. Both are off by
 default, and Phase 1 stage plans keep native-only extraction. In the stage,
 `--ocr` without installed tools fails as `EXTRACT_OCR_UNAVAILABLE`, a bad
 vision file fails as `EXTRACT_OCR_VISION_CONFIG_INVALID`, and a vision file

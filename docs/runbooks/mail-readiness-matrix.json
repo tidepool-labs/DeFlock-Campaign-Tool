@@ -20,8 +20,7 @@
     "S3e": {
       "purpose": "Selected preserved-export intake; no collection-host scope",
       "tools": [
-        {"name":"W12 export manifest","status":"EXECUTABLE","path":"campaign_tool/records/container_host.py","argv":["python3","-B","-m","campaign_tool.records.container_host","export-manifest","--exports","</private/selected-exports>","--export-receipt","</private/export-receipt.json>"],"owner":"operator","prerequisite":"W12 reviewed repo head"},
-        {"name":"W12 unattended export intake","status":"EXECUTABLE","path":"campaign_tool/records/unattended.py","argv":["python3","-B","-m","campaign_tool.records","run","--unattended","--root","</private/admitted-records-root>","--export-root","</private/selected-exports>","--export-receipt","</private/export-receipt.json>","--export-manifest-sha256","EXPORT_MANIFEST_SHA256"],"owner":"operator","prerequisite":"W12 reviewed repo head"}
+        {"name":"selected export intake","status":"UNSUPPLIED","owner":"operator","prerequisite":"reviewed selected-export command"}
       ],
       "gate_evidence": {"required":true,"status":"UNSUPPLIED","owner":"custodian","prerequisite":"sanitized source contract","what":"Selected receipt identities, manifest binding, scope and visible body-link gaps"},
       "backup_receipt": {"required":true,"status":"UNSUPPLIED","owner":"custodian","prerequisite":"exact intake backup receipt","what":"Admitted destination backup and selected immutable source receipts"},
@@ -39,7 +38,6 @@
     "S4b": {
       "purpose": "Historical coverage L-B: receipt provenance and analytical runtime attestations",
       "tools": [
-        {"name":"M-26 historical coverage verdict","status":"EXECUTABLE","path":"tools/historical_coverage_check.py","argv":["python3","-B","tools/historical_coverage_check.py","--diff","</private/historical-diff.json>","--attestation","</private/historical-attestation.json>","--output","</private/new-coverage.json>"],"owner":"operator","prerequisite":"M-26 reviewed repo head"},
         {"name":"receipt_inventory.py packet member","status":"NON_EXECUTABLE","owner":"custodian","prerequisite":"M-26 pinned packet and provenance"}
       ],
       "gate_evidence": {"required":true,"status":"UNSUPPLIED","owner":"custodian","prerequisite":"M-26 and M-29","what":"Per-root producer provenance and bound analytical baseline runtime attestations"},
@@ -78,12 +76,12 @@
       "authority": {"required":true,"status":"UNSUPPLIED","owner":"G","prerequisite":"G-log 468 exact scope with G present","what":"Portal enable requires exact-action attended authority"}
     },
     "S7r": {
-      "purpose": "Contained one-item resume plan only; no adapter admitted",
-      "tools": [{"name":"W13 contained resume plan","status":"EXECUTABLE","path":"campaign_tool/records/contained_resume.py","argv":["python3","-B","-m","campaign_tool.records.contained_resume"],"owner":"operator","prerequisite":"W13 reviewed repo head"}],
-      "gate_evidence": {"required":true,"status":"UNSUPPLIED","owner":"operator","prerequisite":"one-item plan scope and adapter admission","what":"No admitted adapter; plan output cannot release a live hold"},
+      "purpose": "Contained one-item resume; no adapter admitted",
+      "tools": [{"name":"contained resume","status":"UNSUPPLIED","owner":"operator","prerequisite":"reviewed adapter and resume command"}],
+      "gate_evidence": {"required":true,"status":"UNSUPPLIED","owner":"operator","prerequisite":"one-item plan scope and adapter admission","what":"No admitted adapter; a live hold stays"},
       "backup_receipt": {"required":true,"status":"UNSUPPLIED","owner":"custodian","prerequisite":"contained-resume backup receipt","what":"No recovery source inferred from another row"},
       "rollback_rehearsal": {"required":true,"status":"UNSUPPLIED","owner":"operator","prerequisite":"contained-resume rollback rehearsal","what":"Separate reviewed adapter required for real effects"},
-      "authority": {"required":true,"status":"UNSUPPLIED","owner":"operator","prerequisite":"separate adapter admission","what":"Plan mode only; real adapters need their own admission"}
+      "authority": {"required":true,"status":"UNSUPPLIED","owner":"operator","prerequisite":"separate adapter admission","what":"Real adapters need their own admission"}
     },
     "S8": {
       "purpose": "Live legacy-resolution session",

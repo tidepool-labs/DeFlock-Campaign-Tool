@@ -13,7 +13,8 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from campaign_tool.records import admin_panel as ap, console_home as home, console_outstanding as co
+from campaign_tool.records import console_home as home, console_outstanding as co
+from tests.records.export_console import serve_export
 from tests.records.test_console_board import build, put, RUN
 from tests.records.test_console_copy import banned_words
 
@@ -114,7 +115,7 @@ class Outstanding(unittest.TestCase):
             {"agency_key": beta, "request_id": "R-3", "asks": [{"ask_id": "y", "text": "Search logs", "rating": "missing",
                                                              "evidence": []}]}]
         put(self.path, self.doc)
-        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        server = serve_export(self.project, RUN, actor="op", system=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

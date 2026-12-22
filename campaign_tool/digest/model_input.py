@@ -12,7 +12,6 @@ import math
 
 from .detectors import POLICY_ELEMENTS
 from .redact import Redactor
-from .schema import CONFIDENCE
 
 
 DOCUMENT_LOCATOR = {"scope": "document"}
@@ -82,8 +81,8 @@ def model_locator(locator, index):
 class ModelSources:
     """One request's redactor, private locator snapshot and issued references.
 
-    Call ``source_payload`` (or ``primary_payload``) before ``digest_payload``
-    or ``restore_output``. Caller-supplied ``model_locator`` values are ignored.
+    Call ``source_payload`` (or ``primary_payload``) before ``restore_output``.
+    Caller-supplied ``model_locator`` values are ignored.
     Neither serialization nor restoration mutates the supplied records.
     """
 
@@ -124,8 +123,8 @@ class ModelSources:
         self._issued.add(_key(locator))
         return locator
 
-    def _reference(self, locator, *, issue=False):
-        """Map a local original locator, including detector-added line numbers."""
+    def _reference(self, locator):
+        """Issue the reference of a local original locator, including detector-added line numbers."""
         key = _key(locator)
         if locator == DOCUMENT_LOCATOR:
             reference = dict(DOCUMENT_LOCATOR)
@@ -143,10 +142,7 @@ class ModelSources:
             reference = {"unit": index, "line": locator["line"]}
         else:
             _fail()
-        if issue:
-            return self._issue(reference)
-        self._restore_locator(reference)
-        return reference
+        return self._issue(reference)
 
     def _valid_line(self, index, line):
         unit = self._units[index]
@@ -196,8 +192,8 @@ class ModelSources:
 
         A ModelInputError raised anywhere while building the payload revokes
         every issued reference (the document sentinel, units and hit lines), so
-        a payload that never returned cannot authorize restoration or challenge
-        serialization. The earlier view is not restored; a later successful
+        a payload that never returned cannot authorize restoration. The earlier
+        view is not restored; a later successful
         ``source_payload``/``primary_payload`` issues a fresh one. Redactor
         state is deliberately not rolled back.
         """
@@ -217,7 +213,7 @@ class ModelSources:
             safe_hits.append({
                 "detector": self._text(hit.get("detector")),
                 "rule_id": None if rule_id is None else self._text(rule_id),
-                "locator": self._reference(hit.get("locator"), issue=True),
+                "locator": self._reference(hit.get("locator")),
                 "excerpt": self._text(hit.get("excerpt")),
                 "kind": self._text(hit.get("kind")),
                 "detail": self._detail(hit.get("detail", {})),
@@ -233,39 +229,6 @@ class ModelSources:
                 "Cite an opaque locator exactly as given. A line within a unit may be cited by "
                 "adding its one-based line number. Use document_locator for document-wide observations.",
                 **sources, "rules": safe_rules, "detector_hits": safe_hits}
-
-    def digest_payload(self, digest):
-        """Allowlisted challenge view; exact original locators remain local."""
-        if not isinstance(digest, dict):
-            _fail()
-        result = {"scope": self._text(digest.get("scope")),
-                  "actors": [self._text(actor) for actor in self._list(digest.get("actors"))]}
-        for field in ("dates", "statements", "omissions", "counterevidence"):
-            result[field] = []
-            for item in self._list(digest.get(field)):
-                if not isinstance(item, dict):
-                    _fail()
-                text_key = "date" if field == "dates" else "text"
-                safe = {text_key: self._text(item.get(text_key))}
-                if "locator" in item:
-                    safe["locator"] = None if item["locator"] is None else self._reference(item["locator"])
-                if field == "dates" and "note" in item:
-                    safe["note"] = self._text(item["note"])
-                result[field].append(safe)
-        result["conclusions"] = []
-        for conclusion in self._list(digest.get("conclusions")):
-            if not isinstance(conclusion, dict) or conclusion.get("confidence") not in CONFIDENCE:
-                _fail()
-            safe = {"text": self._text(conclusion.get("text")),
-                    "confidence": conclusion["confidence"], "sources": []}
-            for source in self._list(conclusion.get("sources")):
-                if not isinstance(source, dict):
-                    _fail()
-                rule_id = source.get("rule_id")
-                safe["sources"].append({"locator": self._reference(source.get("locator")),
-                                        "rule_id": None if rule_id is None else self._text(rule_id)})
-            result["conclusions"].append(safe)
-        return result
 
     def _restore_locator(self, reference):
         # Shape and scalar admission precede key serialization and any copy.

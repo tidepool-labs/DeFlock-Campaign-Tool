@@ -9,10 +9,11 @@ from datetime import datetime, timedelta, timezone
 from html import unescape
 from pathlib import Path
 
-from campaign_tool.records import admin_panel as ap, console_codes, console_page_run as page, mail_adoption, mail_resolution_plan, run_stages
+from campaign_tool.records import console_codes, console_page_run as page, mail_adoption, mail_resolution_plan, run_stages
 from campaign_tool.records import console_page_runs as runs_page, run_report
 from campaign_tool.records.intake import mail_delta
 from campaign_tool.records.run_orchestrator import notify_reason_code
+from tests.records.export_console import serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_runs import fetch
 from tests.records.test_pipeline_health import report_for
@@ -411,7 +412,8 @@ class RunDetail(unittest.TestCase):
     # Owner: registration. Fails if the page is not served by the real panel, or answers an id the engine would not mint.
     def test_page_is_served_by_the_panel(self):
         self.put("clean", "warn")
-        live = ap.build_server(str(self.target), "run_1", actor="operator", system=False, run_report_path=self.path)
+        (self.target / "run-outputs" / "run_1").mkdir(parents=True)
+        live = serve_export(self.target, "run_1", actor="operator", system=False, run_report_path=self.path)
         thread = threading.Thread(target=live.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(lambda: (live.shutdown(), live.server_close(), thread.join()))

@@ -4,7 +4,6 @@ Each test drives a real command or helper twice: once with advisory-only wording
 state equal the control) and once clean (no `warning:` text anywhere), plus mixed legacy input and the legacy refusal order.
 """
 import csv
-import datetime as dt
 import importlib.util
 import json
 import re
@@ -16,11 +15,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.flock import test_custody_report as ct
 from tests.flock import test_deadlines as td
 from tests.flock import test_legal_claim_guard as guard  # modules only: their TestCases are not re-collected here
 from tests.flock import test_publish as tp
-from tests.flock import test_rehearse_agency as rt
 from tests.flock import test_report as tr
 from tests.records import test_collection_triage as tt
 
@@ -232,72 +229,6 @@ class TriageSurfaceTest(unittest.TestCase):
         self.assertEqual(self.run_triage(name="again", collection=collection)[1], text)
 
 
-class RehearseSurfaceTest(unittest.TestCase):
-    setUp, contact, email, requests, facts, findings = (rt.RehearseTests.setUp, rt.RehearseTests.contact, rt.RehearseTests.email,
-                                                       rt.RehearseTests.requests, rt.RehearseTests.facts, rt.RehearseTests.findings)
-    full_chain, run_tool, receipt = rt.RehearseTests.full_chain, rt.RehearseTests.run_tool, rt.RehearseTests.receipt
-
-    def test_warnings_are_in_the_report_and_change_no_stage_verdict_or_code(self):
-        self.full_chain()
-        code, doc, rows, out = self.receipt(publish="pending")
-        self.assertNotIn("wording_warnings", doc)
-        self.assertNotIn("warning:", (out / "REHEARSAL.md").read_text(encoding="utf-8"))
-        control = (code, [(r["stage"], r["state"]) for r in doc["stages"]], doc["verdict"], rows["detected"]["source"])
-        self.findings(claim=ADVICE)
-        code, doc, rows, out = self.receipt(publish="pending", out=self.tmp / "out2")
-        self.assertEqual((code, [(r["stage"], r["state"]) for r in doc["stages"]], doc["verdict"], rows["detected"]["source"]), control)
-        self.assertEqual(doc["wording_warnings"], both("finding 1"))
-        page = (out / "REHEARSAL.md").read_text(encoding="utf-8")
-        self.assertEqual(warnings_in(page), both("finding 1"))
-        for leaked in ("secretly", "sample department", "40 cameras"):
-            self.assertNotIn(leaked, page + json.dumps(doc))
-        self.assertIn("legal_claim_flags=0", rows["detected"]["source"])  # an advisory is not a legal-claim flag
-
-    def test_legal_claim_still_withholds_and_counts_beside_a_warning(self):
-        self.full_chain()
-        self.findings(claim="Sample City violated SB 34 by sharing data. " + COUNT_ONLY)
-        code, doc, rows, out = self.receipt(publish="pending")
-        self.assertIn("legal_claim_flags=1", rows["detected"]["source"])
-        self.assertEqual(doc["wording_warnings"], [both("finding 1")[1]])
-        self.assertEqual(rt.MOD.guard("The agency violated the act."), "(withheld by guard)")
-        self.assertEqual(rt.MOD.guard("The agency secretly shared data from 40 cameras."), "The agency secretly shared data from 40 cameras.")
-
-
-class CustodySurfaceTest(unittest.TestCase):
-    setUp, tearDown = ct.CustodyReportTests.setUp, ct.CustodyReportTests.tearDown
-
-    def run_frozen(self, *argv):
-        """Run the tool with its generated timestamp frozen, so custody.json compares byte for byte across runs."""
-        class Frozen(dt.datetime):
-            @classmethod
-            def now(cls, tz=None):
-                return cls(2026, 11, 15, 12, 0, 0, tzinfo=tz)
-        with mock.patch.object(ct.MOD, "datetime", Frozen):
-            return ct.run(*argv)
-
-    def test_warning_is_printed_after_the_old_line_and_files_return_code_are_unchanged(self):
-        self.store.add(ct.finding("fnd_a"))
-        control_code, control_out = self.run_frozen("build", "--store", str(self.store.root), "--finding", "fnd_a", "--out", str(self.outs / "c"))
-        self.assertEqual(control_out.splitlines(), ["custody | fnd_a | chain complete"])
-        control_files = {p.name: p.read_bytes() for p in (self.outs / "c").iterdir()}
-        real = ct.MOD.render
-        with mock.patch.object(ct.MOD, "render", side_effect=lambda doc: real(doc) + "\n" + ADVICE + "\n"):
-            code, out = self.run_frozen("build", "--store", str(self.store.root), "--finding", "fnd_a", "--out", str(self.outs / "o"))
-        self.assertEqual(code, control_code)
-        self.assertEqual(out.splitlines(), ["custody | fnd_a | chain complete"] + both("custody page"))
-        files = {p.name: p.read_bytes() for p in (self.outs / "o").iterdir()}
-        self.assertEqual(files["custody.json"], control_files["custody.json"])          # the JSON bytes are untouched
-        self.assertEqual(files["CUSTODY.md"], control_files["CUSTODY.md"] + ("\n" + ADVICE + "\n").encode())  # the page is only what render made
-
-    def test_a_legacy_refusal_still_comes_first_and_prints_no_warning(self):
-        self.store.add(ct.finding("fnd_a"))
-        real = ct.MOD.render
-        with mock.patch.object(ct.MOD, "render", side_effect=lambda doc: real(doc) + "\n" + LEGAL + " " + ADVICE + "\n"):
-            code, out = ct.run("build", "--store", str(self.store.root), "--finding", "fnd_a", "--out", str(self.outs / "r"))
-        self.assertEqual((code, out), (2, "custody refused: generated_text_failed_privacy_check\n"))
-        self.assertFalse((self.outs / "r").exists())
-
-
 # Each dated row reaches actual inherited boundaries; the old intent/count tests above remain unchanged.
 NOT_LAW = (
     ("SB 274 requires retention.", "SB 274 was vetoed; say what it would have done and that it is not law"),
@@ -417,47 +348,6 @@ class NotLawTriageTest(unittest.TestCase):
             self.assertEqual(code, control[0])
             self.assertEqual(self.notes(out), not_law("member:m04-memo", fix))
             self.assertEqual(self.rows(out)[1]["m04-memo"]["kind"], "responsive")
-
-
-class NotLawRehearseTest(unittest.TestCase):
-    setUp, contact, email, requests, facts, findings = (rt.RehearseTests.setUp, rt.RehearseTests.contact, rt.RehearseTests.email,
-                                                       rt.RehearseTests.requests, rt.RehearseTests.facts, rt.RehearseTests.findings)
-    full_chain, run_tool, receipt = rt.RehearseTests.full_chain, rt.RehearseTests.run_tool, rt.RehearseTests.receipt
-
-    def test_not_law_rehearsal_stage_and_verdict(self):
-        self.full_chain()
-        code, doc, _, _ = self.receipt(publish="pending")
-        control = (code, doc["stages"], doc["verdict"])
-        for i, (claim, fix) in enumerate(NOT_LAW):
-            self.findings(claim=claim)
-            code, doc, rows, out = self.receipt(publish="pending", out=self.tmp / ("nl%d" % i))
-            self.assertEqual((code, doc["stages"], doc["verdict"]), control)
-            self.assertEqual(doc["wording_warnings"], not_law("finding 1", fix))
-            self.assertEqual(warnings_in((out / "REHEARSAL.md").read_text()), not_law("finding 1", fix))
-            self.assertIn("legal_claim_flags=0", rows["detected"]["source"])
-
-
-class NotLawCustodyTest(unittest.TestCase):
-    setUp, tearDown, run_frozen = ct.CustodyReportTests.setUp, ct.CustodyReportTests.tearDown, CustodySurfaceTest.run_frozen
-
-    def test_not_law_refusal_and_clean_byte_invariance(self):
-        self.store.add(ct.finding("fnd_a"))
-        args = ("build", "--store", str(self.store.root), "--finding", "fnd_a", "--out")
-        code, _ = self.run_frozen(*args, str(self.outs / "control"))
-        control = {p.name: p.read_bytes() for p in (self.outs / "control").iterdir()}
-        real = ct.MOD.render
-        for i, (claim, fix) in enumerate(NOT_LAW):
-            destination = self.outs / str(i)
-            with mock.patch.object(ct.MOD, "render", side_effect=lambda doc: real(doc) + "\n" + claim + "\n"):
-                found_code, out = self.run_frozen(*args, str(destination))
-            self.assertEqual(found_code, code)
-            self.assertEqual(warnings_in(out), not_law("custody page", fix))
-            self.assertEqual((destination / "custody.json").read_bytes(), control["custody.json"])
-            self.assertEqual((destination / "CUSTODY.md").read_bytes(), control["CUSTODY.md"] + ("\n" + claim + "\n").encode())
-            with mock.patch.object(ct.MOD, "render", side_effect=lambda doc: real(doc) + "\n" + LEGAL + " " + claim):
-                result = self.run_frozen(*args, str(self.outs / ("refused%d" % i)))
-            self.assertEqual(result, (2, "custody refused: generated_text_failed_privacy_check\n"))
-            self.assertFalse((self.outs / ("refused%d" % i)).exists())
 
 
 if __name__ == "__main__":

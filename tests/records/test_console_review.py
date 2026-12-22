@@ -10,12 +10,16 @@ from campaign_tool.records import console_review as review
 from campaign_tool import approval
 from tests.approval_signing import Signer
 
-from campaign_tool.records import admin_panel as ap, approval_queue as aq, console_snapshot, mail_preview, mail_send as ms, mail_drafts as md, draft_templates
+from campaign_tool.records import admin_panel as ap, approval_queue as aq, console_journal, console_snapshot, mail_preview, mail_send as ms, mail_drafts as md, draft_templates
 from tests.records.test_admin_panel import ServerCase, RUN, journal, tree_state
 from tests.records.test_console_copy import banned_words, visible_text
 
 
 class ReviewTests(ServerCase):
+    on_project = ("test_full", "test_approved", "test_current", "test_editor", "test_next", "test_real", "test_recipient",
+                  "test_redirect", "test_reject", "test_review_get", "test_save", "test_send", "test_sent", "test_the_reason",
+                  "test_unavailable", "test_untrusted")
+
     def draft(self, n=1, body="\nTo: inside\nSubject: body only\n[EDIT ME] <b>&\n</textarea><script>x</script>"):
         return aq.add_draft(self.project, item_id=f"{n:064x}", kind="reply-extension", agency_id="alpha-pd",
                             request_id="req-1", body=body, evidence={"why": "<why>&", "limits": ["<limit>"]},
@@ -115,10 +119,7 @@ class ReviewTests(ServerCase):
                 checked = {"to": "clerk@example.test", "subject": "Synthetic subject",
                            "recipient_basis": {"source_type": "agency page"}}
                 with mock.patch.object(mail_preview.mail_drafts, "correspondence_envelope",
-                                       return_value=(checked, None, "ok")), \
-                        mock.patch.object(mail_preview.mail_drafts, "load_config",
-                                          return_value={"from_addr": "owner@example.test"}):
-                    self.server.mail_drafts_config = self.project / "synthetic-drafts.json"
+                                       return_value=(checked, None, "ok")):
                     status, _, page = self.get()
                 self.assertEqual(status, 200)
                 h1 = unescape(re.search(r"<h1>(.*?)</h1>", page, re.S)[1])
@@ -180,14 +181,14 @@ class ReviewTests(ServerCase):
         self.assertIn('formaction="/approvals/approve"', shared_form)
 
     def test_bad_unknown_duplicate_ids_and_unreadable_queue(self):
-        before = journal(self.project)
+        before = self.server.kept()
         for path, expected in (("/review", 400), ("/review?id=../x", 400),
                                ("/review?id=" + "f" * 64, 404),
                                ("/review?id=" + self.draft_row["id"] + "&id=" + self.draft_row["id"], 400)):
             self.assertEqual(self.get(path)[0], expected)
-        with mock.patch.object(aq, "load_queue", side_effect=aq.ApprovalQueueError("queue_io")):
+        with mock.patch.object(console_journal.JournalSource, "queue_rows", side_effect=aq.ApprovalQueueError("queue_io")):
             self.assertEqual(self.get()[0], 503)
-        self.assertEqual(journal(self.project), before)
+        self.assertEqual(self.server.kept(), before)
 
     def test_save_history_hashes_diff_and_stale_signature(self):
         old_signature = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
@@ -209,9 +210,9 @@ class ReviewTests(ServerCase):
         aq.edit(self.project, self.draft_row["id"], "operator-1", "<script>&\r\nSecond")
         history = aq.history(self.project, self.draft_row["id"])
         self.assertTrue(history["changed"] and history["diff"])
-        before = journal(self.project)
+        before = self.server.kept()
         status, _, page = self.get()
-        self.assertEqual(journal(self.project), before)
+        self.assertEqual(self.server.kept(), before)
         self.assertEqual(status, 200)
         shown = unescape(re.search(r"<h2>Changes to this draft</h2>.*?<pre>(.*?)</pre>", page, re.S)[1])
         self.assertEqual(shown.splitlines(), history["diff"])
@@ -614,7 +615,7 @@ class ReviewTests(ServerCase):
                 self.assertNotIn("<bad>", page)
                 self.assertEqual(banned_words(page), [])
             self.assertEqual(clock.now.call_count, len(cases))
-        self.assertNotIn("records as of", self.get()[2])
+        self.assertIn("This page shows the records as of ", self.get()[2])
 
     def test_sent_or_unresolved_any_revision_withholds_revise_and_resend(self):
         self.approve_review()
@@ -662,11 +663,10 @@ class RefusalReview(ServerCase):
         refusals[0]["agency_words"]["quote"] = "<script>withheld</script> https://example.invalid"
         register = {"requests": [{"agency_key": "beta-pd", "agency": "Beta Police", "request_id": "other"},
                                  {"agency_key": "alpha-pd", "agency": "Alpha Police", "request_id": "req-1"}]}
-        self.get()  # Open the fixture's read-only ledger before comparing its tree.
         for n, kind in enumerate(("appeal-denial", "followup-playbook"), 80):
             row = aq.add_draft(self.project, item_id=f"{n:064x}", kind=kind, agency_id="alpha-pd",
                                request_id="req-1", body="Gov. Code § 9999. Beta Police.", evidence={}, source_run_id=RUN)
-            before = tree_state(self.project)
+            before = self.server.kept()
             with mock.patch.object(review.denial_log, "load", return_value={"state": "available", "entries": refusals}), \
                     mock.patch.object(review.followup_clock, "read_register", return_value=register):
                 status, _, page = self.get("/review?id=" + row["id"])
@@ -678,7 +678,7 @@ class RefusalReview(ServerCase):
                 self.assertIn(text, page)
             self.assertNotIn('<a href="https://example.invalid', page)
             self.assertNotIn('<script>', page)
-            self.assertEqual(tree_state(self.project), before)
+            self.assertEqual(self.server.kept(), before)
         self.assertNotIn('Refusal being answered', self.get()[2])
 
     def test_missing_stale_context_and_unrelated_request(self):
@@ -700,17 +700,19 @@ class RefusalReview(ServerCase):
         for n, kind in ((3, "reminder-no-response"), (4, "followup-playbook")):
             row = aq.add_draft(self.project, item_id=f"{n:064x}", kind=kind, agency_id="alpha-pd", request_id="req-9",
                                body=letter, evidence={"limits": notes}, source_run_id=RUN)
-            before = journal(self.project)
+            before = self.server.kept()
             status, _, page = self.get("/review?id=" + row["id"])
             self.assertEqual(status, 200)
             self.assertIn(unescape(re.search(r'<textarea id="body"[^>]*>\n(.*?)</textarea>', page, re.S)[1]), letter)
             for note in notes:
                 self.assertIn(note.replace("&", "&amp;").replace("<", "&lt;"), page)
             self.assertNotIn("<b>x</b>", page)
-            self.assertEqual(journal(self.project), before)
+            self.assertEqual(self.server.kept(), before)
 
 
 class SameBodyRevision(ServerCase):
+    on_project = "test"
+
     def test_same_body_intentional_revision_still_clears_approval(self):
         ident = self.draft_row["id"]
         signature = self.signer.sign(aq.approval_payload(self.project, ident))

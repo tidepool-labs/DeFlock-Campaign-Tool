@@ -19,9 +19,14 @@ The timer calendar is data. VALUES.json may set TIMER_DAYS (default Mon..Fri; a
 list such as Mon,Wed,Fri, or daily), TIMER_TIMES (default 07:00,15:00; ascending
 HH:MM, at least 60 minutes apart) and TIMER_TIMEZONE (default America/Los_Angeles;
 any IANA zone). Each OnCalendar line is built from those after strict validation
-(campaign_tool.records.schedule, the same rules `records health` uses) and, where
+(campaign_tool.records.schedule, the same rules `records pipeline-health` uses) and, where
 `systemd-analyze` exists, checked by `systemd-analyze calendar`. Persistent=true
 stays, so a slot missed during downtime catches up.
+
+BACKUP_DIR (the backup folder as the container sees it) also renders the daily backup, records-backup-check.service
+and .timer. It needs BACKUP_HOST_DIR (the same folder on the host), ANALYSIS_ROOT, DECISIONS_DIR and the CONTAINER_*
+values, and a RECORDS_ROOT that ends in processing-v1. BACKUP_ROOTS (optional, HOST:CONTAINER[,HOST:CONTAINER...]) names
+the folders outside the project that database rows point into.
 
 With --analysis-root ROOT (and the CONTAINER_* values) it also renders run-analysis.sh (0700), records-analysis.service
 and records-analysis.timer; without it the output is exactly as before. With --analysis-findings-only the wrapper
@@ -43,6 +48,7 @@ systemd user directory is a separate, owner-approved cutover step (plan T17).
 Nothing here installs, enables or starts anything.
 """
 import argparse
+import itertools
 import json
 import os
 import re
@@ -75,9 +81,12 @@ FINDING_DECISIONS_BLOCK = re.compile(r"^# FINDING-DECISIONS-BEGIN.*?^# FINDING-D
 # file) and CONTAINER_WRITER_LEASE (the same file inside the records container) are both given.
 WRITER_LEASE_BLOCK = re.compile(r"^# WRITER-LEASE-BEGIN.*?^# WRITER-LEASE-END\n", re.MULTILINE | re.DOTALL)
 WRITER_LEASE_KEYS = ("WRITER_LEASE", "CONTAINER_WRITER_LEASE")
-# Rendered only when BACKUP_DIR (the backup directory as mounted in the container) is given.
+# Rendered only when BACKUP_DIR (the backup directory as mounted in the container) is given; see backup_values.
 BACKUP_CHECK_TEMPLATES = (("records-backup-check.service.in", "records-backup-check.service", 0o600),
                           ("records-backup-check.timer.in", "records-backup-check.timer", 0o600))
+BACKUP_PATHS = ("ANALYSIS_ROOT", "BACKUP_DIR", "BACKUP_HOST_DIR", "CONTAINER_PROJECT_DIR", "DECISIONS_DIR", "ENGINE_DIR",
+                "RECORDS_ROOT")
+MOUNT_PATH = re.compile(r"(?:/[A-Za-z0-9_.+=-]+)+")  # no comma and no colon: docker reads those as the end of a path
 # Rendered only when ANALYSIS_ROOT (render.py --analysis-root) is given; the container values it needs
 # (CONTAINER_USER, CONTAINER_ENGINE_DIR, CONTAINER_PYTHON, CONTAINER_PROJECT_DIR) must then be in VALUES.
 ANALYSIS_TEMPLATES = (("run-analysis.sh.in", "run-analysis.sh", 0o700),
@@ -97,7 +106,8 @@ CONSOLE_CHECK_TEMPLATES = CONSOLE_TEMPLATES[1:]
 CONSOLE_KEYS = {"console_port", "console_check_port", "console_export_root", "console_decisions_dir"}
 CONSOLE_PORT_RANGE = (1024, 65535)
 CONSOLE_RESERVED_PORTS = {8781}  # the existing SSH-fallback console
-CONSOLE_PANEL_FLAGS = {"--export-root", "--run-id", "--run-report", "--port", "--actor", "--decisions-dir"}
+CONSOLE_PANEL_FLAGS = {"--export-root", "--run-id", "--run-report", "--port", "--actor", "--decisions-dir",
+                       "--backup-alerts-dir"}
 REFUSED_KEY = re.compile(r"send|bind|listen|mail_?drafts|manual_?events")
 LISTENER_PORT = re.compile(r"--port[= ](\d+)|ListenStream=(?:[^\s]*:)?(\d+)\s*$", re.MULTILINE)
 PLACEHOLDER = re.compile(r"@([A-Z][A-Z0-9_]*)@")
@@ -141,7 +151,7 @@ DF_PROBE_SECONDS = 10 + 2
 TARGET_NAMES = {"DEFAULT_TARGET", "SCHEDULED_TARGET"}
 # Supplied per target by the renderer, never by VALUES.json.
 RESERVED = {"RUN_ANALYSIS_SH", "TARGET_NAME", "TIMER_ONCALENDAR", "HEALTH_DAYS", "HEALTH_TIMES", "HEALTH_TIMEZONE",
-            "HEALTH_EXTRA_ARGS"}
+            "HEALTH_EXTRA_ARGS", "BACKUP_PROJECT", "BACKUP_ROOT_MOUNTS", "BACKUP_FLOOR"}
 # Health-unit flags derived from optional values (ANALYSIS-HEALTH-1): each check runs only once its root is rendered.
 HEALTH_FLAGS = (("ANALYSIS_ROOT", "--analysis-root"), ("CONSOLE_EXPORT_DIR", "--console-export-root"))
 # Optional timer calendar inputs; absent means the default weekday schedule.
@@ -411,6 +421,34 @@ def plan_projects(config):
             for flag, value in zip(stage["argv"], stage["argv"][1:]) if flag == "--project"}
 
 
+def backup_values(values):
+    """The derived words of the backup unit, after every path it mounts was checked. No mount may hide another one: a set
+    would then say BACKUP_OK without the records behind it."""
+    missing = sorted(set(BACKUP_PATHS) - set(values))
+    if missing:
+        raise RenderError(f"BACKUP_DIR: the backup unit needs {missing}")
+    roots = [pair.split(":") for pair in values["BACKUP_ROOTS"].split(",")] if "BACKUP_ROOTS" in values else []
+    for key, path in [(key, values[key]) for key in BACKUP_PATHS] + [("BACKUP_ROOTS", path) for pair in roots for path in pair]:
+        if not MOUNT_PATH.fullmatch(path) or os.path.normpath(path) != path:
+            raise RenderError(f"{key}: expected a normalised absolute path without comma or colon")
+    if any(len(pair) != 2 for pair in roots):
+        raise RenderError("BACKUP_ROOTS: expected HOST:CONTAINER[,HOST:CONTAINER...]")
+    records = PurePosixPath(values["RECORDS_ROOT"])
+    if records.name != "processing-v1":
+        raise RenderError("RECORDS_ROOT: must end in processing-v1; the folder that holds it is the project to back up")
+    host = [("RECORDS_ROOT", str(records.parent)), ("BACKUP_HOST_DIR", values["BACKUP_HOST_DIR"]),
+            ("BACKUP_HOST_DIR", values["BACKUP_HOST_DIR"] + "-alerts")]
+    container = [("CONTAINER_PROJECT_DIR", values["CONTAINER_PROJECT_DIR"]), ("BACKUP_DIR", values["BACKUP_DIR"]),
+                 ("BACKUP_DIR", values["BACKUP_DIR"] + "-alerts"), ("ANALYSIS_ROOT", values["ANALYSIS_ROOT"] + "/.analysis"),
+                 ("DECISIONS_DIR", values["DECISIONS_DIR"]), *(("BACKUP_ROOTS", inner) for _, inner in roots)]
+    for places in (host, container):
+        for (key, one), (other, two) in itertools.combinations(places, 2):
+            if os.path.commonpath((one, two)) in (one, two):
+                raise RenderError(f"{other}: lies in or around {key}, and one mount of the backup unit would hide the other")
+    return {"BACKUP_PROJECT": str(records.parent), "BACKUP_FLOOR": str(2 * int(values["MIN_FREE_BYTES"])),
+            "BACKUP_ROOT_MOUNTS": "".join(f" --mount type=bind,src={outer},dst={inner},readonly" for outer, inner in roots)}
+
+
 def check_overlap(plans):
     """Refuse a TEST plan whose project equals, holds or lies inside a LIVE plan's (AUD-DF1)."""
     for test_name, test in plans:
@@ -466,10 +504,11 @@ def render(values, targets, out, *, analysis_findings_only=False):
         if "WRITER_LEASE" not in values:
             text = WRITER_LEASE_BLOCK.sub("", text)
         files.append((output, substitute(text, {**values, **extra}, template), mode))
-    for template, output, mode in BACKUP_CHECK_TEMPLATES if "BACKUP_DIR" in values else ():
+    backup = {**values, **backup_values(values)} if "BACKUP_DIR" in values else {}
+    for template, output, mode in BACKUP_CHECK_TEMPLATES if backup else ():
         text = (HERE / template).read_text(encoding="utf-8")
-        used.update(PLACEHOLDER.findall(text))
-        files.append((output, substitute(text, values, template), mode))
+        used.update(PLACEHOLDER.findall(text), ["BACKUP_ROOTS"])
+        files.append((output, substitute(text, backup, template), mode))
     for template, output, mode in ANALYSIS_TEMPLATES if "ANALYSIS_ROOT" in values else ():
         text = (HERE / template).read_text(encoding="utf-8")
         if template == "run-analysis.sh.in":
@@ -502,6 +541,7 @@ def render(values, targets, out, *, analysis_findings_only=False):
     check_overlap(plans)
     if console:  # opt-in console group; the other units above are untouched
         check_only = console.pop("CHECK_ONLY")
+        console["CONSOLE_BACKUP_ARGS"] = f" --backup-alerts-dir {values['BACKUP_HOST_DIR']}-alerts" if backup else ""
         if not check_only:
             check_console_listener(console["CONSOLE_PORT"], files)
         for template, output, mode in CONSOLE_CHECK_TEMPLATES if check_only else CONSOLE_TEMPLATES:

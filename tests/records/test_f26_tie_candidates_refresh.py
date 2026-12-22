@@ -1,5 +1,4 @@
 """A later outputs run refreshes only a still-pending ordinary message tie."""
-import io
 import json
 from email import policy
 from email.parser import BytesHeaderParser
@@ -9,6 +8,7 @@ from campaign_tool.records import approval_queue as aq, console_export, run_stag
 from campaign_tool.records.ledger import store
 from campaign_tool.records.outcomes import unmatched
 from tests.records import test_outcome_unmatched as _um
+from tests.records.export_console import install_export
 
 
 class TieCandidatesRefresh(_um.UnmatchedTests):
@@ -32,11 +32,7 @@ class TieCandidatesRefresh(_um.UnmatchedTests):
         out = self.project.parent / "sealed-console"
         work.mkdir(mode=0o700)
         out.mkdir(mode=0o700)
-        console_export.build(self.project, run, work)
-        handle = io.BytesIO()
-        console_export.write_tar(work, handle)
-        handle.seek(0)
-        console_export.install(str(out), handle)
+        install_export(self.project, run, work, out)
         return json.loads((out / "current" / "console-model" / "queue.json").read_text())
 
     def test_recandidate_revision_makes_the_tie_selectable(self):

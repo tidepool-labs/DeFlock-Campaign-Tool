@@ -3,8 +3,11 @@ import re
 import tempfile
 import threading
 from pathlib import Path
+from unittest import mock
 
-from campaign_tool.records import admin_panel, golive_catalog
+from campaign_tool import approval
+from campaign_tool.records import golive_catalog, public_updates
+from tests.records.export_console import serve_export
 from tests.records.test_admin_panel import AS_OF, Base, Http
 from tests.records.test_console_home import RUN, fixture
 from tests.records.test_golive_ledger import record, report, set_stage
@@ -19,6 +22,7 @@ class HomeGoLiveTests(Base):
         self.project = Path(folder.name) / "project"
         self.project.mkdir(mode=0o700)
         fixture(self.project)
+        public_updates.init(self.project)  # a readable (OFF) switch: otherwise an export leaves the two public updates out
         self.target = Path(folder.name) / "synthetic-target"
         self.reports = self.target / "reports"
         self.evidence = self.target / "golive-evidence"
@@ -27,8 +31,8 @@ class HomeGoLiveTests(Base):
         self.client = self.start(self.target / "run-report.json")
 
     def start(self, report_path):
-        server = admin_panel.build_server(self.project, RUN, actor="operator", as_of=AS_OF, system=False,
-                                          run_report_path=report_path)
+        server = serve_export(self.project, RUN, actor="operator", as_of=AS_OF, system=False,
+                              run_report_path=report_path)
         self.addCleanup(server.server_close)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
@@ -56,8 +60,8 @@ class HomeGoLiveTests(Base):
 
     @staticmethod
     def rest(page):
-        """Home without its Not working yet section: nothing else reads the go-live inputs."""
-        return re.sub(r'<section id="not-working">.*?</section>', '', page, flags=re.S)
+        """Home without its Not working yet section: nothing else reads the go-live inputs. And without the time of the export."""
+        return re.sub(r'<section id="not-working">.*?</section>|export \S+, exported \S+', '', page, flags=re.S)
 
     def test_c1_first_ordered_step_and_pipeline_count(self):
         """C1: The first planned item need not be the first unfinished ledger row."""
@@ -116,11 +120,12 @@ class HomeGoLiveTests(Base):
     def test_c3_other_system_lines_unchanged(self):
         """C3: The banner leaves the existing System links, counts and order intact."""
         # The whole-page pin uses a bare Home model. Also check the route with go-live enabled.
-        page = self.get(self.UNAVAILABLE, self.start(None))
+        with mock.patch.object(approval, "anchor_state", return_value={"state": "ok"}):
+            page = self.get(self.UNAVAILABLE, self.start(None))
         self.assertEqual(re.findall(r'<section id="system">.*?</section>', page), [
             '<section id="system"><h2>System</h2><ul>'
             '<li><a href="/runs">Last update</a>: unknown</li>'
             '<li><a href="/drafts?state=pending">Drafts not decided</a>: 3</li>'
-            '<li id="approval-anchor">Approvals: This page cannot tell. Each approval is still checked when it is used.</li>'
+            '<li id="approval-anchor">Approvals: Working. Each one is checked before it is used.</li>'
             '<li>Not set up on this console: redactions to sign and findings to review.</li></ul></section>'
         ])

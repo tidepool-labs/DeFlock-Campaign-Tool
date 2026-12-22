@@ -56,8 +56,9 @@ Roles by stage: preserver/extractor/cataloger/detector/factual/legal/privacy.
 input_hashes contains original plus exact current prerequisite receipt hashes.
 
 Coverage: denominator {kind: bytes/pages/rows/sheets/items, total: integer},
-covered: integer, scope: selected/full_text/full_visual/all_rows. Review requires
-nonzero known coverage; booleans are not counts. Locators are nonblank strings.
+covered: integer, scope: selected/full_text/full_visual/all_rows. Review, compare
+and privacy require nonzero known coverage, unless the verdict is challenge;
+booleans are not counts. Locators are nonblank strings.
 Selected scope never asserts full-original coverage.
 
 Review entries bind content_sha256, reviewed_primary_sha256, reviewer_id, role,

@@ -577,10 +577,9 @@ class RaceAndCliTests(Base):
             code, out, _ = self.cli("approve", first, "--project", str(self.root), "--signature", str(sig))
         self.assertEqual((code, json.loads(out)["status"]), (0, "approved"))
 
-    def test_records_cli_dispatch_and_singular_approve_unchanged(self):
+    def test_records_cli_dispatch(self):
         from campaign_tool.records import cli
         self.assertEqual(cli.COMMANDS["approvals"], "approval_queue")
-        self.assertEqual(cli.COMMANDS["approve"], ("publish", "approve_main"))
 
 
 class OutputsSeamTests(StageTestCase):

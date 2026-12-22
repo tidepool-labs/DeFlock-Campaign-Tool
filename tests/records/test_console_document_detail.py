@@ -11,11 +11,14 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import admin_panel as ap, console_export, console_page_document as doc
+from campaign_tool.records import console_export, console_journal, console_ocr, console_page_document as doc
+from campaign_tool.records.extraction_ledger import ensure_schema
+from campaign_tool.records.ledger import store
+from tests.records.export_console import console_for
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_documents import H1, H2, RUN, build, put
 
@@ -33,13 +36,13 @@ class DocumentPlainWords(unittest.TestCase):
              "sources": [{"original_sha256": H1, "item_id": "i-a"}], "expiry": {"date": "2026-11-01"},
              "expiry_state": "stated"}]})
         ledger = self.project / console_export.LEDGER
-        ledger.parent.mkdir()
+        store.initialize(ledger)
         with closing(sqlite3.connect(ledger)) as db, db:
-            db.execute("CREATE TABLE page_state(original_sha256, page_no, method, status, reason, needs_visual_review, "
-                       "confidence, derivative_sha256)")
-            db.executemany("INSERT INTO page_state VALUES (?, ?, ?, ?, NULL, 1, ?, ?)", [
+            ensure_schema(db)  # without its tables the export has no list of scanned pages
+            db.executemany("INSERT INTO page_state(original_sha256, page_no, method, status, needs_visual_review, "
+                           "confidence, derivative_sha256) VALUES (?, ?, ?, ?, 1, ?, ?)", [
                 (H1, 1, "local-ocr-3", "partial", 47, H1), (H1, 2, "local-ocr-3", "partial", 93, H1)])
-        server = ap.build_server(self.project, RUN, actor="op", system=False)
+        server = console_for(self)(self.project, RUN, actor="op", system=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -158,7 +161,7 @@ class DocumentPlainWords(unittest.TestCase):
         self.assertNotIn("task-primary", native)
         self.assertNotIn("scanned pages", visible_text(native))
         # Served: the review list cannot be read, so the page says so, keeps the button and the technical note.
-        with mock.patch.object(doc, "_live_ocr_rows", side_effect=OSError("unreadable")):
+        with mock.patch.object(console_journal.JournalSource, "ocr_pages", side_effect=console_ocr.OcrPagesError("unreadable")):
             status, page = self.get("/document?id=" + H1[:12])
         self.assertEqual(status, 200)
         self.assertIn("We could not read which scanned pages still need checking.", visible_text(page))
@@ -166,17 +169,17 @@ class DocumentPlainWords(unittest.TestCase):
         self.assertIn(doc.UNREADABLE, page.split('<details class="tech">', 1)[1])
         self.assertEqual(banned_words(page), [])
 
-    # RETURN #2297 (repeat): with no page list for a scanned document, because the page ledger is busy or has no row
-    # for it, the page must not read as "nothing to check"; it says so and keeps the button. A document that is not
-    # scanned gets no button either way.
+    # RETURN #2297 (repeat): with no page list for a scanned document, because the page ledger cannot be read or has no
+    # row for it, the page must not read as "nothing to check"; it says so and keeps the button. A document that is not
+    # scanned gets no button either way. The pages that the copy's own review list names are shown all the same.
     def test_scanned_document_without_its_page_list_keeps_the_check_button(self):
-        ledger = self.project / console_export.LEDGER
-        journal = ledger.with_name(ledger.name + "-journal")
-        cases = (("busy", lambda: journal.write_bytes(b"x")),  # a writer is mid-change: snapshot_ro raises LedgerBusy
-                 ("no rows", lambda: journal.unlink() or self._clear_pages()))
-        for name, arrange in cases:
-            arrange()
-            with self.subTest(name):
+        busy = mock.patch.object(doc, "snapshot_ro", side_effect=doc.LedgerBusy("busy"))
+        with busy:
+            self.assertIn("Scanned pages (2)", self.get("/document?id=" + H1[:12])[1])
+        with closing(sqlite3.connect(self.project / console_export.LEDGER)) as db, db:
+            db.execute("DELETE FROM page_state")
+        for name, ledger in (("no rows", nullcontext()), ("busy", busy)):
+            with self.subTest(name), ledger:
                 status, page = self.get("/document?id=" + H1[:12])
                 self.assertEqual(status, 200)
                 shown = visible_text(page[page.index("<main"):])
@@ -189,10 +192,9 @@ class DocumentPlainWords(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertNotIn('class="task-primary"', other)
                 self.assertNotIn("scanned pages", visible_text(other[other.index("<main"):]))
-
-    def _clear_pages(self):
-        with closing(sqlite3.connect(self.project / console_export.LEDGER)) as db, db:
-            db.execute("DELETE FROM page_state")
+                self.assertNotIn(doc.UNREADABLE, other)
+                live = {"project": self.project, "source": mock.Mock(snapshot=False)}  # the project folder says it too
+                self.assertEqual(doc._ocr(live, H1, doc._ledger_pages(self.project, H1), "ocr_unreviewed"), (None, doc.UNREADABLE))
 
 
 TEXT_ROUTE = doc.TEXT_ROUTES["ocr_unreviewed"]

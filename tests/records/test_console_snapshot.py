@@ -24,6 +24,7 @@ from campaign_tool.records import mail_send
 from campaign_tool.records import public_packets as pp
 from campaign_tool.records import public_updates as pu
 from campaign_tool.records.ledger import store
+from tests.records.export_console import console_for, install_export
 from tests.records.test_console_calendar import put, register, tl
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_export import tree_state, unlock
@@ -66,17 +67,14 @@ class Panel(LiveBase):
         """Export the live project and install it under the root; mutate(dest) may alter it before sealing."""
         dest = self.tmp / ("dest%d" % len(list(self.tmp.glob("dest*"))))
         dest.mkdir(mode=0o700)
-        console_export.build(str(self.live), run, str(dest))
-        if mutate:
+
+        def change(dest):
             mutate(dest)
             manifest = json.loads((dest / "EXPORT.json").read_text())
             manifest["files"] = {str(p.relative_to(dest)): hashlib.sha256(p.read_bytes()).hexdigest()
                                  for p in sorted(dest.rglob("*")) if p.is_file() and p.name != "EXPORT.json"}
             (dest / "EXPORT.json").write_text(json.dumps(manifest))
-        buf = io.BytesIO()
-        console_export.write_tar(str(dest), buf)
-        buf.seek(0)
-        return console_export.install(str(self.root), buf)
+        return install_export(self.live, run, dest, self.root, change if mutate else bool)
 
     def up(self, **kw):
         self.server = ap.build_server(export_root=str(self.root), run_id="auto", actor="operator", system=False, **kw)
@@ -352,8 +350,10 @@ class HoldsView(Panel):
         (processing / "runs" / f"extract-{RUN}.json").write_text(json.dumps(
             {"schema": "records-extract-outcomes-v1", "run_id": RUN, "documents": listed}))
 
+    on_project = ("test_golden", "test_post")  # one compares the project with its export, one sends a form
+
     def live_page(self):
-        self.server = ap.build_server(str(self.live), RUN, actor="operator", system=False)
+        self.server = console_for(self)(str(self.live), RUN, actor="operator", system=False)
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(lambda server=self.server: (server.shutdown(), server.server_close(), thread.join()))

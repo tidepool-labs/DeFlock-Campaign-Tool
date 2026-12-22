@@ -441,7 +441,7 @@ interest excludes their review from that agency's findings.
 
 `campaign_tool/publication_gate.py` holds one check, `assert_publishable(artefact_id, content_hash, approvals)`,
 and every path that emits publishable content calls it before writing: `finding publish` and `finding correct`
-(`campaign_tool/findings.py`), `flock_publish.py stage` and `flock_publish.py brief`. It returns nothing or
+(`campaign_tool/findings.py`) and `flock_publish.py stage`. It returns nothing or
 raises `PublicationRefused` (a `ValueError`) naming the artefact id and one reason:
 
 | Reason | Meaning |
@@ -453,7 +453,7 @@ raises `PublicationRefused` (a `ValueError`) naming the artefact id and one reas
 | `approver_unnamed` | `approved_by` is empty, a placeholder (`-`, `n/a`, `tbd`, `auto`, `system`, `agent`) or a model or lane name |
 | `approval_consumed` | the matching approval carries a truthy `consumed` |
 | `redaction_unsigned` | the approval carries `redaction_signed` and it is not true |
-| `approval_unbound` | (`stage`/`brief`) the approved `PUBLISH.json` entry records no `review.content_hash` |
+| `approval_unbound` | (`stage`) the approved `PUBLISH.json` entry records no `review.content_hash` |
 
 The gate reads those fields, never prose in the artefact or its file name. `redaction_signed` is set by no path
 yet; it is reachable once a redaction sign-off exists. A legal-claim flag is recorded on a refusal and never causes
@@ -462,7 +462,7 @@ gate has no writer, and `tests/test_publication_gate.py` fails if any other modu
 the existing human review surface (Python modules by syntax tree, other languages by a literal pattern).
 `finding publish` and `finding correct` (`--approved-by`, refused without a named person) bind the approval to the exact
 draft content, re-read just before the write.
-For `stage` and `brief` the approval is the `PUBLISH.json` review fields, bound to the content as it stood when the
+For `stage` the approval is the `PUBLISH.json` review fields, bound to the content as it stood when the
 person approved it (DF-APPROVAL-TIME-BIND): `review.content_hash` is the sha256 of the entry without `review`, which
 the person records with the approval (`flock_review_queue.py show` prints it beside the text). The gate compares that
 recorded hash with the entry the run re-derives now, and the filed entry must equal that re-derivation; a hash is
@@ -670,7 +670,7 @@ creates output, or changes file bytes or mtimes. Malformed source input retains 
 `campaign_tool/publish_paths.py` (`PUBLISH_PATHS`) names every path that emits, or feeds, something a member of the public could read:
 the site pages, Atom feed, agency feeds, Open Graph meta, agency cards and data exports (one gate, `_privacy_gate`, on the content model
 before anything renders), the newsletter draft, `kit/social/` drafts, and the Flock report, page, publish,
-brief, stage and email tools. The email, phone and plate patterns have one home, `campaign_tool/privacy_patterns.py`
+stage and email tools. The email, phone and plate patterns have one home, `campaign_tool/privacy_patterns.py`
 (`tools/flock_privacy.py` re-exports it); a lint refusal names the category and the place, never the matched text.
 The site gate scans the content parts, the source library's public fields (never `note`, `fragment` or the full hash), the agencies
 without their private contact and notes, `site.json` and the campaign name; the organizer's own contact and privacy-contact addresses
