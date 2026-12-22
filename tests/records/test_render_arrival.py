@@ -311,6 +311,7 @@ class MailArrivalTests(unittest.TestCase):
         self.assertTrue(self.state.exists())
         (self.runtime / "arrival").unlink()
         self.state.unlink()
+        (self.state.parent / "quiet.json").unlink()
         self.state.parent.rmdir()
         self.state.parent.symlink_to(self.base, target_is_directory=True)
         self.assertEqual(self.hook(self.out / "mail-arrival-stamp.sh").stderr, "MAIL_STATE_UNWRITABLE\n")

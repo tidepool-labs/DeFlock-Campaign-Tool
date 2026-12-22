@@ -117,30 +117,19 @@ def _confirmed(mail_store, synced, now):
     """The latest time the sealed inbox inventory is known to be the whole inbox (AGE-893).
 
     Only a records run writes an export, three times a day, so its own inbox check is soon over an hour old. The host
-    mailbox poll records each successful check and stamps an arrival when it found new mail. A later good check with
-    no mail stamp newer than the sealed one confirms the inventory. Any doubt keeps the sealed time.
+    mail job keeps mail-poll/quiet.json (mail_arrival.write_quiet): a sync later than `since` holds all mail the polls
+    had found by `through`. A sealed check inside that span stands as of `through`. Any doubt keeps the sealed time.
     """
     from . import arrival
     try:
-        sealed = _stamp(synced)
-        root, pending, done = arrival._paths(mail_store)
-        state = json.loads(arrival._read_bounded(root / "mail-poll" / "state.json", arrival.MAX_STAMP_BYTES))
-        polled = _stamp(state["updated_at"])
-        if not sealed < polled <= now:
-            return synced
-        # Pending first: a run claims a stamp by moving it under done/, so this order cannot miss one.
-        names = os.listdir(pending)
-        for run in os.listdir(done):
-            if arrival.RUN_ID_RE.match(run):
-                names += os.listdir(done / run)
-        for found in filter(arrival.STAMP_NAME_RE.match, names):
-            seen, source = found.split("-", 1)
-            if source.startswith("mail") and datetime.strptime(seen, "%Y%m%dT%H%M%S.%fZ").replace(
-                    tzinfo=timezone.utc) > sealed:
-                return synced
-        return polled.isoformat()
+        path = arrival._paths(mail_store)[0] / "mail-poll" / "quiet.json"
+        quiet = json.loads(arrival._read_bounded(path, arrival.MAX_STAMP_BYTES))
+        through = _stamp(quiet["through"])
+        if _stamp(quiet["since"]) < _stamp(synced) < through <= now:
+            return through.isoformat()
     except (OSError, ValueError, KeyError, TypeError, AttributeError, arrival.ArrivalError):
-        return synced
+        pass
+    return synced
 
 
 def _sealed(root, name, now, mail_store=None):

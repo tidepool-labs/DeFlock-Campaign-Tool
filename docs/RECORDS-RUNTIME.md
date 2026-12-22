@@ -97,7 +97,7 @@ Check the last inbox time alongside the count and investigate stale or missing c
 | `agency_mail_waiting` | warn | Open Timeline and check unmatched agency mail. The alert records the exact time the oldest item will reach one hour. |
 | `agency_mail_overdue` | stop | At least one delivery has no dated entry on its request or verified office history after 60 minutes. Check the original, request and sender before filing. |
 | `agency_mail_late_intake` | warn | A message filed in the last day took at least 60 minutes from delivery to its first mail acquisition. Check the mailbox poll and records runs. |
-| `agency_mail_old_snapshot` | warn | The exported inbox check is at least an hour old. A zero count covers only the time shown. With `--mail-store`, the health command counts a later successful mailbox poll as that check, unless the poll has stamped new mail since the export's own check. |
+| `agency_mail_old_snapshot` | warn | The exported inbox check is at least an hour old. A zero count covers only the time shown. With `--mail-store`, the health command counts a later mailbox poll as that check when `mail-poll/quiet.json` shows no newer mail and no failed or missed poll since. |
 | `agency_mail_unavailable` | stop | The inbox or its timeline could not be verified. Check the export and original run before relying on the count. |
 | `no_recent_run` | stop | The latest run report finished over 26 h ago. |
 | `run_report_invalid` | stop | `run-report.json` fails the run-report schema. |
