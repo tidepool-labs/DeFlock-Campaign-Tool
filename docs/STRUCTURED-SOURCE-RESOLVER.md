@@ -109,7 +109,7 @@ The existing release plan's live gates remain unchanged.
 ## Independent review repair cycle 1
 
 Only the two source-review findings are changed. Primary and support originals
-now use the shared ledger_catalog.scope_excluded policy, rejecting both excluded
+now use the shared ledger.exclusion.scope_excluded policy, rejecting both excluded
 scope labels and excluded_unrelated_personal before opening their bytes.
 The resolver's local descriptor walk retains O_NOFOLLOW on each directory and
 the final component, adds O_NONBLOCK at final open, and validates a regular

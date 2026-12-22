@@ -10,33 +10,10 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
+from ..recovery.records_profile import EXPORT_INVENTORY_SQL
 from .notice import Links
 from .policy import PortalError, url_parts
 from .store import check_hash, digest_bytes, identifier
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS export_inventory_meta(version INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS export_events(
- id TEXT PRIMARY KEY, identity_json TEXT UNIQUE NOT NULL, receipt_sha256 TEXT NOT NULL,
- eml_sha256 TEXT NOT NULL, attachments_json TEXT NOT NULL, scope_sha256 TEXT NOT NULL,
- discovery TEXT NOT NULL DEFAULT 'pending');
-CREATE TABLE IF NOT EXISTS export_body_links(
- event TEXT REFERENCES export_events(id), part TEXT, ordinal INTEGER,
- url_private TEXT NOT NULL, kind TEXT NOT NULL, target TEXT, reason TEXT,
- PRIMARY KEY(event,part,ordinal));
-CREATE TABLE IF NOT EXISTS export_collections(
- id TEXT PRIMARY KEY, url_private TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
- cursor_private TEXT NOT NULL, expected_total INTEGER, reason TEXT, scope_sha256 TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS export_collection_pages(
- collection TEXT REFERENCES export_collections(id), cursor_private TEXT,
- source_sha256 TEXT NOT NULL, parser_sha256 TEXT NOT NULL, manifest_json TEXT NOT NULL,
- PRIMARY KEY(collection,cursor_private));
-CREATE TABLE IF NOT EXISTS export_collection_members(
- collection TEXT REFERENCES export_collections(id), member TEXT, kind TEXT NOT NULL,
- url_private TEXT NOT NULL, target TEXT NOT NULL,
- PRIMARY KEY(collection,member));
-"""
-
 
 def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -102,7 +79,7 @@ class CollectionInventory:
     def __init__(self, queue, scope):
         self.queue, self.scope = queue, scope
         with queue.lock():
-            queue.db.executescript(SCHEMA)
+            queue.db.executescript(EXPORT_INVENTORY_SQL)
             versions = queue.db.execute("SELECT version FROM export_inventory_meta").fetchall()
             if not versions:
                 queue.db.execute("INSERT INTO export_inventory_meta VALUES(1)")

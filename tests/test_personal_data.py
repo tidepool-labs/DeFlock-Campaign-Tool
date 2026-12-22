@@ -1103,7 +1103,7 @@ MODULE_FUNCTIONS = {
     'records.catalog_stage': ('CatalogAdapter.preserve_card',),
     'records.contained_resume': ('run_contained',),
     'records.container_host': (
-        'Journal._change', 'Journal.allocate', 'PrivateDir.write', 'admit', 'build_board', 'entry',
+        'Journal._change', 'Journal.allocate', 'admit', 'build_board', 'entry',
         'postrun_entry'
     ),
     'records.e2e_proof': ('replay', 'replay.console', 'replay.telegram_text', '_apply_seed', '_seed_file', '_followup_files', '_private_file',),  # replay writes only under a new --out proof dir (OUT_EXISTS refuses reuse); _apply_seed writes only the replay sandbox ledger and its fact-sheets file (SEED_NOT_SANDBOX refuses any other project); _private_file (--with-adoption, called only by _prepare_adoption after the sandbox-marker guard: ADOPTION_NOT_SANDBOX refuses any other project) writes only the generated synthetic .example.invalid mail export and owner adoption config as new 0600 files under the replay sandbox, or accepts byte-identical existing ones; sends and publishes nothing
@@ -1127,7 +1127,7 @@ MODULE_FUNCTIONS = {
     'records.golive_gate': ('_write_receipt', 'main'),  # new 0600 receipt only in the explicit --out directory
     'records.golive_gate_pack': ('main', 'write_spec'),  # one new 0600 O_EXCL spec file (static gate definition plus operator pins) only in the explicit --out directory
     'records.golive_bundle': ('main',),  # prints the packet to stdout or delegates one new 0600 file to golive_gate._write_receipt under explicit --out
-    'records.intake.document_drop': ('capture',),
+    'records.intake.document_drop': ('PrivateDir.write', 'capture',),
     'records.intake.eml_export': ('_ensure_private', '_write_private', 'export_message',),
     'records.intake.folder': (
         'atomic', 'extract', 'inventory', 'inventory.record', 'report', 'seal_blob', 'worker', 'worker.child',

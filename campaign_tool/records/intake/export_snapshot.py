@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from . import mail_delta
-from ..container_host import PrivateDir, Rejected, _fingerprint, digest, encoded, require
+from .document_drop import PrivateDir, Rejected, _fingerprint, digest, encoded, require
 
 MAX_SELECTION_BYTES = 1024**3
 

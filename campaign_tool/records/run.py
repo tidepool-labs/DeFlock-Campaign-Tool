@@ -30,7 +30,6 @@ from campaign_tool.law import load_package, rules_in_force
 from . import challenge as challenge_mod
 from . import extraction_routes
 from . import stage_adapters
-from . import review_retirement
 from .catalog_stage import catalog_run_factory
 from .extraction_ledger import ExtractionLedgerAdapter
 from .extraction_validation import ExtractionStageAdapter, install_extraction_validator
@@ -452,6 +451,7 @@ class Pipeline:
         authority identify prior automated passes. Root lock belongs to run().
         Genuine independent receipt submission remains a separate review seam.
         """
+        from . import review_retirement
         self._arm_review_retirement()
         safety = getattr(self, "safety", None)
         limit = min(review_retirement.LIMIT, safety.policy.max_originals) if safety else review_retirement.LIMIT
@@ -484,11 +484,13 @@ class Pipeline:
         return complete
 
     def _arm_review_retirement(self):
+        from . import review_retirement
         with store.ledger(self.root.ledger) as con:
             held = review_retirement.arm(con)
         self.review_retirement["state"] = "pending" if held else "complete"
 
     def _start_review_retirement(self):
+        from . import review_retirement
         with store.ledger(self.root.ledger) as con:
             review_retirement.start(con)
         self.review_retirement["state"] = "pending"
@@ -504,6 +506,11 @@ class Pipeline:
     def ingest_documents(self, documents, manifest_sha256):
         from .intake.document_drop import ingest
         return ingest(self, documents, manifest_sha256)
+
+    def _document_safety(self):
+        """``document_drop.ingest`` asks for this when the pipeline carries no safety of its own."""
+        from .run_safety import RunSafety, RunSafetyPolicy
+        return RunSafety(self.root.ledger, RunSafetyPolicy())
 
     def _form(self, subject, original):
         from .ledger.occurrence_classification import validate_declarations
@@ -1106,6 +1113,7 @@ def status(root):
     root = Root(root)
     if not root.ledger.exists():
         return {"root": str(root.path), "ledger": False}
+    from .publish import drifted_proposals, pending
     summary = stages.counts(root.ledger)
     with store.ledger(root.ledger, readonly=True) as con:
         proposals = [dict(row) for row in con.execute("SELECT id,owner_approval,public_content_sha256 FROM proposals ORDER BY id")]
@@ -1113,8 +1121,7 @@ def status(root):
             "SELECT original_sha256,stage,reason FROM stage_state WHERE status='blocked' ORDER BY original_sha256,stage")]
         runs = [dict(row) for row in con.execute("SELECT run_id,kind,started_at,ended_at,status FROM runs ORDER BY started_at DESC LIMIT 10")]
         alerts = [dict(row) for row in con.execute("SELECT key,first_seen,last_seen,count,owner,state FROM alerts WHERE state='open' ORDER BY last_seen DESC")]
-        retirement_pending = review_retirement.pending(con)
-    from .publish import drifted_proposals
+        retirement_pending = pending(con)
     return {"root": str(root.path), "ledger": True, "originals": summary["originals"], "stages": summary["stages"],
             "end_to_end_complete": summary["candidate_seven_stage_complete"], "proposals": proposals,
             "drifted_proposals": drifted_proposals(root.path),

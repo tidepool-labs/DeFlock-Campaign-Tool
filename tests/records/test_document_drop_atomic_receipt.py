@@ -10,8 +10,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from campaign_tool.records.container_host import Rejected
 from campaign_tool.records.intake import document_drop as drop
+from campaign_tool.records.intake.document_drop import Rejected
 from tests.records.private_fixture import private_fixture_parent
 
 

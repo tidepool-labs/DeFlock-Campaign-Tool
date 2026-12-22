@@ -133,8 +133,8 @@ def _extracted_earlier(db, listed):
     Same admission as the received-items inventory (effective original, in scope, admitted role);
     an original whose admission cannot be shown is left out, never guessed.
     """
+    from ..ledger.exclusion import scope_excluded
     from ..ledger import store
-    from ..ledger_catalog import scope_excluded
     from .received_items import ADMITTED_ROLES
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not {"originals", "stage_state", "extraction_adapter_current"} <= tables:
