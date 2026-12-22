@@ -64,6 +64,39 @@ class InstagramDraftTests(unittest.TestCase):
             self.assertIn(part, preview)
         self.assertFalse((self.root / "public").exists())
 
+    def test_input_file_and_times_are_read_strictly(self):
+        good = self.root / "good.json"
+        good.write_text(json.dumps(self.manifest), encoding="utf-8")
+        link, twice, big = self.root / "link.json", self.root / "twice.json", self.root / "big.json"
+        link.symlink_to(good)
+        twice.write_text('{"brand": "Hidden", ' + good.read_text(encoding="utf-8")[1:], encoding="utf-8")
+        big.write_text(good.read_text(encoding="utf-8") + " " * social_instagram.MAX_JSON_BYTES, encoding="utf-8")
+        for path in (link, twice, big, self.root):
+            with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, "bounded, unambiguous JSON file"):
+                social_instagram.build_instagram(self.root, path, "strict")
+        self.assertEqual(social_instagram.build_instagram(self.root, good, "strict"), 4)
+        for value in ("2027-01-05T18:00:00", "2027-01-05 18:00:00Z", "2027-01-05T18:00Z", "2027-01-05T18:00:00+15:00", None):
+            with self.subTest(value=value):
+                self.assertIsNone(social_instagram.parse_moment(value))
+
+    def test_moved_helpers_keep_their_refusals(self):
+        self.assertTrue(social_instagram._line("Cedar", 5))
+        for bad in ("", " Cedar", "Ce\ndar", "a<b", "a\u200bb", "Cedar!", None):
+            with self.subTest(bad=bad):
+                self.assertFalse(social_instagram._line(bad, 5))
+        outside = self.root / "outside"
+        outside.mkdir()
+        (self.root / "link").symlink_to(outside)
+        (self.root / "file").write_text("x", encoding="utf-8")
+        for name in ("link", "file"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                social_instagram._kit_folder(self.root / name)
+        target = self.root / "outside" / "card.txt"
+        target.write_text("old", encoding="utf-8")
+        with mock.patch.object(social_instagram.os, "replace", side_effect=OSError), self.assertRaises(OSError):
+            social_instagram._write_text(target, "new")
+        self.assertEqual(([p.name for p in outside.iterdir()], target.read_text(encoding="utf-8")), (["card.txt"], "old"))
+
     def test_a_headline_number_keeps_its_time_unit(self):
         stat, now = self.manifest["drafts"][0], datetime.now(timezone.utc)
         for value in ("5 years", "30 days", "1 year", "18 months", "2 million", "99.9%", "472"):

@@ -18,7 +18,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from campaign_tool import publication_gate as gate, review  # noqa: E402
+from campaign_tool import publication_gate as gate  # noqa: E402
 from tests.flock import test_publish_stage as stage_tests  # noqa: E402
 
 OLD, NEW = "a" * 64, "b" * 64
@@ -190,9 +190,8 @@ class GateRules(unittest.TestCase):
         edited = dict(text, summary="Synthetic summary!")
         self.assertEqual(refusal("f1", gate.content_digest(edited), [approved]).reason, "content_changed_after_approval")
 
-    def test_digest_equals_the_review_content_hash(self):
-        sample = {"b": [1, "é"], "a": {"c": None}}
-        self.assertEqual(gate.content_digest(sample), review.content_hash(sample))
+    def test_a_recorded_approval_keeps_its_digest(self):
+        self.assertEqual(gate.content_digest({"b": ["\u00e9", 1, None], "a": {"d": True, "c": 1.5}}), "4f864c5f8cf614863de83350a9decd0fac85efb8dc690eb7052a773ebb396fcd")
 
     def test_two_approvals_one_stale_counts_the_matching_one_once(self):
         stale, fresh = approval(content_hash=NEW), approval()

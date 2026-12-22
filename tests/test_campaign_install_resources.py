@@ -13,14 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 class CampaignResourceTests(unittest.TestCase):
     def test_bundled_inputs_match_canonical_bytes(self):
         self.assertEqual(sync(ROOT), [])
-        self.assertEqual(len(RESOURCES), 9)
+        self.assertEqual(len(RESOURCES), 5)
 
     def test_packaging_declares_exact_resource_paths(self):
         config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         declared = config["tool"]["setuptools"]["package-data"]["campaign_tool"]
         resources = [name for name in declared if name.startswith("_resources/")]
         self.assertCountEqual(resources, ["_resources/" + name for name in RESOURCES])
-        self.assertEqual(len(resources), 9)
+        self.assertEqual(len(resources), 5)
 
     def make_synthetic_bundle(self, root):
         for name in RESOURCES:
@@ -61,7 +61,7 @@ class CampaignResourceTests(unittest.TestCase):
 
     def test_runtime_paths_are_inside_package(self):
         package = ROOT / "campaign_tool"
-        for resource in (discovery.SEED_SCHEMA, law.SCHEMA_PATH, law.TEMPLATE_PATH):
+        for resource in (discovery.SEED_SCHEMA, law.SCHEMA_PATH):
             self.assertTrue(resource.is_relative_to(package))
             self.assertTrue(resource.is_file())
         self.assertTrue(discovery.seed_path("us-ca").is_relative_to(package))

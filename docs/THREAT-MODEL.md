@@ -8,7 +8,7 @@ The project holds records and private working material. It publishes findings ba
 
 | Category | Target and realistic consequence | Existing control or gap |
 | --- | --- | --- |
-| A challenger seeking to discredit a finding | Evidence and review history; a disputed finding could lose public confidence. | Content-bound checks in `campaign_tool/review.py` and re-hashing in `docs/ORIGINAL-RECONCILIATION.md`; GAP `df-custody-report` for a consolidated answer. |
+| A challenger seeking to discredit a finding | Evidence and review history; a disputed finding could lose public confidence. | A named approval bound to the exact text (`campaign_tool/publication_gate.py`), a verified signature on each console approval (`campaign_tool/records/approval_queue.py`) and re-hashing in `docs/ORIGINAL-RECONCILIATION.md`; GAP `df-custody-report` for a consolidated answer. |
 | Someone seeking private contents | Private records and working material; disclosure could harm people. | The public-tree split in `campaign_tool/records/public_scan.py` limits checked paths; GAP `df-data-handling` for open retention and access decisions. |
 | A party seeking a lawful demand for the store | Store contents; a subpoena could compel disclosure. | `docs/DATA-HANDLING.md` describes the current separation; GAP `df-data-handling` for retention and access decisions. |
 | Someone seeking false or harmful publication | Findings and public output; misleading claims or personal data could reach readers. | `campaign_tool/approval.py`, pending exports in `tools/flock_publish.py`, shared patterns in `tools/flock_privacy.py` and the alert-only `docs/LEGAL-CLAIM-GUARD.md` help review; GAP `df-publish-gate` and `df-pii-everywhere`. |

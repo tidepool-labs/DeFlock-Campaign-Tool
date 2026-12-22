@@ -1,12 +1,9 @@
 """Newly authored M0 regressions, not recovered historical tests.
 
-All fixtures are synthetic and temporary. Tests exercise the campaign-folder commands;
-passing structural review checks is not authenticated or substantive review.
+All fixtures are synthetic and temporary. Tests exercise the campaign-folder commands.
 Run from the repository root: python3 -B tests/test_cli.py -v
 """
 
-import copy
-import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -17,7 +14,7 @@ import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
-from campaign_tool import cli, review
+from campaign_tool import cli
 
 
 class StarterCLITests(unittest.TestCase):
@@ -137,127 +134,6 @@ class StarterCLITests(unittest.TestCase):
         (self.root / "campaign.json").write_text("{not valid json")
         with self.assertRaises(ValueError):
             cli.read_config(self.root)
-
-
-class StarterReviewTests(unittest.TestCase):
-    def finding(self):
-        return {
-            "id": "synthetic-finding", "author": "synthetic-author",
-            "classification": "documented_fact", "summary": "A synthetic policy was produced.",
-            "sources": [{"sha256": hashlib.sha256(b"Synthetic policy only.\n").hexdigest(),
-                         "locator": "page:1"}],
-            "limitations": ["Synthetic fixture; not a real finding."], "counterevidence": [],
-        }
-
-    def receipts(self, finding):
-        return [{
-            "content_sha256": review.content_hash(finding), "decision": "approve",
-            "reviewer": reviewer, "role": role, "rationale": "Synthetic structural check only.",
-            "reviewed_at": "2026-01-01T00:00:00+00:00",
-        } for role, reviewer in (("factual", "synthetic-reviewer-a"),
-                                 ("legal", "synthetic-reviewer-b"),
-                                 ("privacy", "synthetic-reviewer-a"))]
-
-    def test_review_accepts_complete_content_bound_structural_receipts(self):
-        finding = self.finding()
-        receipts = self.receipts(finding)
-        self.assertEqual(review.review_blockers(finding, receipts), [])
-        reordered = dict(reversed(list(finding.items())))
-        reordered["sources"] = [dict(reversed(list(finding["sources"][0].items())))]
-        self.assertEqual(review.content_hash(reordered), review.content_hash(finding))
-        self.assertEqual(review.review_blockers(reordered, receipts), [])
-        for classification in ("documented_fact", "information_gap", "redaction",
-                               "agency_assertion", "no_conflict"):
-            with self.subTest(classification=classification):
-                finding["classification"] = classification
-                self.assertEqual(review.review_blockers(finding, self.receipts(finding)), [])
-
-    def test_review_blocks_missing_evidence_fields_and_malformed_source_hashes(self):
-        cases = []
-        for field in ("id", "author", "summary", "sources", "limitations", "counterevidence"):
-            finding = self.finding()
-            del finding[field]
-            cases.append(("absent-" + field, finding, "missing_" + field))
-        for value in ("", " \t", None, 7):
-            cases.append((f"summary-{value!r}", {**self.finding(), "summary": value}, "missing_summary"))
-        for sources in ([], None):
-            cases.append((f"evidence-{sources!r}", {**self.finding(), "sources": sources}, "missing_evidence"))
-        for value in ("a" * 63, "a" * 65, "A" * 64, "g" * 64, "../synthetic", 123, ["a" * 64]):
-            finding = self.finding()
-            finding["sources"][0]["sha256"] = value
-            cases.append((f"hash-{value!r}", finding, "invalid_source_hash"))
-        for source in ({}, {"locator": "page:1"}, {"sha256": "a" * 64},
-                       {"locator": "", "sha256": "a" * 64}, "synthetic-not-an-object"):
-            cases.append((f"source-{source!r}", {**self.finding(), "sources": [source]},
-                          "source_missing_locator_or_hash"))
-        cases.append(("unknown-classification", {**self.finding(), "classification": "synthetic-unknown"},
-                      "unknown_classification"))
-        for label, finding, expected in cases:
-            with self.subTest(case=label):
-                # Invalid evidence must block even with receipts bound to that content.
-                blockers = review.review_blockers(finding, self.receipts(finding))
-                self.assertIn(expected, blockers)
-                self.assertEqual(blockers, sorted(set(blockers)))
-
-    def test_review_conflicts_require_event_date_rule_duty_and_exceptions(self):
-        for classification in ("apparent_conflict", "confirmed_conflict"):
-            complete = {**self.finding(), "classification": classification,
-                        "event_date": "2025-12-01", "rule_version": "synthetic-rule-v1",
-                        "duty": "Synthetic duty only", "exceptions": "Synthetic exception considered"}
-            self.assertEqual(review.review_blockers(complete, self.receipts(complete)), [])
-            for field in ("event_date", "rule_version", "duty", "exceptions"):
-                for missing in (True, False):
-                    with self.subTest(classification=classification, field=field, missing=missing):
-                        finding = dict(complete)
-                        if missing:
-                            del finding[field]
-                        else:
-                            finding[field] = ""
-                        self.assertEqual(review.review_blockers(finding, self.receipts(finding)),
-                                         ["missing_" + field])
-
-    def test_review_rejects_stale_incomplete_and_nonindependent_approvals(self):
-        finding = self.finding()
-        baseline = self.receipts(finding)
-        cases = [("no-receipts", [], "need_two_independent_reviewers")]
-        for role in ("factual", "legal", "privacy"):
-            cases.append(("absent-" + role, [r for r in baseline if r["role"] != role],
-                          "missing_" + role + "_review"))
-        for field, value in (("reviewer", finding["author"]), ("reviewer", ""),
-                             ("rationale", ""), ("reviewed_at", ""), ("decision", "pending"),
-                             ("content_sha256", "malformed-hash"), ("role", "unknown-role")):
-            changed = copy.deepcopy(baseline)
-            changed[0][field] = value
-            cases.append((f"invalid-{field}-{value}", changed, "missing_factual_review"))
-        for field in ("content_sha256", "decision", "reviewer", "rationale", "reviewed_at", "role"):
-            changed = copy.deepcopy(baseline)
-            del changed[0][field]
-            cases.append(("missing-" + field, changed, "missing_factual_review"))
-        same_reviewer = [{**r, "reviewer": "synthetic-reviewer-a"} for r in baseline]
-        cases.append(("one-reviewer-many-roles", same_reviewer, "need_two_independent_reviewers"))
-        for label, receipts, expected in cases:
-            with self.subTest(case=label):
-                self.assertIn(expected, review.review_blockers(finding, receipts))
-        changed_finding = {**finding, "summary": "Changed synthetic public statement."}
-        self.assertNotEqual(review.content_hash(changed_finding), review.content_hash(finding))
-        self.assertEqual(review.review_blockers(changed_finding, baseline), [
-            "missing_factual_review", "missing_legal_review", "missing_privacy_review",
-            "need_two_independent_reviewers",
-        ])
-
-    def test_review_current_challenges_block_but_stale_challenges_do_not(self):
-        finding = self.finding()
-        approvals = self.receipts(finding)
-        for decision in ("reject", "changes_requested"):
-            with self.subTest(decision=decision):
-                challenge = {**approvals[0], "reviewer": "synthetic-challenger", "decision": decision}
-                # Repeated approvals must not silently resolve a matching challenge.
-                self.assertEqual(review.review_blockers(
-                    finding, [challenge, challenge, *approvals, *approvals],
-                ), ["unresolved_challenge"])
-                stale_finding = {**finding, "summary": "Earlier synthetic wording."}
-                stale = {**challenge, "content_sha256": review.content_hash(stale_finding)}
-                self.assertEqual(review.review_blockers(finding, [*approvals, stale]), [])
 
 
 if __name__ == "__main__":

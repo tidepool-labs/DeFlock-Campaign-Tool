@@ -105,39 +105,6 @@ class SeedRowTests(unittest.TestCase):
         self.assertEqual(built, plain)
 
 
-class ResolutionTests(unittest.TestCase):
-    def test_multicounty_and_city_resolution(self):
-        centers = [synthetic()]
-        names = {}
-        for fips in (ALAMEDA, SAN_DIEGO, ORANGE):
-            names[fips] = [a["agency_id"] for a in seedtool.fusion_agencies(fips, centers)]
-        self.assertEqual(names[ALAMEDA], ["ca-synthetic-regional-center-fusion-center-alameda"])
-        self.assertEqual(names[SAN_DIEGO], ["ca-synthetic-regional-center-fusion-center-san-diego"])
-        self.assertEqual(names[ORANGE], [])  # headquarters is never inferred; an unserved county gets none
-        self.assertEqual(seedtool.fusion_agencies(ALAMEDA, []), [])
-        with mock.patch.object(seedtool, "FUSION_CENTERS", centers):
-            seed = seedtool.build(seedtool.load_overlay())
-        oakland = discovery.agencies_for(discovery.locate("Oakland", "CA", seed), seed, ("police", "fusion_center"))
-        self.assertEqual([a["kind"] for a in oakland][-1], "fusion_center")
-        default = discovery.agencies_for(discovery.locate("Oakland", "CA", seed), seed)
-        self.assertNotIn("fusion_center", [a["kind"] for a in default])
-        self.assertEqual(discovery.agencies_for(discovery.locate("Orange County", "CA", seed), seed, ("fusion_center",)), [])
-        order = [a["kind"] for a in discovery.agencies_for(
-            discovery.locate("Alameda County", "CA", seed), seed, ("fusion_center", "sheriff"))]
-        self.assertEqual(order, ["fusion_center", "sheriff"])
-
-    def test_kind_wiring(self):
-        self.assertNotIn("fusion_center", discovery.DEFAULT_INCLUDE)
-        self.assertNotIn("fusion_center", discovery.CITY_KINDS)
-        self.assertEqual(discovery.OPT_IN_KINDS[-1], "fusion_center")
-        self.assertIn("fusion_center", discovery.LAW_ENFORCEMENT_KINDS)
-        self.assertIn("fusion_center", discovery.COUNTY_KINDS)
-        schema = json.loads((REPO_ROOT / "schemas" / "agency-seed.schema.json").read_text(encoding="utf-8"))
-        text = json.dumps(schema)
-        self.assertIn('"fusion_center"', text)
-        self.assertIn("checked_on", text)
-
-
 class ResourceTests(unittest.TestCase):
     def test_resource_sync_and_frozen_snapshot(self):
         canonical = (REPO_ROOT / "data" / "agencies" / "us-ca.json").read_bytes()

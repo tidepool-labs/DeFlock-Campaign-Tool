@@ -8,13 +8,9 @@ from pathlib import Path
 
 RESOURCES = (
     "data/agencies/us-ca.json",
-    "data/meeting-keywords.json",
     "schemas/agency-seed.schema.json",
     "schemas/law-package.schema.json",
     "jurisdictions/us-ca/package.json",
-    "jurisdictions/us-ca/policy-checklist.json",
-    "templates/records-request.md",
-    "checklists/contract-checklist.json",
     "playbooks/records-alpr-v1.json",
 )
 

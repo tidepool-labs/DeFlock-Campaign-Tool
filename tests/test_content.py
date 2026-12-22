@@ -1,151 +1,136 @@
-"""Content-model validation: synthetic fixtures only, no network."""
-import copy
+"""load_finding and the campaign's agency list: synthetic documents only, no network."""
 import json
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
-from campaign_tool.content import ContentError, load_agencies, load_content, load_finding, load_site, load_sources
+from campaign_tool.content import ContentError, _https, load_agencies, load_campaign_agencies, load_finding, plain_text
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = REPO_ROOT / "examples" / "fictional-campaign"
+SOURCE = {"sha256": "ab" * 32, "locator": "page:1", "title": "Source record", "rule_id": None}
+# the document as tools/flock_publish_stage.py sends it
+FINDING = {"id": "fnd_0123456789abcdef", "title": "Retention of plate reads", "slug": "retention", "summary": "The record states 30 days.",
+           "classification": "information_gap", "confidence": "verified", "event_date": "2026-10-01", "sources": [SOURCE],
+           "published_at": "2026-10-30T12:00:00+00:00", "updated_at": None, "corrections": [], "state": "published", "author": "Ada",
+           "limitations": ["One record."], "counterevidence": []}
 
 
-def example_finding():
-    return json.loads((EXAMPLE / "content" / "findings" / "cedar-policy-posted.json").read_text())
+class FindingTests(unittest.TestCase):
+    def refused(self, why, **change):
+        with self.subTest(change=ascii(change)[:90]), self.assertRaisesRegex(ContentError, why) as caught:
+            load_finding({**FINDING, **change}, "f")
+        return str(caught.exception)
 
+    def test_the_document_of_the_stage_tool_loads(self):
+        for change in ({}, {"agency_id": None}, {"agency_id": "ca-cedar-police"}, {"classification": "documented_fact"},
+                       {"limitations": ["x"] * 100, "summary": "x" * 20000}, {"sources": [SOURCE] * 3}):
+            with self.subTest(change=sorted(change)):
+                load_finding({**FINDING, **change}, "f")
 
-def example_site():
-    return json.loads((EXAMPLE / "content" / "site.json").read_text())
+    def test_only_the_keys_of_the_stage_tool_and_all_of_them(self):
+        for key in ("agency_response", "also_agency_ids", "body_md", "duty", "exceptions", "private_note", "rule_ids", "rule_version", "updates"):
+            self.refused("unknown field.*" + key, **{key: "x"})
+        for key in ("page", "quote"):
+            self.refused(r"sources\[0\]: unknown field.*" + key, sources=[{**SOURCE, key: 1}])
+        for key in FINDING:
+            with self.subTest(without=key), self.assertRaisesRegex(ContentError, "missing field.*" + key):
+                load_finding({k: v for k, v in FINDING.items() if k != key}, "f")
+        for key in SOURCE:
+            self.refused(r"sources\[0\]: missing field.*" + key, sources=[{k: v for k, v in SOURCE.items() if k != key}])
+        with self.assertRaisesRegex(ContentError, "f: expected an object"):
+            load_finding([FINDING], "f")
 
+    def test_every_check_of_a_value_refuses(self):
+        for change in ({"state": "staged"}, {"confidence": "likely"}, {"corrections": [{"date": "2026-11-01", "note": "x"}]}, {"updated_at": "2026-11-01T00:00:00Z"}):
+            self.refused("expected a first publication", **change)
+        for why, key, *values in (("classification: choose", "classification", "confirmed_conflict", "rumour"),
+                                  ("slug: must be", "slug", 7, "Bad Slug", "../x", "a" * 65), ("slug: 'index' is reserved", "slug", "index"),
+                                  ("title: must be plain text", "title", 7, "a<b", "a>b"), ("summary: must be plain text", "summary", "a\u200bb", "x" * 20001),
+                                  ("author: must not be empty", "author", "", " \n"),
+                                  ("limitations: must be a list", "limitations", "x", ["x"] * 101, ["<b>"], [7]), ("counterevidence: must be a list", "counterevidence", None),
+                                  ("sources: a finding needs", "sources", [], {}, None, "x"), (r"sources\[0\]: expected an object", "sources", ["x"]),
+                                  (r"sources\[1\].sha256: must be 64", "sources", [SOURCE, {**SOURCE, "sha256": "AB" * 32}], [SOURCE, {**SOURCE, "sha256": None}]),
+                                  (r"locator: must be plain", "sources", [{**SOURCE, "locator": "<1>"}]), (r"locator: must not be empty", "sources", [{**SOURCE, "locator": " "}]),
+                                  ("published_at: invalid", "published_at", 7, None, "soon"), ("event_date: invalid", "event_date", 7, "January 2026", "2026-02-30"),
+                                  ("agency_id: invalid", "agency_id", 7, "", "Cedar")):
+            for value in values:
+                self.refused(why, **{key: value})
 
-class FindingValidationTests(unittest.TestCase):
-    def test_example_finding_loads(self):
-        finding = load_finding(example_finding(), "f")
-        self.assertEqual(finding["slug"], "cedar-policy-posted")
-        self.assertEqual(finding["sources"][0]["sha256"][:12], "cafecafecafe")
+    def test_an_edit_marker_is_refused_wherever_it_stands(self):
+        for text in ("[EDIT ME: x]", "see [ edit  me : x]", "[\nEDIT ME: x]", "[EDIT\nME: x]", "[\u00a0Edit\u00a0me: x]"):
+            for key, value in (("title", text), ("summary", text), ("author", text), ("limitations", ["x", text]), ("counterevidence", [text]),
+                               ("sources", [SOURCE, {**SOURCE, "locator": "page:" + text}]), ("sources", [{**SOURCE, "title": text}])):
+                self.refused(r"edit marker left in \['%s'\]" % key, **{key: value})
+        load_finding({**FINDING, "summary": "see [EDIT ME"}, "f")
 
-    def test_needs_attorney_review_is_refused_with_clear_error(self):
-        finding = {**example_finding(), "confidence": "needs_attorney_review"}
-        with self.assertRaises(ContentError) as caught:
-            load_finding(finding, "findings/x.json")
-        self.assertIn("needs_attorney_review", str(caught.exception))
-        self.assertIn("refuses", str(caught.exception))
+    def test_a_legal_conclusion_in_title_or_summary_is_refused_and_not_repeated(self):
+        for text in ("A Violation occurred.", "They violated it.", "Stored ILLEGALLY.", "Acted unlawfully.", "He broke  the\nlaw.", "Criminally negligent.",
+                     "\uff49\uff4c\uff4c\uff45\uff47\uff41\uff4c"):
+            for key in ("title", "summary"):
+                message = self.refused(r"legal conclusion wording in \['%s'\]" % key, **{key: text})
+                self.assertNotRegex(message.lower(), "violat|illegal|unlawful|broke|criminal")
+        self.refused(r"\['summary', 'title'\]", title="Unlawful", summary="Unlawful")
+        for text in ("A violet sign.", "Lawful retention.", "An illegible page.", "The law was cited.", "nonviolent", "broke the lawn"):
+            with self.subTest(text=text):
+                load_finding({**FINDING, "title": text, "summary": text}, "f")
 
-    def test_unpublished_states_are_refused(self):
-        for state in ("draft", "review", "retracted", "", None):
-            with self.subTest(state=state), self.assertRaises(ContentError) as caught:
-                load_finding({**example_finding(), "state": state}, "f")
-            self.assertIn("published", str(caught.exception))
-
-    def test_review_blocker_fields_are_enforced(self):
-        for field in ("author", "limitations", "counterevidence", "sources", "summary"):
-            finding = example_finding()
-            del finding[field]
-            with self.subTest(field=field), self.assertRaises(ContentError):
-                load_finding(finding, "f")
-        finding = example_finding()
-        finding["sources"][0]["sha256"] = "A" * 64
-        with self.assertRaises(ContentError):
-            load_finding(finding, "f")
-        finding = example_finding()
-        finding["sources"] = []
-        with self.assertRaises(ContentError):
-            load_finding(finding, "f")
-
-    def test_conflict_classifications_need_rule_fields(self):
-        finding = {**example_finding(), "classification": "apparent_conflict"}
-        with self.assertRaises(ContentError) as caught:
-            load_finding(finding, "f")
-        self.assertIn("missing_rule_version", str(caught.exception))
-        finding.update({"rule_version": "synthetic-rule-v1", "duty": "Synthetic duty", "exceptions": ["none"]})
-        self.assertEqual(load_finding(finding, "f")["classification"], "apparent_conflict")
-
-    def test_unknown_fields_markup_and_reserved_slugs_are_refused(self):
-        with self.assertRaises(ContentError):
-            load_finding({**example_finding(), "private_note": "x"}, "f")
-        for field in ("title", "summary", "body_md"):
-            with self.subTest(field=field), self.assertRaises(ContentError):
-                load_finding({**example_finding(), field: "<script>alert(1)</script>"}, "f")
-        for slug in ("index", "sources", "Bad Slug", "../x"):
-            with self.subTest(slug=slug), self.assertRaises(ContentError):
-                load_finding({**example_finding(), "slug": slug}, "f")
-        with self.assertRaises(ContentError):
-            load_finding({**example_finding(), "event_date": "January 2026"}, "f")
-
-
-class SiteAndSourcesTests(unittest.TestCase):
-    def test_signup_allowlist(self):
-        site = example_site()
-        site["signup"] = {"mode": "brevo_hosted",
-                          "form_html_allowlisted_url": "https://synthetic.sibforms.com/serve/synthetic-form"}
-        self.assertEqual(load_site(site)["signup"]["url"], "https://synthetic.sibforms.com/serve/synthetic-form")
-        for url in ("https://example.invalid/form", "http://synthetic.sibforms.com/x",
-                    "https://sibforms.com/x", "https://evil.invalid/sibforms.com/x", None):
-            site["signup"] = {"mode": "brevo_hosted", "form_html_allowlisted_url": url}
-            with self.subTest(url=url), self.assertRaises(ContentError):
-                load_site(site)
-        site["signup"] = {"mode": "mailchimp"}
-        with self.assertRaises(ContentError):
-            load_site(site)
-
-    def test_site_text_rules(self):
-        for field, value in (("tagline", "<b>x</b>"), ("about_md", "<img src=x>"), ("language", 'en" onload="x'),
-                             ("contact_email", "not-an-email"), ("base_url", "http://plain.invalid"),
-                             ("font_family", "url(x)")):
-            with self.subTest(field=field), self.assertRaises(ContentError):
-                load_site({**example_site(), field: value})
-        site = example_site()
-        site["social"] = [{"label": "x", "url": "javascript:alert(1)"}]
-        with self.assertRaises(ContentError):
-            load_site(site)
-
-    def test_sources_validation(self):
-        entries = json.loads((EXAMPLE / "content" / "sources.json").read_text())
-        self.assertEqual(len(load_sources(entries)), 2)
-        bad = copy.deepcopy(entries)
-        bad[0]["fragment"] = "library"
-        with self.assertRaises(ContentError):
-            load_sources(bad)
-        bad = copy.deepcopy(entries)
-        bad[1]["sha256"] = bad[0]["sha256"]
-        with self.assertRaises(ContentError):
-            load_sources(bad)
-        bad = copy.deepcopy(entries)
-        bad[0]["public_url"] = "http://example.invalid/x"
-        with self.assertRaises(ContentError):
-            load_sources(bad)
-
-
-class DirectoryTests(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="synthetic-content-")
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name) / "campaign"
-        shutil.copytree(EXAMPLE, self.root, ignore=shutil.ignore_patterns("public"))
-
-    def test_missing_content_returns_none(self):
-        shutil.rmtree(self.root / "content")
-        self.assertIsNone(load_content(self.root))
-
-    def test_site_json_required_when_content_exists(self):
-        (self.root / "content" / "site.json").unlink()
-        with self.assertRaises(ContentError):
-            load_content(self.root)
-
+    def test_plain_text_and_https(self):
+        self.assertTrue(plain_text("two\nlines\tand a tab"))
+        for bad in ("a\u200bb", "a\u202eb", "a\u2028b", "a\x07b", "a<b", None):
+            with self.subTest(bad=bad):
+                self.assertFalse(plain_text(bad))
+        self.assertEqual(_https("https://cedar.example/a?b=1", "u"), "https://cedar.example/a?b=1")
+        for bad in (None, "http://cedar.example/", "https://user@cedar.example/", "https:///a", "https://localhost/a", "https://-a.example/"):
+            with self.subTest(bad=bad), self.assertRaises(ContentError):
+                _https(bad, "u")
 
 class AgencyListTests(unittest.TestCase):
-    def test_every_county_of_the_list_loads_as_it_stands(self):
+    ROW = {"agency_id": "ca-cedar-police", "name": "Cedar Police"}
+
+    def load(self, *rows):
+        return load_agencies([{**self.ROW, **row} for row in rows], "a")
+
+    def test_the_example_and_every_county_of_the_list_load_as_they_stand(self):
+        self.assertEqual([(a["agency_id"], a["slug"]) for a in load_campaign_agencies(EXAMPLE)],
+                         [("ca-cedar-county-sheriff", "cedar-county-sheriff"), ("ca-cedar-police", "cedar"), ("ca-cedar-city-council", "cedar-city-council")])
         for county in json.loads((REPO_ROOT / "data/agencies/us-ca.json").read_text(encoding="utf-8"))["counties"]:
             with self.subTest(county=county["name"]):
                 self.assertEqual([a["name"] for a in load_agencies(county["agencies"], "a")], [a["name"] for a in county["agencies"]])
+        self.assertEqual(self.load({"selected": False}), [])
 
-    def test_two_rows_with_one_slug_are_refused_after_the_cut_too(self):
+    def test_two_rows_with_one_id_or_slug_are_refused_after_the_cut_too(self):
         long = "ca-" + "a" * 64
-        self.assertEqual(load_agencies([{"agency_id": long + "-one", "name": "One"}], "a")[0]["slug"], "a" * 64)
-        with self.assertRaisesRegex(ContentError, "duplicate"):
-            load_agencies([{"agency_id": long + "-one", "name": "One"}, {"agency_id": long + "-two", "name": "Two"}], "a")
+        self.assertEqual(self.load({"agency_id": long + "-one"})[0]["slug"], "a" * 64)
+        for rows in (({}, {"slug": "other"}), ({"slug": "cedar"}, {"agency_id": "ca-other", "slug": "cedar"}), ({"agency_id": long + "-one"}, {"agency_id": long + "-two"})):
+            with self.subTest(rows=rows), self.assertRaisesRegex(ContentError, "duplicate"):
+                self.load(*rows)
+
+    def test_every_check_of_a_row_refuses(self):
+        for why, row in (("unknown field.*note_to_self", {"note_to_self": "x"}), ("unknown field.*mailing_address", {"mailing_address": ["x", "y"]}),
+                         ("portal: unknown field", {"portal": {"vendor": "none", "login": "x"}}), ("profile: unknown field", {"profile": {"county_profile": 1}}),
+                         ("name: must be plain text", {"name": "<b>Cedar</b>"}), ("name: must not be empty", {"name": " "}),
+                         ("agency_id: invalid", {"agency_id": "Cedar Police"}), ("agency_id: invalid", {"agency_id": 7}), ("slug: must be", {"slug": "Cedar!"})):
+            with self.subTest(why=why), self.assertRaisesRegex(ContentError, why):
+                self.load(row)
+        for why, document in (("missing field.*name", [{"agency_id": "ca-cedar-police"}]), ("must be a list", {}), ("expected an object", ["x"]),
+                              ("must be a list", [{"agency_id": f"ca-a{n}", "name": "A"} for n in range(501)])):
+            with self.subTest(why=why), self.assertRaisesRegex(ContentError, why):
+                load_agencies(document, "a")
+
+    def test_the_file_is_read_strictly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "content" / "agencies.json"
+            path.parent.mkdir()
+            self.assertEqual(load_campaign_agencies(tmp), [])
+            for data, why in ((b"[" + b" " * 2 * 1024 * 1024 + b"]", "too large"), (b"[", "not valid"), (b'"\xff"', "not valid")):
+                path.write_bytes(data)
+                with self.subTest(why=why), self.assertRaisesRegex(ContentError, why):
+                    load_campaign_agencies(tmp)
+            path.rename(path.with_name("real.json"))
+            path.symlink_to("real.json")
+            with self.assertRaisesRegex(ContentError, "symlinks"):
+                load_campaign_agencies(tmp)
 
 
 if __name__ == "__main__":

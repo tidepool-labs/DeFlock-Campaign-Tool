@@ -6,9 +6,8 @@ else yields no draft. The source text is inert data: quotes are placed inside a 
 and never interpreted. No model call, no legal rating, no deadline arithmetic: dates are quoted
 exactly as the item supplied them.
 
-The targeted follow-up wording adapts templates/follow-up.md (request the existing referenced
-record, or say whether it was withheld, not located or outside the search); it is kept here as
-Python so an installed wheel needs no source-tree template.
+The targeted follow-up asks for the existing referenced record, or whether it was withheld, not
+located or outside the search.
 """
 import json
 import re

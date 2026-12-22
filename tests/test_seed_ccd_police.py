@@ -17,9 +17,6 @@ sys.path.insert(0, str(REPO_ROOT / "tools"))
 import build_agency_seed  # noqa: E402
 from campaign_tool import discovery, law  # noqa: E402
 
-OHLONE = "Ohlone Community College District Police Department"
-BERKELEY = "University of California, Berkeley Police Department"
-EAST_BAY = "California State University, East Bay University Police Department"
 SEED_FILES = (REPO_ROOT / "data" / "agencies" / "us-ca.json",
               REPO_ROOT / "campaign_tool" / "_resources" / "data" / "agencies" / "us-ca.json")
 
@@ -112,52 +109,6 @@ class SeedTests(unittest.TestCase):
         self.assertIn(f"({len(build_agency_seed.CCD_POLICE)}, from the\n`CCD_POLICE` table)", doc)
         self.assertRegex(doc, r"(?i)private universities are not\s+seeded")
         self.assertIsNone(re.search(r"[Cc]ommunity colleges[^.]*not\s+seeded", doc))
-
-
-class DiscoveryTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.seed = discovery.load_seed("us-ca")
-
-    def names(self, query, include):
-        location = discovery.locate(query, "CA", self.seed)
-        return [a["name"] for a in discovery.agencies_for(location, self.seed, include)]
-
-    def test_default_include_never_lists_ccd_police(self):
-        self.assertNotIn("ccd_police", discovery.DEFAULT_INCLUDE)
-        self.assertEqual(discovery.OPT_IN_KINDS, ("campus_police", "ccd_police", "school_police", "district_police", "fusion_center"))
-        self.assertIn("ccd_police", discovery.LAW_ENFORCEMENT_KINDS)
-        for query in ("Alameda County", "Fremont", "Los Angeles County", "Pasadena"):
-            location = discovery.locate(query, "CA", self.seed)
-            self.assertEqual(ccd(discovery.agencies_for(location, self.seed)), [], query)
-
-    def test_opt_in_county_city_and_county_without_entries(self):
-        self.assertEqual(self.names("Alameda County", ("sheriff", "ccd_police")),
-                         ["Alameda County Sheriff's Office", OHLONE])
-        self.assertEqual(self.names("Alameda County", ("sheriff", "campus_police", "ccd_police")),
-                         ["Alameda County Sheriff's Office", BERKELEY, EAST_BAY, OHLONE])
-        self.assertEqual(self.names("Alameda County", ("ccd_police", "campus_police")),
-                         [OHLONE, BERKELEY, EAST_BAY])
-        city = discovery.agencies_for(discovery.locate("Fremont", "CA", self.seed), self.seed,
-                                      ("police", "city_council", "sheriff", "ccd_police"))
-        self.assertEqual([a["kind"] for a in city], ["police", "city_council", "sheriff", "ccd_police"])
-        self.assertEqual(self.names("Alpine County", ("ccd_police",)), [])
-        table = [n for fips, _d, n in build_agency_seed.CCD_POLICE if fips == "06037"]
-        self.assertEqual(self.names("Los Angeles County", ("ccd_police",)), table)
-
-    def test_coast_is_not_suggested_by_include_ccd_police(self):
-        orange = self.names("Orange County", ("ccd_police",))
-        self.assertEqual(orange, ["South Orange County Community College District Campus Police Departments"])
-        self.assertEqual([n for n in orange if "Coast" in n], [])
-
-    def test_unknown_kind_typo_names_allowed_kinds(self):
-        location = discovery.locate("Alameda County", "CA", self.seed)
-        for typo in ("ccd", "CCD_Police", "ccd-police"):
-            with self.subTest(typo=typo), self.assertRaises(ValueError) as caught:
-                discovery.agencies_for(location, self.seed, ("sheriff", typo))
-            self.assertIn(f"Unknown agency kind(s) ['{typo}']", str(caught.exception))
-            self.assertIn("'ccd_police'", str(caught.exception))
-            self.assertIn("'campus_police'", str(caught.exception))
 
 
 if __name__ == "__main__":

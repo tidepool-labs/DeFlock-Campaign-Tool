@@ -177,7 +177,3 @@ def redact(text, allowlist=(), denylist=()):
     so the function is idempotent and collision-free.
     """
     return Redactor(allowlist=allowlist, denylist=denylist).redact(text)
-
-
-def contains_placeholder(text):
-    return bool(PLACEHOLDER.search(text or ""))

@@ -12,15 +12,16 @@ Review private data and the exact sanitized public artifact.
 
 Use role factual, legal or privacy; decision approve, reject or changes_requested.
 Record reviewer identity, UTC reviewed_at, rationale and content_sha256 produced
-by campaign_tool.review.content_hash. Record artifact and evidence hashes separately.
+by campaign_tool.publication_gate.content_digest. Record artifact and evidence hashes separately.
 At least two reviewers other than the author must cover the three roles.
 
 A changed finding or artifact invalidates the corresponding approval. Do not erase
 rejected versions or silently ignore an unresolved challenge. Resolve with a
 superseding reviewed version and retained audit trail.
 
-The alpha review_blockers function checks structure only: it does not authenticate
-reviewers or authorize publication. Require trusted reviewer attribution, original
-byte verification, human release approval and privacy review outside that function.
+No code reads these receipts or authenticates a reviewer. What decides is the named
+approval of the exact text, which campaign_tool/publication_gate.py checks before a
+finding is staged. Require trusted reviewer attribution, original byte verification,
+human release approval and privacy review.
 No review guarantees legal correctness. Escalate material unresolved legal questions
 to qualified counsel rather than making an accusation stronger than its evidence.

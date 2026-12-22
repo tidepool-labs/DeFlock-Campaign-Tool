@@ -35,12 +35,10 @@ PLATE = re.compile(r"\b(?:\d[A-Z]{3}[ -]?\d{3}|\d[A-Z]\d{5})\b")
 PATTERNS = (("email", EMAIL), ("phone", PHONE), ("plate", PLATE))
 
 PATTERN_EXCEPTIONS = (
-    ("campaign_tool/content.py", "email", "_email fullmatch validates intentional contact addresses with length bounds, not a privacy lint"),
     ("campaign_tool/digest/redact.py", "email", "digest redaction: replaces with placeholders and over-redacts on purpose, a different job from a refusal lint"),
     ("campaign_tool/digest/redact.py", "phone", "digest redaction: also matches a bare 10-digit run"),
     ("campaign_tool/digest/redact.py", "plate", "digest redaction: also matches lower case and any 7-character letter-digit run"),
     ("tools/flock_email.py", "email", "recipient address check (CHECKS) for outbound drafts, not a privacy lint; the lint is the shared categories()"),
-    ("campaign_tool/kit.py", "email", "address validator (fullmatch with length bounds) for the organizer's own records_email, not a privacy lint"),
 )
 
 

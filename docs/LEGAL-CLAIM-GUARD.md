@@ -198,8 +198,8 @@ each exit 0 with both the quote-gated note and this guard's `violation-verb` not
 
 ## Retained, separately owned: DF2037-02 site review blocker (not changed here)
 
-`campaign_tool/review.py` `LEGAL_TERMS` (`violat*`, `illegal*`, `unlawful*`, `broke the law`, `criminal*`), merged from card
-DF2037-02 after this work began, makes those words in a finding's `title`, `summary` or `body_md` a review blocker, so
-`content.load_finding` refuses the finding and `tools/flock_publish_stage.py` stops on it. Ruling 1 named `compare.GATED`
+`campaign_tool/content.py` `LEGAL_TERMS` (`violat*`, `illegal*`, `unlawful*`, `broke the law`, `criminal*`), merged from card
+DF2037-02 after this work began, makes `content.load_finding` refuse a finding with those words in its `title` or
+`summary`, and `tools/flock_publish_stage.py` stops on it. Ruling 1 named `compare.GATED`
 only, so DF-4 does not change DF2037-02. Whether DF2037-02 should also become alert-only is for its owner.
 

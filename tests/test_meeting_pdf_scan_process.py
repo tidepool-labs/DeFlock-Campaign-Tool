@@ -14,28 +14,16 @@ import time
 import unittest
 import warnings
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from campaign_tool import meeting_pdf_scan as pdf
 
-URL = "https://alpha.legistar.com/agenda.pdf"
 DATA = b"%PDF-1.4 synthetic"
 BIG = 1024 * 1024  # larger than any pipe buffer
 CAP = 8 * 1024 * 1024  # pdf.MAX_TEXT_BYTES
 ARGV_CHECK = "import os, sys, time, hashlib\nif sys.argv[1:] != ['-layout', '-', '-']:\n    sys.exit(9)\n"
 REAL_POPEN = subprocess.Popen
 REAL_SELECTOR = selectors.DefaultSelector
-
-
-def opener(data=DATA):
-    response = Mock()
-    response.__enter__ = Mock(return_value=response)
-    response.__exit__ = Mock(return_value=False)
-    response.getcode.return_value = 200
-    response.geturl.return_value = URL
-    response.read.return_value = data
-    response.getheader.return_value = None
-    return Mock(open=Mock(return_value=response))
 
 
 class ChildTransportTests(unittest.TestCase):
@@ -180,44 +168,6 @@ class ChildTransportTests(unittest.TestCase):
                 with patch.object(os, name, side_effect=failing), self.assertRaises(OSError) as raised:
                     self.convert(seconds=20)
                 self.assertEqual(raised.exception.errno, errno.EIO)
-
-    def test_scanner_overflow_after_keyword_never_becomes_a_lead(self):
-        self.emit(CAP + 1)
-        http = opener()
-        scans = pdf.AgendaScans(http)
-        client = Mock(source="legistar", client="alpha")
-        self.assertEqual(scans.meeting(client, "Alpha Council", URL), {})
-        self.assertEqual(scans.meeting(client, "Alpha Council", URL), {})
-        self.assertEqual(http.open.call_count, 1)
-        self.assertEqual(scans.counts, {"failed": 1})
-        self.assertEqual(scans.cache[(("legistar", "alpha", "Alpha Council"), URL)],
-                         {"pdf_scan": "failed", "pdf_sha256": hashlib.sha256(DATA).hexdigest(),
-                          "pages": 0, "pages_matched": [], "matched_terms": []})
-        self.assert_reaped()
-
-    def test_scanner_refusals_and_missing_converter(self):
-        for body in ("os.close(0)\nsys.stdout.buffer.write(b'ALPR')\n",
-                     "sys.stdin.buffer.read()\nsys.stdout.buffer.write(b'ALPR')\nsys.exit(1)\n"):
-            with self.subTest(body=body):
-                self.procs.clear()
-                self.child(body)
-                data = b"%PDF-" + b"z" * BIG
-                self.assertEqual(pdf.scan(URL, opener(data), platform_host_rule=lambda u: True),
-                                 {"pdf_scan": "failed", "pdf_sha256": hashlib.sha256(data).hexdigest(),
-                                  "pages": 0, "pages_matched": [], "matched_terms": []})
-                self.assert_reaped()
-        (self.bin / "pdftotext").unlink()
-        with patch.dict(os.environ, {"PATH": str(self.bin)}):
-            self.assertEqual(pdf.scan(URL, opener(), platform_host_rule=lambda u: True)["pdf_scan"],
-                             "unavailable_pdftotext")
-
-    def test_scanner_success_through_real_child(self):
-        self.child("sys.stdin.buffer.read()\nsys.stdout.buffer.write(b'Budget\\fParks\\fALPR renewal\\f')\n")
-        self.assertEqual(pdf.scan(URL, opener(), platform_host_rule=lambda u: True),
-                         {"pdf_scan": "ok", "pdf_sha256": hashlib.sha256(DATA).hexdigest(),
-                          "pages": 3, "pages_matched": [3], "matched_terms": ["alpr"]})
-        self.assert_reaped()
-
 
 if __name__ == "__main__":
     unittest.main()

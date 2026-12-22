@@ -18,15 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples" / "fictional-campaign"
 VALUES = {"email": "jane.doe@example.invalid", "phone": "805-555-0142", "plate": "7ABC123"}
 EXPECTED_EXCEPTIONS = [
-    ("campaign_tool/content.py", "email"),
     ("campaign_tool/digest/redact.py", "email"), ("campaign_tool/digest/redact.py", "phone"),
-    ("campaign_tool/digest/redact.py", "plate"), ("tools/flock_email.py", "email"), ("campaign_tool/kit.py", "email")]
+    ("campaign_tool/digest/redact.py", "plate"), ("tools/flock_email.py", "email")]
 # Older wording BLOCKERS (review-status / state tools) that predate the alert-only guard; pinned, reviewed, not new copies.
-CLAIM_WORDING_BLOCKERS = {"campaign_tool/review.py", "tools/flock_state.py", "tools/run_report_review.py"}
+CLAIM_WORDING_BLOCKERS = {"campaign_tool/content.py", "tools/flock_state.py", "tools/run_report_review.py"}
 # Modules the walk below flags that were read and emit nothing a member of the public could read (reason each).
 REVIEWED_NOT_PUBLISHING = {
-    "campaign_tool/content.py": "loads and validates content; its only writes are the scaffold helpers",
-    "campaign_tool/content_events.py": "validates content/events.json (shared privacy lint on every text field); it writes nothing",
     "tools/flock_facts.py": "private fact tables", "tools/flock_monitor.py": "private monitor output",
     "tools/flock_region.py": "private region tables", "tools/records_search.py": "private search index",
     "tools/flock_deadlines.py": "private deadline report, linted by the shared patterns", "tools/collection_triage.py": "private triage report",

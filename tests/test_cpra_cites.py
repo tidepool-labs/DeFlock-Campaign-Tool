@@ -1,7 +1,7 @@
 """Synthetic former-number grammar, original offsets and exact shared copy."""
 import unittest
 
-from campaign_tool.cpra_cites import CURRENT_CPRA_ASK, FORMER_CPRA_NOTE, find_former_cpra_cites
+from campaign_tool.cpra_cites import find_former_cpra_cites
 
 
 class FormerCpraCitesTests(unittest.TestCase):
@@ -29,9 +29,3 @@ class FormerCpraCitesTests(unittest.TestCase):
                 self.assertEqual(find_former_cpra_cites(text), [])
         text = "Penal Code §6254; current assertion §6255"
         self.assertEqual([text[a:b] for a, b in find_former_cpra_cites(text)], ["§6255"])
-
-    def test_shared_copy(self):
-        self.assertEqual(FORMER_CPRA_NOTE, "The response cites a section number from before the Public Records Act "
-                         "was renumbered on 2023-01-01; this reply asks the agency to name the current section.")
-        self.assertEqual(CURRENT_CPRA_ASK, "Please identify the current section of the Public Records Act on which "
-                         "the agency relies.")

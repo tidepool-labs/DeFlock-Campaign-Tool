@@ -53,6 +53,7 @@ PUBLISH_PATHS = (
 EMISSION_SITES = (
     ("instagram-drafts", "campaign_tool/social_instagram.py", "build_instagram"),
     ("instagram-drafts", "campaign_tool/social_instagram.py", "_png"),
+    ("instagram-drafts", "campaign_tool/social_instagram.py", "_write_text"),
     ("flock-email", "tools/flock_email.py", "draft"),
     ("flock-page", "tools/flock_page.py", "build"),
     ("flock-publish", "tools/flock_publish.py", "export"), ("flock-publish", "tools/flock_publish.py", "recheck"),

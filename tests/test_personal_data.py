@@ -56,11 +56,6 @@ def detect_writers(package):
     return found
 
 
-FUNCTION_UNKNOWN = {
-    **{f"kit.{name}": "generated drafts and the agency list; request-settings.json has no writer"
-       for name in ("_write_json", "_write_readme", "_write_text", "build_kit", "verify_agencies_csv", "verify_agency")},
-}
-FUNCTION_LEVEL_MODULES = {"kit"}
 _MODULES = {
     "records pipeline: ledger, objects, review queues, runner state; listed unknown at runtime": """
         records.schedule_snapshot records.site_prs records.draft_promote records.agency_draft_export
@@ -112,11 +107,10 @@ _MODULES = {
     "review-only stage case exhibit (exhibit.json, EXHIBIT.md) written once into a new caller-named private directory; reads rehearsal outputs, no live records, sends or catalog store": "records.rehearsal_case_exhibit",
     "A6 phone enrolment: public passkey records (no secret material) in the operator's enrolment dir and page response bytes; no catalog store": "records.console_phone_enrol records.phone_enrol",
     "generated drafts, exports and public content, no catalog store": """
-        meetings
         outbox outbox_batch social_instagram""",
     "other local files with no catalog store": """
-        agency_cards approval cli
-        law map_controller sources_cmd records.ask_parity records.asks_propose records.coverage_propose""",
+        approval cli
+        law records.ask_parity records.asks_propose records.coverage_propose""",
     "agenda PDF bytes to the converter's stdin pipe only; no file written": "meeting_pdf_scan",
     "append-only 0600 go-live evidence metadata in an explicit directory; no copied receipt bytes or catalog store": "records.golive_record",
     "stdout or explicit --out only: plain-text sitting packet of operator-copied metadata (check states, hashes, rollback reference); no copied evidence bytes, catalog store or send": "records.golive_bundle",
@@ -132,15 +126,12 @@ MODULE_FUNCTIONS = {
     'records.ask_parity': ('main',),  # TSV/JSON to stdout only; reads local drafts, writes no store or confirmation
     'records.asks_propose': ('encode', 'propose', 'write_proposals'),  # FLK-REC-3: encode is in-memory TSV; propose/write_proposals create only private agency-asks/K.proposed.tsv (0600, no-clobber, dry run default); never K.tsv, no store
     'records.coverage_propose': ('encode', 'propose', 'write_proposals'),  # FLK-REC-7: encode is in-memory TSV; propose/write_proposals create only private followup-coverage/K.proposed.tsv (0600, no-clobber, dry run default, confirmed_by empty); never K.tsv, no store
-    'agency_cards': ('main',),
     'approval': ('verify',),
     'cli': ('initialize',),
     'law': (
         '_apply_sheet_output', '_review_sheet_output', '_write_private', 'main', 'write_review_sheet',
         'write_sheet'
     ),
-    'map_controller': ('main',),
-    'meetings': ('write_matters', 'write_meetings',),
     'meeting_pdf_scan': ('_convert',),  # os.write of in-memory PDF bytes to pdftotext's stdin pipe; no file, no store
     'outbox': ('main',),
     'outbox_batch': ('_write', 'export',),
@@ -308,8 +299,7 @@ MODULE_FUNCTIONS = {
     'records.schedule_snapshot': ('main',),  # validated metadata-only host snapshot, mode 0600 + atomic replace
     'records.site_prs': ('_write', 'snapshot',),  # DF2007-09: validated captured-PR metadata only, mode 0600 + atomic replace
     'records.understanding.cli': ('_write', 'run',),
-    'social_instagram': ('_png', 'build_instagram',),  # AGE-6605/6607: offline drafts (SVG, optional PNG, caption and alt text, index.html) from an organizer-reviewed public manifest in a new 0700 kit/instagram/<batch>; _png draws in a temporary folder it removes; no store read, nothing posted
-    'sources_cmd': ('_batch_write', '_rewrite', '_write_atomic', 'add_source',),
+    'social_instagram': ('_png', '_write_text', 'build_instagram',),  # AGE-6605/6607: offline drafts (SVG, optional PNG, caption and alt text, index.html) from an organizer-reviewed public manifest in a new 0700 kit/instagram/<batch>; _png draws in a temporary folder it removes; no store read, nothing posted
     'records.golive_record': ('append',),
 }
 
@@ -320,18 +310,17 @@ def inventory_problems(detected, module_functions=None):
     module_functions = MODULE_FUNCTIONS if module_functions is None else module_functions
     problems = []
     for module, functions in sorted(detected.items()):
-        if module not in FUNCTION_LEVEL_MODULES and module not in MODULE_UNKNOWN:
+        if module not in MODULE_UNKNOWN:
             problems.append(f"unclassified writer module {module}")
         for function in sorted(functions):
             name = f"{module}.{function}"
-            if name in FUNCTION_UNKNOWN or function in module_functions.get(module, ()):
+            if function in module_functions.get(module, ()):
                 continue
             problems.append(f"unclassified writer {name}")
     pinned = {f"{m}.{f}" for m, fs in detected.items() for f in fs}
     listed = {f"{m}.{f}" for m, fs in module_functions.items() for f in fs}
-    problems += [f"stale pin {name}" for name in sorted((set(FUNCTION_UNKNOWN) | listed) - pinned)]
+    problems += [f"stale pin {name}" for name in sorted(listed - pinned)]
     problems += [f"stale module pin {m}" for m in sorted(set(MODULE_UNKNOWN) - set(detected))]
-    problems += [f"module pinned twice {m}" for m in sorted(set(module_functions) & FUNCTION_LEVEL_MODULES)]
     return problems
 
 
@@ -348,7 +337,7 @@ class WriterInventoryTests(unittest.TestCase):
         grown = {**detected, "social_instagram": detected["social_instagram"] | {"brand_new_save"}}
         self.assertEqual(inventory_problems(grown), ["unclassified writer social_instagram.brand_new_save"])
         self.assertEqual(inventory_problems(detected, {**MODULE_FUNCTIONS, "kit": ("x",)}),
-                         ["stale pin kit.x", "module pinned twice kit"])
+                         ["stale pin kit.x"])
 
     def test_detector_sees_a_new_writer_in_source(self):
         with tempfile.TemporaryDirectory(prefix="synthetic-writers-") as tmp:
