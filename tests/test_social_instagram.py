@@ -64,6 +64,19 @@ class InstagramDraftTests(unittest.TestCase):
             self.assertIn(part, preview)
         self.assertFalse((self.root / "public").exists())
 
+    def test_a_headline_number_keeps_its_time_unit(self):
+        stat, now = self.manifest["drafts"][0], datetime.now(timezone.utc)
+        for value in ("5 years", "30 days", "1 year", "18 months", "2 million", "99.9%", "472"):
+            stat["value"] = value
+            draft = social_instagram._draft(stat, 0, now, now.date())
+            self.assertTrue(draft[-1].startswith(f"{value} — "))
+            for height in social_instagram.FORMATS.values():
+                self.assertIn(f">{value}</text>", social_instagram._svg("Cedar Campaign", draft, height))
+        for value in ("5 officers", "5 years illegally", "5years", "years"):
+            stat["value"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "one aggregate number"):
+                social_instagram._draft(stat, 0, now, now.date())
+
     def test_council_times_read_as_pacific_time_in_either_season(self):
         council = self.manifest["drafts"][-1]
         now = datetime(2027, 1, 4, tzinfo=timezone.utc)

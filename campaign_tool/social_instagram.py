@@ -83,7 +83,7 @@ def _draft(row, index, now, today):
     if kind == "stat":
         _fields(row, (*base, "value", "context", *SOURCE), label)
         value = _copy(row, "value", label, 20)
-        if not re.fullmatch(r"[0-9][0-9,.]*(?:%| million| billion)?", value):
+        if not re.fullmatch(r"[0-9][0-9,.]*(?:%| million| billion| (?:day|month|year)s?)?", value):
             raise ValueError(f"{label}.value: expected one aggregate number")
         context = _copy(row, "context", label, 200)
         source, url = _source(row, label, today)
