@@ -16,7 +16,7 @@ from . import workbook_rows
 from .intake import folder
 
 POLICY = "plain-native-workbook-accounted-v1"
-COMPONENT_SHA256 = "9be9dade4d974b6a864ad2556f6032fb0ff20c2a2aa49a94bf62e4db99c4e475"  # pragma: allowlist secret - verified source-only component digest
+COMPONENT_SHA256 = "d37bfd156498ac39ee8b71f2170c72ee6665ef32581bed58f32f42ad28aeef2f"  # pragma: allowlist secret - verified source-only component digest
 MAX_PART = workbook_rows.MAX_PART
 MAX_TOTAL = workbook_rows.MAX_PACKAGE
 MAX_SHEETS = workbook_rows.MAX_SHEETS
