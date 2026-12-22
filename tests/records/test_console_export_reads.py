@@ -98,7 +98,7 @@ class PageText:
 def false_statements(copy, full):
     """[(what the copy says, what the page says with the text at hand)] where the two differ and the copy does not say
     "not known here" or "not available here". Leaving words out is fine when the copy says so elsewhere on the page."""
-    once = re.compile(r"(?:issued|expires|nonce): \S+").fullmatch  # new on every look: what a phone signs
+    once = re.compile(r"(?:(?:issued|expires|nonce): |DTSTAMP:)\S+").fullmatch  # new on every look: a phone's proof, a calendar's stamp
     full, copy = ([t for t in (" ".join(html.unescape(t).split()) for t in re.split(r"<[^>]*>|\n", page)) if t and not once(t)]
                   for page in (full, copy))
     open_about = re.compile(r"\bnot (?:known|available) here\b", re.I).search
