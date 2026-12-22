@@ -164,8 +164,7 @@ class ApproveQueue(ServerCase):
         # A letter to approve: the page stays on it.
         context['ready_mail'] = {held['id']}
         with (mock.patch.object(console_snapshot.SnapshotSource, 'queue_rows', return_value=[held, first, second]),
-              mock.patch.object(ask_ledger, 'mail_context', return_value=context),
-              mock.patch.object(console_snapshot.SnapshotSource, 'queue_payload', return_value=b'Text')):
+              mock.patch.object(ask_ledger, 'mail_context', return_value=context)):
             self.assertNotIn('approved-waiting', self.get('/approve')[2])
         self.assertEqual(cpa.saved_note([held]), '')
         # The letter's own status line.

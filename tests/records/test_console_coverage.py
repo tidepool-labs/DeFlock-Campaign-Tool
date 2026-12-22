@@ -205,8 +205,9 @@ class CoveragePage(unittest.TestCase):
 
 
 class CoveragePages(Panel):
-    # Fails if an export's console does not read the archive, the page is not in More, a query or POST reaches it, or its detail links do not resolve. Distinct counts and URLs catch a missing summary
-    # link or one that opens the older trend baseline instead of the report whose counts the summary displays.
+    # Fails if an export's console does not read the archive, the page is not in More, a query or POST reaches it, or
+    # its detail links do not resolve. Distinct counts and URLs catch a missing summary link or one that opens the
+    # older trend baseline instead of the report whose counts the summary displays.
     def test_export_and_project_modes_show_same_coverage(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
