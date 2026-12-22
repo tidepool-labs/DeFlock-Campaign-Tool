@@ -19,9 +19,7 @@ Which engine build is installed is recorded by the Flock coordinator, not in thi
 ## Shipped, used by operators (no service)
 
 These run by hand from a checkout. None of them installs a schedule or
-publishes anything. None sends mail, except the records console's optional,
-separately configured send of one approved draft, which is off by default and
-test-recipient-only (see the records console rows).
+publishes anything. None sends mail.
 
 | Part | What it does | Evidence |
 | --- | --- | --- |

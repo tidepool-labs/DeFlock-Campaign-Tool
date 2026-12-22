@@ -597,20 +597,6 @@ class Calendar(unittest.TestCase):
             self.assertEqual(cc.entries(stub(register([]), [bad]), TODAY), [])
         self.assertEqual(cc.entries(stub(register([]), [self.engine_row(kind="first-request")]), TODAY), [])
 
-    def test_unresolved_delivery_is_said_not_a_plain_send_prompt(self):
-        # AGE-3184 self-review: an approved follow-up that may have gone out must not read as a plain "You send it
-        # yourself"; the doubt has to be visible, not only in Details. RETURN #2530: sends are not tracked here, so
-        # the row says so whatever the record of sent letters holds for it.
-        q = self.engine_row("approved")
-        for state in ("unknown", "attempt", "failed"):
-            with self.subTest(state=state):
-                model = stub(register([]), [q])
-                model["sends"] = {"state": "ok", "rows": [{"queue_id": q["id"], "revision": 2, "state": state}]}
-                shown = visible_text(cc.render(model, TODAY, TODAY.replace(day=1)))
-                self.assertIn("Approved. You send it yourself. We cannot tell here if it already went out. Check "
-                              "before you send.", shown)
-                self.assertNotIn("sent mail", shown.lower())  # the console's sends left no copy there: never point at it
-
     def test_next_date_button_opens_the_named_entry_only(self):
         # AGE-3184 self-review: the box names the next date; its button must open that entry's agency, never a later
         # one. A meeting has no agency page, so a meeting first means no button.

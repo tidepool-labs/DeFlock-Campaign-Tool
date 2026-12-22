@@ -1102,10 +1102,8 @@ def render(project, row, history, preview, token, payload, *, run_id=None, refus
         out.append('<h2>Approve</h2>' + sign_box % (esc(payload.decode("utf-8")), command))
         if journal:
             out.append("<p>%s</p>" % esc(console_journal.NOTE))
-        out.append("<p>Approving does not send or publish anything. "
-                   + ("It decides this copy only.</p>" if copy else
-                      "Check Drafts after you approve.</p>" if in_queue else
-                      "For email, the send check comes next.</p>"))
+        out.append("<p>Approving does not send or publish anything.%s</p>" % (
+            " It decides this copy only." if copy else " Check Drafts after you approve." if in_queue else ""))
         approve = ("Approve with pasted signature" if phone else "Approve") if in_queue else approval_label(row)
         out.append('<label for="signature">Your signature over the words in "Text to sign"</label>'
                    '<textarea id="signature" name="signature">%s</textarea>'

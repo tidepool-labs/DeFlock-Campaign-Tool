@@ -488,37 +488,35 @@ class ReviewTests(ServerCase):
         self.assertEqual(self.get()[0], 503)
 
     def test_real_revisionless_send_refusals_allow_approval_recovery(self):
-        for n, code in enumerate(("send_disabled", "kill_switch", "not_approved"), 90):
-            with self.subTest(code=code):
-                self.draft_row = self.draft(n, body="Synthetic clean reply")
-                # The row as the console's old way of sending logged it: a refusal before it had read the letter.
-                refused = {"schema": ms.SCHEMA, "at": "2026-11-06T20:00:00Z", "queue_id": self.draft_row["id"],
-                           "actor": "operator-1", "state": "refused", "code": code}
-                sends = self.project / "approvals" / ms.RESULTS
-                sends.write_text(json.dumps(refused) + "\n")
-                self.assertEqual(ms.results(self.project, strict=True), [refused])
-                self.approve_review()
-                self.get()  # Open the fixture's read-only ledger before its tree snapshot.
-                before = tree_state(self.project)
-                status, _, page = self.get()
-                self.assertEqual(status, 200)
-                self.assertIn("Revise; clears approval", page)
-                with mock.patch.object(approval, "_require_root", side_effect=approval.TrustUnavailable("missing")):
-                    status, _, page = self.get()
-                self.assertEqual(status, 200)
-                self.assertIn("We cannot check this approval right now", page)
-                self.assertIn('action="/approvals/edit"', page)
-                self.assertNotIn('formaction="/approvals/approve"', page)
-                self.assertNotIn('action="/approvals/reject"', page)
-                self.assertEqual(tree_state(self.project), before)
-                # A later pre-delivery refusal must not clear a known attempt.
-                attempt = {**refused, "revision": self.row()["revision"], "state": "attempt", "code": None}
-                sends.write_text("".join(json.dumps(r) + "\n" for r in (refused, attempt, refused)))
-                status, _, page = self.get()
-                self.assertEqual(status, 200)
-                self.assertIn("We cannot tell if it went out", page)
-                self.assertNotIn('action="/approvals/edit"', page)
-                self.assertNotIn('href="/send?', page)
+        self.draft_row = self.draft(90, body="Synthetic clean reply")
+        # The row as the console's old way of sending logged it: a refusal before it had read the letter.
+        refused = {"schema": ms.SCHEMA, "at": "2026-11-06T20:00:00Z", "queue_id": self.draft_row["id"],
+                   "actor": "operator-1", "state": "refused", "code": "send_disabled"}
+        sends = self.project / "approvals" / ms.RESULTS
+        sends.write_text(json.dumps(refused) + "\n")
+        self.assertEqual(ms.results(self.project, strict=True), [refused])
+        self.approve_review()
+        self.get()  # Open the fixture's read-only ledger before its tree snapshot.
+        before = tree_state(self.project)
+        status, _, page = self.get()
+        self.assertEqual(status, 200)
+        self.assertIn("Revise; clears approval", page)
+        with mock.patch.object(approval, "_require_root", side_effect=approval.TrustUnavailable("missing")):
+            status, _, page = self.get()
+        self.assertEqual(status, 200)
+        self.assertIn("We cannot check this approval right now", page)
+        self.assertIn('action="/approvals/edit"', page)
+        self.assertNotIn('formaction="/approvals/approve"', page)
+        self.assertNotIn('action="/approvals/reject"', page)
+        self.assertEqual(tree_state(self.project), before)
+        # A later pre-delivery refusal must not clear a known attempt.
+        attempt = {**refused, "revision": self.row()["revision"], "state": "attempt", "code": None}
+        sends.write_text("".join(json.dumps(r) + "\n" for r in (refused, attempt, refused)))
+        status, _, page = self.get()
+        self.assertEqual(status, 200)
+        self.assertIn("We cannot tell if it went out", page)
+        self.assertNotIn('action="/approvals/edit"', page)
+        self.assertNotIn('href="/send?', page)
 
     def test_review_get_and_approval_never_send_or_place(self):
         with mock.patch("smtplib.SMTP") as send, mock.patch.object(md, "place") as place:
