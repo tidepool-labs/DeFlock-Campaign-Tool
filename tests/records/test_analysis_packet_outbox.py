@@ -3,7 +3,6 @@ import contextlib
 import copy
 import csv
 import datetime
-import hashlib
 import importlib.util
 import json
 import os
@@ -279,41 +278,6 @@ class PacketOutboxTests(unittest.TestCase):
         self.review("N1", approve=False)
         self.tick("PACKET_ALL_HELD n=0 held=4 EVIDENCE_FACT_UNREVIEWED=3 EVIDENCE_REFUSED privacy_lint=1")
         self.assertEqual(self.outbox(), [])
-
-    def test_an_unfinished_redaction_of_a_cited_record_holds_the_finding(self):  # AGE-893
-        self.start()
-        self.review("N1")
-        self.tick("PACKET_STAGED")
-        folder = self.store / "agencies" / tt.SLUG / "redaction" / self.digest
-        folder.mkdir(parents=True, mode=0o700)
-        for part in (folder, folder.parent, folder.parent.parent, folder.parent.parent.parent, self.store):
-            os.chmod(part, 0o700)
-        proposal = folder / "PROPOSAL.json"
-        body = {"schema_version": 1, "document_id": "synthetic", "source_sha256": self.digest, "redaction_required": True,
-                "proposed": [], "not_detected_note": "", "scan_receipt": "c" * 64, "created_at": "2026-10-30T00:00:00Z"}
-        proposal.write_text(json.dumps(body))
-        proposal.chmod(0o600)
-        line = self.tick("PACKET_WITHDRAW_STAGED")
-        self.assertIn(" n=0 held=4 EVIDENCE_FACT_UNREVIEWED=3 EVIDENCE_REDACTION_OPEN=1", line)
-        (only,) = self.outbox()  # the file staged before the redaction opened is set aside, never imported
-        withdraw = json.loads(only.read_text())
-        self.assertEqual((withdraw["packets"], withdraw["redaction_open"]), ([], [self.digest]))
-        self.tick("PACKET_UNCHANGED")
-        folder.rename(folder.with_name("d" * 64))  # an unfinished redaction of a record this finding does not cite
-        self.tick("PACKET_STAGED")
-        (staged,) = self.outbox()
-        self.assertNotIn("redaction_open", json.loads(staged.read_text()))
-        # a cited original whose bytes still match and whose proposal says nothing to redact is not held
-        original = self.store / "original.txt"
-        original.write_text("synthetic original")
-        sha = hashlib.sha256(original.read_bytes()).hexdigest()
-        folder = folder.with_name(sha)
-        folder.mkdir(mode=0o700)
-        facts = {"f1": {"source_sha256": sha, "source_path": str(original)}}
-        for required, listed in ((False, []), (True, [sha])):
-            (folder / "PROPOSAL.json").write_text(json.dumps(dict(body, source_sha256=sha, redaction_required=required)))
-            (folder / "PROPOSAL.json").chmod(0o600)
-            self.assertEqual(bridge._redaction_open(facts, self.store, tt.SLUG), listed)
 
     def test_a_raw_status_edit_is_not_a_review(self):
         self.start()

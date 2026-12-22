@@ -43,7 +43,6 @@ PACKET_ID = re.compile(r"[0-9a-f]{16}")
 ACTOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._@-]{0,63}")
 REDACTION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}")
 PUBLIC_STATE = "approved for public"
-REDACTION_ACTOR = "redaction-hold"  # the canceller of a finding packet whose record has an unfinished redaction (AGE-893)
 # A finding's words also carry no web address (it may be a signed download link) and no long hex id (AGE-893).
 FINDING_REFUSED = re.compile(r"https?://|www\.|[0-9a-f]{32,}", re.I)
 
@@ -573,29 +572,6 @@ def decide(project, ident, how, actor, now=None, *, revision=None, reason=None):
         lock.append(how, now, id=ident, revision=row["revision"], actor=_actor(actor),
                     **({"reason": reason} if reason is not None else {}))
     return {"id": ident, "result": how}
-
-
-def withdraw_redacting(project, shas, now=None):
-    """Cancel every open finding packet (proposed or approved) citing a record in ``shas``. -> the ``source`` of every packet
-    that stands cancelled for this reason, so the import may propose it again once the redaction is finished."""
-    now = time.time() if now is None else now
-    if not os.path.lexists(os.path.join(project, JOURNAL)):
-        return set()  # nothing was ever proposed: create no file
-    with _Locked(project) as lock:
-        events = lock.events()
-        cancelled = {(e.get("id"), e.get("revision")) for e in events
-                     if e.get("event") == "cancelled" and e.get("actor") == REDACTION_ACTOR}
-        sources = set()
-        for ident, row in fold(events).items():
-            packet = row["packet"]
-            if packet["kind"] != "finding":
-                continue
-            if row["status"] in ("proposed", "approved") and any(d["sha256"] in shas for d in packet["documents"]):
-                lock.append("cancelled", now, id=ident, revision=row["revision"], actor=REDACTION_ACTOR)
-                sources.add(packet["source"])
-            elif row["status"] == "cancelled" and (ident, row["revision"]) in cancelled:
-                sources.add(packet["source"])
-    return sources
 
 
 def write_change(project, ident, now=None):

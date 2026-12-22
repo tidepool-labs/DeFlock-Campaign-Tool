@@ -1093,7 +1093,7 @@ MODULE_FUNCTIONS = {
     'records.agency_run.pages': ('main',),  # pages/*.txt and inventory.tsv, 0600 in a new empty --out outside the records root; read-only on the root, never runs OCR, no network, sends nothing
     'records.agency_run.lint_all': ('main',),  # with --receipt only: one new 0600 receipt of hashes and fixed codes at an owner-chosen path; never writes the draft or inputs
     'records.agency_run.lint_receipt': ('write',),  # exclusive-create 0600 records-agency-lint-receipt-v1; no path, name or matched text inside
-    'records.analysis_bridge': ('_log', '_merge_csv', '_place', '_supersede', 'receive',),  # retained 0600 run store, append-only ledger and review-input files under the operator analysis root (_supersede only moves this agency's unimported packet-outbox files into superseded/); writes no fact, sends nothing
+    'records.analysis_bridge': ('_log', '_merge_csv', '_place', 'receive',),  # retained 0600 run store, append-only ledger and review-input files under the operator analysis root; writes no fact, sends nothing
     'records.analysis_config': ('_create_candidate', 'main', 'write_config',),  # one 0600 review-config.json under the operator analysis root, only when flock_review --check passes; --scaffold adds only an exclusive 0600 profiles/S.json.candidate; no store, sends nothing
     'records.arrival': ('consume', 'main', 'mark_pending', 'scan_drop_status', 'stamp',),
     'records.arrival_summary': ('capture_baseline',),
@@ -1185,7 +1185,7 @@ MODULE_FUNCTIONS = {
     'records.analysis_export': ('_run_files', '_tar', '_write', 'main',),  # read-only export: stdout tar or new 0600 folders under an owner-chosen --out outside the project; sends nothing
     'records.draft_promote': ('_receipt',),  # private 0600 append-only promotion receipt; private lock via approval_queue safe primitives; proposes only, never sends or publishes
     'records.agency_draft_export': ('export',),  # new 0600 review-copy JSON files under an owner-chosen --out outside the project; dry-run import only, never applies or sends
-    'records.analysis_packets': ('main',),  # appends one 0600 receipt line per packet and calls public_packets.propose (a pending packet needs G's signed approval) and withdraw_redacting (cancels only); sends nothing
+    'records.analysis_packets': ('main',),  # appends one 0600 receipt line per packet and calls only public_packets.propose (a pending packet needs G's signed approval); sends nothing
     'records.finding_review': ('_locked_append', 'main',),  # one append-only hash-chained 0600 line per signed approve or reject in .analysis/finding-reviews.jsonl under the operator analysis root; sends and publishes nothing
     'records.outcomes.timeline': ('write_run_timeline',),
     'records.outcomes.response_items': ('write_run_response_items',),

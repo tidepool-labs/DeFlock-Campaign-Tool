@@ -109,31 +109,6 @@ class AnalysisPacketImportTests(unittest.TestCase):
         self.assertIn("ALREADY=1", out)
         self.assertEqual((self.journal.read_bytes(), len(self.receipts())), (journal, 1))
 
-    def test_a_redaction_opened_after_staging_cancels_the_open_packet_until_it_is_finished(self):  # AGE-893
-        def outbox_file(**extra):
-            body = json.loads(self.data)
-            body.pop("key")
-            return rekey(dict(body, **extra))
-
-        def statuses():
-            return [(r["status"], r["revision"]) for r in pp.status(self.project)["packets"]]
-
-        held = outbox_file(packets=[], redaction_open=[self.digest])
-        self.assertEqual(self.run_main((self.name, self.data))[0], 0)
-        (row,) = pp.pending(self.project)
-        with patch.object(pp.approval, "verify", return_value="G"):
-            pp.approve(self.project, row["id"], "armored")
-        self.assertEqual(self.run_main(outbox_file(packets=[], redaction_open=["c" * 64]), forbidden=True)[0], 0)
-        self.assertEqual(statuses(), [("approved", 0)])  # another record's redaction touches nothing
-        self.assertEqual(self.run_main(held, forbidden=True)[0], 0)
-        self.assertEqual(statuses(), [("cancelled", 0)])  # proposed or approved: G has nothing left to act on
-        code, out = self.run_main((self.name, self.data))  # redaction finished: the same staged bytes propose it again
-        self.assertEqual((code, statuses()), (0, [("proposed", 1)]), out)
-        self.assertIn("ALREADY=1", self.run_main((self.name, self.data))[1])
-        pp.decide(self.project, row["id"], "cancelled", "operator")
-        self.assertIn("ALREADY=1", self.run_main((self.name, self.data))[1])  # a person's cancel stays cancelled
-        self.assertIn("IMPORT_INVALID", self.run_main(outbox_file(redaction_open=self.digest))[1])
-
     def test_from_directory_and_approval_side_functions_are_never_called(self):
         folder = self.project.parent / "outbox-dir"
         shutil.rmtree(folder, ignore_errors=True)

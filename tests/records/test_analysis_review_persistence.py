@@ -117,9 +117,8 @@ class ReviewPersistenceTests(unittest.TestCase):
         code, text = o.t.tick(process=True)
         self.assertEqual(code, 0, text)
         self.assertIn(" PACKET_STAGED", text)
-        (again,) = o.outbox()  # the newer file sets the older, never-moved one aside (AGE-893)
-        self.assertNotEqual(again, path)
-        self.assertTrue((path.parent / "superseded" / path.name).is_file())
+        self.assertEqual(len(o.outbox()), 2)
+        (again,) = [p for p in o.outbox() if p != path]
         self.assertIn("lacks a purpose field", again.read_text())
         self.assertEqual(o.facts.read_bytes(), checked)  # the review rode through the F3 rewrite
         code, out = self.imported(again)

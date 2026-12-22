@@ -250,23 +250,18 @@ and prints one `<slug> PACKET_*` line (and one `kind: packet` ledger line) holdi
   `EVIDENCE_PAGE_UNCONFIRMED`, until a later run's export shows that page confirmed and the next tick re-reads it (the finished review DAG is not rerun; a `SOURCES.csv` row for the new run changes the packet key).
   The latest observation is the newest retained run whose sync outcome for the agency is `SYNCED` or `UNCHANGED`, ordered by run id (never by mail date); failed, pending or conflicting runs clear nothing, and
   evidence that is malformed or whose text differs from the analysis input beyond header annotations holds conservatively. A flag on another page of the same record does not hold the finding. Hold order:
-  existing checks, then `EVIDENCE_PAGE_OUT_OF_RANGE` / `EVIDENCE_PAGE_COUNT_UNKNOWN`, then `EVIDENCE_PAGE_UNCONFIRMED`, then `EVIDENCE_REDACTION_OPEN`, then `FINDING_UNREVIEWED` / `FINDING_REJECTED` / `FINDING_REVIEW_DEFERRED`.
-- **Refused like the old publishing gate (AGE-893).** A finding whose title, claim or citation holds a web address or a 32-character (or longer) hex id is refused
-  (`EVIDENCE_REFUSED privacy_lint`). A finding that cites a record with a redaction record under `<fact store>/agencies/<slug>/redaction/` that is not finished
-  (unsigned, unreadable or mismatched, including a cited original that cannot be re-read) is held `EVIDENCE_REDACTION_OPEN`; a record with no redaction record is not held.
-  `approve` re-runs the whole packet check on the stored packet, so one proposed under older rules is refused there.
-- **Redaction opened after staging (AGE-893).** The fact store is readable on the host only, so the outbox body lists those records (`redaction_open`) and the import
-  cancels every proposed or approved finding packet that cites one (actor `redaction-hold`); once the redaction is finished the next tick stages it again as a new revision.
-  A newer outbox file sets an agency's older unimported ones aside (`packet-outbox/superseded/`). Until that next cycle runs (15 minutes) an approval can still be
-  recorded, and a change file already written is not recalled.
+  existing checks, then `EVIDENCE_PAGE_OUT_OF_RANGE` / `EVIDENCE_PAGE_COUNT_UNKNOWN`, then `EVIDENCE_PAGE_UNCONFIRMED`, then `FINDING_UNREVIEWED` / `FINDING_REJECTED` / `FINDING_REVIEW_DEFERRED`.
+- **Links and ids in a finding (AGE-893).** A finding whose title, claim or citation holds a web address or a 32-character (or longer) hex id is refused
+  (`EVIDENCE_REFUSED privacy_lint`), as the old publishing gate refused it. `approve` re-runs the whole packet check on the stored packet, so one proposed
+  under older rules is refused there. Not covered here: the old gate's hold on a record with an unfinished redaction.
 - **Outbox.** `.analysis/packet-outbox/<slug>-<key[:12]>.json` (0600, atomic, schema `records-analysis-packet-v2`: `agency_id`, `slug`, `key`,
-  `inputs` hashes, `packets[]` of `{packet, provenance}`, `held[]` of `{finding_id, code, ids}`, `redaction_open[]` only when non-empty), written only when `packets`
-  or `redaction_open` is non-empty and the key is new. Outcomes: `PACKET_STAGED <file> n=<packets> held=<held> <code>=<n>…`, `PACKET_WITHDRAW_STAGED` (no packet, only `redaction_open`), `PACKET_UNCHANGED`, `PACKET_NOTHING_OK`, `PACKET_ALL_HELD`.
+  `inputs` hashes, `packets[]` of `{packet, provenance}`, `held[]` of `{finding_id, code, ids}`), written only when `packets` is non-empty and
+  the key is new. Outcomes: `PACKET_STAGED <file> n=<packets> held=<held> <code>=<n>…`, `PACKET_UNCHANGED`, `PACKET_NOTHING_OK`, `PACKET_ALL_HELD`.
   `--dry-run` computes and prints but writes no file and no ledger line.
 
 ## Importing outbox packets (DFGL-07h, container side)
 `records analysis-packets-import --project P (--from DIR | --from-tar -)` reads DFGL-07g outbox files (regular files named `<slug>-<12 hex>.json`, ≤ 1 MiB; anything else is `IMPORT_INVALID`)
-and calls only `public_packets.propose` and, for `redaction_open`, `public_packets.withdraw_redacting`; it never calls `approve`, `decide`, `write_change`, `enable`, `turn_off` or `init`, so each verified finding waits as one
+and calls only `public_packets.propose`; it never calls `approve`, `decide`, `write_change`, `enable`, `turn_off` or `init`, so each verified finding waits as one
 `proposed` packet for G's signed approval (and G's switch).
 
 - **File checks.** Schema `records-analysis-packet-v2`, the `key` recomputed from the body and equal, the file name carrying `key[:12]`; otherwise `IMPORT_INVALID`, exit 1, nothing from that file proposed.
