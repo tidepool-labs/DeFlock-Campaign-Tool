@@ -165,7 +165,7 @@ def load():
     lacks = [name for name in VALUES if name not in v]
     need(not lacks, 'HOST_FILE:host.json', 'values lacks ' + ', '.join(lacks))
     run = Path(v['RUN_RECORDS_SH'])
-    need(run.name == 'run-records.sh' and Path(h.mail_stamp or 'mail-arrival-stamp.sh').name == 'mail-arrival-stamp.sh'
+    need(run.name == 'run-records.sh' and Path(h.mail_stamp or '').name == 'mail-arrival-stamp.sh'
          and type(h.operators) is list, 'HOST_FILE:host.json', 'installed scripts keep their rendered names, and operators is a list')
     h.units, h.runtime, h.lease, h.decisions = map(Path, (h.units, v['RUNTIME_DIR'], v['WRITER_LEASE'], v['DECISIONS_DIR']))
     h.places = {'run-records.sh': run, 'run-analysis.sh': run.with_name('run-analysis.sh'),
@@ -366,7 +366,7 @@ def render(h, commit):
         unit = name.startswith('records-')
         need(unit or name in h.places, 'UNKNOWN_FILE:' + name, 'this tool has no installed place for it')
         path = h.units / name if unit else h.places[name]
-        if name == CONSOLE or path is None or read(path) == row:
+        if name == CONSOLE or read(path) == row:
             continue                                        # the console unit belongs to the config repository
         need(not name.endswith(('.timer', '.path', '-stamp.sh')), 'BY_HAND:' + name, 'a changed timer, path or mail stamp is a step by hand')
         rows[str(path)] = row
@@ -497,13 +497,9 @@ def preswitch(h, commit, target):
 def try_stamp(h, old, new):
     """A mail sync takes none of our locks. At any step it may run the installed stamp in one engine, and a run of the other may
     have to take what it recorded. The stamp ends with 0 even when it fails, so both are done here first, with made-up mail in a
-    folder of its own. A damaged serving copy loses mail already: it must not hold up the way out of it."""
-    try:
-        same_as_git(h, old, copies(h, old)[0])
-    except Stop as exc:
-        say(warning=exc.code)
-        old = new
-    for maker, taker in ((old, new), (new, old)) if h.mail_stamp else ():
+    folder of its own. The engine we go to always has to record. A serving engine that does not loses mail already: it must
+    not hold up the way out of it."""
+    def trial(maker, taker):
         with tempfile.TemporaryDirectory() as tmp:
             script, mail = (read(h.mail_stamp) or ['', ''])[1], Path(tmp) / 'mail.json'
             for live, here in ((h.values['ENGINE_DIR'], copies(h, maker)[0]), (h.values['RUNTIME_DIR'], tmp)):
@@ -514,6 +510,13 @@ def try_stamp(h, old, new):
             engine(h, taker, 'records.arrival', 'claim', '--runtime-dir', tmp, '--run-id', 'run_20000101T000000Z_00000000',
                    '--out', mail, code='MAIL_STAMP')
             need(len(json.loads(mail.read_text())) == 1, 'MAIL_STAMP', f'the installed script records nothing with {maker}')
+    trial(new, new)
+    try:
+        trial(old, old)
+    except Stop as exc:
+        return say(warning=exc.code, why='the serving engine records no mail, so only the one we go to was tried')
+    trial(old, new)
+    trial(new, old)
 
 
 def switch(h, want, new, who, still, strict):

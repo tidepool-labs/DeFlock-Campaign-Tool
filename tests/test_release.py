@@ -45,11 +45,14 @@ COMMITS = {'old': ({}, {}), 'plain': ({}, {}), 'unit': ({}, {HEALTH: FILES[HEALT
            'worse': (dict(checks={'schedule': 'unknown'}), {}), 'silent': (dict(schema=None), {}), 'extra': (dict(checks={'new': 'warn'}), {}),
            'extra-stop': (dict(checks={'new': 'stop'}), {}), 'states': (dict(states={'1': 'LIVE', '2': 'LIVE'}), {}),
            'blind': (dict(served={'1': 'BLOCKED'}), {}), 'no-helper': (dict(preswitch=False), {}), 'no-target': (dict(target=False), {}),
+           'script': ({}, {STAMP: FILES[STAMP].replace('--runtime-dir', '--into')}),     # a call that this engine does not know
            'stamp': ({}, {STAMP: FILES[STAMP].replace('--runtime-dir', '--into')}),      # a call that no other engine knows
-           'call': ({}, {}), 'record': ({}, {})}
-# These have code of their own: a new name in the call of the stamp, with and without a new script, and one in what it records.
-CALL = 'mail_arrival', 'add_argument("--runtime-dir"', 'add_argument("--into", dest="runtime_dir"'
-CODE = {'stamp': CALL, 'call': CALL, 'record': ('arrival', '"seen_at"', '"at"')}
+           'call': ({}, {}), 'writes': ({}, {}), 'reads': ({}, {})}
+# These have code of their own, and each works alone: a new name in the call of the stamp, with and without a new script; a record
+# that ours cannot read, from an engine that can read ours; and the reverse.
+CALL = 'mail_arrival', ('add_argument("--runtime-dir"', 'add_argument("--into", dest="runtime_dir"')
+CODE = {'stamp': CALL, 'call': CALL, 'writes': ('arrival', ('dumps({', 'dumps({"new": 1, '), ('set(data) != {', 'set(data) - {"new"} != {')),
+        'reads': ('arrival', ('%f") + "Z"', '%f")[:-3] + "Z"'), ('{1,6}', '{3}'))}
 BASE, ID, SERVER = Path(), {}, 0
 
 
@@ -57,12 +60,16 @@ def git(*args, cwd=None):
     return real_run(['git', *args], cwd=cwd or BASE / 'clone', check=True, capture_output=True, text=True).stdout.strip()
 
 
-def own_code(package, module, ours, theirs):
-    """Our engine but for one word."""
+def own_code(package, module, *words):
+    """Our engine but for a word or two."""
     shutil.rmtree(package) if package.is_dir() and not package.is_symlink() else package.unlink()
     shutil.copytree(DR.parents[1] / 'campaign_tool', package, ignore=shutil.ignore_patterns('__pycache__'))
     file = package / 'records' / (module + '.py')
-    file.write_text(file.read_text().replace(ours, theirs))
+    text = file.read_text()
+    for ours, theirs in words:
+        assert text.count(ours) == 1, ours
+        text = text.replace(ours, theirs)
+    file.write_text(text)
 
 
 def setUpModule():
@@ -921,6 +928,11 @@ class Release(Case):
         (self.w.e / 'host/host.json').chmod(0o644)
         self.assertEqual(self.run_tool('plan', ID['plain']), 2)
         self.says('HOST_FILE:host.json')
+        self.world()
+        self.host['mail_stamp'] = None                          # no way around the trial of the stamp
+        self.write_host()
+        self.assertEqual(self.run_tool('go', ID['plain']), 2)
+        self.says('HOST_FILE:host.json')
         for operator in (['/bin/echo', 'somebody'], ['/bin/echo', ''], ['/bin/false']):
             self.world()
             self.host['operator'] = operator
@@ -1052,30 +1064,41 @@ class Release(Case):
         self.assertEqual(sync('undo', syncs=4), (4, 'files'))
 
     def test_no_switch_between_engines_of_which_one_would_lose_mail(self):
-        """The real script and real engine code. Each of the three engines works alone. Nothing is written, so there is never a
-        switch between them and ours to recover."""
+        """The real script and real engine code. A refusal writes nothing, so there is never a switch between two such engines to
+        recover."""
         self.w.real, stamp = True, self.w.path(STAMP)
         installed = stamp.read_text()
-        early = installed.replace('--runtime-dir', '--into')
-        for name, script in (('call', installed), ('record', installed), ('stamp', early)):
-            stamp.write_text(script)                            # the last one by hand, too early: the serving engine does not know its call
-            self.assertEqual((self.run_tool('go', ID[name]), self.w.serving()), (2, ID['old']), self.out + self.err)
+        early = installed.replace('--runtime-dir', '--into')    # by hand, too early: the serving engine does not know this call
+
+        def refused(*args, **kw):
+            before = self.w.serving(), self.entries()
+            self.assertEqual((self.run_tool(*args, **kw), (self.w.serving(), self.entries())), (2, before), self.out + self.err)
             self.says('MAIL_STAMP')
-            self.assertEqual((self.entries(), arrival.has_work(self.w.runtime)), ([], False))
+            self.assertFalse(arrival.has_work(self.w.runtime))
+
+        def done(*args, warns, **kw):
+            self.assertEqual((self.run_tool(*args, **kw), 'MAIL_STAMP' in self.err), (0, warns), self.out + self.err)
+        for name in ('call', 'writes', 'reads'):
+            refused('go', ID[name])
+        stamp.write_text(early)
+        refused('go', ID['script'])                             # the serving engine loses mail, and this one would too
+        done('go', ID['stamp'], warns=True)                     # this one records: the way out
+        refused('undo')
         stamp.write_text(installed)
-        self.assertEqual((self.run_tool('go', ID['plain']), self.whole()), (0, 'plain'), self.out + self.err)
+        done('undo', warns=True)
+        done('go', ID['plain'], warns=False)
         serving = self.w.e / ('source-' + ID['plain'])
         serving.chmod(0o700)
-        (serving / 'campaign_tool').unlink()                    # a damaged serving copy loses mail already: it holds up no way out
-        # But the engine we go to has to record. By hand: a call it does not know, a script that names one engine for good, none at all.
+        (serving / 'campaign_tool').unlink()                    # a damaged serving copy loses mail as well
+        # By hand: a call that the other engine does not know, a script that names one engine for good, none at all.
         fixed = installed.replace(str(self.w.e / 'current'), str(self.w.e / ('source-' + ID['old'])))
         for change in (lambda: stamp.write_text(early), lambda: stamp.write_text(fixed), stamp.unlink):
             change()
-            self.assertEqual((self.run_tool('undo', tool=ID['old']), self.w.serving()), (2, ID['plain']), self.out + self.err)
-            self.says('MAIL_STAMP')
+            refused('undo', tool=ID['old'])
         stamp.write_text(installed)
         stamp.chmod(0o700)
-        self.assertEqual((self.run_tool('undo', tool=ID['old']), self.whole()), (0, 'old'), self.out + self.err)
+        done('undo', tool=ID['old'], warns=True)
+        self.assertEqual(self.whole(), 'old')
 
     def test_a_missing_start_mark_before_and_after_is_no_change(self):
         (self.w.runtime / 'last-start').unlink()
@@ -1096,7 +1119,7 @@ class Release(Case):
         values.update({k: v for k, v in self.host['values'].items() if k not in ('PLANTED', 'DOCKER')}, ENGINE_DIR=str(w.e / ('source-' + commit)),
                       HOST_PYTHON=sys.executable, SCHEDULED_TARGET='LIVE', DEFAULT_TARGET='LIVE', console_check_port='8781',
                       console_export_root='/export', BACKUP_DIR='/box/backup')
-        self.host.update(values=values, mail_stamp=None)
+        self.host.update(values=values)
         self.write_host()
         (w.e / 'host/LIVE.json.in').write_text((DR / 'targets/stub.json.in').read_text())
         real_run([sys.executable, '-B', str(DR / 'render.py'), '--values', str(self.values_file(values)), '--out', str(out), '--target',
