@@ -103,6 +103,12 @@ class ReviewLockTest(unittest.TestCase):
         self.assertEqual((os.readlink(self.lock), target.read_text(), self.asides()), (str(target), text, []))
         self.assertEqual(review.lock_state(review.context(self.config)), ("held", "not a regular file"))
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads a mode-000 file")
+    def test_unreadable_lock_refused_and_untouched(self):  # a dead pid: it would be moved aside if it could be read
+        self.plant("%d %s\n" % (dead_pid(), HOST))
+        self.lock.chmod(0)
+        self.assertEqual((self.main(), self.asides()), ((1, "locked: %s\n" % self.lock), []))
+
     def test_new_lock_before_retry_refused_once_moved(self):
         pid, real, opened = dead_pid(), os.open, []
         planted = self.plant("%d %s\n" % (pid, HOST))

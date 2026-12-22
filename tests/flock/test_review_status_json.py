@@ -148,6 +148,8 @@ class ReviewStatusJsonTest(unittest.TestCase):
         state.write_text('{"schema": 1, "slug": "another-agency", "stages": {}}\n')
         why = "state: %s is unreadable or for another agency" % state
         self.assertEqual(self.refused(self.config, 1), ([why], why + "\n"))
+        state.write_text('{"schema": 1')  # cut off
+        self.assertEqual(self.refused(self.config, 1), ([why], why + "\n"))
         for argv, shown in (([], "io: PermissionError\n"), (["--json"], None)):
             out = io.StringIO()
             with contextlib.redirect_stdout(out), patch.object(review, "load_state", side_effect=PermissionError):

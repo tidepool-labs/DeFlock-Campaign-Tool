@@ -79,6 +79,7 @@ class FlockVerifyTest(unittest.TestCase):
         self.assertEqual(self.start("openai")[0], 0)
         cases = [
             (2, {"reread_page": "3"}, "row 2: reread_page"),
+            (2, {"verdict": "maybe"}, "row 2: verdict is invalid"),
             (4, {"new_rating": "medium", "records_sought": "Existing outside-agency access log"}, "row 4: new_rating"),
             (7, {"new_rating": "strong"}, "row 7: new_rating"),
             (3, {"records_sought": "Existing records showing why searches lack a purpose"}, "row 3: records_sought"),
