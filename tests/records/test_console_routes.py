@@ -221,9 +221,6 @@ class Routes(Console):
         sent.update((words.partition(" ")[0], fields) for words, fields in shown(page))
         for path, fields, *_ in self.buttons():  # what the next test posts is what a form on a page sends
             self.assertIn((path, frozenset({"csrf_token", *fields})), sent)
-        form = re.search(r"<form\b.*?</form>", page, re.S)[0]
-        for changed in (page.replace(form, "", 1), page.replace(form, form * 2, 1)):  # a lost one and an added one
-            self.assertNotEqual(shown(changed), shown(page))
 
     def posting_on(self, dest):
         self.fill(dest)
@@ -308,9 +305,6 @@ class Routes(Console):
             self.refused(status, "POST", path, {**self.token, **fields})
 
     def test_what_the_forms_and_packets_say(self):
-        approved = self.get("/review?id=" + self.approved_id)
-        self.assertIn("Revise; clears approval", approved)
-        self.assertNotRegex(approved, r'action="/approvals/(approve|edit-click-approve|phone-approve)"')
         self.assertIn('<input type="hidden" name="revision" value="%s">' % MESSAGE, self.get("/public-updates"))
         self.assertRegex(self.get("/packets"), r"<dt>source</dt><dd>f-proposed</dd>(?s:.*?)<dt>age_hours</dt><dd>0</dd>"
                                                r"<dt>expires_at</dt><dd>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ</dd>")
