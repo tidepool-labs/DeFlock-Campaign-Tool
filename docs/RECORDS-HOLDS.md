@@ -162,6 +162,11 @@ workbook policy qualified it. Use it only once the operator stage plan's extract
 `--workbook-policy` (docs/NATIVE-WORKBOOK-COMPOSITION.md): the next run parses the workbook again under
 the policy, and a workbook the policy still refuses is held again with count + 1.
 
+`--code decoder_unavailable_or_failed` resolves the same way the alert of a `CORRUPT_DOCUMENT` the native reader
+failed on, and only when that is the alert's one issue code. Use it only after an engine change to the reader is
+installed (for example reading large audit workbooks). A file the reader still fails on is held again with
+count + 1; `invalid_or_bounded_parser_output` and `extraction_error` stay held.
+
 Refusals (stderr, exit status; nothing is changed):
 
 | code | exit | when |
