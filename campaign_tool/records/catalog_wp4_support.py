@@ -3,7 +3,6 @@
 Only the fixed WP4 validator registered at trusted startup supplies filesystem
 roots. Cards select a canonical unit ID, never code, callbacks or root paths.
 """
-from pathlib import Path
 
 from .ledger import store
 from .catalog_stage import CatalogStageError, require, _sha, _decode, _locator, MAX_UNIT_BYTES

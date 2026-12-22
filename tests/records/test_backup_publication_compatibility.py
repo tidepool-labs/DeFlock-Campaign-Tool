@@ -6,7 +6,6 @@ import sqlite3
 import unittest
 
 from campaign_tool.records import publish
-from campaign_tool.records.ledger import store
 from campaign_tool.records.ledger.migrations import original_resolution_v001
 from campaign_tool.records.recovery import backup as v1, backup_v2 as v2
 from tests import test_records_backup_v2 as synthetic

@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import stat
-import sys
 
 from . import run as manual
 from . import context_runtime, extraction_routes

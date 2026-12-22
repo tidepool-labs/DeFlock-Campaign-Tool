@@ -1,7 +1,6 @@
 """Synthetic backup-to-relocated-runtime boundary; no live data or targets."""
 from contextlib import closing
 from dataclasses import replace
-from pathlib import Path
 import shutil
 import sqlite3
 import unittest

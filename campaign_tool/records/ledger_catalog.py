@@ -215,7 +215,6 @@ def project(con, counts, *, overlays=None, since=None, run_id=None, link_validat
     _require(tally == counts.get("stages") and len(states) == counts.get("stage_slots_observed")
              and len(states) == counts.get("stage_slots_expected"), "stage_count_mismatch")
     agency_map = {row["id"]: row for row in agencies}
-    request_map = {row["id"]: row for row in requests}
     _require(all(row["agency_id"] in agency_map for row in requests), "dangling_request_agency")
     by_join, by_occurrence, by_prior = ({sha: [] for sha in hashes} for _ in range(3))
     registry_links = []

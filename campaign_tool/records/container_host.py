@@ -12,7 +12,6 @@ import re
 import selectors
 import stat
 import subprocess
-import sys
 import time
 
 from .intake.document_drop import (JOB, MAX_BOARD, MAX_REPLY, PrivateDir, Rejected, _absolute, _fingerprint, decoded, digest,
