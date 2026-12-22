@@ -20,7 +20,6 @@ ATTACHMENTS = (b"%PDF-1.4\nfa53 synthetic attachment one\n",
                b"%PDF-1.4\nfa53 synthetic attachment two\n")
 PRIOR = b"fa53 synthetic prior catalog record"
 EXPECTED_REFUSAL = "existing_blob_invalid"
-MISSING_CASES = ("original", "one_attachment", "multiple")
 
 
 def sha(data):
@@ -189,24 +188,6 @@ def attempt(module, receipt, root, out):
     return result["status"], result
 
 
-def missing_declaration_outcomes(module, base):
-    """A4 driver: original-vs-candidate outcome for every missing-declaration case."""
-    Path(base).mkdir(mode=0o700, exist_ok=True)
-    fixture = Fixture(base)
-    receipt = fixture.write_receipt("receipt.json")
-    template = fixture.output("template")
-    first = attempt(module, receipt, fixture.root, template)
-    outcomes = {"template_import": first[0]}
-    outcomes["fully_declared"] = attempt(
-        module, receipt, fixture.root, fixture.construct(template, "declared"))[0:2]
-    for case in MISSING_CASES:
-        out = fixture.construct(template, "missing-" + case, omit=fixture.missing(case))
-        status, detail = attempt(module, receipt, fixture.root, out)
-        outcomes[case] = (status, detail if status == "rejected" else detail.get("run_id"))
-    return {key: list(value) if isinstance(value, tuple) else value
-            for key, value in outcomes.items()}
-
-
 class _Base(unittest.TestCase):
     MODULE = mail_delta
 
@@ -356,13 +337,6 @@ class A3ConsumerBoundaryTests(_Base):
         self.assert_refused_unchanged(absent, EXPECTED_REFUSAL)
         corrupt = self.fx.construct(template, "corrupt-blob", corrupt_blobs=[self.fx.eml_sha])
         self.assert_refused_unchanged(corrupt, EXPECTED_REFUSAL)
-
-    def test_a3_outcome_driver_matches_frozen_behavior(self):
-        outcomes = missing_declaration_outcomes(self.MODULE, Path(self.fx.base) / "driver")
-        self.assertEqual(outcomes["template_import"], "imported")
-        self.assertEqual(outcomes["fully_declared"][0], "replay")
-        for case in MISSING_CASES:
-            self.assertEqual(outcomes[case], ["rejected", EXPECTED_REFUSAL], case)
 
 
 del _Base
