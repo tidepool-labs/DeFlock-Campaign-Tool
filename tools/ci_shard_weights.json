@@ -389,6 +389,7 @@
   "tests.records.test_e2e_proof_unread": 56,
   "tests.records.test_eml_export_faults": 1,
   "tests.records.test_eml_export_verify_existing_original": 1,
+  "tests.records.test_engine_parity": 9,
   "tests.records.test_events_import": 1,
   "tests.records.test_events_import_csv_syntax": 1,
   "tests.records.test_export_bridge": 2,
