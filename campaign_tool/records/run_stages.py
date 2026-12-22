@@ -1090,33 +1090,7 @@ def next_steps_campaign_root(args):
 def stage_outputs(args):
     # Per-run outcome files share run-outputs/<run>/: agency fact sheets,
     # policy comparison and request register each own (and verify) only their
-    # own file pair there. F-043 in-process digest seam: F-046 owns
-    # plan/CLI/handoff composition. Validate all enabled digest inputs/roots
-    # BEFORE snapshot reads or any output write.
-    prepared_digest = None
-    digest_context = getattr(args, "digest_context", None)
-    if digest_context is not None:
-        from .understanding import digest as usage_digest
-        try:
-            usage_digest.need(type(digest_context) is dict, "digest_context_shape")
-            if usage_digest.enabled(digest_context.get("plan")):
-                usage_digest.need(digest_context.get("run_id") == args.run_id,
-                                  "digest_run_mismatch")
-                usage_digest.need(str(digest_context.get("admitted_root")) == str(args.project),
-                                  "digest_project_root_mismatch")
-                output = usage_digest.validate_roots(digest_context.get("admitted_root"),
-                                                    digest_context.get("output_root"))
-                usage_digest.need(output.name not in {"run-outputs", "processing-v1",
-                                                      "portal-queue-v1", "mail"},
-                                  "digest_reserved_project_entry")
-                # Existing snapshot IO also stays inside the synthetic project.
-                for relative in ("processing-v1/ledger.sqlite", "portal-queue-v1/portal.sqlite",
-                                 "run-outputs", f"run-outputs/{args.run_id}.json",
-                                 f"run-outputs/.{args.run_id}.json.tmp"):
-                    usage_digest._root(str(Path(args.project) / relative))
-            prepared_digest = usage_digest.prepare_digest(**digest_context)
-        except (usage_digest.DigestRefused, TypeError, ValueError):
-            return result("fail", {"failed": 1}, "OUTPUTS_DIGEST_REFUSED"), 1
+    # own file pair there.
     mail, processing, portal = paths(args.project)
     try:
         with ledger_ro(processing) as db:
@@ -1185,7 +1159,7 @@ def stage_outputs(args):
         raise
     except Exception:  # noqa: BLE001 - content-free additive warning; never expose private exception text
         warnings.append("OUTPUTS_MODEL_ADVICE_UNAVAILABLE")
-    # The additive register must never suppress the counts snapshot or the digest.
+    # The additive register must never suppress the counts snapshot.
     try:
         from .outcomes.register import write_for_run
         write_for_run(args.project, args.run_id)
@@ -1234,7 +1208,7 @@ def stage_outputs(args):
         raise
     except Exception:  # noqa: BLE001 - isolate next-step errors; never expose private exception text
         warnings.append("OUTPUTS_NEXT_STEPS_UNAVAILABLE")
-    # Additive per-record text state (DOC-2): its own code; never suppresses the snapshot, register or digest.
+    # Additive per-record text state (DOC-2): its own code; never suppresses the snapshot or register.
     try:
         from .outcomes.textstate import write_run_textstate
         write_run_textstate(args.project, args.run_id)
@@ -1273,23 +1247,12 @@ def stage_outputs(args):
         raise
     except Exception:  # noqa: BLE001 - isolate manifest errors; never expose private exception text
         warnings.append("OUTPUTS_ANALYSIS_READY_UNAVAILABLE")
-    produced = 1
     # Every failed sub-step is one operator-action item (codes only); error_code stays the first warning.
     items = needs(*((code, "action", 1) for code in dict.fromkeys(warnings)))
-    if prepared_digest is not None:
-        try:
-            digest_outcome = usage_digest.commit_digest(prepared_digest)
-        except (OSError, usage_digest.DigestRefused):
-            return result("fail", {"input": 1, "output": 1, "failed": 1},
-                          "OUTPUTS_DIGEST_WRITE_FAILED", needs_g=items, draft_queue_counts=draft_counts), 1
-        produced = 3
-        if digest_outcome["status"] == "unresolved":
-            items = items + needs(("OUTPUTS_DIGEST_UNRESOLVED", "action", 1))
-            warnings = ["OUTPUTS_DIGEST_UNRESOLVED"]  # Overrides only the primary code, not the item list.
     if warnings:
-        return result("warn", {"input": 1, "output": produced, "skipped": held_for_answer}, warnings[0], needs_g=items,
+        return result("warn", {"input": 1, "output": 1, "skipped": held_for_answer}, warnings[0], needs_g=items,
                       draft_queue_counts=draft_counts), 0
-    return result("ok", {"input": 1, "output": produced, "skipped": held_for_answer},
+    return result("ok", {"input": 1, "output": 1, "skipped": held_for_answer},
                   draft_queue_counts=draft_counts), 0
 
 
