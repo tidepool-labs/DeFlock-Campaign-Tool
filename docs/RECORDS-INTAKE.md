@@ -93,7 +93,9 @@ not be run against the live corpus merely to test installation. Use a private
 copy and keep receipts. Scope quarantine moves derived copies, not originals.
 Agency mail that the ledger has already saved cannot be taken out yet: naming its
 message or an attachment refuses with exit 2 (`path_held_by_ledger`, with the
-argument position, never the path) and changes nothing.
+argument position, never the path) and changes nothing. Mail rows of the old
+import name no receipt: their paths are not compared, and a note on stderr
+counts them.
 
 ## Tests and baseline truth
 
