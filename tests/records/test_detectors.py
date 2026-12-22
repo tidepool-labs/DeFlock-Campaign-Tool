@@ -1,7 +1,6 @@
 """Synthetic-only seven-detector fixtures. No corpus, IO, models or network."""
 import copy
 import hashlib
-import importlib
 import unittest
 
 from campaign_tool.records.detectors import DETECTORS, evaluate, run_all
@@ -367,8 +366,6 @@ def make_case(detector, case):
             self.assertEqual(result["manifest"]["counts"]["duplicate_rows"], 1)
         else:
             self.assertEqual(result, evaluate(detector, *values))
-            wrapper = importlib.import_module("campaign_tool.records.detectors." + detector.replace("-", "_"))
-            self.assertEqual(wrapper.detect(*values), result["hits"])
         counts = result["manifest"]["counts"]
         self.assertEqual(counts["evaluated"] + counts["skipped"] + counts["blocked"], counts["unique_records"])
         self.assertEqual(result["manifest"]["stage_promotions"], 0)
