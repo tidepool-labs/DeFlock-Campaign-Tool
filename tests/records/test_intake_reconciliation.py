@@ -53,6 +53,7 @@ class ReconciliationTests(unittest.TestCase):
         self.assertTrue(options.get("env") == {"TMPDIR": str(dest)})
         self.assertEqual(options["stdin"], subprocess.DEVNULL)
         self.assertTrue(options["close_fds"])
+        self.assertEqual((dest / "stderr.log").stat().st_mode & 0o777, 0o600)
         snapshot = json.loads(command[command.index("--worker-config") + 1])
         self.assertEqual(snapshot, {"excluded_path_fragments": ["skip-me"]})
         self.assertEqual(json.loads((dest / "digest.json").read_text())["stage"], "complete")
