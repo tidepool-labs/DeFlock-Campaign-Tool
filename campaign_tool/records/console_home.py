@@ -93,7 +93,8 @@ def load(project, run_id, run_report_path=None, now=None, *, send_config=None, m
             today = model["now"].date()
             entries = console_calendar.entries(calendar, today, horizon_days=7)
             no_clock = console_calendar.no_clock_count(calendar, today, horizon_days=7)
-            model["calendar"] = {"state": "ok", "no_clock": no_clock, "rows": sorted(
+            missing = console_calendar._missing(calendar, console_calendar.build(calendar, today, horizon_days=7)[1])
+            model["calendar"] = {"state": "ok", "no_clock": no_clock, "missing": missing, "rows": sorted(
                 (e for e in entries if e["kind"] != "overdue" and today <= e["date"] <= today + timedelta(days=7)),
                 key=lambda e: (e["date"], e["kind"]))}
     except Exception:
@@ -742,6 +743,7 @@ def render_home(model, token):
     known = calendar["state"] == "ok" and "timeline" not in missing  # the calendar is built from the timeline
     week_count = str(len(week)) if known else "unknown"
     no_clock = calendar.get("no_clock", 0) if known else 0
+    left_out = "We do not know the %s here" % ", ".join(calendar["missing"]) if known and calendar.get("missing") else ""
     waiting = model["waiting"]
     overdue = (sum(bool(r["overdue"]) for r in waiting["rows"])
                if waiting["state"] == "ok" and "received" not in missing else None)
@@ -762,8 +764,8 @@ def render_home(model, token):
         out.append('<p role="status" class="approval-wait">%s</p>' % esc(approval_words(model)))
     out += ['<p role="status">%s</p>' % esc(_status_line(decision_count, week_count, overdue,
                                                          len(waiting["rows"]) if overdue is not None else 0))
-           + ('<p role="status" class="diag">%s, so the 7-day count may be low.</p>' % esc(
-               console_calendar.no_due_words(no_clock)) if no_clock else "")]
+           + "".join('<p role="status" class="diag">%s, so the 7-day count may be low.</p>' % esc(why)
+                     for why in (left_out, no_clock and console_calendar.no_due_words(no_clock)) if why)]
     approved_boxes = [render_in_drafts(model, agency_names),
                       # AGE-3184 live 12-18: letters G approved here and no records update has used yet were on no page.
                       console_page_approve.saved_note(queue.get("rows", []), queue.get("held_mail"),
@@ -885,7 +887,7 @@ def render_home(model, token):
         out.append('<p role="status">Next 7 days: not known, because the list of requests could not be loaded.</p>')
     elif not week:
         # AGE-3184: the requests we cannot date are said once, at the top of Home; this line says only what it shows.
-        out.append('<p>Nothing due in the next 7 days.</p>' if not no_clock else
+        out.append('<p>Nothing due in the next 7 days.</p>' if not (no_clock or left_out) else
                    '<p>Nothing dated in the next 7 days.</p>')
     else:
         out.append('<ul>')
@@ -893,6 +895,8 @@ def render_home(model, token):
             out.append('<li><a href="/calendar?month=%s">%s</a></li>' % (
                 entry["date"].strftime("%Y-%m"), esc(_week_line(entry, numbers))))
         out.append('</ul>')
+    if left_out:
+        out.append('<p>%s, so this list may be short.</p>' % esc(left_out))
     out.append('</section>')
     out.append(waiting_html)
     out.append(render_progress(model, today))

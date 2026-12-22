@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, console_export, console_pages, denial_log
+from campaign_tool.records import approval_queue as aq, console_export, console_home, console_pages, console_snapshot, denial_log
 from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter
 from campaign_tool.records.ledger import store
 from campaign_tool.records.outcomes import received_items
@@ -338,6 +338,25 @@ class TrueStatuses(CopyReads):
         put(path, register)
         self.make_export(RUN2)
         self.assertIn("A reply arrived. Record it first.", visible_text(self.get("/")))
+
+    def test_home_does_not_call_a_week_without_the_reminders_complete(self):
+        """The project knows of a reminder due in the week, the copy cannot. Home says so at the count and at the list."""
+        self.make_export()
+        now = datetime(2026, 11, 5, 12, tzinfo=timezone.utc)
+        copy = console_snapshot.SnapshotSource(console_snapshot.Pinner(str(self.root)).pin())
+        project, copied = (console_home.load(root, RUN, str(self.report), now, source=source)
+                           for root, source in ((self.live, None), (copy.pin.path, copy)))
+        due = [[e["kind"] for e in m["calendar"]["rows"]].count("followup_draft_due") for m in (project, copied)]
+        self.assertGreater(due[0], 0)
+        self.assertEqual(due[1], 0)
+        words = "We do not know the reminder plans here, so "
+        self.assertNotIn(words, visible_text(console_home.render_home(project, "")))
+        for rows in (copied["calendar"]["rows"], []):
+            copied["calendar"]["rows"] = rows
+            page = visible_text(console_home.render_home(copied, ""))
+            self.assertIn(words + "the 7-day count may be low.", page)
+            self.assertIn(words + "this list may be short.", page)
+            self.assertNotIn("Nothing due in the next 7 days.", page)
 
     def test_settings_does_not_say_whether_the_emergency_stop_is_in_use(self):
         self.make_export()  # the project has both stop files; the copy never holds one
