@@ -1,6 +1,5 @@
 """Synthetic recovery acceptance; no network, host services or publication."""
 import hashlib
-import os
 from pathlib import Path
 import socket
 import sqlite3
