@@ -42,6 +42,8 @@ def _body(name, data):
         key = body.pop("key")
         good = (body["schema"] == SCHEMA and isinstance(key, str) and name == "%s-%s.json" % (body["slug"], key[:12])
                 and key == hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest() and isinstance(body["agency_id"], str))
+        opened = body.get("redaction_open", [])
+        good = good and isinstance(opened, list) and all(isinstance(s, str) and pp.SHA.fullmatch(s) for s in opened)
         for entry in body["packets"]:
             docs, prov, cites = entry["packet"]["documents"], entry["provenance"]["documents"], entry["packet"].get("citations") or []
             good = good and isinstance(entry["packet"]["source"], str) and isinstance(cites, list) and isinstance(docs, list) and isinstance(prov, list) and len(docs) == len(prov) and all(
@@ -170,10 +172,19 @@ def main(argv=None):
         for name, data in _members(args):
             body = _body(name, data) if data is not None else None
             invalid += body is None
+            withdrawn = set()
+            if body is not None:
+                try:
+                    withdrawn = pp.withdraw_redacting(args.project, set(body.get("redaction_open", [])))
+                except pp.PacketError as exc:
+                    if exc.code != "journal_busy":
+                        raise
+                    print("journal_busy")
+                    return 75
             for entry in (body or {}).get("packets", ()):
                 packet, source = entry["packet"], entry["packet"]["source"]
                 try:
-                    result = "ALREADY" if (body["key"], source) in done else _check(args.project, packet, entry["provenance"], body["agency_id"], cache)
+                    result = "ALREADY" if (body["key"], source) in done and source not in withdrawn else _check(args.project, packet, entry["provenance"], body["agency_id"], cache)
                 except LedgerBusy:
                     print("ledger_busy")
                     return 75

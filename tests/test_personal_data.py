@@ -1185,7 +1185,7 @@ MODULE_FUNCTIONS = {
     'records.analysis_export': ('_run_files', '_tar', '_write', 'main',),  # read-only export: stdout tar or new 0600 folders under an owner-chosen --out outside the project; sends nothing
     'records.draft_promote': ('_receipt',),  # private 0600 append-only promotion receipt; private lock via approval_queue safe primitives; proposes only, never sends or publishes
     'records.agency_draft_export': ('export',),  # new 0600 review-copy JSON files under an owner-chosen --out outside the project; dry-run import only, never applies or sends
-    'records.analysis_packets': ('main',),  # appends one 0600 receipt line per packet and calls only public_packets.propose (a pending packet needs G's signed approval); sends nothing
+    'records.analysis_packets': ('main',),  # appends one 0600 receipt line per packet and calls public_packets.propose (a pending packet needs G's signed approval) and withdraw_redacting (cancels only); sends nothing
     'records.finding_review': ('_locked_append', 'main',),  # one append-only hash-chained 0600 line per signed approve or reject in .analysis/finding-reviews.jsonl under the operator analysis root; sends and publishes nothing
     'records.outcomes.timeline': ('write_run_timeline',),
     'records.outcomes.response_items': ('write_run_response_items',),

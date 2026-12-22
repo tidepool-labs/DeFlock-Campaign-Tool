@@ -475,6 +475,7 @@ def _entry(root, tool, slug, path, doc, key):
 
 
 PACKET_SCHEMA, DAYTIME = "records-analysis-packet-v2", re.compile(r"\d{4}-\d{2}-\d{2}T\S*Z")
+STAGED = ("PACKET_STAGED", "PACKET_WITHDRAW_STAGED")  # the outcomes that write an outbox file
 
 
 def _tool(name):
@@ -570,17 +571,27 @@ def _flag_hold(ids, facts, flags):
     return None
 
 
-def _redaction_hold(ids, facts, store, slug):
-    """-> EVIDENCE_REDACTION_OPEN when a cited record has a redaction record that is not finished (unsigned, unreadable, mismatched).
+def _redaction_open(facts, store, slug):
+    """-> the cited records (sha256, sorted) that have a redaction record which is not finished (unsigned, unreadable, mismatched).
 
-    The same eligibility rule as tools/flock_publish.py; a record with no redaction record is not held (AGE-893).
+    The same eligibility rule as tools/flock_publish.py; a record with no redaction record is not listed (AGE-893).
     """
-    redaction = _tool("flock_redaction_record")
-    for sha in sorted({facts[i]["source_sha256"] for i in ids}):
-        places = [facts[i].get("source_path") or "" for i in ids if facts[i]["source_sha256"] == sha]
+    redaction, found = _tool("flock_redaction_record"), []
+    for sha in sorted({r.get("source_sha256") or "" for r in facts.values()}):
+        if not pp.SHA.fullmatch(sha):
+            continue
+        places = [r.get("source_path") or "" for r in facts.values() if r.get("source_sha256") == sha]
         if redaction.eligibility(store, slug, sha, redaction.original_hash(store, places))[0] == "ineligible":
-            return "EVIDENCE_REDACTION_OPEN"
-    return None
+            found.append(sha)
+    return found
+
+
+def _supersede(folder, slug, name):
+    """Set aside this agency's not-yet-imported outbox files: only the newest state is imported."""
+    for old in sorted(folder.glob("*.json")):
+        if old.name != name and re.fullmatch(re.escape(slug) + r"-[0-9a-f]{12}\.json", old.name):
+            (folder / "superseded").mkdir(mode=0o700, exist_ok=True)
+            os.replace(old, folder / "superseded" / old.name)
 
 
 def _current_flags(root, slug, agency, shas):
@@ -616,7 +627,7 @@ def _current_flags(root, slug, agency, shas):
 
 
 def _packet_one(row, found, facts, sources, ref, package, agency, slug, draft, gate=None, ambiguous=False, flags=None,
-                places=None, store=None):
+                places=None, redacting=()):
     """-> (packet entry, None) or (None, (code, ids[, private reason])); every join is frozen in the spec and nothing is invented.
 
     `gate(finding_id, found, ambiguous)` is the human finding review (DF2007-05); without one every finding is held FINDING_UNREVIEWED.
@@ -657,7 +668,7 @@ def _packet_one(row, found, facts, sources, ref, package, agency, slug, draft, g
     except pp.PacketError as exc:
         return None, ("EVIDENCE_REFUSED " + exc.code, ids)
     code = (_page_hold(ids, facts, sources, places) or _flag_hold(ids, facts, flags)  # after every existing check (DF2007-04); then the finding review
-            or (store and _redaction_hold(ids, facts, store, slug)))
+            or ("EVIDENCE_REDACTION_OPEN" if any(facts[i]["source_sha256"] in redacting for i in ids) else None))
     if code:
         return None, (code, ids)
     held = gate(row["finding_id"], found, ambiguous) if gate else ("FINDING_UNREVIEWED", None)  # last: a human decision on the exact finding
@@ -698,6 +709,7 @@ def _evaluate(root, slug, config, gate=None):
     cited = {facts[i]["source_sha256"] for row in ok for i in (findings.get(row["finding_id"]) or {}).get("fact_ids", "").split(";")
              if i in facts}
     places = _row_places(out / "inputs", sources, cited & set(sources))
+    redacting = _redaction_open(facts, store, slug)
     results = []
     for row in ok:
         found, entry, hold = findings.get(row["finding_id"]), None, None
@@ -707,14 +719,14 @@ def _evaluate(root, slug, config, gate=None):
             hold = _hold(row, "EVIDENCE_" + codes[0] if codes else law_code, found["fact_ids"].split(";"))
         else:
             entry, bad = _packet_one(row, found, facts, sources, ref, package, agency, slug, draft, gate, row["finding_id"] in dups, flags,
-                                     places, store)
+                                     places, redacting)
             hold = _hold(row, *bad) if bad else None
         results.append((row, found, entry, hold))
     paths = [run / "PUBLIC-OK.csv", run / "FINDINGS.csv", folder / "FACTS.csv", folder / "FACT-REVIEWS.csv", out / "inputs" / "SOURCES.csv"]
     inputs = dict(zip(("public_ok", "findings", "facts", "fact_reviews", "sources"), map(_file_sha, paths)))
     inputs["law_package"] = _file_sha(law.package_path(ref["id"])) if ref else "missing"
     return {"agency": agency, "run": run, "ok": ok, "results": results, "dups": dups, "facts": facts, "inputs": inputs, "places": places,
-            "packets": [e for _, _, e, _ in results if e], "held": [h for _, _, _, h in results if h]}
+            "packets": [e for _, _, e, _ in results if e], "held": [h for _, _, _, h in results if h], "redacting": redacting}
 
 
 def _packets(root, slug, config):
@@ -723,15 +735,20 @@ def _packets(root, slug, config):
     ev = _evaluate(root, slug, config, lambda fid, found, dup: reviews.gate(slug, found, dup))
     ok, packets, held = ev["ok"], ev["packets"], ev["held"]
     body = {"schema": PACKET_SCHEMA, "agency_id": ev["agency"], "slug": slug, "inputs": ev["inputs"], "packets": packets, "held": held}
+    if ev["redacting"]:  # the import cancels open packets that cite these records; the container cannot read the fact store
+        body["redaction_open"] = ev["redacting"]
     key = ae._sha(json.dumps(body, sort_keys=True).encode())
     counts = {}
     for h in held:
         counts[h["code"]] = counts.get(h["code"], 0) + 1
     summary = "n=%d held=%d%s" % (len(packets), len(held), "".join(" %s=%d" % kv for kv in sorted(counts.items())))
     name = "%s-%s.json" % (slug, key[:12])
-    last = next((e.get("key") for e in reversed(_ledger(root)) if e.get("kind") == "packet" and e.get("agency") == slug and e.get("outcome") == "PACKET_STAGED"), None)
-    outcome = "PACKET_NOTHING_OK" if not ok else "PACKET_ALL_HELD" if not packets else "PACKET_UNCHANGED" if key == last else "PACKET_STAGED"
-    if outcome == "PACKET_STAGED":
+    last = next((e.get("key") for e in reversed(_ledger(root)) if e.get("kind") == "packet" and e.get("agency") == slug and e.get("outcome") in STAGED), None)
+    if packets or ev["redacting"]:
+        outcome = "PACKET_UNCHANGED" if key == last else STAGED[0] if packets else STAGED[1]
+    else:
+        outcome = "PACKET_NOTHING_OK" if not ok else "PACKET_ALL_HELD"
+    if outcome in STAGED:
         return outcome, key, name, summary, (review, root / ".analysis" / "packet-outbox" / name, (json.dumps(dict(body, key=key), indent=1, sort_keys=True) + "\n").encode())
     return outcome, key, name, summary, None
 
@@ -807,9 +824,10 @@ def tick_main(argv=None):
             packet, pkey, name, summary, write = _packets(root, slug, json.loads(path.read_text()))
             if write and not args.dry_run:
                 write[0].put(write[1], write[2])
+                _supersede(write[1].parent, slug, name)
             if not args.dry_run:
                 _log(root, kind="packet", agency=slug, outcome=packet, key=pkey, summary=summary)
-            print("%s %s%s %s" % (slug, packet, " " + name if packet == "PACKET_STAGED" else "", summary))
+            print("%s %s%s %s" % (slug, packet, " " + name if packet in STAGED else "", summary))
     if review and not args.dry_run:
         body = {"schema": "records-needs-model-v1", "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "entries": sorted(entries, key=lambda e: e["agency"])}
