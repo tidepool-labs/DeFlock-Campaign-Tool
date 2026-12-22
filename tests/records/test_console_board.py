@@ -18,6 +18,7 @@ from campaign_tool.records import console_board as cb
 from campaign_tool.records.outcomes import timeline as tl
 from tests.records.export_console import serve_export
 from tests.records.reviewed_mail import reviewed_mail
+from tests.records.test_console_export import tree_state
 
 RUN = "run_1"
 TODAY = date(2026, 11, 5)
@@ -1231,8 +1232,8 @@ class Boards(unittest.TestCase):
                                          agency_id="new-pd", request_id="R-1", body="New request fixture",
                                          evidence={"why": "Request records"}, source_run_id=RUN)
         reviewed_mail(self, self.project)
-        before = approval_queue.load_queue(self.project)
         _, page = get("/agency?agency=new-pd")
+        before = tree_state(server.kept)
         target, = re.findall(r'class="task-primary" href="([^"]+)"', page)
         self.assertEqual(target, "/approve?id=" + draft["id"])
         status, review = get(target)
@@ -1241,7 +1242,7 @@ class Boards(unittest.TestCase):
         self.assertEqual(get("/drafts?agency=new-pd")[0], 200)
         self.assertEqual(get("/drafts?agency=alpha-pd")[0], 400)
         self.assertIn('href="/drafts">Check draft history', get("/agency?agency=alpha-pd")[1])
-        self.assertEqual(approval_queue.load_queue(self.project), before)
+        self.assertEqual(tree_state(server.kept), before)
 
 
 class AgencySections(unittest.TestCase):

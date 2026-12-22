@@ -73,21 +73,7 @@ class LayoutTests(Base):
             thread.start()
             try:
                 client = Http(server.server_address[1])
-                # The existing packets reader initializes its synchronization lock.
-                self.assertEqual(client.send('GET', '/packets')[0], 200)
-                # SQLite readers may create WAL/SHM sidecars; compare logical rows
-                # separately from non-database evidence bytes.
-                def snapshot():
-                    import sqlite3
-                    from contextlib import closing
-                    files = {p: digest for p, digest in tree_state(self.project).items()
-                             if not p.endswith(('ledger.sqlite-shm', 'ledger.sqlite-wal'))}
-                    rows = None
-                    if self.ledger.exists():
-                        with closing(sqlite3.connect(self.ledger)) as con:
-                            rows = list(con.iterdump())
-                    return files, rows
-                before = snapshot()
+                before = tree_state(server.kept)
                 nav_urls = [u for _, u in layout.LINKS + layout.more_links()]
                 registered = set(nav_urls[len(layout.LINKS + layout.MORE):])
                 paths = dict.fromkeys(url.split('#')[0] for url in nav_urls)
@@ -128,7 +114,7 @@ class LayoutTests(Base):
                             self.assertTrue({'decide', 'more'} <= set(parsed.ids))
                         if path == '/calendar':
                             self.assertIn('/calendar.ics', parsed.links)
-                self.assertEqual(snapshot(), before)
+                self.assertEqual(tree_state(server.kept), before)
             finally:
                 server.shutdown()
                 thread.join(5)

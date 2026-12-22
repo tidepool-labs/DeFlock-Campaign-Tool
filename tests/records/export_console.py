@@ -6,7 +6,7 @@ from pathlib import Path
 
 from campaign_tool.records import admin_panel, console_export, console_snapshot
 
-# An export copies the ledger, and SQLite waits for the disk: in memory it takes a tenth of the time.
+# An export copies the ledger, and SQLite waits for the disk: in memory it takes about half to two thirds of the time.
 MEMORY = "/dev/shm" if os.access("/dev/shm", os.W_OK) else None
 
 
@@ -45,12 +45,12 @@ def serve_export(project, run_id, **options):
     base = tempfile.TemporaryDirectory(prefix="export-console-", dir=MEMORY)
     root, journal = (tempfile.mkdtemp(dir=Path(base.name).resolve()) for _ in range(2))
     try:
-        pinner = _Fresh(project, run_id, root)
         server = admin_panel.build_server(export_root=root, run_id="auto", **{"decisions_dir": journal, **options})
+        server.pinner = _Fresh(project, run_id, root)
     except BaseException:
         base.cleanup()
         raise
-    server.pinner, close = pinner, server.server_close
+    server.kept, close = Path(base.name), server.server_close  # kept: the exports and the journal
     server.server_close = lambda: (close(), base.cleanup())
     return server
 

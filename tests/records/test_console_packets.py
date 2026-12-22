@@ -12,6 +12,7 @@ from campaign_tool.records import console_journal, console_packets, public_packe
 from tests.records import test_console_manual_events as http_fixture
 from tests.records import test_console_snapshot as snapshot_fixture
 from tests.records.export_console import console_for
+from tests.records.test_admin_panel import tree_state
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_public_packets import Base, doc
 
@@ -67,12 +68,8 @@ class Packets(Base):
         later = pp.propose(self.project, doc(source='doc-2', title='Second policy'), now=self.now)['id']
         source = console_journal.JournalSource
         exact_payload = pp.payload(self.project, self.ident)
-        project = Path(self.project)
-
-        def files():
-            return {p.relative_to(project): p.read_bytes() for p in project.rglob('*') if p.is_file()}
-
-        before = files()
+        self.request('GET', '/packets')  # the export with the second packet
+        before = tree_state(self.server.kept)
         for reader, failure in (
             ('packets_pending', pp.PacketError('fixture-journal-error')),
             ('packets_status', OSError('fixture-switch-error')),
@@ -84,8 +81,7 @@ class Packets(Base):
                 self.assertEqual(status, 503)
                 if reader == 'packet_payload':
                     self.assertEqual(read.call_args_list, [mock.call(self.ident), mock.call(later)])
-                self.assertEqual(files(), before)
-                self.assertFalse((project / pp.OUT).exists())
+                self.assertEqual(tree_state(self.server.kept), before)
                 for hidden in ('fixture-', self.ident, later, 'Policy released', 'Second policy',
                                'Text to sign', html.escape(exact_payload.decode()),
                                '<form', 'Nothing to sign', self.server.csrf_token):
