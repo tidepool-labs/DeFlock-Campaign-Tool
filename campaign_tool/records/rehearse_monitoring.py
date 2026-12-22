@@ -30,9 +30,10 @@ def _render_units(sandbox):
         "ENGINE_DIR": "engine", "DOCKER": "bin/docker", "TIMEOUT": "bin/timeout", "FLOCK": "bin/flock",
         "RUNTIME_DIR": "runtime", "HOST_PYTHON": "bin/python", "NOTIFY_PY": "inert/notify.py",
         "NOTIFY_ENV_FILE": "inert/notify.env", "RUN_RECORDS_SH": "units/run-records.sh",
-        "RECORDS_DROP_DIR": "drop", "RECORDS_ROOT": "records", "STUB_FIXTURE": "inert/stub.json",
+        "RECORDS_DROP_DIR": "drop", "RECORDS_ROOT": "records/processing-v1", "STUB_FIXTURE": "inert/stub.json",
         "CONTAINER_ENGINE_DIR": "engine", "CONTAINER_PYTHON": "bin/python", "CONTAINER_PROJECT_DIR": "project",
-        "BACKUP_DIR": "backups",
+        "BACKUP_DIR": "backups", "BACKUP_HOST_DIR": "backups", "ANALYSIS_ROOT": "analysis", "DECISIONS_DIR": "decisions",
+        "CONSOLE_EXPORT_DIR": "export",
     }
     values = {key: str(sandbox / path) for key, path in values.items()}
     values.update(RELEASE_COMMIT="a" * 40, EXPECTED_IMAGE="sha256:" + "b" * 64,
