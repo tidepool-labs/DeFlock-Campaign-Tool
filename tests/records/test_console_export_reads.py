@@ -357,6 +357,7 @@ class TrueStatuses(CopyReads):
             self.assertIn(words + "the 7-day count may be low.", page)
             self.assertEqual(page.count(words), 1)
             self.assertNotIn("nothing due in the next 7 days", page.lower())  # neither the first line nor the list
+            self.assertIn("%d due in the next 7 days" % len(rows) if rows else "cannot tell what is due in the next 7 days", page)
 
     def test_settings_does_not_say_whether_the_emergency_stop_is_in_use(self):
         self.make_export()  # the project has both stop files; the copy never holds one
